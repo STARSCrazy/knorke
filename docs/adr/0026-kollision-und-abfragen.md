@@ -1,6 +1,6 @@
 # ADR 0026: Kollision und Abfrage-Vertrag – Raycast, Shape-Cast, Überlappung
 
-Status: Vorschlag · Datum: 2026-11-28 · Bezug: ADR 0001, 0003, 0006, 0008, 0010, 0011, Plan 17.1, 17.8, Einschätzung 2026-11-28 Punkt B1
+Status: angenommen · Datum: 2026-11-28 · Bezug: ADR 0001, 0003, 0006, 0008, 0010, 0011, Plan 17.1, 17.8, Einschätzung 2026-11-28 Punkt B1
 
 ## Kontext
 
@@ -42,3 +42,9 @@ Prinzip 9 (Plan 1): Knorke erzwingt keine Physik-Engine. Rapier o. Ä. soll spä
 
 1. **Bewegung im Hof zellweise lassen oder frei (Kreise mit Kommapositionen)?** Vorschlag: in B1 zellweise lassen – das Spiel ist rasterbasiert, und die Abfrage funktioniert für beides. Freie Bewegung erst, wenn ein Spiel sie braucht.
 2. **Geschosse als eigener Körper mit Flugzeit oder sofortiger Strahl (Hitscan)?** Vorschlag: Hitscan per `raycast` in A4 – einfacher, und der Knall lockt die Wachen ohnehin über den Klang an.
+
+## Abweichungen bei der Umsetzung (2026-11-28)
+
+- Zusätzliche Abhängigkeit `knorke-observe` (ohne Features, `no_std`) für die Invariante `check_in_wall`.
+- `Hit.target` statt `Hit.what`; `Target::Wall([i32; 2])` statt `Wall(Cell)`, damit die Crate `knorke-grid` nicht braucht.
+- Noch kein Eimer-Raster für Körper: Körper werden einzeln geprüft (genug für einen Hof). Breitphase kommt mit Plan 17.1, wenn ein Spiel viele Körper hat.

@@ -12,6 +12,8 @@
 
 use knorke_ai::group::heading;
 use knorke_ai::state::{StateMachine, Transition};
+use knorke_collision::{Body, Filter, GridWorld, Query, Shape, WALLS};
+use knorke_math::{Circle, Vec2};
 use knorke_observe::{NoProbe, Probe, Scope};
 use knorke_perception::{Attention, Budget as SightBudget, PerceptKind, World as SenseWorld};
 use knorke_replay::{ReplayHeader, ReplayLog, Simulation};
@@ -452,10 +454,18 @@ impl Snapshot for Actors {
     }
 }
 
+/// Layer bit of the actors' bodies in [`World::collision`].
+pub const ACTORS: u32 = 2;
+/// Radius of an actor's body, in cells.
+const BODY_RADIUS: f32 = 0.4;
+
 /// The yard and who is in it.
 pub struct World {
     /// The walls. Fixed by the scene, so not part of a snapshot.
     grid: DenseGrid,
+    /// The same walls as collision queries, plus the actors as bodies (ADR 0026). Walls are
+    /// fixed; bodies are rebuilt from the actors when asked for, so not part of a snapshot.
+    collide: GridWorld,
     senses: SenseWorld,
     profile: SenseProfile,
     /// The changing state.
@@ -486,12 +496,48 @@ impl World {
         c.level == 0 && self.grid.open(c.x, c.y)
     }
 
-    /// The next cell on the way from `from` to `goal` (`from` when there is none).
+    /// The next cell on the way from `from` to `goal` (`from` when there is none, or when
+    /// the step would touch a wall). Intruder and guards both walk through here, so both ask
+    /// the same collision query (ADR 0026).
     fn next_cell(&mut self, from: Cell, goal: Cell) -> Cell {
         self.nav
             .find_path(&mut self.grid, from, &[goal], Budget::UNLIMITED);
-        self.nav.path().get(1).copied().unwrap_or(from)
+        let to = self.nav.path().get(1).copied().unwrap_or(from);
+        if to == from {
+            return from;
+        }
+        let body = Shape::Circle(Circle::new(body_centre(from), BODY_RADIUS));
+        let walls = Filter {
+            mask: WALLS,
+            ignore: None,
+        };
+        let step = body_centre(to) - body_centre(from);
+        match self.collide.shape_cast(&body, step, 1.0, &walls) {
+            Some(_) => from,
+            None => to,
+        }
     }
+
+    /// Walls and the actors as bodies (intruder [`Body`]`(u32::MAX)`, guard `i` as `Body(i)`,
+    /// layer [`ACTORS`]), for raycasts, overlaps and the invariant
+    /// `knorke.collision.in_wall`. Rebuilt from the actors on each call; allocates nothing
+    /// once the guards fit.
+    pub fn collision(&mut self) -> &GridWorld {
+        self.collide.clear_bodies();
+        let a = &self.actors;
+        let disc = |c: Cell| Shape::Circle(Circle::new(body_centre(c), BODY_RADIUS));
+        self.collide
+            .insert(Body(INTRUDER_ID), disc(a.intruder), ACTORS);
+        for (i, g) in a.guards.iter().enumerate() {
+            self.collide.insert(Body(i as u32), disc(g.cell), ACTORS);
+        }
+        &self.collide
+    }
+}
+
+/// Centre of a cell in collision units (one unit per cell).
+fn body_centre(c: Cell) -> Vec2 {
+    Vec2::new(c.x as f32 + 0.5, c.y as f32 + 0.5)
 }
 
 fn walk_intruder(world: &mut World, _: Tick) {
@@ -687,8 +733,10 @@ pub fn build_with<P>(scene: &Scene, probe: P) -> Result<Sim<P>, Vec<Diagnostic>>
         return Err(found);
     };
     let mut grid = DenseGrid::new(yard.width, yard.height);
+    let mut collide = GridWorld::new(yard.width, yard.height, 1.0);
     for wall in &yard.walls {
         grid.set(wall[0], wall[1], DenseGrid::BLOCKED);
+        collide.set_wall(*wall, true);
     }
     let guards = scene
         .each::<Guard>()
@@ -723,6 +771,7 @@ pub fn build_with<P>(scene: &Scene, probe: P) -> Result<Sim<P>, Vec<Diagnostic>>
     Ok(Sim {
         world: World {
             grid,
+            collide,
             senses: SenseWorld::square(CELL),
             profile: SenseProfile::guard(CELL),
             actors: Actors {

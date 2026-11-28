@@ -352,6 +352,40 @@ const RULES: &[Rule] = &[
         through: &["fontdue"],
         why: "text fits foreign projects: knorke-types, and fontdue only with feature ttf (ADR 0025)",
     },
+    // ADR 0026: collision is a module like the others; integration connects it to AI and games.
+    Rule {
+        from: &["knorke-collision"],
+        to: &["*"],
+        except: &[
+            "knorke-collision",
+            "knorke-types",
+            "knorke-math",
+            "knorke-observe",
+            "bytemuck",
+            "mint",
+            "libm",
+        ],
+        through: &[],
+        why: "collision knows only contracts, math and observe: no AI, navigation, scene or GPU (ADR 0026)",
+    },
+    Rule {
+        from: &[
+            "knorke-types",
+            "knorke-math",
+            "knorke-observe",
+            "knorke-replay",
+            "knorke-runtime",
+            "knorke-exec",
+            "knorke-grid",
+            "knorke-ai",
+            "knorke-navigation",
+            "knorke-perception",
+        ],
+        to: &["knorke-collision"],
+        except: &[],
+        through: &[],
+        why: "domain modules stay independent; knorke-integration joins them to collision (ADR 0001, ADR 0026)",
+    },
     // Foundation crates: every module depends on them, so their dependency trees are
     // closed lists (ADR 0006). Adding an entry needs an ADR change.
     Rule {
@@ -957,6 +991,31 @@ mod tests {
             "{v:?}"
         );
         assert!(!v.iter().any(|l| l.contains("miniz_oxide")), "{v:?}");
+    }
+
+    #[test]
+    fn collision_stays_a_plain_module() {
+        // knorke-ai -> knorke-collision and knorke-collision -> knorke-grid are forbidden.
+        let m = meta(
+            &["knorke-ai", "knorke-collision"],
+            vec![
+                node("knorke-ai", &[("knorke-collision", "normal")]),
+                node("knorke-collision", &[("knorke-grid", "normal")]),
+                node("knorke-grid", &[]),
+            ],
+            &["knorke-ai", "knorke-collision", "knorke-grid"],
+        );
+        let v = violations(&m);
+        assert!(
+            v.iter()
+                .any(|l| l.starts_with("knorke-ai -> knorke-collision")),
+            "{v:?}"
+        );
+        assert!(
+            v.iter()
+                .any(|l| l.starts_with("knorke-collision -> knorke-grid")),
+            "{v:?}"
+        );
     }
 
     #[test]

@@ -193,10 +193,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "knorke-collision"
+version = "0.0.1"
+dependencies = [
+ "knorke-math",
+ "knorke-observe",
+ "knorke-types",
+]
+
+[[package]]
 name = "knorke-contract-tests"
 version = "0.0.1"
 dependencies = [
  "knorke-audio",
+ "knorke-collision",
  "knorke-exec",
  "knorke-gpu",
  "knorke-input",
@@ -269,6 +279,7 @@ name = "knorke-integration"
 version = "0.0.1"
 dependencies = [
  "knorke-ai",
+ "knorke-collision",
  "knorke-contract-tests",
  "knorke-exec",
  "knorke-gpu",

@@ -1,0 +1,21 @@
+[package]
+name = "knorke-collision"
+description = "Collision queries for the Knorke Engine: raycast, shape cast and overlap against grid walls and bodies, behind one query contract (ADR 0026)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+knorke-types = { workspace = true }
+knorke-math = { workspace = true }
+# Invariant "no body in a wall" (ADR 0010); no_std without features.
+knorke-observe = { workspace = true }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+knorke-observe = { workspace = true, features = ["std"] }
+
