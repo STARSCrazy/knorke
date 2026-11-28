@@ -23,6 +23,8 @@ pub struct Loaded {
     pub images: [Image; 5],
     /// Wind, step, alarm, catch.
     pub sounds: [Sound; 4],
+    /// The HUD's bitmap font.
+    pub font: Image,
 }
 
 /// Loads every asset the scene names from `folder`.
@@ -46,5 +48,6 @@ pub fn load(folder: &Folder, scene: &Scene) -> Result<Loaded, Diagnostic> {
             sound(&a.alarm)?,
             sound(&a.catch)?,
         ],
+        font: image(&a.font)?,
     })
 }

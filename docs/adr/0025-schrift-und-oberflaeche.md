@@ -1,6 +1,6 @@
 # ADR 0025: Schrift und einfache Oberfläche – Bitmap- und TrueType-Schrift, ein Weg zum Bild
 
-Status: Vorschlag · Datum: 2026-11-28 · Bezug: ADR 0001, 0002, 0006, 0008, 0010, 0011, 0022, 0023, Einschätzung 2026-11-28 Punkt A3, Plan 17.15
+Status: angenommen, umgesetzt (2026-11-28) · Datum: 2026-11-28 · Bezug: ADR 0001, 0002, 0006, 0008, 0010, 0011, 0022, 0023, Einschätzung 2026-11-28 Punkt A3, Plan 17.15
 
 ## Kontext
 
@@ -44,7 +44,16 @@ Bild entsteht heute auf zwei Wegen: `stealth_view` malt den Hof auf der CPU in e
 5. **Stealth-Hof zeigt Text.** Hilfe-Zeile, „Erwischt!“ mit Menü „Neustart / Beenden“ (Neustart baut die Simulation neu, Aufnahme beginnt neu). Fertig, wenn ein Spieldurchgang erwischt werden → Neustart wählen → weiterspielen ohne Neustart des Programms geht und Replay-Test grün bleibt.
 6. **Abschluss.** Volle Prüfliste, Plan 16/17, ADR auf „angenommen“.
 
-## Offene Fragen
+## Umsetzung (2026-11-28) – Abweichungen vom Vorschlag
+
+- **Text liegt nicht auf der Leinwand des Hofs.** Die Leinwand wird danach beleuchtet; Text wäre nachts fast schwarz. Stattdessen: `stealth_view::View::hud()` gibt eine eigene RGBA-Leinwand (Bildgröße, vormultipliziertes Alpha), die als vorhandene `overlay`-Ebene des 2D-Lichts (Chiaro-Port) **unbeleuchtet** über das Ergebnis gelegt wird. Ohne Aufruf von `hud()` gibt es weder Textur noch Upload (ADR 0011). Belegt durch `knorke-runtime/tests/gpu_guard_scene.rs` (`the_hud_is_drawn_unlit_over_the_yard`).
+- **Keine `Label`-Struktur.** `layout` + `draw_rgba8` reichen; `ui` hat nur `Menu` und `fill_rect_rgba8`. `Menu::apply` liefert `MenuResult::{Chosen(i), Closed}` statt `Option<usize>`, damit `Back` eine Antwort hat.
+- **Bitmap-Schrift:** `font8x8` (Daniel Hepper, Public Domain, nach IBM-VGA), Herkunft in `knorke-integration/assets/fonts/README.md`.
+- **TrueType:** `fontdue` 0.9.5 ohne Standard-Features (zieht `ttf-parser`, `core_maths`, `libm`). Gemessen 2026-11-28, MANNI-PC, `cargo build --release` einer leeren `no_std`-Crate: `fontdue` 10 s, 4 Fremd-Crates; `ab_glyph` 6 s, 6 Fremd-Crates. Entscheidend war die Lizenz: `fontdue` MIT OR Apache-2.0 OR Zlib passt zu unserer, `ab_glyph` ist nur Apache-2.0. Schrift: Atkinson Hyperlegible (OFL 1.1). `no_std` ohne `f32::round`: eigenes Runden.
+- **Stealth-Hof:** Hilfezeile unten, nach dem Erwischen „Erwischt!“ mit Menü „Neustart / Beenden“ (Pfeile, Enter/Leertaste). Neustart baut die Simulation neu; mit `--record` beginnt die Aufnahme neu. Test `knorke-host/tests/yard_restart.rs`.
+- **Nicht gemacht:** GPU-Textpfad für 3D (kommt mit dem ersten Verbraucher), Proportional-Bitmap-Schrift, Kerning, Shaping. Spielertexte im Hof sind deutsch, aber ohne Umlaute, weil `font8x8_basic` nur ASCII hat.
+
+## Offene Fragen (entschieden 2026-11-28, siehe Umsetzung)
 
 1. **Bitmap-Schrift selbst zeichnen oder eine freie übernehmen?** Vorschlag: eine freie 8×8- oder 6×10-Pixelschrift mit klarer Lizenz (Public Domain/CC0) übernehmen und Herkunft vermerken. Selbst zeichnen geht auch, kostet aber Zeit.
 2. **Welche TrueType-Bibliothek?** Kandidaten (Angaben aus dem Gedächtnis, noch nicht geprüft): `fontdue` (reines Rust, `no_std`, MIT/Apache/Zlib) und `ab_glyph` (reines Rust, Apache-2.0). Vorschlag: in Schritt 3 beide kurz messen und die kleinere nehmen.

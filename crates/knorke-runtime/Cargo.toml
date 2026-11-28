@@ -28,6 +28,9 @@ knorke-scene = { workspace = true }
 knorke-gpu = { workspace = true, features = ["test-support"] }
 knorke-math = { workspace = true }
 knorke-contract-tests = { path = "../../tests/contracts" }
+# Text on the HUD over the picture (test `gpu_guard_scene`, ADR 0025).
+knorke-assets = { workspace = true }
+knorke-text = { workspace = true }
 
 [[example]]
 name = "guard_scene_view"

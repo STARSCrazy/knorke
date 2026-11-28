@@ -194,8 +194,17 @@ pub struct View<'d> {
     ground: Vec<u8>,
     canvas: Vec<u8>,
     look: Look,
+    /// Unlit HUD over the lit picture (text, menus), premultiplied RGBA8 at picture size.
+    /// Only uploaded and drawn while the game uses it ([`View::hud`]); unused it costs nothing.
+    hud: Option<Hud<'d>>,
     /// Picture size in pixels.
     size: (u32, u32),
+}
+
+struct Hud<'d> {
+    texture: Texture<'d>,
+    upload: UploadBuffer<'d>,
+    canvas: Vec<u8>,
 }
 
 impl<'d> View<'d> {
@@ -264,8 +273,44 @@ impl<'d> View<'d> {
             canvas: ground.clone(),
             ground,
             look,
+            hud: None,
             size: (w, h),
         })
+    }
+
+    /// The HUD canvas for the next frame, cleared to transparent: RGBA8 at picture size,
+    /// premultiplied alpha. Drawing straight-alpha colour onto it with
+    /// `knorke_text::draw_rgba8` or `ui::fill_rect_rgba8` yields premultiplied pixels, since
+    /// they blend over transparent black. It is shown unlit over the lit yard. The first call
+    /// creates the texture; [`View::hide_hud`] stops drawing it.
+    ///
+    /// # Errors
+    /// What the GPU reports when creating the texture.
+    pub fn hud(&mut self) -> Result<&mut [u8], Diagnostic> {
+        if self.hud.is_none() {
+            let (w, h) = self.size;
+            let canvas = vec![0u8; (w * h * 4) as usize];
+            let mut upload =
+                UploadBuffer::new(self.gpu, SDL_GPUBufferUsageFlags(0), 0, "stealth hud");
+            upload.reserve(canvas.len() as u64)?;
+            self.hud = Some(Hud {
+                texture: rgba8(self.gpu, (w, h), SDL_GPU_TEXTUREUSAGE_SAMPLER, None)?,
+                upload,
+                canvas,
+            });
+        }
+        let hud = self
+            .hud
+            .as_mut()
+            .map(|h| &mut h.canvas[..])
+            .unwrap_or_default();
+        hud.fill(0);
+        Ok(hud)
+    }
+
+    /// Stops drawing the HUD (and uploading it) until the next [`View::hud`].
+    pub fn hide_hud(&mut self) {
+        self.hud = None;
     }
 
     /// Width and height of the picture in pixels.
@@ -362,6 +407,10 @@ impl<'d> View<'d> {
                     .map_err(invalid)?;
             }
         }
+        // Staging only, nothing recorded yet: the copy into the texture follows the canvas.
+        if let Some(hud) = &mut self.hud {
+            hud.upload.map()?.bytes()[..hud.canvas.len()].copy_from_slice(&hud.canvas);
+        }
         // One world unit is one cell.
         let scale = PX as f32;
         let projection = Projection {
@@ -371,6 +420,7 @@ impl<'d> View<'d> {
         };
         let frame = Light2dFrame {
             occlusion: Some(self.occlusion.texture_ref()),
+            overlay: self.hud.as_ref().map(|h| h.texture.texture_ref()),
             ..Light2dFrame::new(
                 self.colour.texture_ref(),
                 target.unwrap_or_else(|| self.target.texture_ref()),
@@ -391,6 +441,10 @@ impl<'d> View<'d> {
         self.upload.map()?.bytes()[..self.canvas.len()].copy_from_slice(&self.canvas);
         cmd.copy_pass()?
             .upload_to_texture(&self.upload, frame.scene, true)?;
+        if let Some(hud) = &self.hud {
+            cmd.copy_pass()?
+                .upload_to_texture(&hud.upload, hud.texture.texture_ref(), true)?;
+        }
         self.renderer.record(cmd, &frame, &settings, prepared)?;
         Ok(())
     }

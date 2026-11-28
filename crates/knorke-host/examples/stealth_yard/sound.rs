@@ -72,6 +72,15 @@ impl Sound {
         sound
     }
 
+    /// Follows a rebuilt simulation (restart): new event cursor and positions, so the restart
+    /// itself makes no step sounds. The wind keeps playing.
+    pub(crate) fn restart(&mut self, sim: &Sim) {
+        let actors = &sim.world.actors;
+        self.events = actors.events.cursor_at_end();
+        self.intruder = actors.intruder;
+        self.guards = actors.guards.iter().map(|g| g.cell).collect();
+    }
+
     /// Turns what happened since the last call into commands. Called after the ticks of a
     /// frame; a frame without a tick sends nothing.
     pub(crate) fn update(&mut self, sim: &Sim) {

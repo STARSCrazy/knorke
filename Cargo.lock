@@ -46,6 +46,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "core_maths"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77745e017f5edba1a9c1d854f6f3a52dac8a12dd5af5d2f54aecf61e43d80d30"
+dependencies = [
+ "libm",
+]
+
+[[package]]
 name = "crc32fast"
 version = "1.5.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -115,6 +124,15 @@ dependencies = [
  "crc32fast",
  "miniz_oxide 0.9.1",
  "zlib-rs",
+]
+
+[[package]]
+name = "fontdue"
+version = "0.9.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e796cb6894e6418daacea84b28dd4f98d3b32c74d5bb452ba1ecfbf5ad8e84ca"
+dependencies = [
+ "ttf-parser",
 ]
 
 [[package]]
@@ -191,6 +209,7 @@ dependencies = [
  "knorke-replay",
  "knorke-runtime",
  "knorke-scene",
+ "knorke-text",
  "knorke-types",
  "png",
 ]
@@ -233,6 +252,7 @@ dependencies = [
  "knorke-replay",
  "knorke-runtime",
  "knorke-scene",
+ "knorke-text",
  "knorke-types",
  "sdl3-sys",
 ]
@@ -361,6 +381,7 @@ dependencies = [
 name = "knorke-runtime"
 version = "0.0.1"
 dependencies = [
+ "knorke-assets",
  "knorke-contract-tests",
  "knorke-gpu",
  "knorke-integration",
@@ -368,6 +389,7 @@ dependencies = [
  "knorke-observe",
  "knorke-replay",
  "knorke-scene",
+ "knorke-text",
  "knorke-types",
 ]
 
@@ -379,6 +401,15 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "knorke-text"
+version = "0.0.1"
+dependencies = [
+ "fontdue",
+ "knorke-assets",
+ "knorke-types",
 ]
 
 [[package]]
@@ -624,6 +655,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "ttf-parser"
+version = "0.25.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
+dependencies = [
+ "core_maths",
 ]
 
 [[package]]

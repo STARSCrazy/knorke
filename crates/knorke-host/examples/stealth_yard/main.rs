@@ -1,5 +1,7 @@
 //! The guard yard in a window (ADR 0022 steps 5 and 6): the arrow keys walk the intruder, the
-//! guard looks with its lamp, chases and catches. Escape or closing the window ends it.
+//! guard looks with its lamp, chases and catches. Escape or closing the window ends it. Once
+//! caught, a menu (`hud.rs`, ADR 0025) offers a restart; with `--record` the recording then
+//! starts again with the new run.
 //!
 //! `KNORKE_SHADER_DIR=target/shaders cargo run -p knorke-host --features sdl-build-static --example stealth_yard -- [seconds] [--record <file>] [--replay <file>]`
 //!
@@ -20,6 +22,7 @@
 // their face there.
 #[allow(unreachable_pub)]
 mod assets;
+mod hud;
 #[allow(unreachable_pub)]
 mod session;
 #[cfg(feature = "audio")]
@@ -34,6 +37,7 @@ use knorke_integration::stealth::{Command, build, read_replay, replay_header};
 use knorke_integration::stealth_view::{Look, PX, Pose, View};
 use knorke_replay::{ReplayLog, verify};
 use knorke_scene::Scene;
+use knorke_text::ui::MenuResult;
 use knorke_types::Diagnostic;
 use session::Session;
 
@@ -150,6 +154,7 @@ fn main() -> Result<(), String> {
     .map_err(shown)?;
     let pack = host.shader_pack().unwrap_or_default().to_vec();
     let mut view = View::with_look(host.gpu(), pack, &scene, look).map_err(shown)?;
+    let mut hud = hud::Hud::new(&files.font).map_err(shown)?;
 
     let mut game = Session::new(sim, args.record.is_some().then(|| replay_header(&scene)));
     #[cfg(feature = "audio")]
@@ -161,13 +166,26 @@ fn main() -> Result<(), String> {
     let mut total = 0u64;
     loop {
         let mut frame = host.begin_frame().map_err(shown)?;
-        let quit = frame.quit()
+        let mut quit = frame.quit()
             || frame.input().iter().any(|e| {
                 *e == InputEvent::Button {
                     button: Button::Key(Scancode::ESCAPE),
                     down: true,
                 }
             });
+        let caught = game.rt.sim.world.actors.caught();
+        match hud.input(frame.input(), caught) {
+            Some(MenuResult::Chosen(hud::RESTART)) => {
+                // A fresh simulation from the same scene; a recording starts over with it.
+                let sim = build(&scene).map_err(|found| format!("invalid scene: {found:#?}"))?;
+                game = Session::new(sim, args.record.is_some().then(|| replay_header(&scene)));
+                before = Pose::of(&game.rt.sim.world.actors);
+                #[cfg(feature = "audio")]
+                sound.restart(&game.rt.sim);
+            }
+            Some(_) => quit = true,
+            None => {}
+        }
         let elapsed = frame.elapsed_nanos();
         total += elapsed;
         let now = Pose::of(&game.rt.sim.world.actors);
@@ -178,6 +196,8 @@ fn main() -> Result<(), String> {
             sound.update(&game.rt.sim);
         }
         let pose = Pose::blend(&before, &Pose::of(&game.rt.sim.world.actors), due.alpha);
+        let size = view.size();
+        hud.draw(view.hud().map_err(shown)?, size);
         if let Some(target) = frame.target() {
             view.draw_into(frame.commands(), target, &pose)
                 .map_err(shown)?;

@@ -43,6 +43,58 @@ fn intruder_at(frame: &[u8]) -> (f32, f32) {
     (sx as f32 / n as f32, sy as f32 / n as f32)
 }
 
+/// ADR 0025: the HUD lies unlit over the lit yard; where it is transparent the yard shows.
+#[test]
+fn the_hud_is_drawn_unlit_over_the_yard() {
+    let Some((device, pack)) = vulkan_device_with_pack() else {
+        return;
+    };
+    let counter = LiveCounter::new();
+    let mut view = View::new(Gpu::new(&device, &counter), pack, &view::yard()).unwrap();
+    let pose = view::Pose::of(&view::start().world.actors);
+    let plain = view.draw(&pose).unwrap();
+
+    // Text in a corner behind the wall, where the yard is only ambient-lit and dark.
+    let root = workspace_root().join("crates/knorke-integration/assets");
+    let img = knorke_assets::Folder::new(root)
+        .image("fonts/font8x8")
+        .unwrap();
+    let font = knorke_text::Font::from_grid(&img.rgba, img.width, img.height, 16, 6, ' ').unwrap();
+    let mut glyphs = Vec::new();
+    knorke_text::layout(&font, "HUD", &knorke_text::Style::default(), &mut glyphs);
+    let hud = view.hud().unwrap();
+    knorke_text::draw_rgba8(hud, (W, H), &font, &glyphs, [200, 72], [255, 255, 255, 255]);
+    let with_hud = view.draw(&pose).unwrap();
+    if let Some(dir) = std::env::var_os("KNORKE_SCENE_OUT").map(PathBuf::from) {
+        std::fs::create_dir_all(&dir).unwrap();
+        save_png_rgba8(&dir.join("guard_hud.png"), &with_hud, W, H);
+    }
+
+    // Inside the 'H' (left column of the letter) the HUD is white, not dimmed by the night.
+    let px = |f: &[u8], x: u32, y: u32| {
+        let i = ((y * W + x) * 4) as usize;
+        [f[i], f[i + 1], f[i + 2]]
+    };
+    assert!(
+        px(&plain, 201, 73).iter().all(|&c| c < 120),
+        "{:?}",
+        px(&plain, 201, 73)
+    );
+    assert!(
+        px(&with_hud, 201, 73).iter().all(|&c| c > 240),
+        "{:?}",
+        px(&with_hud, 201, 73)
+    );
+    // Away from the text the picture is unchanged.
+    assert_eq!(px(&with_hud, 40, 40), px(&plain, 40, 40));
+
+    // Hidden again: the plain picture.
+    view.hide_hud();
+    assert_eq!(view.draw(&pose).unwrap(), plain);
+    drop(view);
+    assert_eq!(counter.live(), 0, "the view leaked GPU objects");
+}
+
 #[test]
 fn the_lamp_lights_the_yard_and_poses_blend_between_ticks() {
     let Some((device, pack)) = vulkan_device_with_pack() else {

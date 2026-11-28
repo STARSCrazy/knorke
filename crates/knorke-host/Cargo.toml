@@ -45,6 +45,8 @@ knorke-scene = { workspace = true }
 knorke-math = { workspace = true }
 # The yard's pictures and sounds as files, by the ids the scene names (ADR 0023).
 knorke-assets = { workspace = true }
+# The yard's HUD: bitmap font, help line and the menu after being caught (ADR 0025).
+knorke-text = { workspace = true }
 
 # Own lint table instead of `workspace = true`: identical, except that `unsafe_code` is
 # `deny` so that the FFI boundary to SDL3 can opt in locally (ADR 0005).

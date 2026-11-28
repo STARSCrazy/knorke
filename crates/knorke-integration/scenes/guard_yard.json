@@ -37,6 +37,7 @@
           "tiles/floor_light",
           "tiles/floor_dark"
         ],
+        "font": "fonts/font8x8",
         "guard": "sprites/guard",
         "intruder": "sprites/intruder",
         "step": "sounds/step",

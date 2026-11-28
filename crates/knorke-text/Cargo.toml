@@ -1,0 +1,24 @@
+[package]
+name = "knorke-text"
+description = "Text for the Knorke Engine: bitmap and TrueType fonts in one atlas form, layout without allocation, CPU drawing and a small UI (ADR 0025)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# TrueType/OpenType fonts, rasterised once at load (ADR 0025).
+ttf = ["dep:fontdue"]
+
+[dependencies]
+knorke-types = { workspace = true }
+fontdue = { workspace = true, optional = true }
+
+[dev-dependencies]
+# Tests load the yard's bitmap font from knorke-integration/assets.
+knorke-assets = { workspace = true }
+
+[lints]
+workspace = true

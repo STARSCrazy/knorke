@@ -55,6 +55,11 @@ impl Folder {
         wav::decode(&bytes).map_err(|e| decode_error(&id, &e))
     }
 
+    /// Raw bytes of `<id>.<ext>`, for formats decoded elsewhere (e.g. fonts, ADR 0025).
+    pub fn bytes(&self, id: &str, ext: &str) -> Result<Vec<u8>, Diagnostic> {
+        Ok(self.read(id, ext)?.1)
+    }
+
     /// Path of the file for `id` with extension `ext`, checked for exact spelling.
     pub fn locate(&self, id: &AssetId, ext: &str) -> Result<PathBuf, Diagnostic> {
         let file = format!("{}.{ext}", id.as_str());

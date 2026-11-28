@@ -245,6 +245,8 @@ pub struct Assets {
     pub alarm: String,
     /// A guard catches the intruder.
     pub catch: String,
+    /// Bitmap font for the HUD: 16 × 6 cells from U+0020 (ADR 0025).
+    pub font: String,
 }
 
 impl Component for Assets {
@@ -407,7 +409,8 @@ pub struct Actors {
 }
 
 impl Actors {
-    fn caught(&self) -> bool {
+    /// Some guard has caught the intruder; the game is over until it is rebuilt.
+    pub fn caught(&self) -> bool {
         self.guards.iter().any(|g| g.sm.state() == CAUGHT)
     }
 }

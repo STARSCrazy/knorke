@@ -323,6 +323,35 @@ const RULES: &[Rule] = &[
         through: &[],
         why: "the C interface is an edge package for C hosts; nothing in the workspace depends on it (ADR 0024)",
     },
+    // ADR 0025: text is presentation; simulation and foundations never show it.
+    Rule {
+        from: &[
+            "knorke-types",
+            "knorke-math",
+            "knorke-observe",
+            "knorke-replay",
+            "knorke-runtime",
+            "knorke-exec",
+            "knorke-scene",
+            "knorke-grid",
+            "knorke-ai",
+            "knorke-navigation",
+            "knorke-perception",
+            "knorke-input",
+            "knorke-assets",
+        ],
+        to: &["knorke-text"],
+        except: &[],
+        through: &[],
+        why: "text is presentation: simulation, foundations, input and assets do not draw it (ADR 0025)",
+    },
+    Rule {
+        from: &["knorke-text"],
+        to: &["*"],
+        except: &["knorke-text", "knorke-types", "fontdue"],
+        through: &["fontdue"],
+        why: "text fits foreign projects: knorke-types, and fontdue only with feature ttf (ADR 0025)",
+    },
     // Foundation crates: every module depends on them, so their dependency trees are
     // closed lists (ADR 0006). Adding an entry needs an ADR change.
     Rule {
@@ -928,6 +957,30 @@ mod tests {
             "{v:?}"
         );
         assert!(!v.iter().any(|l| l.contains("miniz_oxide")), "{v:?}");
+    }
+
+    #[test]
+    fn text_stays_presentation() {
+        // knorke-ai -> knorke-text and knorke-text -> knorke-math are forbidden.
+        let m = meta(
+            &["knorke-ai", "knorke-text"],
+            vec![
+                node("knorke-ai", &[("knorke-text", "normal")]),
+                node("knorke-text", &[("knorke-math", "normal")]),
+                node("knorke-math", &[]),
+            ],
+            &["knorke-ai", "knorke-text", "knorke-math"],
+        );
+        let v = violations(&m);
+        assert!(
+            v.iter().any(|l| l.starts_with("knorke-ai -> knorke-text")),
+            "{v:?}"
+        );
+        assert!(
+            v.iter()
+                .any(|l| l.starts_with("knorke-text -> knorke-math")),
+            "{v:?}"
+        );
     }
 
     #[test]
