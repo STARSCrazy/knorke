@@ -1099,3 +1099,13 @@ Ziel (Manuel, 2026-11-27): pixelraum (`knorke-render` + `knorke-lighting`) wird 
 ### 17.15 Einschätzung und Arbeitsliste (2026-11-28)
 
 Gesamtblick auf den Stand mit einer geordneten Liste der nächsten Schritte: `docs/einschaetzung-2026-11-28.md`. Status: **geplant** – entschieden (Manuel, 2026-11-28): Reihenfolge C1, dann A1–A3, dann B1 (Kollision) – Stand 2026-11-28: A1 (ADR 0022), A2 (ADR 0023), A3 (ADR 0025) und B1 (ADR 0026) erledigt, als Nächstes A4 –, dann das erste Spiel (A4), danach Wizardry 7. **Erstes Spiel:** kleines Schleich- und Schießspiel im Hof der Wachmann-Szene – Figur steuern, Wachen sehen im Licht besser, Ziel erreichen oder erwischt werden, Neustart; Schießen schaltet eine Wache aus, ist aber laut und lockt andere an. Zweck: die typischen Grundmechaniken (Bewegen, Sehen, Hören, Treffer, Sieg/Niederlage) einmal ganz durchspielen. Schießen braucht Kollision, deshalb B1 vor A4. Neu gegenüber dem bisherigen Backlog (standen nirgends): **Schrift und einfache Oberfläche** (erledigt 2026-11-28, ADR 0025; offen bleiben GPU-Textpfad für 3D, Kerning/Shaping, Layout-System, Maus im Menü), **Spielstände als Dateiformat mit Version und Szenen-Kennung** (offen), **Dauer der Prüfkette messen** (offen), **Plan-Abschnitt 16 kürzen, Berichte auslagern** (erledigt 2026-11-28: Berichte in `docs/stand.md`, Abschnitt 16 hat eine Zeile je Baustein).
+
+### 17.16 Zusammenarbeit mit RelicForge (Vorschlag 2026-11-29)
+
+RelicForge (`D:\Entwicklung\RelicForge`, eigenes Repo, entschieden von Manuel 2026-11-29) ist das Werkzeug für 3D-Assets (KI-Pipeline Bild → GLB, Bauteile, Farben, abgetrennte Teile wie Wasser, später Animation). Es nutzt Knorke von außen (`knorke-render` als Vorschau, seit 2026-11-29); Knorke kennt RelicForge nicht (ADR 0001).
+
+| Punkt | Status |
+|---|---|
+| Austauschformat GLB-Teilmenge `knorke-mesh/1` + `Folder::mesh` in `knorke-assets` (ADR 0028) | vorgeschlagen 2026-11-29 – Fragen in ADR 0028 offen |
+| Szenen-Komponente mit Mesh-ID, Teile im Renderer | offen – hängt an 3D-1 (17.14) |
+| Animationsangaben `uv_scroll`/`ripple` abspielen (Wasser des Wandbrunnens) | offen – mit 17.4 |
