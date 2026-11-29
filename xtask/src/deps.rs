@@ -313,7 +313,7 @@ const RULES: &[Rule] = &[
         to: &["*"],
         except: &["knorke-assets", "knorke-types", "png"],
         through: &["png"],
-        why: "the asset folder fits foreign projects: knorke-types and png only (ADR 0023)",
+        why: "the asset folder fits foreign projects: knorke-types and png only; GLB JSON has its own reader (ADR 0023, 0028)",
     },
     // ADR 0024: the C interface is an edge package; Rust code uses knorke-integration directly.
     Rule {

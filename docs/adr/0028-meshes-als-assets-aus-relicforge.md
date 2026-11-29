@@ -1,6 +1,6 @@
 # ADR 0028: Meshes als Assets – GLB-Teilmenge aus RelicForge
 
-Status: vorgeschlagen · Datum: 2026-11-29 · Bezug: ADR 0001, 0006, 0021, 0023, Plan 17.4 (Animation), Plan 17.14 (3D, Schritt 3D-1), Plan 17.16
+Status: angenommen, Schritte 1–2 umgesetzt (2026-11-29) · Datum: 2026-11-29 · Bezug: ADR 0001, 0006, 0021, 0023, Plan 17.4 (Animation), Plan 17.14 (3D, Schritt 3D-1), Plan 17.16
 
 ## Kontext
 
@@ -10,7 +10,7 @@ RelicForge (`D:\Entwicklung\RelicForge`, eigenes Repo) ist ein Werkzeug, das 3D-
 
 Damit beide zusammenarbeiten, braucht es ein festes Austauschformat und einen Leser in Knorke. Animationsangaben (z. B. fließendes Wasser) sollen am Asset hängen, abgespielt werden sie erst mit Plan 17.4.
 
-## Entscheidung (Vorschlag)
+## Entscheidung
 
 1. **Austauschformat = feste GLB-Teilmenge** („knorke-mesh/1“), dokumentiert in dieser ADR:
    - Jeder Knoten mit Mesh ist ein **Teil** (`name` = Knotenname). Knoten-Transformationen werden angewendet.
@@ -37,7 +37,18 @@ Damit beide zusammenarbeiten, braucht es ein festes Austauschformat und einen Le
 3. Verbindung zu 3D-1: Szenen-Komponente nennt Mesh-ID; Renderer zeichnet Teile.
 4. Abschluss: Prüfliste aus `CLAUDE.md`, Plan 16/17, ADR auf „angenommen“.
 
-## Offene Fragen an Manuel
+## Umsetzung (2026-11-29)
 
-1. JSON im GLB: `serde_json` als Abhängigkeit von `knorke-assets` zulassen oder kleinen eigenen Leser schreiben?
-2. Erst nach 3D-1 umsetzen oder Schritt 1–2 (nur Laden) schon vorher?
+- Schritte 1–2: `Folder::mesh(id) -> Result<Mesh, Diagnostic>` in `knorke-assets` (`src/mesh.rs`, eigener JSON-Leser `src/json.rs`), Typen `Mesh { parts, notes }`, `MeshPart { name, positions, normals, indices, surface, base_color, anim }`, `Surface::{Plain, Colors, Texture { uv, image }}`, `Anim::{UvScroll, Ripple}`. Die Regeltabelle steht in der Rustdoc von `Mesh`.
+- Genauer als oben: Indizes auch u8; ohne Indizes gelten die Ecken der Reihe nach. `COLOR_0`/`TEXCOORD_0` auch als normalisierte u8/u16. Hierarchie: Eltern-Transformationen werden angewendet, Normalen über die Kofaktormatrix, Spiegelungen drehen die Dreiecksreihenfolge zurück. Mehrere Primitives eines Meshs werden zu einem Teil, wenn sie dasselbe Material haben, sonst `multiple_materials`. `baseColorFactor` steht in `base_color` und wird vom Zeichner multipliziert.
+- Bewusst ignoriert (nicht farbrelevant): Metallic/Roughness-, Normal-, Occlusion- und Emissive-Texturen, Kameras, `extras` außerhalb der Knoten, `TEXCOORD_0` ohne Basistextur. RelicForge-Dateien haben eine `metallicRoughnessTexture`; ein Abbruch deswegen würde jede Datei ablehnen.
+- Unbekannte Animationsart → Warnung `knorke.assets.anim` in `Mesh::notes`, Teil statisch. Kaputte Angaben zu bekannter Art → `decode` (`anim`).
+- Gründe für `knorke.assets.decode` (in Backticks in der Meldung): `not_glb`, `json`, `webp`, `skinning`, `morph_targets`, `gltf_animation`, `external_uri`, `sparse`, `extension`, `mode`, `accessor`, `color_and_texture`, `texture`, `multiple_materials`, `nodes`, `anim`.
+- Testdateien entstehen im Test (`Glb`-Bauhelfer), keine Binärdateien im Repo.
+- Praxistest (nicht im Repo): RelicForge `brunnen_ki_mehrbild.glb` als `models/wandbrunnen` → 2 Teile, `Koerper` 94 668 Ecken / 138 389 Dreiecke, `Wasser` 2 477 Ecken / 4 584 Dreiecke, beide UV + PNG 2048×2048, ohne Normalen; ~53 ms im Release-Build.
+- Offen: Schritt 3 (Szene/Renderer) mit 3D-1; Animation mit Plan 17.4.
+
+## Entschiedene Fragen (Manuel, 2026-11-29)
+
+1. **Kein `serde_json`.** Eigener kleiner JSON-Leser (Objekte, Arrays, Zahlen, Strings mit Escapes, `true`/`false`/`null`), wie beim WAV-Leser. `knorke-assets` bleibt bei `knorke-types` und `png`.
+2. **Laden (Schritte 1–2) jetzt**, Szene und Renderer (Schritt 3) erst mit 3D-1.

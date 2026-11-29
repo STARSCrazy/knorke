@@ -1,0 +1,1288 @@
+//! Own GLB reader for the subset `knorke-mesh/1` (ADR 0028): meshes in parts, no `gltf` crate.
+
+use crate::image::{self, Image};
+use crate::json::{self, Json};
+use knorke_types::{Diagnostic, DiagnosticCode};
+
+/// An animation kind written on a part (`extras["knorke.anim"]`). Played back with Plan 17.4.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Anim {
+    /// Texture coordinates move by `speed` (UV units per second), e.g. running water.
+    UvScroll {
+        /// `[u, v]` per second.
+        speed: [f32; 2],
+    },
+    /// The surface waves: height `amplitude` (model units), `frequency` in Hz.
+    Ripple {
+        /// Wave height in model units.
+        amplitude: f32,
+        /// Waves per second.
+        frequency: f32,
+    },
+}
+
+/// How a part is coloured, besides [`MeshPart::base_color`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum Surface {
+    /// Base colour only.
+    Plain,
+    /// One linear RGBA colour per vertex (`COLOR_0`; `VEC3` gets alpha 1).
+    Colors(Vec<[f32; 4]>),
+    /// Texture coordinates per vertex and the base colour texture (sRGB bytes).
+    Texture {
+        /// `[u, v]` per vertex, glTF convention (origin top left).
+        uv: Vec<[f32; 2]>,
+        /// The decoded PNG.
+        image: Image,
+    },
+}
+
+/// One part of a mesh: one node of the file, already in model space.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MeshPart {
+    /// Node name, e.g. `Wasser`.
+    pub name: String,
+    /// Vertex positions, node transforms applied.
+    pub positions: Vec<[f32; 3]>,
+    /// Unit normals per vertex, if the file has them.
+    pub normals: Option<Vec<[f32; 3]>>,
+    /// Triangle list, counter-clockwise front faces (mirroring transforms are corrected).
+    pub indices: Vec<u32>,
+    /// Vertex colours or texture.
+    pub surface: Surface,
+    /// `baseColorFactor` (linear RGBA), `[1; 4]` without material.
+    pub base_color: [f32; 4],
+    /// Animation kind, `None` for a static part.
+    pub anim: Option<Anim>,
+}
+
+/// A mesh asset: its parts in scene order. Format `knorke-mesh/1` (ADR 0028):
+///
+/// | glTF feature | knorke-mesh/1 |
+/// |---|---|
+/// | Container | binary `.glb` (version 2), JSON chunk + one BIN chunk; all data in the BIN chunk |
+/// | Part | every node with a `mesh` in the scene (`scene`, else `scenes[0]`, else all root nodes); name = node name, else mesh name, else `node<i>` |
+/// | Transform | `matrix` or `translation`/`rotation`/`scale`, parents applied; positions and normals arrive in model space |
+/// | Primitives | triangles (`mode` 4) only; several primitives of one mesh merge into one part if they share the material |
+/// | `POSITION` | `VEC3` f32 (required) |
+/// | Indices | u8, u16 or u32; without indices the vertices are taken in order |
+/// | `NORMAL` | `VEC3` f32, optional |
+/// | `COLOR_0` | `VEC3`/`VEC4`, f32 or normalized u8/u16 → [`Surface::Colors`] |
+/// | `TEXCOORD_0` + `baseColorTexture` | `VEC2` f32 or normalized u8/u16, one PNG in the BIN chunk → [`Surface::Texture`] |
+/// | `baseColorFactor` | [`MeshPart::base_color`]; the drawer multiplies it |
+/// | `extras` on the node | `{"knorke.anim": "uv_scroll", "speed": [u, v]}` or `{"knorke.anim": "ripple", "amplitude": a, "frequency": f}`; unknown kind → warning `knorke.assets.anim` in [`Mesh::notes`], part static |
+/// | Ignored | metallic/roughness, normal, occlusion and emissive textures; cameras; `extras` elsewhere; `TEXCOORD_0` without base texture |
+///
+/// Everything else is `knorke.assets.decode`, and the message names the reason in
+/// backticks: `not_glb`, `json`, `webp`, `skinning`, `morph_targets`, `gltf_animation`,
+/// `external_uri`, `sparse`, `extension`, `mode`, `accessor`, `color_and_texture`,
+/// `texture`, `multiple_materials`, `nodes`, `anim`. Nothing outside the subset is dropped
+/// silently. There are no triangle limits here; the consumer sets them (ADR 0028, 5).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mesh {
+    /// Parts in the order of the scene graph (depth first).
+    pub parts: Vec<MeshPart>,
+    /// Warnings that did not stop loading (e.g. unknown animation kind).
+    pub notes: Vec<Diagnostic>,
+}
+
+/// Unknown animation kind in `extras`; the part stays static.
+pub const ANIM: DiagnosticCode = DiagnosticCode::new("knorke.assets.anim");
+
+type Mat = [f32; 16];
+const IDENTITY: Mat = [
+    1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+];
+
+fn fail(reason: &str, detail: impl std::fmt::Display) -> String {
+    format!("GLB `{reason}`: {detail}")
+}
+
+/// Decodes a GLB file in the subset `knorke-mesh/1`; `id` only names the asset in notes.
+pub(crate) fn decode(bytes: &[u8], id: &str) -> Result<Mesh, String> {
+    let (doc, bin) = container(bytes)?;
+    let doc = Doc { j: &doc, bin };
+    doc.check_global()?;
+    let nodes = doc.list("nodes");
+    let mut parents = vec![false; nodes.len()];
+    for n in nodes {
+        for c in doc.list_of(n, "children") {
+            let c = index(c, nodes.len(), "nodes", "child")?;
+            if std::mem::replace(&mut parents[c], true) {
+                return Err(fail("nodes", format!("node {c} has two parents")));
+            }
+        }
+    }
+    let has_scene = doc
+        .j
+        .get("scenes")
+        .and_then(Json::as_arr)
+        .is_some_and(|s| !s.is_empty());
+    let roots: Vec<usize> = match doc.j.get("scenes").and_then(Json::as_arr) {
+        Some(scenes) if !scenes.is_empty() => {
+            let s = match doc.j.get("scene") {
+                Some(s) => index(s, scenes.len(), "nodes", "scene")?,
+                None => 0,
+            };
+            doc.list_of(&scenes[s], "nodes")
+                .iter()
+                .map(|n| index(n, nodes.len(), "nodes", "scene node"))
+                .collect::<Result<_, _>>()?
+        }
+        _ => (0..nodes.len()).filter(|&i| !parents[i]).collect(),
+    };
+    let mut out = Mesh {
+        parts: Vec::new(),
+        notes: Vec::new(),
+    };
+    let mut images = vec![None; doc.list("images").len()];
+    let mut seen = vec![false; nodes.len()];
+    // Depth first in file order; the stack holds (node, parent transform).
+    let mut stack: Vec<(usize, Mat)> = roots.iter().rev().map(|&r| (r, IDENTITY)).collect();
+    while let Some((n, parent)) = stack.pop() {
+        if std::mem::replace(&mut seen[n], true) {
+            return Err(fail("nodes", format!("node {n} is reached twice")));
+        }
+        let node = &nodes[n];
+        let world = mul(&parent, &local(node)?);
+        for c in doc.list_of(node, "children").iter().rev() {
+            stack.push((index(c, nodes.len(), "nodes", "child")?, world));
+        }
+        if let Some(m) = node.get("mesh") {
+            let part = doc.part(n, node, m, &world, &mut images)?;
+            let anim = anim(node).map_err(|e| fail("anim", format!("node {n}: {e}")))?;
+            let anim = match anim {
+                Ok(a) => a,
+                Err(kind) => {
+                    out.notes.push(Diagnostic::warning(
+                        ANIM,
+                        format!(
+                            "asset `{id}`: part `{}` has unknown animation `{kind}`; it stays static",
+                            part.name
+                        ),
+                    ));
+                    None
+                }
+            };
+            out.parts.push(MeshPart { anim, ..part });
+        }
+    }
+    if !has_scene && seen.contains(&false) {
+        return Err(fail("nodes", "the node graph has a cycle"));
+    }
+    Ok(out)
+}
+
+/// Splits the GLB container into the JSON document and the BIN chunk.
+fn container(bytes: &[u8]) -> Result<(Json, &[u8]), String> {
+    let u32_at = |i: usize| {
+        bytes
+            .get(i..i + 4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize)
+    };
+    if bytes.get(0..4) != Some(b"glTF") || u32_at(4) != Some(2) {
+        return Err(fail("not_glb", "no binary glTF 2.0 header"));
+    }
+    let total = u32_at(8)
+        .filter(|&t| t <= bytes.len())
+        .ok_or_else(|| fail("not_glb", "length runs past the end"))?;
+    let mut json = None;
+    let mut bin: &[u8] = &[];
+    let mut at = 12;
+    while at + 8 <= total {
+        let len = u32_at(at).unwrap_or(0);
+        let body = bytes
+            .get(at + 8..at + 8 + len)
+            .ok_or_else(|| fail("not_glb", "chunk runs past the end"))?;
+        match u32_at(at + 4) {
+            Some(0x4E4F_534A) if json.is_none() => json = Some(body),
+            Some(0x004E_4942) if bin.is_empty() => bin = body,
+            _ => {}
+        }
+        at += 8 + len;
+    }
+    let json = json.ok_or_else(|| fail("not_glb", "no JSON chunk"))?;
+    let text = std::str::from_utf8(json).map_err(|_| fail("json", "not UTF-8"))?;
+    let doc = json::parse(text).map_err(|e| fail("json", e))?;
+    Ok((doc, bin))
+}
+
+fn index(v: &Json, len: usize, what: &str, from: &str) -> Result<usize, String> {
+    v.as_f64()
+        .filter(|&f| f >= 0.0 && f.fract() == 0.0 && f < len as f64)
+        .map(|f| f as usize)
+        .ok_or_else(|| {
+            fail(
+                "accessor",
+                format!("{from} points to a missing entry in `{what}`"),
+            )
+        })
+}
+
+fn num(v: Option<&Json>, default: f64) -> f64 {
+    v.and_then(Json::as_f64).unwrap_or(default)
+}
+
+/// Floats of a fixed-length number array, or `default` when absent.
+fn floats<const N: usize>(
+    v: Option<&Json>,
+    default: [f32; N],
+    what: &str,
+) -> Result<[f32; N], String> {
+    let Some(v) = v else { return Ok(default) };
+    let a = v.as_arr().filter(|a| a.len() == N);
+    let mut out = default;
+    for (o, x) in out
+        .iter_mut()
+        .zip(a.ok_or_else(|| fail("accessor", format!("`{what}` needs {N} numbers")))?)
+    {
+        *o = x
+            .as_f64()
+            .ok_or_else(|| fail("accessor", format!("`{what}` needs {N} numbers")))?
+            as f32;
+    }
+    Ok(out)
+}
+
+/// Local transform of a node, column-major like glTF.
+fn local(node: &Json) -> Result<Mat, String> {
+    if let Some(m) = node.get("matrix") {
+        return floats(Some(m), IDENTITY, "matrix");
+    }
+    let [tx, ty, tz] = floats(node.get("translation"), [0.0; 3], "translation")?;
+    let [x, y, z, w] = floats(node.get("rotation"), [0.0, 0.0, 0.0, 1.0], "rotation")?;
+    let [sx, sy, sz] = floats(node.get("scale"), [1.0; 3], "scale")?;
+    // Rotation matrix of the unit quaternion, columns scaled.
+    let r = [
+        [
+            1.0 - 2.0 * (y * y + z * z),
+            2.0 * (x * y + z * w),
+            2.0 * (x * z - y * w),
+        ],
+        [
+            2.0 * (x * y - z * w),
+            1.0 - 2.0 * (x * x + z * z),
+            2.0 * (y * z + x * w),
+        ],
+        [
+            2.0 * (x * z + y * w),
+            2.0 * (y * z - x * w),
+            1.0 - 2.0 * (x * x + y * y),
+        ],
+    ];
+    let s = [sx, sy, sz];
+    let mut m = IDENTITY;
+    for c in 0..3 {
+        for row in 0..3 {
+            m[c * 4 + row] = r[c][row] * s[c];
+        }
+    }
+    m[12] = tx;
+    m[13] = ty;
+    m[14] = tz;
+    Ok(m)
+}
+
+fn mul(a: &Mat, b: &Mat) -> Mat {
+    let mut m = [0.0; 16];
+    for c in 0..4 {
+        for r in 0..4 {
+            m[c * 4 + r] = (0..4).map(|k| a[k * 4 + r] * b[c * 4 + k]).sum();
+        }
+    }
+    m
+}
+
+/// `Ok(Ok(anim))` for a known or no animation, `Ok(Err(kind))` for an unknown kind.
+fn anim(node: &Json) -> Result<Result<Option<Anim>, String>, String> {
+    let Some(extras) = node.get("extras") else {
+        return Ok(Ok(None));
+    };
+    let Some(kind) = extras.get("knorke.anim") else {
+        return Ok(Ok(None));
+    };
+    let kind = kind.as_str().ok_or("`knorke.anim` must be a string")?;
+    let number = |key: &str| {
+        extras
+            .get(key)
+            .and_then(Json::as_f64)
+            .map(|f| f as f32)
+            .ok_or_else(|| format!("`{kind}` needs a number `{key}`"))
+    };
+    Ok(Ok(Some(match kind {
+        "uv_scroll" => Anim::UvScroll {
+            speed: floats(extras.get("speed"), [f32::NAN; 2], "speed")
+                .ok()
+                .filter(|s| !s[0].is_nan() && !s[1].is_nan())
+                .ok_or("`uv_scroll` needs `speed: [u, v]`")?,
+        },
+        "ripple" => Anim::Ripple {
+            amplitude: number("amplitude")?,
+            frequency: number("frequency")?,
+        },
+        other => return Ok(Err(other.to_owned())),
+    })))
+}
+
+struct Doc<'a> {
+    j: &'a Json,
+    bin: &'a [u8],
+}
+
+const FLOAT: f64 = 5126.0;
+
+/// Component type, components per element, `normalized`, element bytes.
+type Elements<'a> = (f64, usize, bool, Vec<&'a [u8]>);
+
+impl<'a> Doc<'a> {
+    fn list(&self, key: &str) -> &'a [Json] {
+        self.j.get(key).and_then(Json::as_arr).unwrap_or(&[])
+    }
+
+    fn list_of(&self, v: &'a Json, key: &str) -> &'a [Json] {
+        v.get(key).and_then(Json::as_arr).unwrap_or(&[])
+    }
+
+    fn entry(&self, key: &str, v: &Json, from: &str) -> Result<&'a Json, String> {
+        let list = self.list(key);
+        Ok(&list[index(v, list.len(), key, from)?])
+    }
+
+    /// Features of the whole file that leave the subset.
+    fn check_global(&self) -> Result<(), String> {
+        for key in ["extensionsRequired", "extensionsUsed"] {
+            for e in self.list(key) {
+                if e.as_str() == Some("EXT_texture_webp") {
+                    return Err(fail("webp", "EXT_texture_webp; RelicForge exports PNG"));
+                }
+            }
+        }
+        if let Some(e) = self.list("extensionsRequired").first() {
+            return Err(fail(
+                "extension",
+                format!("required extension {}", e.as_str().unwrap_or("?")),
+            ));
+        }
+        if !self.list("skins").is_empty() {
+            return Err(fail("skinning", "the file has skins"));
+        }
+        if !self.list("animations").is_empty() {
+            return Err(fail(
+                "gltf_animation",
+                "glTF animations; use `extras[\"knorke.anim\"]`",
+            ));
+        }
+        for b in self.list("buffers") {
+            if b.get("uri").is_some() {
+                return Err(fail(
+                    "external_uri",
+                    "buffer with `uri`; all data must be in the BIN chunk",
+                ));
+            }
+        }
+        for i in self.list("images") {
+            if i.get("uri").is_some() {
+                return Err(fail(
+                    "external_uri",
+                    "image with `uri`; images must be in the BIN chunk",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn part(
+        &self,
+        n: usize,
+        node: &Json,
+        m: &Json,
+        world: &Mat,
+        images: &mut [Option<Image>],
+    ) -> Result<MeshPart, String> {
+        if node.get("skin").is_some() {
+            return Err(fail("skinning", format!("node {n} has a skin")));
+        }
+        if node.get("weights").is_some() {
+            return Err(fail("morph_targets", format!("node {n} has morph weights")));
+        }
+        let mesh = self.entry("meshes", m, "node mesh")?;
+        if mesh.get("weights").is_some() {
+            return Err(fail(
+                "morph_targets",
+                format!("mesh of node {n} has morph weights"),
+            ));
+        }
+        let name = node
+            .get("name")
+            .or_else(|| mesh.get("name"))
+            .and_then(Json::as_str)
+            .map_or_else(|| format!("node{n}"), str::to_owned);
+        let mut part = MeshPart {
+            name,
+            positions: Vec::new(),
+            normals: None,
+            indices: Vec::new(),
+            surface: Surface::Plain,
+            base_color: [1.0; 4],
+            anim: None,
+        };
+        let mut material = None;
+        for (p, prim) in self.list_of(mesh, "primitives").iter().enumerate() {
+            let at = format!("node {n} primitive {p}");
+            if num(prim.get("mode"), 4.0) != 4.0 {
+                return Err(fail("mode", format!("{at}: only triangle lists (mode 4)")));
+            }
+            if prim.get("targets").is_some() {
+                return Err(fail("morph_targets", at));
+            }
+            let attrs = prim
+                .get("attributes")
+                .ok_or_else(|| fail("accessor", format!("{at}: no attributes")))?;
+            for key in ["JOINTS_0", "WEIGHTS_0"] {
+                if attrs.get(key).is_some() {
+                    return Err(fail("skinning", format!("{at}: {key}")));
+                }
+            }
+            let mat = prim.get("material").and_then(Json::as_f64);
+            if p > 0 && mat != material {
+                return Err(fail(
+                    "multiple_materials",
+                    format!("{at}: one part has one material (and at most one texture)"),
+                ));
+            }
+            material = mat;
+            let positions = self.vec3(
+                attrs
+                    .get("POSITION")
+                    .ok_or_else(|| fail("accessor", format!("{at}: no POSITION")))?,
+                &at,
+                true,
+            )?;
+            let count = positions.len();
+            let base = part.positions.len() as u32;
+            let local_indices = match prim.get("indices") {
+                Some(i) => self.indices(i, count, &at)?,
+                None => (0..count as u32).collect(),
+            };
+            if local_indices.len() % 3 != 0 {
+                return Err(fail(
+                    "accessor",
+                    format!("{at}: index count is not a multiple of 3"),
+                ));
+            }
+            part.indices.extend(local_indices.iter().map(|i| i + base));
+            part.positions.extend(positions);
+            let normals = attrs
+                .get("NORMAL")
+                .map(|a| self.vec3(a, &at, false))
+                .transpose()?;
+            match (p, normals, &mut part.normals) {
+                (0, n, slot) => *slot = n,
+                (_, Some(n), Some(all)) => all.extend(n),
+                (_, None, None) => {}
+                _ => {
+                    return Err(fail(
+                        "accessor",
+                        format!("{at}: NORMAL on some primitives only"),
+                    ));
+                }
+            }
+            let surface = self.surface(attrs, mat, &at, count, images)?;
+            part.surface = match (
+                p,
+                surface,
+                std::mem::replace(&mut part.surface, Surface::Plain),
+            ) {
+                (0, s, _) => s,
+                (_, Surface::Plain, Surface::Plain) => Surface::Plain,
+                (_, Surface::Colors(c), Surface::Colors(mut all)) => {
+                    all.extend(c);
+                    Surface::Colors(all)
+                }
+                (_, Surface::Texture { uv, .. }, Surface::Texture { uv: mut all, image }) => {
+                    all.extend(uv);
+                    Surface::Texture { uv: all, image }
+                }
+                _ => {
+                    return Err(fail(
+                        "accessor",
+                        format!("{at}: primitives differ in colours/texture"),
+                    ));
+                }
+            };
+        }
+        if part.positions.is_empty() {
+            return Err(fail(
+                "accessor",
+                format!("node {n}: mesh without primitives"),
+            ));
+        }
+        if let Some(m) = material {
+            let mat = self.entry("materials", &Json::Num(m), "primitive material")?;
+            let pbr = mat.get("pbrMetallicRoughness");
+            part.base_color = floats(
+                pbr.and_then(|p| p.get("baseColorFactor")),
+                [1.0; 4],
+                "baseColorFactor",
+            )?;
+        }
+        transform(&mut part, world);
+        Ok(part)
+    }
+
+    fn surface(
+        &self,
+        attrs: &Json,
+        mat: Option<f64>,
+        at: &str,
+        count: usize,
+        images: &mut [Option<Image>],
+    ) -> Result<Surface, String> {
+        let tex = match mat {
+            Some(m) => self
+                .entry("materials", &Json::Num(m), "primitive material")?
+                .get("pbrMetallicRoughness")
+                .and_then(|p| p.get("baseColorTexture")),
+            None => None,
+        };
+        let colors = attrs.get("COLOR_0");
+        match (colors, tex) {
+            (Some(_), Some(_)) => Err(fail(
+                "color_and_texture",
+                format!("{at}: COLOR_0 and a base texture; use one"),
+            )),
+            (Some(c), None) => {
+                let (v, k) = self.floats(c, &["VEC3", "VEC4"], at)?;
+                Ok(Surface::Colors(
+                    v.chunks_exact(k)
+                        .map(|c| [c[0], c[1], c[2], if k == 4 { c[3] } else { 1.0 }])
+                        .collect(),
+                ))
+                .and_then(|s| check_len(s, count, at))
+            }
+            (None, Some(t)) => {
+                if num(t.get("texCoord"), 0.0) != 0.0 {
+                    return Err(fail(
+                        "texture",
+                        format!("{at}: base texture must use TEXCOORD_0"),
+                    ));
+                }
+                let uv = attrs.get("TEXCOORD_0").ok_or_else(|| {
+                    fail("texture", format!("{at}: base texture without TEXCOORD_0"))
+                })?;
+                let (v, _) = self.floats(uv, &["VEC2"], at)?;
+                let texture = self.entry(
+                    "textures",
+                    t.get("index").unwrap_or(&Json::Null),
+                    "baseColorTexture",
+                )?;
+                if texture
+                    .get("extensions")
+                    .and_then(|e| e.get("EXT_texture_webp"))
+                    .is_some()
+                {
+                    return Err(fail("webp", format!("{at}: EXT_texture_webp")));
+                }
+                let source = texture
+                    .get("source")
+                    .ok_or_else(|| fail("texture", format!("{at}: texture without source")))?;
+                let i = index(source, images.len(), "images", "texture source")?;
+                // Parts often share one texture; decode it once.
+                let image = match &images[i] {
+                    Some(img) => img.clone(),
+                    None => {
+                        let img = self.image(i, at)?;
+                        images[i] = Some(img.clone());
+                        img
+                    }
+                };
+                let uv = v.as_chunks::<2>().0.to_vec();
+                check_len(Surface::Texture { uv, image }, count, at)
+            }
+            (None, None) => Ok(Surface::Plain),
+        }
+    }
+
+    fn image(&self, i: usize, at: &str) -> Result<Image, String> {
+        let img = &self.list("images")[i];
+        match img.get("mimeType").and_then(Json::as_str) {
+            Some("image/png") => {}
+            Some("image/webp") => return Err(fail("webp", format!("{at}: image {i} is WebP"))),
+            other => {
+                return Err(fail(
+                    "texture",
+                    format!(
+                        "{at}: image {i} is {}, only PNG",
+                        other.unwrap_or("untyped")
+                    ),
+                ));
+            }
+        }
+        let view = img
+            .get("bufferView")
+            .ok_or_else(|| fail("texture", format!("{at}: image {i} without bufferView")))?;
+        let (bytes, _) = self.view(view, at)?;
+        image::decode(bytes).map_err(|e| fail("texture", format!("{at}: image {i}: {e}")))
+    }
+
+    /// Bytes of a buffer view and its stride.
+    fn view(&self, v: &Json, at: &str) -> Result<(&'a [u8], Option<usize>), String> {
+        let view = self.entry("bufferViews", v, "accessor")?;
+        if num(view.get("buffer"), 0.0) != 0.0 {
+            return Err(fail(
+                "external_uri",
+                format!("{at}: only buffer 0 (the BIN chunk)"),
+            ));
+        }
+        let off = num(view.get("byteOffset"), 0.0) as usize;
+        let len = num(view.get("byteLength"), -1.0);
+        if len < 0.0 {
+            return Err(fail(
+                "accessor",
+                format!("{at}: bufferView without byteLength"),
+            ));
+        }
+        let bytes = self
+            .bin
+            .get(off..off.saturating_add(len as usize))
+            .ok_or_else(|| {
+                fail(
+                    "accessor",
+                    format!("{at}: bufferView runs past the BIN chunk"),
+                )
+            })?;
+        Ok((
+            bytes,
+            view.get("byteStride")
+                .and_then(Json::as_f64)
+                .map(|s| s as usize),
+        ))
+    }
+
+    /// Element bytes of an accessor: (component type, components, normalized, elements).
+    fn elements(&self, a: &Json, types: &[&str], at: &str) -> Result<Elements<'a>, String> {
+        let acc = self.entry("accessors", a, "attribute")?;
+        if acc.get("sparse").is_some() {
+            return Err(fail("sparse", format!("{at}: sparse accessor")));
+        }
+        let ty = acc.get("type").and_then(Json::as_str).unwrap_or("");
+        if !types.contains(&ty) {
+            return Err(fail(
+                "accessor",
+                format!("{at}: type {ty}, expected {}", types.join(" or ")),
+            ));
+        }
+        let comps = match ty {
+            "SCALAR" => 1,
+            "VEC2" => 2,
+            "VEC3" => 3,
+            _ => 4,
+        };
+        let comp = num(acc.get("componentType"), 0.0);
+        let size = match comp as u32 {
+            5120 | 5121 => 1,
+            5122 | 5123 => 2,
+            5125 | 5126 => 4,
+            other => return Err(fail("accessor", format!("{at}: component type {other}"))),
+        };
+        let count = num(acc.get("count"), 0.0) as usize;
+        let elem = comps * size;
+        let view = acc
+            .get("bufferView")
+            .ok_or_else(|| fail("accessor", format!("{at}: accessor without bufferView")))?;
+        let (bytes, stride) = self.view(view, at)?;
+        let stride = stride.unwrap_or(elem);
+        let off = num(acc.get("byteOffset"), 0.0) as usize;
+        if stride < elem {
+            return Err(fail(
+                "accessor",
+                format!("{at}: byteStride smaller than an element"),
+            ));
+        }
+        let mut out = Vec::with_capacity(count);
+        for k in 0..count {
+            let s = off + k * stride;
+            out.push(bytes.get(s..s + elem).ok_or_else(|| {
+                fail(
+                    "accessor",
+                    format!("{at}: accessor runs past its bufferView"),
+                )
+            })?);
+        }
+        let normalized = acc
+            .get("normalized")
+            .and_then(Json::as_bool)
+            .unwrap_or(false);
+        Ok((comp, comps, normalized, out))
+    }
+
+    /// Floats of an accessor: f32, or normalized u8/u16 (and i8/i16).
+    fn floats(&self, a: &Json, types: &[&str], at: &str) -> Result<(Vec<f32>, usize), String> {
+        let (comp, comps, normalized, elems) = self.elements(a, types, at)?;
+        if comp != FLOAT && !normalized {
+            return Err(fail(
+                "accessor",
+                format!("{at}: integer data must be normalized"),
+            ));
+        }
+        let mut v = Vec::with_capacity(elems.len() * comps);
+        for e in elems {
+            match comp as u32 {
+                5126 => v.extend(e.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b))),
+                5121 => v.extend(e.iter().map(|&b| f32::from(b) / 255.0)),
+                5123 => v.extend(
+                    e.as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|b| f32::from(u16::from_le_bytes(*b)) / 65_535.0),
+                ),
+                // Signed normalized: -128 and -127 both map to -1.
+                5120 => v.extend(
+                    e.iter()
+                        .map(|&b| (f32::from(b as i8) / 127.0).clamp(-1.0, 1.0)),
+                ),
+                5122 => v.extend(
+                    e.as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|b| (f32::from(i16::from_le_bytes(*b)) / 32_767.0).clamp(-1.0, 1.0)),
+                ),
+                other => {
+                    return Err(fail(
+                        "accessor",
+                        format!("{at}: component type {other} for floats"),
+                    ));
+                }
+            }
+        }
+        Ok((v, comps))
+    }
+
+    fn vec3(&self, a: &Json, at: &str, position: bool) -> Result<Vec<[f32; 3]>, String> {
+        let (comp, ..) = self.elements(a, &["VEC3"], at)?;
+        if comp != FLOAT {
+            let what = if position { "POSITION" } else { "NORMAL" };
+            return Err(fail("accessor", format!("{at}: {what} must be f32")));
+        }
+        let (v, _) = self.floats(a, &["VEC3"], at)?;
+        Ok(v.as_chunks::<3>().0.to_vec())
+    }
+
+    fn indices(&self, a: &Json, count: usize, at: &str) -> Result<Vec<u32>, String> {
+        let (comp, _, _, elems) = self.elements(a, &["SCALAR"], at)?;
+        let read = |e: &[u8]| match comp as u32 {
+            5121 => Ok(u32::from(e[0])),
+            5123 => Ok(u32::from(u16::from_le_bytes([e[0], e[1]]))),
+            5125 => Ok(u32::from_le_bytes([e[0], e[1], e[2], e[3]])),
+            other => Err(fail(
+                "accessor",
+                format!("{at}: indices of component type {other}"),
+            )),
+        };
+        elems
+            .into_iter()
+            .map(|e| {
+                read(e).and_then(|i| {
+                    if (i as usize) < count {
+                        Ok(i)
+                    } else {
+                        Err(fail(
+                            "accessor",
+                            format!("{at}: index {i} past {count} vertices"),
+                        ))
+                    }
+                })
+            })
+            .collect()
+    }
+}
+
+fn check_len(s: Surface, count: usize, at: &str) -> Result<Surface, String> {
+    let len = match &s {
+        Surface::Plain => count,
+        Surface::Colors(c) => c.len(),
+        Surface::Texture { uv, .. } => uv.len(),
+    };
+    if len == count {
+        Ok(s)
+    } else {
+        Err(fail(
+            "accessor",
+            format!("{at}: {len} values for {count} vertices"),
+        ))
+    }
+}
+
+/// Moves a part into model space; normals by the cofactor matrix (inverse transpose up to scale).
+fn transform(part: &mut MeshPart, m: &Mat) {
+    if *m == IDENTITY {
+        return;
+    }
+    for p in &mut part.positions {
+        let [x, y, z] = *p;
+        *p = [0, 1, 2].map(|r| m[r] * x + m[4 + r] * y + m[8 + r] * z + m[12 + r]);
+    }
+    let a = |r: usize, c: usize| m[c * 4 + r];
+    // Cofactor matrix of the upper 3x3: rows of the result are cross products of columns.
+    let col = |c: usize| [a(0, c), a(1, c), a(2, c)];
+    let cross = |u: [f32; 3], v: [f32; 3]| {
+        [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ]
+    };
+    let cof = [
+        cross(col(1), col(2)),
+        cross(col(2), col(0)),
+        cross(col(0), col(1)),
+    ];
+    let det: f32 = (0..3).map(|i| col(0)[i] * cof[0][i]).sum();
+    let sign = if det < 0.0 { -1.0 } else { 1.0 };
+    if let Some(normals) = &mut part.normals {
+        for n in normals {
+            let v =
+                [0, 1, 2].map(|r| sign * (cof[0][r] * n[0] + cof[1][r] * n[1] + cof[2][r] * n[2]));
+            let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+            if len > 0.0 {
+                *n = v.map(|x| x / len);
+            }
+        }
+    }
+    if det < 0.0 {
+        // A mirror turns the winding; swap two corners to keep counter-clockwise fronts.
+        for t in part.indices.as_chunks_mut::<3>().0 {
+            t.swap(1, 2);
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    /// Builds small GLB files in tests: data goes into one BIN chunk, the JSON is written by hand.
+    #[derive(Default)]
+    pub(crate) struct Glb {
+        bin: Vec<u8>,
+        views: Vec<String>,
+        accessors: Vec<String>,
+    }
+
+    impl Glb {
+        /// Adds raw bytes as a buffer view; returns its index.
+        pub(crate) fn view(&mut self, bytes: &[u8]) -> usize {
+            while !self.bin.len().is_multiple_of(4) {
+                self.bin.push(0);
+            }
+            self.views.push(format!(
+                r#"{{"buffer":0,"byteOffset":{},"byteLength":{}}}"#,
+                self.bin.len(),
+                bytes.len()
+            ));
+            self.bin.extend_from_slice(bytes);
+            self.views.len() - 1
+        }
+
+        /// Adds an accessor over new data; `extra` is spliced into its JSON.
+        pub(crate) fn acc(
+            &mut self,
+            bytes: &[u8],
+            comp: u32,
+            ty: &str,
+            count: usize,
+            extra: &str,
+        ) -> usize {
+            let v = self.view(bytes);
+            let extra = if extra.is_empty() {
+                String::new()
+            } else {
+                format!(",{extra}")
+            };
+            self.accessors.push(format!(
+                r#"{{"bufferView":{v},"componentType":{comp},"type":"{ty}","count":{count}{extra}}}"#
+            ));
+            self.accessors.len() - 1
+        }
+
+        pub(crate) fn f32s(&mut self, v: &[f32], ty: &str) -> usize {
+            let n = match ty {
+                "VEC2" => 2,
+                "VEC3" => 3,
+                _ => 4,
+            };
+            let bytes: Vec<u8> = v.iter().flat_map(|f| f.to_le_bytes()).collect();
+            self.acc(&bytes, 5126, ty, v.len() / n, "")
+        }
+
+        /// The GLB file; `rest` holds the other top-level members (nodes, meshes, ...).
+        pub(crate) fn build(&self, rest: &str) -> Vec<u8> {
+            let mut json = format!(
+                r#"{{"asset":{{"version":"2.0"}},"buffers":[{{"byteLength":{}}}],"bufferViews":[{}],"accessors":[{}]{}{rest}}}"#,
+                self.bin.len(),
+                self.views.join(","),
+                self.accessors.join(","),
+                if rest.is_empty() { "" } else { "," }
+            )
+            .into_bytes();
+            while !json.len().is_multiple_of(4) {
+                json.push(b' ');
+            }
+            let mut bin = self.bin.clone();
+            while !bin.len().is_multiple_of(4) {
+                bin.push(0);
+            }
+            let mut out = b"glTF".to_vec();
+            out.extend(2u32.to_le_bytes());
+            out.extend(((12 + 8 + json.len() + 8 + bin.len()) as u32).to_le_bytes());
+            out.extend((json.len() as u32).to_le_bytes());
+            out.extend(0x4E4F_534Au32.to_le_bytes());
+            out.extend(json);
+            out.extend((bin.len() as u32).to_le_bytes());
+            out.extend(0x004E_4942u32.to_le_bytes());
+            out.extend(bin);
+            out
+        }
+    }
+
+    const TRI: [f32; 9] = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+    const UP: [f32; 9] = [0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0];
+
+    fn png_bytes() -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut enc = png::Encoder::new(&mut out, 1, 1);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.write_header()
+            .unwrap()
+            .write_image_data(&[10, 20, 30, 40])
+            .unwrap();
+        out
+    }
+
+    /// Two parts: `Koerper` with u8 colours (VEC3) and u16 indices, `Wasser` with UV and PNG
+    /// texture, a ripple, a parent with translation and a rotated child.
+    pub(crate) fn two_parts() -> Vec<u8> {
+        let mut g = Glb::default();
+        let pos = g.f32s(&TRI, "VEC3");
+        let idx = g.acc(&[0, 0, 1, 0, 2, 0], 5123, "SCALAR", 3, "");
+        let col = g.acc(
+            &[255, 0, 0, 0, 255, 0, 0, 0, 255],
+            5121,
+            "VEC3",
+            3,
+            r#""normalized":true"#,
+        );
+        let pos2 = g.f32s(&TRI, "VEC3");
+        let nrm = g.f32s(&UP, "VEC3");
+        let uv = g.f32s(&[0.0, 0.0, 1.0, 0.0, 0.0, 1.0], "VEC2");
+        let img = g.view(&png_bytes());
+        g.build(&format!(
+            r#""scene":0,"scenes":[{{"nodes":[0]}}],
+            "nodes":[
+              {{"name":"Koerper","mesh":0,"translation":[10,0,0],"children":[1]}},
+              {{"name":"Wasser","mesh":1,"rotation":[0,0,0.70710677,0.70710677],
+                "extras":{{"knorke.anim":"ripple","amplitude":0.5,"frequency":2}}}}],
+            "meshes":[
+              {{"primitives":[{{"attributes":{{"POSITION":{pos},"COLOR_0":{col}}},"indices":{idx}}}]}},
+              {{"primitives":[{{"attributes":{{"POSITION":{pos2},"NORMAL":{nrm},"TEXCOORD_0":{uv}}},"material":0}}]}}],
+            "materials":[{{"pbrMetallicRoughness":{{"baseColorFactor":[1,0.5,0.25,1],
+               "baseColorTexture":{{"index":0}},"metallicRoughnessTexture":{{"index":0}}}}}}],
+            "textures":[{{"source":0}}],
+            "images":[{{"bufferView":{img},"mimeType":"image/png"}}]"#
+        ))
+    }
+
+    fn close(a: [f32; 3], b: [f32; 3]) -> bool {
+        a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-6)
+    }
+
+    #[test]
+    fn parts_colors_texture_transform_anim() {
+        let m = decode(&two_parts(), "t").unwrap();
+        assert!(m.notes.is_empty());
+        let [k, w] = &m.parts[..] else {
+            panic!("{} parts", m.parts.len())
+        };
+        assert_eq!((k.name.as_str(), w.name.as_str()), ("Koerper", "Wasser"));
+        assert_eq!(
+            k.positions,
+            vec![[10.0, 0.0, 0.0], [11.0, 0.0, 0.0], [10.0, 1.0, 0.0]]
+        );
+        assert_eq!(k.indices, vec![0, 1, 2]);
+        assert_eq!(
+            k.surface,
+            Surface::Colors(vec![
+                [1.0, 0.0, 0.0, 1.0],
+                [0.0, 1.0, 0.0, 1.0],
+                [0.0, 0.0, 1.0, 1.0]
+            ])
+        );
+        assert_eq!((k.base_color, k.anim, &k.normals), ([1.0; 4], None, &None));
+        // The child turns 90 degrees about z and inherits the parent's translation.
+        assert!(close(w.positions[1], [10.0, 1.0, 0.0]), "{:?}", w.positions);
+        assert!(close(w.positions[2], [9.0, 0.0, 0.0]), "{:?}", w.positions);
+        assert_eq!(w.indices, vec![0, 1, 2]);
+        assert!(close(w.normals.as_ref().unwrap()[0], [0.0, 0.0, 1.0]));
+        assert_eq!(w.base_color, [1.0, 0.5, 0.25, 1.0]);
+        assert_eq!(
+            w.anim,
+            Some(Anim::Ripple {
+                amplitude: 0.5,
+                frequency: 2.0
+            })
+        );
+        let Surface::Texture { uv, image } = &w.surface else {
+            panic!("{:?}", w.surface)
+        };
+        assert_eq!(uv, &vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]);
+        assert_eq!(
+            (image.width, image.height, image.rgba.clone()),
+            (1, 1, vec![10, 20, 30, 40])
+        );
+    }
+
+    #[test]
+    fn matrix_mirror_u32_indices_uv_scroll_and_unknown_anim() {
+        let mut g = Glb::default();
+        let pos = g.f32s(&TRI, "VEC3");
+        let nrm = g.f32s(&UP, "VEC3");
+        let idx: Vec<u8> = [0u32, 1, 2].iter().flat_map(|i| i.to_le_bytes()).collect();
+        let idx = g.acc(&idx, 5125, "SCALAR", 3, "");
+        let col: Vec<u8> = [65_535u16, 0, 0, 32_768]
+            .iter()
+            .flat_map(|c| c.to_le_bytes())
+            .collect();
+        let col = g.acc(&col.repeat(3), 5123, "VEC4", 3, r#""normalized":true"#);
+        let pos2 = g.f32s(&TRI, "VEC3");
+        let glb = g.build(&format!(
+            r#""nodes":[
+              {{"mesh":0,"matrix":[-2,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1],
+                "extras":{{"knorke.anim":"uv_scroll","speed":[0.25,-1]}}}},
+              {{"name":"Rauch","mesh":1,"extras":{{"knorke.anim":"smoke"}}}}],
+            "meshes":[
+              {{"name":"Spiegel","primitives":[{{"attributes":{{"POSITION":{pos},"NORMAL":{nrm},"COLOR_0":{col}}},"indices":{idx}}}]}},
+              {{"primitives":[{{"attributes":{{"POSITION":{pos2}}}}}]}}]"#
+        ));
+        let m = decode(&glb, "t").unwrap();
+        let [s, r] = &m.parts[..] else { panic!() };
+        // No scene: root nodes in file order; mesh name as fallback.
+        assert_eq!(s.name, "Spiegel");
+        assert_eq!(
+            s.positions,
+            vec![[0.0, 0.0, 0.0], [-2.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
+        );
+        // The mirror keeps the normal on +z but turns the winding back.
+        assert!(close(s.normals.as_ref().unwrap()[0], [0.0, 0.0, 1.0]));
+        assert_eq!(s.indices, vec![0, 2, 1]);
+        let Surface::Colors(c) = &s.surface else {
+            panic!()
+        };
+        assert_eq!(c[0], [1.0, 0.0, 0.0, 32_768.0 / 65_535.0]);
+        assert_eq!(
+            s.anim,
+            Some(Anim::UvScroll {
+                speed: [0.25, -1.0]
+            })
+        );
+        // No indices: vertices in order. Unknown anim: warning, part static.
+        assert_eq!(
+            (r.indices.clone(), r.surface.clone(), r.anim),
+            (vec![0, 1, 2], Surface::Plain, None)
+        );
+        assert_eq!(m.notes.len(), 1);
+        assert_eq!(m.notes[0].code, ANIM);
+        assert!(
+            m.notes[0].message.contains("smoke"),
+            "{}",
+            m.notes[0].message
+        );
+    }
+
+    #[test]
+    fn primitives_with_one_material_merge() {
+        let mut g = Glb::default();
+        let a = g.f32s(&TRI, "VEC3");
+        let b = g.f32s(&TRI, "VEC3");
+        let glb = g.build(&format!(
+            r#""nodes":[{{"name":"p","mesh":0}}],"meshes":[{{"primitives":[
+              {{"attributes":{{"POSITION":{a}}}}},{{"attributes":{{"POSITION":{b}}}}}]}}]"#
+        ));
+        let m = decode(&glb, "t").unwrap();
+        assert_eq!(m.parts[0].positions.len(), 6);
+        assert_eq!(m.parts[0].indices, vec![0, 1, 2, 3, 4, 5]);
+    }
+
+    /// One textured triangle part; `node`, `prim`, `attrs` and `rest` are spliced into the JSON.
+    fn variant(node: &str, prim: &str, attrs: &str, rest: &str) -> Vec<u8> {
+        let mut g = Glb::default();
+        let pos = g.f32s(&TRI, "VEC3");
+        let uv = g.f32s(&[0.0; 6], "VEC2");
+        let img = g.view(&png_bytes());
+        g.build(&format!(
+            r#""nodes":[{{"mesh":0{node}}}],
+            "meshes":[{{"primitives":[{{"attributes":{{"POSITION":{pos},"TEXCOORD_0":{uv}{attrs}}},"material":0{prim}}}]}}],
+            "materials":[{{"pbrMetallicRoughness":{{"baseColorTexture":{{"index":0}}}}}}],
+            "textures":[{{"source":0}}],
+            "images":[{{"bufferView":{img},"mimeType":"image/png"}}]{rest}"#
+        ))
+    }
+
+    /// The reason in backticks of a decode error.
+    fn reason(bytes: &[u8]) -> String {
+        let e = decode(bytes, "t").unwrap_err();
+        e.split('`').nth(1).unwrap_or("").to_owned()
+    }
+
+    #[test]
+    fn each_decode_reason() {
+        assert!(decode(&variant("", "", "", r#","extras":{}"#), "t").is_ok());
+        let cases = [
+            (
+                variant("", "", "", r#","extensionsUsed":["EXT_texture_webp"]"#),
+                "webp",
+            ),
+            (
+                variant(
+                    "",
+                    "",
+                    "",
+                    r#","extensionsRequired":["KHR_draco_mesh_compression"]"#,
+                ),
+                "extension",
+            ),
+            (variant(r#","skin":0"#, "", "", ""), "skinning"),
+            (variant("", "", r#","JOINTS_0":0"#, ""), "skinning"),
+            (
+                variant("", "", "", r#","skins":[{"joints":[0]}]"#),
+                "skinning",
+            ),
+            (
+                variant("", r#","targets":[{"POSITION":0}]"#, "", ""),
+                "morph_targets",
+            ),
+            (variant(r#","weights":[1]"#, "", "", ""), "morph_targets"),
+            (
+                variant(
+                    "",
+                    "",
+                    "",
+                    r#","animations":[{"channels":[],"samplers":[]}]"#,
+                ),
+                "gltf_animation",
+            ),
+            (variant("", r#","mode":1"#, "", ""), "mode"),
+            (variant("", "", r#","COLOR_0":0"#, ""), "color_and_texture"),
+            (
+                variant(r#","extras":{"knorke.anim":"ripple"}"#, "", "", ""),
+                "anim",
+            ),
+            (
+                variant(
+                    r#","extras":{"knorke.anim":"uv_scroll","speed":[1]}"#,
+                    "",
+                    "",
+                    "",
+                ),
+                "anim",
+            ),
+            (variant(r#","children":[0]"#, "", "", ""), "nodes"),
+        ];
+        for (bytes, want) in cases {
+            assert_eq!(reason(&bytes), want, "{}", decode(&bytes, "t").unwrap_err());
+        }
+        // Replacements inside the JSON chunk of a valid file; the container is rebuilt.
+        let edit = |from: &str, to: &str| {
+            let good = variant("", "", "", "");
+            let len = u32::from_le_bytes([good[12], good[13], good[14], good[15]]) as usize;
+            let json = String::from_utf8(good[20..20 + len].to_vec()).unwrap();
+            assert!(json.contains(from), "{from}");
+            let mut json = json.trim_end().replacen(from, to, 1).into_bytes();
+            while !json.len().is_multiple_of(4) {
+                json.push(b' ');
+            }
+            let bin = &good[20 + len..];
+            let mut out = good[..8].to_vec();
+            out.extend(((12 + 8 + json.len() + bin.len()) as u32).to_le_bytes());
+            out.extend((json.len() as u32).to_le_bytes());
+            out.extend(&good[16..20]);
+            out.extend(json);
+            out.extend(bin);
+            out
+        };
+        assert_eq!(reason(&edit("image/png", "image/webp")), "webp");
+        assert_eq!(reason(&edit("image/png", "image/gif")), "texture");
+        assert_eq!(
+            reason(&edit(
+                "{\"byteLength\":",
+                "{\"uri\":\"a.bin\",\"byteLength\":"
+            )),
+            "external_uri"
+        );
+    }
+
+    #[test]
+    fn more_decode_reasons() {
+        let mut g = Glb::default();
+        let pos = g.f32s(&TRI, "VEC3");
+        let sparse = g.acc(&[0; 36], 5126, "VEC3", 3, r#""sparse":{"count":1}"#);
+        let bad_idx = g.acc(&[0, 1, 7], 5121, "SCALAR", 3, "");
+        let ints = g.acc(&[0; 9], 5121, "VEC3", 3, "");
+        let build = |g: &Glb, attrs: String, more: &str| {
+            g.build(&format!(
+                r#""nodes":[{{"mesh":0}}],"meshes":[{{"primitives":[{{"attributes":{{{attrs}}}{more}}}]}}],"materials":[{{}},{{}}]"#
+            ))
+        };
+        assert_eq!(
+            reason(&build(&g, format!(r#""POSITION":{sparse}"#), "")),
+            "sparse"
+        );
+        assert_eq!(
+            reason(&build(
+                &g,
+                format!(r#""POSITION":{pos}"#),
+                &format!(r#","indices":{bad_idx}"#)
+            )),
+            "accessor"
+        );
+        assert_eq!(
+            reason(&build(
+                &g,
+                format!(r#""POSITION":{pos},"COLOR_0":{ints}"#),
+                ""
+            )),
+            "accessor"
+        );
+        assert_eq!(
+            reason(&build(&g, format!(r#""POSITION":{ints}"#), "")),
+            "accessor"
+        );
+        assert_eq!(
+            reason(&build(
+                &g,
+                format!(r#""POSITION":{pos}"#),
+                &format!(r#","material":0}},{{"attributes":{{"POSITION":{pos}}},"material":1"#)
+            )),
+            "multiple_materials"
+        );
+        // A base texture without TEXCOORD_0.
+        let t = g.build(&format!(
+            r#""nodes":[{{"mesh":0}}],"meshes":[{{"primitives":[{{"attributes":{{"POSITION":{pos}}},"material":0}}]}}],
+            "materials":[{{"pbrMetallicRoughness":{{"baseColorTexture":{{"index":0}}}}}}],"textures":[{{"source":0}}],"images":[{{"bufferView":0,"mimeType":"image/png"}}]"#
+        ));
+        assert_eq!(reason(&t), "texture");
+        assert_eq!(
+            reason(&g.build(r#""images":[{"uri":"tex.png"}]"#)),
+            "external_uri"
+        );
+        // Container and JSON.
+        assert_eq!(reason(b"glTF\x01\0\0\0"), "not_glb");
+        assert_eq!(reason(b"PK\x03\x04 a zip"), "not_glb");
+        let mut broken = g.build("");
+        let at = broken.iter().position(|&b| b == b'{').unwrap();
+        broken[at] = b'[';
+        assert_eq!(reason(&broken), "json");
+        let full = g.build("");
+        assert_eq!(reason(&full[..full.len() - 5]), "not_glb");
+    }
+}

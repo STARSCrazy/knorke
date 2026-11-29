@@ -1,4 +1,4 @@
-//! Small asset system (ADR 0023): images and sounds by id from a folder.
+//! Small asset system (ADR 0023): images, sounds and meshes (ADR 0028) by id from a folder.
 //!
 //! An [`AssetId`] is a relative path in one fixed spelling (`sprites/guard`, no extension).
 //! [`Folder`] finds the file with exactly that spelling on every system, so a file that
@@ -8,6 +8,8 @@
 
 mod id;
 mod image;
+mod json;
+mod mesh;
 mod wav;
 
 use knorke_types::{Diagnostic, DiagnosticCode};
@@ -15,6 +17,7 @@ use std::path::{Path, PathBuf};
 
 pub use id::AssetId;
 pub use image::Image;
+pub use mesh::{ANIM, Anim, Mesh, MeshPart, Surface};
 pub use wav::Sound;
 
 /// No file belongs to the id.
@@ -53,6 +56,12 @@ impl Folder {
     pub fn sound(&self, id: &str) -> Result<Sound, Diagnostic> {
         let (id, bytes) = self.read(id, "wav")?;
         wav::decode(&bytes).map_err(|e| decode_error(&id, &e))
+    }
+
+    /// Loads `<id>.glb` in the subset `knorke-mesh/1` (ADR 0028; format table at [`Mesh`]). Unknown animation kinds come back as warnings in [`Mesh::notes`].
+    pub fn mesh(&self, id: &str) -> Result<Mesh, Diagnostic> {
+        let (id, bytes) = self.read(id, "glb")?;
+        mesh::decode(&bytes, id.as_str()).map_err(|e| decode_error(&id, &e))
     }
 
     /// Raw bytes of `<id>.<ext>`, for formats decoded elsewhere (e.g. fonts, ADR 0025).
@@ -214,6 +223,29 @@ mod tests {
                 .unwrap_err()
                 .code,
             MISSING
+        );
+    }
+
+    #[test]
+    fn mesh_by_id() {
+        let f = folder("mesh");
+        std::fs::create_dir_all(f.root().join("models")).unwrap();
+        write(&f, "models/wandbrunnen.glb", &mesh::tests::two_parts());
+        let m = f.mesh("models/wandbrunnen").unwrap();
+        assert_eq!(m.parts.len(), 2);
+        write(&f, "models/Fass.glb", &mesh::tests::two_parts());
+        assert_eq!(f.mesh("models/fass").unwrap_err().code, CASE);
+        assert_eq!(f.mesh("models/Fass").unwrap_err().code, BAD_ID);
+        assert_eq!(f.mesh("models/wandbrunnen.glb").unwrap_err().code, MISSING);
+        assert_eq!(f.mesh("models/tisch").unwrap_err().code, MISSING);
+        write(&f, "models/kaputt.glb", b"glTF broken");
+        let e = f.mesh("models/kaputt").unwrap_err();
+        assert_eq!(e.code, DECODE);
+        assert!(
+            e.message
+                .starts_with("asset `models/kaputt`: GLB `not_glb`"),
+            "{}",
+            e.message
         );
     }
 }

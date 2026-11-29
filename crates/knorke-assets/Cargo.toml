@@ -1,6 +1,6 @@
 [package]
 name = "knorke-assets"
-description = "Small asset system for the Knorke Engine: images and sounds by case-exact id from a folder (ADR 0023)."
+description = "Small asset system for the Knorke Engine: images, sounds and meshes by case-exact id from a folder (ADR 0023, 0028)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
