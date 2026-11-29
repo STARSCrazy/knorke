@@ -28,3 +28,4 @@ Bindend für alle Änderungen (`CLAUDE.md`). Neue Grundsatzentscheidung → neue
 | [0022](0022-fenster-echtzeit-eingabe-sdl3.md) | Fenster, Echtzeit-Schleife und Eingabe auf SDL3: `knorke-host` und `knorke-input` als oberste, abnehmbare Schicht | angenommen 2026-11-28 (Schritte 1–8 umgesetzt) |
 | [0023](0023-kleines-asset-system.md) | Kleines Asset-System: PNG und WAV über IDs aus einem Ordner | vorgeschlagen 2026-11-28 (Fragen entschieden, Umsetzung offen) |
 | [0028](0028-meshes-als-assets-aus-relicforge.md) | Meshes als Assets: GLB-Teilmenge `knorke-mesh/1` aus RelicForge, `Folder::mesh` | angenommen 2026-11-29, Schritte 1–2 umgesetzt (Schritt 3 mit 3D-1) |
+| [0029](0029-handgezeichneter-pixel-look-fuer-meshes.md) | Handgezeichneter Pixel-Look für detaillierte Meshes: groß rendern, `knorke_render::pixelate` verkleinert mit Kontrast, Merkmalen, Palette | angenommen 2026-11-29, umgesetzt |

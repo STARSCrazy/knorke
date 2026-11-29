@@ -125,6 +125,8 @@ impl From<PR_Options> for Options {
             outline_depth: o.outline_depth,
             outline_normal: o.outline_normal,
             outline_color: o.outline_color,
+            // The C interface keeps flat outlines (ABI unchanged).
+            outline_mix: 1.0,
             pick: o.pick != 0,
             draw_distance: o.draw_distance,
             texture_lod: o.texture_lod != 0,

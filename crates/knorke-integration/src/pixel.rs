@@ -199,6 +199,8 @@ pub struct Options {
     pub outline_normal: f32,
     /// Outline colour.
     pub outline_color: u32,
+    /// Share of the outline colour in an outline pixel (1 = flat colour).
+    pub outline_mix: f32,
     /// Record per pixel what was drawn, for `pick`.
     pub pick: bool,
     /// Grid cells farther than this are skipped; 0 = no limit.
@@ -248,6 +250,7 @@ impl Default for Options {
             outline_depth: r.outline_depth,
             outline_normal: r.outline_normal,
             outline_color: r.outline_color,
+            outline_mix: r.outline_mix,
             pick: r.pick,
             draw_distance: r.draw_distance,
             texture_lod: r.texture_lod,
@@ -283,6 +286,7 @@ impl Options {
             outline_depth: self.outline_depth,
             outline_normal: self.outline_normal,
             outline_color: self.outline_color,
+            outline_mix: self.outline_mix,
             pick: self.pick,
             draw_distance: self.draw_distance,
             texture_lod: self.texture_lod,

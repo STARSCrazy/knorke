@@ -612,6 +612,7 @@ Details in den ADRs unter `docs/adr/`, Inventuren unter `docs/inventory/`. **Aus
 | Fingerprint auf `wasm32-wasip1` lokal belegt (Node/V8, `xtask/wasi-run.mjs`) | `knorke-contract-tests`, `xtask` | 0011 |
 | Sagax-Umbau: Sagax-Umbau (`fab00c0`): Raumtypen, Wegsuche, Wahrnehmung und KI-Entscheidungen auf `knorke-grid`, `-navigation`, `-perception`, `-ai`, `-integration` verteilt. | `knorke-grid`, `-navigation`, `-perception`, `-ai`, `-integration`, `knorke-observe`, `xtask` | 0001, 0010, 0012 |
 | pixelraum migriert: pixelraum migriert: Software-Renderer, Licht und Schatten auf G-Buffer-Spalten über `Parallel`, Golden Images, Verbindung in `knorke-integration::pixel`. | `knorke-render`, `knorke-lighting`, `knorke-integration`, `knorke-contract-tests` | 0006, 0008, 0013 |
+| Handgezeichneter Pixel-Look für detaillierte Meshes (2026-11-29): `knorke_render::pixelate` (groß rendern, verkleinern mit lokalem Kontrast, dunklen Merkmalen, Farbkraft, Palette, dunklem Rand) und `Options::outline_mix` | `knorke-render` | 0029 |
 | Allgemeine 3D-Helfer aus Wizardry 7 (2026-11-28): `Camera::glide`, `Camera::ground_offset`, Tageszeit-Licht `daylight::DayCycle`. | `knorke-render`, `knorke-integration` | 0021 |
 | **Lineares Licht** im Software-Renderer (sRGB-Tabellen, Licht/Nebel/Blending linear, sRGB einmal am Ende; 51 Golden Images neu) und **Snapshots aller KI-Zustandstypen** (2026-11-23) | `knorke-render`, `knorke-lighting`, `knorke-navigation`, `knorke-ai` | 0012, 0013 |
 | `knorke-integration` mit Features je Profil: `ai` (Sagax-Verbindungscode, ADR 0012) und `pixel` (Renderer + Licht, ADR 0013), beide Standard; ein Host zieht nur die Module, die er verbindet. Tests und Beispiele hängen am jeweiligen Feature | `knorke-integration` | 0001, 0012, 0013 |
@@ -1108,5 +1109,6 @@ RelicForge (`D:\Entwicklung\RelicForge`, eigenes Repo, entschieden von Manuel 20
 | Punkt | Status |
 |---|---|
 | Austauschformat GLB-Teilmenge `knorke-mesh/1` + `Folder::mesh` in `knorke-assets` (ADR 0028) | erledigt 2026-11-29 (Schritte 1–2) – entschieden (Manuel): eigener JSON-Leser statt `serde_json`, Laden vor 3D-1; Wandbrunnen aus RelicForge lädt (2 Teile, UV + PNG) |
+| Wandbrunnen im Wizardry-Look (ADR 0029): `pixelate` erledigt 2026-11-29. Offen: Pixelraster-Einrasten gegen Flimmern beim Drehen; Gesicht über kräftigere Textur in RelicForge; Mesh in der Szene (ADR 0028 Schritt 3) | teils erledigt, Rest offen |
 | Szenen-Komponente mit Mesh-ID, Teile im Renderer | offen – hängt an 3D-1 (17.14) |
 | Animationsangaben `uv_scroll`/`ripple` abspielen (Wasser des Wandbrunnens) | offen – mit 17.4 |

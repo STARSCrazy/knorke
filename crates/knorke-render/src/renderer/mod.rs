@@ -78,6 +78,10 @@ pub struct Options {
     pub outline_normal: f32,
     /// Outline colour (0xRRGGBB).
     pub outline_color: u32,
+    /// Share of `outline_color` in an outline pixel (0..1); the rest is the pixel's own colour.
+    /// 1 = flat outline colour; below 1 the line keeps the hue of what it borders (a darker
+    /// "sel-out" rim, softer on detailed meshes).
+    pub outline_mix: f32,
     /// Record per pixel what was drawn, for `Renderer::pick`; off = no cost. Never changes the image.
     pub pick: bool,
     /// Grid cells farther than this (world units) are skipped; 0 = no limit.
@@ -121,6 +125,7 @@ impl Default for Options {
             outline_depth: 0.15,
             outline_normal: 0.5,
             outline_color: 0x000000,
+            outline_mix: 1.0,
             pick: false,
             draw_distance: 0.0,
             texture_lod: false,
