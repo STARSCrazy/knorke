@@ -18,7 +18,7 @@ Bindend für alle Änderungen (`CLAUDE.md`). Neue Grundsatzentscheidung → neue
 | [0011](0011-cross-platform-determinism-and-optional-features.md) | Plattformübergreifender Determinismus und abschaltbare Zusatzfeatures | angenommen (Windows und WASM lokal belegt; CI-Bestätigung Linux/ARM offen) |
 | [0012](0012-sagax-split.md) | Sagax-Neuschnitt: Grid, Navigation, Perception, AI, Integration | angenommen |
 | [0013](0013-cpu-rendering.md) | CPU-Rendering: pixelraum als `knorke-render` + `knorke-lighting` | angenommen (lineares Licht umgesetzt) |
-| [0014](0014-chiaro-port-split.md) | Chiaro-Port: Schnitt in `knorke-gpu`/`-post`/`-light2d`, Shader als getrennte Pakete pro Format (Vulkan Standard, D3D12 optional), GPU als Hauptweg | angenommen (`sdl3-sys`-Prüfung offen) |
+| [0014](0014-chiaro-port-split.md) | Chiaro-Port: Schnitt in `knorke-gpu`/`-post`/`-light2d`, Shader als getrennte Pakete pro Format (Vulkan Standard, D3D12 optional), GPU als Hauptweg | angenommen (`sdl3-sys`-Prüfung offen; ein Paket je Crate seit 2026-11-30 umgesetzt) |
 | [0015](0015-chiaro-gate-rust.md) | Chiaro-Gate bestanden: Rust wird Zielimplementierung, sichere Pass-API vor Welle 2 | angenommen |
 | [0016](0016-settings-und-warnungen.md) | Settings und Warnungen im Chiaro-Port (P18, P19) | angenommen |
 | [0017](0017-pass-plan-2d-licht.md) | Pass-Plan des 2D-Lichts, GPU-Profil in `knorke-integration` (P31) | angenommen (umgesetzt: `knorke_light2d::pass_plan`; Status nachgezogen 2026-11-30) |
@@ -34,4 +34,5 @@ Bindend für alle Änderungen (`CLAUDE.md`). Neue Grundsatzentscheidung → neue
 | 0027 | – | Nummer nicht vergeben (übersprungen) |
 | [0028](0028-meshes-als-assets-aus-relicforge.md) | Meshes als Assets: GLB-Teilmenge `knorke-mesh/1` aus RelicForge, `Folder::mesh` | angenommen 2026-11-29, Schritte 1–2 umgesetzt (Schritt 3 mit 3D-1) |
 | [0029](0029-handgezeichneter-pixel-look-fuer-meshes.md) | Handgezeichneter Pixel-Look für detaillierte Meshes: groß rendern, `knorke_render::pixelate` verkleinert mit Kontrast, Merkmalen, Palette | angenommen 2026-11-29, umgesetzt |
-| [0030](0030-querschnitts-konventionen.md) | Querschnitts-Konventionen: Fehler, Codes, Snapshot vs. `SnapshotValue`, Features, Farben, Hash, Determinismus in Mischcrates | vorgeschlagen 2026-11-30 (Claude; Bestätigung Manuel offen) |
+| [0030](0030-querschnitts-konventionen.md) | Querschnitts-Konventionen: Fehler, Codes, Snapshot vs. `SnapshotValue`, Features, Farben, Hash, Determinismus in Mischcrates | angenommen 2026-11-30 (Entscheidung an Claude delegiert) |
+| [0031](0031-spielwelt-und-profile.md) | Spielwelt und Profile: Figuren in `Slots`, Spiel als eigene Crate (`knorke-stealth`), Profil-Vertrag `knorke-game` | angenommen 2026-11-30 (Entscheidung an Claude delegiert), Schritte 1–4 umgesetzt |

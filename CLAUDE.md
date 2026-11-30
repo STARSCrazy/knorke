@@ -19,9 +19,10 @@ Gilt für Menschen und Agenten (Claude Code, Codex, andere). `AGENTS.md` verweis
 Vor jedem Abschluss alle grün, Ergebnis ehrlich berichten (auch Fehlschläge und Messwerte):
 
 ```sh
+cargo xtask shaders       # Shader-Pakete nach target/shaders, sonst überspringen die Bildtests still
 cargo fmt --all
 cargo clippy --workspace --all-targets --all-features   # 0 Warnungen
-cargo test --workspace --all-features            # zusätzlich einmal mit --release
+KNORKE_REQUIRE_GPU=1 cargo test --workspace --all-features   # zusätzlich einmal mit --release
 cargo test --workspace --no-default-features
 cargo xtask deps          # Abhängigkeitsregeln
 cargo xtask standalone    # jede Bibliothek einzeln baubar
@@ -70,6 +71,11 @@ Leistungsaussagen nur mit Messung (`cargo bench -p knorke-contract-tests`), Hard
 - Host besitzt Device, Swapchain und Frame-Takt. Module zeichnen in geliehene Command Buffer, **submitten und präsentieren nie selbst**, lesen nicht ungefragt von der GPU zurück.
 - Licht linear, Umrechnung nach sRGB genau einmal am Ende.
 
+### Spiele und Spielwelt (ADR 0031)
+- **Ein Spiel ist eine eigene Crate** (`knorke-stealth`); `knorke-integration` hält nur Klebecode zwischen Fachcrates. Werkzeuge bedienen Spiele über `knorke_game::Profile`.
+- **Figuren in `Slots<T>`**, Kennung ist das `Handle`; Entstehen/Verschwinden nur am Sync-Punkt. Was die Szene festlegt, liegt in einer festen Tabelle außerhalb des Snapshots.
+- **Shader je Crate** (ADR 0014 §3): `crates/<crate>/shaders/{src,shared,chiaro/src,compiled,chiaro/compiled}`; Includes für mehrere Crates in `knorke-gpu/shaders/shared`. Hosts laden die Pakete in `ShaderPacks`.
+
 ### Agenten-Schnittstelle (Plan 8, 17.11)
 - **Eine Schema-Quelle**: Rust-Typen erzeugen CLI, Skript-API, MCP-Adapter und Mod-Schnittstellen. CLI zuerst, MCP als dünner Adapter.
 - Agenten-Änderungen sind Command-Batches: validierbar (`CommandBuffer::pending`), replaybar, rückgängig zu machen.
@@ -88,7 +94,7 @@ Leistungsaussagen nur mit Messung (`cargo bench -p knorke-contract-tests`), Hard
 
 ### Querschnitt (ADR 0030)
 - **Fehler:** öffentliche API nie `Result<_, String>`. `Result<_, Diagnostic>`, wenn der Aufrufer nur meldet; eigenes Enum mit `to_diagnostic()`, wenn er nach Fehlerart verzweigt.
-- **Codes:** `knorke.<crate ohne knorke->.<…>`; Profile in `knorke-integration` zählen als Modul (`knorke.stealth.*`). `SnapshotError::Invalid`-Texte beginnen mit demselben Präfix.
+- **Codes:** `knorke.<crate ohne knorke->.<…>` (ein Spiel ist eine eigene Crate, z. B. `knorke.stealth.*`, ADR 0031). `SnapshotError::Invalid`-Texte beginnen mit demselben Präfix.
 - **Features:** `sdl` = Crate linkt SDL3 selbst; `gpu` = GPU-Pfade über `knorke-gpu`; `sdl-build-static` in jeder Crate, deren Tests ein Gerät öffnen; `std` für `no_std`-fähige Crates.
 - **Farben an Crate-Grenzen:** `knorke_math::{Srgba8, LinearRgba}`, auch in render, lighting und integration. `u32 0xRRGGBB` nur noch in der C-Schnittstelle (`knorke-pixel-c`), die an ihrer Grenze umrechnet (`Srgba8::from_rgb_u32`/`to_rgb_u32`). Wo die alte API kein Alpha hatte, wird es ignoriert.
 - **Eine Quelle:** Zufall aus Ganzzahlen über `knorke_types::{splitmix64, unit_f32}`, FxHash über `StableHasher`, sRGB-Kurve, `LUMA_709` und `BAYER4` aus `knorke-math`. Keine Kopien; bestehende Mischungen bleiben, weil Bilder und Fingerprint davon abhängen.

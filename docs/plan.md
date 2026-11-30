@@ -332,102 +332,36 @@ Operationen werden mit kleinen, gezielten Rückgaben versehen: Fehlercode, betro
 
 Drei Ebenen: **strukturell** (Schemas/Referenzen), **funktional** (Simulation/Invarianten/Replay), **visuell** (Screenshot, Bilddiff, gegebenenfalls Modellbewertung). Visuelle Heuristiken ersetzen keine exakten Funktionstests. Determinismus nur für entsprechend definierte CPU-/Simulationspfade versprechen, nicht bitidentisches GPU-Rendering über alle Treiber.
 
-## 9. Ziel-Workspace (nach Umstrukturierung)
+## 9. Workspace (Stand 2026-11-30)
+
+Ist-Stand; welche Crate was enthält, steht in `README.md` und in `description` der jeweiligen `Cargo.toml`. Erlaubte Abhängigkeiten: `xtask/src/deps.rs`.
 
 ```text
 knorke/
-├── Cargo.toml                    # gemeinsamer Workspace; Crates separat nutzbar
 ├── crates/
-│   ├── knorke-types/
-│   ├── knorke-math/              # nur wenn fachlich gerechtfertigt
-│   ├── knorke-gpu/               # Ergebnis Render-/Lighting-Spike
-│   ├── knorke-render/
-│   ├── knorke-lighting/
-│   ├── knorke-navigation/
-│   ├── knorke-perception/
-│   ├── knorke-ai/
-│   ├── knorke-scene/
-│   ├── knorke-runtime/
-│   ├── knorke-integration/
-│   ├── knorke-observe/
-│   ├── knorke-verify/
-│   ├── knorke-agent/
-│   ├── knorke-cli/
-│   ├── knorke-mcp/
-│   ├── knorke-ffi/               # nur benötigte Bindings
-│   └── knorke-wasm/              # nur benötigte Bindings
-├── examples/
-│   ├── ai-only/
-│   ├── navigation-only/
-│   ├── lighting-only/
-│   ├── renderer-only/
-│   ├── renderer-plus-lighting/
-│   └── agent-built-2d-game/
-├── tests/
-│   ├── contracts/
-│   ├── integration/
-│   ├── visual/
-│   └── performance/
-├── tools/
-├── docs/
-│   ├── adr/
-│   ├── schemas/
-│   ├── migration/
-│   └── architecture/
-└── reference/                  # nur Referenzartefakte, keine Runtime-Pflicht
+│   ├── knorke-types, knorke-math, knorke-observe, knorke-replay, knorke-exec   # Basis (geschlossene Abhängigkeiten)
+│   ├── knorke-runtime, knorke-scene                                            # Tick-Schleife, Szene als Text
+│   ├── knorke-grid, knorke-navigation, knorke-perception, knorke-ai            # KI (aus Sagax)
+│   ├── knorke-collision                                                        # Abfragen
+│   ├── knorke-render, knorke-lighting                                          # CPU-Pixel-Renderer (aus pixelraum)
+│   ├── knorke-gpu, knorke-light2d, knorke-post                                 # GPU-2D-Licht (aus Chiaro), je mit eigenem Shader-Paket
+│   ├── knorke-audio, knorke-audio-sdl, knorke-input, knorke-assets, knorke-text
+│   ├── knorke-integration                                                      # Klebecode zwischen Fachcrates
+│   ├── knorke-game                                                             # Profil-Vertrag und Spielwelt (ADR 0031)
+│   ├── knorke-stealth                                                          # erstes Spiel: Stealth-Hof (Profil `stealth`)
+│   ├── knorke-host                                                             # Fenster, Uhr, Gerät (SDL3), oberste Schicht
+│   └── knorke-agent                                                            # Kommandozeile `knorke`
+├── bindings/knorke-pixel-c       # C-Schnittstelle des Pixel-Renderers (ADR 0024)
+├── tests/contracts               # Vertragstests, Fingerprint, Benchmarks
+├── xtask                         # deps, standalone, shaders
+└── docs/                         # plan, stand, adr, inventory, archiv, 3d, chiaro-port
 ```
 
-**Build-Disziplin:** Jedes standalone Crate lässt sich mit minimalen Features bauen. Headless-KI erfordert **keinen** GPU-Treiber, SDL3-Build und keinen C++-Compiler. Renderer + Lighting nutzt das GPU-Backend; CLI/MCP wird nur bei Bedarf gebaut. `cargo test --workspace` testet den gesamten Verbund; zusätzlich pro Crate Minimal-Feature-Matrix.
+Noch nicht vorhanden und erst mit Verbraucher anzulegen (CLAUDE.md, keine Platzhalter): MCP-Adapter (Phase 5), Mod-/WASM-Schnittstelle (17.7).
 
 ## 10. Implementierungsphasen mit Entscheidungspunkten
 
-### Phase 0 – Baselines, Benennung, Integrationsanforderungen
-
-**Aufgaben:**
-
-1. Sagax, Chiaro und Grafikbibliothek vollständig inventarisieren: Features, APIs, interne Module, Abhängigkeiten, Benchmarks, Tests, Lizenz-/Build-Fragen.
-2. Bestehende Releases/Commits als Referenz taggen; Build- und Bildbaselines erzeugen (Windows; Linux sofern möglich).
-3. Gemeinsame Problemstellen herausarbeiten: GPU-Ownership, World-/Positionsdaten, `unsafe`/FFI, Komponentenlebensdauer, Diagnose, Nomenklatur.
-4. Gewählten Produktnamen **Knorke Engine** als ADR dokumentieren; Crate-/Domain-/Markencheck durchführen und die Namenskonvention `knorke-*` validieren.
-5. Architektur-ADRs: `0001-modularity`, `0002-gpu-and-render-lifecycle`, `0003-simulation-and-time`, `0004-schema-and-capabilities`, `0005-rust-rewrite-policy`.
-
-**Exit:** belastbare Bestands-/Feature-Matrix, benannte Modulgrenzen, CI-Baselines und offene Architekturfragen mit Entscheidungen/Spikes; kein erzwungener Bestandsschutz.
-
-### Phase 1 – Zwei technische Integrationsspikes
-
-**Spike A: Renderer + Lighting:**
-
-- Vorhandene Grafiklib mit Chiaro über gemeinsames SDL3-GPU-Device integrieren, um tatsächliche Kopplungsprobleme zu messen.
-- Parallel minimalen Rust-GPU-/Lighting-Pfad für eine identische Referenzszene bauen.
-- Vergleichen: Frame-/Pass-Zeiten, CPU-/GPU-Kopien, Ressourcenverwaltung, Code-Komplexität, visuelle Differenzen, Fehlerfälle.
-- **Gate:** Rust-Rewrite von Chiaro beauftragen oder C++ zeitweilig als austauschbares Backend beibehalten.
-
-**Spike B: KI + Simulation:**
-
-- Sagax in einem headless Rust-Host verwenden; Navigations-/Entscheidungsdaten über Query-/Batch-Verträge austauschen.
-- Engpässe und unpassende Crate-/Typgrenzen identifizieren.
-- **Gate:** konkrete Neuaufteilung von `knorke-navigation`, `knorke-perception`, `knorke-ai` festlegen.
-
-**Exit:** eine funktionierende GPU-Referenzszene, ein headless KI-Szenario, Messungen und dokumentierte Entscheidungen.
-
-### Phase 2 – Module refactoren / migrieren
-
-- `knorke-render` aus Grafikbibliothek ableiten oder gezielt neu entwerfen.
-- `knorke-lighting` entlang des gewählten Rust-/Backend-Wegs entwickeln; Chiaro als Feature-/Bildreferenz.
-- Sagax in neue fachliche Pakete aufteilen; Algorithmen und Regressionsfälle übernehmen.
-- Kleinste nötige gemeinsamen Verträge und optionale Integrationsprofile implementieren.
-- Standalone-, ABI-/WASM- und kombinierte Tests aufbauen. Historische APIs dürfen nach dokumentiertem Migrationspfad entfallen.
-
-**Exit:** `ai-only`, `navigation-only`, `render-only`, `lighting-only` und `render+lighting` funktionieren; kein zyklischer Paketgraph, keine Runtime-Pflicht.
-
-### Phase 3 – Knorke Authoring, Schema und minimale Runtime
-
-- `knorke-scene`: versionierte Entity-/Component-/Prefab-/Asset-Definitionen und typisierte Änderungen.
-- `knorke-runtime`: Clock, Fixed Tick, geordnete Systems, Ressourcen-/Entity-Lifecycle und sichere Synchronisationspunkte.
-- `knorke-agent` + **CLI zuerst**: `discover`, `inspect`, `mutate`, `validate`, `execute`, `observe`, `diff`, `restore`.
-- `knorke-integration`: Grafik/Lighting und Movement/Navigation/AI verbinden, mit transparenten Datenfluss-/Scheduler-Regeln.
-
-**Exit:** Ein Agent kann per CLI eine Scene anlegen/ändern, Fehler mit Feldbezug erhalten und eine Headless-/Render-Simulation starten.
+Phasen 0 bis 3 sind umgesetzt (Abschnitt 16); ihre ursprüngliche Beschreibung steht in `docs/archiv/10-13-phasen-0-3.md`.
 
 ### Phase 4 – Spielbarer End-to-End-Vertical-Slice
 
@@ -495,20 +429,9 @@ knorke/
 | **Agenten erzeugen unprüfbare Änderungen** | Transaction/Checkpoint, Verifikation vor Commit, maschinenlesbare Fehler |
 | **Umbenennung bricht alte Verbraucher** | Zielmigration explizit kommunizieren, Adapter nur zeitlich begrenzt sofern nötig |
 
-## 13. Erstes ausführbares Arbeitspaket (priorisiert)
+## 13. Erstes ausführbares Arbeitspaket
 
-> **Stand 2026-11-23:** Punkte 1 (Sagax, Chiaro; Grafikbibliothek fehlt), 2 (Inventuren), 3 (ADR 0000, Markenprüfung offen), 4 (ADR 0002, vorläufig), 9 (Workspace mit Basis-Crates) und 10 (CI) sind begonnen bzw. erledigt – Details in Abschnitt 16. Die Punkte 5–8 (Spikes, Chiaro-Entscheidung, Sagax-Neuschnitt) folgen nach den Grundlagen.
-
-1. **Alle drei Quellbasen identifizieren und sichern:** Git-Revisions, relevante Tests/Benchmarks, Bild-/Output-Referenzen; insbesondere das noch unbekannte Grafiklib-Repository ermitteln.
-2. **Feature- und Dependency-Graph erstellen:** Was muss erhalten bleiben? Was ist nur internes Implementierungsdetail? Welche Funktionen sollten zwischen Rendering und Lighting aufgeteilt werden?
-3. **Namens-ADR schreiben:** **Knorke Engine** als gewählten Produktnamen dokumentieren; Marken-, Domain- und Paketnamen prüfen und `knorke-render`, `knorke-lighting`, `knorke-navigation`, `knorke-ai`, `knorke-perception` als Zielbegriffe festlegen.
-4. **Rust-/GPU-Ownership-ADR schreiben:** Wer besitzt `SDL_GPUDevice`, Texturen, Frame/Command Buffer, wer submittet, wer präsentiert?
-5. **Renderer+Chiaro-Referenzspike erstellen:** Gemeinsames Device, Offscreen-Capture, Performance-/Bildbaseline; den bisherigen C++-Stand als Vergleich verwenden.
-6. **Rust-Lighting-Minispike erstellen:** Eine identische Light-/Shadow-Szene nativ in Rust; Shader/Assets wo sinnvoll wiederverwenden; messen statt spekulieren.
-7. **Entscheidung über Chiaro-Port festhalten:** Rust wird bei erfülltem Spike zur Zielimplementierung; andernfalls konkrete Blocker und Alternativplan dokumentieren.
-8. **Sagax-Neuschnitt entwerfen:** `navigation`, `perception`, `ai` und deren minimale gemeinsame Verträge; headless Referenzvergleich aufsetzen.
-9. **Einheitlichen Rust-Workspace für die Zielmodule aufbauen:** keine Vollruntime; zuerst standalone Crates und kombinierte Beispiele.
-10. **CI-Kriterien festlegen:** Standalone-Builds, Dependency-Graph, GPU-/Headless-Regression, Daten-/Versionsschemavalidierung.
+Erledigt; archiviert in `docs/archiv/10-13-phasen-0-3.md`. Nächste Schritte: Abschnitt 17.17 und 17.15.
 
 **Explizit noch nicht beginnen:** Großes generisches ECS, ~~3D-Renderer~~ (seit ADR 0021 Ausbau zur 3D-Engine beschlossen, Plan 17.14), kompletter GUI-Editor, Multiplayer, viele MCP-Tools, automatische Codegenerierung ohne Prüfsystem, Portierung aller Chiaro-Spezialeffekte auf einmal.
 
@@ -591,6 +514,7 @@ Details in den ADRs unter `docs/adr/`, Inventuren unter `docs/inventory/`. **Aus
 | Letzte Chiaro-Lücken, Port abgeschlossen (2026-11-27): Port abgeschlossen: Farbtemperatur `kelvin` bitgleich und weitere letzte Chiaro-Lücken. | `knorke-post`, `knorke-light2d` | 0014 |
 | Shader aufgeräumt (2026-11-27): Sieben doppelte Shader-Hilfsdateien liegen einmal in `shaders/shared`, toter Code entfernt. | `knorke-integration` (Shader), `xtask` | 0019 |
 | Rust-Code aufgeräumt (2026-11-27): Toter und doppelter Code in `knorke-light2d` entfernt, Verhalten und Fingerprint unverändert. | `knorke-light2d` | 0019 |
+| Konsolidierung Teil 2 (2026-11-30): Shader-Pakete je Crate (`ShaderPacks`), `knorke_math::Projection` statt zweier Kopien, Spiel als eigene Crate `knorke-stealth` mit Wachen in `Slots`, Profil-Vertrag `knorke-game`, Agenten-Ebene generisch; Plan 9/10/13 bereinigt. | `knorke-gpu`, `-light2d`, `-post`, `-math`, `-integration`, `-game`, `-stealth`, `-agent`, `-host`, `-runtime`, `xtask` | 0014, 0030, 0031 |
 | Plan-Abschnitt 16 gekürzt (2026-11-28): lange Berichte nach `docs/stand.md`, hier eine Zeile je Baustein (17.15). | `docs/plan.md`, `docs/stand.md` | – |
 | Eingabe, ADR 0022 Schritte 1–2 (2026-11-28): `knorke-input` (`no_std`) mit `InputEvent`, `InputState` (Flanken pro Tick) und `Bindings<A>`; Abhängigkeitsregeln für Host und Eingabe. | `knorke-input`, `xtask`, `knorke-contract-tests` | 0022 |
 | Fenster-Host, ADR 0022 Schritte 3–4 (2026-11-28): `knorke-host` (Feature `sdl`) mit Fenster, Uhr, Ereignissen, Gerät, sRGB-Swapchain und Shader-Paket; ohne eigene Schleife und Rückrufe. | `knorke-host` | 0022 |
@@ -955,8 +879,8 @@ Noch offen:
 - **Muster (P15/P28), Reste:** Atlas-Textur schrumpft mit dem Store (Wirkung nicht gemessen); Rotation nur bei 30° und 17° gegen Chiaro gemessen.
 - **`encode_surface_sprite` parallel** – erst messen, wenn große Atlanten da sind.
 - **Klassen-Texturen (E53) in `Inspect`**.
-- **Ein Shader-Paket für alles** (`knorke-chiaro`) statt eines Pakets pro Crate (ADR 0014 §3).
-- **`Projection` doppelt in light2d/post** – zurückgestellt (API-Änderung).
+- ~~**Ein Shader-Paket für alles** (`knorke-chiaro`) statt eines Pakets pro Crate (ADR 0014 §3).~~ **Erledigt 2026-11-30** (17.17): je Crate ein Paket, `ShaderPacks`.
+- ~~**`Projection` doppelt in light2d/post** – zurückgestellt (API-Änderung).~~ **Erledigt 2026-11-30** (17.17): `knorke_math::Projection`, Codes `knorke.math.projection.*`.
 - **Stabile `Allocator`-API** (`Vec::new_in`) für Arenen in Pfaden ohne Allokation – Idee.
 
 ### 17.13 2D-Licht neu denken (Entwurf 2026-11-25)
@@ -1013,7 +937,22 @@ Ziel (Manuel, 2026-11-27): pixelraum (`knorke-render` + `knorke-lighting`) wird 
 
 ### 17.15 Einschätzung und Arbeitsliste (2026-11-28)
 
-Gesamtblick auf den Stand mit einer geordneten Liste der nächsten Schritte: `docs/einschaetzung-2026-11-28.md`. Status: **weitgehend erledigt** (2026-11-30: A1, A2, A3, B1 und C1 erledigt, als Nächstes A4; Stand-Block oben in der Datei) – entschieden (Manuel, 2026-11-28): Reihenfolge C1, dann A1–A3, dann B1 (Kollision) – Stand 2026-11-28: A1 (ADR 0022), A2 (ADR 0023), A3 (ADR 0025) und B1 (ADR 0026) erledigt, als Nächstes A4 –, dann das erste Spiel (A4), danach Wizardry 7. **Erstes Spiel:** kleines Schleich- und Schießspiel im Hof der Wachmann-Szene – Figur steuern, Wachen sehen im Licht besser, Ziel erreichen oder erwischt werden, Neustart; Schießen schaltet eine Wache aus, ist aber laut und lockt andere an. Zweck: die typischen Grundmechaniken (Bewegen, Sehen, Hören, Treffer, Sieg/Niederlage) einmal ganz durchspielen. Schießen braucht Kollision, deshalb B1 vor A4. Neu gegenüber dem bisherigen Backlog (standen nirgends): **Schrift und einfache Oberfläche** (erledigt 2026-11-28, ADR 0025; offen bleiben GPU-Textpfad für 3D, Kerning/Shaping, Layout-System, Maus im Menü), **Spielstände als Dateiformat mit Version und Szenen-Kennung** (offen), **Dauer der Prüfkette messen** (offen), **Plan-Abschnitt 16 kürzen, Berichte auslagern** (erledigt 2026-11-28: Berichte in `docs/stand.md`, Abschnitt 16 hat eine Zeile je Baustein).
+Gesamtblick auf den Stand mit einer geordneten Liste der nächsten Schritte: `docs/archiv/einschaetzung-2026-11-28.md` (archiviert 2026-11-30). Status: **weitgehend erledigt** (2026-11-30: A1, A2, A3, B1 und C1 erledigt, als Nächstes A4; Stand-Block oben in der Datei) – entschieden (Manuel, 2026-11-28): Reihenfolge C1, dann A1–A3, dann B1 (Kollision) – Stand 2026-11-28: A1 (ADR 0022), A2 (ADR 0023), A3 (ADR 0025) und B1 (ADR 0026) erledigt, als Nächstes A4 –, dann das erste Spiel (A4), danach Wizardry 7. **Erstes Spiel:** kleines Schleich- und Schießspiel im Hof der Wachmann-Szene – Figur steuern, Wachen sehen im Licht besser, Ziel erreichen oder erwischt werden, Neustart; Schießen schaltet eine Wache aus, ist aber laut und lockt andere an. Zweck: die typischen Grundmechaniken (Bewegen, Sehen, Hören, Treffer, Sieg/Niederlage) einmal ganz durchspielen. Schießen braucht Kollision, deshalb B1 vor A4. Neu gegenüber dem bisherigen Backlog (standen nirgends): **Schrift und einfache Oberfläche** (erledigt 2026-11-28, ADR 0025; offen bleiben GPU-Textpfad für 3D, Kerning/Shaping, Layout-System, Maus im Menü), **Spielstände als Dateiformat mit Version und Szenen-Kennung** (offen), **Dauer der Prüfkette messen** (offen), **Plan-Abschnitt 16 kürzen, Berichte auslagern** (erledigt 2026-11-28: Berichte in `docs/stand.md`, Abschnitt 16 hat eine Zeile je Baustein).
+
+Offene Punkte der Einschätzung (übernommen beim Archivieren, 2026-11-30):
+
+| Punkt | Status |
+|---|---|
+| A4 erstes Spiel (Stealth-Hof als Schleich- und Schießspiel) | geplant – als Nächstes, auf ADR 0031 |
+| B2 Sprite-Animation (`knorke-animation`, Ereignisse als Events) | offen – 17.4 |
+| B3 Spielstände als Datei (Version, Szenen-Kennung) | offen – Grundlage in ADR 0031 (Welt-Snapshot aus Komponenten) |
+| B4 Agenten-Ebene Stufe 3 (`query`, `observe`, `verify`, MCP); Profile ohne Änderung an `knorke-agent` | teils – Profil-Vertrag in ADR 0031; Operationen offen |
+| B5 3D-1 bis 3D-3 | offen – 17.14 |
+| C2 CI mit lavapipe für Bildtests | offen |
+| C3 D3D12 für eigene Shader | offen |
+| C4 `knorke-light2d` durchsehen, Module gruppieren, `shafts` ~34 % langsamer als Chiaro | offen – nach A4 |
+| C5 Dauer der Prüfkette messen | teils 2026-11-30 – warm: fmt 3 s, clippy 5 s, test (GPU) 385 s, no-default 65 s, deps 2 s, standalone 13 s; release offen (`docs/stand.md`) |
+| C6 Rest: `Column` statt Slices, `Invariants` für KI | offen – mit A4, nur wo das Spiel es braucht |
 
 ### 17.16 Zusammenarbeit mit RelicForge (Vorschlag 2026-11-29)
 
@@ -1028,7 +967,7 @@ RelicForge (`D:\Entwicklung\RelicForge`, eigenes Repo, entschieden von Manuel 20
 
 ### 17.17 Konsolidierung (2026-11-30)
 
-Durchsicht des ganzen Repos vor dem ersten Spiel (A4): Doku-Stand, Doppelungen zwischen Crates, Regelkonformität. **Rahmen (Manuel, 2026-11-30): keine Rückwärtskompatibilität nötig, alle sinnvollen Breaking Changes erlaubt** – außer an der C-Schnittstelle, die externe Hosts (Wizardry 7) linken. Querschnittsregeln dazu in ADR 0030 (vorgeschlagen, Bestätigung Manuel offen). Prüfkette vorher und nachher grün (Windows x86_64, Rust 1.100.0; SDL3 statisch mit CMake 4.4 aus pip und VS 2019 Build Tools).
+Durchsicht des ganzen Repos vor dem ersten Spiel (A4): Doku-Stand, Doppelungen zwischen Crates, Regelkonformität. **Rahmen (Manuel, 2026-11-30): keine Rückwärtskompatibilität nötig, alle sinnvollen Breaking Changes erlaubt** – außer an der C-Schnittstelle, die externe Hosts (Wizardry 7) linken. Querschnittsregeln dazu in ADR 0030 (angenommen 2026-11-30). Prüfkette vorher und nachher grün (Windows x86_64, Rust 1.100.0; SDL3 statisch mit CMake 4.4 aus pip und VS 2019 Build Tools).
 
 | Punkt | Status |
 |---|---|
@@ -1047,10 +986,19 @@ Durchsicht des ganzen Repos vor dem ersten Spiel (A4): Doku-Stand, Doppelungen z
 | **Verworfen:** Diagnostic→JSON nur einmal (`knorke-scene` per `serde_json`, `knorke-observe` ohne serde) | verworfen – gleiche Felder, aber zwei Ebenen ohne gemeinsame Abhängigkeit; eine Zusammenlegung zöge serde in `knorke-observe` |
 | **Verworfen:** Luma auf Rec. 709 vereinheitlichen | verworfen – Rec. 601 in `knorke-render` wirkt auf Bilder (Palette, Pixelate); im Code begründet |
 | `now: u32` → `Tick` in `knorke-ai` und `knorke-perception`, Zeitstempel-Felder als `Tick`, `seed: u64` → `Seed`; `Tick::age`/`Tick::after` (sättigend) statt `wrapping_sub` | erledigt 2026-11-30 (C6 vorgezogen: keine Rückwärtskompatibilität nötig, Manuel) – Snapshot-Formate der KI geändert, Fingerprint unverändert; kleine konfigurierte Dauern bleiben `u32` |
-| Profile als eigene Crates statt Features in `knorke-integration` | offen – mit dem zweiten Spiel entscheiden (ADR 0030 Punkt 8) |
+| Profile als eigene Crates statt Features in `knorke-integration` | erledigt 2026-11-30 – ADR 0031: `knorke-stealth` (Spiel, Bild, Fenster-Programm, Tests aus integration, host, runtime), `knorke-game` (`Profile`, `Timed`, Replay-Kopf; Codes `knorke.game.replay_*`), `knorke-agent` generisch über `Profile` |
 | `Invariants` für KI, Wahrnehmung, Navigation, Licht | offen – mit A4: erst die Invarianten, die das Spiel braucht (z. B. „Wache steht auf begehbarer Zelle“) |
 | `knorke-light2d`: 39 flache öffentliche Module gruppieren | offen – reine API-Umstellung ohne Verbraucher-Nutzen vor A4; zusammen mit C4 (light2d durchsehen) |
 | `knorke-render/src/grid.rs`: Tür-/Teil-Konstanten als `i32` → `DoorMode`, `Part` | erledigt 2026-11-30 – C-Schnittstelle rechnet an der Grenze um; Seiten (`SIDE_*`, Array-Indizes mit Sonderwerten −1/−2) und `SHADOW_SOLID` bleiben Zahlen |
 | **Verworfen:** `knorke-collision` mit `IVec2` statt `[i32; 2]` | verworfen – Treffer werden nach Zelle sortiert (`Target: Ord`); `IVec2` hat keine Ordnung und soll als Vektor keine willkürliche bekommen |
 | Test-Helfer doppelt (Golden-Lader 3×, Bilddiff 6×, Test-`Rng` 4×) | offen – gemeinsame Dev-Crate oder `knorke-gpu::test_support` erweitern; niedriger Nutzen |
+| Shader je Crate statt eines Pakets `knorke-chiaro` in `knorke-integration` (Verstoß gegen ADR 0014 §3, ADR 0000, ADR 0001) | erledigt 2026-11-30 – Pakete `knorke-gpu` (`fullscreen.vert`, `common.hlsli`), `knorke-light2d`, `knorke-post`, `knorke-integration`; `ShaderPacks` in `knorke-gpu` (`ShaderLibrary::from_packs`, Codes `knorke.gpu.shader_pack.mixed_formats`/`duplicate_program`); `check_compiled_sources` je Crate; Blobs unverändert, nur neu gruppiert (`sources.sum` neu gerechnet) |
+| GPU-Tests aus `knorke-integration` nach light2d verlagern | verworfen – sie prüfen `Light2dRenderer`, `Layers`, `SpriteBatch` (light2d + post + integration zusammen), sind also echte Integrationstests |
+| `gpu_lightrow_probe.rs` löschen (ADR 0019: „Wegwerf-Code“) | verworfen – inzwischen Genauigkeitsorakel der Lichtzeilen gegen eine exakte Referenz (`*_truth.frag`, `BOUNDS`), läuft in jedem Testlauf |
+| Figuren mit fester Anzahl (`Vec<GuardState>`, `restore` lehnt andere Anzahl ab) | erledigt 2026-11-30 – ADR 0031: Wachen in `Slots<GuardState>`, `GuardId = Handle`, Szenen-Daten in `GuardSpec`; `Actors` Snapshot-Version 2; `Slots`-Restore liest in vorhandene Werte (`get_into`, ohne Allokation bei gleicher Form) |
+| **Befund:** GPU-Tests mit Shader-Paket liefen lokal nicht – ohne `target/shaders` (kein `cargo xtask shaders`) überspringen sie still, wenn `KNORKE_REQUIRE_GPU` fehlt | erledigt 2026-11-30 – „Fertig heißt“ in CLAUDE.md um `cargo xtask shaders` und `KNORKE_REQUIRE_GPU=1` ergänzt (Entscheidung an Claude delegiert) |
+| **Befund:** mit Paketen und `KNORKE_REQUIRE_GPU=1` sind schon auf `3d428d9` 12 Chiaro-Bitgleichheitstests rot (integration: `gpu_iso_night` ×5, `gpu_lightrow_probe::light_rows_against_the_reference`, `gpu_medium`, `gpu_smoke_blast`, `gpu_wet_street`; light2d: `gpu_atlas_zones` ×2, `gpu_composite_stage`, `gpu_lighting_stage`, `gpu_medium_map`, `gpu_occluder_raster`, `gpu_patterns`), z. B. `iso_night_plain` max diff 25, 12 % der Pixel | untersucht 2026-11-30: **Umgebung, kein Code-Rückschritt** – auf `ed6d62c` (2026-11-27) scheitert `the_height_scene_matches_cpp_chiaro_texel_for_texel` auf diesem Rechner mit identischen Zahlen (400 Bytes, max 128); Masken sind bytegleich, der Lichtpuffer weicht meist um 1 ULP (half, 2⁻¹⁰) ab. Rechner: Intel UHD Graphics, Treiber 32.0.101.7088 (2026-06-17); die Goldens stammen von C++-Chiaro auf einer anderen GPU. Offen: Entscheidung, ob Chiaro-Bitgleichheit nur auf dem Referenzrechner geprüft wird (Adapter im Test erkennen, sonst Hinweis statt Fehler) oder mit festgelegter Toleranz (Plan 14: „GPU-Bildvergleich mit festgelegten Toleranzen“) – Referenz-GPU und -Rechner muss Manuel nennen |
+| **Befund:** `sun_map_against_the_reference` scheiterte einmal an `submit_and_wait` (`read_texture`), während parallel gebaut wurde; im nächsten Lauf grün | offen – nicht wegwiederholen: GPU-Fehler unter Last untersuchen |
+| `Projection` doppelt in light2d und post | erledigt 2026-11-30 – eine `knorke_math::Projection` (mit Chiaro-zlib-Hinweis), light2d und post re-exportieren sie, `post_projection` entfällt; Codes `knorke.light2d.projection.*` → `knorke.math.projection.*` |
+| Plan 9/10/13 veraltet, Einschätzung abgearbeitet | erledigt 2026-11-30 – 9 auf Ist-Stand, Phasen 0–3 und 13 nach `docs/archiv/10-13-phasen-0-3.md`, Einschätzung nach `docs/archiv/`, offene Punkte in 17.15 |
 | Farben an Rust-APIs von render, lighting, integration (`pixel`, `daylight`) als `Srgba8` statt `u32 0xRRGGBB` | erledigt 2026-11-30 – `u32` nur noch in `knorke-pixel-c`; Bilder bitgleich. Offen: `Vec3`/`[f32; 3]` als Farbe in light2d und post (lineares Licht, eigene Entscheidung) |

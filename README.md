@@ -22,16 +22,18 @@ Rust-first, agent-native, kompositionelle Game Engine. Fachmodule (Rendering, Be
 | `knorke-ai` | Entscheidungen: Utility-`Decider`, `StateMachine`, Gedächtnis (`Knowledge`, `Alertness`, `GoalGuess`), Missionen, Gruppen (`Crew`, `Squad`) |
 | `knorke-render` | CPU-Software-Renderer im Pixel-Look (aus pixelraum): Raster, Kamera, Gitter, Texturen, Sprites, Picking, Palette, Blending; liefert G-Buffer-Samples ans Licht, sRGB-Ausgabe einmal am Ende |
 | `knorke-lighting` | CPU-Licht und Schatten für `knorke-render` (Punktlichter, Sonne, Schattenkarten), linear gerechnet; eingefroren, neues Licht entsteht auf der GPU (ADR 0014) |
-| `knorke-gpu` | Sichere Hülle um SDL3 GPU: Handles mit Leck-Zähler, Render-Ziele, Sampler, Upload-Puffer, Shader-Paket (`kpak`); der Host besitzt Gerät, Swapchain und Submit (ADR 0002, 0014). Ohne Feature `sdl` nur GPU-freie Logik |
+| `knorke-gpu` | Sichere Hülle um SDL3 GPU: Handles mit Leck-Zähler, Render-Ziele, Sampler, Upload-Puffer, Shader-Pakete (`kpak`, `ShaderPacks`: je Crate ein Paket, eigenes mit `fullscreen.vert` und `common.hlsli`); der Host besitzt Gerät, Swapchain und Submit (ADR 0002, 0014). Ohne Feature `sdl` nur GPU-freie Logik |
 | `knorke-light2d` | 2D-Licht aus Chiaro auf der GPU (ADR 0014, 0019): Licht-Store mit Handles und Snapshots, Projektion, Codecs, Lichtmathematik; mit Feature `gpu` Licht aus Schatten-Zeilen (Punkt, Spot, Linie, Fläche, Sonne, Medium) |
 | `knorke-post` | Nachbearbeitung aus Chiaro: Farbübertragung, Tonemap, Grading, Bloom, CRT, Schockwellen; Bloom- und Ausgabe-Pässe auf `knorke-gpu` hinter Feature `gpu` (ADR 0014) |
-| `knorke-integration` | Verbindungscode zwischen den Modulen, Features je Profil: `ai` (Wahrnehmung → Gedächtnis → Navigation), `pixel` (Renderer + Licht) und `stealth` (Wachen und Eindringling, aus einer Szene gebaut); Prelude, Szenario- und Bildtests |
+| `knorke-integration` | Verbindungscode zwischen den Modulen: `ai` (Wahrnehmung → Gedächtnis → Navigation), `pixel` (Renderer + Licht), `gpu` (2D-Licht + Nachbearbeitung, Sprites, Medium, Flächen; eigenes Shader-Paket); Prelude, Szenario- und Bildtests |
+| `knorke-game` | Profil-Vertrag zwischen einem Spiel und Werkzeugen, die es nicht kennen: `Profile` (Szenenregeln, Aufbau, Aufträge, Berichte, Bild), `Timed`, Replay-Kopf mit Szenen-Prüfsumme (ADR 0031) |
+| `knorke-stealth` | Erstes Spiel: der Stealth-Hof (Wachen in `Slots`, Eindringling), Profil `stealth`, Bild mit 2D-Licht (Feature `view`), Fenster-Programm (Beispiel `stealth_yard`, Feature `window`) (ADR 0031) |
 | `knorke-runtime` | Laufzeit: fester Tick aus Host-Zeit (`FixedStep`), Frame-Ablauf um eine `Simulation` mit Commands am Tick-Anfang (`Runtime`), Systeme als Tabelle in fester Reihenfolge (ADR 0009) |
 | `knorke-scene` | Authoring: Szene als Text (`knorke.scene/1`), Komponenten als Rust-Typen mit JSON Schema, Änderungen nur als Change-Set (ganz oder gar nicht, mit Undo) (ADR 0018) |
-| `knorke-agent` | Agenten-Ebene: `discover`, `inspect`, `validate`, `mutate`, `execute`, `render` (PNG, Feature `gpu`) als Funktionen und als Kommandozeile `knorke`, Antworten in JSON (ADR 0018) |
+| `knorke-agent` | Agenten-Ebene, generisch über `Profile`: `discover`, `inspect`, `validate`, `mutate`, `execute`, `render` (PNG, Feature `gpu`) als Funktionen und als Kommandozeile `knorke` für den Stealth-Hof, Antworten in JSON (ADR 0018, 0031) |
 | `knorke-audio` | Mischpult ohne Gerät: Stimmen, Busse mit Ducking und Filtern, Raumklang mit Entfernung, Wänden und Laufzeit, sample-genauer Start; der Host stellt Gerät und Thread (ADR 0020) |
 | `knorke-audio-sdl` | Ausgabe von `knorke-audio` über SDL3: Standard-Ausgabegerät, Mischer im Audio-Rückruf, Commands über festen Eingang |
-| `knorke-host` | Fenster-Host auf SDL3: Fenster, Ereignisschleife, Uhr, GPU-Gerät, Swapchain und Shader-Paket; oberste, abnehmbare Schicht, das Spiel besitzt die Schleife (ADR 0022) |
+| `knorke-host` | Fenster-Host auf SDL3: Fenster, Ereignisschleife, Uhr, GPU-Gerät, Swapchain und Shader-Pakete; oberste, abnehmbare Schicht, das Spiel besitzt die Schleife (ADR 0022) |
 | `knorke-input` | Geräteneutrale Eingabe: Tastatur, Maus, Gamepad, Flanken pro Tick und Bindung Eingabe → Aktion (ADR 0022) |
 | `knorke-assets` | Kleines Asset-System: Bilder (PNG), Klänge (WAV) und Meshes (`knorke-mesh/1`) über groß-/kleinschreibungsgenaue IDs aus einem Ordner (ADR 0023, 0028) |
 | `knorke-text` | Text: Bitmap- und TrueType-Schrift in einer Atlas-Form, Layout ohne Allokation, Zeichnen auf der CPU, kleine Oberfläche (ADR 0025) |

@@ -1,6 +1,6 @@
 # ADR 0030: Querschnitts-Konventionen – Fehler, Codes, Snapshots, Features, Farben, Hash, Determinismus in Mischcrates
 
-Status: vorgeschlagen (Claude, 2026-11-30; Bestätigung Manuel offen) · Datum: 2026-11-30 · Bezug: ADR 0001, 0003, 0004, 0006, 0010, 0011, 0013, 0024, Plan 17.17
+Status: angenommen 2026-11-30 (vorgeschlagen von Claude; Entscheidung von Manuel an Claude delegiert) · Datum: 2026-11-30 · Bezug: ADR 0001, 0003, 0004, 0006, 0010, 0011, 0013, 0024, Plan 17.17
 
 ## Kontext
 
@@ -38,7 +38,7 @@ In sechs Tagen sind 25 Crates entstanden, zum Teil aus Sagax, Chiaro und pixelra
    - sRGB-Kurve (`srgb_to_linear`, `linear_to_srgb` für `f32`) und `BAYER4` nur aus `knorke-math`.
    - Luma-Gewichte: Rec. 709 (`knorke_math::LUMA_709`) für lineares Licht. Rec. 601 bleibt in `knorke-render` (Palettenwahl, Pixelate, Texturen), weil es dort auf sRGB-Werten arbeitet und die Bilder davon abhängen; der Code nennt das ausdrücklich.
 7. **Determinismus in Mischcrates.** Enthält eine Crate Simulation **und** Darstellung, gilt die Workspace-`clippy.toml`. Darstellungsmodule lockern **pro Modul** mit `#[allow(clippy::disallowed_methods)]` und Begründung an der `mod`-Zeile, nicht crate-weit. Eine crate-eigene `clippy.toml` mit gelockerten Float-Regeln ist nur für reine Darstellungs-Crates erlaubt (`knorke-render`, `knorke-lighting`).
-8. **Profile.** Bleiben bis zum zweiten Spiel als Features in `knorke-integration`. Kommt ein zweites Profil mit eigenem Spielcode (Wizardry 7, A4), wird entschieden, ob Profile eigene Crates werden (Plan 17.17, offen).
+8. **Profile.** ~~Bleiben bis zum zweiten Spiel als Features in `knorke-integration`.~~ Ersetzt durch ADR 0031 (2026-11-30): ein Spiel ist eine eigene Crate (`knorke-stealth`), seine Codes folgen dem Crate-Namen.
 
 ## Konsequenzen
 
