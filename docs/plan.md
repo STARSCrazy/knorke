@@ -1028,4 +1028,28 @@ RelicForge (`D:\Entwicklung\RelicForge`, eigenes Repo, entschieden von Manuel 20
 
 ### 17.17 Konsolidierung (2026-11-30)
 
-Wird von der laufenden Konsolidierungsrunde gefüllt.
+Durchsicht des ganzen Repos vor dem ersten Spiel (A4): Doku-Stand, Doppelungen zwischen Crates, Regelkonformität. Querschnittsregeln dazu in ADR 0030 (vorgeschlagen, Bestätigung Manuel offen). Prüfkette vorher und nachher grün (Windows x86_64, Rust 1.100.0; SDL3 statisch mit CMake 4.4 aus pip und VS 2019 Build Tools).
+
+| Punkt | Status |
+|---|---|
+| Doku: ADR-Index (0016, 0024–0026 fehlten; 0027 nie vergeben), Status 0002/0017/0023, README-Crate-Tabelle, Plan-Kopf; 17.12/17.13 nach `docs/archiv/`, lange Zeilen aus 16 nach `stand.md` (Plan 175 → 119 KB) | erledigt 2026-11-30 |
+| `splitmix64`/`unit_f32` in `knorke-types` statt drei Kopien; Navigation nutzt `StableHasher` statt eigener FxHash-Kopie | erledigt – Werte bitgleich, Fingerprint unverändert |
+| sRGB-Kurve (`f32`), `LUMA_709`, `BAYER4` nur in `knorke-math`; post, render nutzen sie | erledigt – Bilder bitgleich |
+| Determinismus-Lücke: `knorke-integration/clippy.toml` lockerte Float-Regeln crate-weit (auch Stealth-Simulation) | erledigt – Datei entfernt; Simulation war sauber, nur `daylight` und zwei Testdateien lockern lokal |
+| `knorke-audio-sdl`: `Result<_, String>` → `Diagnostic` (`knorke.audio_sdl.open`); `knorke-host` ohne ungenutzte Abhängigkeit `knorke-input` | erledigt |
+| `SnapshotError::Invalid`-Texte mit Modul-Präfix (light2d, stealth, replay, types) | erledigt – nur Texte, keine Formate |
+| `knorke-ai`: Utility-KI aus `lib.rs` in Modul `decide` (öffentliche Pfade unverändert) | erledigt |
+| Regel „jedes Modul implementiert `Snapshot`“ präzisiert: Besitzer → `Snapshot`, Komponenten → `SnapshotValue` (KI, Wahrnehmung erfüllen das schon) | erledigt (ADR 0030 Punkt 3, CLAUDE.md) |
+| Fehlerstil, Code-Präfixe für Profile, Feature-Namen `sdl`/`gpu`/`sdl-build-static`/`std`, Farben an Crate-Grenzen | festgelegt in ADR 0030 – bestehender Code folgt dem schon bis auf die erledigten Punkte oben |
+| **Geprüft und verworfen:** gemeinsamer Wand-Trait für `navigation::DenseGrid` / `collision::GridWorld` | verworfen – verschiedene Daten (Wegkosten, Zonen, Übergänge vs. Wand-Bitset); ein Trait würde Kollision an `knorke-grid` koppeln |
+| **Verworfen:** `ai::memory::Progress` mit `observe::ProgressWatch` zusammenlegen | verworfen – Spielzustand einer Figur vs. Debug-Orakel |
+| **Verworfen:** eigenen PNG-Writer in `knorke-render` löschen | verworfen – öffentlich, ohne Abhängigkeit, möglicher Verbraucher RelicForge |
+| **Verworfen:** Diagnostic→JSON nur einmal (`knorke-scene` per `serde_json`, `knorke-observe` ohne serde) | verworfen – gleiche Felder, aber zwei Ebenen ohne gemeinsame Abhängigkeit; eine Zusammenlegung zöge serde in `knorke-observe` |
+| **Verworfen:** Luma auf Rec. 709 vereinheitlichen | verworfen – Rec. 601 in `knorke-render` wirkt auf Bilder (Palette, Pixelate); im Code begründet |
+| `now: u32` → `Tick` in `knorke-ai` (136 Parameter) und `knorke-perception` (25), `seed: u64` → `Seed` | offen – ändert Snapshot-Formate und Replays; nach Entscheidung 17.15 (C6) erst, wenn A4 zeigt, wo es stört |
+| Profile als eigene Crates statt Features in `knorke-integration` | offen – mit dem zweiten Spiel entscheiden (ADR 0030 Punkt 8) |
+| `Invariants` für KI, Wahrnehmung, Navigation, Licht | offen – mit A4: erst die Invarianten, die das Spiel braucht (z. B. „Wache steht auf begehbarer Zelle“) |
+| `knorke-light2d`: 39 flache öffentliche Module gruppieren | offen – reine API-Umstellung ohne Verbraucher-Nutzen vor A4; zusammen mit C4 (light2d durchsehen) |
+| `knorke-render/src/grid.rs` (2147 Zeilen): Tür-/Teil-Konstanten als `i32` | offen – pixelraum-kompatibel und über `knorke-pixel-c` in der C-Schnittstelle; Enums nur auf der Rust-Seite, mit 3D-1 |
+| Test-Helfer doppelt (Golden-Lader 3×, Bilddiff 6×, Test-`Rng` 4×) | offen – gemeinsame Dev-Crate oder `knorke-gpu::test_support` erweitern; niedriger Nutzen |
+| Farben als `Vec3`, `[f32; 3]` oder `u32` außerhalb der pixelraum-APIs (`light2d`, `post`, `integration`) | offen – nur bei Änderung der jeweiligen API mitziehen (ADR 0030 Punkt 5) |

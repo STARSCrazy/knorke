@@ -57,7 +57,7 @@ Leistungsaussagen nur mit Messung (`cargo bench -p knorke-contract-tests`), Hard
 - **Simulationsmathematik plattformunabhängig:** `knorke_math::det::{sin, cos, atan2, exp, pow, min, max, …}` statt `f32::sin` usw.; `sqrt`, Grundrechenarten, `clamp`, `mul_add` sind erlaubt (`mul_add` ohne FMA-Befehl ~2× langsamer). **`f32::min`/`max` sind verboten** (Ergebnis für `-0.0`/`+0.0` unterscheidet sich schon zwischen Debug und Release). `clippy.toml` erzwingt das; Darstellungs-Crates dürfen mit eigener `clippy.toml` lockern, Host-Werkzeuge lokal mit `#[allow]` + Begründung. `det::pow` ist ~4× langsamer – in Hot Paths Tabellen oder `powi` (ADR 0011).
 - Der Determinismus-Fingerprint (`tests/contracts/tests/determinism.rs`) muss auf allen Plattformen gleich bleiben. Bewusste Änderung = alle Replays ungültig → in der Commit-Message nennen.
 - **Eingabegrenze:** Alles Nicht-Deterministische (Spieler, Netzwerk, Agenten, LLM-Antworten, fertige Asset-Loads, Echtzeit) kommt **nur als Command eines Ticks** in die Simulation. Commands semantisch, nicht als rohe Tastendrücke.
-- **Jedes Modul mit Simulationszustand implementiert `Snapshot`** (eigener Abschnitt, Versionsnummer, Restore ohne Allokation über `get_into`). Zustand bleibt kopierbar: Handles statt Zeiger. `EventCursor` eines Lesers gehört zu seinem Zustand und wird mitgesichert. `restore` prüft, was später zu Panics führen würde, und liefert `SnapshotError::Invalid`.
+- **Jedes Modul mit Simulationszustand implementiert `Snapshot`** (eigener Abschnitt, Versionsnummer, Restore ohne Allokation über `get_into`). Präzisiert in ADR 0030: Wer Zustand *besitzt* (Store, Welt, Navigator), implementiert `Snapshot`; Komponenten-Typen, die der Host besitzt, implementieren `SnapshotValue`, und der Abschnitt gehört dem Besitzer. Kein Snapshot für Daten aus der Szene oder pro Tick neu Gebautes – das steht dann im Rustdoc. Zustand bleibt kopierbar: Handles statt Zeiger. `EventCursor` eines Lesers gehört zu seinem Zustand und wird mitgesichert. `restore` prüft, was später zu Panics führen würde, und liefert `SnapshotError::Invalid`.
 - Neue Module bekommen einen Replay-Test: aufnehmen → `verify` → `seek`.
 
 ### Debugging und Fehlererkennung (ADR 0007, 0010)
@@ -86,6 +86,15 @@ Leistungsaussagen nur mit Messung (`cargo bench -p knorke-contract-tests`), Hard
 
 ## Konventionen
 
+### Querschnitt (ADR 0030)
+- **Fehler:** öffentliche API nie `Result<_, String>`. `Result<_, Diagnostic>`, wenn der Aufrufer nur meldet; eigenes Enum mit `to_diagnostic()`, wenn er nach Fehlerart verzweigt.
+- **Codes:** `knorke.<crate ohne knorke->.<…>`; Profile in `knorke-integration` zählen als Modul (`knorke.stealth.*`). `SnapshotError::Invalid`-Texte beginnen mit demselben Präfix.
+- **Features:** `sdl` = Crate linkt SDL3 selbst; `gpu` = GPU-Pfade über `knorke-gpu`; `sdl-build-static` in jeder Crate, deren Tests ein Gerät öffnen; `std` für `no_std`-fähige Crates.
+- **Farben an Crate-Grenzen:** `knorke_math::{Srgba8, LinearRgba}`. `u32 0xRRGGBB` nur in pixelraum-kompatiblen APIs (render, lighting, pixel-c).
+- **Eine Quelle:** Zufall aus Ganzzahlen über `knorke_types::{splitmix64, unit_f32}`, FxHash über `StableHasher`, sRGB-Kurve, `LUMA_709` und `BAYER4` aus `knorke-math`. Keine Kopien; bestehende Mischungen bleiben, weil Bilder und Fingerprint davon abhängen.
+- **Mischcrates** (Simulation + Darstellung): Workspace-`clippy.toml` gilt; Darstellungsmodule lockern per `#[allow(clippy::disallowed_methods)]` an der `mod`-Zeile mit Begründung. Crate-weite Lockerung nur für reine Darstellungs-Crates.
+
+### Sprache, Lizenz, Herkunft
 - Dokumentation, ADRs, Plan: **Deutsch**. Code, Bezeichner, Rustdoc, Commit-Messages: **Englisch**.
 - Lizenz: `MIT OR Apache-2.0` (`LICENSE-MIT`, `LICENSE-APACHE`). Übernommener Code aus Sagax (gleiche Lizenz) und Chiaro (zlib): Herkunft (Repo + Revision + Pfad) im Kommentar; bei Chiaro-Code den zlib-Hinweis erhalten.
 - Sagax und Chiaro werden erst nach den Grundlagen umgebaut; Chiaro wird in Rust neu gebaut (`knorke-lighting`).
