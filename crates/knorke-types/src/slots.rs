@@ -366,7 +366,7 @@ impl<T: SnapshotValue> Slots<T> {
                     next_generation: Generation::new(r.get()?),
                     next_free: r.get()?,
                 },
-                _ => return Err(SnapshotError::Invalid("slot entry tag")),
+                _ => return Err(SnapshotError::Invalid("knorke.types: slot entry tag")),
             };
             self.entries.push(e);
         }

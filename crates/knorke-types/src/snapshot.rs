@@ -394,7 +394,7 @@ impl SnapshotValue for bool {
         match r.get::<u8>()? {
             0 => Ok(false),
             1 => Ok(true),
-            _ => Err(SnapshotError::Invalid("bool must be 0 or 1")),
+            _ => Err(SnapshotError::Invalid("knorke.types: bool must be 0 or 1")),
         }
     }
 }
@@ -420,7 +420,9 @@ impl<T: SnapshotValue> SnapshotValue for Option<T> {
         match r.get::<u8>()? {
             0 => Ok(None),
             1 => Ok(Some(r.get()?)),
-            _ => Err(SnapshotError::Invalid("option tag must be 0 or 1")),
+            _ => Err(SnapshotError::Invalid(
+                "knorke.types: option tag must be 0 or 1",
+            )),
         }
     }
 }
@@ -483,7 +485,9 @@ impl SnapshotValue for Generation {
         w.put(&self.get());
     }
     fn get(r: &mut Reader<'_>) -> Result<Self, SnapshotError> {
-        Generation::new(r.get()?).ok_or(SnapshotError::Invalid("generation must not be zero"))
+        Generation::new(r.get()?).ok_or(SnapshotError::Invalid(
+            "knorke.types: generation must not be zero",
+        ))
     }
 }
 impl<T: ?Sized> SnapshotValue for Handle<T> {
@@ -491,7 +495,9 @@ impl<T: ?Sized> SnapshotValue for Handle<T> {
         w.put(&self.to_bits());
     }
     fn get(r: &mut Reader<'_>) -> Result<Self, SnapshotError> {
-        Handle::from_bits(r.get()?).ok_or(SnapshotError::Invalid("handle with zero generation"))
+        Handle::from_bits(r.get()?).ok_or(SnapshotError::Invalid(
+            "knorke.types: handle with zero generation",
+        ))
     }
 }
 

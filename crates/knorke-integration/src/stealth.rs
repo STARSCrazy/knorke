@@ -341,11 +341,11 @@ impl Dir {
 
 // New tags only append: tag 0 keeps the bytes of recorded `Goto` commands.
 by_tag! {
-    Command, SnapshotError::Invalid("stealth command tag") => {
+    Command, SnapshotError::Invalid("knorke.stealth: command tag") => {
         0 => Goto(cell),
         1 => Step(dir),
     };
-    Dir, SnapshotError::Invalid("stealth direction tag") => {
+    Dir, SnapshotError::Invalid("knorke.stealth: direction tag") => {
         0 => North,
         1 => East,
         2 => South,
@@ -374,7 +374,7 @@ pub enum Event {
     },
 }
 
-by_tag! { Event, SnapshotError::Invalid("stealth event tag") => {
+by_tag! { Event, SnapshotError::Invalid("knorke.stealth: event tag") => {
     0 => Spotted { guard, at },
     1 => State { guard, from, to },
 } }
@@ -440,7 +440,9 @@ impl Snapshot for Actors {
         self.intruder = r.get()?;
         self.goal = r.get()?;
         if r.get_len()? != self.guards.len() {
-            return Err(SnapshotError::Invalid("stealth: another number of guards"));
+            return Err(SnapshotError::Invalid(
+                "knorke.stealth: another number of guards",
+            ));
         }
         for g in &mut self.guards {
             g.cell = r.get()?;
@@ -812,7 +814,7 @@ impl<P: Probe> Simulation for Sim<P> {
         {
             Ok(())
         } else {
-            Err(SnapshotError::Invalid("stealth: actor off the yard"))
+            Err(SnapshotError::Invalid("knorke.stealth: actor off the yard"))
         }
     }
 

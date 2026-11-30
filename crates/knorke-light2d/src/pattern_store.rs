@@ -698,12 +698,12 @@ impl PatternStore {
                 && p.atlas_y <= ALPHA_ROWS - p.height
                 && p.start as usize + p.bytes() <= self.texels.len();
             if !fits {
-                return Err(SnapshotError::Invalid("pattern region"));
+                return Err(SnapshotError::Invalid("knorke.light2d: pattern region"));
             }
             bytes += p.bytes();
         }
         if bytes != self.texels.len() || self.patterns.len() > MAX_PATTERNS as usize {
-            return Err(SnapshotError::Invalid("pattern texels"));
+            return Err(SnapshotError::Invalid("knorke.light2d: pattern texels"));
         }
         for word in &mut self.packer.rows {
             *word = r.get()?;
@@ -727,7 +727,7 @@ impl PatternStore {
                     .checked_add(shelf.height)
                     .is_none_or(|end| end > ALPHA_ROWS)
             {
-                return Err(SnapshotError::Invalid("pattern shelf"));
+                return Err(SnapshotError::Invalid("knorke.light2d: pattern shelf"));
             }
             self.packer.shelves.push(shelf);
         }
@@ -740,7 +740,7 @@ impl PatternStore {
                 .any(|s| s.y == p.atlas_y && s.height == shelf_height(p.height))
         });
         if homeless {
-            return Err(SnapshotError::Invalid("pattern shelf"));
+            return Err(SnapshotError::Invalid("knorke.light2d: pattern shelf"));
         }
         Ok(())
     }

@@ -466,7 +466,7 @@ fn restore_rejects_a_region_outside_the_atlas_and_leaves_an_empty_store() {
         bad[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
         let mut back = PatternStore::new();
         let e = restore(&mut Reader::new(&bad), &mut back).unwrap_err();
-        assert_eq!(e, SnapshotError::Invalid("pattern region"));
+        assert_eq!(e, SnapshotError::Invalid("knorke.light2d: pattern region"));
         assert!(back.is_empty());
     }
 }

@@ -130,7 +130,7 @@ impl LightType {
             2 => Self::Directional,
             3 => Self::Line,
             4 => Self::Rect,
-            _ => return Err(SnapshotError::Invalid("light type")),
+            _ => return Err(SnapshotError::Invalid("knorke.light2d: light type")),
         })
     }
 }
@@ -907,7 +907,7 @@ impl SnapshotValue for LightDesc {
         let height = match r.get::<u8>()? {
             0 => Height::Auto,
             1 => Height::At(r.get()?),
-            _ => return Err(SnapshotError::Invalid("light height")),
+            _ => return Err(SnapshotError::Invalid("knorke.light2d: light height")),
         };
         let mut d = LightDesc::new(kind);
         d.position = position;
@@ -950,7 +950,7 @@ impl SnapshotValue for LightDesc {
             0 => ShadowFilter::All,
             1 => ShadowFilter::DynamicOnly,
             2 => ShadowFilter::StaticOnly,
-            _ => return Err(SnapshotError::Invalid("shadow filter")),
+            _ => return Err(SnapshotError::Invalid("knorke.light2d: shadow filter")),
         };
         Ok(d)
     }
@@ -968,7 +968,9 @@ impl SnapshotValue for StoredLight {
         let desc = LightDesc::get(r)?;
         desc.validate()
             .and_then(|()| desc.check_resources(&AssumeKnown))
-            .map_err(|_| SnapshotError::Invalid("light desc violates the light rules"))?;
+            .map_err(|_| {
+                SnapshotError::Invalid("knorke.light2d: light desc violates the light rules")
+            })?;
         Ok(Self::derive(&desc))
     }
 }

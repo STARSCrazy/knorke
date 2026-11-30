@@ -247,7 +247,7 @@ fn restore_rejects_an_actor_off_the_grid() {
     let result = start().restore(&state(&broken));
     assert_eq!(
         result,
-        Err(SnapshotError::Invalid("stealth: actor off the yard"))
+        Err(SnapshotError::Invalid("knorke.stealth: actor off the yard"))
     );
 }
 

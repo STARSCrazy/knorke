@@ -16,7 +16,7 @@ enum Cmd {
     Noop,
 }
 
-by_tag! { Cmd, SnapshotError::Invalid("cmd tag") => {
+by_tag! { Cmd, SnapshotError::Invalid("knorke.replay: cmd tag") => {
     0 => Spawn { x, v },
     1 => Push { dv },
     2 => Noop,

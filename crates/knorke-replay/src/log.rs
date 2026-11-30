@@ -187,7 +187,7 @@ impl<C: SnapshotValue> ReplayLog<C> {
     pub fn read(bytes: &[u8]) -> Result<Self, SnapshotError> {
         let mut r = Reader::new(bytes);
         if r.take(4)? != MAGIC {
-            return Err(SnapshotError::Invalid("not a Knorke replay"));
+            return Err(SnapshotError::Invalid("knorke.replay: not a Knorke replay"));
         }
         let version: u16 = r.get()?;
         if version != FORMAT_VERSION {
@@ -230,7 +230,7 @@ impl<C: SnapshotValue> ReplayLog<C> {
             .iter()
             .all(|(i, _)| (*i as usize) < log.section_ids.len());
         if !ranges_ok {
-            return Err(SnapshotError::Invalid("replay: index out of range"));
+            return Err(SnapshotError::Invalid("knorke.replay: index out of range"));
         }
         // `seek`, `end_tick` and the recorder rely on these: ticks are consecutive from the
         // start tick, and keyframes are strictly ascending inside the recorded range.
@@ -244,7 +244,7 @@ impl<C: SnapshotValue> ReplayLog<C> {
             expected = t.tick.0.checked_add(1);
         }
         let Some(end) = expected else {
-            return Err(SnapshotError::Invalid("replay: tick overflows"));
+            return Err(SnapshotError::Invalid("knorke.replay: tick overflows"));
         };
         let mut after = log.start.tick.0;
         for k in &log.keyframes {
@@ -269,7 +269,7 @@ fn get_str(r: &mut Reader<'_>) -> Result<String, SnapshotError> {
     let b = r.take(n)?;
     core::str::from_utf8(b)
         .map(String::from)
-        .map_err(|_| SnapshotError::Invalid("replay: string is not UTF-8"))
+        .map_err(|_| SnapshotError::Invalid("knorke.replay: string is not UTF-8"))
 }
 
 fn put_keyframe(w: &mut Writer<'_>, k: &Keyframe) {

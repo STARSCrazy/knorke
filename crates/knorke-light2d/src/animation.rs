@@ -83,7 +83,7 @@ impl AnimationType {
         Self::ALL
             .get(usize::from(t))
             .copied()
-            .ok_or(SnapshotError::Invalid("animation type"))
+            .ok_or(SnapshotError::Invalid("knorke.light2d: animation type"))
     }
 }
 
