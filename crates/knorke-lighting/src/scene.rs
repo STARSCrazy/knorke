@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 
+use knorke_math::Srgba8;
 use knorke_types::{Column, ColumnMut, Parallel, project};
 
 use crate::math::{Vec3, Vec3Ext};
@@ -186,12 +187,12 @@ pub struct LightScene {
     /// Shadow settings.
     pub options: LightOptions,
     sun: Option<Sun>,
-    ambient: (u32, f32),
+    ambient: (Srgba8, f32),
     /// Persistent point lights by id; iteration in id order keeps shading deterministic.
     lights: BTreeMap<u32, LightSlot>,
     next_id: u32,
     time: f64,
-    sky_tint: (u32, f32),
+    sky_tint: (Srgba8, f32),
     sun_shadow: Option<ShadowCache<ShadowMap>>,
     map_gen: u64,
     /// The frame's lights (id, colour times flickered strength), id order.
@@ -229,11 +230,11 @@ impl LightScene {
         LightScene {
             options: LightOptions::default(),
             sun: None,
-            ambient: (0xffffff, 0.0),
+            ambient: (Srgba8::WHITE, 0.0),
             lights: BTreeMap::new(),
             next_id: 0,
             time: 0.0,
-            sky_tint: (0xffffff, 1.0),
+            sky_tint: (Srgba8::WHITE, 1.0),
             sun_shadow: None,
             map_gen: 0,
             picked: Vec::new(),
@@ -257,8 +258,8 @@ impl LightScene {
         self.sun
     }
 
-    /// Ambient light colour (`0xRRGGBB`) and strength.
-    pub fn set_ambient(&mut self, color: u32, strength: f32) {
+    /// Ambient light colour (alpha ignored) and strength.
+    pub fn set_ambient(&mut self, color: Srgba8, strength: f32) {
         self.ambient = (color, strength);
     }
 
@@ -267,8 +268,8 @@ impl LightScene {
         self.time = t;
     }
 
-    /// Sky colour (`0xRRGGBB`) and strength: multiplies what is seen of the sky.
-    pub fn set_sky_tint(&mut self, color: u32, strength: f32) {
+    /// Sky colour (alpha ignored) and strength: multiplies what is seen of the sky.
+    pub fn set_sky_tint(&mut self, color: Srgba8, strength: f32) {
         self.sky_tint = (color, strength);
     }
 

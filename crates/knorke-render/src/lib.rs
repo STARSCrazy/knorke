@@ -38,8 +38,8 @@ pub use backdrop::{
 };
 pub use blend::{BLEND_ADD, BLEND_ALPHA, BLEND_NONE};
 pub use camera::{Camera, NearFade};
-pub use grid::{Cell, GridMap, Wall};
-pub use knorke_math::Vec3;
+pub use grid::{Cell, DoorMode, GridMap, Part, Wall};
+pub use knorke_math::{Srgba8, Vec3};
 pub use pick::Pick;
 pub use renderer::{
     FrameLight, LightSamples, Options, ParticleLight, Renderer, SOLID_CASTER, SPRITE_BILLBOARD,

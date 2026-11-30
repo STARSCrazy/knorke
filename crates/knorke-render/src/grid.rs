@@ -23,24 +23,82 @@ pub const SIDE_CEILING: usize = 5;
 /// `GridHit::side` / `Pick::side` of a step face between two heights.
 pub const SIDE_STEP: usize = 6;
 
-/// Door modes (`Wall::door_mode`).
-pub const DOOR_UP: i32 = 0;
-/// Door leaf slides to the left.
-pub const DOOR_SLIDE_LEFT: i32 = 1;
-/// Door leaf slides to the right.
-pub const DOOR_SLIDE_RIGHT: i32 = 2;
-/// Door leaf swings on its left edge.
-pub const DOOR_SWING_LEFT: i32 = 3;
-/// Door leaf swings on its right edge.
-pub const DOOR_SWING_RIGHT: i32 = 4;
+/// How a door leaf opens (`Wall::door_mode`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum DoorMode {
+    /// The leaf slides up into the frame.
+    #[default]
+    Up = 0,
+    /// The leaf slides to the left.
+    SlideLeft = 1,
+    /// The leaf slides to the right.
+    SlideRight = 2,
+    /// The leaf swings on its left edge.
+    SwingLeft = 3,
+    /// The leaf swings on its right edge.
+    SwingRight = 4,
+}
 
-/// Which part of a wall a pick or raycast found (bit flags). PART_WALL: the wall or the frame around
-/// a separate leaf (also a whole-wall door without `leaf_texture`); PART_LEAF: the separate leaf.
-pub const PART_WALL: i32 = 0;
-/// `part` of a door leaf.
-pub const PART_LEAF: i32 = 1;
-/// Picking only: the face seen from the neighbour cell (back texture, back of a leaf).
-pub const PART_BACK: i32 = 2;
+impl DoorMode {
+    /// All modes in the order of their numbers (pixelraum's `DOOR_*` 0..4).
+    pub const ALL: [DoorMode; 5] = [
+        DoorMode::Up,
+        DoorMode::SlideLeft,
+        DoorMode::SlideRight,
+        DoorMode::SwingLeft,
+        DoorMode::SwingRight,
+    ];
+
+    /// The mode with number `n` (0..4), `None` otherwise.
+    pub fn from_index(n: usize) -> Option<DoorMode> {
+        DoorMode::ALL.get(n).copied()
+    }
+
+    /// `SwingLeft` or `SwingRight`.
+    pub fn is_swing(self) -> bool {
+        matches!(self, DoorMode::SwingLeft | DoorMode::SwingRight)
+    }
+}
+
+/// Which part of a wall a pick or raycast found (bit set). `Part::WALL` (no bit): the wall or the
+/// frame around a separate leaf (also a whole-wall door without `leaf_texture`); `Part::LEAF`: the
+/// separate leaf; `Part::BACK` (picking only): the face seen from the neighbour cell (back texture,
+/// back of a leaf).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Part(u8);
+
+impl Part {
+    /// The wall or the frame around a separate leaf (no bit set).
+    pub const WALL: Part = Part(0);
+    /// A separate door leaf.
+    pub const LEAF: Part = Part(1);
+    /// The face seen from the neighbour cell.
+    pub const BACK: Part = Part(2);
+
+    /// The bits (pixelraum's `PART_*`: wall 0, leaf 1, back 2).
+    pub const fn bits(self) -> u8 {
+        self.0
+    }
+
+    /// True if every bit of `other` is set (always true for `Part::WALL`).
+    pub const fn contains(self, other: Part) -> bool {
+        self.0 & other.0 == other.0
+    }
+}
+
+impl core::ops::BitOr for Part {
+    type Output = Part;
+    fn bitor(self, rhs: Part) -> Part {
+        Part(self.0 | rhs.0)
+    }
+}
+
+impl core::ops::BitOrAssign for Part {
+    fn bitor_assign(&mut self, rhs: Part) {
+        self.0 |= rhs.0;
+    }
+}
 
 /// Result of `GridMap::raycast`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -53,8 +111,8 @@ pub struct GridHit {
     pub level: i32,
     /// NORTH..WEST for walls, SIDE_FLOOR, SIDE_CEILING or SIDE_STEP.
     pub side: i32,
-    /// PART_WALL or PART_LEAF (walls only; 0 otherwise).
-    pub part: i32,
+    /// `Part::WALL` or `Part::LEAF` (walls only; `Part::WALL` otherwise).
+    pub part: Part,
     /// World units along the ray.
     pub distance: f32,
     /// World position of the hit.
@@ -87,8 +145,8 @@ pub struct Wall {
     pub leaf_u1: f32,
     /// Top of the leaf rectangle (see `leaf_u0`).
     pub leaf_top: f32,
-    /// DOOR_UP (default), DOOR_SLIDE_LEFT/RIGHT, DOOR_SWING_LEFT/RIGHT.
-    pub door_mode: i32,
+    /// How the leaf opens (default `DoorMode::Up`).
+    pub door_mode: DoorMode,
     /// Swing doors: angle in degrees at open = 1 (|angle| clamped to 180). Positive swings into this cell,
     /// negative into the neighbour.
     pub swing_angle: f32,
@@ -105,7 +163,7 @@ impl Default for Wall {
             leaf_u0: 0.0,
             leaf_u1: 1.0,
             leaf_top: 1.0,
-            door_mode: DOOR_UP,
+            door_mode: DoorMode::Up,
             swing_angle: 90.0,
         }
     }
@@ -130,7 +188,7 @@ impl Wall {
     }
 
     fn is_swing(&self) -> bool {
-        self.door_mode == DOOR_SWING_LEFT || self.door_mode == DOOR_SWING_RIGHT
+        self.door_mode.is_swing()
     }
 
     /// Opening 0..1 (NaN = closed).
@@ -151,11 +209,11 @@ impl Wall {
     }
 
     /// Part reported for the leaf.
-    fn leaf_part(&self) -> i32 {
+    fn leaf_part(&self) -> Part {
         if self.leaf_texture >= 0 {
-            PART_LEAF
+            Part::LEAF
         } else {
-            PART_WALL
+            Part::WALL
         }
     }
 
@@ -167,20 +225,20 @@ impl Wall {
             return false;
         }
         match self.door_mode {
-            DOOR_SWING_LEFT | DOOR_SWING_RIGHT => self.swing() == 0.0,
+            DoorMode::SwingLeft | DoorMode::SwingRight => self.swing() == 0.0,
             _ if open >= 1.0 => false,
-            DOOR_SLIDE_LEFT => u <= u1 - (u1 - u0) * open,
-            DOOR_SLIDE_RIGHT => u >= u0 + (u1 - u0) * open,
+            DoorMode::SlideLeft => u <= u1 - (u1 - u0) * open,
+            DoorMode::SlideRight => u >= u0 + (u1 - u0) * open,
             _ => y >= f + (c - f) * (open * top),
         }
     }
 
     /// Does the wall block a ray crossing its plane at (u, height y; floor f, ceiling c there)?
-    fn blocks(&self, u: f32, f: f32, c: f32, y: f32) -> Option<i32> {
+    fn blocks(&self, u: f32, f: f32, c: f32, y: f32) -> Option<Part> {
         let t = if c > f { (y - f) / (c - f) } else { 0.0 };
         let (u0, u1, top) = self.leaf_rect();
         if self.leaf_texture >= 0 && (u < u0 || u > u1 || t > top) {
-            return Some(PART_WALL);
+            return Some(Part::WALL);
         }
         self.leaf_covers(u, t, f, c, y).then(|| self.leaf_part())
     }
@@ -420,8 +478,8 @@ pub struct Quad {
     pub side: i32,
     /// Opacity; below 1 the quad is see-through (grid walls only).
     pub alpha: f32,
-    /// PART_WALL / PART_LEAF, plus PART_BACK for faces seen from the neighbour cell (grid walls only).
-    pub part: i32,
+    /// `Part::WALL` / `Part::LEAF`, plus `Part::BACK` for faces seen from the neighbour cell (grid walls only).
+    pub part: Part,
 }
 
 impl GridMap {
@@ -663,11 +721,11 @@ impl GridMap {
             cell_z: cz as i32,
             level: level as i32,
             side: side as i32,
-            part: 0,
+            part: Part::WALL,
             distance: t,
             point: origin + d * t,
         };
-        let part_hit = |cx: i64, cz: i64, level: usize, side: usize, part: i32, t: f32| GridHit {
+        let part_hit = |cx: i64, cz: i64, level: usize, side: usize, part: Part, t: f32| GridHit {
             part,
             ..hit(cx, cz, level, side, t)
         };
@@ -882,7 +940,7 @@ impl GridMap {
         let p = self.corners(x, z);
         let (i, j) = (side, (side + 1) % 4);
         let (u0, u1, top) = w.leaf_rect();
-        let left = w.door_mode == DOOR_SWING_LEFT;
+        let left = w.door_mode == DoorMode::SwingLeft;
         let uh = if left { u0 } else { u1 };
         let base = p[i] + (p[j] - p[i]) * uh;
         let f = mix(fc[i], fc[j], uh);
@@ -1022,7 +1080,7 @@ impl GridMap {
                     texture: i32,
                     normal: Vec3,
                     light: f32,
-                    part: i32| Quad {
+                    part: Part| Quad {
             corners,
             uv,
             texture,
@@ -1041,7 +1099,7 @@ impl GridMap {
                          uv: [[f32; 2]; 4],
                          texture: i32,
                          back_texture: i32,
-                         part: i32| {
+                         part: Part| {
             if !(ur > ul && tt > tb) {
                 return;
             }
@@ -1055,7 +1113,7 @@ impl GridMap {
                     back_texture,
                     -n,
                     back_light,
-                    part | PART_BACK,
+                    part | Part::BACK,
                 ));
             }
         };
@@ -1088,7 +1146,7 @@ impl GridMap {
                 fr(0.0, u0, 0.0, 1.0),
                 wall.texture,
                 wall.back_texture,
-                PART_WALL,
+                Part::WALL,
             );
             piece(
                 u1,
@@ -1098,7 +1156,7 @@ impl GridMap {
                 fr(u1, 1.0, 0.0, 1.0),
                 wall.texture,
                 wall.back_texture,
-                PART_WALL,
+                Part::WALL,
             );
             piece(
                 u0,
@@ -1108,7 +1166,7 @@ impl GridMap {
                 fr(u0, u1, top, 1.0),
                 wall.texture,
                 wall.back_texture,
-                PART_WALL,
+                Part::WALL,
             );
         }
         let open = wall.opening();
@@ -1118,7 +1176,7 @@ impl GridMap {
         }
         let w = u1 - u0;
         match wall.door_mode {
-            DOOR_SLIDE_LEFT => piece(
+            DoorMode::SlideLeft => piece(
                 u0,
                 u1 - w * open,
                 0.0,
@@ -1128,7 +1186,7 @@ impl GridMap {
                 leaf_back,
                 part,
             ),
-            DOOR_SLIDE_RIGHT => piece(
+            DoorMode::SlideRight => piece(
                 u0 + w * open,
                 u1,
                 0.0,
@@ -1138,7 +1196,7 @@ impl GridMap {
                 leaf_back,
                 part,
             ),
-            DOOR_SWING_LEFT | DOOR_SWING_RIGHT if wall.swing() != 0.0 => {
+            DoorMode::SwingLeft | DoorMode::SwingRight if wall.swing() != 0.0 => {
                 let Some((k, nl, _)) = self.swing_leaf(x as i64, z as i64, level, side) else {
                     return;
                 };
@@ -1159,10 +1217,10 @@ impl GridMap {
                     bt,
                     -nl,
                     light,
-                    part | PART_BACK,
+                    part | Part::BACK,
                 ));
             }
-            // DOOR_UP, unknown modes and closed swing doors: the leaf slides up, its top part hides in the frame
+            // DoorMode::Up and closed swing doors: the leaf slides up, its top part hides in the frame
             _ => {
                 let open = if wall.is_swing() { 0.0 } else { open };
                 piece(
@@ -1208,7 +1266,7 @@ impl GridMap {
             wrap: false,
             side: side as i32,
             alpha: 1.0,
-            part: PART_WALL,
+            part: Part::WALL,
         };
         if c.floor_texture >= 0 {
             if sloped_floor {
@@ -1233,7 +1291,7 @@ impl GridMap {
                     wrap: false,
                     side: SIDE_FLOOR as i32,
                     alpha: 1.0,
-                    part: PART_WALL,
+                    part: Part::WALL,
                 });
             }
         }
@@ -1261,7 +1319,7 @@ impl GridMap {
                     wrap: false,
                     side: SIDE_CEILING as i32,
                     alpha: 1.0,
-                    part: PART_WALL,
+                    part: Part::WALL,
                 });
             }
         }
@@ -1293,7 +1351,7 @@ impl GridMap {
                 wrap: true,
                 side: SIDE_STEP as i32,
                 alpha: 1.0,
-                part: PART_WALL,
+                part: Part::WALL,
             };
             // A face from bottom to top on the edge where gap > 0; split where the gap changes sign.
             let mut riser = |top: [f32; 2], bottom: [f32; 2], gap: [f32; 2], tex: i32| {
@@ -1450,7 +1508,7 @@ impl GridMap {
             wrap: false,
             side,
             alpha: 1.0,
-            part: 0,
+            part: Part::WALL,
         };
         // outward normal of side i of this cell
         let outward = [
@@ -1579,7 +1637,7 @@ impl GridMap {
                         wrap: false,
                         side: SIDE_SUN_ONLY,
                         alpha: 1.0,
-                        part: 0,
+                        part: Part::WALL,
                     });
                 }
             }
@@ -1757,7 +1815,7 @@ mod snapshot_tests {
                     w.texture = 4;
                     w.back_texture = if rnd() < 0.5 { 5 } else { -1 };
                     w.open = if rnd() < 0.3 { rnd() } else { 0.0 };
-                    w.door_mode = (rnd() * 5.0).floor() as i32;
+                    w.door_mode = DoorMode::ALL[(rnd() * 5.0).floor() as usize];
                     w.swing_angle = rnd() * 300.0 - 150.0;
                     if rnd() < 0.4 {
                         w.leaf_texture = 6;
@@ -1792,7 +1850,7 @@ mod snapshot_tests {
             }
             mixin(q.texture as u64);
             mixin(q.side as u64);
-            mixin(q.part as u64);
+            mixin(q.part.bits() as u64);
             mixin(q.wrap as u64);
         }
         mixin(q.len() as u64);
@@ -1828,7 +1886,7 @@ mod snapshot_tests {
                 (h.cell_x as u64)
                     ^ ((h.cell_z as u64) << 8)
                     ^ ((h.side as u64) << 16)
-                    ^ ((h.part as u64) << 24)
+                    ^ ((h.part.bits() as u64) << 24)
                     ^ ((h.distance.to_bits() as u64) << 32)
             });
             hr ^= v;
@@ -2025,7 +2083,7 @@ mod storey_tests {
         );
         assert_eq!(
             (walls[1].texture, walls[1].part, walls[1].light),
-            (8, PART_BACK, 0.5),
+            (8, Part::BACK, 0.5),
             "back face lit as the balcony"
         );
         // without the balcony the back face goes with the low room (most height in common, though none:
@@ -2057,14 +2115,14 @@ mod storey_tests {
             .unwrap();
         assert_eq!(
             (above.cell_x, above.level, above.side, above.part),
-            (0, 1, EAST as i32, PART_WALL)
+            (0, 1, EAST as i32, Part::WALL)
         );
         assert!((above.distance - 0.5).abs() < 1e-5);
         // a swing door on the upper level swings at the height of that level
         let swing = Wall {
             texture: 7,
             open: 1.0,
-            door_mode: DOOR_SWING_LEFT,
+            door_mode: DoorMode::SwingLeft,
             ..Wall::default()
         };
         let g = upper_wall(swing, true);
@@ -2082,7 +2140,7 @@ mod storey_tests {
         let h = g
             .raycast(Vec3::new(0.5, 1.75, 0.9), Vec3::new(0.0, 0.0, -1.0), 5.0)
             .unwrap();
-        assert_eq!((h.level, h.side, h.part), (1, EAST as i32, PART_WALL));
+        assert_eq!((h.level, h.side, h.part), (1, EAST as i32, Part::WALL));
     }
 
     #[test]

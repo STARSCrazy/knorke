@@ -47,11 +47,7 @@ impl Renderer {
             }
         }
         let c = o.outline_color;
-        let rgb = [
-            ((c >> 16) & 255) as u8,
-            ((c >> 8) & 255) as u8,
-            (c & 255) as u8,
-        ];
+        let rgb = [c.r, c.g, c.b];
         let mix = o.outline_mix.clamp(0.0, 1.0);
         let flat = self.palette.as_ref().map(|p| p.nearest(rgb));
         for (i, e) in edge.iter().enumerate() {
@@ -82,14 +78,14 @@ impl Renderer {
 
 #[cfg(test)]
 mod tests {
-    use crate::{Camera, Renderer, Texture, Vec3, Vertex};
+    use crate::{Camera, Renderer, Srgba8, Texture, Vec3, Vertex};
 
     /// A red triangle on an empty background; returns the colour of its rim pixels.
     fn rim(mix: f32) -> Vec<[u8; 3]> {
         let mut r = Renderer::new(32, 32).unwrap();
         r.options.outlines = true;
-        r.options.background = 0xffffff;
-        r.options.outline_color = 0x000000;
+        r.options.background = Srgba8::WHITE;
+        r.options.outline_color = Srgba8::BLACK;
         r.options.outline_mix = mix;
         let t = r.add_texture(Texture::from_rgba(1, 1, &[200, 0, 0, 255]).unwrap());
         let cam = Camera {
@@ -107,7 +103,7 @@ mod tests {
         r.draw_triangles(&[v(-1.0, -1.0), v(0.0, 1.0), v(1.0, -1.0)], t, 1.0, false);
         r.end();
         let bg = r.options.background;
-        let bg = [(bg >> 16) as u8, (bg >> 8) as u8, bg as u8];
+        let bg = [bg.r, bg.g, bg.b];
         r.rgba()
             .as_chunks::<4>()
             .0

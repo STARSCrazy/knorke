@@ -63,9 +63,9 @@ pub(crate) fn tables() -> &'static Tables {
     })
 }
 
-/// Linear value (0..255 scale) of colour `0xRRGGBB`.
-pub(crate) fn lin_of(c: u32) -> [f32; 3] {
-    tables().lin([(c >> 16) as u8, (c >> 8) as u8, c as u8])
+/// Linear value (0..255 scale) of an sRGB colour; alpha is ignored.
+pub(crate) fn lin_of(c: knorke_math::Srgba8) -> [f32; 3] {
+    tables().lin([c.r, c.g, c.b])
 }
 
 #[cfg(test)]

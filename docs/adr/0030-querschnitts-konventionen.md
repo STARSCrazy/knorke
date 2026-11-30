@@ -31,7 +31,7 @@ In sechs Tagen sind 25 Crates entstanden, zum Teil aus Sagax, Chiaro und pixelra
    - `sdl-build-static`: in jeder Crate, deren Tests oder Beispiele ein Gerät öffnen; leitet an `knorke-gpu/sdl-build-static` bzw. `sdl3-sys/build-from-source-static` weiter.
    - `std`: in Crates, die auch `no_std` laufen.
    Neue Crates folgen diesem Schema; Umbenennen bestehender Features ist nicht nötig, weil sie ihm schon folgen.
-5. **Farben an Crate-Grenzen.** Neue öffentliche APIs nehmen und liefern `knorke_math::{Srgba8, LinearRgba}`. `u32 0xRRGGBB` bleibt dort, wo es eine pixelraum-kompatible Schnittstelle ist (`knorke-render`, `knorke-lighting`, `knorke-pixel-c`, ADR 0013, 0024), und wird nicht weiter ausgebreitet.
+5. **Farben an Crate-Grenzen.** Öffentliche Rust-APIs nehmen und liefern `knorke_math::{Srgba8, LinearRgba}`, auch `knorke-render`, `knorke-lighting` und `knorke-integration` (Partikel- und Lichtfarben, Hintergrund, Nebel, Umriss, Umgebungslicht, Himmelstönung, Tageslicht). `u32 0xRRGGBB` gibt es nur noch in der C-Schnittstelle `knorke-pixel-c` (ADR 0024); sie rechnet an ihrer Grenze mit `Srgba8::from_rgb_u32`/`to_rgb_u32` um (oberstes Byte ignoriert wie bisher). Wo die alte API kein Alpha hatte, wird das Alpha von `Srgba8` ignoriert; das steht im Rustdoc. Innen dürfen Hot Paths gepackte Werte behalten, umgerechnet wird einmal an der API-Kante, nicht pro Pixel. Bilder und Goldens bleiben bitgleich.
 6. **Hash, Zufall, Farbkurven aus einer Quelle.**
    - `knorke_types::{splitmix64, unit_f32}` für ganzzahliges Hashen zu Zufallswerten, `knorke_types::StableHasher` für FxHash. Keine eigenen Kopien mehr.
    - Bestehende Funktionen mit **anderer Eingabemischung** (z. B. `hash01` in Licht und Partikeln, MurmurHash-Finalizer in `knorke-lighting`) behalten ihre Mischung, damit Bilder, Goldens und der Determinismus-Fingerprint gleich bleiben; sie benutzen aber die gemeinsamen Bausteine.
@@ -46,4 +46,5 @@ In sechs Tagen sind 25 Crates entstanden, zum Teil aus Sagax, Chiaro und pixelra
 - `SnapshotError::Invalid`-Texte in `knorke-light2d` und Profil `stealth` bekommen das Präfix. Das ändert nur Fehlertexte, keine Snapshot-Formate.
 - `knorke-integration/clippy.toml` entfällt; die Darstellungsmodule bekommen Modul-`allow`. Verstöße in Simulationsmodulen werden behoben, ohne den Determinismus-Fingerprint zu ändern, oder mit Begründung lokal erlaubt.
 - `knorke-navigation` benutzt `StableHasher` statt eigener FxHash-Kopie (gleiche Werte für Ganzzahl-Schlüssel; die Tabelle ist nur ein Index, ihre Werte erscheinen nirgends).
+- Farben in render, lighting und integration sind `Srgba8` (breaking); `knorke-pixel-c` behält `u32` in seinen C-Strukturen.
 - CLAUDE.md nennt die Regeln 1–7 in Kurzform.

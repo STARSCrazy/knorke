@@ -90,7 +90,7 @@ Leistungsaussagen nur mit Messung (`cargo bench -p knorke-contract-tests`), Hard
 - **Fehler:** öffentliche API nie `Result<_, String>`. `Result<_, Diagnostic>`, wenn der Aufrufer nur meldet; eigenes Enum mit `to_diagnostic()`, wenn er nach Fehlerart verzweigt.
 - **Codes:** `knorke.<crate ohne knorke->.<…>`; Profile in `knorke-integration` zählen als Modul (`knorke.stealth.*`). `SnapshotError::Invalid`-Texte beginnen mit demselben Präfix.
 - **Features:** `sdl` = Crate linkt SDL3 selbst; `gpu` = GPU-Pfade über `knorke-gpu`; `sdl-build-static` in jeder Crate, deren Tests ein Gerät öffnen; `std` für `no_std`-fähige Crates.
-- **Farben an Crate-Grenzen:** `knorke_math::{Srgba8, LinearRgba}`. `u32 0xRRGGBB` nur in pixelraum-kompatiblen APIs (render, lighting, pixel-c).
+- **Farben an Crate-Grenzen:** `knorke_math::{Srgba8, LinearRgba}`, auch in render, lighting und integration. `u32 0xRRGGBB` nur noch in der C-Schnittstelle (`knorke-pixel-c`), die an ihrer Grenze umrechnet (`Srgba8::from_rgb_u32`/`to_rgb_u32`). Wo die alte API kein Alpha hatte, wird es ignoriert.
 - **Eine Quelle:** Zufall aus Ganzzahlen über `knorke_types::{splitmix64, unit_f32}`, FxHash über `StableHasher`, sRGB-Kurve, `LUMA_709` und `BAYER4` aus `knorke-math`. Keine Kopien; bestehende Mischungen bleiben, weil Bilder und Fingerprint davon abhängen.
 - **Mischcrates** (Simulation + Darstellung): Workspace-`clippy.toml` gilt; Darstellungsmodule lockern per `#[allow(clippy::disallowed_methods)]` an der `mod`-Zeile mit Begründung. Crate-weite Lockerung nur für reine Darstellungs-Crates.
 

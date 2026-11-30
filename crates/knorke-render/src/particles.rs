@@ -5,6 +5,7 @@
 
 use crate::grid::GridMap;
 use crate::math::Vec3;
+use knorke_math::Srgba8;
 
 /// Ignores light (sparks, glows).
 pub const PARTICLE_EMISSIVE: u32 = 1;
@@ -31,8 +32,8 @@ pub struct Particle {
     pub position: Vec3,
     /// Edge length in world units.
     pub size: f32,
-    /// 0xRRGGBB; tints the texture.
-    pub color: u32,
+    /// Tints the texture; alpha is ignored (see `alpha`).
+    pub color: Srgba8,
     /// Texture id, -1 = solid square.
     pub texture: i32,
     /// `PARTICLE_*` flags.
@@ -56,8 +57,8 @@ pub struct Emitter {
     pub speed: f32,
     /// Particle size in world units; <= 0 = default of the kind.
     pub size: f32,
-    /// Particle colour 0xRRGGBB.
-    pub color: u32,
+    /// Particle colour; alpha is ignored.
+    pub color: Srgba8,
     /// Texture id, -1 = solid squares.
     pub texture: i32,
     /// Horizontal drift in world units per second.
@@ -293,7 +294,7 @@ mod tests {
             rate: 40.0,
             speed: 0.0,
             size: 0.0,
-            color: 0xffaa33,
+            color: Srgba8::rgb(0xff, 0xaa, 0x33),
             texture: -1,
             wind: [0.0, 0.0],
             seed: 7,

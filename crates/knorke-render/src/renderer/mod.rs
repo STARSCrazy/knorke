@@ -19,6 +19,7 @@ pub use casters::{SOLID_CASTER, ShadowBillboard, ShadowCaster};
 pub use owners::ParticleLight;
 use shade::{Shade, shade_rows};
 
+use knorke_math::Srgba8;
 use knorke_types::{Column, Parallel, Serial};
 
 use crate::anim::TexEffects;
@@ -39,8 +40,8 @@ use crate::texture::Texture;
 /// Look switches. Every effect can be switched off on its own.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Options {
-    /// Colour where nothing was drawn and no sky is set (0xRRGGBB).
-    pub background: u32,
+    /// Colour where nothing was drawn and no sky is set; alpha is ignored.
+    pub background: Srgba8,
     /// A light pass lights this frame (`end_lit`): record shadow casters and billboard axes, light
     /// surfaces with the light values handed in. Off = unchanged images.
     pub lighting: bool,
@@ -60,8 +61,8 @@ pub struct Options {
     pub fog_end: f32,
     /// Light that remains at `fog_end` and beyond (0..1).
     pub fog_min: f32,
-    /// Colour the distance fades to (0 = black, like Doom).
-    pub fog_color: u32,
+    /// Colour the distance fades to (black like Doom by default); alpha is ignored.
+    pub fog_color: Srgba8,
     /// Reduce the colours to the palette (always done for indexed output when a palette is set).
     pub quantize: bool,
     /// Bayer dithering before the palette reduction.
@@ -76,8 +77,8 @@ pub struct Options {
     pub outline_depth: f32,
     /// Normal crease: edge if the dot product of two neighbour normals is below this.
     pub outline_normal: f32,
-    /// Outline colour (0xRRGGBB).
-    pub outline_color: u32,
+    /// Outline colour; alpha is ignored (see `outline_mix`).
+    pub outline_color: Srgba8,
     /// Share of `outline_color` in an outline pixel (0..1); the rest is the pixel's own colour.
     /// 1 = flat outline colour; below 1 the line keeps the hue of what it borders (a darker
     /// "sel-out" rim, softer on detailed meshes).
@@ -109,12 +110,12 @@ pub struct Options {
 impl Default for Options {
     fn default() -> Self {
         Options {
-            background: 0x000000,
+            background: Srgba8::BLACK,
             light_levels: 0,
             fog_start: 0.0,
             fog_end: 0.0,
             fog_min: 0.0,
-            fog_color: 0x000000,
+            fog_color: Srgba8::BLACK,
             sun_dir: [0.0, -1.0, 0.0],
             sun_strength: 0.0,
             quantize: false,
@@ -124,7 +125,7 @@ impl Default for Options {
             outlines: false,
             outline_depth: 0.15,
             outline_normal: 0.5,
-            outline_color: 0x000000,
+            outline_color: Srgba8::BLACK,
             outline_mix: 1.0,
             pick: false,
             draw_distance: 0.0,

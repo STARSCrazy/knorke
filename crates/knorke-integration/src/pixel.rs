@@ -21,6 +21,7 @@ use knorke_lighting as lighting;
 use knorke_lighting::{
     BillboardCaster, Caster, CasterTextures, LightOptions, LightScene, PointLight, Sun, Surfaces,
 };
+use knorke_math::Srgba8;
 use knorke_render as render;
 use knorke_render::{Camera, FrameLight, Renderer};
 use knorke_types::{Parallel, Serial, project};
@@ -153,8 +154,8 @@ pub fn light_frame(
 /// Every switch of pixelraum's `Options`: the renderer's look and the light pass's shadows.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Options {
-    /// Colour where nothing was drawn and no sky is set (0xRRGGBB).
-    pub background: u32,
+    /// Colour where nothing was drawn and no sky is set; alpha is ignored.
+    pub background: Srgba8,
     /// Lighting pass with sun, ambient and point lights; off = unchanged images.
     pub lighting: bool,
     /// Half-size of the sun shadow box in world units; 0 = use `draw_distance`, else 32.
@@ -181,8 +182,8 @@ pub struct Options {
     pub fog_end: f32,
     /// Light that remains at `fog_end` and beyond.
     pub fog_min: f32,
-    /// Colour the distance fades to.
-    pub fog_color: u32,
+    /// Colour the distance fades to; alpha is ignored.
+    pub fog_color: Srgba8,
     /// Reduce the colours to the palette.
     pub quantize: bool,
     /// Bayer dithering before the palette reduction.
@@ -197,8 +198,8 @@ pub struct Options {
     pub outline_depth: f32,
     /// Normal crease threshold.
     pub outline_normal: f32,
-    /// Outline colour.
-    pub outline_color: u32,
+    /// Outline colour; alpha is ignored.
+    pub outline_color: Srgba8,
     /// Share of the outline colour in an outline pixel (1 = flat colour).
     pub outline_mix: f32,
     /// Record per pixel what was drawn, for `pick`.
@@ -366,8 +367,8 @@ impl LitRenderer {
         self.lights.set_time(t);
     }
 
-    /// Sky colour and strength (multiplies the sky with lighting).
-    pub fn set_sky_tint(&mut self, color: u32, strength: f32) {
+    /// Sky colour (alpha ignored) and strength (multiplies the sky with lighting).
+    pub fn set_sky_tint(&mut self, color: Srgba8, strength: f32) {
         self.lights.set_sky_tint(color, strength);
     }
 
@@ -376,8 +377,8 @@ impl LitRenderer {
         self.lights.set_sun(s);
     }
 
-    /// Ambient light colour and strength.
-    pub fn set_ambient(&mut self, color: u32, strength: f32) {
+    /// Ambient light colour (alpha ignored) and strength.
+    pub fn set_ambient(&mut self, color: Srgba8, strength: f32) {
         self.lights.set_ambient(color, strength);
     }
 

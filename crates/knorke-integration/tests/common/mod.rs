@@ -310,7 +310,7 @@ pub(crate) fn joint_floor(width: usize, height: usize) -> (Renderer, GridMap, i3
     }
     r.options = Options {
         texture_lod: true,
-        background: 0x303848,
+        background: Srgba8::rgb(0x30, 0x38, 0x48),
         ..Options::default()
     };
     let cam = Camera {
@@ -543,7 +543,7 @@ pub(crate) fn check(name: &str, rgba: &[u8]) {
 }
 
 /// Shadow-casting sun of full strength.
-pub(crate) fn sun(dir: [f32; 3], color: u32) -> light::Sun {
+pub(crate) fn sun(dir: [f32; 3], color: Srgba8) -> light::Sun {
     light::Sun {
         dir: Vec3::new(dir[0], dir[1], dir[2]),
         color,

@@ -1,7 +1,7 @@
 //! Geometry submission: quads, grids, sprites and triangle lists.
 
 use super::*;
-use crate::grid::PART_BACK;
+use crate::grid::Part;
 
 impl Renderer {
     pub(super) fn proj(v: &View) -> Proj {
@@ -148,8 +148,14 @@ impl Renderer {
                                 part: q.part,
                             });
                             // a back face repeats its front's geometry: one shadow caster is enough
-                            self.draw_quad(q, true, lighting && q.part & PART_BACK == 0, id, None);
-                        } else if q.part & PART_BACK == 0 {
+                            self.draw_quad(
+                                q,
+                                true,
+                                lighting && !q.part.contains(Part::BACK),
+                                id,
+                                None,
+                            );
+                        } else if !q.part.contains(Part::BACK) {
                             self.record_quad(q);
                         }
                     }
@@ -196,7 +202,7 @@ impl Renderer {
             wrap: false,
             side: -1,
             alpha: 1.0,
-            part: 0,
+            part: Part::WALL,
         };
         if let Some(b) = self.next_blend(s.blend, s.alpha) {
             self.record_see_through_sprite(s, &q, Some(b));
@@ -210,7 +216,7 @@ impl Renderer {
             cell_z: -1,
             level: -1,
             side: -1,
-            part: 0,
+            part: Part::WALL,
         });
         if self.options.lighting && s.flags & SPRITE_NO_SHADOW == 0 && s.texture >= 0 {
             if s.flags & SPRITE_BILLBOARD != 0 {
@@ -281,7 +287,7 @@ impl Renderer {
                 cell_z: -1,
                 level: -1,
                 side: -1,
-                part: 0,
+                part: Part::WALL,
             })
         };
         let (texture, off) = self.resolve_texture(texture);

@@ -75,10 +75,34 @@ impl LinearRgba {
 }
 
 impl Srgba8 {
+    /// Opaque black.
+    pub const BLACK: Self = Self::rgb(0, 0, 0);
+    /// Opaque white.
+    pub const WHITE: Self = Self::rgb(255, 255, 255);
+
     /// Creates a color from sRGB-encoded bytes.
     #[inline]
     pub const fn new(r: u8, g: u8, b: u8, a: u8) -> Self {
         Self { r, g, b, a }
+    }
+
+    /// Opaque color from sRGB-encoded bytes.
+    #[inline]
+    pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
+        Self { r, g, b, a: 255 }
+    }
+
+    /// Opaque color from packed `0xRRGGBB` (the top byte is ignored), as C interfaces and
+    /// pixelraum pass it.
+    #[inline]
+    pub const fn from_rgb_u32(c: u32) -> Self {
+        Self::rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
+    }
+
+    /// Packed `0xRRGGBB`; alpha is dropped.
+    #[inline]
+    pub const fn to_rgb_u32(self) -> u32 {
+        (self.r as u32) << 16 | (self.g as u32) << 8 | self.b as u32
     }
 
     /// Decodes to linear light (exact piecewise sRGB curve).
@@ -133,6 +157,14 @@ pub fn linear_to_srgb(c: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn packed_rgb_round_trips() {
+        let c = Srgba8::from_rgb_u32(0xff12_3456);
+        assert_eq!(c, Srgba8::new(0x12, 0x34, 0x56, 255));
+        assert_eq!(c.to_rgb_u32(), 0x12_3456);
+        assert_eq!(Srgba8::new(1, 2, 3, 0).to_rgb_u32(), 0x01_0203);
+    }
 
     #[test]
     fn srgb_round_trip_is_exact_for_all_bytes() {

@@ -19,8 +19,8 @@
 
 use knorke_integration::daylight::DayCycle;
 use knorke_integration::pixel::prelude::{
-    self as px, Camera, Cell, GridMap, NearFade, Options, PointLight, Renderer, Sprite, Sun,
-    Texture, Vec3, Vertex, Wall,
+    self as px, Camera, Cell, DoorMode, GridMap, NearFade, Options, PointLight, Renderer, Sprite,
+    Srgba8, Sun, Texture, Vec3, Vertex, Wall,
     particles::{Emitter, Particle},
 };
 use std::slice;
@@ -70,12 +70,12 @@ impl From<Options> for PR_Options {
     fn from(o: Options) -> Self {
         PR_Options {
             struct_size: std::mem::size_of::<PR_Options>() as u32,
-            background: o.background,
+            background: o.background.to_rgb_u32(),
             light_levels: o.light_levels as i32,
             fog_start: o.fog_start,
             fog_end: o.fog_end,
             fog_min: o.fog_min,
-            fog_color: o.fog_color,
+            fog_color: o.fog_color.to_rgb_u32(),
             sun_dir: o.sun_dir,
             sun_strength: o.sun_strength,
             quantize: o.quantize as i32,
@@ -85,7 +85,7 @@ impl From<Options> for PR_Options {
             outlines: o.outlines as i32,
             outline_depth: o.outline_depth,
             outline_normal: o.outline_normal,
-            outline_color: o.outline_color,
+            outline_color: o.outline_color.to_rgb_u32(),
             pick: o.pick as i32,
             draw_distance: o.draw_distance,
             texture_lod: o.texture_lod as i32,
@@ -109,12 +109,12 @@ impl From<Options> for PR_Options {
 impl From<PR_Options> for Options {
     fn from(o: PR_Options) -> Self {
         Options {
-            background: o.background,
+            background: Srgba8::from_rgb_u32(o.background),
             light_levels: o.light_levels.max(0) as u32,
             fog_start: o.fog_start,
             fog_end: o.fog_end,
             fog_min: o.fog_min,
-            fog_color: o.fog_color,
+            fog_color: Srgba8::from_rgb_u32(o.fog_color),
             sun_dir: o.sun_dir,
             sun_strength: o.sun_strength,
             quantize: o.quantize != 0,
@@ -124,7 +124,7 @@ impl From<PR_Options> for Options {
             outlines: o.outlines != 0,
             outline_depth: o.outline_depth,
             outline_normal: o.outline_normal,
-            outline_color: o.outline_color,
+            outline_color: Srgba8::from_rgb_u32(o.outline_color),
             // The C interface keeps flat outlines (ABI unchanged).
             outline_mix: 1.0,
             pick: o.pick != 0,
@@ -184,7 +184,7 @@ impl From<&Wall> for PR_Wall {
             alpha: w.alpha,
             back_texture: w.back_texture,
             leaf_texture: w.leaf_texture,
-            door_mode: w.door_mode,
+            door_mode: w.door_mode as i32,
             leaf_u0: w.leaf_u0,
             leaf_u1: w.leaf_u1,
             leaf_top: w.leaf_top,
@@ -201,7 +201,11 @@ impl From<&PR_Wall> for Wall {
             alpha: w.alpha,
             back_texture: w.back_texture,
             leaf_texture: w.leaf_texture,
-            door_mode: w.door_mode,
+            // PR_DOOR_* 0..4; other numbers open like PR_DOOR_UP, as they always did
+            door_mode: usize::try_from(w.door_mode)
+                .ok()
+                .and_then(DoorMode::from_index)
+                .unwrap_or_default(),
             leaf_u0: w.leaf_u0,
             leaf_u1: w.leaf_u1,
             leaf_top: w.leaf_top,
@@ -651,7 +655,7 @@ pub unsafe extern "C" fn pr_set_sun(p: *mut PR_Renderer, sun: *const PR_Sun) {
     if let Some(x) = r(p) {
         x.set_sun(sun.as_ref().map(|s| Sun {
             dir: Vec3::new(s.dir[0], s.dir[1], s.dir[2]),
-            color: s.color,
+            color: Srgba8::from_rgb_u32(s.color),
             strength: s.strength,
             shadows: s.shadows != 0,
         }));
@@ -661,7 +665,7 @@ pub unsafe extern "C" fn pr_set_sun(p: *mut PR_Renderer, sun: *const PR_Sun) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pr_set_ambient(p: *mut PR_Renderer, color: u32, strength: f32) {
     if let Some(x) = r(p) {
-        x.set_ambient(color, strength);
+        x.set_ambient(Srgba8::from_rgb_u32(color), strength);
     }
 }
 
@@ -694,14 +698,14 @@ impl From<DayCycle> for PR_DayCycle {
             twilight: c.twilight,
             max_elevation: c.max_elevation,
             noon_side: c.noon_side,
-            sun_low: c.sun_low,
-            sun_high: c.sun_high,
+            sun_low: c.sun_low.to_rgb_u32(),
+            sun_high: c.sun_high.to_rgb_u32(),
             sun_strength: c.sun_strength,
-            moon: c.moon,
+            moon: c.moon.to_rgb_u32(),
             moon_strength: c.moon_strength,
-            ambient_night: c.ambient_night.0,
+            ambient_night: c.ambient_night.0.to_rgb_u32(),
             ambient_night_strength: c.ambient_night.1,
-            ambient_day: c.ambient_day.0,
+            ambient_day: c.ambient_day.0.to_rgb_u32(),
             ambient_day_strength: c.ambient_day.1,
             shadows: c.shadows as i32,
         }
@@ -716,13 +720,16 @@ impl From<&PR_DayCycle> for DayCycle {
             twilight: c.twilight,
             max_elevation: c.max_elevation,
             noon_side: c.noon_side,
-            sun_low: c.sun_low,
-            sun_high: c.sun_high,
+            sun_low: Srgba8::from_rgb_u32(c.sun_low),
+            sun_high: Srgba8::from_rgb_u32(c.sun_high),
             sun_strength: c.sun_strength,
-            moon: c.moon,
+            moon: Srgba8::from_rgb_u32(c.moon),
             moon_strength: c.moon_strength,
-            ambient_night: (c.ambient_night, c.ambient_night_strength),
-            ambient_day: (c.ambient_day, c.ambient_day_strength),
+            ambient_night: (
+                Srgba8::from_rgb_u32(c.ambient_night),
+                c.ambient_night_strength,
+            ),
+            ambient_day: (Srgba8::from_rgb_u32(c.ambient_day), c.ambient_day_strength),
             shadows: c.shadows != 0,
         }
     }
@@ -790,7 +797,7 @@ pub unsafe extern "C" fn pr_near_fade(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pr_set_sky_tint(p: *mut PR_Renderer, color: u32, strength: f32) {
     if let Some(x) = r(p) {
-        x.set_sky_tint(color, strength);
+        x.set_sky_tint(Srgba8::from_rgb_u32(color), strength);
     }
 }
 
@@ -842,7 +849,7 @@ fn emitter_from_c(e: &PR_Emitter) -> Emitter {
         rate: e.rate,
         speed: e.speed,
         size: e.size,
-        color: e.color,
+        color: Srgba8::from_rgb_u32(e.color),
         texture: e.texture,
         wind: [e.wind_x, e.wind_z],
         seed: e.seed,
@@ -866,7 +873,7 @@ pub unsafe extern "C" fn pr_draw_particles(
         .map(|q| Particle {
             position: Vec3::new(q.x, q.y, q.z),
             size: q.size,
-            color: q.color,
+            color: Srgba8::from_rgb_u32(q.color),
             texture: q.texture,
             flags: q.flags,
             alpha: q.alpha,
@@ -916,7 +923,7 @@ pub unsafe extern "C" fn pr_draw_emitters(p: *mut PR_Renderer, g: *const PR_Grid
 fn light_from_c(l: &PR_Light) -> PointLight {
     PointLight {
         pos: Vec3::new(l.x, l.y, l.z),
-        color: l.color,
+        color: Srgba8::from_rgb_u32(l.color),
         strength: l.strength,
         radius: l.radius,
         flicker: l.flicker,
@@ -1037,7 +1044,7 @@ pub unsafe extern "C" fn pr_pick(p: *mut PR_Renderer, x: i32, y: i32, out: *mut 
         nx: k.normal.x,
         ny: k.normal.y,
         nz: k.normal.z,
-        part: k.part,
+        part: k.part.bits().into(),
         level: k.level,
     };
     1
@@ -1101,7 +1108,7 @@ pub unsafe extern "C" fn pr_grid_raycast(
         x: h.point.x,
         y: h.point.y,
         z: h.point.z,
-        part: h.part,
+        part: h.part.bits().into(),
         level: h.level,
     };
     1

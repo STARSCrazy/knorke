@@ -32,7 +32,7 @@ fn figure() -> Texture {
 fn torch(x: f32, z: f32, radius: f32) -> PointLight {
     PointLight {
         pos: Vec3::new(x, 1.0, z),
-        color: 0xffc080,
+        color: Srgba8::rgb(0xff, 0xc0, 0x80),
         strength: 1.5,
         radius,
         flicker: 0.5,
@@ -44,7 +44,7 @@ fn torch(x: f32, z: f32, radius: f32) -> PointLight {
 fn sun(x: f32) -> Option<Sun> {
     Some(Sun {
         dir: Vec3::new(x, -0.5, 1.0),
-        color: 0xfff0d0,
+        color: Srgba8::rgb(0xff, 0xf0, 0xd0),
         strength: 0.8,
         shadows: true,
     })
@@ -127,7 +127,7 @@ fn frame_caches_never_change_a_pixel() {
             ..Options::default()
         };
         r.set_sun(sun(0.5));
-        r.set_ambient(0x8090b0, 0.3);
+        r.set_ambient(Srgba8::rgb(0x80, 0x90, 0xb0), 0.3);
         let ids = [
             torch(1.5, 4.5, 4.0),
             torch(4.5, 1.5, 3.0),
