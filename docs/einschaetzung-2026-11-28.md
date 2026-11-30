@@ -1,5 +1,12 @@
 # Einschätzung Knorke Engine und nächste Schritte
 
+> **Stand 2026-11-30 – weitgehend abgearbeitet** (Plan 17.15):
+> - Erledigt: **A1** Fenster, Echtzeit-Schleife, Eingabe (ADR 0022) · **A2** Asset-System (ADR 0023) · **A3** Schrift und Oberfläche (ADR 0025) · **B1** Kollision und Abfragen (ADR 0026).
+> - Teilweise: **C1** – Abschnitt 16 gekürzt und Berichte in `docs/stand.md` (2026-11-28); der Plan war danach noch groß, am 2026-11-30 angegangen (17.12 und 17.13 nach `docs/archiv/`, lange Zeilen aus 16 nach `docs/stand.md`). **B5** – Schritt 3D-4 (Wizardry 7) über `knorke-pixel-c` (ADR 0024) erledigt, 3D-1 bis 3D-3 offen. **C2** – `KNORKE_REQUIRE_GPU=1` gilt für alle GPU-Tests; CI mit lavapipe offen.
+> - Als Nächstes: **A4** (erstes kleines Spiel im Stealth-Hof), vorher die Konsolidierung (Plan 17.17).
+> - Offen: A4, B2, B3, B4, B5 (Rest), C2 (lavapipe), C3, C4, C5, C6.
+> - Entscheidung aus Abschnitt 5: Möglichkeit 1 (Manuel, 2026-11-28).
+
 **Datum:** 2026-11-28
 **Von:** Claude (Fable 5.2), im Auftrag von Manuel
 **Zweck:** Arbeitsliste. Jeder Punkt ist so geschrieben, dass ein anderes Modell ihn einzeln abarbeiten kann.

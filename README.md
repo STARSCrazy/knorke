@@ -2,7 +2,7 @@
 
 Rust-first, agent-native, kompositionelle Game Engine. Fachmodule (Rendering, Beleuchtung, Navigation, KI, Wahrnehmung) sind einzeln nutzbar und werden über explizite Integrationsprofile verbunden. Herkunft: [Sagax](https://github.com/STARSCrazy/sagax) (KI/Navigation) und [Chiaro](https://github.com/STARSCrazy/chiaro) (Beleuchtung).
 
-**Stand (2026-11-28):** Grundlagen, KI-Module, Software-Renderer, GPU-2D-Licht (Chiaro-Port abgeschlossen), Nachbearbeitung, Audio, Szene als Text und Agenten-Kommandozeile stehen. Als Nächstes: erstes Spiel, 3D ([Arbeitsliste](docs/einschaetzung-2026-11-28.md)).
+**Stand (2026-11-30):** Grundlagen, KI-Module, Software-Renderer, GPU-2D-Licht (Chiaro-Port abgeschlossen), Nachbearbeitung, Audio, Szene als Text, Agenten-Kommandozeile, Fenster mit Echtzeit-Schleife und Eingabe, Asset-System (Bilder, Klänge, Meshes), Schrift und einfache Oberfläche, Kollision sowie eine C-Schnittstelle für den Pixel-Renderer stehen. Als Nächstes: Konsolidierung (Plan 17.17), dann das erste Spiel (Stealth-Hof), danach 3D.
 
 - Plan: [`docs/plan.md`](docs/plan.md)
 - Entscheidungen: [`docs/adr/`](docs/adr/README.md) (Index mit Status)
@@ -31,8 +31,14 @@ Rust-first, agent-native, kompositionelle Game Engine. Fachmodule (Rendering, Be
 | `knorke-agent` | Agenten-Ebene: `discover`, `inspect`, `validate`, `mutate`, `execute`, `render` (PNG, Feature `gpu`) als Funktionen und als Kommandozeile `knorke`, Antworten in JSON (ADR 0018) |
 | `knorke-audio` | Mischpult ohne Gerät: Stimmen, Busse mit Ducking und Filtern, Raumklang mit Entfernung, Wänden und Laufzeit, sample-genauer Start; der Host stellt Gerät und Thread (ADR 0020) |
 | `knorke-audio-sdl` | Ausgabe von `knorke-audio` über SDL3: Standard-Ausgabegerät, Mischer im Audio-Rückruf, Commands über festen Eingang |
+| `knorke-host` | Fenster-Host auf SDL3: Fenster, Ereignisschleife, Uhr, GPU-Gerät, Swapchain und Shader-Paket; oberste, abnehmbare Schicht, das Spiel besitzt die Schleife (ADR 0022) |
+| `knorke-input` | Geräteneutrale Eingabe: Tastatur, Maus, Gamepad, Flanken pro Tick und Bindung Eingabe → Aktion (ADR 0022) |
+| `knorke-assets` | Kleines Asset-System: Bilder (PNG), Klänge (WAV) und Meshes (`knorke-mesh/1`) über groß-/kleinschreibungsgenaue IDs aus einem Ordner (ADR 0023, 0028) |
+| `knorke-text` | Text: Bitmap- und TrueType-Schrift in einer Atlas-Form, Layout ohne Allokation, Zeichnen auf der CPU, kleine Oberfläche (ADR 0025) |
+| `knorke-collision` | Kollisionsabfragen: Raycast, Shape-Cast und Überlappung gegen Rasterwände und Körper hinter einem Abfrage-Vertrag (ADR 0026) |
 | `knorke-replay` | Replays: Aufzeichnung, Verifikation mit abweichendem Tick und Modul, Sprung zu Tick, Flight Recorder, Minimierung fehlerauslösender Commands |
 | `knorke-exec` | Executoren für `Parallel` auf Host-Seite: `Rayon` (Work-Stealing, Standard), `ScopedThreads` (ohne Abhängigkeit, nur für grobe Arbeit) |
+| `knorke-pixel-c` (`bindings/`) | C-Schnittstelle des Pixel-Renderers, Ersatz für `pixelraum.h`; Randpaket, nichts im Workspace hängt davon ab (ADR 0024) |
 | `knorke-contract-tests` | crate-übergreifende Vertragstests (kein Kopieren, 0 Allokationen, Layouts), nicht ausgeliefert |
 | `xtask` | Repo-Automatisierung, nicht ausgeliefert |
 

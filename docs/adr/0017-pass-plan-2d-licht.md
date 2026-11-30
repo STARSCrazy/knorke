@@ -1,6 +1,6 @@
 # ADR 0017: Pass-Plan des 2D-Lichts und GPU-Profil in `knorke-integration` (P31)
 
-Status: vorgeschlagen · Datum: 2026-11-24 · Bezug: ADR 0001, 0002, 0008, 0010, 0011, 0014, 0016, `docs/inventory/chiaro-aufteilung.md` (P31)
+Status: angenommen, umgesetzt (`knorke_light2d::pass_plan`, Status nachgezogen 2026-11-30) · Datum: 2026-11-24 · Bezug: ADR 0001, 0002, 0008, 0010, 0011, 0014, 0016, `docs/inventory/chiaro-aufteilung.md` (P31)
 
 ## Kontext
 
