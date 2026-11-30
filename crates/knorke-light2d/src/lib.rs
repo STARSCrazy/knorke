@@ -4,30 +4,30 @@
 //!
 //! | Module | Content | Chiaro package |
 //! |---|---|---|
-//! | [`projection`] | world to scene-pixel projection (ortho, isometric) | P5 |
-//! | [`triangulate`] | ear-clipping triangulation of simple polygons | P5 |
-//! | [`codec`] | byte layout of the surface, material and medium buffers, normal-map conversion | P6 |
-//! | [`material`] | material shader math as CPU model (tangent frame, specular lobes) | P6 |
-//! | [`light_math`] | attenuation, spot cone, flicker, light-quad culling | P7 |
-//! | [`light`], [`light_store`] | light description, validation, handle-based store, snapshots | P7 |
-//! | [`obstacle`] | obstacle descriptions, handle-based store, dirty tracking for the shadow cache, snapshots | P13 |
-//! | [`animation`], [`area_light`], [`light_culling`], [`gpu_light`] | animation curves and store, area-light model, per-frame light lists | P8 |
-//! | [`mask`], [`mask_store`], [`light_mask`], [`resources`] | masks (gobo, window): shapes, store, placement; stores as light resources | P10 |
-//! | [`medium_table`], [`medium_culling`] | media table with presets; the lights and suns of the medium stage | P12 |
-//! | [`medium_map`] | medium world map: uniform blocks, grid, medium program layouts; `MediumMapStage` with `gpu` | P29 |
-//! | [`pattern_store`] | obstacle patterns: store with shelf-packed atlas places, sampling | P15 |
-//! | [`shadow`] | occlusion domain and anchor, dirty rectangles, incremental mask update plan | P16 |
-//! | [`occluder_raster`] | obstacles into the occlusion mask: triangle buffers, tile cell textures | P22 |
-//! | [`occlusion`] | occlusion mask cache (GPU stage with `gpu`) | P23 |
-//! | [`settings`] | settings and quality presets of the light (replace `CullSettings`) | P19 |
-//! | [`frame_warnings`] | debug-check findings of a frame as stable diagnostics | P18 |
-//! | [`binding_layout`] | names and slots of the resources the medium and composite programs bind | P24 |
-//! | [`lighting`] | light pass: uniform blocks; `LightingStage` with `gpu` | P25 |
-//! | [`composite`] | composite pass: programs, binding layouts, uniform block; `CompositeStage` with `gpu` | P27 |
-//! | [`pass_plan`] | the fixed stage order of a frame; `PassPlan` with `gpu` | P31 |
-//! | [`ring_light`] | ring light of shockwaves: input and uniform blocks; `RingLightPass` with `gpu` | P21 |
-//! | [`rows`] | light rows (ADR 0019): every light's shadow from a row per lamp, every sun's from a map, their caches; `RowLights` with `gpu` | – |
-//! | [`surface_geometry`] | surface helpers (box, wall, floor, quad as triangles) and surface sprite encoding | P35 |
+//! | [`support::projection`] | world to scene-pixel projection (ortho, isometric) | P5 |
+//! | [`support::triangulate`] | ear-clipping triangulation of simple polygons | P5 |
+//! | [`support::codec`] | byte layout of the surface, material and medium buffers, normal-map conversion | P6 |
+//! | [`support::material`] | material shader math as CPU model (tangent frame, specular lobes) | P6 |
+//! | [`support::light_math`] | attenuation, spot cone, flicker, light-quad culling | P7 |
+//! | [`scene::light`], [`scene::light_store`] | light description, validation, handle-based store, snapshots | P7 |
+//! | [`scene::obstacle`] | obstacle descriptions, handle-based store, dirty tracking for the shadow cache, snapshots | P13 |
+//! | [`scene::animation`], [`scene::area_light`], [`culling::light_culling`], [`stages::gpu_light`] | animation curves and store, area-light model, per-frame light lists | P8 |
+//! | [`scene::mask`], [`scene::mask_store`], [`support::light_mask`], [`scene::resources`] | masks (gobo, window): shapes, store, placement; stores as light resources | P10 |
+//! | [`scene::medium_table`], [`culling::medium_culling`] | media table with presets; the lights and suns of the medium stage | P12 |
+//! | [`stages::medium_map`] | medium world map: uniform blocks, grid, medium program layouts; `MediumMapStage` with `gpu` | P29 |
+//! | [`scene::pattern_store`] | obstacle patterns: store with shelf-packed atlas places, sampling | P15 |
+//! | [`stages::shadow`] | occlusion domain and anchor, dirty rectangles, incremental mask update plan | P16 |
+//! | [`stages::occluder_raster`] | obstacles into the occlusion mask: triangle buffers, tile cell textures | P22 |
+//! | [`stages::occlusion`] | occlusion mask cache (GPU stage with `gpu`) | P23 |
+//! | [`scene::settings`] | settings and quality presets of the light (replace `CullSettings`) | P19 |
+//! | [`support::frame_warnings`] | debug-check findings of a frame as stable diagnostics | P18 |
+//! | [`stages::binding_layout`] | names and slots of the resources the medium and composite programs bind | P24 |
+//! | [`stages::lighting`] | light pass: uniform blocks; `LightingStage` with `gpu` | P25 |
+//! | [`stages::composite`] | composite pass: programs, binding layouts, uniform block; `CompositeStage` with `gpu` | P27 |
+//! | [`stages::pass_plan`] | the fixed stage order of a frame; `PassPlan` with `gpu` | P31 |
+//! | [`stages::ring_light`] | ring light of shockwaves: input and uniform blocks; `RingLightPass` with `gpu` | P21 |
+//! | [`stages::rows`] | light rows (ADR 0019): every light's shadow from a row per lamp, every sun's from a map, their caches; `RowLights` with `gpu` | – |
+//! | [`stages::surface_geometry`] | surface helpers (box, wall, floor, quad as triangles) and surface sprite encoding | P35 |
 //!
 //! GPU stages come behind the `gpu` feature and take `knorke-gpu` as their only graphics
 //! dependency: the occluder raster (P22), the occlusion mask (P23), the atlases and the zone
@@ -49,64 +49,21 @@
 // `!(x > 0.0)` rejects NaN on purpose, as in the C++ original.
 #![allow(clippy::neg_cmp_op_on_partial_ord)]
 
-pub mod ambient_zone;
-pub mod ambient_zone_culling;
-pub mod ambient_zone_store;
-pub mod animation;
-pub mod area_light;
-pub mod atlas;
-pub mod binding_layout;
-pub mod codec;
-pub mod composite;
-pub mod debug_check;
-pub mod frame_warnings;
-pub mod gpu_light;
-pub mod light;
-pub mod light_culling;
-pub mod light_mask;
-pub mod light_math;
-pub mod light_store;
-pub mod lighting;
-pub mod mask;
-pub mod mask_store;
-pub mod material;
-pub mod medium_culling;
-pub mod medium_draw;
-pub mod medium_map;
-pub mod medium_stage;
-pub mod medium_table;
-pub mod obstacle;
-pub mod occluder_raster;
-pub mod occlusion;
-pub mod pass_plan;
-pub mod pattern_occluders;
-pub mod pattern_store;
-pub mod profile;
-pub mod profile_import;
-pub mod profile_store;
-pub mod projection {
-    //! World to scene-pixel projection: [`knorke_math::Projection`], shared with `knorke-post`.
-    pub use knorke_math::{Projection, ProjectionError};
-}
-pub mod resources;
-pub mod ring_light;
-pub mod rows;
-pub mod settings;
-pub mod shadow;
-pub mod surface_geometry;
-pub mod triangulate;
-pub mod zone_pass;
+pub mod culling;
+pub mod scene;
+pub mod stages;
+pub mod support;
 
-pub use animation::{AnimationDesc, AnimationError, AnimationId, AnimationStore};
-pub use light::{LightError, LightResources, NoResources};
-pub use light_store::LightStore;
-pub use mask::MaskError;
-pub use mask_store::{MaskId, MaskStore};
-pub use obstacle::{ObstacleError, ObstacleId, ObstacleStore};
-pub use pattern_store::{PatternError, PatternId, PatternStore};
-pub use projection::{Projection, ProjectionError};
-pub use resources::StoreResources;
-pub use triangulate::{TriangulateError, Triangulator, circle_triangles};
+pub use scene::animation::{AnimationDesc, AnimationError, AnimationId, AnimationStore};
+pub use scene::light::{LightError, LightResources, NoResources};
+pub use scene::light_store::LightStore;
+pub use scene::mask::MaskError;
+pub use scene::mask_store::{MaskId, MaskStore};
+pub use scene::obstacle::{ObstacleError, ObstacleId, ObstacleStore};
+pub use scene::pattern_store::{PatternError, PatternId, PatternStore};
+pub use scene::resources::StoreResources;
+pub use support::projection::{Projection, ProjectionError};
+pub use support::triangulate::{TriangulateError, Triangulator, circle_triangles};
 
 /// The error of a GPU stage whose `record` lacks something its `prepare` makes.
 #[cfg(feature = "gpu")]

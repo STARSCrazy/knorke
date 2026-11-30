@@ -20,7 +20,7 @@ use common::check_layout;
 use knorke_gpu::ShaderLibrary;
 use knorke_gpu::test_support::spirv::decode;
 use knorke_gpu::test_support::{shader_packs, with_shader_packs};
-use knorke_light2d::composite::{
+use knorke_light2d::stages::composite::{
     COMPOSITE_PROGRAMS, CompositeParams, CompositeStage, composite_layout_of,
 };
 

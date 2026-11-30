@@ -7,7 +7,7 @@
 // only library code must be platform independent (ADR 0011).
 #![allow(clippy::disallowed_methods)]
 
-use knorke_light2d::obstacle::{
+use knorke_light2d::scene::obstacle::{
     ObstacleCommon, ObstacleError, ObstacleKind, ObstaclePose, ShapeDesc, TileGridDesc,
 };
 use knorke_light2d::{ObstacleId, ObstacleStore};

@@ -10,7 +10,7 @@ use knorke_gpu::test_support::{sampled_rgba8, with_shader_packs};
 use knorke_gpu::{CommandBuffer, ShaderLibrary};
 use knorke_integration::layers::{Layer, LayerSet, Layers};
 use knorke_integration::medium::{MediumBatch, MediumItem};
-use knorke_light2d::medium_draw::MediumDraw;
+use knorke_light2d::stages::medium_draw::MediumDraw;
 
 #[global_allocator]
 static GLOBAL: Counting = Counting;

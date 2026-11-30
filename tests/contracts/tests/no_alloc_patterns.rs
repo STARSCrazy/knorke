@@ -16,11 +16,11 @@ use knorke_contract_tests::counting_alloc::{Counting, allocations};
 
 use knorke_gpu::CommandBuffer;
 use knorke_gpu::test_support::{sampled_rgba8, with_shader_packs};
-use knorke_light2d::light::{LightDesc, LightType};
-use knorke_light2d::obstacle::{CellRect, ObstacleCommon, Shape, ShapeDesc, TileGridDesc};
-use knorke_light2d::pass_plan::{PassFrame, PassPlan, SceneStores};
-use knorke_light2d::pattern_store::{PatternDesc, Sheet, SheetFormat, raw_id};
-use knorke_light2d::settings::LightSettings;
+use knorke_light2d::scene::light::{LightDesc, LightType};
+use knorke_light2d::scene::obstacle::{CellRect, ObstacleCommon, Shape, ShapeDesc, TileGridDesc};
+use knorke_light2d::scene::pattern_store::{PatternDesc, Sheet, SheetFormat, raw_id};
+use knorke_light2d::scene::settings::LightSettings;
+use knorke_light2d::stages::pass_plan::{PassFrame, PassPlan, SceneStores};
 use knorke_light2d::{LightStore, NoResources, ObstacleStore, PatternStore, Projection};
 use knorke_math::{At, Vec2};
 

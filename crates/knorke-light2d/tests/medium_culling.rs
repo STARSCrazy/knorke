@@ -8,13 +8,13 @@
 // independent (ADR 0011).
 #![allow(clippy::disallowed_methods)]
 
-use knorke_light2d::light::{Height, LightDesc, LightId, LightType, MaskMode, ShadowFilter};
-use knorke_light2d::light_culling::{Casters, LightList, LightModes, collect_lights};
-use knorke_light2d::mask::{MaskPreset, MaskShape};
-use knorke_light2d::medium_culling::{
+use knorke_light2d::culling::light_culling::{Casters, LightList, LightModes, collect_lights};
+use knorke_light2d::culling::medium_culling::{
     MediumLightList, MediumSun, Shafts, collect_medium_lights, collect_medium_suns,
 };
-use knorke_light2d::settings::LightSettings;
+use knorke_light2d::scene::light::{Height, LightDesc, LightId, LightType, MaskMode, ShadowFilter};
+use knorke_light2d::scene::mask::{MaskPreset, MaskShape};
+use knorke_light2d::scene::settings::LightSettings;
 use knorke_light2d::{
     AnimationStore, LightStore, MaskStore, NoResources, Projection, StoreResources,
 };

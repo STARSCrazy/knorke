@@ -13,12 +13,12 @@ use knorke_gpu::sys::gpu::{
 use knorke_gpu::test_support::{expected_bytes, sampled_rgba8, texture, with_shader_packs};
 use knorke_gpu::{CommandBuffer, DownloadBuffer};
 use knorke_integration::light2d::{Light2dFrame, Light2dRenderer, Light2dSettings};
-use knorke_light2d::light::{Height, LightDesc, LightType};
-use knorke_light2d::obstacle::{ObstacleCommon, Shape, ShapeDesc};
-use knorke_light2d::pass_plan::SceneStores;
-use knorke_light2d::pattern_store::{PatternDesc, Sheet, SheetFormat, raw_id};
-use knorke_light2d::projection::Projection;
-use knorke_light2d::settings::LightSettings;
+use knorke_light2d::scene::light::{Height, LightDesc, LightType};
+use knorke_light2d::scene::obstacle::{ObstacleCommon, Shape, ShapeDesc};
+use knorke_light2d::scene::pattern_store::{PatternDesc, Sheet, SheetFormat, raw_id};
+use knorke_light2d::scene::settings::LightSettings;
+use knorke_light2d::stages::pass_plan::SceneStores;
+use knorke_light2d::support::projection::Projection;
 use knorke_light2d::{LightStore, NoResources, ObstacleStore, PatternStore};
 use knorke_math::{At, LinearRgba, Vec2, Vec3};
 use knorke_post::settings::PostSettings;

@@ -14,44 +14,46 @@
 //! by other tests running concurrently.
 
 use knorke_contract_tests::counting_alloc::{Counting, allocations};
-use knorke_light2d::ambient_zone::{AmbientZoneParams, ZoneShape, make_stored_zone};
-use knorke_light2d::ambient_zone_culling::{AmbientZoneList, CullScene, collect_ambient_zones};
-use knorke_light2d::ambient_zone_store::AmbientZoneStore;
-use knorke_light2d::animation::{AnimationDesc, AnimationType};
-use knorke_light2d::atlas::{
+use knorke_light2d::culling::ambient_zone_culling::{
+    AmbientZoneList, CullScene, collect_ambient_zones,
+};
+use knorke_light2d::culling::light_culling::{LightList, LightModes, collect_lights};
+use knorke_light2d::culling::medium_culling::{
+    MediumLightList, MediumSun, collect_medium_lights, collect_medium_suns,
+};
+use knorke_light2d::scene::ambient_zone::{AmbientZoneParams, ZoneShape, make_stored_zone};
+use knorke_light2d::scene::ambient_zone_store::AmbientZoneStore;
+use knorke_light2d::scene::animation::{AnimationDesc, AnimationType};
+use knorke_light2d::scene::light::{Height, LightDesc, LightType, ShadowFilter};
+use knorke_light2d::scene::mask::{MaskPreset, MaskShape};
+use knorke_light2d::scene::obstacle::{ShapeDesc, TileGridDesc};
+use knorke_light2d::scene::profile::{ProfilePreset, ProfileShape, build_shape_profile};
+use knorke_light2d::scene::profile_store::ProfileStore;
+use knorke_light2d::scene::settings::LightSettings;
+use knorke_light2d::stages::atlas::{
     fill_mask_atlas, fill_profile_atlas, mask_atlas_bytes, mask_atlas_rows, profile_atlas_bytes,
     profile_atlas_rows,
 };
-use knorke_light2d::codec::{
-    Material, MaterialPreset, NormalMapOptions, convert_normal_map, encode_normal, material_pixel,
-    surface_pixel,
-};
-use knorke_light2d::composite::{
+use knorke_light2d::stages::composite::{
     CompositeParams, CompositeParamsInput, InputColorSpace, composite_layout_of,
     composite_program_of,
 };
-use knorke_light2d::light::{Height, LightDesc, LightType, ShadowFilter};
-use knorke_light2d::light_culling::{LightList, LightModes, collect_lights};
-use knorke_light2d::lighting::{LightSurfacePassParams, ShadowDomain, SurfaceParams};
-use knorke_light2d::mask::{MaskPreset, MaskShape};
-use knorke_light2d::medium_culling::{
-    MediumLightList, MediumSun, collect_medium_lights, collect_medium_suns,
-};
-use knorke_light2d::obstacle::{ShapeDesc, TileGridDesc};
-use knorke_light2d::occluder_raster::{
+use knorke_light2d::stages::lighting::{LightSurfacePassParams, ShadowDomain, SurfaceParams};
+use knorke_light2d::stages::occluder_raster::{
     NoPatterns, TileSet, TriangleSet, write_cell_texels, write_triangle_buffer,
 };
-use knorke_light2d::profile::{ProfilePreset, ProfileShape, build_shape_profile};
-use knorke_light2d::profile_store::ProfileStore;
-use knorke_light2d::rows::{
+use knorke_light2d::stages::rows::{
     MaskChange, Refresh, RowBuildParams, RowCache, RowEdgeParams, RowLamp, RowLookupParams,
     RowMask, RowSpace, SunBands, SunCache, SunParams, SunSource, height_code, sun_bands, sun_plain,
 };
-use knorke_light2d::settings::LightSettings;
-use knorke_light2d::shadow::{MaskPlanInput, MaskUpdatePlan, OcclusionDomain};
-use knorke_light2d::zone_pass::{
+use knorke_light2d::stages::shadow::{MaskPlanInput, MaskUpdatePlan, OcclusionDomain};
+use knorke_light2d::stages::zone_pass::{
     ZoneFragParams, ZonePassParams, fill_zone_vertices, write_zones, zone_vertex_bytes,
     zone_vertex_rows,
+};
+use knorke_light2d::support::codec::{
+    Material, MaterialPreset, NormalMapOptions, convert_normal_map, encode_normal, material_pixel,
+    surface_pixel,
 };
 use knorke_light2d::{
     AnimationStore, LightStore, MaskStore, NoResources, ObstacleStore, Projection, StoreResources,

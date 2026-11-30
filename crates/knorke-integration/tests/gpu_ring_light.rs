@@ -23,10 +23,10 @@ use knorke_gpu::sys::gpu::{
 use knorke_gpu::test_support::{expect_parity, sampled_rgba8, texture, with_shader_packs};
 use knorke_gpu::{CommandBuffer, DownloadBuffer};
 use knorke_integration::light2d::{Light2dFrame, Light2dRenderer, Light2dSettings};
-use knorke_light2d::light::{LightDesc, LightType};
-use knorke_light2d::pass_plan::{PassStages, SceneStores};
-use knorke_light2d::projection::Projection;
-use knorke_light2d::settings::LightSettings;
+use knorke_light2d::scene::light::{LightDesc, LightType};
+use knorke_light2d::scene::settings::LightSettings;
+use knorke_light2d::stages::pass_plan::{PassStages, SceneStores};
+use knorke_light2d::support::projection::Projection;
 use knorke_light2d::{LightStore, NoResources, ObstacleStore};
 use knorke_math::{At, LinearRgba, Vec2};
 use knorke_post::settings::PostSettings;

@@ -6,13 +6,13 @@
 
 use std::rc::Rc;
 
-use knorke_light2d::obstacle::{ObstacleCommon, Shape, ShapeDesc, TileGridDesc};
-use knorke_light2d::occluder_raster::{
+use knorke_light2d::scene::obstacle::{ObstacleCommon, Shape, ShapeDesc, TileGridDesc};
+use knorke_light2d::stages::occluder_raster::{
     CELL_BYTES, DomainParams, INFINITE_TOP, NoPatterns, TileSet, TileUniforms, TriangleSet,
     interval_channels, thin_circle_radius, triangle_buffer_floats, write_cell_texels,
     write_triangle_buffer,
 };
-use knorke_light2d::shadow::{CellRect, MaskAnchor, OcclusionDomain};
+use knorke_light2d::stages::shadow::{CellRect, MaskAnchor, OcclusionDomain};
 use knorke_light2d::{ObstacleId, ObstacleStore, Projection};
 use knorke_math::{At, Vec2, det};
 
@@ -517,7 +517,7 @@ fn texels(
     store: &ObstacleStore,
     id: ObstacleId,
     r: CellRect,
-    patterns: &impl knorke_light2d::obstacle::PatternSource,
+    patterns: &impl knorke_light2d::scene::obstacle::PatternSource,
 ) -> Vec<u8> {
     let mut out = vec![0u8; r.area() * CELL_BYTES];
     write_cell_texels(store, id, &r, patterns, &mut out);

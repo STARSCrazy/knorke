@@ -5,7 +5,7 @@
 #![allow(clippy::disallowed_methods)]
 
 use knorke_light2d::Projection;
-use knorke_light2d::light_math::*;
+use knorke_light2d::support::light_math::*;
 use knorke_math::{At, Vec2, Vec3, World2};
 
 fn approx(a: f32, b: f32) -> bool {

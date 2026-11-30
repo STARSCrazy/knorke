@@ -6,8 +6,8 @@
 // independent (ADR 0011).
 #![allow(clippy::disallowed_methods)]
 
-use knorke_light2d::area_light::*;
-use knorke_light2d::light_math::attenuation;
+use knorke_light2d::scene::area_light::*;
+use knorke_light2d::support::light_math::attenuation;
 use knorke_math::Vec3;
 
 fn v(x: f32, y: f32, z: f32) -> Vec3 {

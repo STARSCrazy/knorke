@@ -8,7 +8,7 @@
 // only library code must be platform independent (ADR 0011).
 #![allow(clippy::disallowed_methods, clippy::neg_cmp_op_on_partial_ord)]
 
-use knorke_light2d::codec::*;
+use knorke_light2d::support::codec::*;
 use knorke_math::Vec3;
 
 fn v3(x: f32, y: f32, z: f32) -> Vec3 {

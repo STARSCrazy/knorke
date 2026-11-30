@@ -17,12 +17,14 @@
 
 use knorke_gpu::{CommandBuffer, Gpu, ShaderPacks, TextureRef};
 use knorke_light2d::Projection;
-use knorke_light2d::composite::InputColorSpace;
-use knorke_light2d::frame_warnings::{Warning, WarningSet};
-use knorke_light2d::medium_table::MediumTable;
-use knorke_light2d::pass_plan::{PassFrame, PassPlan, PassPrepared, PassRecord, SceneStores};
-use knorke_light2d::ring_light::{MAX_RING_LIGHTS, RingLight};
-use knorke_light2d::settings::LightSettings;
+use knorke_light2d::scene::medium_table::MediumTable;
+use knorke_light2d::scene::settings::LightSettings;
+use knorke_light2d::stages::composite::InputColorSpace;
+use knorke_light2d::stages::pass_plan::{
+    PassFrame, PassPlan, PassPrepared, PassRecord, SceneStores,
+};
+use knorke_light2d::stages::ring_light::{MAX_RING_LIGHTS, RingLight};
+use knorke_light2d::support::frame_warnings::{Warning, WarningSet};
 use knorke_post::pass::{PostFrame, PostRenderer, Prepared as PostPrepared};
 use knorke_post::settings::{ColorSpace, PostSettings};
 use knorke_post::shockwave::{MAX_SHOCKWAVES, ShockwaveFrame};

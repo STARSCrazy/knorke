@@ -6,7 +6,7 @@
 // only library code must be platform independent (ADR 0011).
 #![allow(clippy::disallowed_methods)]
 
-use knorke_light2d::light::*;
+use knorke_light2d::scene::light::*;
 use knorke_light2d::{LightStore, NoResources};
 use knorke_math::{At, LinearRgba, Vec2, Vec3};
 use knorke_types::{

@@ -543,6 +543,7 @@ Details in den ADRs unter `docs/adr/`, Inventuren unter `docs/inventory/`. **Aus
 | **Lineares Licht** im Software-Renderer (sRGB-Tabellen, Licht/Nebel/Blending linear, sRGB einmal am Ende; 51 Golden Images neu) und **Snapshots aller KI-Zustandstypen** (2026-11-23) | `knorke-render`, `knorke-lighting`, `knorke-navigation`, `knorke-ai` | 0012, 0013 |
 | `knorke-integration` mit Features je Profil: `ai` (Sagax-Verbindungscode, ADR 0012) und `pixel` (Renderer + Licht, ADR 0013), beide Standard; ein Host zieht nur die Module, die er verbindet. Tests und Beispiele hängen am jeweiligen Feature | `knorke-integration` | 0001, 0012, 0013 |
 | Entscheidungen 2026-11-23: `HashMap`/`HashSet` in Simulationscode verboten (Clippy-Typverbot); `Seed::derive` mit zwei Mischrunden, Fingerprint neu `0x8E13_81FE_2691_7217`; Lizenz `MIT OR Apache-2.0` mit Lizenzdateien; kein Browser-Ziel | `clippy.toml`, `knorke-types` | 0003, 0011 |
+| `knorke-light2d` nach Rolle gegliedert (2026-11-30, Breaking): 39 flache Module in `scene` (Beschreibungen, Stores, Einstellungen), `culling` (Listen je Frame), `stages` (Passes, Layouts, GPU-Stufen) und `support` (Projektion, Triangulierung, Licht-/Materialmathe, Codecs, Debug-Prüfungen); Wurzel-Re-Exporte bleiben, keine Aliase für alte Pfade | `knorke-light2d`, `knorke-integration`, `knorke-post`, `knorke-stealth` | 0014 |
 
 Entscheidungen aus Gesprächen:
 - Sagax und Chiaro werden **erst nach den Grundlagen** umgebaut.

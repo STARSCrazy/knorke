@@ -1,4 +1,4 @@
-//! P26 on a real GPU: the profile and mask atlases (`knorke_light2d::atlas`) and the ambient zone
+//! P26 on a real GPU: the profile and mask atlases (`knorke_light2d::stages::atlas`) and the ambient zone
 //! pass of the light stage (`LightingStage::prepare_with_zones`), read back and compared with
 //! the CPU models (Chiaro's `tests/gpu/ProfileTests.cpp`, `MaskTests.cpp`,
 //! `AmbientZoneTests.cpp`, checked on the light buffer) and byte for byte with C++ Chiaro
@@ -26,23 +26,25 @@ use knorke_gpu::test_support::{
     rgba16f_diff, sampled_rgba8, with_shader_packs,
 };
 use knorke_gpu::{CommandBuffer, Gpu, Texture};
-use knorke_light2d::ambient_zone::{AmbientZoneParams, ZoneShape, fold_ambient, make_stored_zone};
-use knorke_light2d::atlas::{
+use knorke_light2d::culling::light_culling::{LightModes, collect_lights};
+use knorke_light2d::scene::ambient_zone::{
+    AmbientZoneParams, ZoneShape, fold_ambient, make_stored_zone,
+};
+use knorke_light2d::scene::light::{Height, LightType, ProfileId};
+use knorke_light2d::scene::mask::MaskPreset;
+use knorke_light2d::scene::profile::{PROFILE_VALUES, ProfilePreset, profile_factor};
+use knorke_light2d::scene::profile_import::import_ies;
+use knorke_light2d::stages::atlas::{
     fill_mask_atlas, fill_profile_atlas, mask_atlas_bytes, mask_atlas_rows, profile_atlas_bytes,
     profile_atlas_rows,
 };
-use knorke_light2d::light::{Height, LightType, ProfileId};
-use knorke_light2d::light_culling::{LightModes, collect_lights};
-use knorke_light2d::light_mask::{make_mask_placement, mask_factor};
-use knorke_light2d::light_math::{attenuation, spot_factor};
-use knorke_light2d::lighting::{DetailMode, LightingFrame, LightingRecord, PureAmbient};
-use knorke_light2d::mask::MaskPreset;
-use knorke_light2d::pass_plan::{
+use knorke_light2d::stages::lighting::{DetailMode, LightingFrame, LightingRecord, PureAmbient};
+use knorke_light2d::stages::pass_plan::{
     PassFrame, PassPlan, PassPrepared, PassRecord, PassStages, SceneStores,
 };
-use knorke_light2d::profile::{PROFILE_VALUES, ProfilePreset, profile_factor};
-use knorke_light2d::profile_import::import_ies;
-use knorke_light2d::shadow::MaskUpdate;
+use knorke_light2d::stages::shadow::MaskUpdate;
+use knorke_light2d::support::light_mask::{make_mask_placement, mask_factor};
+use knorke_light2d::support::light_math::{attenuation, spot_factor};
 use knorke_light2d::{MaskId, Projection, StoreResources};
 use knorke_math::{LinearRgba, Vec2, Vec3};
 
@@ -398,7 +400,7 @@ fn arr(v: Vec3) -> [f32; 3] {
 
 /// The light of one light at the ground point under pixel (x, y), per channel (Chiaro's
 /// `Expected` of `ProfileTests.cpp` and `MaskTests.cpp`).
-fn expected(s: &Scene, id: knorke_light2d::light::LightId, x: u32, y: u32) -> [f32; 3] {
+fn expected(s: &Scene, id: knorke_light2d::scene::light::LightId, x: u32, y: u32) -> [f32; 3] {
     let st = s.lights.stored(id).unwrap();
     let d = &st.desc;
     let pos = d.position.raw();
@@ -446,7 +448,7 @@ fn expected(s: &Scene, id: knorke_light2d::light::LightId, x: u32, y: u32) -> [f
 fn max_error(
     s: &Scene,
     out: &Out,
-    lights: &[knorke_light2d::light::LightId],
+    lights: &[knorke_light2d::scene::light::LightId],
     (x0, x1, y0, y1): (u32, u32, u32, u32),
 ) -> (f32, f32) {
     let (mut worst, mut peak) = (0.0f32, 0.0f32);
@@ -788,7 +790,10 @@ fn a_profiled_light_without_a_profile_atlas_is_refused() {
             .lighting
             .prepare(&mut host.shaders, &frame)
             .unwrap_err();
-        assert_eq!(e.code, knorke_light2d::lighting::LIGHTING_ATLAS_MISSING);
+        assert_eq!(
+            e.code,
+            knorke_light2d::stages::lighting::LIGHTING_ATLAS_MISSING
+        );
     });
 }
 
@@ -1948,7 +1953,7 @@ fn pass_plan_inspects_its_stages_and_rejects_bad_frames() {
         let e = plan
             .record(&mut cmd, &tex.frame(&s), &s.settings)
             .unwrap_err();
-        assert_eq!(e.code, knorke_light2d::pass_plan::NOT_PREPARED);
+        assert_eq!(e.code, knorke_light2d::stages::pass_plan::NOT_PREPARED);
         cmd.submit_and_wait().unwrap();
         // A buffer of the wrong size.
         let small = sampled_rgba8(gpu, 8, 8, &[0u8; 8 * 8 * 4]);
@@ -1957,7 +1962,7 @@ fn pass_plan_inspects_its_stages_and_rejects_bad_frames() {
             ..tex.frame(&s)
         };
         let e = plan.prepare(&bad, &stores, &s.settings).unwrap_err();
-        assert_eq!(e.code, knorke_light2d::pass_plan::INVALID_FRAME);
+        assert_eq!(e.code, knorke_light2d::stages::pass_plan::INVALID_FRAME);
         assert_eq!(plan.stats().failed, 1);
 
         plan_frame(gpu, &mut plan, &s, &stores, &tex);

@@ -5,8 +5,8 @@
 #![allow(clippy::disallowed_methods)]
 
 use knorke_light2d::Projection;
-use knorke_light2d::codec::{Material, MaterialPreset, material_pixel};
-use knorke_light2d::material::*;
+use knorke_light2d::support::codec::{Material, MaterialPreset, material_pixel};
+use knorke_light2d::support::material::*;
 use knorke_math::{At, Vec2, Vec3, World2};
 
 const PI: f32 = std::f32::consts::PI;

@@ -46,19 +46,19 @@ use knorke_integration::light2d::{Light2dRenderer, Light2dSettings};
 use knorke_integration::medium::{MediumBatch, MediumItem};
 use knorke_integration::sprites::{Sprite, SpriteBatch, SpriteDesc, SpriteDraw};
 use knorke_integration::surface::SurfaceBatch;
-use knorke_light2d::ambient_zone::{AmbientZoneParams, ZoneShape, make_stored_zone};
-use knorke_light2d::ambient_zone_store::AmbientZoneStore;
-use knorke_light2d::animation::AnimationType;
-use knorke_light2d::light::{Height, LightDesc, LightId, LightType, MaskMode};
-use knorke_light2d::mask::{MaskPreset, MaskShape};
-use knorke_light2d::medium_draw::{MediumDraw, smoke_puff};
-use knorke_light2d::obstacle::{ObstacleCommon, Shape, ShapeDesc};
-use knorke_light2d::pass_plan::{PassRecord, SceneStores};
-use knorke_light2d::pattern_store::{PatternDesc, Sheet, SheetFormat, raw_id};
-use knorke_light2d::profile::{ProfileShape, build_shape_profile};
-use knorke_light2d::profile_store::ProfileStore;
-use knorke_light2d::projection::Projection;
-use knorke_light2d::surface_geometry::{SurfaceBox, SurfaceGeometry};
+use knorke_light2d::scene::ambient_zone::{AmbientZoneParams, ZoneShape, make_stored_zone};
+use knorke_light2d::scene::ambient_zone_store::AmbientZoneStore;
+use knorke_light2d::scene::animation::AnimationType;
+use knorke_light2d::scene::light::{Height, LightDesc, LightId, LightType, MaskMode};
+use knorke_light2d::scene::mask::{MaskPreset, MaskShape};
+use knorke_light2d::scene::obstacle::{ObstacleCommon, Shape, ShapeDesc};
+use knorke_light2d::scene::pattern_store::{PatternDesc, Sheet, SheetFormat, raw_id};
+use knorke_light2d::scene::profile::{ProfileShape, build_shape_profile};
+use knorke_light2d::scene::profile_store::ProfileStore;
+use knorke_light2d::stages::medium_draw::{MediumDraw, smoke_puff};
+use knorke_light2d::stages::pass_plan::{PassRecord, SceneStores};
+use knorke_light2d::stages::surface_geometry::{SurfaceBox, SurfaceGeometry};
+use knorke_light2d::support::projection::Projection;
 use knorke_light2d::{
     AnimationDesc, AnimationStore, LightStore, MaskStore, ObstacleStore, PatternStore,
     StoreResources,
@@ -367,7 +367,7 @@ impl Scene {
 /// A `CHI_LightDesc` line as a [`LightDesc`].
 fn light(
     f: &[&str],
-    profiles: &[knorke_light2d::light::ProfileId],
+    profiles: &[knorke_light2d::scene::light::ProfileId],
     animations: &[knorke_light2d::AnimationId],
     masks: &[knorke_light2d::MaskId],
 ) -> LightDesc {

@@ -10,8 +10,8 @@
 // Test oracle maths and the `f32::max` of the reference comparison, as in the C++ original.
 #![allow(clippy::disallowed_methods)]
 
-use knorke_light2d::profile::{PROFILE_VALUES, sample_profile_table};
-use knorke_light2d::profile_import::{ImportError, import_eulumdat, import_ies};
+use knorke_light2d::scene::profile::{PROFILE_VALUES, sample_profile_table};
+use knorke_light2d::scene::profile_import::{ImportError, import_eulumdat, import_ies};
 
 fn approx_eps(a: f32, b: f32, eps: f32) -> bool {
     (a - b).abs() < eps * (1.0 + a.abs().max(b.abs()))

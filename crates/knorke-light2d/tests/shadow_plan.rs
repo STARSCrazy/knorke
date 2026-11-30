@@ -1,8 +1,8 @@
 //! Shadow cache plan (P16): dirty rectangles and the incremental mask update decision.
 //! Ported from chiaro @ 9bc5b9b, tests/unit/DirtyRectsTests.cpp and MaskUpdatePlanTests.cpp.
 
-use knorke_light2d::obstacle::{ObstacleId, ShapeDesc, TileGridDesc};
-use knorke_light2d::shadow::{
+use knorke_light2d::scene::obstacle::{ObstacleId, ShapeDesc, TileGridDesc};
+use knorke_light2d::stages::shadow::{
     CellLog, CellRect, DirtyRect, DirtyRectList, FULL_REBUILD_RATIO, MaskAnchor, MaskLayout,
     MaskPlanInput, MaskUpdate, MaskUpdatePlan, OcclusionDomain, SPRITE_PAN_ALLOWANCE,
     obstacle_grid_rect, sprite_grid_rect,
@@ -232,7 +232,7 @@ impl Plan {
     }
 
     fn decide(&mut self) -> MaskUpdate {
-        self.decide_with(&knorke_light2d::shadow::NoCellLog)
+        self.decide_with(&knorke_light2d::stages::shadow::NoCellLog)
     }
 
     fn decide_with(&mut self, cells: &dyn CellLog) -> MaskUpdate {

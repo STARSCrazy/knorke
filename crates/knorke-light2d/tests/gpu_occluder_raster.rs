@@ -1,5 +1,5 @@
 //! P22 on a real GPU: the obstacles of a scene drawn into the occlusion mask by the stages of
-//! `knorke_light2d::occluder_raster`, read back and checked texel by texel.
+//! `knorke_light2d::stages::occluder_raster`, read back and checked texel by texel.
 //!
 //! The expectations are the ones of Chiaro's own mask tests (chiaro @ 9bc5b9b,
 //! tests/gpu/OcclusionTests.cpp, zlib license, see `src/occluder_raster/`): the same scenes
@@ -24,12 +24,12 @@ use knorke_gpu::{
     ColorTarget, CommandBuffer, Filter, Gpu, Load, PipelineCache, Samplers, ShaderLibrary, Texture,
     TextureDesc,
 };
-use knorke_light2d::obstacle::{ObstacleCommon, Shape, ShapeDesc, TileGridDesc};
-use knorke_light2d::occluder_raster::{
+use knorke_light2d::scene::obstacle::{ObstacleCommon, Shape, ShapeDesc, TileGridDesc};
+use knorke_light2d::stages::occluder_raster::{
     DomainParams, HEIGHT_FORMAT, MASK_FORMAT, NoPatterns, OCCLUDER_PROGRAMS, OccluderGeometry,
     OccluderPrograms, TileOccluders, thin_circle_radius,
 };
-use knorke_light2d::shadow::{CellRect, MaskAnchor, OcclusionDomain};
+use knorke_light2d::stages::shadow::{CellRect, MaskAnchor, OcclusionDomain};
 use knorke_light2d::{ObstacleId, ObstacleStore, Projection};
 use knorke_math::{At, Vec2};
 

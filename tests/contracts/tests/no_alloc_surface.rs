@@ -17,7 +17,7 @@ use knorke_gpu::{CommandBuffer, ShaderLibrary};
 use knorke_integration::layers::{Layer, LayerSet, Layers};
 use knorke_integration::surface::SurfaceBatch;
 use knorke_light2d::Projection;
-use knorke_light2d::surface_geometry::{SurfaceBox, SurfaceGeometry};
+use knorke_light2d::stages::surface_geometry::{SurfaceBox, SurfaceGeometry};
 use knorke_math::{At, Vec2, Vec3};
 
 #[global_allocator]

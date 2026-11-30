@@ -17,11 +17,11 @@ mod common;
 use common::check_layout;
 use knorke_gpu::test_support::shader_packs;
 use knorke_gpu::test_support::spirv::decode;
-use knorke_light2d::medium_map::{
+use knorke_light2d::stages::medium_map::{
     MEDIUM_MAP_PROGRAMS, MediumMapParams, MediumParams, MediumProgram, MediumResolveParams,
     MediumSplatParams, MediumTopParams, medium_layout_of, slots,
 };
-use knorke_light2d::medium_stage::{
+use knorke_light2d::stages::medium_stage::{
     MediumLightPassParams, MediumMaskLightPassParams, PolarQueryParams, SunParams,
 };
 

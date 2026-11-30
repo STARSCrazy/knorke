@@ -2,7 +2,7 @@
 //! `src/obstacle/`): the cases "tile cells", "tile cell levels" and "compare cells" of P14, plus
 //! tests for what the redesign adds: typed errors with stable codes, the cell log in snapshots.
 
-use knorke_light2d::obstacle::{
+use knorke_light2d::scene::obstacle::{
     CellChange, CellChangeLog, CellRect, ObstacleError, ShapeDesc, TileGridDesc, TileView,
 };
 use knorke_light2d::{ObstacleId, ObstacleStore};
@@ -543,7 +543,7 @@ fn the_cell_log_is_part_of_the_snapshot() {
 
 #[test]
 fn the_store_is_the_cell_log_of_the_shadow_plan() {
-    use knorke_light2d::shadow::CellLog as PlanLog;
+    use knorke_light2d::stages::shadow::CellLog as PlanLog;
     let mut store = ObstacleStore::new();
     let g = CellGrid::new();
     let t = store.create_tile_grid(&g.desc()).unwrap();

@@ -4,7 +4,9 @@
 //! the snapshot and the replay of assignments.
 
 use knorke_light2d::ObstacleStore;
-use knorke_light2d::obstacle::{CellRect, ObstacleError, PatternSource, ShapeDesc, TileGridDesc};
+use knorke_light2d::scene::obstacle::{
+    CellRect, ObstacleError, PatternSource, ShapeDesc, TileGridDesc,
+};
 use knorke_types::{Reader, SnapshotBuf, SnapshotError, restore};
 use std::cell::RefCell;
 

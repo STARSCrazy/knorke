@@ -1,8 +1,8 @@
 //! P23 without a device: the uniform block of the rectangle shaders and the shift copy of a
 //! camera pan (chiaro @ 9bc5b9b, src/rendering/OcclusionMask.cpp, zlib license).
 
-use knorke_light2d::occlusion::{RectParams, ShiftCopy};
-use knorke_light2d::shadow::{DirtyRect, DirtyRectList};
+use knorke_light2d::stages::occlusion::{RectParams, ShiftCopy};
+use knorke_light2d::stages::shadow::{DirtyRect, DirtyRectList};
 
 fn f32_at(bytes: &[u8], at: usize) -> f32 {
     f32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())

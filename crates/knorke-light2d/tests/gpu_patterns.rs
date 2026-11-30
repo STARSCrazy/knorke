@@ -13,10 +13,10 @@ use knorke_gpu::test_support::{
     rgba16f_diff, sampled_rgba8, with_shader_packs,
 };
 use knorke_gpu::{CommandBuffer, Gpu};
-use knorke_light2d::light::{Height, LightType};
-use knorke_light2d::obstacle::{ObstacleCommon, Shape, ShapeDesc, TileGridDesc};
-use knorke_light2d::pass_plan::{PassFrame, PassPlan, SceneStores};
-use knorke_light2d::pattern_store::{PatternDesc, Sheet, SheetFormat, raw_id};
+use knorke_light2d::scene::light::{Height, LightType};
+use knorke_light2d::scene::obstacle::{ObstacleCommon, Shape, ShapeDesc, TileGridDesc};
+use knorke_light2d::scene::pattern_store::{PatternDesc, Sheet, SheetFormat, raw_id};
+use knorke_light2d::stages::pass_plan::{PassFrame, PassPlan, SceneStores};
 use knorke_light2d::{PatternId, PatternStore};
 use knorke_math::{LinearRgba, Vec2, Vec3};
 
@@ -211,7 +211,7 @@ fn scene_flat() -> PatternScene {
         .unwrap();
     o.set_tile_pattern_cells(
         grid,
-        knorke_light2d::obstacle::CellRect {
+        knorke_light2d::scene::obstacle::CellRect {
             x0: 0,
             y0: 0,
             x1: 4,

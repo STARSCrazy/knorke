@@ -12,10 +12,10 @@ use core::mem::{offset_of, size_of};
 
 use knorke_gpu::test_support::shader_packs;
 use knorke_gpu::test_support::spirv::decode;
-use knorke_light2d::gpu_light::{GpuLight, GpuMask};
-use knorke_light2d::lighting::{LightSurfacePassParams, SurfaceParams};
-use knorke_light2d::pattern_occluders::{GpuPattern, GpuPatternObstacle, PatternParams};
-use knorke_light2d::rows::{RowBuildParams, RowEdgeParams, RowLamp, RowLookupParams};
+use knorke_light2d::stages::gpu_light::{GpuLight, GpuMask};
+use knorke_light2d::stages::lighting::{LightSurfacePassParams, SurfaceParams};
+use knorke_light2d::stages::rows::{RowBuildParams, RowEdgeParams, RowLamp, RowLookupParams};
+use knorke_light2d::support::pattern_occluders::{GpuPattern, GpuPatternObstacle, PatternParams};
 
 /// `(HLSL member, Rust offset, Rust size)`; members named `Pad` are padding.
 type Layout = &'static [(&'static str, usize, usize)];

@@ -7,10 +7,10 @@
 // independent (ADR 0011).
 #![allow(clippy::disallowed_methods)]
 
-use knorke_light2d::light::{Height, LightDesc, LightType, MaskMode, StoredLight};
-use knorke_light2d::light_mask::*;
-use knorke_light2d::mask::*;
-use knorke_light2d::mask_store::*;
+use knorke_light2d::scene::light::{Height, LightDesc, LightType, MaskMode, StoredLight};
+use knorke_light2d::scene::mask::*;
+use knorke_light2d::scene::mask_store::*;
+use knorke_light2d::support::light_mask::*;
 use knorke_light2d::{AnimationStore, LightStore, StoreResources};
 use knorke_math::{At, LinearRgba, Vec2, Vec3};
 use knorke_types::{Reader, SnapshotBuf, SnapshotError, restore};

@@ -6,8 +6,8 @@
 // independent (ADR 0011).
 #![allow(clippy::disallowed_methods)]
 
-use knorke_light2d::animation::*;
-use knorke_light2d::light::{LightDesc, LightRef, LightType};
+use knorke_light2d::scene::animation::*;
+use knorke_light2d::scene::light::{LightDesc, LightRef, LightType};
 use knorke_light2d::{LightStore, MaskStore, StoreResources};
 use knorke_math::{LinearRgba, Vec3};
 use knorke_types::{Reader, Slots, Snapshot, SnapshotBuf, SnapshotError, Writer, restore};

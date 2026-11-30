@@ -16,8 +16,10 @@ use knorke_gpu::{CommandBuffer, Gpu, ShaderLibrary};
 use knorke_integration::layers::{LAYER_TARGETS, Layer, LayerSet, Layers};
 use knorke_integration::surface::{SURFACE_NOT_PREPARED, SurfaceBatch};
 use knorke_light2d::Projection;
-use knorke_light2d::codec::{decode_normal, surface_pixel};
-use knorke_light2d::surface_geometry::{SurfaceBox, SurfaceGeometry, SurfaceVertex, toward_viewer};
+use knorke_light2d::stages::surface_geometry::{
+    SurfaceBox, SurfaceGeometry, SurfaceVertex, toward_viewer,
+};
+use knorke_light2d::support::codec::{decode_normal, surface_pixel};
 use knorke_math::{At, Vec2, Vec3};
 
 const W: u32 = 48;

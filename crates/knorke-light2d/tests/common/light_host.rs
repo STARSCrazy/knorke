@@ -11,31 +11,33 @@ use knorke_gpu::{
     CommandBuffer, DownloadBuffer, Filter, Gpu, PipelineCache, SamplerRef, Samplers, ShaderLibrary,
     Texture, TextureRef,
 };
-use knorke_light2d::ambient_zone::{AmbientZoneParams, make_stored_zone};
-use knorke_light2d::ambient_zone_culling::{AmbientZoneList, CullScene, collect_ambient_zones};
-use knorke_light2d::ambient_zone_store::AmbientZoneStore;
-use knorke_light2d::animation::AnimationStore;
-use knorke_light2d::atlas::LightAtlases;
-use knorke_light2d::light::{Height, LightDesc, LightType, MaskMode, ProfileId};
-use knorke_light2d::light_culling::{LightList, LightModes, collect_lights};
-use knorke_light2d::lighting::{
+use knorke_light2d::culling::ambient_zone_culling::{
+    AmbientZoneList, CullScene, collect_ambient_zones,
+};
+use knorke_light2d::culling::light_culling::{LightList, LightModes, collect_lights};
+use knorke_light2d::scene::ambient_zone::{AmbientZoneParams, make_stored_zone};
+use knorke_light2d::scene::ambient_zone_store::AmbientZoneStore;
+use knorke_light2d::scene::animation::AnimationStore;
+use knorke_light2d::scene::light::{Height, LightDesc, LightType, MaskMode, ProfileId};
+use knorke_light2d::scene::mask::{MaskPreset, MaskShape, build_pixel_mask};
+use knorke_light2d::scene::obstacle::{ObstacleCommon, Shape, ShapeDesc};
+use knorke_light2d::scene::profile::{ProfilePreset, ProfileShape, build_shape_profile};
+use knorke_light2d::scene::settings::{LightSettings, Quality, Resolutions};
+use knorke_light2d::stages::atlas::LightAtlases;
+use knorke_light2d::stages::lighting::{
     DetailMode, LightingFrame, LightingRecord, LightingResult, LightingStage, ShadowMaps,
 };
-use knorke_light2d::mask::{MaskPreset, MaskShape, build_pixel_mask};
-use knorke_light2d::obstacle::{ObstacleCommon, Shape, ShapeDesc};
-use knorke_light2d::occluder_raster::{
+use knorke_light2d::stages::occluder_raster::{
     NoPatterns, OCCLUDER_PROGRAMS, OccluderGeometry, OccluderPrograms, TileOccluders,
     thin_circle_radius,
 };
-use knorke_light2d::occlusion::{MaskPrograms, OcclusionMask};
-use knorke_light2d::pass_plan::any_shadow_caster;
-use knorke_light2d::profile::{ProfilePreset, ProfileShape, build_shape_profile};
-use knorke_light2d::settings::{LightSettings, Quality, Resolutions};
-use knorke_light2d::shadow::{MaskPlanInput, MaskUpdate};
-use knorke_light2d::zone_pass::ZoneInput;
+use knorke_light2d::stages::occlusion::{MaskPrograms, OcclusionMask};
+use knorke_light2d::stages::pass_plan::any_shadow_caster;
+use knorke_light2d::stages::shadow::{MaskPlanInput, MaskUpdate};
+use knorke_light2d::stages::zone_pass::ZoneInput;
 use knorke_light2d::{
     LightStore, MaskId, MaskStore, ObstacleStore, Projection, StoreResources,
-    profile_store::ProfileStore,
+    scene::profile_store::ProfileStore,
 };
 use knorke_math::{LinearRgba, Vec2, Vec3};
 
@@ -177,7 +179,7 @@ impl Scene {
         s
     }
 
-    pub(crate) fn light(&mut self, l: L) -> knorke_light2d::light::LightId {
+    pub(crate) fn light(&mut self, l: L) -> knorke_light2d::scene::light::LightId {
         let res = StoreResources::new(&self.animations, &self.masks).with_profiles(&self.profiles);
         self.lights.create(&l.desc(), &res).unwrap()
     }
@@ -252,7 +254,7 @@ impl Scene {
     pub(crate) fn zone(
         &mut self,
         p: &AmbientZoneParams,
-    ) -> knorke_light2d::ambient_zone_store::AmbientZoneId {
+    ) -> knorke_light2d::scene::ambient_zone_store::AmbientZoneId {
         self.zones.create(make_stored_zone(p).unwrap()).unwrap()
     }
 

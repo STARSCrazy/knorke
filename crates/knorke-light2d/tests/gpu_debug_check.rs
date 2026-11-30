@@ -12,13 +12,13 @@ use knorke_gpu::test_support::{
     queue_download, read_download, sampled_rgba8, upload_pixels, with_shader_packs,
 };
 use knorke_gpu::{CommandBuffer, Gpu, Samplers, ShaderLibrary, Texture};
-use knorke_light2d::codec::{Material, material_pixel};
-use knorke_light2d::debug_check::{DebugCheckFrame, DebugCheckStage, SLOTS};
-use knorke_light2d::frame_warnings::{DebugChecks, Warning, WarningSet};
-use knorke_light2d::obstacle::{ObstacleCommon, Shape, ShapeDesc};
-use knorke_light2d::pass_plan::{PassFrame, PassPlan, PassStages, SceneStores};
-use knorke_light2d::pattern_store::{PatternDesc, Sheet, SheetFormat, raw_id};
-use knorke_light2d::settings::LightSettings;
+use knorke_light2d::scene::obstacle::{ObstacleCommon, Shape, ShapeDesc};
+use knorke_light2d::scene::pattern_store::{PatternDesc, Sheet, SheetFormat, raw_id};
+use knorke_light2d::scene::settings::LightSettings;
+use knorke_light2d::stages::pass_plan::{PassFrame, PassPlan, PassStages, SceneStores};
+use knorke_light2d::support::codec::{Material, material_pixel};
+use knorke_light2d::support::debug_check::{DebugCheckFrame, DebugCheckStage, SLOTS};
+use knorke_light2d::support::frame_warnings::{DebugChecks, Warning, WarningSet};
 use knorke_light2d::{LightStore, ObstacleStore, PatternStore, Projection};
 use knorke_math::{At, Vec2};
 

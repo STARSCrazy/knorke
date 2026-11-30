@@ -1,4 +1,4 @@
-//! P25 on a real GPU: the light pass (`knorke_light2d::lighting::LightingStage`) after the
+//! P25 on a real GPU: the light pass (`knorke_light2d::stages::lighting::LightingStage`) after the
 //! culling (P8) and the occlusion stages (P22, P23), read back and compared byte for byte with
 //! C++ Chiaro (chiaro @ 9bc5b9b, dumps of `tests/golden/chiaro/light/light_ref.cpp`, zlib
 //! license), and the light behaviour of Chiaro's `tests/gpu/LightingTests.cpp` checked on the
@@ -15,11 +15,11 @@ use common::light_host::{L, L0, Scene, with_host};
 use common::{H, W, at};
 use knorke_gpu::CommandBuffer;
 use knorke_gpu::test_support::{expect_parity, expected_bytes, rgba16f_diff, sampled_rgba8};
-use knorke_light2d::light::{Height, LightType};
-use knorke_light2d::light_culling::LightList;
-use knorke_light2d::light_math::attenuation;
-use knorke_light2d::lighting::{DetailMode, LightingFrame, LightingRecord};
-use knorke_light2d::settings::LightSettings;
+use knorke_light2d::culling::light_culling::LightList;
+use knorke_light2d::scene::light::{Height, LightType};
+use knorke_light2d::scene::settings::LightSettings;
+use knorke_light2d::stages::lighting::{DetailMode, LightingFrame, LightingRecord};
+use knorke_light2d::support::light_math::attenuation;
 use knorke_light2d::{NoResources, Projection};
 use knorke_math::{LinearRgba, Vec3};
 
@@ -538,6 +538,9 @@ fn record_without_prepare_fails() {
             .lighting
             .record(&mut cmd, &host.samplers, &frame)
             .unwrap_err();
-        assert_eq!(e.code, knorke_light2d::lighting::LIGHTING_NOT_PREPARED);
+        assert_eq!(
+            e.code,
+            knorke_light2d::stages::lighting::LIGHTING_NOT_PREPARED
+        );
     });
 }

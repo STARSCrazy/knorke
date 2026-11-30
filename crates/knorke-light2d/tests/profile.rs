@@ -10,12 +10,12 @@
 // The reference oracle uses platform `std` maths for the test inputs, as in the C++ original.
 #![allow(clippy::disallowed_methods)]
 
-use knorke_light2d::light_store::LightStore;
-use knorke_light2d::profile::{
+use knorke_light2d::scene::light_store::LightStore;
+use knorke_light2d::scene::profile::{
     PROFILE_AZIMUTH, PROFILE_POLAR, PROFILE_VALUES, ProfileError, ProfilePreset, ProfileShape,
     build_shape_profile, profile_factor, profile_reference, sample_profile_table,
 };
-use knorke_light2d::profile_store::{MAX_PROFILES, ProfileStore};
+use knorke_light2d::scene::profile_store::{MAX_PROFILES, ProfileStore};
 
 fn approx_eps(a: f32, b: f32, eps: f32) -> bool {
     (a - b).abs() < eps * (1.0 + a.abs().max(b.abs()))
@@ -287,7 +287,7 @@ fn profile_store_rejects_a_table_of_the_wrong_size() {
 /// starts without a profile and without rotation.
 #[test]
 fn light_desc_defaults_have_no_profile() {
-    use knorke_light2d::light::{LightDesc, LightType};
+    use knorke_light2d::scene::light::{LightDesc, LightType};
     let d = LightDesc::new(LightType::Point);
     assert!(d.profile.is_none());
     assert_eq!(d.profile_rotation, 0.0);
@@ -298,9 +298,9 @@ fn light_desc_defaults_have_no_profile() {
 #[test]
 fn a_profile_in_use_by_a_light_cannot_be_destroyed_and_the_resources_see_it() {
     use knorke_light2d::StoreResources;
-    use knorke_light2d::animation::AnimationStore;
-    use knorke_light2d::light::{LightDesc, LightResources, LightType};
-    use knorke_light2d::mask_store::MaskStore;
+    use knorke_light2d::scene::animation::AnimationStore;
+    use knorke_light2d::scene::light::{LightDesc, LightResources, LightType};
+    use knorke_light2d::scene::mask_store::MaskStore;
 
     let animations = AnimationStore::new();
     let masks = MaskStore::new();
@@ -335,7 +335,7 @@ fn a_profile_in_use_by_a_light_cannot_be_destroyed_and_the_resources_see_it() {
 
 #[test]
 fn the_profile_store_answers_the_atlas_rows_for_culling() {
-    use knorke_light2d::light_culling::ProfileAtlas;
+    use knorke_light2d::culling::light_culling::ProfileAtlas;
 
     let mut store = ProfileStore::new();
     let lights = LightStore::new();
