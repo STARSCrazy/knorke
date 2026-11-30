@@ -189,6 +189,7 @@ version = "0.0.1"
 dependencies = [
  "knorke-audio",
  "knorke-math",
+ "knorke-types",
  "sdl3-sys",
 ]
 

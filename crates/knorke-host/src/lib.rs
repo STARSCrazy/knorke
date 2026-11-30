@@ -53,8 +53,9 @@ impl Host {
         cfg: audio::Config,
         clips: Vec<audio::Clip>,
     ) -> Result<audio::Output, Diagnostic> {
-        audio::Output::open(cfg, clips)
-            .map_err(|e| Diagnostic::error(AUDIO_UNAVAILABLE, format!("audio device: {e}")))
+        audio::Output::open(cfg, clips).map_err(|e| {
+            Diagnostic::error(AUDIO_UNAVAILABLE, format!("audio device: {}", e.message))
+        })
     }
 }
 

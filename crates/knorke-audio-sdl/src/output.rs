@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use knorke_audio::{Command, Config, Mixer, Pcm, SoundId, Sounds};
+use knorke_types::{Diagnostic, DiagnosticCode};
 use sdl3_sys::audio::{
     SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, SDL_AUDIO_F32, SDL_AudioSpec, SDL_AudioStream,
     SDL_DestroyAudioStream, SDL_OpenAudioDeviceStream, SDL_PutAudioStreamData,
@@ -83,7 +84,9 @@ impl core::fmt::Debug for Shared {
 impl Output {
     /// Opens the default playback device at `cfg.rate`, stereo `f32` (SDL converts to what the
     /// device wants) and starts playing silence until commands arrive.
-    pub fn open(cfg: Config, clips: Vec<Clip>) -> Result<Self, String> {
+    /// # Errors
+    /// [`OPEN`] with SDL's error text if the audio subsystem or the device does not open.
+    pub fn open(cfg: Config, clips: Vec<Clip>) -> Result<Self, Diagnostic> {
         Self::open_with_driver(cfg, clips, None)
     }
 
@@ -94,7 +97,7 @@ impl Output {
         cfg: Config,
         clips: Vec<Clip>,
         driver: Option<&CStr>,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, Diagnostic> {
         let shared = Box::new(Shared {
             inbox: Mutex::new(Vec::with_capacity(INBOX)),
             audio: Mutex::new(Audio {
@@ -209,15 +212,20 @@ unsafe extern "C" fn feed(
     }
 }
 
-/// The current SDL error text (empty if none).
-fn sdl_error() -> String {
+/// The device or the audio subsystem did not open; the message is SDL's error text.
+pub const OPEN: DiagnosticCode = DiagnosticCode::new("knorke.audio_sdl.open");
+
+/// The current SDL error text (empty if none) as an [`OPEN`] diagnostic.
+fn sdl_error() -> Diagnostic {
     let p = SDL_GetError();
-    if p.is_null() {
-        return String::new();
-    }
-    // SAFETY: SDL_GetError returns a valid NUL-terminated string owned by SDL that stays
-    // valid until the next SDL call on this thread; we copy it out immediately.
-    unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
+    let text = if p.is_null() {
+        String::new()
+    } else {
+        // SAFETY: SDL_GetError returns a valid NUL-terminated string owned by SDL that stays
+        // valid until the next SDL call on this thread; we copy it out immediately.
+        unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
+    };
+    Diagnostic::error(OPEN, text)
 }
 
 #[cfg(test)]
