@@ -406,8 +406,10 @@ pub(super) fn same_grid_but_cells(
         && p.shadow_footprint == q.shadow_footprint
         && g.columns == d.columns
         && g.rows == d.rows
-        && same(g.cell_size.x, d.cell_size.x)
-        && same(g.cell_size.y, d.cell_size.y)
+        && same(g.frame.origin.x, d.frame.origin.x)
+        && same(g.frame.origin.y, d.frame.origin.y)
+        && same(g.frame.cell_size.x, d.frame.cell_size.x)
+        && same(g.frame.cell_size.y, d.frame.cell_size.y)
         && same(g.level_height, d.level_height)
         && same(g.edge_width, d.edge_width)
         && g.base_levels.is_empty() == d.base_levels.is_none()

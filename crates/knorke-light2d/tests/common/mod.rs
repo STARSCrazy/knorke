@@ -199,7 +199,7 @@ pub(crate) fn scene_mask_into(store: &mut ObstacleStore) -> ObstacleId {
     let solid: Vec<u8> = (0..32).map(|i| u8::from((i * 7 + 3) % 5 != 0)).collect();
     let opacity: Vec<u8> = (0..32).map(|i| (255 - (i % 4) * 60) as u8).collect();
     let mut grid = TileGridDesc::new(8, 4, &solid);
-    grid.cell_size = Vec2::new(6.0, 5.0);
+    grid.frame.cell_size = Vec2::new(6.0, 5.0);
     grid.opacity = Some(&opacity);
     grid.common = with(60.0, 38.0, 20.0, 0.8);
     store.create_tile_grid(&grid).unwrap();
@@ -207,7 +207,7 @@ pub(crate) fn scene_mask_into(store: &mut ObstacleStore) -> ObstacleId {
     let solid = [1u8; 6];
     let edges = [1u8, 2, 4, 8, 5, 0];
     let mut grid = TileGridDesc::new(3, 2, &solid);
-    grid.cell_size = Vec2::new(10.0, 10.0);
+    grid.frame.cell_size = Vec2::new(10.0, 10.0);
     grid.edge_width = 3.0;
     grid.edges = Some(&edges);
     grid.common = with(90.0, 5.0, 0.0, 1.0);

@@ -203,7 +203,7 @@ fn scene_flat() -> PatternScene {
     let solid = [1u8, 1, 0, 1, 1, 1, 1, 0];
     let mut desc = TileGridDesc::new(4, 2, &solid);
     desc.common.position = at(12.0, 6.0);
-    desc.cell_size = Vec2::new(3.0, 3.0);
+    desc.frame.cell_size = Vec2::new(3.0, 3.0);
     let o = &mut s.scene.obstacles;
     let grid = o.create_tile_grid(&desc).unwrap();
     o.set_pattern(grid, raw_id(lattice), &s.patterns).unwrap();

@@ -68,7 +68,7 @@ fn obstacle_desc_defaults() {
     assert!(c.enabled && !c.dynamic && !c.shadow_footprint);
     assert_eq!((c.height, c.base_height, c.opacity), (0.0, 0.0, 1.0));
     let t = tiles(&[1, 0, 0, 1]);
-    assert_eq!(t.cell_size, Vec2::new(1.0, 1.0));
+    assert_eq!(t.frame.cell_size, Vec2::new(1.0, 1.0));
     assert_eq!((t.level_height, t.edge_width), (0.0, 0.0));
     assert!(t.base_levels.is_none() && t.opacity.is_none() && t.edges.is_none());
 }
@@ -109,9 +109,9 @@ fn obstacle_desc_validation() {
     assert!(matches!(t.validate(), Err(ObstacleError::GridSize { .. })));
     for bad in [0.0, NAN] {
         let mut t = tiles(&cells);
-        t.cell_size = Vec2::new(bad, 1.0);
+        t.frame.cell_size = Vec2::new(bad, 1.0);
         assert!(t.validate().is_err());
-        t.cell_size = Vec2::new(1.0, bad);
+        t.frame.cell_size = Vec2::new(1.0, bad);
         assert!(t.validate().is_err());
     }
 
@@ -941,6 +941,38 @@ fn restore_rejects_invalid_obstacles() {
         b[start..start + tail.len()].copy_from_slice(&tail);
     });
     assert!(matches!(r, Err(SnapshotError::Invalid(_))), "{r:?}");
+}
+
+/// A tile grid whose frame turned invalid in the snapshot is `SnapshotError::Invalid` with the
+/// `knorke.light2d` prefix.
+#[test]
+fn restore_rejects_an_invalid_grid_frame() {
+    let solid = [1u8; 4];
+    let mut d = TileGridDesc::new(2, 2, &solid);
+    d.frame.origin = Vec2::new(7.25, -3.5);
+    d.frame.cell_size = Vec2::new(1.75, 2.5);
+    let mut store = ObstacleStore::new();
+    store.create_tile_grid(&d).unwrap();
+    assert!(tamper(&store, |_| {}).is_ok());
+    for (from, to) in [
+        (1.75f32, 0.0f32),
+        (2.5, -1.0),
+        (7.25, f32::NAN),
+        (-3.5, f32::INFINITY),
+    ] {
+        let r = tamper(&store, |b| {
+            let n = from.to_le_bytes();
+            let at = b
+                .windows(4)
+                .position(|w| w == n)
+                .expect("value in snapshot");
+            b[at..at + 4].copy_from_slice(&to.to_le_bytes());
+        });
+        match r {
+            Err(SnapshotError::Invalid(m)) => assert!(m.starts_with("knorke.light2d"), "{m}"),
+            other => panic!("{from} -> {to}: {other:?}"),
+        }
+    }
 }
 
 #[test]

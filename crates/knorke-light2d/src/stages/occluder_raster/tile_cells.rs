@@ -40,23 +40,25 @@ impl TileUniforms {
     /// The uniforms of a tile grid.
     pub fn of(o: &StoredObstacle) -> Self {
         let g = &o.grid;
-        let p = o.common.position.raw();
+        let rotation = o.common.rotation * DEG_TO_RAD;
+        let (s, c) = det::sin_cos(rotation);
+        let p = o.grid_world_origin(s, c);
         let [neg_base, top] = obstacle_interval(&o.common);
         let strips = !g.edges.is_empty();
         let (strip_x, strip_y) = if strips {
             (
-                det::min(g.edge_width / g.cell_size.x, 1.0),
-                det::min(g.edge_width / g.cell_size.y, 1.0),
+                det::min(g.edge_width / g.frame.cell_size.x, 1.0),
+                det::min(g.edge_width / g.frame.cell_size.y, 1.0),
             )
         } else {
             (0.0, 0.0)
         };
         let finite = if o.has_finite_height() { 1.0 } else { 0.0 };
         Self {
-            placement: [p.x, p.y, o.common.rotation * DEG_TO_RAD, 0.0],
+            placement: [p.x, p.y, rotation, 0.0],
             grid_size: [
-                g.cell_size.x,
-                g.cell_size.y,
+                g.frame.cell_size.x,
+                g.frame.cell_size.y,
                 g.columns as f32,
                 g.rows as f32,
             ],

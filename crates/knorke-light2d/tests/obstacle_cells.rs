@@ -479,7 +479,7 @@ fn compare_replaces_the_grid_as_before_for_anything_but_cells() {
     assert!(replaced(&|d| d.common.opacity = 0.5));
     assert!(replaced(&|d| d.level_height = 8.0));
     assert!(replaced(&|d| d.edge_width = 3.0));
-    assert!(replaced(&|d| d.cell_size = Vec2::new(1.0, 2.0)));
+    assert!(replaced(&|d| d.frame.cell_size = Vec2::new(1.0, 2.0)));
     assert!(replaced(&|d| d.common.enabled = false));
     assert!(replaced(&|d| d.opacity = None)); // a channel goes away
 

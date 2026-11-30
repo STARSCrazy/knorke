@@ -900,7 +900,7 @@ impl ObstacleStore {
                 common: s.common,
                 columns: g.columns,
                 rows: g.rows,
-                cell_size: g.cell_size,
+                frame: g.frame,
                 level_height: g.level_height,
                 edge_width: g.edge_width,
                 solid,
@@ -926,7 +926,7 @@ impl ObstacleStore {
 
 impl Snapshot for ObstacleStore {
     const ID: &'static str = "knorke.light2d.obstacles";
-    const VERSION: u16 = 3;
+    const VERSION: u16 = 4;
 
     fn save(&self, w: &mut Writer<'_>) {
         w.put(&self.obstacles);

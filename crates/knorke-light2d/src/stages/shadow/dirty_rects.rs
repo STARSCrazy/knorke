@@ -12,7 +12,7 @@ use super::domain::OcclusionDomain;
 use crate::Projection;
 use crate::scene::obstacle::{ObstacleId, ObstacleStore, StoredObstacle};
 use crate::support::light_math::DEG_TO_RAD;
-use knorke_math::{At, Vec2, World2, det};
+use knorke_math::{At, IVec2, Vec2, World2, det};
 
 /// Rectangle coordinates stay within ±2^30 texels, so every coordinate and difference fits into
 /// `i32`.
@@ -418,9 +418,10 @@ fn grid_bounds(world: &[At<World2, Vec2>], p: &Projection, d: &OcclusionDomain) 
 
 /// The world corners of a rectangle of cells, rotated and moved like the tile grid, appended.
 fn append_cell_corners(grid: &StoredObstacle, cells: &CellRect, out: &mut Vec<At<World2, Vec2>>) {
-    let size = grid.grid.cell_size;
-    let (x0, x1) = (size.x * cells.x0 as f32, size.x * cells.x1 as f32);
-    let (y0, y1) = (size.y * cells.y0 as f32, size.y * cells.y1 as f32);
+    let frame = &grid.grid.frame;
+    let corner = |x: u32, y: u32| frame.corner(At::new(IVec2::new(x as i32, y as i32))).raw();
+    let (lo, hi) = (corner(cells.x0, cells.y0), corner(cells.x1, cells.y1));
+    let (x0, x1, y0, y1) = (lo.x, hi.x, lo.y, hi.y);
     let (s, c) = det::sin_cos(grid.common.rotation * DEG_TO_RAD);
     let p = grid.common.position.raw();
     for (x, y) in [(x0, y0), (x1, y0), (x0, y1), (x1, y1)] {

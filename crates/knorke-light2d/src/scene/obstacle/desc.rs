@@ -18,7 +18,7 @@
 //! Heights keep the C++ convention: `height == 0` is infinitely tall.
 
 use super::error::ObstacleError;
-use knorke_math::{At, Vec2, World2};
+use knorke_math::{At, GridFrame, Vec2, World2};
 
 /// Most corners of a polygon.
 pub const MAX_VERTICES: usize = 4096;
@@ -211,6 +211,9 @@ impl<'a> ShapeDesc<'a> {
 }
 
 /// A grid of solid cells. Every channel holds `columns * rows` bytes, row-major.
+///
+/// The grid lies in the obstacle's local space through [`frame`](Self::frame) (ADR 0032); the
+/// obstacle's pose (`common.position`, `common.rotation`) then moves and turns it into the world.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TileGridDesc<'a> {
     /// What every obstacle has (`shadow_footprint` is not supported on grids).
@@ -219,8 +222,10 @@ pub struct TileGridDesc<'a> {
     pub columns: u32,
     /// Rows, `1..=4096`.
     pub rows: u32,
-    /// World size of one cell, finite and > 0.
-    pub cell_size: Vec2,
+    /// Where the cells lie in the obstacle's local space: the corner of cell `(0, 0)` and the
+    /// size of one cell (finite and > 0). [`GridFrame::UNIT`] puts cell `(0, 0)` at the
+    /// obstacle's position.
+    pub frame: GridFrame,
     /// Height of one level; `0`: all cells are as tall as `common.height`.
     pub level_height: f32,
     /// Width of the edge strips of cells; needed for `edges`.
@@ -242,7 +247,7 @@ impl<'a> TileGridDesc<'a> {
             common: ObstacleCommon::default(),
             columns,
             rows,
-            cell_size: Vec2::new(1.0, 1.0),
+            frame: GridFrame::UNIT,
             level_height: 0.0,
             edge_width: 0.0,
             solid,
@@ -286,16 +291,17 @@ impl<'a> TileGridDesc<'a> {
                 });
             }
         }
-        let cs = self.cell_size;
-        if !cs.x.is_finite() || !cs.y.is_finite() || cs.x <= 0.0 || cs.y <= 0.0 {
+        if !self.frame.is_valid() {
+            let (o, cs) = (self.frame.origin, self.frame.cell_size);
+            let bad = [o.x, o.y, cs.x, cs.y]
+                .into_iter()
+                .zip([false, false, true, true])
+                .find(|&(v, size)| !v.is_finite() || (size && v <= 0.0))
+                .map_or(0.0, |(v, _)| v);
             return Err(ObstacleError::OutOfRange {
-                field: "cell_size",
-                rule: "must be finite and > 0",
-                value: if cs.x.is_finite() && cs.x > 0.0 {
-                    cs.y
-                } else {
-                    cs.x
-                },
+                field: "frame",
+                rule: "origin must be finite, cell size finite and > 0",
+                value: bad,
             });
         }
         if !self.level_height.is_finite() || self.level_height < 0.0 {

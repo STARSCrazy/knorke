@@ -565,7 +565,7 @@ fn logged_tile_cell_changes_redraw_their_cells_or_rebuild_when_lost() {
     d.common.position = At::new(Vec2::new(0.0, 0.0));
     let grid = p.store.create_tile_grid(&d).unwrap();
     assert_eq!(p.frame(), MaskUpdate::Full);
-    let cell_size = p.store.get(grid).unwrap().grid.cell_size;
+    let cell_size = p.store.get(grid).unwrap().grid.frame.cell_size;
     let cells = CellRect {
         x0: 1,
         y0: 1,

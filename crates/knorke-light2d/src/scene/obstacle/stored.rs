@@ -26,7 +26,7 @@ use super::desc::{ObstacleCommon, Shape, ShapeDesc, TileGridDesc};
 use super::error::ObstacleError;
 use super::patterns::PatternAssignment;
 use crate::support::triangulate::{Triangulator, circle_triangles};
-use knorke_math::{Vec2, det};
+use knorke_math::{GridFrame, Vec2, det};
 use knorke_types::{Reader, SnapshotError, SnapshotValue, Writer};
 
 /// A range of an arena of the store: `len` elements from `start`.
@@ -80,8 +80,8 @@ pub struct TileCells {
     pub columns: u32,
     /// Rows.
     pub rows: u32,
-    /// World size of one cell.
-    pub cell_size: Vec2,
+    /// Where the cells lie in the obstacle's local space (ADR 0032).
+    pub frame: GridFrame,
     /// Height of one level, `0` for none.
     pub level_height: f32,
     /// Width of the edge strips.
@@ -107,7 +107,7 @@ impl Default for TileCells {
         Self {
             columns: 0,
             rows: 0,
-            cell_size: Vec2::new(1.0, 1.0),
+            frame: GridFrame::UNIT,
             level_height: 0.0,
             edge_width: 0.0,
             solid: Span::EMPTY,
@@ -132,7 +132,7 @@ impl TileCells {
     pub(super) fn assign(&mut self, desc: &TileGridDesc<'_>, channels: [Span; 4]) {
         self.columns = desc.columns;
         self.rows = desc.rows;
-        self.cell_size = desc.cell_size;
+        self.frame = desc.frame;
         self.level_height = desc.level_height;
         self.edge_width = desc.edge_width;
         [self.solid, self.base_levels, self.opacity, self.edges] = channels;
@@ -215,6 +215,14 @@ impl StoredObstacle {
     /// `height > 0`.
     pub fn has_finite_height(&self) -> bool {
         (self.is_tile_grid() && self.grid.level_height > 0.0) || self.common.height > 0.0
+    }
+
+    /// Tile grids: the world position of the corner of cell `(0, 0)`, i.e. the grid frame's
+    /// origin turned by `(sin, cos)` of the rotation and moved by the position. This is the
+    /// placement the GPU blocks take; with the origin at zero it is the obstacle's position.
+    pub fn grid_world_origin(&self, sin: f32, cos: f32) -> Vec2 {
+        let (o, p) = (self.grid.frame.origin, self.common.position.raw());
+        Vec2::new(cos * o.x - sin * o.y + p.x, sin * o.x + cos * o.y + p.y)
     }
 
     /// Opacity below 1, a solid cell with an opacity below 255 or a live pattern.
@@ -370,7 +378,7 @@ impl SnapshotValue for StoredObstacle {
                 let g = &self.grid;
                 w.put(&g.columns);
                 w.put(&g.rows);
-                w.put(&g.cell_size);
+                w.put(&g.frame);
                 w.put(&g.level_height);
                 w.put(&g.edge_width);
                 w.put(&g.solid);
@@ -410,7 +418,7 @@ impl SnapshotValue for StoredObstacle {
                 s.kind = ObstacleKind::TileGrid;
                 let g = &mut s.grid;
                 (g.columns, g.rows) = (r.get()?, r.get()?);
-                g.cell_size = r.get()?;
+                g.frame = r.get()?;
                 (g.level_height, g.edge_width) = (r.get()?, r.get()?);
                 g.solid = r.get()?;
                 g.base_levels = r.get()?;

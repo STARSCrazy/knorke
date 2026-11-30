@@ -91,7 +91,7 @@ fn steady_state_pattern_obstacles_allocate_nothing() {
         let solid = [1u8, 1, 1, 0];
         let mut grid = TileGridDesc::new(2, 2, &solid);
         grid.common.position = At::new(Vec2::new(10.0, 8.0));
-        grid.cell_size = Vec2::new(3.0, 3.0);
+        grid.frame.cell_size = Vec2::new(3.0, 3.0);
         let grid = obstacles.create_tile_grid(&grid).unwrap();
         obstacles.set_pattern(grid, checker, &patterns).unwrap();
         obstacles

@@ -53,7 +53,7 @@ use crate::stages::occluder_raster::widen_circle;
 use crate::stages::shadow::{MaskAnchor, OcclusionDomain};
 use crate::support::light_math::DEG_TO_RAD;
 use crate::{ObstacleStore, Projection};
-use knorke_math::{At, Vec2, World2, det, uniform_block};
+use knorke_math::{At, IVec2, Vec2, World2, det, uniform_block};
 
 /// Most pattern obstacles per frame: the id texture holds `1 + index` in 16 bits; the rest casts
 /// its mean opacity without the pattern.
@@ -162,11 +162,10 @@ pub fn in_domain(
         return false;
     };
     let (lo, hi) = if o.is_tile_grid() {
-        let hi = [
-            o.grid.columns as f32 * o.grid.cell_size.x,
-            o.grid.rows as f32 * o.grid.cell_size.y,
-        ];
-        ([0.0; 2], hi)
+        let f = &o.grid.frame;
+        let corner = |x: u32, y: u32| f.corner(At::new(IVec2::new(x as i32, y as i32))).raw();
+        let (lo, hi) = (corner(0, 0), corner(o.grid.columns, o.grid.rows));
+        ([lo.x, lo.y], [hi.x, hi.y])
     } else if o.kind == ObstacleKind::Circle {
         let r = det::max(o.radius, min_radius);
         ([-r, -r], [r, r])
@@ -424,7 +423,11 @@ impl PatternSet {
                 };
                 r.kind = [kind as u32, finite, index_of(index, o.patterns.pattern), 0];
                 let (s, c) = rotation(o);
-                let p = o.common.position.raw();
+                let p = if o.is_tile_grid() {
+                    o.grid_world_origin(s, c)
+                } else {
+                    o.common.position.raw()
+                };
                 r.transform = [p.x, p.y, c, s];
                 let top = if o.common.height > 0.0 {
                     o.common.height
@@ -435,7 +438,7 @@ impl PatternSet {
                 match kind {
                     PatternKind::TileGrid => {
                         let g = &o.grid;
-                        r.shape = [g.cell_size.x, g.cell_size.y, g.edge_width, 0.0];
+                        r.shape = [g.frame.cell_size.x, g.frame.cell_size.y, g.edge_width, 0.0];
                         r.heights[2] = g.level_height;
                         r.data = [g.columns, g.rows, self.offsets[m], self.index_words[m]];
                         let entries = obstacles.tile(id).map_or(0, |t| t.pattern_table.len());
