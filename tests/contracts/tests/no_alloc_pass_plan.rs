@@ -16,14 +16,14 @@ use knorke_contract_tests::counting_alloc::{Counting, allocations};
 
 use knorke_gpu::CommandBuffer;
 use knorke_gpu::test_support::{sampled_rgba8, with_shader_packs};
-use knorke_light2d::ambient_zone::{AmbientZoneParams, ZoneShape, make_stored_zone};
-use knorke_light2d::ambient_zone_store::AmbientZoneStore;
-use knorke_light2d::frame_warnings::DebugChecks;
-use knorke_light2d::light::{LightDesc, LightType, ShadowFilter};
-use knorke_light2d::obstacle::{ObstacleCommon, Shape, ShapeDesc};
-use knorke_light2d::pass_plan::{PassFrame, PassPlan, SceneStores};
-use knorke_light2d::ring_light::RingLight;
-use knorke_light2d::settings::LightSettings;
+use knorke_light2d::scene::ambient_zone::{AmbientZoneParams, ZoneShape, make_stored_zone};
+use knorke_light2d::scene::ambient_zone_store::AmbientZoneStore;
+use knorke_light2d::scene::light::{LightDesc, LightType, ShadowFilter};
+use knorke_light2d::scene::obstacle::{ObstacleCommon, Shape, ShapeDesc};
+use knorke_light2d::scene::settings::LightSettings;
+use knorke_light2d::stages::pass_plan::{PassFrame, PassPlan, SceneStores};
+use knorke_light2d::stages::ring_light::RingLight;
+use knorke_light2d::support::frame_warnings::DebugChecks;
 use knorke_light2d::{LightStore, NoResources, ObstacleStore, Projection};
 use knorke_math::{At, LinearRgba, Vec2};
 

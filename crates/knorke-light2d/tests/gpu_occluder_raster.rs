@@ -1,5 +1,5 @@
 //! P22 on a real GPU: the obstacles of a scene drawn into the occlusion mask by the stages of
-//! `knorke_light2d::occluder_raster`, read back and checked texel by texel.
+//! `knorke_light2d::stages::occluder_raster`, read back and checked texel by texel.
 //!
 //! The expectations are the ones of Chiaro's own mask tests (chiaro @ 9bc5b9b,
 //! tests/gpu/OcclusionTests.cpp, zlib license, see `src/occluder_raster/`): the same scenes
@@ -24,12 +24,12 @@ use knorke_gpu::{
     ColorTarget, CommandBuffer, Filter, Gpu, Load, PipelineCache, Samplers, ShaderLibrary, Texture,
     TextureDesc,
 };
-use knorke_light2d::obstacle::{ObstacleCommon, Shape, ShapeDesc, TileGridDesc};
-use knorke_light2d::occluder_raster::{
+use knorke_light2d::scene::obstacle::{ObstacleCommon, Shape, ShapeDesc, TileGridDesc};
+use knorke_light2d::stages::occluder_raster::{
     DomainParams, HEIGHT_FORMAT, MASK_FORMAT, NoPatterns, OCCLUDER_PROGRAMS, OccluderGeometry,
     OccluderPrograms, TileOccluders, thin_circle_radius,
 };
-use knorke_light2d::shadow::{CellRect, MaskAnchor, OcclusionDomain};
+use knorke_light2d::stages::shadow::{CellRect, MaskAnchor, OcclusionDomain};
 use knorke_light2d::{ObstacleId, ObstacleStore, Projection};
 use knorke_math::{At, Vec2};
 
@@ -187,7 +187,7 @@ fn with_tiles(
     size: f32,
 ) -> ObstacleId {
     let mut d = TileGridDesc::new(columns, rows, cells);
-    d.cell_size = Vec2::new(size, size);
+    d.frame.cell_size = Vec2::new(size, size);
     store.create_tile_grid(&d).unwrap()
 }
 
@@ -308,7 +308,7 @@ fn the_mask_stores_the_opacity_of_every_obstacle_texel() {
         let cell_opacity = [255u8, 77, 0, 255];
         let mut t = TileGridDesc::new(4, 1, &cells);
         t.opacity = Some(&cell_opacity);
-        t.cell_size = Vec2::new(8.0, 8.0);
+        t.frame.cell_size = Vec2::new(8.0, 8.0);
         t.common.position = at(64.0, 48.0);
         let tiles = store.create_tile_grid(&t).unwrap();
 
@@ -497,7 +497,7 @@ fn edge_strips_draw_only_the_named_edges_of_a_cell() {
         let cells = [1u8, 1];
         let edges = [1u8, 0]; // cell 0: strip along local x low; cell 1: whole
         let mut d = TileGridDesc::new(2, 1, &cells);
-        d.cell_size = Vec2::new(8.0, 8.0);
+        d.frame.cell_size = Vec2::new(8.0, 8.0);
         d.edge_width = 2.0;
         d.edges = Some(&edges);
         store.create_tile_grid(&d).unwrap();
@@ -602,7 +602,7 @@ fn tile_cells_carry_their_own_heights_and_bottoms() {
         let base = [9u8, 0, 2, 0]; // a bridge deck (2..3) next to solid cells; ignored where empty
         let mut d = TileGridDesc::new(2, 2, &cells);
         d.base_levels = Some(&base);
-        d.cell_size = Vec2::new(10.0, 10.0);
+        d.frame.cell_size = Vec2::new(10.0, 10.0);
         d.common.position = at(10.0, 10.0);
         d.level_height = 2.0;
         store.create_tile_grid(&d).unwrap();
@@ -656,7 +656,7 @@ fn scene_height() -> ObstacleStore {
     let solid = [0u8, 1, 3, 4, 2, 0];
     let base = [0u8, 0, 2, 0, 1, 0];
     let mut grid = TileGridDesc::new(3, 2, &solid);
-    grid.cell_size = Vec2::new(10.0, 10.0);
+    grid.frame.cell_size = Vec2::new(10.0, 10.0);
     grid.level_height = 2.0;
     grid.base_levels = Some(&base);
     grid.common.position = at(84.0, 38.0);

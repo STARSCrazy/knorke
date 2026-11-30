@@ -6,8 +6,8 @@
 //! by other tests running concurrently.
 
 use knorke_contract_tests::counting_alloc::{Counting, allocations};
-use knorke_light2d::occlusion::{RectParams, ShiftCopy};
-use knorke_light2d::shadow::{DirtyRect, DirtyRectList};
+use knorke_light2d::stages::occlusion::{RectParams, ShiftCopy};
+use knorke_light2d::stages::shadow::{DirtyRect, DirtyRectList};
 
 #[global_allocator]
 static GLOBAL: Counting = Counting;

@@ -13,11 +13,11 @@ use knorke_gpu::test_support::{
     with_shader_packs,
 };
 use knorke_gpu::{CommandBuffer, Gpu};
-use knorke_light2d::light::{Height, LightType};
-use knorke_light2d::medium_map::MEDIUM_LAYER_FORMAT;
-use knorke_light2d::obstacle::{ObstacleCommon, Shape, ShapeDesc};
-use knorke_light2d::pass_plan::{PassFrame, PassPlan, PassStages, SceneStores};
-use knorke_light2d::settings::{Quality, Resolutions};
+use knorke_light2d::scene::light::{Height, LightType};
+use knorke_light2d::scene::obstacle::{ObstacleCommon, Shape, ShapeDesc};
+use knorke_light2d::scene::settings::{Quality, Resolutions};
+use knorke_light2d::stages::medium_map::MEDIUM_LAYER_FORMAT;
+use knorke_light2d::stages::pass_plan::{PassFrame, PassPlan, PassStages, SceneStores};
 use knorke_light2d::{LightStore, Projection};
 use knorke_math::{LinearRgba, Vec2, Vec3};
 

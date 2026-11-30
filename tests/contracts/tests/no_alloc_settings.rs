@@ -5,10 +5,10 @@
 
 use knorke_contract_tests::counting_alloc::{Counting, allocations};
 use knorke_light2d::Projection;
-use knorke_light2d::frame_warnings::{
+use knorke_light2d::scene::settings::{LightSettings, Quality};
+use knorke_light2d::support::frame_warnings::{
     DebugChecks, FrameFindings, FrameWarnings, Warning, WarningSet,
 };
-use knorke_light2d::settings::{LightSettings, Quality};
 use knorke_post::settings::{CrtPreset, CrtSettings, PostSettings};
 
 #[global_allocator]

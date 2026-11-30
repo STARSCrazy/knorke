@@ -7,25 +7,16 @@
 // independent (ADR 0011).
 #![allow(clippy::disallowed_methods)]
 
-use knorke_light2d::light::{Height, LightDesc, LightType, MaskMode, StoredLight};
-use knorke_light2d::light_mask::*;
-use knorke_light2d::mask::*;
-use knorke_light2d::mask_store::*;
+mod support;
+
+use knorke_light2d::scene::light::{Height, LightDesc, LightType, MaskMode, StoredLight};
+use knorke_light2d::scene::mask::*;
+use knorke_light2d::scene::mask_store::*;
+use knorke_light2d::support::light_mask::*;
 use knorke_light2d::{AnimationStore, LightStore, StoreResources};
 use knorke_math::{At, LinearRgba, Vec2, Vec3};
 use knorke_types::{Reader, SnapshotBuf, SnapshotError, restore};
-
-fn v(x: f32, y: f32, z: f32) -> Vec3 {
-    Vec3::new(x, y, z)
-}
-
-fn near(a: f32, b: f32) -> bool {
-    (a - b).abs() <= 1e-5 * b.abs().max(1.0)
-}
-
-fn near_eps(a: f32, b: f32, eps: f32) -> bool {
-    (a - b).abs() <= eps * b.abs().max(1.0)
-}
+use support::{near, near_eps, v3 as v};
 
 fn shape_texels(shape: &MaskShape) -> Vec<u8> {
     shape.validate().unwrap();
@@ -456,12 +447,13 @@ fn snapshot_round_trips_handles_blocks_and_texels() {
     assert_eq!(other.find(b), store.find(b));
     assert_eq!(other.find(c), store.find(c));
     assert!(other.find(a).is_none());
+    // Saving the restored store gives the same bytes.
+    let mut again = SnapshotBuf::new();
+    again.save(&other);
+    assert_eq!(again.bytes(), buf.bytes());
     // Blocks are free or used as before.
     let d = other.create(cross()).unwrap();
     assert_eq!(other.block_of(d), Some(2));
-    let mut again = SnapshotBuf::new();
-    again.save(&store);
-    assert_eq!(again.bytes(), buf.bytes());
 }
 
 #[test]

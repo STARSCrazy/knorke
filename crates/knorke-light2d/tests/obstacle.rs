@@ -7,15 +7,15 @@
 // only library code must be platform independent (ADR 0011).
 #![allow(clippy::disallowed_methods)]
 
-use knorke_light2d::obstacle::{
+mod support;
+
+use knorke_light2d::scene::obstacle::{
     ObstacleCommon, ObstacleError, ObstacleKind, ObstaclePose, ShapeDesc, TileGridDesc,
 };
 use knorke_light2d::{ObstacleId, ObstacleStore};
 use knorke_math::{At, Vec2, World2};
 use knorke_types::{Reader, Snapshot, SnapshotBuf, SnapshotError, restore};
-
-const NAN: f32 = f32::NAN;
-const INF: f32 = f32::INFINITY;
+use support::{INF, NAN, at, near};
 
 const SQUARE: [Vec2; 4] = [
     Vec2::new(0.0, 0.0),
@@ -32,14 +32,6 @@ const BOWTIE: [Vec2; 4] = [
 
 fn square() -> ShapeDesc<'static> {
     ShapeDesc::polygon(&SQUARE)
-}
-
-fn at(x: f32, y: f32) -> At<World2, Vec2> {
-    At::new(Vec2::new(x, y))
-}
-
-fn near(a: f32, b: f32) -> bool {
-    (a - b).abs() <= 1e-5 * b.abs().max(1.0)
 }
 
 /// Axis-aligned bounds (min x, min y, max x, max y) of world triangles.
@@ -76,7 +68,7 @@ fn obstacle_desc_defaults() {
     assert!(c.enabled && !c.dynamic && !c.shadow_footprint);
     assert_eq!((c.height, c.base_height, c.opacity), (0.0, 0.0, 1.0));
     let t = tiles(&[1, 0, 0, 1]);
-    assert_eq!(t.cell_size, Vec2::new(1.0, 1.0));
+    assert_eq!(t.frame.cell_size, Vec2::new(1.0, 1.0));
     assert_eq!((t.level_height, t.edge_width), (0.0, 0.0));
     assert!(t.base_levels.is_none() && t.opacity.is_none() && t.edges.is_none());
 }
@@ -117,9 +109,9 @@ fn obstacle_desc_validation() {
     assert!(matches!(t.validate(), Err(ObstacleError::GridSize { .. })));
     for bad in [0.0, NAN] {
         let mut t = tiles(&cells);
-        t.cell_size = Vec2::new(bad, 1.0);
+        t.frame.cell_size = Vec2::new(bad, 1.0);
         assert!(t.validate().is_err());
-        t.cell_size = Vec2::new(1.0, bad);
+        t.frame.cell_size = Vec2::new(1.0, bad);
         assert!(t.validate().is_err());
     }
 
@@ -316,7 +308,6 @@ fn a_reused_slot_does_not_reach_the_new_obstacle() {
 #[test]
 fn flags_map_onto_the_stored_obstacle() {
     let mut d = square();
-    assert!(!d.common.dynamic && d.common.enabled && !d.common.shadow_footprint);
     d.common.dynamic = true;
     d.common.enabled = false;
     d.common.shadow_footprint = true;
@@ -364,17 +355,6 @@ fn a_box_is_stored_as_the_four_vertex_polygon_around_its_centre() {
                 .starts_with("knorke.light2d.obstacle.")
         );
     }
-}
-
-#[test]
-fn heights_default_to_infinitely_tall() {
-    let d = square();
-    assert_eq!((d.common.height, d.common.base_height), (0.0, 0.0));
-    let mut store = ObstacleStore::new();
-    let id = store.create_shape(&d).unwrap();
-    assert!(!store.get(id).unwrap().has_finite_height());
-    assert!(!store.any_finite_height());
-    assert!(store.any_infinite_enabled());
 }
 
 #[test]
@@ -450,8 +430,11 @@ fn finite_height_and_highest_top() {
     let mut store = ObstacleStore::new();
     assert!(!store.any_finite_height());
     assert_eq!(store.max_finite_top(), 0.0);
-    store.create_shape(&square()).unwrap();
+    // Heights default to 0 = infinitely tall.
+    let tall = store.create_shape(&square()).unwrap();
+    assert!(!store.get(tall).unwrap().has_finite_height());
     assert!(!store.any_finite_height());
+    assert!(store.any_infinite_enabled());
 
     let mut b = square();
     b.common.height = 3.0;
@@ -891,16 +874,16 @@ fn snapshot_round_trip_keeps_handles_geometry_and_tracking() {
     assert!(other.any_partial());
     assert_eq!(other.max_finite_top(), store.max_finite_top());
 
+    // Saving the restored store gives the same bytes.
+    let mut again = SnapshotBuf::new();
+    again.save(&other);
+    assert_eq!(again.bytes(), buf.bytes());
+
     // The restored store keeps working: new handles are the same as in the original.
     let mut a = store.clone();
     let id_a = a.create_shape(&square()).unwrap();
     let id_b = other.create_shape(&square()).unwrap();
     assert_eq!(id_a, id_b);
-
-    // Saving the restored store gives the same bytes.
-    let mut again = SnapshotBuf::new();
-    again.save(&store);
-    assert_eq!(again.bytes(), buf.bytes());
 }
 
 fn tamper(store: &ObstacleStore, edit: impl FnOnce(&mut Vec<u8>)) -> Result<(), SnapshotError> {
@@ -958,6 +941,38 @@ fn restore_rejects_invalid_obstacles() {
         b[start..start + tail.len()].copy_from_slice(&tail);
     });
     assert!(matches!(r, Err(SnapshotError::Invalid(_))), "{r:?}");
+}
+
+/// A tile grid whose frame turned invalid in the snapshot is `SnapshotError::Invalid` with the
+/// `knorke.light2d` prefix.
+#[test]
+fn restore_rejects_an_invalid_grid_frame() {
+    let solid = [1u8; 4];
+    let mut d = TileGridDesc::new(2, 2, &solid);
+    d.frame.origin = Vec2::new(7.25, -3.5);
+    d.frame.cell_size = Vec2::new(1.75, 2.5);
+    let mut store = ObstacleStore::new();
+    store.create_tile_grid(&d).unwrap();
+    assert!(tamper(&store, |_| {}).is_ok());
+    for (from, to) in [
+        (1.75f32, 0.0f32),
+        (2.5, -1.0),
+        (7.25, f32::NAN),
+        (-3.5, f32::INFINITY),
+    ] {
+        let r = tamper(&store, |b| {
+            let n = from.to_le_bytes();
+            let at = b
+                .windows(4)
+                .position(|w| w == n)
+                .expect("value in snapshot");
+            b[at..at + 4].copy_from_slice(&to.to_le_bytes());
+        });
+        match r {
+            Err(SnapshotError::Invalid(m)) => assert!(m.starts_with("knorke.light2d"), "{m}"),
+            other => panic!("{from} -> {to}: {other:?}"),
+        }
+    }
 }
 
 #[test]

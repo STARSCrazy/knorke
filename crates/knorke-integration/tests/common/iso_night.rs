@@ -7,8 +7,10 @@ use crate::demo_scene::{Demo, H, HEIGHT_STEP, OUT, Scene, W};
 use knorke_contract_tests::parity::Rect;
 use knorke_integration::layers::{Layer, LayerSet};
 use knorke_integration::light2d::Light2dSettings;
-use knorke_light2d::projection::Projection;
-use knorke_light2d::settings::{GlowColor, LightSettings, Quality, QualitySettings, Resolutions};
+use knorke_light2d::scene::settings::{
+    GlowColor, LightSettings, Quality, QualitySettings, Resolutions,
+};
+use knorke_light2d::support::projection::Projection;
 use knorke_math::{At, LinearRgba, Vec2};
 use knorke_post::color::kelvin;
 use knorke_post::output_rect::ScaleMode;

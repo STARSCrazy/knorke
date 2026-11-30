@@ -15,11 +15,11 @@ use knorke_gpu::test_support::{
     half_to_f32, queue_download, read_download, sampled_rgba8, with_shader_packs,
 };
 use knorke_gpu::{CommandBuffer, Gpu, Texture};
-use knorke_light2d::codec::surface_pixel;
-use knorke_light2d::light::{LightDesc, LightId, LightType, ShadowFilter};
-use knorke_light2d::obstacle::{ObstacleCommon, ObstacleId, Shape, ShapeDesc};
-use knorke_light2d::pass_plan::{PassFrame, PassPlan, PassRecord, SceneStores};
-use knorke_light2d::settings::LightSettings;
+use knorke_light2d::scene::light::{LightDesc, LightId, LightType, ShadowFilter};
+use knorke_light2d::scene::obstacle::{ObstacleCommon, ObstacleId, Shape, ShapeDesc};
+use knorke_light2d::scene::settings::LightSettings;
+use knorke_light2d::stages::pass_plan::{PassFrame, PassPlan, PassRecord, SceneStores};
+use knorke_light2d::support::codec::surface_pixel;
 use knorke_light2d::{LightStore, NoResources, ObstacleStore, Projection};
 use knorke_math::{At, LinearRgba, Vec2, Vec3};
 
@@ -95,7 +95,7 @@ impl<'d> Fx<'d> {
         d.radius = 60.0;
         d.intensity = 0.5;
         if self.normals {
-            d.height = knorke_light2d::light::Height::At(4.0);
+            d.height = knorke_light2d::scene::light::Height::At(4.0);
         }
         d.cast_shadows = filter.is_some();
         d.shadow_filter = filter.unwrap_or_default();

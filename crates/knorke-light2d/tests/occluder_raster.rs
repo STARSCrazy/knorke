@@ -4,21 +4,20 @@
 //! tests/gpu/OcclusionTests.cpp that do not need the device (zlib license, see
 //! `src/occluder_raster/`). The pixels are checked in `gpu_occluder_raster.rs`.
 
-use std::rc::Rc;
+mod support;
 
-use knorke_light2d::obstacle::{ObstacleCommon, Shape, ShapeDesc, TileGridDesc};
-use knorke_light2d::occluder_raster::{
+use std::rc::Rc;
+use support::at;
+
+use knorke_light2d::scene::obstacle::{ObstacleCommon, Shape, ShapeDesc, TileGridDesc};
+use knorke_light2d::stages::occluder_raster::{
     CELL_BYTES, DomainParams, INFINITE_TOP, NoPatterns, TileSet, TileUniforms, TriangleSet,
     interval_channels, thin_circle_radius, triangle_buffer_floats, write_cell_texels,
     write_triangle_buffer,
 };
-use knorke_light2d::shadow::{CellRect, MaskAnchor, OcclusionDomain};
+use knorke_light2d::stages::shadow::{CellRect, MaskAnchor, OcclusionDomain};
 use knorke_light2d::{ObstacleId, ObstacleStore, Projection};
-use knorke_math::{At, Vec2, det};
-
-fn at(x: f32, y: f32) -> At<knorke_math::World2, Vec2> {
-    At::new(Vec2::new(x, y))
-}
+use knorke_math::{At, GridFrame, IVec2, Vec2, det};
 
 fn shape(store: &mut ObstacleStore, shape: Shape<'_>, common: ObstacleCommon) -> ObstacleId {
     store.create_shape(&ShapeDesc { common, shape }).unwrap()
@@ -291,7 +290,7 @@ fn tile_uniforms_place_the_grid_and_describe_its_heights() {
     let mut d = TileGridDesc::new(3, 2, &solid);
     d.common.position = at(3.0, 4.0);
     d.common.rotation = 90.0;
-    d.cell_size = Vec2::new(8.0, 6.0);
+    d.frame.cell_size = Vec2::new(8.0, 6.0);
     d.level_height = 2.0;
     d.edge_width = 2.0;
     d.edges = Some(&edges);
@@ -317,6 +316,68 @@ fn tile_uniforms_place_the_grid_and_describe_its_heights() {
     let u = TileUniforms::of(store.get(whole).unwrap());
     assert_eq!(u.heights[4..], [0.0; 4]);
     assert_eq!(u.heights[3], 0.0);
+}
+
+/// ADR 0032: the grid lies in the obstacle through a `GridFrame`. With the old placement (cell
+/// `(0, 0)` at the position) the uniforms and the dirty-rect corners are the old numbers bit for
+/// bit; a frame origin moves the grid like moving the obstacle by the turned origin.
+#[test]
+fn grid_frame_mapping_matches_the_old_numbers() {
+    let solid = vec![1u8; 12];
+    let (pos, deg, size) = (Vec2::new(10.25, -4.5), 30.0f32, Vec2::new(6.0, 5.0));
+    let (s, c) = det::sin_cos(deg.to_radians());
+    // The old hand-written mapping: local corner (size.x * x, size.y * y), turned, moved.
+    let old = |x: f32, y: f32| {
+        let (lx, ly) = (size.x * x, size.y * y);
+        Vec2::new(c * lx - s * ly + pos.x, s * lx + c * ly + pos.y)
+    };
+    let mut store = ObstacleStore::new();
+    let mut d = TileGridDesc::new(4, 3, &solid);
+    d.common.position = At::new(pos);
+    d.common.rotation = deg;
+    d.frame = GridFrame {
+        origin: Vec2::ZERO,
+        cell_size: size,
+    };
+    let id = store.create_tile_grid(&d).unwrap();
+    let o = store.get(id).unwrap();
+    let u = TileUniforms::of(o);
+    assert_eq!(u.placement[..2], [pos.x, pos.y]);
+    assert_eq!(u.grid_size, [6.0, 5.0, 4.0, 3.0]);
+    for (x, y) in [(0, 0), (4, 0), (0, 3), (4, 3), (1, 2)] {
+        let local = o.grid.frame.corner(At::new(IVec2::new(x, y))).raw();
+        let new = Vec2::new(
+            c * local.x - s * local.y + pos.x,
+            s * local.x + c * local.y + pos.y,
+        );
+        let want = old(x as f32, y as f32);
+        assert_eq!(
+            (new.x.to_bits(), new.y.to_bits()),
+            (want.x.to_bits(), want.y.to_bits())
+        );
+    }
+
+    // A frame origin of (-3, 2) cells' worth: the GPU placement is the turned origin plus the
+    // position; the cell size stays.
+    let origin = Vec2::new(-18.0, 10.0);
+    d.frame.origin = origin;
+    let moved = store.create_tile_grid(&d).unwrap();
+    let u = TileUniforms::of(store.get(moved).unwrap());
+    let want = Vec2::new(
+        c * origin.x - s * origin.y + pos.x,
+        s * origin.x + c * origin.y + pos.y,
+    );
+    assert_eq!(u.placement[..2], [want.x, want.y]);
+    assert_eq!(u.grid_size, [6.0, 5.0, 4.0, 3.0]);
+    // The centre of cell (3, 0) through the frame in local space is the old cell (0, 2) centre
+    // of a grid at the turned origin.
+    let centre = store
+        .get(moved)
+        .unwrap()
+        .grid
+        .frame
+        .center(At::new(IVec2::new(3, 0)));
+    assert_eq!(centre.raw(), Vec2::new(-18.0 + 3.5 * 6.0, 10.0 + 0.5 * 5.0));
 }
 
 // ---- which grids have a texture and which cells are pending ----
@@ -517,7 +578,7 @@ fn texels(
     store: &ObstacleStore,
     id: ObstacleId,
     r: CellRect,
-    patterns: &impl knorke_light2d::obstacle::PatternSource,
+    patterns: &impl knorke_light2d::scene::obstacle::PatternSource,
 ) -> Vec<u8> {
     let mut out = vec![0u8; r.area() * CELL_BYTES];
     write_cell_texels(store, id, &r, patterns, &mut out);

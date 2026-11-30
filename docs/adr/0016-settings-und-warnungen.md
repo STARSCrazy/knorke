@@ -8,7 +8,7 @@ Chiaro hält alle Einstellungen in einem 204-Byte-Struct `CHI_Settings` (C-ABI, 
 
 ## Entscheidung
 
-1. **Settings werden nach Besitzer geschnitten**, nicht als ein Struct: `knorke_light2d::settings::LightSettings` (Ambient, Qualität, Oberfläche, Material, Glow, Dunst, Debug-Prüfungen) und `knorke_post::settings::PostSettings` (Ausgabe, Bloom, CRT). Der Host kombiniert sie; `knorke-light2d` und `knorke-post` kennen sich weiter nicht (ADR 0014).
+1. **Settings werden nach Besitzer geschnitten**, nicht als ein Struct: `knorke_light2d::scene::settings::LightSettings` (Ambient, Qualität, Oberfläche, Material, Glow, Dunst, Debug-Prüfungen) und `knorke_post::settings::PostSettings` (Ausgabe, Bloom, CRT). Der Host kombiniert sie; `knorke-light2d` und `knorke-post` kennen sich weiter nicht (ADR 0014).
 2. **Typen statt Flag-Bits und Sentinelwerte.**
    - Aufzählungen und `bool` statt `CHI_*`-Bits (`Quality`, `Filter`, `Tonemap::Soft { knee }`, `shafts`, `dither`, `overlay`).
    - „0 = abgeleitet“ wird `Option<f32>` (`None` = abgeleitet). Folge: ein ausdrückliches `Some(0.0)` für `wet_breakup` bedeutet jetzt „kein Aufbrechen“, nicht mehr „abgeleitet“; für Felder, bei denen 0 unzulässig ist, wird `Some(0.0)` abgelehnt.

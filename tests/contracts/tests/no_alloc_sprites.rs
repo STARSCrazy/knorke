@@ -15,7 +15,7 @@ use knorke_gpu::test_support::with_shader_packs;
 use knorke_gpu::{CommandBuffer, Samplers, ShaderLibrary};
 use knorke_integration::layers::{Layer, LayerSet, Layers};
 use knorke_integration::sprites::{Flip, Sprite, SpriteBatch, SpriteDesc, SpriteDraw};
-use knorke_light2d::codec::Material;
+use knorke_light2d::support::codec::Material;
 
 #[global_allocator]
 static GLOBAL: Counting = Counting;

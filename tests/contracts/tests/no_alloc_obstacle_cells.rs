@@ -8,7 +8,7 @@
 
 use knorke_contract_tests::counting_alloc::{Counting, allocations};
 use knorke_light2d::ObstacleStore;
-use knorke_light2d::obstacle::{CellRect, TileGridDesc};
+use knorke_light2d::scene::obstacle::{CellRect, TileGridDesc};
 use knorke_types::{Reader, SnapshotBuf, restore};
 
 #[global_allocator]

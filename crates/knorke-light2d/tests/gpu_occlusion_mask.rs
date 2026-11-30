@@ -1,4 +1,4 @@
-//! P23 on a real GPU: the occlusion mask cache (`knorke_light2d::occlusion::OcclusionMask`),
+//! P23 on a real GPU: the occlusion mask cache (`knorke_light2d::stages::occlusion::OcclusionMask`),
 //! read back and compared with C++ Chiaro (chiaro @ 9bc5b9b, the mask dumps of
 //! `tests/golden/chiaro/field/field_ref.cpp` and, for the sprite mask,
 //! `occluder/mask_ref.cpp`; zlib license) and with full rebuilds of the same state.
@@ -19,8 +19,8 @@ use knorke_gpu::test_support::{
     with_shader_packs,
 };
 use knorke_gpu::{CommandBuffer, Filter, Gpu, PipelineCache, Samplers, ShaderLibrary, TextureRef};
-use knorke_light2d::obstacle::ObstacleCommon;
-use knorke_light2d::shadow::{MaskPlanInput, MaskUpdate};
+use knorke_light2d::scene::obstacle::ObstacleCommon;
+use knorke_light2d::stages::shadow::{MaskPlanInput, MaskUpdate};
 use knorke_light2d::{ObstacleStore, Projection};
 use knorke_math::{At, Screen, Vec2};
 
@@ -350,7 +350,7 @@ fn a_frame_that_is_not_committed_or_a_restore_rebuilds_fully() {
                 &mut m.tiles,
             )
             .unwrap_err();
-        assert_eq!(e.code, knorke_light2d::occlusion::NOT_PREPARED);
+        assert_eq!(e.code, knorke_light2d::stages::occlusion::NOT_PREPARED);
     });
 }
 

@@ -57,21 +57,23 @@ use knorke_gpu::{
 };
 use knorke_integration::layers::{Layer, LayerSet, Layers};
 use knorke_integration::light2d::{Light2dFrame, Light2dRenderer, Light2dSettings};
-use knorke_light2d::codec::encode_medium_pixel;
-use knorke_light2d::composite::{CompositeFrame, CompositeLight, CompositeStage};
-use knorke_light2d::light::{Height, LightDesc, LightId, LightType, ShadowFilter};
-use knorke_light2d::light_culling::{LightList, LightModes, collect_lights};
-use knorke_light2d::lighting::{
+use knorke_light2d::culling::light_culling::{LightList, LightModes, collect_lights};
+use knorke_light2d::scene::light::{Height, LightDesc, LightId, LightType, ShadowFilter};
+use knorke_light2d::scene::obstacle::{ObstacleCommon, Shape, ShapeDesc, TileGridDesc};
+use knorke_light2d::scene::pattern_store::{PatternDesc, PatternStore, Sheet, SheetFormat, raw_id};
+use knorke_light2d::scene::settings::{
+    GlowColor, LightSettings, Quality, QualitySettings, Resolutions,
+};
+use knorke_light2d::stages::composite::{CompositeFrame, CompositeLight, CompositeStage};
+use knorke_light2d::stages::lighting::{
     LightSurfacePassParams, ShadowDomain, SurfaceParams, ambient_clear, height_tolerance,
 };
-use knorke_light2d::obstacle::{ObstacleCommon, Shape, ShapeDesc, TileGridDesc};
-use knorke_light2d::pass_plan::{PassRecord, SceneStores, max_height};
-use knorke_light2d::pattern_occluders::PatternParams;
-use knorke_light2d::pattern_store::{PatternDesc, PatternStore, Sheet, SheetFormat, raw_id};
-use knorke_light2d::projection::Projection;
-use knorke_light2d::rows::{RowLamp, RowLookupParams, RowSpace, SUPPORTS, SunParams};
-use knorke_light2d::settings::{GlowColor, LightSettings, Quality, QualitySettings, Resolutions};
-use knorke_light2d::shadow::{CellRect, MaskAnchor, OcclusionDomain};
+use knorke_light2d::stages::pass_plan::{PassRecord, SceneStores, max_height};
+use knorke_light2d::stages::rows::{RowLamp, RowLookupParams, RowSpace, SUPPORTS, SunParams};
+use knorke_light2d::stages::shadow::{CellRect, MaskAnchor, OcclusionDomain};
+use knorke_light2d::support::codec::encode_medium_pixel;
+use knorke_light2d::support::pattern_occluders::PatternParams;
+use knorke_light2d::support::projection::Projection;
 use knorke_light2d::{LightStore, NoResources, ObstacleStore};
 use knorke_math::{At, LinearRgba, Vec2, Vec3};
 use knorke_post::output_rect::ScaleMode;
@@ -266,7 +268,7 @@ fn fence_grid(
         let solid: Vec<u8> = (0..rows).map(|i| u8::from(i % 4 != 3)).collect();
         let mut grid = TileGridDesc::new(1, rows, &solid);
         grid.common = common;
-        grid.cell_size = Vec2::new(size.x, size.y / rows as f32);
+        grid.frame.cell_size = Vec2::new(size.x, size.y / rows as f32);
         let id = obstacles.create_tile_grid(&grid).unwrap();
         obstacles
             .set_tile_pattern_table(id, &[ids[1]], patterns)
@@ -284,7 +286,7 @@ fn fence_grid(
         let (solid, opacity, edges) = ([9, 6, 9, 4], [255, 255, 128, 255], [15; 4]);
         let mut grid = TileGridDesc::new(2, 2, &solid);
         grid.common = common;
-        grid.cell_size = size * 0.5;
+        grid.frame.cell_size = size * 0.5;
         grid.level_height = 1.0;
         grid.edge_width = 0.1;
         grid.opacity = Some(&opacity);

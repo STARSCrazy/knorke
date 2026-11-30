@@ -6,7 +6,7 @@
 
 use knorke_contract_tests::counting_alloc::{Counting, allocations};
 use knorke_light2d::PatternStore;
-use knorke_light2d::pattern_store::{PatternDesc, Sheet, SheetFormat};
+use knorke_light2d::scene::pattern_store::{PatternDesc, Sheet, SheetFormat};
 use knorke_types::{Reader, SnapshotBuf, restore};
 
 #[global_allocator]

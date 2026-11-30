@@ -21,7 +21,7 @@ Bindend für alle Änderungen (`CLAUDE.md`). Neue Grundsatzentscheidung → neue
 | [0014](0014-chiaro-port-split.md) | Chiaro-Port: Schnitt in `knorke-gpu`/`-post`/`-light2d`, Shader als getrennte Pakete pro Format (Vulkan Standard, D3D12 optional), GPU als Hauptweg | angenommen (`sdl3-sys`-Prüfung offen; ein Paket je Crate seit 2026-11-30 umgesetzt) |
 | [0015](0015-chiaro-gate-rust.md) | Chiaro-Gate bestanden: Rust wird Zielimplementierung, sichere Pass-API vor Welle 2 | angenommen |
 | [0016](0016-settings-und-warnungen.md) | Settings und Warnungen im Chiaro-Port (P18, P19) | angenommen |
-| [0017](0017-pass-plan-2d-licht.md) | Pass-Plan des 2D-Lichts, GPU-Profil in `knorke-integration` (P31) | angenommen (umgesetzt: `knorke_light2d::pass_plan`; Status nachgezogen 2026-11-30) |
+| [0017](0017-pass-plan-2d-licht.md) | Pass-Plan des 2D-Lichts, GPU-Profil in `knorke-integration` (P31) | angenommen (umgesetzt: `knorke_light2d::stages::pass_plan`; Status nachgezogen 2026-11-30) |
 | [0018](0018-szene-und-agenten-cli.md) | Szene als Text, Profil `stealth`, Agenten-Kommandozeile | angenommen; Stufe 1 umgesetzt |
 | [0019](0019-lichtzeilen-2d-licht.md) | 2D-Licht neu: eine Lichtzeile pro Lampe statt Strahl-Marsch pro Pixel | angenommen 2026-11-27 (umgesetzt, Plan 17.13 L1–L7) |
 | [0020](0020-audio.md) | Audio: `knorke-audio` als Mischpult ohne Gerät, Steuerung über Commands, Raumklang Stufe 1 | angenommen (Stufe 1 umgesetzt) |

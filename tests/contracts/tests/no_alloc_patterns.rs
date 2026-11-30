@@ -16,11 +16,11 @@ use knorke_contract_tests::counting_alloc::{Counting, allocations};
 
 use knorke_gpu::CommandBuffer;
 use knorke_gpu::test_support::{sampled_rgba8, with_shader_packs};
-use knorke_light2d::light::{LightDesc, LightType};
-use knorke_light2d::obstacle::{CellRect, ObstacleCommon, Shape, ShapeDesc, TileGridDesc};
-use knorke_light2d::pass_plan::{PassFrame, PassPlan, SceneStores};
-use knorke_light2d::pattern_store::{PatternDesc, Sheet, SheetFormat, raw_id};
-use knorke_light2d::settings::LightSettings;
+use knorke_light2d::scene::light::{LightDesc, LightType};
+use knorke_light2d::scene::obstacle::{CellRect, ObstacleCommon, Shape, ShapeDesc, TileGridDesc};
+use knorke_light2d::scene::pattern_store::{PatternDesc, Sheet, SheetFormat, raw_id};
+use knorke_light2d::scene::settings::LightSettings;
+use knorke_light2d::stages::pass_plan::{PassFrame, PassPlan, SceneStores};
 use knorke_light2d::{LightStore, NoResources, ObstacleStore, PatternStore, Projection};
 use knorke_math::{At, Vec2};
 
@@ -91,7 +91,7 @@ fn steady_state_pattern_obstacles_allocate_nothing() {
         let solid = [1u8, 1, 1, 0];
         let mut grid = TileGridDesc::new(2, 2, &solid);
         grid.common.position = At::new(Vec2::new(10.0, 8.0));
-        grid.cell_size = Vec2::new(3.0, 3.0);
+        grid.frame.cell_size = Vec2::new(3.0, 3.0);
         let grid = obstacles.create_tile_grid(&grid).unwrap();
         obstacles.set_pattern(grid, checker, &patterns).unwrap();
         obstacles

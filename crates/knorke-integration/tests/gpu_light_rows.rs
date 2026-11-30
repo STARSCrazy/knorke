@@ -21,9 +21,9 @@ mod iso_night;
 use demo_scene::{DemoFrames, H, OUT, Scene, W};
 use knorke_gpu::test_support::{sampled_rgba8, with_shader_packs};
 use knorke_integration::layers::{Layer, LayerSet};
-use knorke_light2d::frame_warnings::Warning;
-use knorke_light2d::light::{LightDesc, LightType, MaskMode};
-use knorke_light2d::obstacle::{ObstacleCommon, Shape, ShapeDesc, TileGridDesc};
+use knorke_light2d::scene::light::{LightDesc, LightType, MaskMode};
+use knorke_light2d::scene::obstacle::{ObstacleCommon, Shape, ShapeDesc, TileGridDesc};
+use knorke_light2d::support::frame_warnings::Warning;
 use knorke_math::{At, Vec2, Vec3};
 
 /// Largest channel difference of two pictures, the mean over all channels and the share of

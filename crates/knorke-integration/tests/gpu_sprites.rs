@@ -19,10 +19,12 @@ use knorke_integration::sprites::{
     SpriteDesc, SpriteDraw,
 };
 use knorke_light2d::Projection;
-use knorke_light2d::codec::{
+use knorke_light2d::stages::surface_geometry::{
+    FaceKind, SpriteShape, SurfaceFace, encode_surface_sprite,
+};
+use knorke_light2d::support::codec::{
     AlphaSource, Material, NormalMapFlags, NormalMapOptions, convert_normal_map,
 };
-use knorke_light2d::surface_geometry::{FaceKind, SpriteShape, SurfaceFace, encode_surface_sprite};
 use knorke_math::Vec2;
 
 const W: u32 = 32;

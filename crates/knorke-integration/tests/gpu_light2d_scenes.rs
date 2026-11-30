@@ -1,5 +1,5 @@
 //! The 2D GPU light of the Chiaro port end to end (P31): the scenes of the former gate spike
-//! rendered through `knorke_light2d::pass_plan::PassPlan` and `knorke_post::pass::PostRenderer`,
+//! rendered through `knorke_light2d::stages::pass_plan::PassPlan` and `knorke_post::pass::PostRenderer`,
 //! joined by `knorke_integration::light2d::Light2dRenderer`, on Vulkan, and compared with C++
 //! Chiaro reference images (`tests/golden/chiaro`, chiaro @ 9bc5b9b, zlib license) under
 //! `ParityBudget::STRICT`:
@@ -29,12 +29,12 @@ use knorke_gpu::sys::gpu::{
 use knorke_gpu::test_support::{expect_parity, sampled_rgba8, texture, with_shader_packs};
 use knorke_gpu::{CommandBuffer, Device, DownloadBuffer, Texture};
 use knorke_integration::light2d::{Light2dFrame, Light2dRenderer, Light2dSettings};
-use knorke_light2d::codec::{AlphaSource, Material, NormalMapOptions, convert_normal_map};
-use knorke_light2d::light::{LightDesc, LightType};
-use knorke_light2d::pass_plan::{PassStages, SceneStores};
-use knorke_light2d::projection::Projection;
-use knorke_light2d::settings::LightSettings;
-use knorke_light2d::shadow::MaskUpdate;
+use knorke_light2d::scene::light::{LightDesc, LightType};
+use knorke_light2d::scene::settings::LightSettings;
+use knorke_light2d::stages::pass_plan::{PassStages, SceneStores};
+use knorke_light2d::stages::shadow::MaskUpdate;
+use knorke_light2d::support::codec::{AlphaSource, Material, NormalMapOptions, convert_normal_map};
+use knorke_light2d::support::projection::Projection;
 use knorke_light2d::{LightStore, NoResources, ObstacleStore};
 use knorke_math::{At, LinearRgba, Vec2};
 use knorke_post::settings::{Filter as OutputFilter, PostSettings};
@@ -162,7 +162,7 @@ fn frame_once(
     stores: &SceneStores<'_>,
     settings: &Light2dSettings,
     readback: Option<&DownloadBuffer<'_>>,
-) -> knorke_light2d::pass_plan::PassPrepared {
+) -> knorke_light2d::stages::pass_plan::PassPrepared {
     let prepared = renderer.prepare(frame, stores, settings).unwrap();
     let mut cmd = CommandBuffer::acquire(device).unwrap();
     renderer

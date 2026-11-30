@@ -23,7 +23,7 @@ use knorke_gpu::{
     Bindings, Blend, CommandBuffer, Gpu, PipelineCache, ProgramDesc, ShaderLibrary, StageBindings,
     UploadBuffer,
 };
-use knorke_light2d::surface_geometry::SurfaceGeometry;
+use knorke_light2d::stages::surface_geometry::SurfaceGeometry;
 use knorke_types::{Diagnostic, DiagnosticCode};
 
 use crate::layers::{LAYER_FORMAT, Layer, Layers};

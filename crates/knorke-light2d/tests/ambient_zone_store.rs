@@ -6,8 +6,10 @@
 // without the C function names ("CHI_SetAmbientZone: ..."), which the Rust API does not have.
 // The handle-0 case is not expressible (a `Handle` is never 0), see the report.
 
-use knorke_light2d::ambient_zone::{AmbientZoneParams, StoredZone, ZoneShape, make_stored_zone};
-use knorke_light2d::ambient_zone_store::{AmbientZoneId, AmbientZoneStore, MAX_ZONES};
+use knorke_light2d::scene::ambient_zone::{
+    AmbientZoneParams, StoredZone, ZoneShape, make_stored_zone,
+};
+use knorke_light2d::scene::ambient_zone_store::{AmbientZoneId, AmbientZoneStore, MAX_ZONES};
 use knorke_math::Vec2;
 use knorke_types::Handle;
 
@@ -51,7 +53,6 @@ fn ambient_zone_store_at_most_4096_zones() {
         "{err}"
     );
     assert_eq!(store.len(), 4096);
-    assert!(store.can_create(1).is_err());
     assert!(
         store
             .can_create(1)

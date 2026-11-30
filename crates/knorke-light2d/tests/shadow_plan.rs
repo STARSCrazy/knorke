@@ -1,8 +1,8 @@
 //! Shadow cache plan (P16): dirty rectangles and the incremental mask update decision.
 //! Ported from chiaro @ 9bc5b9b, tests/unit/DirtyRectsTests.cpp and MaskUpdatePlanTests.cpp.
 
-use knorke_light2d::obstacle::{ObstacleId, ShapeDesc, TileGridDesc};
-use knorke_light2d::shadow::{
+use knorke_light2d::scene::obstacle::{ObstacleId, ShapeDesc, TileGridDesc};
+use knorke_light2d::stages::shadow::{
     CellLog, CellRect, DirtyRect, DirtyRectList, FULL_REBUILD_RATIO, MaskAnchor, MaskLayout,
     MaskPlanInput, MaskUpdate, MaskUpdatePlan, OcclusionDomain, SPRITE_PAN_ALLOWANCE,
     obstacle_grid_rect, sprite_grid_rect,
@@ -232,7 +232,7 @@ impl Plan {
     }
 
     fn decide(&mut self) -> MaskUpdate {
-        self.decide_with(&knorke_light2d::shadow::NoCellLog)
+        self.decide_with(&knorke_light2d::stages::shadow::NoCellLog)
     }
 
     fn decide_with(&mut self, cells: &dyn CellLog) -> MaskUpdate {
@@ -565,7 +565,7 @@ fn logged_tile_cell_changes_redraw_their_cells_or_rebuild_when_lost() {
     d.common.position = At::new(Vec2::new(0.0, 0.0));
     let grid = p.store.create_tile_grid(&d).unwrap();
     assert_eq!(p.frame(), MaskUpdate::Full);
-    let cell_size = p.store.get(grid).unwrap().grid.cell_size;
+    let cell_size = p.store.get(grid).unwrap().grid.frame.cell_size;
     let cells = CellRect {
         x0: 1,
         y0: 1,

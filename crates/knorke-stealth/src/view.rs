@@ -22,10 +22,10 @@ use knorke_gpu::{
     UploadBuffer, upload_pixels,
 };
 use knorke_grid::Cell;
-use knorke_light2d::light::{Height, LightDesc, LightId, LightType};
-use knorke_light2d::pass_plan::SceneStores;
-use knorke_light2d::projection::Projection;
-use knorke_light2d::settings::LightSettings;
+use knorke_light2d::scene::light::{Height, LightDesc, LightId, LightType};
+use knorke_light2d::scene::settings::LightSettings;
+use knorke_light2d::stages::pass_plan::SceneStores;
+use knorke_light2d::support::projection::Projection;
 use knorke_light2d::{LightStore, NoResources, ObstacleStore};
 use knorke_math::{At, LinearRgba, Vec2, Vec3};
 use knorke_scene::Scene;

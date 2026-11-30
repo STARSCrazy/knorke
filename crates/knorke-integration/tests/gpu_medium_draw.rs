@@ -9,8 +9,8 @@ use knorke_gpu::test_support::{read_texture, sampled_rgba8, with_shader_packs};
 use knorke_gpu::{CommandBuffer, Gpu, ShaderLibrary, TextureRef};
 use knorke_integration::layers::{LAYER_TARGETS, Layer, LayerSet, Layers};
 use knorke_integration::medium::{MediumBatch, MediumItem};
-use knorke_light2d::codec::encode_medium_pixel;
-use knorke_light2d::medium_draw::{MEDIUM_DRAW_INVALID, MediumDraw};
+use knorke_light2d::stages::medium_draw::{MEDIUM_DRAW_INVALID, MediumDraw};
+use knorke_light2d::support::codec::encode_medium_pixel;
 
 const W: u32 = 16;
 const H: u32 = 12;

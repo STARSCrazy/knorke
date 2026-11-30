@@ -12,23 +12,23 @@
 #![cfg(feature = "gpu")]
 
 use core::mem::{offset_of, size_of};
+#[macro_use]
 mod common;
 
-use common::check_layout;
+use common::{Layout, check_layout, check_struct_offsets};
 use knorke_gpu::test_support::shader_packs;
 use knorke_gpu::test_support::spirv::decode;
-use knorke_light2d::medium_map::{
+use knorke_light2d::stages::medium_map::{
     MEDIUM_MAP_PROGRAMS, MediumMapParams, MediumParams, MediumProgram, MediumResolveParams,
     MediumSplatParams, MediumTopParams, medium_layout_of, slots,
 };
-use knorke_light2d::medium_stage::{
+use knorke_light2d::stages::medium_stage::{
     MediumLightPassParams, MediumMaskLightPassParams, PolarQueryParams, SunParams,
 };
 
 #[test]
 fn every_medium_program_layout_matches_its_shaders() {
-    let Some(bytes) = shader_packs() else { return };
-    let pack = bytes;
+    let Some(pack) = shader_packs() else { return };
     for program in MediumProgram::ALL {
         let layout = medium_layout_of(program);
         assert!(layout.sampler_count > 0, "{program:?}");
@@ -48,8 +48,7 @@ fn binding(code: &[u8], name: &str) -> (u32, u32) {
 
 #[test]
 fn the_map_passes_named_slots_match_their_shaders() {
-    let Some(bytes) = shader_packs() else { return };
-    let pack = bytes;
+    let Some(pack) = shader_packs() else { return };
     let [splat, top, resolve] = MEDIUM_MAP_PROGRAMS;
     let v = pack.get(splat.vertex).unwrap();
     assert_eq!(
@@ -80,15 +79,6 @@ fn the_map_passes_named_slots_match_their_shaders() {
         (f.reflection.samplers, f.reflection.uniform_buffers),
         (slots::RESOLVE_SAMPLER_COUNT as u16, 1)
     );
-}
-
-/// `(HLSL member, Rust offset, Rust size)`.
-type Layout = &'static [(&'static str, usize, usize)];
-
-macro_rules! f {
-    ($t:ty, $hlsl:literal, $field:ident, $n:literal) => {
-        ($hlsl, offset_of!($t, $field), $n * 4)
-    };
 }
 
 const MEDIUM: Layout = &[
@@ -179,8 +169,7 @@ const STRUCTS: [(&str, Layout, usize); 8] = [
 
 #[test]
 fn rust_layouts_match_every_medium_shader() {
-    let Some(bytes) = shader_packs() else { return };
-    let pack = bytes;
+    let Some(pack) = shader_packs() else { return };
     // The map passes, the medium programs and the row light programs (which read the map).
     let mut shaders: Vec<&str> = MEDIUM_MAP_PROGRAMS
         .iter()
@@ -198,27 +187,10 @@ fn rust_layouts_match_every_medium_shader() {
         .collect();
     shaders.sort_unstable();
     shaders.dedup();
-    let mut seen = [0usize; STRUCTS.len()];
-    for shader in &shaders {
-        for (name, members) in decode(pack.get(shader).unwrap().code).structs {
-            let Some(k) = STRUCTS.iter().position(|s| s.0 == name) else {
-                continue;
-            };
-            let (_, layout, size) = STRUCTS[k];
-            seen[k] += 1;
-            for (member, offset) in &members {
-                let &(_, rust, len) = layout
-                    .iter()
-                    .find(|m| m.0 == member)
-                    .unwrap_or_else(|| panic!("{shader}: {name}.{member} has no Rust field"));
-                assert_eq!(
-                    *offset as usize, rust,
-                    "{shader}: {name}.{member} at {offset}, Rust at {rust}"
-                );
-                assert!(rust + len <= size, "{shader}: {name}.{member}");
-            }
-        }
-    }
+    let (seen, _) = check_struct_offsets(
+        shaders.iter().map(|s| (*s, pack.get(s).unwrap().code)),
+        &STRUCTS,
+    );
     for (k, (name, _, _)) in STRUCTS.iter().enumerate() {
         assert!(seen[k] > 0, "no shader declares {name}");
     }

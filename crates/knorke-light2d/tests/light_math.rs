@@ -4,21 +4,11 @@
 // only library code must be platform independent (ADR 0011).
 #![allow(clippy::disallowed_methods)]
 
+mod support;
+
 use knorke_light2d::Projection;
-use knorke_light2d::light_math::*;
-use knorke_math::{At, Vec2, Vec3, World2};
-
-fn approx(a: f32, b: f32) -> bool {
-    (a - b).abs() <= 1e-5 * b.abs().max(1.0)
-}
-
-fn v3(x: f32, y: f32, z: f32) -> Vec3 {
-    Vec3::new(x, y, z)
-}
-
-fn world(x: f32, y: f32) -> At<World2, Vec2> {
-    At::new(Vec2::new(x, y))
-}
+use knorke_light2d::support::light_math::*;
+use support::{near as approx, v3, world};
 
 #[test]
 fn attenuation_is_a_smooth_window_that_reaches_zero_at_the_radius() {

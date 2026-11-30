@@ -13,10 +13,10 @@ use knorke_gpu::test_support::{
     rgba16f_diff, sampled_rgba8, with_shader_packs,
 };
 use knorke_gpu::{CommandBuffer, Gpu};
-use knorke_light2d::light::{Height, LightType};
-use knorke_light2d::obstacle::{ObstacleCommon, Shape, ShapeDesc, TileGridDesc};
-use knorke_light2d::pass_plan::{PassFrame, PassPlan, SceneStores};
-use knorke_light2d::pattern_store::{PatternDesc, Sheet, SheetFormat, raw_id};
+use knorke_light2d::scene::light::{Height, LightType};
+use knorke_light2d::scene::obstacle::{ObstacleCommon, Shape, ShapeDesc, TileGridDesc};
+use knorke_light2d::scene::pattern_store::{PatternDesc, Sheet, SheetFormat, raw_id};
+use knorke_light2d::stages::pass_plan::{PassFrame, PassPlan, SceneStores};
 use knorke_light2d::{PatternId, PatternStore};
 use knorke_math::{LinearRgba, Vec2, Vec3};
 
@@ -203,7 +203,7 @@ fn scene_flat() -> PatternScene {
     let solid = [1u8, 1, 0, 1, 1, 1, 1, 0];
     let mut desc = TileGridDesc::new(4, 2, &solid);
     desc.common.position = at(12.0, 6.0);
-    desc.cell_size = Vec2::new(3.0, 3.0);
+    desc.frame.cell_size = Vec2::new(3.0, 3.0);
     let o = &mut s.scene.obstacles;
     let grid = o.create_tile_grid(&desc).unwrap();
     o.set_pattern(grid, raw_id(lattice), &s.patterns).unwrap();
@@ -211,7 +211,7 @@ fn scene_flat() -> PatternScene {
         .unwrap();
     o.set_tile_pattern_cells(
         grid,
-        knorke_light2d::obstacle::CellRect {
+        knorke_light2d::scene::obstacle::CellRect {
             x0: 0,
             y0: 0,
             x1: 4,

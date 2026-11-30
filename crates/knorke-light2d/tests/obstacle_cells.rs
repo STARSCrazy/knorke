@@ -2,7 +2,7 @@
 //! `src/obstacle/`): the cases "tile cells", "tile cell levels" and "compare cells" of P14, plus
 //! tests for what the redesign adds: typed errors with stable codes, the cell log in snapshots.
 
-use knorke_light2d::obstacle::{
+use knorke_light2d::scene::obstacle::{
     CellChange, CellChangeLog, CellRect, ObstacleError, ShapeDesc, TileGridDesc, TileView,
 };
 use knorke_light2d::{ObstacleId, ObstacleStore};
@@ -479,7 +479,7 @@ fn compare_replaces_the_grid_as_before_for_anything_but_cells() {
     assert!(replaced(&|d| d.common.opacity = 0.5));
     assert!(replaced(&|d| d.level_height = 8.0));
     assert!(replaced(&|d| d.edge_width = 3.0));
-    assert!(replaced(&|d| d.cell_size = Vec2::new(1.0, 2.0)));
+    assert!(replaced(&|d| d.frame.cell_size = Vec2::new(1.0, 2.0)));
     assert!(replaced(&|d| d.common.enabled = false));
     assert!(replaced(&|d| d.opacity = None)); // a channel goes away
 
@@ -543,7 +543,7 @@ fn the_cell_log_is_part_of_the_snapshot() {
 
 #[test]
 fn the_store_is_the_cell_log_of_the_shadow_plan() {
-    use knorke_light2d::shadow::CellLog as PlanLog;
+    use knorke_light2d::stages::shadow::CellLog as PlanLog;
     let mut store = ObstacleStore::new();
     let g = CellGrid::new();
     let t = store.create_tile_grid(&g.desc()).unwrap();

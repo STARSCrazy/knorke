@@ -9,22 +9,16 @@
 #![cfg(feature = "gpu")]
 
 use core::mem::{offset_of, size_of};
+#[macro_use]
+mod common;
+
+use common::{Layout, check_struct_offsets};
 
 use knorke_gpu::test_support::shader_packs;
-use knorke_gpu::test_support::spirv::decode;
-use knorke_light2d::gpu_light::{GpuLight, GpuMask};
-use knorke_light2d::lighting::{LightSurfacePassParams, SurfaceParams};
-use knorke_light2d::pattern_occluders::{GpuPattern, GpuPatternObstacle, PatternParams};
-use knorke_light2d::rows::{RowBuildParams, RowEdgeParams, RowLamp, RowLookupParams};
-
-/// `(HLSL member, Rust offset, Rust size)`; members named `Pad` are padding.
-type Layout = &'static [(&'static str, usize, usize)];
-
-macro_rules! f {
-    ($t:ty, $hlsl:literal, $field:ident, $n:literal) => {
-        ($hlsl, offset_of!($t, $field), $n * 4)
-    };
-}
+use knorke_light2d::stages::gpu_light::{GpuLight, GpuMask};
+use knorke_light2d::stages::lighting::{LightSurfacePassParams, SurfaceParams};
+use knorke_light2d::stages::rows::{RowBuildParams, RowEdgeParams, RowLamp, RowLookupParams};
+use knorke_light2d::support::pattern_occluders::{GpuPattern, GpuPatternObstacle, PatternParams};
 
 const GPU_LIGHT: Layout = &[
     f!(GpuLight, "positionRadius", position_radius, 4),
@@ -163,43 +157,11 @@ const STRUCTS: [(&str, Layout, usize); 11] = [
 
 #[test]
 fn rust_layouts_match_every_row_shader() {
-    let Some(bytes) = shader_packs() else { return };
-    let pack = bytes;
-    let shaders = ROW_SHADERS;
-    let mut seen = [0usize; STRUCTS.len()];
-    let mut members_seen: Vec<(&str, &str)> = Vec::new();
-    for shader in &shaders {
-        let program = pack.get(shader).unwrap();
-        for (name, members) in decode(program.code).structs {
-            let Some(k) = STRUCTS.iter().position(|s| s.0 == name) else {
-                continue;
-            };
-            let (_, layout, size) = STRUCTS[k];
-            seen[k] += 1;
-            let mut end = 0;
-            for (member, offset) in &members {
-                if member == "Pad" {
-                    continue;
-                }
-                let Some(&(_, rust, len)) = layout.iter().find(|m| m.0 == member) else {
-                    panic!("{shader}: {name}.{member} has no Rust field");
-                };
-                assert_eq!(
-                    *offset as usize, rust,
-                    "{shader}: {name}.{member} at {offset}, Rust at {rust}"
-                );
-                end = end.max(rust + len);
-                members_seen.push((
-                    STRUCTS[k].0,
-                    layout.iter().find(|m| m.0 == member).unwrap().0,
-                ));
-            }
-            assert!(
-                end <= size,
-                "{shader}: {name} reaches {end} bytes, Rust has {size}"
-            );
-        }
-    }
+    let Some(pack) = shader_packs() else { return };
+    let (seen, members_seen) = check_struct_offsets(
+        ROW_SHADERS.iter().map(|s| (*s, pack.get(s).unwrap().code)),
+        &STRUCTS,
+    );
     for (k, (name, layout, _)) in STRUCTS.iter().enumerate() {
         assert!(seen[k] > 0, "no light shader declares {name}");
         for (member, _, _) in layout.iter() {
@@ -211,7 +173,7 @@ fn rust_layouts_match_every_row_shader() {
     }
     eprintln!(
         "{} light shaders, struct uses: {:?}",
-        shaders.len(),
+        ROW_SHADERS.len(),
         STRUCTS
             .iter()
             .zip(seen)

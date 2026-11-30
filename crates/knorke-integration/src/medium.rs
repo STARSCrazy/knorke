@@ -20,7 +20,7 @@ use knorke_gpu::{
     Bindings, Blend, CommandBuffer, Filter, Gpu, PipelineCache, ProgramDesc, SamplerBinding,
     Samplers, ShaderLibrary, StageBindings, TextureRef,
 };
-use knorke_light2d::medium_draw::MediumDraw;
+use knorke_light2d::stages::medium_draw::MediumDraw;
 use knorke_types::{Diagnostic, DiagnosticCode};
 
 use crate::layers::{LAYER_FORMAT, Layer, Layers};
@@ -75,7 +75,7 @@ impl<'d> MediumBatch<'d> {
     /// pipelines the draws need.
     ///
     /// # Errors
-    /// [`MEDIUM_DRAW_INVALID`](knorke_light2d::medium_draw::MEDIUM_DRAW_INVALID) naming
+    /// [`MEDIUM_DRAW_INVALID`](knorke_light2d::stages::medium_draw::MEDIUM_DRAW_INVALID) naming
     /// `draws[i].<field>`, or a pipeline could not be created. Nothing is drawn then.
     pub fn prepare(
         &mut self,

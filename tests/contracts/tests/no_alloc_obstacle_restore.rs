@@ -9,7 +9,7 @@
 
 use knorke_contract_tests::counting_alloc::{Counting, allocations};
 use knorke_light2d::ObstacleStore;
-use knorke_light2d::obstacle::ShapeDesc;
+use knorke_light2d::scene::obstacle::ShapeDesc;
 use knorke_math::Vec2;
 use knorke_types::{Reader, SnapshotBuf, restore};
 

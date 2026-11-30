@@ -8,21 +8,20 @@
 // independent (ADR 0011).
 #![allow(clippy::disallowed_methods)]
 
-use knorke_light2d::light::{Height, LightDesc, LightId, LightType, MaskMode, ShadowFilter};
-use knorke_light2d::light_culling::{Casters, LightList, LightModes, collect_lights};
-use knorke_light2d::mask::{MaskPreset, MaskShape};
-use knorke_light2d::medium_culling::{
+mod support;
+
+use knorke_light2d::culling::light_culling::{Casters, LightList, LightModes, collect_lights};
+use knorke_light2d::culling::medium_culling::{
     MediumLightList, MediumSun, Shafts, collect_medium_lights, collect_medium_suns,
 };
-use knorke_light2d::settings::LightSettings;
+use knorke_light2d::scene::light::{Height, LightDesc, LightId, LightType, MaskMode, ShadowFilter};
+use knorke_light2d::scene::mask::{MaskPreset, MaskShape};
+use knorke_light2d::scene::settings::LightSettings;
 use knorke_light2d::{
     AnimationStore, LightStore, MaskStore, NoResources, Projection, StoreResources,
 };
-use knorke_math::{At, LinearRgba, Vec2, Vec3};
-
-fn at(x: f32, y: f32) -> At<knorke_math::World2, Vec2> {
-    At::new(Vec2::new(x, y))
-}
+use knorke_math::{LinearRgba, Vec3};
+use support::at;
 
 fn point(x: f32, y: f32, z: f32, radius: f32, haze: f32) -> LightDesc {
     let mut d = LightDesc::new(LightType::Point);

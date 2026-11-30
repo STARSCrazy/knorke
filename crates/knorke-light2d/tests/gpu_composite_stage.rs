@@ -1,4 +1,4 @@
-//! P27 on a real GPU: the composite pass (`knorke_light2d::composite::CompositeStage`) after the
+//! P27 on a real GPU: the composite pass (`knorke_light2d::stages::composite::CompositeStage`) after the
 //! light pass (P25), read back and compared byte for byte with C++ Chiaro (chiaro @ 9bc5b9b,
 //! dumps of `tests/golden/chiaro/composite/composite_ref.cpp`, zlib license), and the composite
 //! behaviour of Chiaro's `tests/gpu/GlowTests.cpp` and `RenderTests.cpp` checked on the HDR buffer.
@@ -21,15 +21,15 @@ use knorke_gpu::test_support::{
     sampled, sampled_rgba8, with_shader_packs,
 };
 use knorke_gpu::{CommandBuffer, Gpu, Samplers, ShaderLibrary, Texture};
-use knorke_light2d::codec::surface_pixel;
-use knorke_light2d::composite::{
+use knorke_light2d::culling::light_culling::{LightList, LightModes, collect_lights};
+use knorke_light2d::scene::light::{Height, LightDesc, LightType};
+use knorke_light2d::scene::settings::{GlowColor, LightSettings, Quality, Resolutions};
+use knorke_light2d::stages::composite::{
     COMPOSITE_INPUT_MISSING, COMPOSITE_NOT_PREPARED, CompositeFrame, CompositeLight,
     CompositeProgram, CompositeStage, InputColorSpace,
 };
-use knorke_light2d::light::{Height, LightDesc, LightType};
-use knorke_light2d::light_culling::{LightList, LightModes, collect_lights};
-use knorke_light2d::lighting::{DetailMode, LightingFrame, LightingResult, LightingStage};
-use knorke_light2d::settings::{GlowColor, LightSettings, Quality, Resolutions};
+use knorke_light2d::stages::lighting::{DetailMode, LightingFrame, LightingResult, LightingStage};
+use knorke_light2d::support::codec::surface_pixel;
 use knorke_light2d::{LightStore, NoResources, Projection};
 use knorke_math::{LinearRgba, Vec3, det};
 

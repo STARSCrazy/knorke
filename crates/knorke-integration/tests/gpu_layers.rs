@@ -14,10 +14,10 @@ use knorke_gpu::test_support::{
 use knorke_gpu::{CommandBuffer, Gpu, Texture, TextureRef, UploadBuffer};
 use knorke_integration::layers::{LAYER_FORMAT, LAYER_TARGETS, Layer, LayerSet, Layers};
 use knorke_integration::light2d::{Light2dFrame, Light2dRenderer, Light2dSettings};
-use knorke_light2d::frame_warnings::{DebugChecks, Warning, WarningSet};
-use knorke_light2d::light::{LightDesc, LightType};
-use knorke_light2d::obstacle::ShapeDesc;
-use knorke_light2d::pass_plan::{PassPrepared, PassStages, SceneStores};
+use knorke_light2d::scene::light::{LightDesc, LightType};
+use knorke_light2d::scene::obstacle::ShapeDesc;
+use knorke_light2d::stages::pass_plan::{PassPrepared, PassStages, SceneStores};
+use knorke_light2d::support::frame_warnings::{DebugChecks, Warning, WarningSet};
 use knorke_light2d::{LightStore, NoResources, ObstacleStore, Projection};
 use knorke_math::{At, LinearRgba, Vec2};
 
@@ -232,7 +232,7 @@ fn an_occlusion_layer_nothing_drew_into_is_left_out() {
         assert!(again.stages.contains(PassStages::OCCLUSION));
         assert_eq!(
             again.mask_update,
-            Some(knorke_light2d::shadow::MaskUpdate::Reused)
+            Some(knorke_light2d::stages::shadow::MaskUpdate::Reused)
         );
 
         // Targeted (and cleared): a sprite mask.

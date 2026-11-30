@@ -6,21 +6,12 @@
 // independent (ADR 0011).
 #![allow(clippy::disallowed_methods)]
 
-use knorke_light2d::area_light::*;
-use knorke_light2d::light_math::attenuation;
+mod support;
+
+use knorke_light2d::scene::area_light::*;
+use knorke_light2d::support::light_math::attenuation;
 use knorke_math::Vec3;
-
-fn v(x: f32, y: f32, z: f32) -> Vec3 {
-    Vec3::new(x, y, z)
-}
-
-fn near(a: f32, b: f32) -> bool {
-    (a - b).abs() <= 1e-5 * b.abs().max(1.0)
-}
-
-fn near_eps(a: f32, b: f32, eps: f32) -> bool {
-    (a - b).abs() <= eps * b.abs().max(1.0)
-}
+use support::{near, near_eps, v3 as v};
 
 fn line(c: Vec3, u: Vec3) -> AreaEmitter {
     AreaEmitter {

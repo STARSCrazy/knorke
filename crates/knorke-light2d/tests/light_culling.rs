@@ -11,34 +11,28 @@
 // independent (ADR 0011).
 #![allow(clippy::disallowed_methods)]
 
-use knorke_light2d::animation::{AnimationDesc, AnimationId, AnimationType};
-use knorke_light2d::gpu_light::GpuLight;
-use knorke_light2d::light::{Height, LightDesc, LightResources, LightType, MaskMode, ProfileId};
-use knorke_light2d::light_culling::*;
-use knorke_light2d::light_math::NEAR_FIELD_SHARE;
-use knorke_light2d::mask::{MaskPreset, MaskShape};
-use knorke_light2d::mask_store::MaskId;
-use knorke_light2d::settings::{LightSettings, Quality, QualitySettings, Resolutions};
+mod support;
+
+use knorke_light2d::culling::light_culling::*;
+use knorke_light2d::scene::animation::{AnimationDesc, AnimationId, AnimationType};
+use knorke_light2d::scene::light::{
+    Height, LightDesc, LightResources, LightType, MaskMode, ProfileId,
+};
+use knorke_light2d::scene::mask::{MaskPreset, MaskShape};
+use knorke_light2d::scene::mask_store::MaskId;
+use knorke_light2d::scene::settings::{LightSettings, Quality, QualitySettings, Resolutions};
+use knorke_light2d::stages::gpu_light::GpuLight;
+use knorke_light2d::support::light_math::NEAR_FIELD_SHARE;
 use knorke_light2d::{
     AnimationStore, LightStore, MaskStore, NoResources, Projection, StoreResources,
 };
-use knorke_math::{At, LinearRgba, Vec2, Vec3};
+use knorke_math::LinearRgba;
 use knorke_types::Handle;
+use support::at;
+use support::{near, v3 as v};
 
 const W: u32 = 128;
 const H: u32 = 64;
-
-fn near(a: f32, b: f32) -> bool {
-    (a - b).abs() <= 1e-5 * b.abs().max(1.0)
-}
-
-fn v(x: f32, y: f32, z: f32) -> Vec3 {
-    Vec3::new(x, y, z)
-}
-
-fn at(x: f32, y: f32) -> At<knorke_math::World2, Vec2> {
-    At::new(Vec2::new(x, y))
-}
 
 fn add_point(
     store: &mut LightStore,
@@ -46,7 +40,7 @@ fn add_point(
     y: f32,
     cast_shadows: bool,
     source_radius: f32,
-) -> knorke_light2d::light::LightId {
+) -> knorke_light2d::scene::light::LightId {
     let mut d = LightDesc::new(LightType::Point);
     d.position = at(x, y);
     d.radius = 50.0;
@@ -551,7 +545,7 @@ fn masked_lights_carry_their_mask() {
 
 #[test]
 fn caster_filters_mark_the_rows_and_set_the_class_bits() {
-    use knorke_light2d::light::ShadowFilter;
+    use knorke_light2d::scene::light::ShadowFilter;
     let mut store = LightStore::new();
     let mut d = LightDesc::new(LightType::Point);
     d.position = at(20.0, 20.0);

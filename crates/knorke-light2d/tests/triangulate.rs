@@ -79,6 +79,8 @@ fn degenerate_input_fails_and_leaves_the_output_alone() {
         assert_eq!(out, before);
         e
     };
+    // Figure eight: neighbours are not collinear, so cleaning keeps all 4 points; the two lobes
+    // cancel to area 0.
     assert_eq!(
         fails(&[0., 0., 4., 4., 4., 0., 0., 4.]),
         TriangulateError::NoArea
@@ -101,15 +103,6 @@ fn degenerate_input_fails_and_leaves_the_output_alone() {
     assert_eq!(
         fails(&[0., 0., f32::NAN, 1., 2., 2.]),
         TriangulateError::NotFinite
-    );
-}
-
-#[test]
-fn zero_area_figure_eight_hits_the_area_check() {
-    // Neighbours are not collinear, so cleaning keeps all 4 points; the two lobes cancel to area 0.
-    assert_eq!(
-        run(&[0., 0., 4., 4., 4., 0., 0., 4.]),
-        Err(TriangulateError::NoArea)
     );
 }
 

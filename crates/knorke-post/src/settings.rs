@@ -9,7 +9,7 @@
 
 //! Settings of the output stage, bloom and CRT (P19, ADR 0016).
 //!
-//! The post-processing part of `CHI_Settings`; the light part is `knorke_light2d::settings`.
+//! The post-processing part of `CHI_Settings`; the light part is `knorke_light2d::scene::settings`.
 //!
 //! Redesign against the C++ version:
 //!

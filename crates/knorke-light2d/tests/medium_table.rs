@@ -2,8 +2,8 @@
 //! `src/medium_table.rs`). The C API test of that file (NULL context, unknown preset value) has no
 //! counterpart: presets are an enum, the table is a plain value.
 
-use knorke_light2d::codec::MEDIUM_COUNT;
-use knorke_light2d::medium_table::{MediumDesc, MediumError, MediumPreset, MediumTable};
+use knorke_light2d::scene::medium_table::{MediumDesc, MediumError, MediumPreset, MediumTable};
+use knorke_light2d::support::codec::MEDIUM_COUNT;
 use knorke_math::LinearRgba;
 
 #[test]

@@ -5,8 +5,8 @@
 //! the obstacles, snapshots and a replay.
 
 use knorke_light2d::ObstacleStore;
-use knorke_light2d::obstacle::{PatternSource, ShapeDesc};
-use knorke_light2d::pattern_store::{
+use knorke_light2d::scene::obstacle::{PatternSource, ShapeDesc};
+use knorke_light2d::scene::pattern_store::{
     ALPHA_ROWS, ATLAS_SIZE, MAX_PATTERNS, PatternDesc, Sheet, SheetFormat, raw_id,
 };
 use knorke_light2d::{PatternError, PatternId, PatternStore};
