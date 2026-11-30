@@ -12,7 +12,7 @@ knorke-types = { workspace = true }
 knorke-math = { workspace = true }
 knorke-replay = { workspace = true }
 # Golden PNGs of the parity tests (`parity::load_png_rgba8`).
-png = "0.17"
+png = { workspace = true }
 
 [features]
 # GPU contracts (no_alloc_pass_plan, no_alloc_sprites, no_alloc_surface): need a Vulkan device and the shader pack.

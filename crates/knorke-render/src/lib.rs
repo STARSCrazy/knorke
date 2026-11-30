@@ -27,7 +27,6 @@ mod palette;
 pub mod particles;
 pub mod pick;
 pub mod pixelate;
-pub mod png;
 mod raster;
 pub mod renderer;
 mod srgb;

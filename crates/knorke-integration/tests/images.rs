@@ -2783,16 +2783,20 @@ fn wall_diff(sun_soft: f32, point_soft: f32, torch_light: bool, name: &str) -> (
         }
         v
     };
-    std::fs::write(
-        out.join(format!("{name}_hard.png")),
-        png::encode_rgba(WZ_W * 3, WZ_H * 3, &up(&hard), 4),
-    )
-    .unwrap();
-    std::fs::write(
-        out.join(format!("{name}_soft.png")),
-        png::encode_rgba(WZ_W * 3, WZ_H * 3, &up(&soft), 4),
-    )
-    .unwrap();
+    common::save_png(
+        &out.join(format!("{name}_hard.png")),
+        WZ_W * 3,
+        WZ_H * 3,
+        &up(&hard),
+        4,
+    );
+    common::save_png(
+        &out.join(format!("{name}_soft.png")),
+        WZ_W * 3,
+        WZ_H * 3,
+        &up(&soft),
+        4,
+    );
     let n = wall.iter().filter(|&&w| w).count();
     // pixels the hard shadow already darkens (point light acne in the very last row at the foot) are
     // not the soft pattern's doing
