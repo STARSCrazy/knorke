@@ -1,4 +1,7 @@
 //! Picking (what is under a pixel) and grid raycasts.
+// Test measurement and picture helpers, not simulation code: platform float functions are
+// fine here (ADR 0030 point 7).
+#![allow(clippy::disallowed_methods)]
 #![cfg(feature = "pixel")]
 
 mod common;

@@ -29,6 +29,9 @@
 //!
 //! [`sun_map_against_the_reference`] does the same for the moon of the demo with its shadow from
 //! a sun map (plan 17.13, L3).
+// Test measurement and picture helpers, not simulation code: platform float functions are
+// fine here (ADR 0030 point 7).
+#![allow(clippy::disallowed_methods)]
 #![cfg(feature = "gpu")]
 
 #[path = "common/gpu.rs"]

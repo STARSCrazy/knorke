@@ -28,6 +28,9 @@
 //! everything trace related.
 
 #[cfg(feature = "pixel")]
+// Presentation (light colour over the day), not simulation state: platform float functions
+// are fine here (ADR 0030 point 7). The rest of the crate keeps the workspace rules.
+#[allow(clippy::disallowed_methods)]
 pub mod daylight;
 #[cfg(feature = "gpu")]
 pub mod layers;
