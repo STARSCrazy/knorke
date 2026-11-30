@@ -7,7 +7,7 @@
 
 use std::hash::{Hash, Hasher};
 
-use crate::hash::FxHasher;
+use knorke_types::StableHasher;
 
 #[derive(Clone, Copy)]
 struct Slot<N> {
@@ -87,7 +87,7 @@ impl<N: Copy + Eq + Hash> NodeTable<N> {
 
     #[inline]
     fn home(&self, key: &N) -> usize {
-        let mut h = FxHasher::default();
+        let mut h = StableHasher::default();
         key.hash(&mut h);
         (h.finish() >> self.shift) as usize
     }

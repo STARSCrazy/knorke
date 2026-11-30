@@ -29,7 +29,7 @@ pub mod uniform;
 mod vector;
 
 pub use bytemuck;
-pub use color::{BAYER4, LinearRgba, Srgba8, step_alpha};
+pub use color::{BAYER4, LUMA_709, LinearRgba, Srgba8, linear_to_srgb, srgb_to_linear, step_alpha};
 pub use geometry::{Aabb2, Capsule2, Circle, Ray2, Segment2};
 pub use space::{At, Screen, Space, Tile, Transform2, World2};
 pub use transform::{Affine2, Mat4};

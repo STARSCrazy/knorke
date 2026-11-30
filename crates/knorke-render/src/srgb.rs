@@ -6,7 +6,7 @@
 //! 4097-entry table with linear interpolation. Both tables are built once per process from the
 //! exact decode table of `knorke-math` and `det::pow`, so no pixel evaluates a power function.
 
-use knorke_math::{Srgba8, det};
+use knorke_math::Srgba8;
 use std::sync::OnceLock;
 
 /// Segments of the encode table over linear 0..1.
@@ -55,12 +55,7 @@ pub(crate) fn tables() -> &'static Tables {
         let mut encode = [0.0; ENCODE_STEPS + 1];
         for (i, e) in encode.iter_mut().enumerate() {
             let l = i as f32 / ENCODE_STEPS as f32;
-            let s = if l <= 0.003_130_8 {
-                l * 12.92
-            } else {
-                1.055 * det::pow(l, 1.0 / 2.4) - 0.055
-            };
-            *e = s.clamp(0.0, 1.0) * 255.0;
+            *e = knorke_math::linear_to_srgb(l).clamp(0.0, 1.0) * 255.0;
         }
         // exact ends (pow(1, x) need not give exactly 1 after the offset)
         encode[ENCODE_STEPS] = 255.0;

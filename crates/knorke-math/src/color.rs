@@ -107,6 +107,29 @@ pub fn step_alpha(a: f32) -> f32 {
 /// 4x4 Bayer matrix, values 0..15: the ordered dither of the renderer and the shadow stipple.
 pub const BAYER4: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
 
+/// Rec. 709 luminance weights of linear RGB (ADR 0030). `knorke-render` keeps Rec. 601 on
+/// sRGB values where its pictures depend on it.
+pub const LUMA_709: [f32; 3] = [0.2126, 0.7152, 0.0722];
+
+/// IEC 61966-2-1 sRGB decode of one channel in `[0, 1]` (exact curve through `det::pow`).
+/// For bytes, [`Srgba8::to_linear`] reads an exact table instead.
+pub fn srgb_to_linear(c: f32) -> f32 {
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        crate::det::pow((c + 0.055) / 1.055, 2.4)
+    }
+}
+
+/// IEC 61966-2-1 sRGB encode of one channel in `[0, 1]` (exact curve through `det::pow`).
+pub fn linear_to_srgb(c: f32) -> f32 {
+    if c <= 0.0031308 {
+        c * 12.92
+    } else {
+        1.055 * crate::det::pow(c, 1.0 / 2.4) - 0.055
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

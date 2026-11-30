@@ -23,7 +23,6 @@
 //! Costs are non-negative integers ([`Cost`]). Sums that would overflow are
 //! not followed and are reported ([`Search::cost_overflow`]).
 
-mod hash;
 mod open_list;
 pub mod search;
 mod table;

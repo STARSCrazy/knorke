@@ -63,15 +63,10 @@ pub fn near_field_lambert(n: Vec3, v: Vec3, r: f32) -> f32 {
 
 /// splitmix64 finalizer over cell and seed; 24 random bits as a float in `[0, 1)`.
 fn hash01(cell: i64, seed: u32) -> f32 {
-    let mut x = (cell as u64)
+    let x = (cell as u64)
         .wrapping_mul(0x9E37_79B9_7F4A_7C15)
         .wrapping_add((u64::from(seed) << 32) | u64::from(seed));
-    x ^= x >> 30;
-    x = x.wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    x ^= x >> 27;
-    x = x.wrapping_mul(0x94D0_49BB_1331_11EB);
-    x ^= x >> 31;
-    (x >> 40) as f32 / (1u64 << 24) as f32
+    knorke_types::unit_f32(knorke_types::splitmix64(x))
 }
 
 /// Deterministic 1D value noise in `[0, 1]`; `seed` decorrelates lights.

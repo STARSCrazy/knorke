@@ -77,12 +77,9 @@ pub struct Emitted {
 
 /// Number in [0, 1) from (seed, index, channel); integer hash (splitmix64), the same everywhere.
 pub fn hash01(seed: u32, i: i64, k: u32) -> f32 {
-    let mut z = ((seed as u64) << 32 ^ (k as u64))
+    let z = ((seed as u64) << 32 ^ (k as u64))
         .wrapping_add((i as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15));
-    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    z ^= z >> 31;
-    (z >> 40) as f32 / (1u64 << 24) as f32
+    knorke_types::unit_f32(knorke_types::splitmix64(z))
 }
 
 fn finite(v: Vec3) -> bool {

@@ -180,14 +180,14 @@ pub fn falloff(d: f32, r: f32) -> f32 {
     t * t
 }
 
-/// Integer hash to 0..1.
+/// Integer hash to 0..1 (MurmurHash3 finaliser; kept, the CPU light's flicker depends on it).
 fn hash01(step: i64, seed: u32) -> f32 {
     let mut h = (step as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
         ^ (seed as u64).wrapping_mul(0xc2b2_ae3d_27d4_eb4f);
     h ^= h >> 33;
     h = h.wrapping_mul(0xff51_afd7_ed55_8ccd);
     h ^= h >> 33;
-    (h >> 40) as f32 / (1u64 << 24) as f32
+    knorke_types::unit_f32(h)
 }
 
 /// Deterministic flicker noise in 0..1: a hashed value per 1/12 s step, blended linearly to the next.
