@@ -4,6 +4,7 @@
 //! crowd count.
 
 use knorke_observe::{NoopSink, Sink};
+use knorke_types::Tick;
 
 use crate::awareness::{Awareness, CHECKED, observe_traced, shows_instant};
 use crate::map::SenseMap;
@@ -63,7 +64,7 @@ pub enum Pick {
 pub fn look(
     world: &World,
     map: &mut impl SenseMap,
-    now: u32,
+    now: Tick,
     eye: &Eye,
     targets: &[Target],
     aware: &mut [Awareness],
@@ -106,7 +107,7 @@ pub fn look(
 pub fn look_traced<S: Sink<PerceptionTrace>>(
     world: &World,
     map: &mut impl SenseMap,
-    now: u32,
+    now: Tick,
     eye: &Eye,
     targets: &[Target],
     aware: &mut [Awareness],

@@ -132,6 +132,7 @@ mod tests {
     use super::*;
     use crate::test_util::save;
     use crate::{INPUT_COUNT_OPTION, INPUT_SINCE_OPTION, ONE};
+    use knorke_types::{Seed, Tick};
 
     fn decider() -> Decider {
         let mut d = Decider::new();
@@ -167,19 +168,19 @@ mod tests {
         let inputs = [40, 0, 70, 0, 20, 0];
         let mut scores = Vec::new();
         for now in 0..12 {
-            d.set_now(now);
+            d.set_now(Tick(now));
             if let Some(c) = d
                 .decide(
                     &candidates,
                     &inputs,
                     2,
                     Pick::Weighted { top: 2 },
-                    u64::from(now),
+                    Seed(now),
                     &mut scores,
                 )
                 .unwrap()
             {
-                d.record(now, candidates[c.candidate]);
+                d.record(Tick(now), candidates[c.candidate]);
                 d.set_current(Some(candidates[c.candidate]), ONE / 10);
             }
         }
@@ -191,16 +192,16 @@ mod tests {
         assert_eq!(save(&back), bytes);
         let mut other = Vec::new();
         for now in 12..40 {
-            d.set_now(now);
-            back.set_now(now);
-            let seed = u64::from(now) * 7;
+            d.set_now(Tick(now));
+            back.set_now(Tick(now));
+            let seed = now * 7;
             let x = d
                 .decide(
                     &candidates,
                     &inputs,
                     2,
                     Pick::Weighted { top: 2 },
-                    seed,
+                    Seed(seed),
                     &mut scores,
                 )
                 .unwrap();
@@ -210,15 +211,15 @@ mod tests {
                     &inputs,
                     2,
                     Pick::Weighted { top: 2 },
-                    seed,
+                    Seed(seed),
                     &mut other,
                 )
                 .unwrap();
             assert_eq!(x, y, "tick {now}");
             assert_eq!(scores, other);
             if let Some(c) = x {
-                d.record(now, candidates[c.candidate]);
-                back.record(now, candidates[c.candidate]);
+                d.record(Tick(now), candidates[c.candidate]);
+                back.record(Tick(now), candidates[c.candidate]);
             }
         }
         assert_eq!(save(&back), save(&d));

@@ -2,7 +2,7 @@
 //! Running a plan: [`Mission`] and its tick.
 
 use knorke_observe::{NoopSink, Sink};
-use knorke_types::{Reader, SnapshotError, SnapshotValue, Writer};
+use knorke_types::{Reader, SnapshotError, SnapshotValue, Tick, Writer};
 
 use super::rules::{BuiltInRules, FailCtx, MissionRules, PlanCtx};
 use super::types::{
@@ -65,7 +65,7 @@ struct StepState {
     /// Index of the step in the plan.
     index: usize,
     /// When the step began.
-    begun_at: u32,
+    begun_at: Tick,
     /// Where the character stood when the step began (internal coordinates).
     here: Pos,
     /// The search point the step is going to (a counter, cycled).
@@ -77,7 +77,7 @@ struct StepState {
 /// What the tick sees: time, the character and what it knows.
 #[derive(Clone, Copy)]
 struct View<'k> {
-    now: u32,
+    now: Tick,
     /// The character's position (internal coordinates).
     pos: Pos,
     knowledge: &'k Knowledge,
@@ -261,7 +261,7 @@ impl Mission {
     /// what it knows (`knowledge`) and the game's condition bits for it
     /// (`flags`, built from that knowledge). [`Mission::tick_with`] with
     /// [`BuiltInRules`].
-    pub fn tick(&mut self, now: u32, pos: Pos, knowledge: &Knowledge, flags: u64) -> Output<'_> {
+    pub fn tick(&mut self, now: Tick, pos: Pos, knowledge: &Knowledge, flags: u64) -> Output<'_> {
         self.tick_with(now, pos, knowledge, flags, &mut BuiltInRules)
     }
 
@@ -326,7 +326,7 @@ impl Mission {
     /// [`Mission::detour`].
     pub fn tick_with(
         &mut self,
-        now: u32,
+        now: Tick,
         pos: Pos,
         knowledge: &Knowledge,
         flags: u64,
@@ -347,7 +347,7 @@ impl Mission {
     /// that check; the actions and events are the same with any sink.
     pub fn tick_traced<S: Sink<MissionTrace>>(
         &mut self,
-        now: u32,
+        now: Tick,
         pos: Pos,
         knowledge: &Knowledge,
         flags: u64,
@@ -586,14 +586,14 @@ impl Mission {
     }
 
     fn step_done(&self, kind: StepKind, action: Action, view: View<'_>) -> bool {
-        let elapsed = view.now.wrapping_sub(self.step.begun_at);
+        let elapsed = view.now.age(self.step.begun_at);
         match kind {
             StepKind::GoTo(_) => match action {
                 Action::GoTo(p) => self.arrived(view.pos, p),
                 _ => false,
             },
-            StepKind::Wait(ticks) | StepKind::Search { ticks, .. } => elapsed >= ticks,
-            StepKind::Pause => elapsed >= self.config.pause_ticks,
+            StepKind::Wait(ticks) | StepKind::Search { ticks, .. } => elapsed >= u64::from(ticks),
+            StepKind::Pause => elapsed >= u64::from(self.config.pause_ticks),
             StepKind::Follow(_) | StepKind::Hold(_) => false,
             StepKind::WaitFor { subject, radius } => self
                 .subject_pos(subject, view)

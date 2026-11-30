@@ -14,6 +14,7 @@ use crate::memory::{
     Area, AreasTrace, Fact, Message, Metric, Pos, SOURCE_OWN, SOURCE_TOLD, arrival, dist_pos, limit,
 };
 use knorke_observe::{MapSink, NoopSink, Sink};
+use knorke_types::{Seed, Tick};
 
 /// Report kind ([`crate::memory::Message::kind`] for [`super::Squad::report`]):
 /// the sender's goal broke. `sender` is the member's id, `data` the plan id
@@ -123,7 +124,7 @@ impl Channel {
     /// When an order sent at `now` from `from` reaches `to`; `None` when it
     /// does not arrive at all. Always `None` for [`Channel::Custom`]: it
     /// needs rules (see [`Squad::report_arrives_at_with`]).
-    pub fn arrival(self, metric: Metric, from: Pos, to: Pos, now: u32) -> Option<u32> {
+    pub fn arrival(self, metric: Metric, from: Pos, to: Pos, now: Tick) -> Option<Tick> {
         let d = u32::try_from(plain_dist(metric, from, to)).unwrap_or(u32::MAX);
         match self {
             Self::Shout { range } => {
@@ -163,7 +164,7 @@ impl Squad {
     /// A game's own kinds start at [`REPORT_GAME_FIRST`].
     /// False when the inbox refused it (see [`Inbox::push`](crate::memory::Inbox::push)).
     #[must_use]
-    pub fn report(&mut self, msg: Message, arrive_at: u32) -> bool {
+    pub fn report(&mut self, msg: Message, arrive_at: Tick) -> bool {
         self.report_traced(msg, arrive_at, &mut NoopSink)
     }
 
@@ -177,7 +178,7 @@ impl Squad {
     pub fn report_traced<S: Sink<SquadTrace>>(
         &mut self,
         msg: Message,
-        arrive_at: u32,
+        arrive_at: Tick,
         sink: &mut S,
     ) -> bool {
         self.inbox
@@ -185,7 +186,7 @@ impl Squad {
     }
 
     /// A danger report on its way to the leader: member `sender` was shot at
-    /// near `centre`, from `shooter` if known. From `arrive_at` on (wrapping)
+    /// near `centre`, from `shooter` if known. From `arrive_at` on
     /// [`Squad::check`] and [`Squad::plan`] add a danger area (the
     /// [`Squad::danger_area`] template with `pos` = `centre`, `source` =
     /// `shooter`, `has_source` 1 if given, `data` = `sender`), right after
@@ -197,7 +198,7 @@ impl Squad {
         sender: u32,
         centre: Pos,
         shooter: Option<Pos>,
-        arrive_at: u32,
+        arrive_at: Tick,
     ) -> bool {
         if self.dangers.len() >= self.dangers_cap {
             return false;
@@ -216,7 +217,7 @@ impl Squad {
     /// the leader's (as an order the other way). `None` when it never
     /// arrives, or there is no leader or no such active member; also for a
     /// [`Channel::Custom`] (use [`Squad::report_arrives_at_with`]).
-    pub fn report_arrives_at(&self, id: u32, now: u32) -> Option<u32> {
+    pub fn report_arrives_at(&self, id: u32, now: Tick) -> Option<Tick> {
         self.report_arrives_at_with(id, now, &mut BuiltInRules)
     }
 
@@ -228,16 +229,16 @@ impl Squad {
     pub fn report_arrives_at_with(
         &self,
         id: u32,
-        now: u32,
+        now: Tick,
         rules: &mut dyn SquadRules,
-    ) -> Option<u32> {
+    ) -> Option<Tick> {
         self.arrival_of(id, now, true, rules)
     }
 
     /// The leader's own sighting: merged into its knowledge
     /// ([`Knowledge::merge`](crate::memory::Knowledge::merge)) with source [`SOURCE_OWN`]. Returns the fact
     /// dropped to make room, if any.
-    pub fn observe(&mut self, now: u32, fact: Fact) -> Option<Fact> {
+    pub fn observe(&mut self, now: Tick, fact: Fact) -> Option<Fact> {
         self.observe_traced(now, fact, &mut NoopSink)
     }
 
@@ -245,7 +246,7 @@ impl Squad {
     /// [`SquadTrace::Knowledge`].
     pub fn observe_traced<S: Sink<SquadTrace>>(
         &mut self,
-        now: u32,
+        now: Tick,
         fact: Fact,
         sink: &mut S,
     ) -> Option<Fact> {
@@ -281,7 +282,7 @@ impl Squad {
     /// A member has at most one order on its way: a newer one (on the
     /// signal, or after [`Squad::reinstate`]) replaces it, and never arrives
     /// earlier than the replaced one would have.
-    pub fn orders_due(&mut self, now: u32, out: &mut Vec<Order>) {
+    pub fn orders_due(&mut self, now: Tick, out: &mut Vec<Order>) {
         self.orders_due_traced(now, out, &mut NoopSink);
     }
 
@@ -289,14 +290,14 @@ impl Squad {
     /// active ([`SquadTrace::Delay`]).
     pub fn orders_due_traced<S: Sink<SquadTrace>>(
         &mut self,
-        now: u32,
+        now: Tick,
         out: &mut Vec<Order>,
         sink: &mut S,
     ) {
         self.advance(now, None, sink);
         let group = &self.group;
         self.orders.retain(|(order, at)| {
-            let due = now.wrapping_sub(*at) < 1 << 31;
+            let due = *at <= now;
             let active = group
                 .index(order.member)
                 .and_then(|i| group.get(i))
@@ -323,7 +324,7 @@ impl Squad {
     /// on an abort rule. False when no plan is active or the signal was
     /// already given, and always on a squad that needs rules
     /// ([`Squad::needs_rules`]): use [`Squad::signal_with`].
-    pub fn signal(&mut self, now: u32) -> bool {
+    pub fn signal(&mut self, now: Tick) -> bool {
         if self.needs_rules() {
             return false;
         }
@@ -332,7 +333,7 @@ impl Squad {
 
     /// [`Squad::signal`] with the game's rules (the second orders go over
     /// a [`Channel::Custom`] too).
-    pub fn signal_with(&mut self, now: u32, rules: &mut dyn SquadRules) -> bool {
+    pub fn signal_with(&mut self, now: Tick, rules: &mut dyn SquadRules) -> bool {
         self.signal_traced(now, rules, &mut NoopSink)
     }
 
@@ -340,7 +341,7 @@ impl Squad {
     /// becomes active first, then the second orders ([`SquadTrace::Delay`]).
     pub fn signal_traced<S: Sink<SquadTrace>>(
         &mut self,
-        now: u32,
+        now: Tick,
         rules: &mut dyn SquadRules,
         sink: &mut S,
     ) -> bool {
@@ -352,7 +353,7 @@ impl Squad {
     /// without activating a pending plan first.
     pub(super) fn give_signal<S: Sink<SquadTrace>>(
         &mut self,
-        now: u32,
+        now: Tick,
         rules: &mut dyn SquadRules,
         sink: &mut S,
     ) -> bool {
@@ -372,7 +373,7 @@ impl Squad {
     /// plan. This is a shortcut without delay, as if the leader saw it;
     /// a member that has to tell the leader sends a [`REPORT_ARRIVED`]
     /// instead.
-    pub fn arrived(&mut self, id: u32, now: u32) -> bool {
+    pub fn arrived(&mut self, id: u32, now: Tick) -> bool {
         self.advance(now, None, &mut NoopSink);
         let Some(a) = self.active.as_mut() else {
             return false;
@@ -394,13 +395,13 @@ impl Squad {
     /// others have started). A member without a goal in the active plan
     /// gets nothing; nor does a member on a [`Channel::Custom`] (use
     /// [`Squad::reinstate_with`]). False when the id is unknown.
-    pub fn reinstate(&mut self, id: u32, now: u32) -> bool {
+    pub fn reinstate(&mut self, id: u32, now: Tick) -> bool {
         self.reinstate_traced(id, now, None, &mut NoopSink)
     }
 
     /// [`Squad::reinstate`] with the game's rules (the order goes over a
     /// [`Channel::Custom`] too).
-    pub fn reinstate_with(&mut self, id: u32, now: u32, rules: &mut dyn SquadRules) -> bool {
+    pub fn reinstate_with(&mut self, id: u32, now: Tick, rules: &mut dyn SquadRules) -> bool {
         self.reinstate_traced(id, now, Some(rules), &mut NoopSink)
     }
 
@@ -414,7 +415,7 @@ impl Squad {
     pub fn reinstate_traced<S: Sink<SquadTrace>>(
         &mut self,
         id: u32,
-        now: u32,
+        now: Tick,
         mut rules: Option<&mut dyn SquadRules>,
         sink: &mut S,
     ) -> bool {
@@ -454,7 +455,7 @@ impl Squad {
         if sink.enabled() {
             sink.emit(SquadTrace::Delay {
                 member: id,
-                delay: at.map(|t| t.wrapping_sub(now)),
+                delay: at.map(|t| t.age(now)),
             });
         }
         if let Some(t) = at {
@@ -471,10 +472,10 @@ impl Squad {
     fn arrival_of(
         &self,
         id: u32,
-        at: u32,
+        at: Tick,
         report: bool,
         rules: &mut dyn SquadRules,
-    ) -> Option<u32> {
+    ) -> Option<Tick> {
         let leader = self.acting_leader()?;
         let m = self.group.index(id).and_then(|i| self.group.get(i))?;
         if m.state != MemberState::Active {
@@ -503,7 +504,7 @@ impl Squad {
         };
         rules
             .channel_delay(custom, &ctx)
-            .map(|d| at.wrapping_add(d))
+            .map(|d| at.after(u64::from(d)))
     }
 
     /// Watches the plans at `now`; call it regularly, with the same `extra`
@@ -562,10 +563,10 @@ impl Squad {
     /// [`PlanError::NeedsRules`].
     pub fn check(
         &mut self,
-        now: u32,
+        now: Tick,
         extra: &[i32],
         spots: &[Spot],
-        seed: u64,
+        seed: Seed,
     ) -> Result<Status, PlanError> {
         if self.needs_rules() {
             return Err(PlanError::NeedsRules);
@@ -578,10 +579,10 @@ impl Squad {
     /// better plan and the trigger ([`SquadTrace::Trigger`]).
     pub fn check_traced<S: Sink<SquadTrace>>(
         &mut self,
-        now: u32,
+        now: Tick,
         extra: &[i32],
         spots: &[Spot],
-        seed: u64,
+        seed: Seed,
         rules: &mut dyn SquadRules,
         sink: &mut S,
     ) -> Result<Status, PlanError> {
@@ -638,14 +639,11 @@ impl Squad {
     /// them ([`Squad::needs_rules`]) keeps the plan pending.
     pub(super) fn advance<S: Sink<SquadTrace>>(
         &mut self,
-        now: u32,
+        now: Tick,
         rules: Option<&mut dyn SquadRules>,
         sink: &mut S,
     ) {
-        let due = self
-            .pending
-            .as_ref()
-            .is_some_and(|p| now.wrapping_sub(p.made_at) >= p.active_at.wrapping_sub(p.made_at));
+        let due = self.pending.as_ref().is_some_and(|p| now >= p.active_at);
         if !due || (rules.is_none() && self.needs_rules()) {
             return;
         }
@@ -674,7 +672,7 @@ impl Squad {
     /// second orders (see [`Squad::signal`]).
     fn send<S: Sink<SquadTrace>>(
         &mut self,
-        at: u32,
+        at: Tick,
         signal: bool,
         rules: &mut dyn SquadRules,
         sink: &mut S,
@@ -696,7 +694,7 @@ impl Squad {
                 if sink.enabled() {
                     sink.emit(SquadTrace::Delay {
                         member,
-                        delay: arrive.map(|t| t.wrapping_sub(at)),
+                        delay: arrive.map(|t| t.age(at)),
                     });
                 }
                 if let Some(t) = arrive {
@@ -710,14 +708,15 @@ impl Squad {
             // own wait comes on top.
             let from = orders.len() - added;
             let new = &mut orders[from..];
-            let last = new.iter().map(|(_, t)| t.wrapping_sub(at)).max();
+            let last = new.iter().map(|(_, t)| t.age(at)).max();
             let last = last.unwrap_or(0);
             for (order, t) in new {
                 let own = match order.goal.start {
                     Start::AfterTicks(n) => n,
                     Start::Now | Start::OnSignal => 0,
                 };
-                let wait = (last - t.wrapping_sub(at)).saturating_add(own);
+                let lag = u32::try_from(last - t.age(at)).unwrap_or(u32::MAX);
+                let wait = lag.saturating_add(own);
                 order.goal.start = if wait > 0 {
                     Start::AfterTicks(wait)
                 } else {
@@ -734,7 +733,7 @@ impl Squad {
     /// when an action asked for the signal (the caller gives it).
     pub(super) fn read_reports<S: Sink<SquadTrace>>(
         &mut self,
-        now: u32,
+        now: Tick,
         rules: &mut dyn SquadRules,
         sink: &mut S,
     ) -> bool {
@@ -808,10 +807,10 @@ impl Squad {
 
     /// Adds the danger areas of the danger reports that have arrived by
     /// `now`, in the order they were reported.
-    fn read_dangers<S: Sink<AreasTrace>>(&mut self, now: u32, sink: &mut S) {
+    fn read_dangers<S: Sink<AreasTrace>>(&mut self, now: Tick, sink: &mut S) {
         let mut i = 0;
         while i < self.dangers.len() {
-            if now.wrapping_sub(self.dangers[i].arrive_at) >= 1 << 31 {
+            if self.dangers[i].arrive_at > now {
                 i += 1;
                 continue;
             }
@@ -834,7 +833,7 @@ impl Squad {
     fn judge<S: Sink<SquadTrace>>(
         &self,
         s: &mut Scratch,
-        now: u32,
+        now: Tick,
         centre: Pos,
         extra: &[i32],
         signal: bool,
@@ -911,7 +910,7 @@ impl Squad {
     /// Whether the active plan's trigger fires now (not after the signal).
     fn trigger_fires<S: Sink<SquadTrace>>(
         &self,
-        now: u32,
+        now: Tick,
         centre: Pos,
         rules: &mut dyn SquadRules,
         sink: &mut S,
@@ -930,7 +929,7 @@ impl Squad {
                     .iter()
                     .filter(|(m, _)| self.is_active_member(*m));
                 let any = active.clone().next().is_some();
-                any && (now.wrapping_sub(a.since) >= max_wait
+                any && (now.age(a.since) >= u64::from(max_wait)
                     || active.all(|(m, _)| a.arrived.contains(m)))
             }
             Trigger::TargetInRadius(r) => {
@@ -975,7 +974,7 @@ enum Verdict {
 /// [`Start::AfterTicks`] (else [`Start::Now`]) until [`Squad::signal`]
 /// lines it up. `None` for a goal that neither gathers nor waits for the
 /// signal.
-fn on_signal(goal: Goal, slot: &Slot, at: u32) -> Option<Goal> {
+fn on_signal(goal: Goal, slot: &Slot, at: Tick) -> Option<Goal> {
     let (pos, unchecked) = match goal.then_pos {
         Some(p) => (Some(p), goal.then_unchecked),
         None if goal.start == Start::OnSignal => (goal.pos, goal.unchecked),
@@ -1000,14 +999,11 @@ fn on_signal(goal: Goal, slot: &Slot, at: u32) -> Option<Goal> {
 /// Puts `order` on its way, due at `t` (sent at `at`). An order of the same
 /// plan still on its way to that member is replaced, and the new one comes
 /// no earlier than the replaced one would have (orders do not overtake).
-fn queue(orders: &mut Vec<(Order, u32)>, order: Order, mut t: u32, at: u32) {
+fn queue(orders: &mut Vec<(Order, Tick)>, order: Order, mut t: Tick, at: Tick) {
     orders.retain(|&(o, old)| {
         let same = o.member == order.member && o.goal.plan == order.goal.plan;
-        if same {
-            let ahead = old.wrapping_sub(at);
-            if ahead < 1 << 31 && ahead > t.wrapping_sub(at) {
-                t = old;
-            }
+        if same && old >= at && old.age(at) > t.age(at) {
+            t = old;
         }
         !same
     });

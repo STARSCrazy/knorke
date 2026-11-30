@@ -104,6 +104,7 @@ fn officer_recipe_reference_numbers() {
 #[test]
 fn lost_by_age_on_sight_ticks_equals_counter() {
     use knorke_ai::memory::{Evict, Fact, Knowledge};
+    use knorke_types::Tick;
     const EVERY: u32 = 4;
     for limit in [1, 4, 5, 33, 34, 35, 36] {
         for me in 0..EVERY {
@@ -116,23 +117,23 @@ fn lost_by_age_on_sight_ticks_equals_counter() {
                     let mut by_counter = None;
                     // v2: the age of the own fact.
                     let mut known = Knowledge::new(1, Evict::Oldest).unwrap();
-                    let fact = |t| Fact {
+                    let fact = |t: u32| Fact {
                         subject: 7,
-                        seen_at: t,
+                        seen_at: Tick(u64::from(t)),
                         ..Fact::default()
                     };
-                    known.learn(begin, fact(begin));
+                    known.learn(Tick(u64::from(begin)), fact(begin));
                     let mut by_age = None;
                     for t in begin + 1..begin + 200 {
                         if (t + me) % EVERY == 0 {
                             if t <= visible_until {
                                 unseen = 0;
-                                known.learn(t, fact(t));
+                                known.learn(Tick(u64::from(t)), fact(t));
                             } else {
                                 unseen += EVERY;
                             }
-                            let age = t.wrapping_sub(known.get(7, 0).unwrap().seen_at);
-                            if by_age.is_none() && age >= limit {
+                            let age = Tick(u64::from(t)).age(known.get(7, 0).unwrap().seen_at);
+                            if by_age.is_none() && age >= u64::from(limit) {
                                 by_age = Some(t);
                             }
                         }

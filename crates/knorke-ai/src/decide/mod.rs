@@ -6,6 +6,7 @@
 use std::cell::RefCell;
 
 use knorke_observe::{NoopSink, Sink};
+use knorke_types::{Seed, Tick};
 
 /// 1.0 in the fixed point of factors and weights.
 pub const ONE: u32 = 65535;
@@ -451,9 +452,9 @@ pub struct Decider {
     options: Vec<OptionDef>,
     combine: Combine,
     current: Option<(Candidate, u32)>,
-    now: u32,
+    now: Tick,
     window: u32,
-    memory: std::collections::VecDeque<(Candidate, u32)>,
+    memory: std::collections::VecDeque<(Candidate, Tick)>,
     order: Vec<usize>,
     values: RefCell<Vec<u32>>,
     ranked: Vec<u32>,
@@ -544,15 +545,15 @@ impl Decider {
         self.current = current.map(|c| (c, bonus));
     }
 
-    /// The game's time for the next decisions (frames, turns, seconds; it
-    /// may wrap around). Needed for cooldowns and the memory inputs.
-    pub fn set_now(&mut self, now: u32) {
+    /// The simulation time for the next decisions. Needed for cooldowns and
+    /// the memory inputs.
+    pub fn set_now(&mut self, now: Tick) {
         self.now = now;
     }
 
     /// Remembers that `candidate` was done at `now`. Only the game knows
     /// whether the chosen action really happened, so it records it.
-    pub fn record(&mut self, now: u32, candidate: Candidate) {
+    pub fn record(&mut self, now: Tick, candidate: Candidate) {
         if self.memory.len() == MEMORY_LIMIT {
             self.memory.pop_front();
         }
@@ -582,29 +583,29 @@ impl Decider {
     }
 
     /// Time since `option` (and, with `target`, on that target) was last
-    /// done at the current time, or `None` if never.
-    pub fn since(&self, option: u32, target: Option<u32>) -> Option<u32> {
+    /// done at the current time (saturating), or `None` if never.
+    pub fn since(&self, option: u32, target: Option<u32>) -> Option<u64> {
         self.memory
             .iter()
             .rev()
             .find(|(c, _)| c.option == option && target.is_none_or(|t| t == c.target))
-            .map(|&(_, at)| self.now.wrapping_sub(at))
+            .map(|&(_, at)| self.now.age(at))
     }
 
     /// How often `option` (and, with `target`, on that target) was done
     /// within the window.
     pub fn count(&self, option: u32, target: Option<u32>) -> u32 {
         let window = if self.window == 0 {
-            u32::MAX
+            u64::MAX
         } else {
-            self.window
+            u64::from(self.window)
         };
         self.memory
             .iter()
             .filter(|(c, at)| {
                 c.option == option
                     && target.is_none_or(|t| t == c.target)
-                    && self.now.wrapping_sub(*at) < window
+                    && self.now.age(*at) < window
             })
             .count() as u32
     }
@@ -676,7 +677,7 @@ impl Decider {
         let cooled = option.cooldown > 0
             && self
                 .since(candidate.option, None)
-                .is_some_and(|s| s < option.cooldown);
+                .is_some_and(|s| s < u64::from(option.cooldown));
         if cooled {
             multiply = 0;
         }
@@ -712,7 +713,7 @@ impl Decider {
         inputs: &[i32],
         stride: usize,
         pick: Pick,
-        seed: u64,
+        seed: Seed,
         scores: &mut Vec<u32>,
     ) -> Result<Option<Choice>, DecideError> {
         self.decide_traced(
@@ -735,7 +736,7 @@ impl Decider {
         candidates: &[Candidate],
         rows: &[R],
         pick: Pick,
-        seed: u64,
+        seed: Seed,
     ) -> Result<Option<Choice>, DecideError> {
         if rows.len() != candidates.len() {
             return Err(DecideError::RowLengths);
@@ -766,7 +767,7 @@ impl Decider {
         inputs: &[i32],
         stride: usize,
         pick: Pick,
-        seed: u64,
+        seed: Seed,
         scores: &mut Vec<u32>,
         sink: &mut S,
     ) -> Result<Option<Choice>, DecideError> {
@@ -833,10 +834,8 @@ pub fn compensate(product: u32, factors: usize) -> u32 {
     (p + make_up * p / one) as u32
 }
 
-use knorke_types::Seed;
-
 /// Chooses among `scores` (index = candidate). `order` is scratch space.
-pub fn choose(scores: &[u32], pick: Pick, seed: u64, order: &mut Vec<usize>) -> Option<Choice> {
+pub fn choose(scores: &[u32], pick: Pick, seed: Seed, order: &mut Vec<usize>) -> Option<Choice> {
     let top = match pick {
         Pick::Best => {
             // max_by_key keeps the last maximum; reversing keeps the first.
@@ -858,7 +857,7 @@ pub fn choose(scores: &[u32], pick: Pick, seed: u64, order: &mut Vec<usize>) -> 
     if order.is_empty() {
         return None;
     }
-    let r = Seed(seed).derive(0).0;
+    let r = seed.derive(0).0;
     let i = match pick {
         Pick::Uniform { .. } => order[(r % order.len() as u64) as usize],
         _ => {

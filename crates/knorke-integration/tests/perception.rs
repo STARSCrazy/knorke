@@ -198,7 +198,7 @@ fn stimulus(point: Pos, loudness: i32) -> Stimulus {
         loudness,
         channel: 0,
         disguise: 0,
-        at: 0,
+        at: Tick(0),
     }
 }
 
@@ -218,7 +218,17 @@ fn circle_equals_route_in_range() {
             let e = ear(&p, cell_centre(&world, Cell::new(lx, ly, 0)));
             let s = stimulus(cell_centre(&world, Cell::new(sx, sy, 0)), loud * S);
             let mut out = Vec::new();
-            let heard = hear(&world, &mut OpenAir, 1, &e, &s, None, None, &mut out, 0);
+            let heard = hear(
+                &world,
+                &mut OpenAir,
+                Tick(1),
+                &e,
+                &s,
+                None,
+                None,
+                &mut out,
+                Seed(0),
+            );
             let mut ids = Vec::new();
             route(
                 Route::InRange(i64::from(loud)),
@@ -282,13 +292,13 @@ fn flood_around_corner() {
     assert!(!hear(
         &world,
         &mut Corridor,
-        1,
+        Tick(1),
         &e,
         &s,
         None,
         None,
         &mut out,
-        0
+        Seed(0)
     ));
     // The flood goes round the corner: ten steps.
     let mut nav = Navigator::new(Topology::Square(four()), 200);
@@ -310,13 +320,13 @@ fn flood_around_corner() {
     assert!(hear(
         &world,
         &mut Corridor,
-        1,
+        Tick(1),
         &e,
         &s,
         cost,
         None,
         &mut out,
-        0
+        Seed(0)
     ));
     // Bounded by the loudness.
     let quiet = stimulus(at(0, 0), 9 * S);
@@ -456,7 +466,7 @@ fn seen_keeps_fact_pos_current() {
     let (mut known, mut alert, cfg) = memory();
     let mut aware = Awareness::default();
     for (i, x) in (2..=6).enumerate() {
-        let now = i as u32 + 1;
+        let now = Tick(i as u64 + 1);
         let mut out = Vec::new();
         let t = person(at(x, 0), 1);
         observe(&world, &mut OpenAir, now, &e, &t, &mut aware, &mut out);
@@ -482,8 +492,24 @@ fn recognition_replaces_noticed() {
     for now in 1..=20 {
         let mut out = Vec::new();
         let t = person(at(3, 0), 0);
-        observe(&world, &mut OpenAir, now, &e, &t, &mut aware, &mut out);
-        learn_percepts(&mut known, &mut alert, &cfg, now, &out, &kinds(), &quiet());
+        observe(
+            &world,
+            &mut OpenAir,
+            Tick(now),
+            &e,
+            &t,
+            &mut aware,
+            &mut out,
+        );
+        learn_percepts(
+            &mut known,
+            &mut alert,
+            &cfg,
+            Tick(now),
+            &out,
+            &kinds(),
+            &quiet(),
+        );
         match aware.stage() {
             0 => assert!(known.get(7, NOTICED).is_none() && known.get(7, SEEN).is_none()),
             1 => {
@@ -513,11 +539,27 @@ fn lost_removes_nothing() {
         let point = if now == 1 { at(3, 0) } else { at(-3, 0) };
         let mut out = Vec::new();
         let t = person(point, 1);
-        observe(&world, &mut OpenAir, now, &e, &t, &mut aware, &mut out);
+        observe(
+            &world,
+            &mut OpenAir,
+            Tick(now),
+            &e,
+            &t,
+            &mut aware,
+            &mut out,
+        );
         lost |= out.iter().any(|p| p.event == PerceptKind::Lost);
-        learn_percepts(&mut known, &mut alert, &cfg, now, &out, &kinds(), &quiet());
+        learn_percepts(
+            &mut known,
+            &mut alert,
+            &cfg,
+            Tick(now),
+            &out,
+            &kinds(),
+            &quiet(),
+        );
         let fact = known.get(7, SEEN).unwrap();
-        assert_eq!((fact.pos, fact.seen_at), ([3, 0, 0], 1));
+        assert_eq!((fact.pos, fact.seen_at), ([3, 0, 0], Tick(1)));
     }
     assert!(lost);
     assert!(known.get(7, NOTICED).is_none());
@@ -531,7 +573,7 @@ fn facts_are_whole_cells() {
     let mut aware = Awareness::default();
     let mut out = Vec::new();
     let t = person([300, 700, 0], 1);
-    observe(&world, &mut OpenAir, 1, &e, &t, &mut aware, &mut out);
+    observe(&world, &mut OpenAir, Tick(1), &e, &t, &mut aware, &mut out);
     let seen = out.iter().find(|p| p.event == PerceptKind::Seen).unwrap();
     assert_eq!(seen.point, [300, 700, 0]);
     let fact = percept_fact(seen, &kinds()).unwrap();
@@ -539,7 +581,17 @@ fn facts_are_whole_cells() {
     // A heard percept: its whole cell, the margin as strength.
     let mut heard = Vec::new();
     let s = stimulus([300, 700, 0], 8 * S);
-    hear(&world, &mut OpenAir, 1, &e, &s, None, None, &mut heard, 0);
+    hear(
+        &world,
+        &mut OpenAir,
+        Tick(1),
+        &e,
+        &s,
+        None,
+        None,
+        &mut heard,
+        Seed(0),
+    );
     let fact = percept_fact(&heard[0], &kinds()).unwrap();
     assert_eq!(
         (fact.kind, fact.pos, fact.source),
@@ -571,8 +623,8 @@ fn unplaced_percepts_learn_nothing() {
         disguised: false,
         clarity: 0,
         margin: 0,
-        arrive_at: 0,
-        at: 5,
+        arrive_at: Tick(0),
+        at: Tick(5),
     };
     assert_eq!(percept_fact(&p, &kinds()), None);
     let (mut known, mut alert, cfg) = memory();
@@ -580,10 +632,10 @@ fn unplaced_percepts_learn_nothing() {
         subject: 7,
         kind: NOTICED,
         pos: [4, 4, 0],
-        seen_at: 2,
+        seen_at: Tick(2),
         ..Fact::default()
     };
-    known.learn(2, old);
+    known.learn(Tick(2), old);
     let recognized = Percept {
         event: PerceptKind::Recognized,
         stage: 2,
@@ -594,7 +646,15 @@ fn unplaced_percepts_learn_nothing() {
         ..recognized
     };
     let all = [p, recognized, seen];
-    learn_percepts(&mut known, &mut alert, &cfg, 5, &all, &kinds(), &quiet());
+    learn_percepts(
+        &mut known,
+        &mut alert,
+        &cfg,
+        Tick(5),
+        &all,
+        &kinds(),
+        &quiet(),
+    );
     assert_eq!(known.get(7, NOTICED), Some(&old));
     assert_eq!(known.get(7, SEEN), None);
 }
@@ -611,7 +671,15 @@ fn disguised_fact_kind_or_skip() {
     };
     let mut aware = Awareness::default();
     let mut out = Vec::new();
-    observe(&world, &mut OpenAir, 1, &e, &spy, &mut aware, &mut out);
+    observe(
+        &world,
+        &mut OpenAir,
+        Tick(1),
+        &e,
+        &spy,
+        &mut aware,
+        &mut out,
+    );
     assert!(!out.is_empty() && out.iter().all(|p| p.disguised));
     let amounts = AlertAmounts {
         seen: 50,
@@ -619,7 +687,15 @@ fn disguised_fact_kind_or_skip() {
     };
     // No disguised kind: nothing learnt, no alert.
     let (mut known, mut alert, cfg) = memory();
-    learn_percepts(&mut known, &mut alert, &cfg, 1, &out, &kinds(), &amounts);
+    learn_percepts(
+        &mut known,
+        &mut alert,
+        &cfg,
+        Tick(1),
+        &out,
+        &kinds(),
+        &amounts,
+    );
     assert!(known.get(7, NOTICED).is_none() && known.get(7, SEEN).is_none());
     assert_eq!(alert.value(), 0);
     // With one: the facts go there.
@@ -627,7 +703,7 @@ fn disguised_fact_kind_or_skip() {
         disguised_kind: Some(DISGUISED),
         ..kinds()
     };
-    learn_percepts(&mut known, &mut alert, &cfg, 1, &out, &with, &amounts);
+    learn_percepts(&mut known, &mut alert, &cfg, Tick(1), &out, &with, &amounts);
     assert!(known.get(7, NOTICED).is_none() && known.get(7, SEEN).is_none());
     assert_eq!(known.get(7, DISGUISED).unwrap().pos, [3, 0, 0]);
     assert_eq!(alert.value(), 50);
@@ -650,7 +726,7 @@ fn alert_from_percepts() {
     let mut aware = Awareness::default();
     let mut out = Vec::new();
     let t = person(at(3, 0), 1);
-    observe(&world, &mut OpenAir, 1, &e, &t, &mut aware, &mut out);
+    observe(&world, &mut OpenAir, Tick(1), &e, &t, &mut aware, &mut out);
     let events: Vec<_> = out.iter().map(|p| p.event).collect();
     assert_eq!(
         events,
@@ -664,15 +740,41 @@ fn alert_from_percepts() {
     let each: Vec<_> = out.iter().map(|p| alert_amount(p, &amounts)).collect();
     assert_eq!(each, [10, 20, 7, 1]);
     let (mut known, mut alert, cfg) = memory();
-    learn_percepts(&mut known, &mut alert, &cfg, 1, &out, &kinds(), &amounts);
+    learn_percepts(
+        &mut known,
+        &mut alert,
+        &cfg,
+        Tick(1),
+        &out,
+        &kinds(),
+        &amounts,
+    );
     assert_eq!(alert.value(), 38);
-    assert_eq!(alert.update(1, &cfg), Some((0, 1)));
+    assert_eq!(alert.update(Tick(1), &cfg), Some((0, 1)));
     // A heard stimulus adds its amount.
     let mut heard = Vec::new();
     let s = stimulus(at(2, 0), 8 * S);
-    hear(&world, &mut OpenAir, 2, &e, &s, None, None, &mut heard, 0);
+    hear(
+        &world,
+        &mut OpenAir,
+        Tick(2),
+        &e,
+        &s,
+        None,
+        None,
+        &mut heard,
+        Seed(0),
+    );
     assert_eq!(alert_amount(&heard[0], &amounts), 5);
-    learn_percepts(&mut known, &mut alert, &cfg, 2, &heard, &kinds(), &amounts);
+    learn_percepts(
+        &mut known,
+        &mut alert,
+        &cfg,
+        Tick(2),
+        &heard,
+        &kinds(),
+        &amounts,
+    );
     assert_eq!(alert.value(), 43);
     assert_eq!(known.get(9, HEARD).unwrap().pos, [2, 0, 0]);
 }
@@ -695,13 +797,13 @@ fn disguised_noise_learns_no_threat() {
     hear(
         &world,
         &mut OpenAir,
-        1,
+        Tick(1),
         &e,
         &s,
         None,
         Some(&mut aware),
         &mut out,
-        0,
+        Seed(0),
     );
     let events: Vec<_> = out.iter().map(|p| p.event).collect();
     assert_eq!(events, [PerceptKind::Heard, PerceptKind::Noticed]);
@@ -713,7 +815,15 @@ fn disguised_noise_learns_no_threat() {
     };
     // No disguised kind: no fact at all, no alert.
     let (mut known, mut alert, cfg) = memory();
-    learn_percepts(&mut known, &mut alert, &cfg, 1, &out, &kinds(), &amounts);
+    learn_percepts(
+        &mut known,
+        &mut alert,
+        &cfg,
+        Tick(1),
+        &out,
+        &kinds(),
+        &amounts,
+    );
     for kind in [NOTICED, SEEN, HEARD, DISGUISED] {
         assert!(known.get(9, kind).is_none(), "kind {kind}");
     }
@@ -727,7 +837,7 @@ fn disguised_noise_learns_no_threat() {
     };
     let heard = percept_fact(&out[0], &with).unwrap();
     assert_eq!((heard.kind, heard.source), (DISGUISED, SOURCE_HEARD));
-    learn_percepts(&mut known, &mut alert, &cfg, 1, &out, &with, &amounts);
+    learn_percepts(&mut known, &mut alert, &cfg, Tick(1), &out, &with, &amounts);
     assert!(known.get(9, NOTICED).is_none());
     assert!(known.get(9, HEARD).is_none());
     assert_eq!(known.get(9, DISGUISED).unwrap().pos, [2, 0, 0]);
@@ -772,17 +882,18 @@ fn contagion_columns_feed_a_decider() {
         observe(
             &world,
             &mut OpenAir,
-            now,
+            Tick(now),
             &e,
             &comrade(cues),
             &mut aware,
             &mut out,
         );
-        memory.learn(&out, now, |_, _| true);
+        memory.learn(&out, Tick(now), |_, _| true);
         let mut row = [0; DEED_COLUMNS];
-        memory.write_columns(0, e.point, now, &mut row);
+        memory.write_columns(0, e.point, Tick(now), &mut row);
         let rows = [row, row];
-        let Some(Choice { candidate, .. }) = d.choose(&candidates, &rows, Pick::Best, 0).unwrap()
+        let Some(Choice { candidate, .. }) =
+            d.choose(&candidates, &rows, Pick::Best, Seed(0)).unwrap()
         else {
             panic!("a choice")
         };

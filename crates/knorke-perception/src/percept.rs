@@ -2,6 +2,7 @@
 //! What is perceived ([`Target`]) and what comes out ([`Percept`]).
 
 use knorke_grid::Pos;
+use knorke_types::Tick;
 
 /// Most percepts one check of one target pushes.
 pub const MAX_PERCEPTS_PER_CHECK: usize = 4;
@@ -111,8 +112,8 @@ pub struct Percept {
     pub clarity: u16,
     /// Hearing only: how clearly heard (0 otherwise).
     pub margin: i32,
-    /// Hearing only: when it arrives (0 otherwise).
-    pub arrive_at: u32,
+    /// Hearing only: when it arrives ([`Tick::ZERO`] otherwise).
+    pub arrive_at: Tick,
     /// The time of the check.
-    pub at: u32,
+    pub at: Tick,
 }

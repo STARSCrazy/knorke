@@ -4,7 +4,7 @@
 
 use knorke_grid::Pos;
 use knorke_observe::{NoopSink, Sink};
-use knorke_types::{Reader, SnapshotError, SnapshotValue, Writer};
+use knorke_types::{Reader, SnapshotError, SnapshotValue, Tick, Writer};
 
 use crate::gain::{band_of, sense, sight_range, within};
 use crate::line::sight_line;
@@ -44,11 +44,11 @@ pub struct Awareness {
     pub(crate) flags: u8,
     pub(crate) _pad: u8,
     /// Time of the last check.
-    pub(crate) last: u32,
+    pub(crate) last: Tick,
     /// When the counter reached the waiting stage.
-    pub(crate) pending_since: u32,
+    pub(crate) pending_since: Tick,
     /// Time of the last check with the target in view.
-    pub(crate) last_seen: u32,
+    pub(crate) last_seen: Tick,
     /// Cue bits reported so far.
     pub(crate) cues: u32,
 }
@@ -70,8 +70,8 @@ impl Awareness {
     }
 
     /// The time of the last check that saw the target by sight or thermal
-    /// (0 if never; a scanner contact does not count).
-    pub fn last_seen(&self) -> u32 {
+    /// ([`Tick::ZERO`] if never; a scanner contact does not count).
+    pub fn last_seen(&self) -> Tick {
         self.last_seen
     }
 
@@ -93,7 +93,7 @@ impl Awareness {
     /// starts waiting. Returns the counted stage before and after.
     pub(crate) fn settle(
         &mut self,
-        now: u32,
+        now: Tick,
         p: &SenseProfile,
         stats: Stats,
         target: u32,
@@ -124,7 +124,7 @@ impl Awareness {
             if was <= from {
                 self.pending_since = now;
             }
-            if now.wrapping_sub(self.pending_since) >= u32::from(stats.reaction_ticks) {
+            if now.age(self.pending_since) >= u64::from(stats.reaction_ticks) {
                 self.stage = pending;
             }
         }
@@ -158,7 +158,7 @@ impl Awareness {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn raise_heard(
         &mut self,
-        now: u32,
+        now: Tick,
         p: &SenseProfile,
         stats: Stats,
         margin: i64,
@@ -182,7 +182,7 @@ impl Awareness {
 pub fn observe(
     world: &World,
     map: &mut impl SenseMap,
-    now: u32,
+    now: Tick,
     eye: &Eye,
     target: &Target,
     aware: &mut Awareness,
@@ -193,7 +193,7 @@ pub fn observe(
 
 /// One check of one observer–target pair, in the fixed steps:
 ///
-/// 1. **Credit** `min(now - aware.last, check_interval)` (wrapping time);
+/// 1. **Credit** `min(now.age(aware.last), check_interval)` (saturating time);
 ///    skipped time is never paid back. A zeroed `Awareness` has `last` 0:
 ///    start your clock at 1, or the first check at tick 0 credits nothing.
 /// 2. **Geometry**: within `range * sight_scale / 256` and inside a band.
@@ -238,7 +238,7 @@ pub fn observe(
 pub fn observe_traced(
     world: &World,
     map: &mut impl SenseMap,
-    now: u32,
+    now: Tick,
     eye: &Eye,
     target: &Target,
     aware: &mut Awareness,
@@ -247,10 +247,7 @@ pub fn observe_traced(
 ) {
     let p = eye.profile;
     let id = target.id;
-    let credit = u64::from(
-        now.wrapping_sub(aware.last)
-            .min(u32::from(p.check_interval.max(1))),
-    );
+    let credit = now.age(aware.last).min(u64::from(p.check_interval.max(1)));
     aware.last = now;
     let mut disguised = target.disguise > 0 && !aware.seen_through();
     let mask = |disguised: bool| if disguised { eye.disguise.hides } else { 0 };
@@ -295,7 +292,7 @@ pub fn observe_traced(
     };
     if seen {
         aware.last_seen = now;
-    } else if now.wrapping_sub(aware.last_seen) >= u32::from(p.hold) {
+    } else if now.age(aware.last_seen) >= u64::from(p.hold) {
         // A scanner contact keeps it noticed, never more.
         let floor = if found.scan > 0 { next.min(notice) } else { 0 };
         next = next
@@ -361,7 +358,7 @@ pub fn observe_traced(
             disguised,
             clarity,
             margin: 0,
-            arrive_at: 0,
+            arrive_at: Tick::ZERO,
             at: now,
         });
     };

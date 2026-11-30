@@ -214,7 +214,7 @@ fn show(inputs: &DeedInputs) -> String {
     } else {
         (inputs.nearest / CELL).to_string()
     };
-    let since = if inputs.since == u32::MAX {
+    let since = if inputs.since == u64::MAX {
         "-".to_string()
     } else {
         inputs.since.to_string()
@@ -272,6 +272,7 @@ pub fn run_scene(grid: Grid) -> Scene {
     let stop = centre(&world, STOP);
 
     for t in 0..END {
+        let now = Tick(u64::from(t));
         let intruder = [(from[0] + west * t as i32 / 4).max(stop[0]), from[1], 0];
         let mut snapshot = [[0; 3]; GUARDS + 1];
         snapshot[..GUARDS].copy_from_slice(&point);
@@ -327,7 +328,7 @@ pub fn run_scene(grid: Grid) -> Scene {
             look(
                 &world,
                 &mut map,
-                t,
+                now,
                 &eye,
                 &targets,
                 &mut aware[g],
@@ -341,7 +342,7 @@ pub fn run_scene(grid: Grid) -> Scene {
                     onsets.push((ally, deed));
                 }
             });
-            memory[g].learn_traced(&percepts, t, |subject, _| subject != INTRUDER, &mut sink);
+            memory[g].learn_traced(&percepts, now, |subject, _| subject != INTRUDER, &mut sink);
             for (ally, deed) in onsets {
                 scene.events.push((
                     t,
@@ -366,18 +367,18 @@ pub fn run_scene(grid: Grid) -> Scene {
             let mut row = [0i32; ROW];
             row[SEES] = i32::from(sees);
             row[GRENADE] = i32::from(t == GRENADE_AT && point[g] == centre(&world, GRENADE_CELL));
-            memory[g].write_columns(DEED_ATTACK, point[g], t, &mut row[ATTACK_COLS..]);
-            memory[g].write_columns(DEED_FLEE, point[g], t, &mut row[FLEE_COLS..]);
+            memory[g].write_columns(DEED_ATTACK, point[g], now, &mut row[ATTACK_COLS..]);
+            memory[g].write_columns(DEED_FLEE, point[g], now, &mut row[FLEE_COLS..]);
             let rows = [row; 5];
             let choice = decider
-                .choose(&candidates, &rows, Pick::Best, 0)
+                .choose(&candidates, &rows, Pick::Best, Seed(0))
                 .expect("valid rows")
                 .expect("hold is always possible");
             let new = candidates[choice.candidate].option;
             if new != act[g] {
                 chosen[g] = new;
                 let deed = if new >= FLEE { DEED_FLEE } else { DEED_ATTACK };
-                let inputs = memory[g].inputs(deed, point[g], t);
+                let inputs = memory[g].inputs(deed, point[g], now);
                 scene.events.push((
                     t,
                     Event::Act {

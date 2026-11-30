@@ -158,7 +158,7 @@ impl Simulation for Scene {
             }
         }
         // Clock starts at 1 (a zeroed Awareness was last checked at 0).
-        let now = tick.0 as u32 + 1;
+        let now = tick.next();
         let world = World::square(S);
         let eye = Eye {
             id: 1,

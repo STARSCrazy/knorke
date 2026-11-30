@@ -171,7 +171,7 @@ impl Simulation for Post {
     }
 
     fn step(&mut self, tick: Tick, commands: &[Cmd]) {
-        let now = tick.0 as u32 + 1;
+        let now = tick.next();
         let g = &mut self.guard;
         for c in commands {
             match *c {
@@ -254,7 +254,7 @@ impl Simulation for Post {
         let mut due = Vec::new();
         g.radio.due(now, &mut due);
         for m in due {
-            let _ = g.inbox.push(m, now + 4);
+            let _ = g.inbox.push(m, now.after(4));
         }
         let mut told = Vec::new();
         g.inbox.take_due(now, &mut told);
@@ -363,8 +363,8 @@ fn restore_rejects_inconsistent_state() {
     Writer::new(&mut bytes).put(&post.guard.mind);
     let back: StateMachine = Reader::new(&bytes).get().unwrap();
     assert_eq!(back.state(), PATROL);
-    // `current` is the second-to-last u32: point it past the three states.
-    let at = bytes.len() - 8;
+    // `current` is the u32 before the trailing `entered` tick: point it past the three states.
+    let at = bytes.len() - 12;
     bytes[at..at + 4].copy_from_slice(&7u32.to_le_bytes());
     assert!(Reader::new(&bytes).get::<StateMachine>().is_err());
 

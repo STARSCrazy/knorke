@@ -30,7 +30,7 @@ fn at_stage(p: &SenseProfile, stage: u8) -> Awareness {
 /// One traced `look`; the `Picked` records as `(id, why)`.
 #[allow(clippy::too_many_arguments)]
 fn picked(
-    now: u32,
+    now: Tick,
     eye: &Eye,
     targets: &[Target],
     aware: &mut [Awareness],
@@ -81,7 +81,7 @@ fn look_order() {
     let mut attention = Attention::default();
     let mut out = Vec::new();
     let first = picked(
-        0,
+        Tick(0),
         &eye(&p),
         &crowd(6),
         &mut [Awareness::default(); 6],
@@ -101,7 +101,7 @@ fn look_order() {
     aware2[1] = at_stage(&p, 1);
     aware2[4] = at_stage(&p, 2);
     let order = picked(
-        1,
+        Tick(1),
         &eye(&p),
         &targets,
         &mut aware2,
@@ -138,7 +138,7 @@ fn instant_ignores_budget() {
     };
     let mut out = Vec::new();
     let order = picked(
-        1,
+        Tick(1),
         &eye(&p),
         &targets,
         &mut aware,
@@ -169,7 +169,7 @@ fn cursor_wraps() {
     for now in 1..=3 {
         let mut out = Vec::new();
         let order = picked(
-            now,
+            Tick(now),
             &eye(&p),
             &targets,
             &mut aware,
@@ -184,7 +184,7 @@ fn cursor_wraps() {
 }
 
 /// Ticks until target 0 is noticed under `look` with `budget`.
-fn ticks_to_notice(targets: &[Target], budget: Budget) -> u32 {
+fn ticks_to_notice(targets: &[Target], budget: Budget) -> u64 {
     let p = SenseProfile::human(S);
     let mut aware = vec![Awareness::default(); targets.len()];
     let mut attention = Attention::default();
@@ -193,7 +193,7 @@ fn ticks_to_notice(targets: &[Target], budget: Budget) -> u32 {
         look(
             &square(),
             &mut OpenAir,
-            now,
+            Tick(now),
             &eye(&p),
             targets,
             &mut aware,
@@ -240,12 +240,23 @@ fn look_empty_and_zero_budget() {
         instant_cap: 4,
     };
     let mut out = Vec::new();
-    assert!(picked(1, &eye(&p), &[], &mut [], &mut attention, budget, &mut out).is_empty());
+    assert!(
+        picked(
+            Tick(1),
+            &eye(&p),
+            &[],
+            &mut [],
+            &mut attention,
+            budget,
+            &mut out
+        )
+        .is_empty()
+    );
     assert!(out.is_empty());
     let targets = crowd(3);
     let mut aware = [Awareness::default(); 3];
     let order = picked(
-        1,
+        Tick(1),
         &eye(&p),
         &targets,
         &mut aware,
@@ -274,7 +285,7 @@ fn look_aware_shorter_than_targets() {
     let targets = crowd(3);
     let mut aware = [Awareness::default(); 1];
     let order = picked(
-        1,
+        Tick(1),
         &eye(&p),
         &targets,
         &mut aware,
@@ -324,7 +335,7 @@ fn skipped_emitted_only_when_enabled() {
         look_traced(
             &square(),
             &mut OpenAir,
-            1,
+            Tick(1),
             &eye(&p),
             &targets,
             aware,
@@ -340,7 +351,7 @@ fn skipped_emitted_only_when_enabled() {
         look_traced(
             &square(),
             &mut OpenAir,
-            1,
+            Tick(1),
             &eye(&p),
             &targets,
             aware,
@@ -363,7 +374,7 @@ fn skipped_emitted_only_when_enabled() {
         look(
             &square(),
             &mut OpenAir,
-            1,
+            Tick(1),
             &eye(&p),
             &targets,
             aware,
@@ -390,7 +401,7 @@ fn observe_does_not_touch_attention() {
     look(
         &square(),
         &mut OpenAir,
-        1,
+        Tick(1),
         &eye(&p),
         &targets,
         &mut aware,
@@ -401,7 +412,7 @@ fn observe_does_not_touch_attention() {
     let before = attention;
     assert_eq!(before.cursor(), 3);
     for now in 2..10 {
-        check(now, &eye(&p), &targets[4], &mut aware[4]);
+        check(Tick(now), &eye(&p), &targets[4], &mut aware[4]);
     }
     assert_eq!(attention, before);
 }
@@ -432,7 +443,7 @@ fn look_trace_equals_plain() {
         look(
             &square(),
             &mut OpenAir,
-            now,
+            Tick(now),
             &eye(&p),
             &targets,
             &mut a,
@@ -443,7 +454,7 @@ fn look_trace_equals_plain() {
         look_traced(
             &square(),
             &mut OpenAir,
-            now,
+            Tick(now),
             &eye(&p),
             &targets,
             &mut b,

@@ -202,6 +202,7 @@ pub fn run_scene() -> Vec<Row> {
     ];
     let mut rows = Vec::new();
     for tick in 0..END {
+        let now = Tick(u64::from(tick));
         for g in &mut guards {
             // What the guard sees goes into its own knowledge, and a
             // guard that sees the attacker goes for it.
@@ -209,25 +210,25 @@ pub fn run_scene() -> Vec<Row> {
                 && chebyshev(g.pos, at) <= SIGHT
             {
                 g.knowledge.learn(
-                    tick,
+                    now,
                     Fact {
                         subject: ATTACKER,
                         kind: SEEN,
                         pos: at,
-                        seen_at: tick,
+                        seen_at: now,
                         data: 1,
                         ..Fact::default()
                     },
                 );
                 if !g.mission.in_detour() && !g.mission.returning() {
                     g.mission
-                        .detour(tick, Detour::Engage(ATTACKER), &g.knowledge);
+                        .detour(now, Detour::Engage(ATTACKER), &g.knowledge);
                 }
             }
             // Only B is told about the theft.
             if tick == THEFT_AT && g.name == 'B' {
                 g.knowledge.learn(
-                    tick,
+                    now,
                     Fact {
                         subject: ITEM,
                         kind: STOLEN_KIND,
@@ -236,19 +237,19 @@ pub fn run_scene() -> Vec<Row> {
                     },
                 );
                 g.knowledge.learn(
-                    tick,
+                    now,
                     Fact {
                         subject: THIEF,
                         kind: SEEN,
                         pos: THIEF_AT,
-                        seen_at: tick,
+                        seen_at: now,
                         data: 1,
                         ..Fact::default()
                     },
                 );
             }
             let pos = g.pos;
-            let out = g.mission.tick(tick, pos, &g.knowledge, 0);
+            let out = g.mission.tick(now, pos, &g.knowledge, 0);
             let action = out.action;
             let events = out.events().to_vec();
             rows.push(Row {

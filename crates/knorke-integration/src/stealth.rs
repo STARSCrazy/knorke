@@ -395,7 +395,7 @@ pub struct GuardState {
     aware: Awareness,
     attention: Attention,
     /// Where and when it last saw the intruder.
-    clue: Option<(Cell, u32)>,
+    clue: Option<(Cell, Tick)>,
 }
 
 /// Everything a tick changes. One snapshot section; what the scene fixed (posts, names) is
@@ -551,7 +551,7 @@ fn walk_intruder(world: &mut World, _: Tick) {
 }
 
 fn guards_look(world: &mut World, tick: Tick) {
-    let now = tick.0 as u32;
+    let now = tick;
     let a = &mut world.actors;
     let target = Target {
         id: INTRUDER_ID,
@@ -600,13 +600,13 @@ fn guards_look(world: &mut World, tick: Tick) {
 }
 
 fn guards_decide(world: &mut World, tick: Tick) {
-    let now = tick.0 as u32;
+    let now = tick;
     let a = &mut world.actors;
     for (i, g) in a.guards.iter_mut().enumerate() {
         let mut flags = 0;
         match g.clue {
             Some((_, at)) if at == now => flags |= F_SEES,
-            Some((_, at)) if now - at >= g.give_up_after => flags |= F_LOST,
+            Some((_, at)) if now.age(at) >= u64::from(g.give_up_after) => flags |= F_LOST,
             _ => {}
         }
         if g.cell == g.post {

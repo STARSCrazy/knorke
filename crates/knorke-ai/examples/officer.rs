@@ -20,6 +20,7 @@ use knorke_ai::memory::{
     SOURCE_OWN, SOURCE_TOLD, Sine, Timers, points_around, route,
 };
 use knorke_ai::state::{StateMachine, Transition};
+use knorke_types::Tick;
 
 /// State: nothing to do.
 pub const IDLE: u32 = 0;
@@ -40,10 +41,10 @@ const F_GIVE_UP: u64 = 8;
 pub const ACTOR: u32 = 7;
 /// Kind of fact: "the actor was seen here".
 const SEEN: u32 = 1;
-const CRIME_TICK: u32 = 1;
-const VISIBLE_UNTIL: u32 = 40;
+const CRIME_TICK: u64 = 1;
+const VISIBLE_UNTIL: u64 = 40;
 const SPEED: i32 = 16;
-const SIGHT_EVERY: u32 = 4;
+const SIGHT_EVERY: u64 = 4;
 const LOST_AT: u32 = 34;
 const STALL_TICKS: u32 = 85;
 const STALL_GAIN: i32 = 0x80;
@@ -71,7 +72,7 @@ pub enum Event {
     /// An officer changed state.
     State {
         /// Tick.
-        t: u32,
+        t: u64,
         /// Officer index.
         officer: u32,
         /// State left.
@@ -82,21 +83,21 @@ pub enum Event {
     /// An officer started a call.
     RadioSent {
         /// Tick.
-        t: u32,
+        t: u64,
         /// Officer index.
         officer: u32,
     },
     /// A call was delivered.
     Helpers {
         /// Tick.
-        t: u32,
+        t: u64,
         /// Helpers chosen, nearest first.
         ids: [u32; HELPERS],
     },
     /// The table forgot an id.
     Forgotten {
         /// Tick.
-        t: u32,
+        t: u64,
         /// Id forgotten.
         id: u32,
     },
@@ -133,12 +134,12 @@ fn pattern() -> PointPattern {
 }
 
 /// "The actor was seen at `pos` at `t`", by the officer itself.
-fn seen(pos: Pos, t: u32) -> Fact {
+fn seen(pos: Pos, t: u64) -> Fact {
     Fact {
         subject: ACTOR,
         kind: SEEN,
         pos,
-        seen_at: t,
+        seen_at: Tick(t),
         source: SOURCE_OWN,
         ..Fact::default()
     }
@@ -159,7 +160,7 @@ fn walk(from: Pos, to: Pos) -> Pos {
 }
 
 /// The actor runs along +x, then hides at `VISIBLE_UNTIL`.
-fn actor_at(t: u32) -> Pos {
+fn actor_at(t: u64) -> Pos {
     [4000 + 8 * t.min(VISIBLE_UNTIL) as i32, 4000, 0]
 }
 
@@ -199,26 +200,30 @@ fn begin_search(o: &mut Officer, me: u32, centre: Pos, look: u32) {
 }
 
 /// Starts a call if the report is due and the radio accepts it.
-fn report(o: &mut Officer, me: u32, at: Pos, t: u32, ev: &mut Vec<Event>) {
+fn report(o: &mut Officer, me: u32, at: Pos, t: u64, ev: &mut Vec<Event>) {
     let call = Message {
         kind: SEEN,
         subject: ACTOR,
         pos: at,
-        seen_at: t,
+        seen_at: Tick(t),
         sender: me,
         // A radio call is lost when its sender is gone (the game calls
         // `Outbox::sender_gone`); nobody leaves in this scene.
         keep_if_sender_gone: 0,
         ..Message::default()
     };
-    if o.report.due(t, REPORT_EVERY) && o.radio.post(t, call, RADIO_DELAY, RADIO_COOLDOWN).is_ok() {
-        o.report.mark(t);
+    if o.report.due(Tick(t), REPORT_EVERY)
+        && o.radio
+            .post(Tick(t), call, RADIO_DELAY, RADIO_COOLDOWN)
+            .is_ok()
+    {
+        o.report.mark(Tick(t));
         ev.push(Event::RadioSent { t, officer: me });
     }
 }
 
 /// Runs the scene for ticks `1 ..= end` and returns what happened.
-pub fn run_scene(end: u32) -> Vec<Event> {
+pub fn run_scene(end: u64) -> Vec<Event> {
     let mut ev = Vec::new();
     let mut table = Knowledge::new(TABLE_SIZE, Evict::Oldest).unwrap();
     let mut officers = [
@@ -231,7 +236,7 @@ pub fn run_scene(end: u32) -> Vec<Event> {
     let mut calls = Vec::new();
     for t in 1..=end {
         let actor = actor_at(t);
-        table.expire(t, FORGET_TICKS, |f| {
+        table.expire(Tick(t), FORGET_TICKS, |f| {
             ev.push(Event::Forgotten { t, id: f.subject });
             for o in officers.iter_mut() {
                 o.known.remove_subject(f.subject);
@@ -242,13 +247,13 @@ pub fn run_scene(end: u32) -> Vec<Event> {
             let sees = me == 0 && t <= VISIBLE_UNTIL;
             let o = &mut officers[i];
             let mut flags = 0;
-            if t == CRIME_TICK && sees && !o.ignore.active(ACTOR, t) {
+            if t == CRIME_TICK && sees && !o.ignore.active(ACTOR, Tick(t)) {
                 // Witness: remember, report at once, chase.
-                table.learn(t, seen(actor, t));
-                o.known.learn(t, seen(actor, t));
+                table.learn(Tick(t), seen(actor, t));
+                o.known.learn(Tick(t), seen(actor, t));
                 report(o, me, actor, t, &mut ev);
-                o.progress.start(cheb(o.pos, actor), t);
-                let c = o.sm.set_state(CHASE, t).unwrap();
+                o.progress.start(cheb(o.pos, actor), Tick(t));
+                let c = o.sm.set_state(CHASE, Tick(t)).unwrap();
                 ev.push(Event::State {
                     t,
                     officer: me,
@@ -259,26 +264,26 @@ pub fn run_scene(end: u32) -> Vec<Event> {
                 // "Lost" is the age of the own fact, checked only on sight
                 // ticks; that equals a counter of missed sight ticks.
                 let mut lost = false;
-                if (t + me).is_multiple_of(SIGHT_EVERY) {
+                if (t + u64::from(me)).is_multiple_of(SIGHT_EVERY) {
                     if sees {
-                        o.known.learn(t, seen(actor, t));
-                        table.learn(t, seen(actor, t));
+                        o.known.learn(Tick(t), seen(actor, t));
+                        table.learn(Tick(t), seen(actor, t));
                         report(o, me, actor, t, &mut ev);
                     }
-                    lost = t.wrapping_sub(target(o).unwrap().seen_at) >= LOST_AT;
+                    lost = Tick(t).age(target(o).unwrap().seen_at) >= u64::from(LOST_AT);
                 }
                 let last = target(o).unwrap().pos;
                 let d = cheb(o.pos, last);
                 if lost {
                     flags |= F_LOST;
                 } else if d >= CLOSE {
-                    o.progress.update(d, t, STALL_GAIN);
-                    if o.progress.stalled(t, STALL_TICKS) {
-                        o.ignore.set(ACTOR, t, IGNORE_TICKS);
+                    o.progress.update(d, Tick(t), STALL_GAIN);
+                    if o.progress.stalled(Tick(t), STALL_TICKS) {
+                        o.ignore.set(ACTOR, Tick(t), IGNORE_TICKS);
                         flags |= F_STALLED;
                     }
                 } else {
-                    o.progress.start(d, t);
+                    o.progress.start(d, Tick(t));
                 }
                 o.pos = walk(o.pos, last);
             } else if let Some(s) = o.search.as_mut() {
@@ -296,7 +301,7 @@ pub fn run_scene(end: u32) -> Vec<Event> {
                     }
                 }
             }
-            if let Some(c) = o.sm.update(t, flags) {
+            if let Some(c) = o.sm.update(Tick(t), flags) {
                 ev.push(Event::State {
                     t,
                     officer: me,
@@ -313,7 +318,7 @@ pub fn run_scene(end: u32) -> Vec<Event> {
                         let s = o.search.as_mut().unwrap();
                         if s.step >= LAST_STEP || s.searched >= SEARCH_TOTAL {
                             o.search = None;
-                            let back = o.sm.set_state(IDLE, t).unwrap();
+                            let back = o.sm.set_state(IDLE, Tick(t)).unwrap();
                             ev.push(Event::State {
                                 t,
                                 officer: me,
@@ -335,7 +340,7 @@ pub fn run_scene(end: u32) -> Vec<Event> {
             // officers free at that moment, measured from where the call was
             // made. The message is refreshed first, so they search where the
             // sender now thinks the actor is.
-            officers[i].radio.due(t, &mut calls);
+            officers[i].radio.due(Tick(t), &mut calls);
             for mut call in calls.drain(..) {
                 let origin = (call.pos[0], call.pos[1]);
                 if let Some(f) = target(&officers[i]) {
@@ -362,10 +367,10 @@ pub fn run_scene(end: u32) -> Vec<Event> {
                 for &h in &picked {
                     let c = &mut officers[h as usize];
                     // Learning by radio does not refresh the shared table.
-                    c.known.learn_message(t, &call, SOURCE_TOLD);
-                    c.report.mark(t);
+                    c.known.learn_message(Tick(t), &call, SOURCE_TOLD);
+                    c.report.mark(Tick(t));
                     begin_search(c, h, call.pos, LOOK_SENT);
-                    let ch = c.sm.set_state(WALK, t).unwrap();
+                    let ch = c.sm.set_state(WALK, Tick(t)).unwrap();
                     ev.push(Event::State {
                         t,
                         officer: h,

@@ -84,10 +84,11 @@ pub fn points_around(agent: u32, step: usize, centre: Pos, pattern: &PointPatter
 /// to the other side and back.
 pub const LOOK_OFFSETS: [i32; 8] = [0, 32, 64, 32, 0, -32, -64, -32];
 
-/// Heading `elapsed` ticks into looking around from `base`: plus
+/// Heading `elapsed` ticks (an age, e.g. [`Tick::age`](knorke_types::Tick::age))
+/// into looking around from `base`: plus
 /// `offsets[elapsed / step_ticks]`, or plus nothing once past the end. The
 /// result is a heading `0 ..= 255`. A `step_ticks` of 0 counts as 1.
-pub fn sweep_heading(base: i32, elapsed: u32, step_ticks: u32, offsets: &[i32]) -> i32 {
-    let i = (elapsed / step_ticks.max(1)) as usize;
+pub fn sweep_heading(base: i32, elapsed: u64, step_ticks: u32, offsets: &[i32]) -> i32 {
+    let i = usize::try_from(elapsed / u64::from(step_ticks.max(1))).unwrap_or(usize::MAX);
     base.wrapping_add(offsets.get(i).copied().unwrap_or(0)) & 0xff
 }

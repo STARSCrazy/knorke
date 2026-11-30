@@ -1,6 +1,6 @@
 // Ported from Sagax (https://github.com/STARSCrazy/sagax), revision fab00c0, crates/sagax-decide/src/memory/messages.rs.
 use knorke_observe::{NoopSink, Sink};
-use knorke_types::{Reader, SnapshotError, SnapshotValue, Writer};
+use knorke_types::{Reader, SnapshotError, SnapshotValue, Tick, Writer};
 
 use super::{Fact, Pos, ZeroCapacity};
 
@@ -19,7 +19,7 @@ pub struct Message {
     /// Where the subject was.
     pub pos: Pos,
     /// When the subject was observed.
-    pub seen_at: u32,
+    pub seen_at: Tick,
     /// Free for the game.
     pub strength: u32,
     /// Free for the game.
@@ -63,8 +63,8 @@ pub enum MessageTrace {
     Posted {
         /// The message.
         msg: Message,
-        /// When it becomes due (`now + delay`, wrapping).
-        due_at: u32,
+        /// When it becomes due (`now + delay`).
+        due_at: Tick,
     },
     /// [`Outbox::post`] refused the message.
     Refused {
@@ -78,7 +78,7 @@ pub enum MessageTrace {
         /// The message.
         msg: Message,
         /// When it may be taken.
-        arrive_at: u32,
+        arrive_at: Tick,
     },
     /// A message was lost: a full inbox dropped it (the one arriving latest,
     /// or the new one), or [`Outbox::sender_gone`] did.
@@ -96,7 +96,7 @@ pub enum MessageTrace {
 #[derive(Clone, Copy, Debug)]
 struct Posted {
     msg: Message,
-    at: u32,
+    at: Tick,
     delay: u32,
 }
 
@@ -106,7 +106,7 @@ struct Posted {
 pub struct Outbox {
     items: Vec<Posted>,
     capacity: usize,
-    last_post: Option<u32>,
+    last_post: Option<Tick>,
 }
 
 impl Outbox {
@@ -128,7 +128,7 @@ impl Outbox {
     /// `cooldown` old. The first post never waits for the cooldown.
     pub fn post(
         &mut self,
-        now: u32,
+        now: Tick,
         msg: Message,
         delay: u32,
         cooldown: u32,
@@ -140,7 +140,7 @@ impl Outbox {
     /// [`MessageTrace::Refused`].
     pub fn post_traced<S: Sink<MessageTrace>>(
         &mut self,
-        now: u32,
+        now: Tick,
         msg: Message,
         delay: u32,
         cooldown: u32,
@@ -149,7 +149,7 @@ impl Outbox {
         let refused = if self.items.len() >= self.capacity {
             Some(Refused::Full)
         } else if let Some(last) = self.last_post
-            && now.wrapping_sub(last) < cooldown
+            && now.age(last) < u64::from(cooldown)
         {
             Some(Refused::Cooldown)
         } else {
@@ -170,7 +170,7 @@ impl Outbox {
         if sink.enabled() {
             sink.emit(MessageTrace::Posted {
                 msg,
-                due_at: now.wrapping_add(delay),
+                due_at: now.after(u64::from(delay)),
             });
         }
         Ok(())
@@ -178,7 +178,7 @@ impl Outbox {
 
     /// Moves every message whose age is at least its own delay to the end of
     /// `out`, in post order.
-    pub fn due(&mut self, now: u32, out: &mut Vec<Message>) {
+    pub fn due(&mut self, now: Tick, out: &mut Vec<Message>) {
         self.due_traced(now, out, &mut NoopSink);
     }
 
@@ -186,7 +186,7 @@ impl Outbox {
     /// message moved.
     pub fn due_traced<S: Sink<MessageTrace>>(
         &mut self,
-        now: u32,
+        now: Tick,
         out: &mut Vec<Message>,
         sink: &mut S,
     ) {
@@ -195,7 +195,7 @@ impl Outbox {
 
     /// Like [`Outbox::due`], but moves at most `max` messages (the first in
     /// post order); the rest stay pending, due or not.
-    pub fn due_max(&mut self, now: u32, max: usize, out: &mut Vec<Message>) {
+    pub fn due_max(&mut self, now: Tick, max: usize, out: &mut Vec<Message>) {
         self.due_max_traced(now, max, out, &mut NoopSink);
     }
 
@@ -203,14 +203,14 @@ impl Outbox {
     /// each message moved.
     pub fn due_max_traced<S: Sink<MessageTrace>>(
         &mut self,
-        now: u32,
+        now: Tick,
         max: usize,
         out: &mut Vec<Message>,
         sink: &mut S,
     ) {
         let mut moved = 0;
         self.items.retain(|p| {
-            let due = moved < max && now.wrapping_sub(p.at) >= p.delay;
+            let due = moved < max && now.age(p.at) >= u64::from(p.delay);
             if due {
                 out.push(p.msg);
                 moved += 1;
@@ -252,17 +252,16 @@ impl Outbox {
 }
 
 /// The arrival time of a message sent at `now`: `now + base + distance *
-/// per_unit`, wrapping.
-pub fn arrival(now: u32, base: u32, distance: u32, per_unit: u32) -> u32 {
-    now.wrapping_add(base)
-        .wrapping_add(distance.wrapping_mul(per_unit))
+/// per_unit`, saturating.
+pub fn arrival(now: Tick, base: u32, distance: u32, per_unit: u32) -> Tick {
+    now.after(u64::from(base) + u64::from(distance) * u64::from(per_unit))
 }
 
 /// The messages on their way to one receiver, each with its arrival time.
 /// Fixed capacity.
 #[derive(Clone, Debug)]
 pub struct Inbox {
-    items: Vec<(Message, u32)>,
+    items: Vec<(Message, Tick)>,
     capacity: usize,
 }
 
@@ -281,12 +280,9 @@ impl Inbox {
     /// Adds `msg`, to be taken from `arrive_at` on. When full, the message
     /// that arrives latest (a tie: the later slot) is dropped if the new one
     /// arrives strictly earlier, and the new one is appended (true);
-    /// otherwise the new one is refused (false). Arrival times are compared
-    /// by their wrapping difference as a signed number, so a wrapped clock
-    /// works as long as all stored arrivals lie within a window narrower than
-    /// 2^31 (the same assumption as [`Inbox::take_due`]).
+    /// otherwise the new one is refused (false).
     #[must_use]
-    pub fn push(&mut self, msg: Message, arrive_at: u32) -> bool {
+    pub fn push(&mut self, msg: Message, arrive_at: Tick) -> bool {
         self.push_traced(msg, arrive_at, &mut NoopSink)
     }
 
@@ -297,21 +293,17 @@ impl Inbox {
     pub fn push_traced<S: Sink<MessageTrace>>(
         &mut self,
         msg: Message,
-        arrive_at: u32,
+        arrive_at: Tick,
         sink: &mut S,
     ) -> bool {
-        // True if `a` arrives strictly before `b`.
-        fn before(a: u32, b: u32) -> bool {
-            (a.wrapping_sub(b) as i32) < 0
-        }
         if self.items.len() >= self.capacity {
             let mut latest = 0;
             for (i, it) in self.items.iter().enumerate().skip(1) {
-                if !before(it.1, self.items[latest].1) {
+                if it.1 >= self.items[latest].1 {
                     latest = i;
                 }
             }
-            if !before(arrive_at, self.items[latest].1) {
+            if arrive_at >= self.items[latest].1 {
                 if sink.enabled() {
                     sink.emit(MessageTrace::Dropped { msg });
                 }
@@ -330,9 +322,8 @@ impl Inbox {
     }
 
     /// Moves every message whose arrival time has come
-    /// (`now.wrapping_sub(arrive_at) < 2^31`) to the end of `out`, in push
-    /// order.
-    pub fn take_due(&mut self, now: u32, out: &mut Vec<Message>) {
+    /// (`arrive_at <= now`) to the end of `out`, in push order.
+    pub fn take_due(&mut self, now: Tick, out: &mut Vec<Message>) {
         self.take_due_traced(now, out, &mut NoopSink);
     }
 
@@ -340,7 +331,7 @@ impl Inbox {
     /// each message moved.
     pub fn take_due_traced<S: Sink<MessageTrace>>(
         &mut self,
-        now: u32,
+        now: Tick,
         out: &mut Vec<Message>,
         sink: &mut S,
     ) {
@@ -349,7 +340,7 @@ impl Inbox {
 
     /// Like [`Inbox::take_due`], but moves at most `max` messages (the first
     /// in push order); the rest stay, due or not.
-    pub fn take_due_max(&mut self, now: u32, max: usize, out: &mut Vec<Message>) {
+    pub fn take_due_max(&mut self, now: Tick, max: usize, out: &mut Vec<Message>) {
         self.take_due_max_traced(now, max, out, &mut NoopSink);
     }
 
@@ -357,14 +348,14 @@ impl Inbox {
     /// for each message moved.
     pub fn take_due_max_traced<S: Sink<MessageTrace>>(
         &mut self,
-        now: u32,
+        now: Tick,
         max: usize,
         out: &mut Vec<Message>,
         sink: &mut S,
     ) {
         let mut moved = 0;
         self.items.retain(|(m, at)| {
-            let due = moved < max && now.wrapping_sub(*at) < 1 << 31;
+            let due = moved < max && *at <= now;
             if due {
                 out.push(*m);
                 moved += 1;

@@ -63,7 +63,7 @@ const INTRUDER: u32 = 99;
 /// Fact kind of the intruder.
 const ENEMY: u32 = 1;
 const SKILL: u8 = 192;
-const SEED: u64 = 7;
+const SEED: Seed = Seed(7);
 /// The guards: id, x, y. Guard 1 leads.
 /// Guard 4 stands behind the short wall at x = 17: the leader cannot see
 /// it, so no hand sign reaches it.
@@ -205,7 +205,7 @@ impl SquadRules for AmbushRules {
         (id == HAND_SIGNS && sees_sign(&self.walls, ctx.from, ctx.to)).then_some(1)
     }
 
-    fn trigger(&mut self, id: u32, _view: &SquadView<'_>, _now: u32) -> bool {
+    fn trigger(&mut self, id: u32, _view: &SquadView<'_>, _now: Tick) -> bool {
         id == KILL_ZONE && in_kill_zone(self.intruder)
     }
 
@@ -213,7 +213,7 @@ impl SquadRules for AmbushRules {
         &mut self,
         _view: &SquadView<'_>,
         msg: &Message,
-        _now: u32,
+        _now: Tick,
         _actions: &mut ReportActions<'_>,
     ) {
         if msg.kind == REPORT_SEEN {
@@ -346,6 +346,7 @@ pub fn run_scene(scene_b: bool, end: u32) -> Scene {
     let mut walks = [Walk::default(); 4];
     let mut at_guard = GUARDS.map(|(_, x, y)| [x, y, 0]);
     for t in 0..=end {
+        let now = Tick(u64::from(t));
         // The guards walk to the goal of their last order, a cell per STEP
         // ticks after it arrived.
         for (i, w) in walks.iter().enumerate() {
@@ -381,7 +382,7 @@ pub fn run_scene(scene_b: bool, end: u32) -> Scene {
             look(
                 &world,
                 &mut GridSight::square(&walls),
-                t,
+                now,
                 &eye(id, cell, facing, &watch),
                 &[target],
                 &mut aware[k..=k],
@@ -392,7 +393,7 @@ pub fn run_scene(scene_b: bool, end: u32) -> Scene {
         }
         for p in &percepts {
             if let Some(fact) = percept_fact(p, &KINDS) {
-                crew.observe(t, fact);
+                crew.observe(now, fact);
             }
         }
         scene.percepts.extend_from_slice(&percepts);
@@ -404,10 +405,10 @@ pub fn run_scene(scene_b: bool, end: u32) -> Scene {
                 subject: INTRUDER,
                 ..Message::default()
             };
-            assert!(crew.report_with(t, msg, &mut rules));
+            assert!(crew.report_with(now, msg, &mut rules));
             scene.sent_at = Some(t);
         }
-        crew.tick_with(t, &[], &spots, SEED, &mut rules, &mut events)
+        crew.tick_with(now, &[], &spots, SEED, &mut rules, &mut events)
             .unwrap();
         for &e in &events {
             if let CrewEvent::Order { member, goal, .. } = e {

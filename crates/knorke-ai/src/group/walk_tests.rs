@@ -7,6 +7,7 @@ use super::*;
 use crate::memory::{Distance, Metric, Pos, distance};
 use knorke_grid::HexLayout;
 use knorke_observe::NoopSink;
+use knorke_types::{Seed, Tick};
 
 /// A walking distance from a closure, counting its questions.
 struct Walk<F> {
@@ -87,7 +88,7 @@ fn wall_squad() -> Squad {
     t.slots[0].max = 1;
     t.slots[0].place = Place::Here;
     sq.add_tactic(t);
-    sq.knowledge_mut().learn(0, enemy(10, 9, 0, 0));
+    sq.knowledge_mut().learn(Tick(0), enemy(10, 9, 0, Tick(0)));
     sq
 }
 
@@ -103,13 +104,13 @@ fn goal_members(sq: &Squad) -> Vec<u32> {
 #[test]
 fn member_cost_walks_round_the_wall() {
     let mut sq = wall_squad();
-    sq.plan(0, &[], &[], SEED).unwrap();
+    sq.plan(Tick(0), &[], &[], Seed(SEED)).unwrap();
     // As the crow flies member 2 is nearer (2 against 6).
     assert_eq!(goal_members(&sq), [2]);
 
     let mut sq = wall_squad();
     let mut w = walk(walled);
-    sq.plan_with(0, &[], &[], SEED, &mut Walking::new(&mut w))
+    sq.plan_with(Tick(0), &[], &[], Seed(SEED), &mut Walking::new(&mut w))
         .unwrap();
     // Walking, member 2 has to go round the wall (9 + 9 = 18 against 6).
     assert_eq!(goal_members(&sq), [3]);
@@ -141,8 +142,14 @@ fn unreachable_member_comes_last_but_still_serves() {
     let mut sq = wall_squad();
     let mut costs = Costs::default();
     let mut w = walk(shut_in);
-    sq.plan_with(0, &[], &[], SEED, &mut Walking::with(&mut costs, &mut w))
-        .unwrap();
+    sq.plan_with(
+        Tick(0),
+        &[],
+        &[],
+        Seed(SEED),
+        &mut Walking::with(&mut costs, &mut w),
+    )
+    .unwrap();
     assert_eq!(goal_members(&sq), [3]);
     assert_eq!(costs.0, [(2, UNREACHABLE), (3, 6)]);
 
@@ -151,7 +158,7 @@ fn unreachable_member_comes_last_but_still_serves() {
     let mut sq = wall_squad();
     assert!(sq.group_mut().remove(3));
     let mut w = walk(shut_in);
-    sq.plan_with(0, &[], &[], SEED, &mut Walking::new(&mut w))
+    sq.plan_with(Tick(0), &[], &[], Seed(SEED), &mut Walking::new(&mut w))
         .unwrap();
     assert_eq!(goal_members(&sq), [2]);
 }
@@ -162,8 +169,14 @@ fn euclid_squares_the_walking_distance() {
     sq.metric = Metric::Euclid;
     let mut costs = Costs::default();
     let mut w = walk(|a, b| Some(cheb(a, b) + 1));
-    sq.plan_with(0, &[], &[], SEED, &mut Walking::with(&mut costs, &mut w))
-        .unwrap();
+    sq.plan_with(
+        Tick(0),
+        &[],
+        &[],
+        Seed(SEED),
+        &mut Walking::with(&mut costs, &mut w),
+    )
+    .unwrap();
     // (2 + 1)² and (6 + 1)².
     assert_eq!(costs.0, [(2, 9), (3, 49)]);
 }
@@ -174,13 +187,13 @@ fn target_dist_is_the_mean_walk_of_the_members() {
         Metric::Euclid,
         &[member(1, 0, 0, 0), member(2, 2, 0, 0), member(3, 4, 0, 0)],
     );
-    let target = enemy(10, 9, 0, 0);
+    let target = enemy(10, 9, 0, Tick(0));
     let row_with = |rules: &mut dyn SquadRules| {
         let mut row = Vec::new();
         sq.row_into(
             rules,
             &mut row,
-            0,
+            Tick(0),
             [2, 0, 0],
             Some(&target),
             None,
@@ -209,15 +222,15 @@ fn target_dist_is_the_mean_walk_of_the_members() {
 #[test]
 fn friend_dist_walks_and_unreachable_friends_are_infinitely_far() {
     let mut sq = squad_of(Metric::Chebyshev, &[member(1, 0, 0, 0)]);
-    let target = enemy(10, 6, 0, 0);
-    sq.knowledge_mut().learn(0, target);
-    sq.knowledge_mut().learn(0, enemy(11, 4, 0, 0));
+    let target = enemy(10, 6, 0, Tick(0));
+    sq.knowledge_mut().learn(Tick(0), target);
+    sq.knowledge_mut().learn(Tick(0), enemy(11, 4, 0, Tick(0)));
     let row_with = |sq: &Squad, rules: &mut dyn SquadRules| {
         let mut row = Vec::new();
         sq.row_into(
             rules,
             &mut row,
-            0,
+            Tick(0),
             [0, 0, 0],
             Some(&target),
             None,
@@ -261,18 +274,18 @@ fn between_picks_the_friend_by_walking() {
             }],
             ..tactics::rush()
         });
-        sq.knowledge_mut().learn(0, enemy(10, 6, 0, 0));
-        sq.knowledge_mut().learn(0, enemy(11, 4, 0, 0));
-        sq.knowledge_mut().learn(0, enemy(12, 6, 4, 0));
+        sq.knowledge_mut().learn(Tick(0), enemy(10, 6, 0, Tick(0)));
+        sq.knowledge_mut().learn(Tick(0), enemy(11, 4, 0, Tick(0)));
+        sq.knowledge_mut().learn(Tick(0), enemy(12, 6, 4, Tick(0)));
         sq
     };
     let goal_pos = |sq: &Squad| sq.pending_plan().unwrap().goals[0].1.pos;
     let mut by_line = mk();
-    by_line.plan(0, &[], &[], SEED).unwrap();
+    by_line.plan(Tick(0), &[], &[], Seed(SEED)).unwrap();
     let mut by_walk = mk();
     let mut w = walk(walled);
     by_walk
-        .plan_with(0, &[], &[], SEED, &mut Walking::new(&mut w))
+        .plan_with(Tick(0), &[], &[], Seed(SEED), &mut Walking::new(&mut w))
         .unwrap();
     // The plan's target is 10 in both (the only one that is not a friend
     // of a nearer one does not matter: same tactic, first target).
@@ -305,20 +318,20 @@ fn a_friend_that_cannot_get_there_is_no_friend() {
             }],
             ..tactics::rush()
         });
-        sq.knowledge_mut().learn(0, enemy(10, 6, 0, 0));
+        sq.knowledge_mut().learn(Tick(0), enemy(10, 6, 0, Tick(0)));
         if friend {
-            sq.knowledge_mut().learn(0, enemy(11, 5, 1, 0));
+            sq.knowledge_mut().learn(Tick(0), enemy(11, 5, 1, Tick(0)));
         }
         sq
     };
     let goal_pos = |sq: &Squad| sq.pending_plan().unwrap().goals[0].1.pos;
     let plan = |sq: &mut Squad| {
         let mut w = walk(walled);
-        sq.plan_with(0, &[], &[], SEED, &mut Walking::new(&mut w))
+        sq.plan_with(Tick(0), &[], &[], Seed(SEED), &mut Walking::new(&mut w))
             .unwrap()
     };
     let mut by_line = mk(true);
-    by_line.plan(0, &[], &[], SEED).unwrap();
+    by_line.plan(Tick(0), &[], &[], Seed(SEED)).unwrap();
     let (mut by_walk, mut alone) = (mk(true), mk(false));
     plan(&mut by_walk);
     plan(&mut alone);
@@ -416,14 +429,18 @@ fn ambush_trigger_walks() {
             },
         );
         let mut rules = Walking::new(&mut w);
-        sq.knowledge_mut().learn(0, enemy(10, 30, 0, 0));
+        sq.knowledge_mut().learn(Tick(0), enemy(10, 30, 0, Tick(0)));
         assert!(matches!(
-            sq.check_with(0, &[], &[], 0, &mut rules),
+            sq.check_with(Tick(0), &[], &[], Seed(0), &mut rules),
             Ok(Status::Replan(_))
         ));
-        assert_eq!(sq.check_with(5, &[], &[], 0, &mut rules), Ok(Status::Keep));
-        sq.observe(6, enemy(10, close[0], 0, 6));
-        sq.check_with(6, &[], &[], 0, &mut rules).unwrap()
+        assert_eq!(
+            sq.check_with(Tick(5), &[], &[], Seed(0), &mut rules),
+            Ok(Status::Keep)
+        );
+        sq.observe(Tick(6), enemy(10, close[0], 0, Tick(6)));
+        sq.check_with(Tick(6), &[], &[], Seed(0), &mut rules)
+            .unwrap()
     };
     assert_eq!(run(Some(6)), Status::Signal);
     assert_eq!(run(Some(40)), Status::Keep);
@@ -452,10 +469,11 @@ fn waiting_crew(hex: Option<HexLayout>, metric: Metric) -> Crew {
     t.slots[0].place = Place::Here;
     t.slots[0].start = Start::OnSignal;
     sq.add_tactic(t);
-    crew.observe(0, enemy(10, 9, 0, 0));
+    crew.observe(Tick(0), enemy(10, 9, 0, Tick(0)));
     let mut events = Vec::new();
     for t in 0..=10 {
-        crew.tick(t, &[], &[], SEED, &mut events).unwrap();
+        crew.tick(Tick(t), &[], &[], Seed(SEED), &mut events)
+            .unwrap();
     }
     assert!(crew.goal(2).is_some());
     crew
@@ -471,9 +489,9 @@ fn crew_arrival_and_keeper_walk() {
         assert!(crew.set_pos(2, [4, 0, 0]));
         let mut events = Vec::new();
         let mut rules = Walking::new(w);
-        crew.tick_with(11, &[], &[], SEED, &mut rules, &mut events)
+        crew.tick_with(Tick(11), &[], &[], Seed(SEED), &mut rules, &mut events)
             .unwrap();
-        let inputs = crew.member_inputs_with(2, 11, &mut rules).unwrap();
+        let inputs = crew.member_inputs_with(2, Tick(11), &mut rules).unwrap();
         (
             events.contains(&CrewEvent::Arrived { member: 2 }),
             inputs.dist,
@@ -491,8 +509,9 @@ fn crew_arrival_and_keeper_walk() {
     // Without walking the plain call is the metric.
     let crew = waiting_crew(None, Metric::Chebyshev);
     assert_eq!(
-        crew.member_inputs(2, 11).unwrap(),
-        crew.member_inputs_with(2, 11, &mut BuiltInRules).unwrap()
+        crew.member_inputs(2, Tick(11)).unwrap(),
+        crew.member_inputs_with(2, Tick(11), &mut BuiltInRules)
+            .unwrap()
     );
 }
 
@@ -506,10 +525,17 @@ fn hex_crew_walks_in_offset_coordinates() {
         Some(3)
     });
     let mut events = Vec::new();
-    crew.tick_with(11, &[], &[], SEED, &mut Walking::new(&mut w), &mut events)
-        .unwrap();
+    crew.tick_with(
+        Tick(11),
+        &[],
+        &[],
+        Seed(SEED),
+        &mut Walking::new(&mut w),
+        &mut events,
+    )
+    .unwrap();
     let inputs = crew
-        .member_inputs_with(2, 11, &mut Walking::new(&mut w))
+        .member_inputs_with(2, Tick(11), &mut Walking::new(&mut w))
         .unwrap();
     assert_eq!(inputs.dist, 3);
     // Member 2 was added at offset (2, 2) and its goal is the leader's
@@ -541,8 +567,8 @@ fn walking_like_the_metric_changes_nothing() {
         sq.add_tactic(tactics::formation(Shape::Line, 2));
         sq.add_tactic(tactics::flank(3, 4));
         sq.add_tactic(tactics::isolate());
-        crew.observe(0, enemy(10, 20, 0, 0));
-        crew.observe(0, enemy(11, 24, 10, 0));
+        crew.observe(Tick(0), enemy(10, 20, 0, Tick(0)));
+        crew.observe(Tick(0), enemy(11, 24, 10, Tick(0)));
         crew
     };
     let spots = [
@@ -584,16 +610,25 @@ fn walking_like_the_metric_changes_nothing() {
                 assert!(walking.set_pos(id, next));
             }
         }
-        plain.tick(t, &[], &spots, SEED, &mut e1).unwrap();
+        plain
+            .tick(Tick(t), &[], &spots, Seed(SEED), &mut e1)
+            .unwrap();
         walking
-            .tick_with(t, &[], &spots, SEED, &mut Walking::new(&mut w), &mut e2)
+            .tick_with(
+                Tick(t),
+                &[],
+                &spots,
+                Seed(SEED),
+                &mut Walking::new(&mut w),
+                &mut e2,
+            )
             .unwrap();
         assert_eq!(e1, e2, "tick {t}");
         all += e1.len();
         for id in 1..=4 {
             assert_eq!(
-                plain.member_inputs(id, t),
-                walking.member_inputs_with(id, t, &mut Walking::new(&mut w)),
+                plain.member_inputs(id, Tick(t)),
+                walking.member_inputs_with(id, Tick(t), &mut Walking::new(&mut w)),
             );
         }
     }

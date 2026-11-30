@@ -25,8 +25,10 @@
 //! [`GoalGuess`] for its updates ([`GoalGuessTrace`]); the rest are plain
 //! values whose results already say everything.
 //!
-//! Time is the game's own count (u32); ages are computed with wrapping
-//! subtraction, so a wrapped clock still works. Everything is integer only
+//! Time is the simulation [`Tick`](knorke_types::Tick); ages are saturating
+//! ([`Tick::age`](knorke_types::Tick::age)), so a time stamp from the future
+//! reads as age 0. Durations and limits the game configures (hold, lifetime,
+//! cooldown, delay, `max_age`) stay `u32` ticks. Everything is integer only
 //! and deterministic.
 
 mod alertness;

@@ -1,6 +1,7 @@
 // Ported from Sagax (https://github.com/STARSCrazy/sagax), revision fab00c0, crates/sagax-decide/src/tests.rs.
 use super::*;
 use knorke_observe::CallbackSink;
+use knorke_types::{Seed, Tick};
 
 #[test]
 fn curves() {
@@ -58,7 +59,7 @@ fn best_choice_follows_the_inputs() {
     // Healthy: attack the near target 8.
     let inputs = [5, 90, 2, 90, 0, 90];
     let c = d
-        .decide(&candidates, &inputs, 2, Pick::Best, 0, &mut scores)
+        .decide(&candidates, &inputs, 2, Pick::Best, Seed(0), &mut scores)
         .unwrap()
         .unwrap();
     assert_eq!(c.candidate, 1);
@@ -66,7 +67,7 @@ fn best_choice_follows_the_inputs() {
     // Nearly dead: flee.
     let inputs = [5, 5, 2, 5, 0, 5];
     let c = d
-        .decide(&candidates, &inputs, 2, Pick::Best, 0, &mut scores)
+        .decide(&candidates, &inputs, 2, Pick::Best, Seed(0), &mut scores)
         .unwrap()
         .unwrap();
     assert_eq!(c.candidate, 2);
@@ -84,7 +85,7 @@ fn zero_rules_out_and_ties_take_the_smaller_index() {
             &[10, 50, 12, 50],
             2,
             Pick::Best,
-            0,
+            Seed(0),
             &mut scores,
         )
         .unwrap();
@@ -92,7 +93,14 @@ fn zero_rules_out_and_ties_take_the_smaller_index() {
     assert_eq!(scores, [0, 0]);
     // Equal: the first one.
     let c = d
-        .decide(&candidates, &[3, 50, 3, 50], 2, Pick::Best, 0, &mut scores)
+        .decide(
+            &candidates,
+            &[3, 50, 3, 50],
+            2,
+            Pick::Best,
+            Seed(0),
+            &mut scores,
+        )
         .unwrap()
         .unwrap();
     assert_eq!(c.candidate, 0);
@@ -103,7 +111,7 @@ fn zero_rules_out_and_ties_take_the_smaller_index() {
             &[3, 50, 3, 50],
             2,
             Pick::Weighted { top: 1 },
-            12345,
+            Seed(12345),
             &mut scores,
         )
         .unwrap()
@@ -127,7 +135,7 @@ fn chance_is_seeded_and_proportional() {
                 &[],
                 0,
                 Pick::Weighted { top: 0 },
-                seed,
+                Seed(seed),
                 &mut scores,
             )
             .unwrap()
@@ -140,7 +148,7 @@ fn chance_is_seeded_and_proportional() {
                 &[],
                 0,
                 Pick::Weighted { top: 0 },
-                seed,
+                Seed(seed),
                 &mut scores,
             )
             .unwrap()
@@ -157,7 +165,7 @@ fn chance_is_seeded_and_proportional() {
                 &[],
                 0,
                 Pick::Uniform { top: 2 },
-                seed,
+                Seed(seed),
                 &mut scores,
             )
             .unwrap()
@@ -172,7 +180,7 @@ fn fixed_seed_gives_a_fixed_answer() {
     // Pins the random function (ADR 0012): `choose` draws from `Seed(seed).derive(0)`.
     let mut order = Vec::new();
     let scores = [10, 20, 30, 40];
-    let a = choose(&scores, Pick::Uniform { top: 0 }, 42, &mut order).unwrap();
+    let a = choose(&scores, Pick::Uniform { top: 0 }, Seed(42), &mut order).unwrap();
     let r = knorke_types::Seed(42).derive(0).0;
     let sorted = [3usize, 2, 1, 0];
     assert_eq!(a.candidate, sorted[(r % 4) as usize]);
@@ -183,18 +191,39 @@ fn errors() {
     let mut d = two_options();
     let mut s = Vec::new();
     assert_eq!(
-        d.decide(&[Candidate::new(5, 0)], &[0, 0], 2, Pick::Best, 0, &mut s),
+        d.decide(
+            &[Candidate::new(5, 0)],
+            &[0, 0],
+            2,
+            Pick::Best,
+            Seed(0),
+            &mut s
+        ),
         Err(DecideError::UnknownOption { candidate: 0 })
     );
     assert_eq!(
-        d.decide(&[Candidate::new(0, 0)], &[0], 1, Pick::Best, 0, &mut s),
+        d.decide(
+            &[Candidate::new(0, 0)],
+            &[0],
+            1,
+            Pick::Best,
+            Seed(0),
+            &mut s
+        ),
         Err(DecideError::InputOutOfRange {
             candidate: 0,
             input: 1
         })
     );
     assert_eq!(
-        d.decide(&[Candidate::new(0, 0)], &[0], 2, Pick::Best, 0, &mut s),
+        d.decide(
+            &[Candidate::new(0, 0)],
+            &[0],
+            2,
+            Pick::Best,
+            Seed(0),
+            &mut s
+        ),
         Err(DecideError::InputsTooShort)
     );
 }
@@ -209,7 +238,7 @@ fn trace_shows_every_factor() {
         &[1, 100, 1, 100],
         2,
         Pick::Best,
-        0,
+        Seed(0),
         &mut scores,
         &mut CallbackSink(|e| events.push(e)),
     )
@@ -263,8 +292,8 @@ fn trace_marks_cooldowns_and_mixed_ranks() {
     let flee = d.add_option(ONE / 10);
     assert!(d.set_rank(flee, 1));
     assert!(d.set_cooldown(strike, 3));
-    d.set_now(10);
-    d.record(9, Candidate::new(strike, 0));
+    d.set_now(Tick(10));
+    d.record(Tick(9), Candidate::new(strike, 0));
     let cands = [
         Candidate::new(idle, 0),
         Candidate::new(strike, 0),
@@ -273,7 +302,7 @@ fn trace_marks_cooldowns_and_mixed_ranks() {
     let mut log = knorke_observe::Collector::new(100, knorke_observe::Overflow::DropNewest);
     let mut scores = Vec::new();
     let c = d
-        .decide_traced(&cands, &[], 0, Pick::Best, 0, &mut scores, &mut log)
+        .decide_traced(&cands, &[], 0, Pick::Best, Seed(0), &mut scores, &mut log)
         .unwrap()
         .unwrap();
     assert_eq!(c.candidate, 2);
@@ -325,9 +354,9 @@ fn traced_decisions_match_the_plain_ones_and_off_is_off() {
             let mut log = Collector::new(1000, Overflow::DropNewest);
             let mut off = Collector::new(0, Overflow::DropNewest);
             let seed = seed as u64;
-            let p = plain.decide(&cands, row, 2, pick, seed, &mut a);
-            let t = traced.decide_traced(&cands, row, 2, pick, seed, &mut b, &mut log);
-            let o = silent.decide_traced(&cands, row, 2, pick, seed, &mut c, &mut off);
+            let p = plain.decide(&cands, row, 2, pick, Seed(seed), &mut a);
+            let t = traced.decide_traced(&cands, row, 2, pick, Seed(seed), &mut b, &mut log);
+            let o = silent.decide_traced(&cands, row, 2, pick, Seed(seed), &mut c, &mut off);
             assert_eq!((p, &a), (t, &b));
             assert_eq!((p, &a), (o, &c));
             assert!(log.records().len() > 0);
@@ -436,13 +465,13 @@ fn rank_and_inertia() {
     let mut s = Vec::new();
     // danger: flee wins although idle scores higher
     let c = d
-        .decide(&cands, &[1, 1], 1, Pick::Best, 0, &mut s)
+        .decide(&cands, &[1, 1], 1, Pick::Best, Seed(0), &mut s)
         .unwrap()
         .unwrap();
     assert_eq!(c.candidate, 1);
     // no danger: flee scores 0, idle is chosen
     let c = d
-        .decide(&cands, &[0, 0], 1, Pick::Best, 0, &mut s)
+        .decide(&cands, &[0, 0], 1, Pick::Best, Seed(0), &mut s)
         .unwrap()
         .unwrap();
     assert_eq!(c.candidate, 0);
@@ -453,14 +482,14 @@ fn rank_and_inertia() {
     let cands = [Candidate::new(attack, 1), Candidate::new(attack, 2)];
     d.set_current(Some(cands[1]), ONE / 10);
     let c = d
-        .decide(&cands, &[], 0, Pick::Best, 0, &mut s)
+        .decide(&cands, &[], 0, Pick::Best, Seed(0), &mut s)
         .unwrap()
         .unwrap();
     assert_eq!(c.candidate, 1);
     assert_eq!(s[1], ONE + ONE / 10);
     d.set_current(None, 0);
     let c = d
-        .decide(&cands, &[], 0, Pick::Best, 0, &mut s)
+        .decide(&cands, &[], 0, Pick::Best, Seed(0), &mut s)
         .unwrap()
         .unwrap();
     assert_eq!(c.candidate, 0);
@@ -482,20 +511,20 @@ fn memory_cooldown_and_dislike() {
         Candidate::new(other, 0),
     ];
     let mut s = Vec::new();
-    d.set_now(100);
+    d.set_now(Tick(100));
     // never done: full score, the first target
     assert_eq!(
-        d.decide(&cands, &[], 0, Pick::Best, 0, &mut s)
+        d.decide(&cands, &[], 0, Pick::Best, Seed(0), &mut s)
             .unwrap()
             .unwrap()
             .candidate,
         0
     );
-    d.record(100, cands[0]);
-    d.set_now(102);
+    d.record(Tick(100), cands[0]);
+    d.set_now(Tick(102));
     // target 1 was struck 2 ago: target 2 is preferred now
     assert_eq!(
-        d.decide(&cands, &[], 0, Pick::Best, 0, &mut s)
+        d.decide(&cands, &[], 0, Pick::Best, Seed(0), &mut s)
             .unwrap()
             .unwrap()
             .candidate,
@@ -507,15 +536,15 @@ fn memory_cooldown_and_dislike() {
     // hard cooldown: 3 ticks after any strike nothing but the other option
     assert!(d.set_cooldown(strike, 3));
     assert_eq!(
-        d.decide(&cands, &[], 0, Pick::Best, 0, &mut s)
+        d.decide(&cands, &[], 0, Pick::Best, Seed(0), &mut s)
             .unwrap()
             .unwrap()
             .candidate,
         2
     );
-    d.set_now(103);
+    d.set_now(Tick(103));
     assert_eq!(
-        d.decide(&cands, &[], 0, Pick::Best, 0, &mut s)
+        d.decide(&cands, &[], 0, Pick::Best, Seed(0), &mut s)
             .unwrap()
             .unwrap()
             .candidate,
@@ -524,9 +553,9 @@ fn memory_cooldown_and_dislike() {
     assert!(!d.set_cooldown(9, 1));
 
     // counting within a window
-    d.record(103, cands[1]);
-    d.record(104, cands[1]);
-    d.set_now(105);
+    d.record(Tick(103), cands[1]);
+    d.record(Tick(104), cands[1]);
+    d.set_now(Tick(105));
     assert_eq!(d.count(strike, None), 3);
     d.set_window(3);
     assert_eq!(d.count(strike, None), 2);
@@ -534,9 +563,9 @@ fn memory_cooldown_and_dislike() {
     d.forget();
     assert_eq!(d.count(strike, None), 0);
     for i in 0..300 {
-        d.record(i, cands[2]);
+        d.record(Tick(i), cands[2]);
     }
     d.set_window(0);
-    d.set_now(300);
+    d.set_now(Tick(300));
     assert_eq!(d.count(other, None), MEMORY_LIMIT as u32);
 }

@@ -37,6 +37,7 @@ use knorke_integration::perception::{
     Sense, SenseMap, SenseProfile, Spread, Stats, Stimulus, Target, World, cell_centre,
     count_crowds, hear_traced, look_traced,
 };
+use knorke_integration::prelude::{Seed, Tick};
 use knorke_integration::{Cell, Pos};
 
 /// Fine units per cell.
@@ -188,6 +189,7 @@ fn main() {
     let mut kinds: Vec<&'static str> = Vec::new();
 
     for t in 0..END {
+        let now = Tick(u64::from(t));
         targets[0].point = [10 * CELL + 128, 3 * CELL + t as i32 * CELL / 4, 0];
         if t >= DRAWS_AT {
             targets[1 + (DRAWS - 200) as usize].cues = WEAPON;
@@ -195,7 +197,7 @@ fn main() {
         let eye = Eye {
             id: 1,
             point: centre(&world, 2, 6),
-            facing: sweep_heading(0, t % 32, 4, &LOOK_OFFSETS) as u8,
+            facing: sweep_heading(0, u64::from(t % 32), 4, &LOOK_OFFSETS) as u8,
             profile: &profile,
             stats,
             disguise: Default::default(),
@@ -206,7 +208,7 @@ fn main() {
         look_traced(
             &world,
             &mut map,
-            t,
+            now,
             &eye,
             &targets,
             &mut aware,
@@ -224,18 +226,18 @@ fn main() {
                 loudness: 16 * CELL,
                 channel: 0,
                 disguise: 0,
-                at: t,
+                at: now,
             };
             hear_traced(
                 &world,
                 &mut map,
-                t,
+                now,
                 &eye,
                 &shot,
                 None,
                 None,
                 &mut percepts,
-                7,
+                Seed(7),
                 &mut sink,
             );
         }

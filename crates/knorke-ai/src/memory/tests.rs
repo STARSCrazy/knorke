@@ -1,16 +1,17 @@
 // Ported from Sagax (https://github.com/STARSCrazy/sagax), revision fab00c0, crates/sagax-decide/src/memory/tests.rs.
 use super::*;
 use knorke_grid::Cell;
+use knorke_types::Tick;
 
 #[test]
 fn interval_first_due_then_every() {
     let mut t = Interval::default();
-    assert!(t.due(0, 255) && t.due(12345, 255));
-    t.mark(0);
-    assert!(!t.due(254, 255));
-    assert!(t.due(255, 255));
+    assert!(t.due(Tick(0), 255) && t.due(Tick(12345), 255));
+    t.mark(Tick(0));
+    assert!(!t.due(Tick(254), 255));
+    assert!(t.due(Tick(255), 255));
     t.reset();
-    assert!(t.due(1, 255));
+    assert!(t.due(Tick(1), 255));
 }
 
 fn area(kind: u32, x: i32, radius: i32) -> Area {
@@ -26,17 +27,17 @@ fn area(kind: u32, x: i32, radius: i32) -> Area {
 #[test]
 fn area_renews_first_same_kind_within_radius() {
     let mut z = Areas::new(4).unwrap();
-    assert_eq!(z.add(0, area(1, 0, 0x200)), 0);
+    assert_eq!(z.add(Tick(0), area(1, 0, 0x200)), 0);
     let mut a = area(1, 0x1ff, 0x200);
     a.data = 2;
     a.source = [5, 6, 7];
     a.has_source = 1;
-    assert_eq!(z.add(10, a), 0);
+    assert_eq!(z.add(Tick(10), a), 0);
     assert_eq!(z.len(), 1);
     let got = z.iter().next().unwrap();
     assert_eq!(got.pos, [0x1ff, 0, 0]);
     assert_eq!(got.data, 2);
-    assert_eq!(got.since, 10);
+    assert_eq!(got.since, Tick(10));
     assert_eq!(got.source, [5, 6, 7]);
     assert_eq!(got.has_source, 1);
 }
@@ -44,16 +45,16 @@ fn area_renews_first_same_kind_within_radius() {
 #[test]
 fn area_at_exact_radius_is_new() {
     let mut z = Areas::new(4).unwrap();
-    z.add(0, area(1, 0, 0x200));
-    assert_eq!(z.add(1, area(1, 0x200, 0x200)), 1);
+    z.add(Tick(0), area(1, 0, 0x200));
+    assert_eq!(z.add(Tick(1), area(1, 0x200, 0x200)), 1);
     assert_eq!(z.len(), 2);
 }
 
 #[test]
 fn areas_other_kind_not_merged() {
     let mut z = Areas::new(4).unwrap();
-    z.add(0, area(1, 0, 100));
-    assert_eq!(z.add(1, area(2, 0, 100)), 1);
+    z.add(Tick(0), area(1, 0, 100));
+    assert_eq!(z.add(Tick(1), area(2, 0, 100)), 1);
     assert_eq!(z.len(), 2);
     assert_eq!(z.contains_kind([0, 0, 0], 2), Some(1));
     assert_eq!(z.contains_kind([0, 0, 0], 3), None);
@@ -62,11 +63,11 @@ fn areas_other_kind_not_merged() {
 #[test]
 fn area_renewal_uses_existing_radius() {
     let mut z = Areas::new(4).unwrap();
-    z.add(0, area(1, 0, 10));
+    z.add(Tick(0), area(1, 0, 10));
     // New radius is big, but the existing one (10) decides.
-    assert_eq!(z.add(1, area(1, 50, 1000)), 1);
+    assert_eq!(z.add(Tick(1), area(1, 50, 1000)), 1);
     // Within the existing radius of 10: renewed, and radius replaced.
-    assert_eq!(z.add(2, area(1, 5, 20)), 0);
+    assert_eq!(z.add(Tick(2), area(1, 5, 20)), 0);
     assert_eq!(z.iter().next().unwrap().radius, 20);
 }
 
@@ -75,13 +76,13 @@ fn area_full_drops_oldest() {
     let mut z = Areas::new(2).unwrap();
     let mut a = area(1, 0, 10);
     a.data = 1;
-    z.add(5, a);
+    z.add(Tick(5), a);
     a.pos[0] = 100;
     a.data = 2;
-    z.add(2, a);
+    z.add(Tick(2), a);
     a.pos[0] = 200;
     a.data = 3;
-    assert_eq!(z.add(6, a), 1);
+    assert_eq!(z.add(Tick(6), a), 1);
     let d: Vec<u32> = z.iter().map(|x| x.data).collect();
     assert_eq!(d, vec![1, 3]);
 }
@@ -91,17 +92,17 @@ fn area_expire_per_own_lifetime() {
     let mut z = Areas::new(4).unwrap();
     let mut a = area(1, 0, 10);
     a.lifetime = 100;
-    z.add(0, a);
+    z.add(Tick(0), a);
     a.pos[0] = 100;
     a.lifetime = 300;
     a.data = 2;
-    z.add(1, a);
-    assert_eq!(z.expire(99), 0);
-    assert_eq!(z.expire(100), 1);
+    z.add(Tick(1), a);
+    assert_eq!(z.expire(Tick(99)), 0);
+    assert_eq!(z.expire(Tick(100)), 1);
     assert_eq!(z.len(), 1);
     assert_eq!(z.iter().next().unwrap().data, 2);
-    assert_eq!(z.expire(300), 0);
-    assert_eq!(z.expire(301), 1);
+    assert_eq!(z.expire(Tick(300)), 0);
+    assert_eq!(z.expire(Tick(301)), 1);
     assert!(z.is_empty());
 }
 
@@ -110,7 +111,7 @@ fn areas_blocks_any_blocking() {
     let mut z = Areas::new(4).unwrap();
     let mut a = area(1, 0, 100);
     a.blocking = 1;
-    z.add(0, a);
+    z.add(Tick(0), a);
     let out = [1000, 0, 0];
     assert!(z.blocks([10, 0, 0], out, [2000, 0, 0]));
     assert!(!z.blocks([10, 0, 0], [20, 0, 0], out));
@@ -119,17 +120,17 @@ fn areas_blocks_any_blocking() {
     // Overlapping blocking area of another kind: blocked if any qualifies.
     let mut b = area(2, 150, 100);
     b.blocking = 1;
-    z.add(0, b);
+    z.add(Tick(0), b);
     assert_eq!(z.len(), 2);
     assert!(z.blocks([90, 0, 0], [-50, 0, 0], out));
     assert_eq!(z.contains([90, 0, 0]), Some(0));
     // Non-blocking areas never block.
     let mut n = Areas::new(1).unwrap();
-    n.add(0, area(1, 0, 100));
+    n.add(Tick(0), area(1, 0, 100));
     assert!(!n.blocks([10, 0, 0], out, [2000, 0, 0]));
     // radius <= 0: nothing inside.
     let mut e = Areas::new(1).unwrap();
-    e.add(0, area(1, 0, 0));
+    e.add(Tick(0), area(1, 0, 0));
     assert_eq!(e.contains([0, 0, 0]), None);
 }
 
@@ -138,14 +139,14 @@ fn areas_cost_sums_nonblocking_saturating() {
     let mut z = Areas::new(4).unwrap();
     let mut a = area(1, 0, 100);
     a.strength = 7;
-    z.add(0, a);
+    z.add(Tick(0), a);
     a.kind = 2;
     a.strength = 5;
-    z.add(0, a);
+    z.add(Tick(0), a);
     a.kind = 3;
     a.strength = 1000;
     a.blocking = 1;
-    z.add(0, a);
+    z.add(Tick(0), a);
     let out = [1000, 0, 0];
     assert_eq!(z.cost([10, 0, 0], out, [2000, 0, 0]), 12);
     assert_eq!(z.cost([500, 0, 0], out, [2000, 0, 0]), 0);
@@ -154,10 +155,10 @@ fn areas_cost_sums_nonblocking_saturating() {
     let mut s = Areas::new(2).unwrap();
     let mut b = area(1, 0, 100);
     b.strength = u32::MAX;
-    s.add(0, b);
+    s.add(Tick(0), b);
     b.kind = 2;
     b.strength = 9;
-    s.add(0, b);
+    s.add(Tick(0), b);
     assert_eq!(s.cost([10, 0, 0], out, [2000, 0, 0]), u32::MAX);
 }
 
@@ -165,14 +166,14 @@ fn areas_cost_sums_nonblocking_saturating() {
 fn area_full_evicts_slot0_then_appends() {
     let mut z = Areas::new(3).unwrap();
     let mut a = area(1, 0, 10);
-    for (i, t) in [0u32, 5, 6].into_iter().enumerate() {
+    for (i, t) in [0, 5, 6].map(Tick).into_iter().enumerate() {
         a.pos[0] = 100 * i as i32;
         a.data = i as u32 + 1;
         z.add(t, a);
     }
     a.pos[0] = 300;
     a.data = 4;
-    assert_eq!(z.add(7, a), 2);
+    assert_eq!(z.add(Tick(7), a), 2);
     let d: Vec<u32> = z.iter().map(|x| x.data).collect();
     assert_eq!(d, vec![2, 3, 4]);
 }
@@ -181,26 +182,26 @@ fn area_full_evicts_slot0_then_appends() {
 fn area_full_age_tie_evicts_earlier_slot() {
     let mut z = Areas::new(3).unwrap();
     let mut a = area(1, 0, 10);
-    for (i, t) in [5u32, 5, 6].into_iter().enumerate() {
+    for (i, t) in [5, 5, 6].map(Tick).into_iter().enumerate() {
         a.pos[0] = 100 * i as i32;
         a.data = i as u32 + 1;
         z.add(t, a);
     }
     a.pos[0] = 300;
     a.data = 4;
-    assert_eq!(z.add(7, a), 2);
+    assert_eq!(z.add(Tick(7), a), 2);
     let d: Vec<u32> = z.iter().map(|x| x.data).collect();
     assert_eq!(d, vec![2, 3, 4]);
 }
 
 #[test]
-fn area_expire_wraps() {
+fn area_expire_past_u32() {
     let mut z = Areas::new(2).unwrap();
     let mut a = area(1, 0, 10);
     a.lifetime = 255;
-    z.add(u32::MAX - 10, a);
-    assert_eq!(z.expire(243), 0);
-    assert_eq!(z.expire(245), 1);
+    z.add(Tick(U32_END - 10), a);
+    assert_eq!(z.expire(Tick(U32_END + 244)), 0);
+    assert_eq!(z.expire(Tick(U32_END + 246)), 1);
 }
 
 #[test]
@@ -209,7 +210,7 @@ fn areas_extreme_coordinates_do_not_overflow() {
     let mut a = area(1, 0, i32::MAX);
     a.pos = [i32::MIN, i32::MIN, 0];
     a.blocking = 1;
-    z.add(0, a);
+    z.add(Tick(0), a);
     assert_eq!(z.contains([i32::MIN, i32::MIN, 0]), Some(0));
     // dx and dy are 2^32 - 1: the squares do not fit in i64.
     assert_eq!(z.contains([i32::MAX, i32::MAX, 0]), None);
@@ -220,17 +221,18 @@ fn areas_extreme_coordinates_do_not_overflow() {
     // Renewal check with extreme centres does not overflow either.
     let mut b = a;
     b.pos = far;
-    assert_eq!(z.add(1, b), 1);
+    assert_eq!(z.add(Tick(1), b), 1);
 }
 
 #[test]
 fn area_layout_is_stable() {
-    assert_eq!(std::mem::size_of::<Area>(), 52);
+    assert_eq!(std::mem::size_of::<Area>(), 56);
     assert_eq!(std::mem::offset_of!(Area, pos), 4);
     assert_eq!(std::mem::offset_of!(Area, radius), 16);
-    assert_eq!(std::mem::offset_of!(Area, source), 36);
-    assert_eq!(std::mem::offset_of!(Area, blocking), 48);
-    assert_eq!(std::mem::offset_of!(Area, has_source), 49);
+    assert_eq!(std::mem::offset_of!(Area, since), 24);
+    assert_eq!(std::mem::offset_of!(Area, source), 40);
+    assert_eq!(std::mem::offset_of!(Area, blocking), 52);
+    assert_eq!(std::mem::offset_of!(Area, has_source), 53);
 }
 
 fn alert_cfg(decay: u32, hold: u32, hysteresis: u32) -> AlertConfig {
@@ -250,16 +252,16 @@ fn alert_cfg(decay: u32, hold: u32, hysteresis: u32) -> AlertConfig {
 fn alertness_rises_levels() {
     let cfg = alert_cfg(2, 5, 5);
     let mut a = Alertness::default();
-    a.stimulus(10, 0, &cfg);
-    assert_eq!(a.update(0, &cfg), None);
-    a.stimulus(10, 0, &cfg);
-    assert_eq!(a.update(0, &cfg), Some((0, 1)));
-    a.stimulus(30, 0, &cfg);
+    a.stimulus(10, Tick(0), &cfg);
+    assert_eq!(a.update(Tick(0), &cfg), None);
+    a.stimulus(10, Tick(0), &cfg);
+    assert_eq!(a.update(Tick(0), &cfg), Some((0, 1)));
+    a.stimulus(30, Tick(0), &cfg);
     assert_eq!(a.value(), 50);
-    assert_eq!(a.update(0, &cfg), Some((1, 2)));
-    a.stimulus(500, 0, &cfg);
+    assert_eq!(a.update(Tick(0), &cfg), Some((1, 2)));
+    a.stimulus(500, Tick(0), &cfg);
     assert_eq!(a.value(), 100);
-    assert_eq!(a.update(0, &cfg), Some((2, 3)));
+    assert_eq!(a.update(Tick(0), &cfg), Some((2, 3)));
     assert_eq!(a.level(), 3);
 }
 
@@ -267,10 +269,10 @@ fn alertness_rises_levels() {
 fn alertness_jumps_levels() {
     let cfg = alert_cfg(2, 5, 5);
     let mut a = Alertness::default();
-    a.stimulus(90, 0, &cfg);
-    assert_eq!(a.update(0, &cfg), Some((0, 3)));
+    a.stimulus(90, Tick(0), &cfg);
+    assert_eq!(a.update(Tick(0), &cfg), Some((0, 3)));
     // Falls straight down too: value 0 after long decay.
-    assert_eq!(a.update(1000, &cfg), Some((3, 0)));
+    assert_eq!(a.update(Tick(1000), &cfg), Some((3, 0)));
     assert_eq!(a.value(), 0);
 }
 
@@ -278,19 +280,19 @@ fn alertness_jumps_levels() {
 fn alertness_hold_then_decay() {
     let cfg = alert_cfg(2, 5, 5);
     let mut a = Alertness::default();
-    a.stimulus(50, 10, &cfg);
-    assert_eq!(a.update(10, &cfg), Some((0, 2)));
+    a.stimulus(50, Tick(10), &cfg);
+    assert_eq!(a.update(Tick(10), &cfg), Some((0, 2)));
     // Hold lasts until tick 15: nothing decays yet.
-    assert_eq!(a.update(15, &cfg), None);
+    assert_eq!(a.update(Tick(15), &cfg), None);
     assert_eq!(a.value(), 50);
     // Ticks 16..=20 decay: 5 * 2 = 10; 40 < 50 - 5, so level 1.
-    assert_eq!(a.update(20, &cfg), Some((2, 1)));
+    assert_eq!(a.update(Tick(20), &cfg), Some((2, 1)));
     assert_eq!(a.value(), 40);
     // A late update only decays the part after the hold.
     let mut b = Alertness::default();
-    b.stimulus(100, 10, &cfg);
-    b.update(10, &cfg);
-    b.update(40, &cfg);
+    b.stimulus(100, Tick(10), &cfg);
+    b.update(Tick(10), &cfg);
+    b.update(Tick(40), &cfg);
     assert_eq!(b.value(), 100 - 2 * 25);
 }
 
@@ -298,49 +300,49 @@ fn alertness_hold_then_decay() {
 fn alertness_hysteresis() {
     let cfg = alert_cfg(1, 0, 5);
     let mut a = Alertness::default();
-    a.stimulus(50, 0, &cfg);
-    assert_eq!(a.update(0, &cfg), Some((0, 2)));
-    assert_eq!(a.update(4, &cfg), None); // 46
-    assert_eq!(a.update(5, &cfg), None); // 45, not below 45
-    assert_eq!(a.update(6, &cfg), Some((2, 1))); // 44
+    a.stimulus(50, Tick(0), &cfg);
+    assert_eq!(a.update(Tick(0), &cfg), Some((0, 2)));
+    assert_eq!(a.update(Tick(4), &cfg), None); // 46
+    assert_eq!(a.update(Tick(5), &cfg), None); // 45, not below 45
+    assert_eq!(a.update(Tick(6), &cfg), Some((2, 1))); // 44
     // Rising needs the plain threshold again: 49 stays level 1.
-    a.stimulus(5, 6, &cfg);
+    a.stimulus(5, Tick(6), &cfg);
     assert_eq!(a.value(), 49);
-    assert_eq!(a.update(6, &cfg), None);
+    assert_eq!(a.update(Tick(6), &cfg), None);
     assert_eq!(a.level(), 1);
-    a.stimulus(1, 6, &cfg);
-    assert_eq!(a.update(6, &cfg), Some((1, 2)));
+    a.stimulus(1, Tick(6), &cfg);
+    assert_eq!(a.update(Tick(6), &cfg), Some((1, 2)));
 }
 
 #[test]
-fn alertness_decay_to_zero_and_wrap() {
+fn alertness_decay_to_zero_past_u32() {
     let cfg = alert_cfg(10, 5, 5);
     let mut a = Alertness::default();
-    let t0 = u32::MAX - 5;
+    let t0 = Tick(U32_END - 5);
     a.stimulus(100, t0, &cfg);
     assert_eq!(a.update(t0, &cfg), Some((0, 3)));
-    // 16 ticks later across the wrap; 11 of them after the hold: 110 > 100.
-    assert_eq!(a.update(10, &cfg), Some((3, 0)));
+    // 16 ticks later, past u32::MAX; 11 of them after the hold: 110 > 100.
+    assert_eq!(a.update(t0.after(16), &cfg), Some((3, 0)));
     assert_eq!(a.value(), 0);
     // A count above 8 is treated as 8.
     let mut big = alert_cfg(1, 0, 0);
     big.count = 100;
     big.thresholds = [1, 2, 3, 4, 5, 6, 7, 8];
     let mut b = Alertness::default();
-    b.stimulus(100, 0, &big);
-    assert_eq!(b.update(0, &big), Some((0, 8)));
+    b.stimulus(100, Tick(0), &big);
+    assert_eq!(b.update(Tick(0), &big), Some((0, 8)));
 }
 
 #[test]
 fn alertness_stimulus_applies_owed_decay_first() {
     let cfg = alert_cfg(1, 0, 0);
     let mut a = Alertness::default();
-    a.stimulus(50, 0, &cfg);
-    a.update(0, &cfg);
+    a.stimulus(50, Tick(0), &cfg);
+    a.update(Tick(0), &cfg);
     // 100 ticks owed: 50 - 100 saturates to 0, then +10 (not 50 + 10).
-    a.stimulus(10, 100, &cfg);
+    a.stimulus(10, Tick(100), &cfg);
     assert_eq!(a.level(), 2, "stimulus leaves the level to update");
-    assert_eq!(a.update(100, &cfg), Some((2, 0)));
+    assert_eq!(a.update(Tick(100), &cfg), Some((2, 0)));
     assert_eq!(a.value(), 10);
 }
 
@@ -348,19 +350,19 @@ fn alertness_stimulus_applies_owed_decay_first() {
 fn alertness_lowered_count_does_not_stick() {
     let mut cfg = alert_cfg(0, 0, 0);
     let mut a = Alertness::default();
-    a.stimulus(90, 0, &cfg);
-    assert_eq!(a.update(0, &cfg), Some((0, 3)));
+    a.stimulus(90, Tick(0), &cfg);
+    assert_eq!(a.update(Tick(0), &cfg), Some((0, 3)));
     cfg.count = 1;
     // Reached is 1 (< 3): the level falls to the new count, not stuck at 3.
-    assert_eq!(a.update(1, &cfg), Some((3, 1)));
+    assert_eq!(a.update(Tick(1), &cfg), Some((3, 1)));
     cfg.count = 0;
-    assert_eq!(a.update(2, &cfg), Some((1, 0)));
+    assert_eq!(a.update(Tick(2), &cfg), Some((1, 0)));
 }
 
 #[test]
 fn alert_layout_is_stable() {
     assert_eq!(std::mem::size_of::<AlertConfig>(), 52);
-    assert_eq!(std::mem::size_of::<Alertness>(), 16);
+    assert_eq!(std::mem::size_of::<Alertness>(), 32);
 }
 
 /// The default pattern with the v1 sine, for the golden numbers.
@@ -533,11 +535,14 @@ fn points_around_missing_distance_counts_as_zero() {
 
 // ---- Knowledge ----
 
-fn fact(subject: u32, kind: u32, seen_at: u32) -> Fact {
+/// The last `u32` tick: tests that used to cross the `u32` wrap now run past it.
+const U32_END: u64 = u32::MAX as u64;
+
+fn fact(subject: u32, kind: u32, seen_at: u64) -> Fact {
     Fact {
         subject,
         kind,
-        seen_at,
+        seen_at: Tick(seen_at),
         ..Fact::default()
     }
 }
@@ -549,14 +554,14 @@ fn keys(k: &Knowledge) -> Vec<(u32, u32)> {
 #[test]
 fn knowledge_key_is_subject_and_kind() {
     let mut k = Knowledge::new(4, Evict::Oldest).unwrap();
-    assert_eq!(k.learn(0, fact(1, 1, 0)), None);
-    assert_eq!(k.learn(0, fact(1, 2, 0)), None);
-    assert_eq!(k.learn(0, fact(2, 1, 0)), None);
+    assert_eq!(k.learn(Tick(0), fact(1, 1, 0)), None);
+    assert_eq!(k.learn(Tick(0), fact(1, 2, 0)), None);
+    assert_eq!(k.learn(Tick(0), fact(2, 1, 0)), None);
     assert_eq!(k.len(), 3);
     // Same key keeps its slot.
     let mut f = fact(1, 2, 5);
     f.pos = [1, 2, 3];
-    assert_eq!(k.learn(5, f), None);
+    assert_eq!(k.learn(Tick(5), f), None);
     assert_eq!(keys(&k), vec![(1, 1), (1, 2), (2, 1)]);
     assert_eq!(k.get(1, 2).unwrap().pos, [1, 2, 3]);
     assert_eq!(k.get(2, 2), None);
@@ -567,53 +572,53 @@ fn knowledge_key_is_subject_and_kind() {
 #[test]
 fn knowledge_evict_oldest_tie_earlier() {
     let mut k = Knowledge::new(3, Evict::Oldest).unwrap();
-    k.learn(0, fact(1, 0, 0));
-    k.learn(1, fact(2, 0, 1));
-    k.learn(2, fact(3, 0, 2));
-    assert!(k.touch(1, 0, 3));
+    k.learn(Tick(0), fact(1, 0, 0));
+    k.learn(Tick(1), fact(2, 0, 1));
+    k.learn(Tick(2), fact(3, 0, 2));
+    assert!(k.touch(1, 0, Tick(3)));
     // At now=4 subject 2 is the oldest.
-    let out = k.learn(4, fact(4, 0, 4)).unwrap();
+    let out = k.learn(Tick(4), fact(4, 0, 4)).unwrap();
     assert_eq!(out.subject, 2);
     assert_eq!(keys(&k), vec![(1, 0), (3, 0), (4, 0)]);
     // Tie: all seen at 5, the earlier slot goes.
     let mut t = Knowledge::new(3, Evict::Oldest).unwrap();
     for s in 1..=3 {
-        t.learn(5, fact(s, 0, 5));
+        t.learn(Tick(5), fact(s, 0, 5));
     }
-    assert_eq!(t.learn(5, fact(9, 0, 5)).unwrap().subject, 1);
+    assert_eq!(t.learn(Tick(5), fact(9, 0, 5)).unwrap().subject, 1);
     assert_eq!(keys(&t), vec![(2, 0), (3, 0), (9, 0)]);
     // A present key while full does not evict.
-    assert_eq!(t.learn(6, fact(2, 0, 6)), None);
+    assert_eq!(t.learn(Tick(6), fact(2, 0, 6)), None);
     assert_eq!(t.len(), 3);
 }
 
 #[test]
 fn knowledge_evict_weakest_then_oldest() {
-    let with = |s: u32, at: u32, st: u32| Fact {
+    let with = |s: u32, at: u64, st: u32| Fact {
         strength: st,
         ..fact(s, 0, at)
     };
     let mut k = Knowledge::new(4, Evict::Weakest).unwrap();
-    k.learn(10, with(1, 10, 5));
-    k.learn(10, with(2, 0, 9));
-    k.learn(10, with(3, 4, 5));
-    k.learn(10, with(4, 4, 5));
+    k.learn(Tick(10), with(1, 10, 5));
+    k.learn(Tick(10), with(2, 0, 9));
+    k.learn(Tick(10), with(3, 4, 5));
+    k.learn(Tick(10), with(4, 4, 5));
     // Smallest strength is 5 (slots 0, 2, 3); oldest of them: slots 2 and 3
     // (age 6), the earlier one (subject 3) goes.
-    assert_eq!(k.learn(10, with(5, 10, 7)).unwrap().subject, 3);
+    assert_eq!(k.learn(Tick(10), with(5, 10, 7)).unwrap().subject, 3);
     assert_eq!(keys(&k), vec![(1, 0), (2, 0), (4, 0), (5, 0)]);
     // Again strength 5: slot 0 (age 0) and subject 4 (age 6): subject 4 goes.
-    assert_eq!(k.learn(10, with(6, 10, 9)).unwrap().subject, 4);
+    assert_eq!(k.learn(Tick(10), with(6, 10, 9)).unwrap().subject, 4);
     // Equal strength and age: the earlier slot.
     let mut t = Knowledge::new(2, Evict::Weakest).unwrap();
-    t.learn(0, with(1, 0, 3));
-    t.learn(0, with(2, 0, 3));
-    assert_eq!(t.learn(0, with(3, 0, 3)).unwrap().subject, 1);
+    t.learn(Tick(0), with(1, 0, 3));
+    t.learn(Tick(0), with(2, 0, 3));
+    assert_eq!(t.learn(Tick(0), with(3, 0, 3)).unwrap().subject, 1);
     // Strength beats age.
     let mut w = Knowledge::new(2, Evict::Weakest).unwrap();
-    w.learn(100, with(1, 0, 8));
-    w.learn(100, with(2, 99, 2));
-    assert_eq!(w.learn(100, with(3, 100, 5)).unwrap().subject, 2);
+    w.learn(Tick(100), with(1, 0, 8));
+    w.learn(Tick(100), with(2, 99, 2));
+    assert_eq!(w.learn(Tick(100), with(3, 100, 5)).unwrap().subject, 2);
 }
 
 #[test]
@@ -621,67 +626,68 @@ fn knowledge_merge_keeps_newer() {
     let mut k = Knowledge::new(2, Evict::Oldest).unwrap();
     let mut a = fact(1, 0, 100);
     a.data = 1;
-    k.merge(110, a);
+    k.merge(Tick(110), a);
     // An older fact does not overwrite.
     let mut old = fact(1, 0, 90);
     old.data = 2;
-    assert_eq!(k.merge(110, old), None);
+    assert_eq!(k.merge(Tick(110), old), None);
     assert_eq!(k.get(1, 0).unwrap().data, 1);
     // Equal time overwrites ("not older").
     let mut same = fact(1, 0, 100);
     same.data = 3;
-    k.merge(110, same);
+    k.merge(Tick(110), same);
     assert_eq!(k.get(1, 0).unwrap().data, 3);
     // A newer one overwrites.
     let mut newer = fact(1, 0, 105);
     newer.data = 4;
-    k.merge(110, newer);
+    k.merge(Tick(110), newer);
     assert_eq!(
         (k.get(1, 0).unwrap().seen_at, k.get(1, 0).unwrap().data),
-        (105, 4)
+        (Tick(105), 4)
     );
-    // Wrap: now = 5, stored seen_at = u32::MAX - 2 (age 8); seen_at = 2 (age 3) is newer.
+    // Past u32: now = MAX + 6, stored seen_at = MAX - 2 (age 8); seen_at = MAX + 3 (age 3) is newer.
+    let now = Tick(U32_END + 6);
     let mut w = Knowledge::new(1, Evict::Oldest).unwrap();
-    w.merge(5, fact(1, 0, u32::MAX - 2));
-    let mut n = fact(1, 0, 2);
+    w.merge(now, fact(1, 0, U32_END - 2));
+    let mut n = fact(1, 0, U32_END + 3);
     n.data = 9;
-    w.merge(5, n);
+    w.merge(now, n);
     assert_eq!(w.get(1, 0).unwrap().data, 9);
-    // seen_at = u32::MAX - 9 (age 15) is older and does not overwrite.
-    let mut o = fact(1, 0, u32::MAX - 9);
+    // seen_at = MAX - 9 (age 15) is older and does not overwrite.
+    let mut o = fact(1, 0, U32_END - 9);
     o.data = 7;
-    w.merge(5, o);
+    w.merge(now, o);
     assert_eq!(w.get(1, 0).unwrap().data, 9);
     // An absent key inserts and evicts like learn.
     let mut f = Knowledge::new(1, Evict::Oldest).unwrap();
-    f.merge(1, fact(1, 0, 0));
-    assert_eq!(f.merge(1, fact(2, 0, 1)).unwrap().subject, 1);
+    f.merge(Tick(1), fact(1, 0, 0));
+    assert_eq!(f.merge(Tick(1), fact(2, 0, 1)).unwrap().subject, 1);
 }
 
 #[test]
 fn knowledge_learn_overwrites() {
     let mut k = Knowledge::new(2, Evict::Oldest).unwrap();
-    k.learn(110, fact(1, 0, 100));
+    k.learn(Tick(110), fact(1, 0, 100));
     let mut older = fact(1, 0, 50);
     older.source = SOURCE_TOLD;
     older.strength = 4;
     older.data = 5;
     older.pos = [7, 8, 9];
-    assert_eq!(k.learn(110, older), None);
+    assert_eq!(k.learn(Tick(110), older), None);
     assert_eq!(*k.get(1, 0).unwrap(), older);
     // Setters.
-    assert!(k.touch(1, 0, 120) && k.set_pos(1, 0, [1, 1, 1]) && k.set_data(1, 0, 6));
+    assert!(k.touch(1, 0, Tick(120)) && k.set_pos(1, 0, [1, 1, 1]) && k.set_data(1, 0, 6));
     assert!(k.set_strength(1, 0, 8));
     let f = k.get(1, 0).unwrap();
     assert_eq!(
         (f.seen_at, f.pos, f.data, f.strength),
-        (120, [1, 1, 1], 6, 8)
+        (Tick(120), [1, 1, 1], 6, 8)
     );
-    assert!(!k.touch(2, 0, 0) && !k.set_pos(2, 0, [0; 3]) && !k.set_data(2, 0, 0));
+    assert!(!k.touch(2, 0, Tick(0)) && !k.set_pos(2, 0, [0; 3]) && !k.set_data(2, 0, 0));
     assert!(!k.set_strength(2, 0, 0) && !k.remove(2, 0));
     assert!(k.remove(1, 0));
     assert!(k.is_empty());
-    k.learn(0, fact(3, 0, 0));
+    k.learn(Tick(0), fact(3, 0, 0));
     k.clear();
     assert_eq!(k.len(), 0);
 }
@@ -689,10 +695,10 @@ fn knowledge_learn_overwrites() {
 #[test]
 fn knowledge_remove_subject_all_kinds() {
     let mut k = Knowledge::new(5, Evict::Oldest).unwrap();
-    k.learn(0, fact(1, 1, 0));
-    k.learn(0, fact(2, 1, 0));
-    k.learn(0, fact(1, 2, 0));
-    k.learn(0, fact(1, 3, 0));
+    k.learn(Tick(0), fact(1, 1, 0));
+    k.learn(Tick(0), fact(2, 1, 0));
+    k.learn(Tick(0), fact(1, 2, 0));
+    k.learn(Tick(0), fact(1, 3, 0));
     assert_eq!(k.remove_subject(1), 3);
     assert_eq!(keys(&k), vec![(2, 1)]);
     assert_eq!(k.remove_subject(1), 0);
@@ -701,41 +707,41 @@ fn knowledge_remove_subject_all_kinds() {
 #[test]
 fn knowledge_expire_with_per_kind() {
     let mut k = Knowledge::new(5, Evict::Oldest).unwrap();
-    k.learn(0, fact(1, 1, 0));
-    k.learn(0, fact(2, 2, 0));
-    k.learn(10, fact(3, 1, 10));
-    k.learn(10, fact(4, 2, 10));
+    k.learn(Tick(0), fact(1, 1, 0));
+    k.learn(Tick(0), fact(2, 2, 0));
+    k.learn(Tick(10), fact(3, 1, 10));
+    k.learn(Tick(10), fact(4, 2, 10));
     let mut gone = Vec::new();
     // At now=20 the first two have age 20 (>= 20), the others 10.
-    k.expire(20, 20, |f| gone.push(f.subject));
+    k.expire(Tick(20), 20, |f| gone.push(f.subject));
     assert_eq!(gone, vec![1, 2]);
     // Kind 1 lives 5, kind 2 lives 15: only subject 3 (age 10, kind 1) goes.
     gone.clear();
     k.expire_with(
-        20,
+        Tick(20),
         |f| if f.kind == 1 { 5 } else { 15 },
         |f| gone.push(f.subject),
     );
     assert_eq!(gone, vec![3]);
     assert_eq!(keys(&k), vec![(4, 2)]);
-    // Boundary with a wrapped clock: age 15 at now = 10.
+    // Boundary past u32: age 15 at now = MAX + 11.
     let mut w = Knowledge::new(1, Evict::Oldest).unwrap();
-    w.learn(0, fact(1, 0, u32::MAX - 4));
-    w.expire(10, 16, |_| {});
+    w.learn(Tick(0), fact(1, 0, U32_END - 4));
+    w.expire(Tick(U32_END + 11), 16, |_| {});
     assert_eq!(w.len(), 1);
-    w.expire(10, 15, |_| {});
+    w.expire(Tick(U32_END + 11), 15, |_| {});
     assert!(w.is_empty());
 }
 
 #[test]
 fn knowledge_expire_kind_only_that_kind() {
     let mut k = Knowledge::new(5, Evict::Oldest).unwrap();
-    k.learn(0, fact(1, 1, 0));
-    k.learn(0, fact(2, 2, 0));
-    k.learn(0, fact(3, 1, 0));
-    k.learn(8, fact(4, 1, 8));
+    k.learn(Tick(0), fact(1, 1, 0));
+    k.learn(Tick(0), fact(2, 2, 0));
+    k.learn(Tick(0), fact(3, 1, 0));
+    k.learn(Tick(8), fact(4, 1, 8));
     let mut gone = Vec::new();
-    k.expire_kind(10, 1, 10, |f| gone.push(f.subject));
+    k.expire_kind(Tick(10), 1, 10, |f| gone.push(f.subject));
     assert_eq!(gone, vec![1, 3]);
     assert_eq!(keys(&k), vec![(2, 2), (4, 1)]);
 }
@@ -745,11 +751,11 @@ fn fact_layout_is_stable() {
     assert_eq!(std::mem::offset_of!(Fact, subject), 0);
     assert_eq!(std::mem::offset_of!(Fact, kind), 4);
     assert_eq!(std::mem::offset_of!(Fact, pos), 8);
-    assert_eq!(std::mem::offset_of!(Fact, seen_at), 20);
-    assert_eq!(std::mem::offset_of!(Fact, strength), 24);
-    assert_eq!(std::mem::offset_of!(Fact, data), 28);
-    assert_eq!(std::mem::offset_of!(Fact, source), 32);
-    assert_eq!(std::mem::size_of::<Fact>(), 36);
+    assert_eq!(std::mem::offset_of!(Fact, seen_at), 24);
+    assert_eq!(std::mem::offset_of!(Fact, strength), 32);
+    assert_eq!(std::mem::offset_of!(Fact, data), 36);
+    assert_eq!(std::mem::offset_of!(Fact, source), 40);
+    assert_eq!(std::mem::size_of::<Fact>(), 48);
     assert_eq!(std::mem::size_of::<Evict>(), 1);
 }
 
@@ -759,29 +765,29 @@ fn fact_layout_is_stable() {
 fn timers_renew_and_replace_least_left() {
     let mut t = Timers::new(2).unwrap();
     assert!(t.is_empty());
-    t.set(1, 0, 170);
-    assert!(t.active(1, 169));
-    assert!(!t.active(1, 170));
-    assert_eq!(t.left(1, 100), 70);
-    assert_eq!(t.left(1, 170), 0);
-    assert_eq!(t.left(9, 0), 0);
-    assert!(!t.active(9, 0));
+    t.set(1, Tick(0), 170);
+    assert!(t.active(1, Tick(169)));
+    assert!(!t.active(1, Tick(170)));
+    assert_eq!(t.left(1, Tick(100)), 70);
+    assert_eq!(t.left(1, Tick(170)), 0);
+    assert_eq!(t.left(9, Tick(0)), 0);
+    assert!(!t.active(9, Tick(0)));
     // Renew with another duration.
-    t.set(1, 100, 50);
-    assert_eq!(t.left(1, 100), 50);
+    t.set(1, Tick(100), 50);
+    assert_eq!(t.left(1, Tick(100)), 50);
     assert_eq!(t.len(), 1);
-    t.set(2, 100, 10);
+    t.set(2, Tick(100), 10);
     // Full at now=105: left(1) = 45, left(2) = 5, so id 2 is replaced.
-    t.set(3, 105, 20);
-    assert!(t.active(1, 105) && !t.active(2, 105) && t.active(3, 105));
+    t.set(3, Tick(105), 20);
+    assert!(t.active(1, Tick(105)) && !t.active(2, Tick(105)) && t.active(3, Tick(105)));
     assert_eq!(t.len(), 2);
     // At 150 both have run out (left 0, a tie): the earlier slot (id 1) goes.
-    t.set(4, 150, 5);
-    assert!(!t.active(1, 150) && t.active(4, 150) && !t.active(3, 150));
-    assert_eq!(t.left(4, 152), 3);
+    t.set(4, Tick(150), 5);
+    assert!(!t.active(1, Tick(150)) && t.active(4, Tick(150)) && !t.active(3, Tick(150)));
+    assert_eq!(t.left(4, Tick(152)), 3);
     // Duration 0 is never active.
-    t.set(5, 151, 0);
-    assert!(!t.active(5, 151));
+    t.set(5, Tick(151), 0);
+    assert!(!t.active(5, Tick(151)));
     assert!(t.remove(5));
     assert!(!t.remove(5));
     t.clear();
@@ -790,12 +796,14 @@ fn timers_renew_and_replace_least_left() {
 }
 
 #[test]
-fn timers_wrap() {
+fn timers_past_u32() {
     let mut t = Timers::new(1).unwrap();
-    t.set(1, u32::MAX - 10, 30);
-    assert!(t.active(1, 18));
-    assert!(!t.active(1, 19));
-    assert_eq!(t.left(1, 9), 10);
+    t.set(1, Tick(U32_END - 10), 30);
+    assert!(t.active(1, Tick(U32_END + 19)));
+    assert!(!t.active(1, Tick(U32_END + 20)));
+    assert_eq!(t.left(1, Tick(U32_END + 10)), 10);
+    // A start in the future counts as just started.
+    assert_eq!(t.left(1, Tick(U32_END - 20)), 30);
 }
 
 // ---- Progress ----
@@ -804,16 +812,16 @@ fn timers_wrap() {
 fn progress_update_and_stalled() {
     let mut p = Progress::default();
     // Before start nothing happens.
-    assert!(!p.update(0, 5, 0) && !p.stalled(1_000_000, 0));
-    p.start(1000, 0);
-    assert!(!p.update(900, 50, 0x80));
-    assert_eq!((p.best, p.since), (1000, 0));
-    assert!(p.update(872, 60, 0x80));
-    assert_eq!((p.best, p.since), (872, 60));
-    assert!(!p.stalled(144, 85));
-    assert!(p.stalled(145, 85));
+    assert!(!p.update(0, Tick(5), 0) && !p.stalled(Tick(1_000_000), 0));
+    p.start(1000, Tick(0));
+    assert!(!p.update(900, Tick(50), 0x80));
+    assert_eq!((p.best, p.since), (1000, Tick(0)));
+    assert!(p.update(872, Tick(60), 0x80));
+    assert_eq!((p.best, p.since), (872, Tick(60)));
+    assert!(!p.stalled(Tick(144), 85));
+    assert!(p.stalled(Tick(145), 85));
     // stalled is pure.
-    assert_eq!((p.best, p.since), (872, 60));
+    assert_eq!((p.best, p.since), (872, Tick(60)));
     p.reset();
     assert_eq!(p, Progress::default());
 }
@@ -821,22 +829,22 @@ fn progress_update_and_stalled() {
 #[test]
 fn progress_i32_extremes() {
     let mut p = Progress::default();
-    p.start(i32::MAX, 0);
+    p.start(i32::MAX, Tick(0));
     // A gain of 2^32 - 1 does not overflow.
-    assert!(p.update(i32::MIN, 5, i32::MAX));
+    assert!(p.update(i32::MIN, Tick(5), i32::MAX));
     assert_eq!(p.best, i32::MIN);
     let mut q = Progress::default();
-    q.start(i32::MIN, 0);
+    q.start(i32::MIN, Tick(0));
     // A gain of -(2^32 - 1) is below any min_gain: only the age counts.
-    assert!(!q.update(i32::MAX, 10, i32::MIN));
+    assert!(!q.update(i32::MAX, Tick(10), i32::MIN));
     assert_eq!(q.best, i32::MIN);
-    assert!(q.stalled(10, 10));
-    // Wrapped clock.
+    assert!(q.stalled(Tick(10), 10));
+    // Past u32.
     let mut w = Progress::default();
-    w.start(1000, u32::MAX - 10);
-    assert!(!w.stalled(73, 85));
-    assert!(w.stalled(74, 85));
-    assert!(w.update(0, 80, 1) && w.since == 80);
+    w.start(1000, Tick(U32_END - 10));
+    assert!(!w.stalled(Tick(U32_END + 74), 85));
+    assert!(w.stalled(Tick(U32_END + 75), 85));
+    assert!(w.update(0, Tick(U32_END + 81), 1) && w.since == Tick(U32_END + 81));
 }
 
 fn msg(subject: u32, kind: u32) -> Message {
@@ -844,7 +852,7 @@ fn msg(subject: u32, kind: u32) -> Message {
         kind,
         subject,
         pos: [1, 2, 3],
-        seen_at: 7,
+        seen_at: Tick(7),
         strength: 8,
         data: 9,
         sender: 10,
@@ -855,56 +863,65 @@ fn msg(subject: u32, kind: u32) -> Message {
 #[test]
 fn post_takes_now_first() {
     let mut o = Outbox::new(2).unwrap();
-    assert_eq!(o.post(10, msg(1, 1), 5, 0), Ok(()));
+    assert_eq!(o.post(Tick(10), msg(1, 1), 5, 0), Ok(()));
     let mut out = Vec::new();
-    o.due(14, &mut out);
+    o.due(Tick(14), &mut out);
     assert!(out.is_empty());
-    o.due(15, &mut out);
+    o.due(Tick(15), &mut out);
     assert_eq!(out.len(), 1);
 }
 
 #[test]
 fn outbox_cooldown_from_last_accepted_post() {
     let mut o = Outbox::new(4).unwrap();
-    assert_eq!(o.post(0, msg(1, 1), 102, 170), Ok(()));
-    assert_eq!(o.post(169, msg(2, 1), 102, 170), Err(Refused::Cooldown));
+    assert_eq!(o.post(Tick(0), msg(1, 1), 102, 170), Ok(()));
+    assert_eq!(
+        o.post(Tick(169), msg(2, 1), 102, 170),
+        Err(Refused::Cooldown)
+    );
     // A refused post does not move the cooldown start.
-    assert_eq!(o.post(170, msg(3, 1), 102, 170), Ok(()));
-    assert_eq!(o.post(339, msg(4, 1), 102, 170), Err(Refused::Cooldown));
-    assert_eq!(o.post(340, msg(5, 1), 102, 170), Ok(()));
+    assert_eq!(o.post(Tick(170), msg(3, 1), 102, 170), Ok(()));
+    assert_eq!(
+        o.post(Tick(339), msg(4, 1), 102, 170),
+        Err(Refused::Cooldown)
+    );
+    assert_eq!(o.post(Tick(340), msg(5, 1), 102, 170), Ok(()));
     assert_eq!(o.pending(), 3);
-    // Wrapped clock.
+    // Past u32.
     let mut w = Outbox::new(2).unwrap();
-    assert_eq!(w.post(u32::MAX - 10, msg(1, 1), 0, 170), Ok(()));
-    assert_eq!(w.post(158, msg(1, 1), 0, 170), Err(Refused::Cooldown));
-    assert_eq!(w.post(159, msg(1, 1), 0, 170), Ok(()));
+    assert_eq!(w.post(Tick(U32_END - 10), msg(1, 1), 0, 170), Ok(()));
+    assert_eq!(
+        w.post(Tick(U32_END + 159), msg(1, 1), 0, 170),
+        Err(Refused::Cooldown)
+    );
+    assert_eq!(w.post(Tick(U32_END + 160), msg(1, 1), 0, 170), Ok(()));
 }
 
 #[test]
 fn outbox_full_refused() {
     let mut o = Outbox::new(2).unwrap();
-    assert_eq!(o.post(0, msg(1, 1), 5, 0), Ok(()));
-    assert_eq!(o.post(0, msg(2, 1), 5, 0), Ok(()));
-    assert_eq!(o.post(0, msg(3, 1), 5, 0), Err(Refused::Full));
+    assert_eq!(o.post(Tick(0), msg(1, 1), 5, 0), Ok(()));
+    assert_eq!(o.post(Tick(0), msg(2, 1), 5, 0), Ok(()));
+    assert_eq!(o.post(Tick(0), msg(3, 1), 5, 0), Err(Refused::Full));
     let mut out = Vec::new();
-    o.due(5, &mut out);
-    assert_eq!(o.post(5, msg(3, 1), 5, 0), Ok(()));
+    o.due(Tick(5), &mut out);
+    assert_eq!(o.post(Tick(5), msg(3, 1), 5, 0), Ok(()));
     assert!(Outbox::new(0).is_err());
 }
 
 #[test]
 fn outbox_due_each_own_delay_in_post_order() {
     let mut o = Outbox::new(4).unwrap();
-    o.post(0, msg(1, 1), 10, 0).unwrap();
-    o.post(1, msg(2, 1), 2, 0).unwrap();
-    o.post(2, msg(3, 1), 0, 0).unwrap();
+    o.post(Tick(0), msg(1, 1), 10, 0).unwrap();
+    o.post(Tick(1), msg(2, 1), 2, 0).unwrap();
+    o.post(Tick(2), msg(3, 1), 0, 0).unwrap();
     let mut out = vec![msg(99, 1)];
-    o.due(3, &mut out);
+    o.due(Tick(3), &mut out);
     let ids: Vec<u32> = out.iter().map(|m| m.subject).collect();
     assert_eq!(ids, vec![99, 2, 3]);
     assert_eq!(o.pending(), 1);
     out.clear();
-    o.due(10, &mut out);
+    o.due(Tick(10), &mut out);
     assert_eq!(out.len(), 1);
     assert_eq!(out[0].subject, 1);
     assert_eq!(o.pending(), 0);
@@ -915,47 +932,48 @@ fn outbox_sender_gone_keeps_marked() {
     let mut o = Outbox::new(4).unwrap();
     let mut keep = msg(2, 1);
     keep.keep_if_sender_gone = 1;
-    o.post(0, msg(1, 1), 5, 0).unwrap();
-    o.post(0, keep, 5, 0).unwrap();
+    o.post(Tick(0), msg(1, 1), 5, 0).unwrap();
+    o.post(Tick(0), keep, 5, 0).unwrap();
     o.sender_gone();
     assert_eq!(o.pending(), 1);
     let mut out = Vec::new();
-    o.due(5, &mut out);
+    o.due(Tick(5), &mut out);
     assert_eq!(out[0].subject, 2);
-    o.post(6, msg(3, 1), 5, 0).unwrap();
+    o.post(Tick(6), msg(3, 1), 5, 0).unwrap();
     o.clear();
     assert_eq!(o.pending(), 0);
     // The cooldown survives clear (last accepted post was at 6).
-    assert_eq!(o.post(7, msg(4, 1), 5, 100), Err(Refused::Cooldown));
-    assert_eq!(o.post(106, msg(4, 1), 5, 100), Ok(()));
+    assert_eq!(o.post(Tick(7), msg(4, 1), 5, 100), Err(Refused::Cooldown));
+    assert_eq!(o.post(Tick(106), msg(4, 1), 5, 100), Ok(()));
 }
 
 #[test]
 fn inbox_take_due_in_push_order() {
     let mut b = Inbox::new(4).unwrap();
-    assert!(b.push(msg(1, 1), 20));
-    assert!(b.push(msg(2, 1), 5));
-    assert!(b.push(msg(3, 1), 10));
+    assert!(b.push(msg(1, 1), Tick(20)));
+    assert!(b.push(msg(2, 1), Tick(5)));
+    assert!(b.push(msg(3, 1), Tick(10)));
     let mut out = Vec::new();
-    b.take_due(10, &mut out);
+    b.take_due(Tick(10), &mut out);
     let ids: Vec<u32> = out.iter().map(|m| m.subject).collect();
     assert_eq!(ids, vec![2, 3]);
     assert_eq!(b.len(), 1);
-    b.take_due(19, &mut out);
+    b.take_due(Tick(19), &mut out);
     assert_eq!(out.len(), 2);
-    b.take_due(20, &mut out);
+    b.take_due(Tick(20), &mut out);
     assert_eq!(out.len(), 3);
     assert!(b.is_empty());
-    // Wrapped clock: arrival just after the wrap.
-    assert!(b.push(msg(4, 1), 5));
+    // Past u32: arrival just after u32::MAX.
+    assert!(b.push(msg(4, 1), Tick(U32_END + 6)));
     out.clear();
-    b.take_due(u32::MAX - 1, &mut out);
+    b.take_due(Tick(U32_END - 1), &mut out);
     assert!(out.is_empty());
-    b.take_due(5, &mut out);
+    b.take_due(Tick(U32_END + 6), &mut out);
     assert_eq!(out.len(), 1);
-    assert_eq!(arrival(u32::MAX - 1, 2, 3, 4), 12);
-    assert_eq!(arrival(10, 0, 0, 0), 10);
-    assert!(b.push(msg(5, 1), 1));
+    assert_eq!(arrival(Tick(U32_END - 1), 2, 3, 4), Tick(U32_END + 13));
+    assert_eq!(arrival(Tick(u64::MAX - 1), 2, 3, 4), Tick(u64::MAX));
+    assert_eq!(arrival(Tick(10), 0, 0, 0), Tick(10));
+    assert!(b.push(msg(5, 1), Tick(1)));
     b.clear();
     assert_eq!(b.len(), 0);
 }
@@ -963,15 +981,15 @@ fn inbox_take_due_in_push_order() {
 #[test]
 fn inbox_full_replaces_latest_if_earlier() {
     let mut b = Inbox::new(3).unwrap();
-    assert!(b.push(msg(1, 1), 10));
-    assert!(b.push(msg(2, 1), 30));
-    assert!(b.push(msg(3, 1), 30));
+    assert!(b.push(msg(1, 1), Tick(10)));
+    assert!(b.push(msg(2, 1), Tick(30)));
+    assert!(b.push(msg(3, 1), Tick(30)));
     // Equal to the latest: refused.
-    assert!(!b.push(msg(4, 1), 30));
+    assert!(!b.push(msg(4, 1), Tick(30)));
     // Earlier: the later of the two latest (slot 2) goes.
-    assert!(b.push(msg(5, 1), 20));
+    assert!(b.push(msg(5, 1), Tick(20)));
     let mut out = Vec::new();
-    b.take_due(100, &mut out);
+    b.take_due(Tick(100), &mut out);
     let ids: Vec<u32> = out.iter().map(|m| m.subject).collect();
     assert_eq!(ids, vec![1, 2, 5]);
 }
@@ -1120,7 +1138,7 @@ fn hex_distance_axial() {
 fn message_to_knowledge() {
     let mut k = Knowledge::new(2, Evict::Oldest).unwrap();
     let m = msg(5, 3);
-    assert_eq!(k.learn_message(20, &m, SOURCE_TOLD), None);
+    assert_eq!(k.learn_message(Tick(20), &m, SOURCE_TOLD), None);
     let f = *k.get(5, 3).unwrap();
     assert_eq!(
         f,
@@ -1128,7 +1146,7 @@ fn message_to_knowledge() {
             subject: 5,
             kind: 3,
             pos: [1, 2, 3],
-            seen_at: 7,
+            seen_at: Tick(7),
             strength: 8,
             data: 9,
             source: SOURCE_TOLD,
@@ -1136,30 +1154,30 @@ fn message_to_knowledge() {
     );
     // merge: an older message does not overwrite, a newer one does.
     let mut old = msg(5, 3);
-    old.seen_at = 6;
+    old.seen_at = Tick(6);
     old.data = 1;
-    k.merge_message(20, &old, SOURCE_HEARD);
+    k.merge_message(Tick(20), &old, SOURCE_HEARD);
     assert_eq!(k.get(5, 3).unwrap().data, 9);
     let mut new = msg(5, 3);
-    new.seen_at = 8;
+    new.seen_at = Tick(8);
     new.data = 2;
-    k.merge_message(20, &new, SOURCE_HEARD);
+    k.merge_message(Tick(20), &new, SOURCE_HEARD);
     assert_eq!(k.get(5, 3).unwrap().data, 2);
     assert_eq!(k.get(5, 3).unwrap().source, SOURCE_HEARD);
 }
 
 #[test]
-fn inbox_full_orders_across_wrap() {
+fn inbox_full_orders_past_u32() {
     let mut b = Inbox::new(3).unwrap();
-    assert!(b.push(msg(1, 1), u32::MAX - 5));
-    assert!(b.push(msg(2, 1), 3));
-    assert!(b.push(msg(3, 1), u32::MAX));
-    // Latest is arrival 3 (after the wrap); MAX - 2 is earlier: replaces it.
-    assert!(b.push(msg(4, 1), u32::MAX - 2));
-    // Latest is now MAX; 1 (after the wrap) is later: refused.
-    assert!(!b.push(msg(5, 1), 1));
+    assert!(b.push(msg(1, 1), Tick(U32_END - 5)));
+    assert!(b.push(msg(2, 1), Tick(U32_END + 4)));
+    assert!(b.push(msg(3, 1), Tick(U32_END)));
+    // Latest is arrival MAX + 4; MAX - 2 is earlier: replaces it.
+    assert!(b.push(msg(4, 1), Tick(U32_END - 2)));
+    // Latest is now MAX; MAX + 2 is later: refused.
+    assert!(!b.push(msg(5, 1), Tick(U32_END + 2)));
     let mut out = Vec::new();
-    b.take_due(u32::MAX, &mut out);
+    b.take_due(Tick(U32_END), &mut out);
     let ids: Vec<u32> = out.iter().map(|m| m.subject).collect();
     assert_eq!(ids, vec![1, 3, 4]);
 }
@@ -1200,17 +1218,17 @@ fn route_nearest_other_metrics_and_three_way_tie() {
 #[test]
 fn outbox_due_max_leaves_the_rest_pending() {
     let mut o = Outbox::new(4).unwrap();
-    o.post(0, msg(1, 1), 0, 0).unwrap();
-    o.post(0, msg(2, 1), 0, 0).unwrap();
-    o.post(0, msg(3, 1), 0, 0).unwrap();
+    o.post(Tick(0), msg(1, 1), 0, 0).unwrap();
+    o.post(Tick(0), msg(2, 1), 0, 0).unwrap();
+    o.post(Tick(0), msg(3, 1), 0, 0).unwrap();
     let mut out = Vec::new();
-    o.due_max(5, 2, &mut out);
+    o.due_max(Tick(5), 2, &mut out);
     let ids: Vec<u32> = out.iter().map(|m| m.subject).collect();
     assert_eq!(ids, vec![1, 2]);
     assert_eq!(o.pending(), 1);
-    o.due_max(5, 0, &mut out);
+    o.due_max(Tick(5), 0, &mut out);
     assert_eq!(o.pending(), 1);
-    o.due_max(5, 9, &mut out);
+    o.due_max(Tick(5), 9, &mut out);
     assert_eq!(out.len(), 3);
     assert_eq!(o.pending(), 0);
 }
@@ -1219,16 +1237,16 @@ fn outbox_due_max_leaves_the_rest_pending() {
 fn inbox_take_due_max_leaves_the_rest() {
     let mut b = Inbox::new(4).unwrap();
     for id in 1..=3 {
-        assert!(b.push(msg(id, 1), 5));
+        assert!(b.push(msg(id, 1), Tick(5)));
     }
     let mut out = Vec::new();
-    b.take_due_max(5, 2, &mut out);
+    b.take_due_max(Tick(5), 2, &mut out);
     let ids: Vec<u32> = out.iter().map(|m| m.subject).collect();
     assert_eq!(ids, vec![1, 2]);
     assert_eq!(b.len(), 1);
-    b.take_due_max(5, 0, &mut out);
+    b.take_due_max(Tick(5), 0, &mut out);
     assert_eq!(b.len(), 1);
-    b.take_due_max(5, 9, &mut out);
+    b.take_due_max(Tick(5), 9, &mut out);
     assert_eq!(out.len(), 3);
     assert!(b.is_empty());
 }
@@ -1239,7 +1257,7 @@ fn cell_cost_matches_move_cost() {
     let mut mud = area(2, 5, 2);
     mud.pos = [5, 5, 0];
     mud.strength = 7;
-    z.add(0, mud);
+    z.add(Tick(0), mud);
     let (start, goal) = (Cell::new(0, 0, 0), Cell::new(9, 9, 0));
     assert_eq!(z.cell_cost(Cell::new(5, 5, 0), start, goal), Some(7));
     assert_eq!(z.cell_cost(Cell::new(8, 8, 0), start, goal), Some(0));
@@ -1251,7 +1269,7 @@ fn cell_cost_matches_move_cost() {
     let mut wall = area(1, 5, 2);
     wall.pos = [5, 5, 0];
     wall.blocking = 1;
-    z.add(0, wall);
+    z.add(Tick(0), wall);
     assert_eq!(z.cell_cost(Cell::new(5, 5, 0), start, goal), None);
 }
 
@@ -1278,12 +1296,12 @@ fn knowledge_trace_tells_each_change() {
     let mut k = Knowledge::new(2, Evict::Oldest).unwrap();
     let mut t = log();
     let (a, b, c) = (fact(1, 0, 5), fact(2, 0, 6), fact(3, 0, 7));
-    assert_eq!(k.learn_traced(7, a, &mut t), None);
-    assert_eq!(k.learn_traced(7, b, &mut t), None);
+    assert_eq!(k.learn_traced(Tick(7), a, &mut t), None);
+    assert_eq!(k.learn_traced(Tick(7), b, &mut t), None);
     // full: the oldest goes first, then the new one is added
-    assert_eq!(k.learn_traced(7, c, &mut t), Some(a));
+    assert_eq!(k.learn_traced(Tick(7), c, &mut t), Some(a));
     let newer = fact(2, 0, 9);
-    assert_eq!(k.learn_traced(9, newer, &mut t), None);
+    assert_eq!(k.learn_traced(Tick(9), newer, &mut t), None);
     assert_eq!(
         events(&t),
         [Added(a), Added(b), Evicted(a), Added(c), Updated(newer)]
@@ -1291,15 +1309,15 @@ fn knowledge_trace_tells_each_change() {
     t.clear();
     // merge refuses an older sighting and says so
     let older = fact(2, 0, 3);
-    assert_eq!(k.merge_traced(9, older, &mut t), None);
+    assert_eq!(k.merge_traced(Tick(9), older, &mut t), None);
     let told = msg(3, 0).to_fact(SOURCE_TOLD);
     assert_eq!(
-        k.merge_message_traced(9, &msg(3, 0), SOURCE_TOLD, &mut t),
+        k.merge_message_traced(Tick(9), &msg(3, 0), SOURCE_TOLD, &mut t),
         None
     );
     let own = msg(3, 0).to_fact(SOURCE_OWN);
     assert_eq!(
-        k.learn_message_traced(9, &msg(3, 0), SOURCE_OWN, &mut t),
+        k.learn_message_traced(Tick(9), &msg(3, 0), SOURCE_OWN, &mut t),
         None
     );
     // the message was seen at 7, as c: merge takes it (not older)
@@ -1307,21 +1325,26 @@ fn knowledge_trace_tells_each_change() {
     t.clear();
     // expire: the game's callback and the trace both see the dropped fact
     let mut gone = Vec::new();
-    k.expire_traced(20, 12, |f| gone.push(f), &mut t);
+    k.expire_traced(Tick(20), 12, |f| gone.push(f), &mut t);
     assert_eq!(gone, [own]);
     assert_eq!(events(&t), [Expired(own)]);
     t.clear();
-    k.expire_kind_traced(30, 1, 0, |_| {}, &mut t);
+    k.expire_kind_traced(Tick(30), 1, 0, |_| {}, &mut t);
     assert_eq!(events(&t), []);
-    k.expire_with_traced(30, |_| 0, |_| {}, &mut t);
+    k.expire_with_traced(Tick(30), |_| 0, |_| {}, &mut t);
     assert_eq!(events(&t), [Expired(newer)]);
     assert!(k.is_empty());
 }
 
 #[test]
 fn knowledge_traced_calls_match_the_plain_ones() {
-    let steps: Vec<(u32, Fact)> = (0..40)
-        .map(|i| (i * 3, fact(i % 7, i % 2, (i * 5) % 17)))
+    let steps: Vec<(Tick, Fact)> = (0..40u32)
+        .map(|i| {
+            (
+                Tick(u64::from(i) * 3),
+                fact(i % 7, i % 2, u64::from((i * 5) % 17)),
+            )
+        })
         .collect();
     for evict in [Evict::Oldest, Evict::Weakest] {
         let mut plain = Knowledge::new(4, evict).unwrap();
@@ -1359,37 +1382,37 @@ fn areas_trace_tells_each_change() {
     let mut z = Areas::new(2).unwrap();
     let mut t = log();
     let (a, b, c) = (area(1, 0, 3), area(1, 10, 3), area(1, 20, 3));
-    assert_eq!(z.add_traced(1, a, &mut t), 0);
-    assert_eq!(z.add_traced(2, b, &mut t), 1);
-    let renewed = at(area(1, 1, 5), 3);
-    assert_eq!(z.add_traced(3, area(1, 1, 5), &mut t), 0);
+    assert_eq!(z.add_traced(Tick(1), a, &mut t), 0);
+    assert_eq!(z.add_traced(Tick(2), b, &mut t), 1);
+    let renewed = at(area(1, 1, 5), Tick(3));
+    assert_eq!(z.add_traced(Tick(3), area(1, 1, 5), &mut t), 0);
     // full: the oldest (b, since 2) goes, the new one is appended
-    assert_eq!(z.add_traced(4, c, &mut t), 1);
+    assert_eq!(z.add_traced(Tick(4), c, &mut t), 1);
     assert_eq!(
         events(&t),
         [
             Added {
                 index: 0,
-                area: at(a, 1)
+                area: at(a, Tick(1))
             },
             Added {
                 index: 1,
-                area: at(b, 2)
+                area: at(b, Tick(2))
             },
             Renewed {
                 index: 0,
                 area: renewed
             },
-            Evicted(at(b, 2)),
+            Evicted(at(b, Tick(2))),
             Added {
                 index: 1,
-                area: at(c, 4)
+                area: at(c, Tick(4))
             },
         ]
     );
     t.clear();
-    assert_eq!(z.expire_traced(300, &mut t), 2);
-    assert_eq!(events(&t), [Expired(renewed), Expired(at(c, 4))]);
+    assert_eq!(z.expire_traced(Tick(300), &mut t), 2);
+    assert_eq!(events(&t), [Expired(renewed), Expired(at(c, Tick(4)))]);
 }
 
 #[test]
@@ -1401,13 +1424,14 @@ fn areas_traced_calls_match_the_plain_ones() {
     for i in 0..30u32 {
         let mut a = area(i % 2, (i as i32 * 7) % 23, 3);
         a.lifetime = 10 + i % 5;
-        let p = plain.add(i, a);
-        assert_eq!(p, traced.add_traced(i, a, &mut t));
-        assert_eq!(p, silent.add_traced(i, a, &mut o));
+        let now = Tick(u64::from(i));
+        let p = plain.add(now, a);
+        assert_eq!(p, traced.add_traced(now, a, &mut t));
+        assert_eq!(p, silent.add_traced(now, a, &mut o));
         if i % 4 == 3 {
-            let p = plain.expire(i + 9);
-            assert_eq!(p, traced.expire_traced(i + 9, &mut t));
-            assert_eq!(p, silent.expire_traced(i + 9, &mut o));
+            let p = plain.expire(now.after(9));
+            assert_eq!(p, traced.expire_traced(now.after(9), &mut t));
+            assert_eq!(p, silent.expire_traced(now.after(9), &mut o));
         }
         assert!(plain.iter().eq(traced.iter()) && plain.iter().eq(silent.iter()));
     }
@@ -1420,11 +1444,11 @@ fn timers_trace_tells_each_set() {
     use TimersTrace::*;
     let mut s = Timers::new(2).unwrap();
     let mut t = log();
-    s.set_traced(1, 0, 10, &mut t);
-    s.set_traced(2, 0, 20, &mut t);
-    s.set_traced(1, 5, 30, &mut t);
+    s.set_traced(1, Tick(0), 10, &mut t);
+    s.set_traced(2, Tick(0), 20, &mut t);
+    s.set_traced(1, Tick(5), 30, &mut t);
     // full: id 2 has 20 - 8 = 12 left, id 1 has 30 - 3 = 27
-    s.set_traced(3, 8, 4, &mut t);
+    s.set_traced(3, Tick(8), 4, &mut t);
     assert_eq!(
         events(&t),
         [
@@ -1448,7 +1472,7 @@ fn timers_trace_tells_each_set() {
             },
         ]
     );
-    assert!(s.active(3, 8) && !s.active(2, 8));
+    assert!(s.active(3, Tick(8)) && !s.active(2, Tick(8)));
 }
 
 #[test]
@@ -1458,7 +1482,7 @@ fn timers_traced_calls_match_the_plain_ones() {
     let mut silent = plain.clone();
     let (mut t, mut o) = (log(), off());
     for i in 0..40u32 {
-        let (id, now, duration) = (i % 6, i * 2, 5 + (i * 7) % 11);
+        let (id, now, duration) = (i % 6, Tick(u64::from(i) * 2), 5 + (i * 7) % 11);
         plain.set(id, now, duration);
         traced.set_traced(id, now, duration, &mut t);
         silent.set_traced(id, now, duration, &mut o);
@@ -1481,27 +1505,27 @@ fn outbox_trace_tells_posts_deliveries_and_losses() {
     let (m1, m3) = (msg(1, 0), msg(3, 0));
     let mut kept = msg(2, 0);
     kept.keep_if_sender_gone = 1;
-    assert_eq!(b.post_traced(10, m1, 5, 3, &mut t), Ok(()));
+    assert_eq!(b.post_traced(Tick(10), m1, 5, 3, &mut t), Ok(()));
     assert_eq!(
-        b.post_traced(11, m3, 0, 3, &mut t),
+        b.post_traced(Tick(11), m3, 0, 3, &mut t),
         Err(crate::memory::Refused::Cooldown)
     );
-    assert_eq!(b.post_traced(13, kept, 0, 3, &mut t), Ok(()));
+    assert_eq!(b.post_traced(Tick(13), kept, 0, 3, &mut t), Ok(()));
     assert_eq!(
-        b.post_traced(20, m3, 0, 3, &mut t),
+        b.post_traced(Tick(20), m3, 0, 3, &mut t),
         Err(crate::memory::Refused::Full)
     );
     let mut out = Vec::new();
-    b.due_traced(13, &mut out, &mut t);
+    b.due_traced(Tick(13), &mut out, &mut t);
     assert_eq!(out, [kept]);
-    b.post_traced(20, m3, 0, 3, &mut t).unwrap();
+    b.post_traced(Tick(20), m3, 0, 3, &mut t).unwrap();
     b.sender_gone_traced(&mut t);
     assert_eq!(
         events(&t),
         [
             Posted {
                 msg: m1,
-                due_at: 15
+                due_at: Tick(15)
             },
             MessageTrace::Refused {
                 msg: m3,
@@ -1509,7 +1533,7 @@ fn outbox_trace_tells_posts_deliveries_and_losses() {
             },
             Posted {
                 msg: kept,
-                due_at: 13
+                due_at: Tick(13)
             },
             MessageTrace::Refused {
                 msg: m3,
@@ -1518,7 +1542,7 @@ fn outbox_trace_tells_posts_deliveries_and_losses() {
             Delivered { msg: kept },
             Posted {
                 msg: m3,
-                due_at: 20
+                due_at: Tick(20)
             },
             Dropped { msg: m1 },
             Dropped { msg: m3 },
@@ -1533,31 +1557,31 @@ fn inbox_trace_tells_queue_drops_and_deliveries() {
     let mut b = Inbox::new(2).unwrap();
     let mut t = log();
     let (m1, m2, m3, m4) = (msg(1, 0), msg(2, 0), msg(3, 0), msg(4, 0));
-    assert!(b.push_traced(m1, 10, &mut t));
-    assert!(b.push_traced(m2, 30, &mut t));
+    assert!(b.push_traced(m1, Tick(10), &mut t));
+    assert!(b.push_traced(m2, Tick(30), &mut t));
     // full, earlier than the latest (m2): m2 gives way
-    assert!(b.push_traced(m3, 20, &mut t));
+    assert!(b.push_traced(m3, Tick(20), &mut t));
     // full, not earlier than the latest: refused
-    assert!(!b.push_traced(m4, 25, &mut t));
+    assert!(!b.push_traced(m4, Tick(25), &mut t));
     let mut out = Vec::new();
-    b.take_due_max_traced(20, 1, &mut out, &mut t);
-    b.take_due_traced(20, &mut out, &mut t);
+    b.take_due_max_traced(Tick(20), 1, &mut out, &mut t);
+    b.take_due_traced(Tick(20), &mut out, &mut t);
     assert_eq!(out, [m1, m3]);
     assert_eq!(
         events(&t),
         [
             Queued {
                 msg: m1,
-                arrive_at: 10
+                arrive_at: Tick(10)
             },
             Queued {
                 msg: m2,
-                arrive_at: 30
+                arrive_at: Tick(30)
             },
             Dropped { msg: m2 },
             Queued {
                 msg: m3,
-                arrive_at: 20
+                arrive_at: Tick(20)
             },
             Dropped { msg: m4 },
             Delivered { msg: m1 },
@@ -1578,33 +1602,34 @@ fn message_traced_calls_match_the_plain_ones() {
         let mut m = msg(i, i % 3);
         m.keep_if_sender_gone = u8::from(i % 2 == 0);
         let (delay, cooldown) = (i % 4, i % 3);
-        let p = plain_out.post(i, m, delay, cooldown);
-        assert_eq!(p, out_t.post_traced(i, m, delay, cooldown, &mut t));
-        assert_eq!(p, out_o.post_traced(i, m, delay, cooldown, &mut o));
-        let at = i + (i * 13) % 9;
+        let now = Tick(u64::from(i));
+        let p = plain_out.post(now, m, delay, cooldown);
+        assert_eq!(p, out_t.post_traced(now, m, delay, cooldown, &mut t));
+        assert_eq!(p, out_o.post_traced(now, m, delay, cooldown, &mut o));
+        let at = now.after(u64::from((i * 13) % 9));
         let p = plain_in.push(m, at);
         assert_eq!(p, in_t.push_traced(m, at, &mut t));
         assert_eq!(p, in_o.push_traced(m, at, &mut o));
         match i % 5 {
             0 => {
-                plain_out.due_max(i, 1, &mut a);
-                out_t.due_max_traced(i, 1, &mut b, &mut t);
-                out_o.due_max_traced(i, 1, &mut c, &mut o);
+                plain_out.due_max(now, 1, &mut a);
+                out_t.due_max_traced(now, 1, &mut b, &mut t);
+                out_o.due_max_traced(now, 1, &mut c, &mut o);
             }
             1 => {
-                plain_in.take_due(i, &mut a);
-                in_t.take_due_traced(i, &mut b, &mut t);
-                in_o.take_due_traced(i, &mut c, &mut o);
+                plain_in.take_due(now, &mut a);
+                in_t.take_due_traced(now, &mut b, &mut t);
+                in_o.take_due_traced(now, &mut c, &mut o);
             }
             2 => {
-                plain_out.due(i, &mut a);
-                out_t.due_traced(i, &mut b, &mut t);
-                out_o.due_traced(i, &mut c, &mut o);
+                plain_out.due(now, &mut a);
+                out_t.due_traced(now, &mut b, &mut t);
+                out_o.due_traced(now, &mut c, &mut o);
             }
             3 => {
-                plain_in.take_due_max(i, 2, &mut a);
-                in_t.take_due_max_traced(i, 2, &mut b, &mut t);
-                in_o.take_due_max_traced(i, 2, &mut c, &mut o);
+                plain_in.take_due_max(now, 2, &mut a);
+                in_t.take_due_max_traced(now, 2, &mut b, &mut t);
+                in_o.take_due_max_traced(now, 2, &mut c, &mut o);
             }
             _ => {
                 plain_out.sender_gone();

@@ -51,7 +51,7 @@ fn everyone(_: u32, _: bool) -> bool {
 fn look_on(
     world: &World,
     map: &mut impl SenseMap,
-    now: u32,
+    now: Tick,
     eye: &Eye,
     targets: &[Target],
     aware: &mut [Awareness],
@@ -87,11 +87,11 @@ fn watch(
     targets: &[Target],
     aware: &mut [Awareness],
     memory: &mut Contagion,
-    from: u32,
-    to: u32,
+    from: u64,
+    to: u64,
 ) -> Vec<Percept> {
     let mut all = Vec::new();
-    for now in from..=to {
+    for now in (from..=to).map(Tick) {
         let out = look_on(world, map, now, eye, targets, aware);
         memory.learn(&out, now, everyone);
         all.extend(out);
@@ -100,7 +100,7 @@ fn watch(
 }
 
 /// A hand-made recognised sighting of `subject` at `point` by sight.
-fn sighting(subject: u32, point: Pos, cues: u32, at: u32) -> Percept {
+fn sighting(subject: u32, point: Pos, cues: u32, at: Tick) -> Percept {
     Percept {
         observer: ME,
         subject,
@@ -114,7 +114,7 @@ fn sighting(subject: u32, point: Pos, cues: u32, at: u32) -> Percept {
         disguised: false,
         clarity: 256,
         margin: 0,
-        arrive_at: 0,
+        arrive_at: Tick(0),
         at,
     }
 }
@@ -146,7 +146,7 @@ fn an_ally_seen_attacking_counts() {
         1,
     );
     assert!(has(&out, PerceptKind::Cues { new: ATTACK }));
-    let i = memory.inputs(0, e.point, 1);
+    let i = memory.inputs(0, e.point, Tick(1));
     assert_eq!(
         i,
         DeedInputs {
@@ -157,16 +157,16 @@ fn an_ally_seen_attacking_counts() {
             since: 0,
         }
     );
-    assert_eq!(memory.nearest_point(0, e.point, 1), Some(at(3, 0)));
+    assert_eq!(memory.nearest_point(0, e.point, Tick(1)), Some(at(3, 0)));
     // Fleeing: seen, but not doing it.
     assert_eq!(
-        memory.inputs(1, e.point, 1),
+        memory.inputs(1, e.point, Tick(1)),
         DeedInputs {
             seen: 1,
             ..DeedInputs::NONE
         }
     );
-    assert_eq!(memory.nearest_point(1, e.point, 1), None);
+    assert_eq!(memory.nearest_point(1, e.point, Tick(1)), None);
     // Two ticks later, still in view and attacking.
     watch(
         &square(),
@@ -178,7 +178,7 @@ fn an_ally_seen_attacking_counts() {
         2,
         3,
     );
-    assert_eq!(memory.inputs(0, e.point, 3).since, 2);
+    assert_eq!(memory.inputs(0, e.point, Tick(3)).since, 2);
     assert_eq!(memory.len(), 1);
 }
 
@@ -201,8 +201,8 @@ fn an_ally_behind_a_wall_never_counts() {
         50,
     );
     assert!(out.is_empty(), "{out:?}");
-    assert_eq!(memory.inputs(0, e.point, 50), DeedInputs::NONE);
-    assert_eq!(memory.inputs(1, e.point, 50), DeedInputs::NONE);
+    assert_eq!(memory.inputs(0, e.point, Tick(50)), DeedInputs::NONE);
+    assert_eq!(memory.inputs(1, e.point, Tick(50)), DeedInputs::NONE);
     assert_eq!(memory.len(), 0);
 }
 
@@ -226,7 +226,7 @@ fn an_ally_in_the_dark_never_counts() {
         1,
         50,
     );
-    assert_eq!(memory.inputs(0, e.point, 50), DeedInputs::NONE);
+    assert_eq!(memory.inputs(0, e.point, Tick(50)), DeedInputs::NONE);
     // The same ally with a torch is seen.
     let lit = [Target {
         glow: 255,
@@ -242,7 +242,7 @@ fn an_ally_in_the_dark_never_counts() {
         51,
         51,
     );
-    assert_eq!(memory.inputs(0, e.point, 51).doing, 1);
+    assert_eq!(memory.inputs(0, e.point, Tick(51)).doing, 1);
 }
 
 #[test]
@@ -262,7 +262,7 @@ fn an_ally_behind_the_observer_never_counts() {
         1,
         50,
     );
-    assert_eq!(memory.inputs(0, e.point, 50), DeedInputs::NONE);
+    assert_eq!(memory.inputs(0, e.point, Tick(50)), DeedInputs::NONE);
     // Turned around, it sees the ally.
     let back = Eye { facing: 128, ..e };
     watch(
@@ -275,7 +275,7 @@ fn an_ally_behind_the_observer_never_counts() {
         51,
         51,
     );
-    assert_eq!(memory.inputs(0, e.point, 51).doing, 1);
+    assert_eq!(memory.inputs(0, e.point, Tick(51)).doing, 1);
 }
 
 #[test]
@@ -289,17 +289,21 @@ fn an_ally_not_yet_recognised_never_counts() {
     let mut memory = Contagion::new(config(Grid::Square), 4, ME);
     let mut recognised_at = None;
     for now in 1..=40 {
-        let out = look_on(&square(), &mut OpenAir, now, &e, &targets, &mut aware);
-        memory.learn(&out, now, everyone);
+        let out = look_on(&square(), &mut OpenAir, Tick(now), &e, &targets, &mut aware);
+        memory.learn(&out, Tick(now), everyone);
         if aware[0].stage() < 2 {
-            assert_eq!(memory.inputs(0, e.point, now), DeedInputs::NONE, "{now}");
+            assert_eq!(
+                memory.inputs(0, e.point, Tick(now)),
+                DeedInputs::NONE,
+                "{now}"
+            );
         } else if recognised_at.is_none() {
             recognised_at = Some(now);
         }
     }
     let at = recognised_at.expect("recognised in the end");
     assert!(at > 2, "noticed before recognised");
-    let i = memory.inputs(0, e.point, 40);
+    let i = memory.inputs(0, e.point, Tick(40));
     assert_eq!((i.doing, i.seen), (1, 1));
     assert_eq!(i.since, 40 - at);
 }
@@ -327,17 +331,17 @@ fn a_deed_expires_after_its_window() {
     let mut lost = false;
     let mut expired = Vec::new();
     for now in 2..=20 {
-        let out = look_on(&square(), &mut map, now, &e, &targets, &mut aware);
+        let out = look_on(&square(), &mut map, Tick(now), &e, &targets, &mut aware);
         lost |= has(&out, PerceptKind::Lost);
         let mut sink = Collector::new(100, Overflow::DropNewest);
-        memory.learn_traced(&out, now, everyone, &mut sink);
+        memory.learn_traced(&out, Tick(now), everyone, &mut sink);
         expired.extend(sink.records().filter_map(|r| match r.event {
             ContagionTrace::Expired { ally, deed } => Some((now, ally, deed)),
             _ => None,
         }));
         let (attack, flee) = (
-            memory.inputs(0, e.point, now),
-            memory.inputs(1, e.point, now),
+            memory.inputs(0, e.point, Tick(now)),
+            memory.inputs(1, e.point, Tick(now)),
         );
         // Attacking: window 5; fleeing: window 10 (each its own).
         assert_eq!(attack.doing, u32::from(now <= 6), "{now}");
@@ -358,41 +362,45 @@ fn a_deed_expires_after_its_window() {
 #[test]
 fn reads_respect_the_window_without_learn() {
     let mut memory = Contagion::new(config(Grid::Square), 4, ME);
-    memory.learn(&[sighting(7, at(2, 0), ATTACK, 1)], 1, everyone);
+    memory.learn(&[sighting(7, at(2, 0), ATTACK, Tick(1))], Tick(1), everyone);
     let o = at(0, 0);
-    assert_eq!(memory.inputs(0, o, 6).doing, 1);
-    assert_eq!(memory.inputs(0, o, 7), DeedInputs::NONE);
-    assert_eq!(memory.nearest_point(0, o, 7), None);
-    assert_eq!(memory.inputs(1, o, 11).seen, 1);
-    assert_eq!(memory.inputs(1, o, 12).seen, 0);
+    assert_eq!(memory.inputs(0, o, Tick(6)).doing, 1);
+    assert_eq!(memory.inputs(0, o, Tick(7)), DeedInputs::NONE);
+    assert_eq!(memory.nearest_point(0, o, Tick(7)), None);
+    assert_eq!(memory.inputs(1, o, Tick(11)).seen, 1);
+    assert_eq!(memory.inputs(1, o, Tick(12)).seen, 0);
 }
 
 #[test]
 fn an_ally_seen_to_stop_no_longer_counts() {
     let mut memory = Contagion::new(config(Grid::Square), 4, ME);
     let o = at(0, 0);
-    memory.learn(&[sighting(7, at(2, 0), ATTACK, 1)], 1, everyone);
-    memory.learn(&[sighting(7, at(2, 0), 0, 2)], 2, everyone);
-    let i = memory.inputs(0, o, 2);
+    memory.learn(&[sighting(7, at(2, 0), ATTACK, Tick(1))], Tick(1), everyone);
+    memory.learn(&[sighting(7, at(2, 0), 0, Tick(2))], Tick(2), everyone);
+    let i = memory.inputs(0, o, Tick(2));
     assert_eq!((i.doing, i.seen, i.share), (0, 1, 0));
     // Attacks again: a new onset.
-    memory.learn(&[sighting(7, at(2, 0), ATTACK, 4)], 4, everyone);
-    memory.learn(&[sighting(7, at(2, 0), ATTACK, 5)], 5, everyone);
-    assert_eq!(memory.inputs(0, o, 6).since, 2);
+    memory.learn(&[sighting(7, at(2, 0), ATTACK, Tick(4))], Tick(4), everyone);
+    memory.learn(&[sighting(7, at(2, 0), ATTACK, Tick(5))], Tick(5), everyone);
+    assert_eq!(memory.inputs(0, o, Tick(6)).since, 2);
 }
 
 #[test]
 fn an_onset_after_expiry_is_new() {
     let mut memory = Contagion::new(config(Grid::Square), 4, ME);
     let o = at(0, 0);
-    memory.learn(&[sighting(7, at(2, 0), FLEE, 1)], 1, everyone);
+    memory.learn(&[sighting(7, at(2, 0), FLEE, Tick(1))], Tick(1), everyone);
     // Seen again within the window: the same deed, the same onset.
-    memory.learn(&[sighting(7, at(2, 0), FLEE, 8)], 8, everyone);
-    assert_eq!(memory.inputs(1, o, 8).since, 7);
+    memory.learn(&[sighting(7, at(2, 0), FLEE, Tick(8))], Tick(8), everyone);
+    assert_eq!(memory.inputs(1, o, Tick(8)).since, 7);
     // Seen again after the window ran out: a new onset.
-    memory.learn(&[sighting(7, at(2, 0), FLEE | ATTACK, 30)], 30, everyone);
-    assert_eq!(memory.inputs(1, o, 30).since, 0);
-    assert_eq!(memory.inputs(0, o, 31).since, 1);
+    memory.learn(
+        &[sighting(7, at(2, 0), FLEE | ATTACK, Tick(30))],
+        Tick(30),
+        everyone,
+    );
+    assert_eq!(memory.inputs(1, o, Tick(30)).since, 0);
+    assert_eq!(memory.inputs(0, o, Tick(31)).since, 1);
 }
 
 #[test]
@@ -401,16 +409,20 @@ fn share_nearest_and_since_over_several_allies() {
     let o = at(0, 0);
     memory.learn(
         &[
-            sighting(10, at(1, 0), 0, 1),
-            sighting(11, at(5, 0), ATTACK, 1),
-            sighting(12, at(0, 3), ATTACK, 1),
-            sighting(13, at(4, 0), 0, 1),
+            sighting(10, at(1, 0), 0, Tick(1)),
+            sighting(11, at(5, 0), ATTACK, Tick(1)),
+            sighting(12, at(0, 3), ATTACK, Tick(1)),
+            sighting(13, at(4, 0), 0, Tick(1)),
         ],
-        1,
+        Tick(1),
         everyone,
     );
-    memory.learn(&[sighting(14, at(6, 0), ATTACK, 3)], 3, everyone);
-    let i = memory.inputs(0, o, 3);
+    memory.learn(
+        &[sighting(14, at(6, 0), ATTACK, Tick(3))],
+        Tick(3),
+        everyone,
+    );
+    let i = memory.inputs(0, o, Tick(3));
     assert_eq!(i.doing, 3);
     assert_eq!(i.seen, 5);
     assert_eq!(i.share, 3 * 256 / 5);
@@ -420,17 +432,17 @@ fn share_nearest_and_since_over_several_allies() {
         "the nearest attacking ally, not the calm one"
     );
     assert_eq!(i.since, 0, "the most recent onset");
-    assert_eq!(memory.nearest_point(0, o, 3), Some(at(0, 3)));
+    assert_eq!(memory.nearest_point(0, o, Tick(3)), Some(at(0, 3)));
     // Distinct allies: several percepts of one ally count once.
     memory.learn(
         &[
-            sighting(11, at(5, 0), ATTACK, 4),
-            sighting(11, at(5, 1), ATTACK, 4),
+            sighting(11, at(5, 0), ATTACK, Tick(4)),
+            sighting(11, at(5, 1), ATTACK, Tick(4)),
         ],
-        4,
+        Tick(4),
         everyone,
     );
-    assert_eq!(memory.inputs(0, o, 4).doing, 3);
+    assert_eq!(memory.inputs(0, o, Tick(4)).doing, 3);
 }
 
 #[test]
@@ -439,13 +451,13 @@ fn nearest_ties_go_to_the_lower_slot() {
     let o = at(0, 0);
     memory.learn(
         &[
-            sighting(20, at(0, 2), ATTACK, 1),
-            sighting(21, at(2, 0), ATTACK, 1),
+            sighting(20, at(0, 2), ATTACK, Tick(1)),
+            sighting(21, at(2, 0), ATTACK, Tick(1)),
         ],
-        1,
+        Tick(1),
         everyone,
     );
-    assert_eq!(memory.nearest_point(0, o, 1), Some(at(0, 2)));
+    assert_eq!(memory.nearest_point(0, o, Tick(1)), Some(at(0, 2)));
 }
 
 #[test]
@@ -455,23 +467,38 @@ fn when_full_the_one_seen_longest_ago_goes() {
     let mut sink = Collector::new(100, Overflow::DropNewest);
     memory.learn_traced(
         &[
-            sighting(1, at(1, 0), FLEE, 1),
-            sighting(2, at(2, 0), FLEE, 1),
+            sighting(1, at(1, 0), FLEE, Tick(1)),
+            sighting(2, at(2, 0), FLEE, Tick(1)),
         ],
-        1,
+        Tick(1),
         everyone,
         &mut sink,
     );
-    memory.learn_traced(&[sighting(2, at(2, 0), FLEE, 2)], 2, everyone, &mut sink);
+    memory.learn_traced(
+        &[sighting(2, at(2, 0), FLEE, Tick(2))],
+        Tick(2),
+        everyone,
+        &mut sink,
+    );
     // 1 was seen longest ago.
-    memory.learn_traced(&[sighting(3, at(3, 0), 0, 3)], 3, everyone, &mut sink);
+    memory.learn_traced(
+        &[sighting(3, at(3, 0), 0, Tick(3))],
+        Tick(3),
+        everyone,
+        &mut sink,
+    );
     assert_eq!(memory.len(), 2);
-    let i = memory.inputs(1, o, 3);
+    let i = memory.inputs(1, o, Tick(3));
     assert_eq!((i.doing, i.seen), (1, 2));
     assert_eq!(i.nearest, 2 * S);
     // Now 2 (seen at 2) is the oldest.
-    memory.learn_traced(&[sighting(4, at(4, 0), 0, 4)], 4, everyone, &mut sink);
-    assert_eq!(memory.inputs(1, o, 4).doing, 0);
+    memory.learn_traced(
+        &[sighting(4, at(4, 0), 0, Tick(4))],
+        Tick(4),
+        everyone,
+        &mut sink,
+    );
+    assert_eq!(memory.inputs(1, o, Tick(4)).doing, 0);
     let replaced: Vec<(u32, u32)> = sink
         .records()
         .filter_map(|r| match r.event {
@@ -483,16 +510,19 @@ fn when_full_the_one_seen_longest_ago_goes() {
     // Equal ages: the lower slot goes.
     let mut memory = Contagion::new(config(Grid::Square), 2, ME);
     memory.learn(
-        &[sighting(1, at(1, 0), 0, 1), sighting(2, at(2, 0), FLEE, 1)],
-        1,
+        &[
+            sighting(1, at(1, 0), 0, Tick(1)),
+            sighting(2, at(2, 0), FLEE, Tick(1)),
+        ],
+        Tick(1),
         everyone,
     );
-    memory.learn(&[sighting(3, at(3, 0), 0, 2)], 2, everyone);
-    assert_eq!(memory.inputs(1, o, 2).doing, 1, "2 stays, 1 went");
+    memory.learn(&[sighting(3, at(3, 0), 0, Tick(2))], Tick(2), everyone);
+    assert_eq!(memory.inputs(1, o, Tick(2)).doing, 1, "2 stays, 1 went");
     // Capacity 0 remembers nothing.
     let mut none = Contagion::new(config(Grid::Square), 0, ME);
-    none.learn(&[sighting(1, at(1, 0), FLEE, 1)], 1, everyone);
-    assert_eq!(none.inputs(1, o, 1), DeedInputs::NONE);
+    none.learn(&[sighting(1, at(1, 0), FLEE, Tick(1))], Tick(1), everyone);
+    assert_eq!(none.inputs(1, o, Tick(1)), DeedInputs::NONE);
     assert_eq!(none.capacity(), 0);
 }
 
@@ -514,25 +544,25 @@ fn is_ally_gets_the_disguise_and_decides() {
     ];
     let mut aware = [Awareness::default(); 2];
     let mut memory = Contagion::new(config(Grid::Square), 4, ME);
-    let out = look_on(&square(), &mut OpenAir, 1, &e, &targets, &mut aware);
+    let out = look_on(&square(), &mut OpenAir, Tick(1), &e, &targets, &mut aware);
     let mut asked = Vec::new();
     // The game takes everyone in a guard's uniform for an ally: 30 shows
     // the uniform (disguised), 31 is a real guard.
-    memory.learn(&out, 1, |subject, disguised| {
+    memory.learn(&out, Tick(1), |subject, disguised| {
         asked.push((subject, disguised));
         subject == 31 || disguised
     });
     assert!(asked.contains(&(30, true)));
     assert!(asked.contains(&(31, false)));
-    let flee = memory.inputs(1, e.point, 1);
+    let flee = memory.inputs(1, e.point, Tick(1));
     assert_eq!((flee.doing, flee.seen), (1, 2), "the staged flight counts");
     // The hidden cue (attacking) is never seen.
-    assert_eq!(memory.inputs(0, e.point, 1).doing, 0);
+    assert_eq!(memory.inputs(0, e.point, Tick(1)).doing, 0);
     // A game that does not trust disguises ignores it.
     let mut wary = Contagion::new(config(Grid::Square), 4, ME);
-    wary.learn(&out, 1, |_, disguised| !disguised);
-    assert_eq!(wary.inputs(1, e.point, 1).doing, 0);
-    assert_eq!(wary.inputs(1, e.point, 1).seen, 1);
+    wary.learn(&out, Tick(1), |_, disguised| !disguised);
+    assert_eq!(wary.inputs(1, e.point, Tick(1)).doing, 0);
+    assert_eq!(wary.inputs(1, e.point, Tick(1)).seen, 1);
 }
 
 #[test]
@@ -540,20 +570,22 @@ fn a_changed_belief_drops_the_entry() {
     let mut memory = Contagion::new(config(Grid::Square), 4, ME);
     let o = at(0, 0);
     let mut sink = Collector::new(100, Overflow::DropNewest);
-    let mut p = sighting(30, at(2, 0), FLEE, 1);
+    let mut p = sighting(30, at(2, 0), FLEE, Tick(1));
     p.disguised = true;
-    memory.learn_traced(&[p], 1, |_, d| d, &mut sink);
-    assert_eq!(memory.inputs(1, o, 1).doing, 1);
+    memory.learn_traced(&[p], Tick(1), |_, d| d, &mut sink);
+    assert_eq!(memory.inputs(1, o, Tick(1)).doing, 1);
     // Seen through: no longer disguised, no longer an ally.
-    let p = sighting(30, at(2, 0), FLEE, 2);
-    memory.learn_traced(&[p], 2, |_, d| d, &mut sink);
-    assert_eq!(memory.inputs(1, o, 2), DeedInputs::NONE);
+    let p = sighting(30, at(2, 0), FLEE, Tick(2));
+    memory.learn_traced(&[p], Tick(2), |_, d| d, &mut sink);
+    assert_eq!(memory.inputs(1, o, Tick(2)), DeedInputs::NONE);
     assert!(
         sink.records()
             .any(|r| r.event == ContagionTrace::Dropped { ally: 30 })
     );
     // A non-ally never gets an entry.
-    memory.learn(&[sighting(40, at(2, 0), FLEE, 3)], 3, |_, _| false);
+    memory.learn(&[sighting(40, at(2, 0), FLEE, Tick(3))], Tick(3), |_, _| {
+        false
+    });
     assert_eq!(memory.len(), 0);
 }
 
@@ -572,19 +604,19 @@ fn heard_and_scanner_percepts_never_carry_deeds() {
         loudness: 8 * S,
         channel: 0,
         disguise: 0,
-        at: 1,
+        at: Tick(1),
     };
     let mut out = Vec::new();
     assert!(hear(
         &square(),
         &mut OpenAir,
-        1,
+        Tick(1),
         &ear,
         &shout,
         None,
         None,
         &mut out,
-        0
+        Seed(0)
     ));
     assert!(has(&out, PerceptKind::Heard));
     // A real scanner contact behind a wall.
@@ -596,7 +628,7 @@ fn heard_and_scanner_percepts_never_carry_deeds() {
         out.extend(look_on(
             &square(),
             &mut map,
-            now,
+            Tick(now),
             &e,
             &[ally(7, at(3, 0), ATTACK)],
             &mut aware,
@@ -604,14 +636,14 @@ fn heard_and_scanner_percepts_never_carry_deeds() {
     }
     assert!(out.iter().any(|p| p.sense == Sense::Scanner));
     // Hand-made ones that claim the most: stage 2, cues, placed.
-    let mut heard = sighting(8, at(1, 0), ATTACK, 1);
+    let mut heard = sighting(8, at(1, 0), ATTACK, Tick(1));
     heard.sense = Sense::Hearing(0);
     heard.event = PerceptKind::Heard;
-    let mut scanned = sighting(9, at(1, 0), ATTACK, 1);
+    let mut scanned = sighting(9, at(1, 0), ATTACK, Tick(1));
     scanned.sense = Sense::Scanner;
     out.extend([heard, scanned]);
-    memory.learn(&out, 20, everyone);
-    assert_eq!(memory.inputs(0, o, 20), DeedInputs::NONE);
+    memory.learn(&out, Tick(20), everyone);
+    assert_eq!(memory.inputs(0, o, Tick(20)), DeedInputs::NONE);
     assert_eq!(memory.len(), 0);
 }
 
@@ -619,20 +651,20 @@ fn heard_and_scanner_percepts_never_carry_deeds() {
 fn lost_and_forgotten_and_unplaced_percepts_change_nothing() {
     let mut memory = Contagion::new(config(Grid::Square), 4, ME);
     let o = at(0, 0);
-    memory.learn(&[sighting(7, at(2, 0), FLEE, 1)], 1, everyone);
+    memory.learn(&[sighting(7, at(2, 0), FLEE, Tick(1))], Tick(1), everyone);
     for event in [PerceptKind::Lost, PerceptKind::Forgotten] {
-        let mut p = sighting(7, [0; 3], FLEE, 3);
+        let mut p = sighting(7, [0; 3], FLEE, Tick(3));
         p.event = event;
         p.placed = false;
-        memory.learn(&[p], 3, everyone);
+        memory.learn(&[p], Tick(3), everyone);
     }
-    let i = memory.inputs(1, o, 3);
+    let i = memory.inputs(1, o, Tick(3));
     assert_eq!((i.doing, i.since, i.nearest), (1, 2, 2 * S));
     // Noticed only (stage 1): not counted as seen.
-    let mut p = sighting(8, at(1, 0), 0, 3);
+    let mut p = sighting(8, at(1, 0), 0, Tick(3));
     p.stage = 1;
-    memory.learn(&[p], 3, everyone);
-    assert_eq!(memory.inputs(1, o, 3).seen, 1);
+    memory.learn(&[p], Tick(3), everyone);
+    assert_eq!(memory.inputs(1, o, Tick(3)).seen, 1);
 }
 
 #[test]
@@ -662,7 +694,7 @@ fn thermal_sight_counts() {
         out.iter()
             .any(|p| p.sense == Sense::Thermal && p.stage == 2)
     );
-    assert_eq!(memory.inputs(1, e.point, 3).doing, 1);
+    assert_eq!(memory.inputs(1, e.point, Tick(3)).doing, 1);
 }
 
 #[test]
@@ -689,7 +721,7 @@ fn hex_distances_and_walls() {
         1,
         3,
     );
-    let i = memory.inputs(0, e.point, 3);
+    let i = memory.inputs(0, e.point, Tick(3));
     assert_eq!((i.doing, i.seen), (1, 1), "7 is behind the wall");
     // Hex distance of (2, -1): 2 hexes.
     assert_eq!(i.nearest, 2 * S);
@@ -704,12 +736,20 @@ fn hex_distances_and_walls() {
         4,
         4,
     );
-    let i = memory.inputs(0, e.point, 4);
+    let i = memory.inputs(0, e.point, Tick(4));
     assert_eq!((i.doing, i.nearest), (2, 2 * S));
     // On square the same fine points are farther (Euclid).
     let mut sq = Contagion::new(config(Grid::Square), 4, ME);
-    sq.learn(&[sighting(8, hex(2, -1), ATTACK, 1)], 1, everyone);
-    assert_eq!(sq.inputs(0, [0; 3], 1).nearest, 572, "isqrt(512² + 256²)");
+    sq.learn(
+        &[sighting(8, hex(2, -1), ATTACK, Tick(1))],
+        Tick(1),
+        everyone,
+    );
+    assert_eq!(
+        sq.inputs(0, [0; 3], Tick(1)).nearest,
+        572,
+        "isqrt(512² + 256²)"
+    );
 }
 
 #[test]
@@ -728,7 +768,7 @@ fn a_cascade_runs_only_along_sight() {
         .map(|me| Contagion::new(config(Grid::Square), 4, 10 + me as u32))
         .collect();
     let mut aware = [[Awareness::default(); 3]; 4];
-    let mut fled_at = [Some(0u32), None, None, None];
+    let mut fled_at = [Some(0u64), None, None, None];
     for now in 1..=20 {
         // What everyone shows at the start of the tick.
         let shown = cues;
@@ -743,9 +783,9 @@ fn a_cascade_runs_only_along_sight() {
                 .filter(|&k| k != me)
                 .map(|k| ally(10 + k as u32, points[k], shown[k]))
                 .collect();
-            let out = look_on(&world, &mut map, now, &e, &others, &mut aware[me]);
-            memories[me].learn(&out, now, everyone);
-            if cues[me] & FLEE == 0 && memories[me].inputs(1, e.point, now).doing > 0 {
+            let out = look_on(&world, &mut map, Tick(now), &e, &others, &mut aware[me]);
+            memories[me].learn(&out, Tick(now), everyone);
+            if cues[me] & FLEE == 0 && memories[me].inputs(1, e.point, Tick(now)).doing > 0 {
                 cues[me] |= FLEE;
                 fled_at[me] = Some(now);
             }
@@ -755,7 +795,7 @@ fn a_cascade_runs_only_along_sight() {
     assert_eq!(fled_at[2], Some(2), "C sees B, one tick later");
     assert_eq!(fled_at[3], None, "D faces away");
     // C never saw A.
-    assert_eq!(memories[2].inputs(1, points[2], 20).seen, 1, "only B");
+    assert_eq!(memories[2].inputs(1, points[2], Tick(20)).seen, 1, "only B");
 }
 
 #[test]
@@ -763,17 +803,17 @@ fn columns_and_out_of_range_deeds() {
     let mut memory = Contagion::new(config(Grid::Square), 4, ME);
     let o = at(0, 0);
     let mut row = [-1; 7];
-    memory.write_columns(0, o, 1, &mut row[1..]);
+    memory.write_columns(0, o, Tick(1), &mut row[1..]);
     assert_eq!(row, [-1, 0, 0, 0, i32::MAX, i32::MAX, -1]);
-    memory.learn(&[sighting(7, at(2, 0), ATTACK, 1)], 1, everyone);
-    memory.write_columns(0, o, 3, &mut row[1..]);
+    memory.learn(&[sighting(7, at(2, 0), ATTACK, Tick(1))], Tick(1), everyone);
+    memory.write_columns(0, o, Tick(3), &mut row[1..]);
     assert_eq!(row, [-1, 1, 1, 256, 2 * S, 2, -1]);
     assert_eq!(DeedInputs::NONE.columns(), [0, 0, 0, i32::MAX, i32::MAX]);
     assert_eq!(DEED_COLUMNS, 5);
     // Deed 2 is not configured; deed 8 is out of range.
-    assert_eq!(memory.inputs(2, o, 1), DeedInputs::NONE);
-    assert_eq!(memory.inputs(8, o, 1), DeedInputs::NONE);
-    assert_eq!(memory.nearest_point(9, o, 1), None);
+    assert_eq!(memory.inputs(2, o, Tick(1)), DeedInputs::NONE);
+    assert_eq!(memory.inputs(8, o, Tick(1)), DeedInputs::NONE);
+    assert_eq!(memory.nearest_point(9, o, Tick(1)), None);
 }
 
 #[test]
@@ -795,19 +835,19 @@ fn forget_and_clear() {
     let o = at(0, 0);
     memory.learn(
         &[
-            sighting(7, at(2, 0), FLEE, 1),
-            sighting(8, at(3, 0), FLEE, 1),
+            sighting(7, at(2, 0), FLEE, Tick(1)),
+            sighting(8, at(3, 0), FLEE, Tick(1)),
         ],
-        1,
+        Tick(1),
         everyone,
     );
     memory.forget(7);
-    assert_eq!(memory.inputs(1, o, 1).doing, 1);
+    assert_eq!(memory.inputs(1, o, Tick(1)).doing, 1);
     memory.forget(99);
     assert_eq!(memory.len(), 1);
     memory.clear();
     assert_eq!(memory.len(), 0);
-    assert_eq!(memory.inputs(1, o, 1), DeedInputs::NONE);
+    assert_eq!(memory.inputs(1, o, Tick(1)), DeedInputs::NONE);
     assert_eq!(memory.capacity(), 4);
 }
 
@@ -817,7 +857,7 @@ fn the_trace_reports_onset_refresh_and_inputs() {
     let o = at(0, 0);
     let mut sink = Collector::new(100, Overflow::DropNewest);
     // Three percepts of one check: one refresh record.
-    let p = sighting(7, at(2, 0), ATTACK, 1);
+    let p = sighting(7, at(2, 0), ATTACK, Tick(1));
     let recognized = Percept {
         event: PerceptKind::Recognized,
         ..p
@@ -826,10 +866,10 @@ fn the_trace_reports_onset_refresh_and_inputs() {
         event: PerceptKind::Cues { new: ATTACK },
         ..p
     };
-    memory.learn_traced(&[recognized, cues, p], 1, everyone, &mut sink);
-    let inputs = memory.inputs_traced(0, o, 2, &mut sink);
+    memory.learn_traced(&[recognized, cues, p], Tick(1), everyone, &mut sink);
+    let inputs = memory.inputs_traced(0, o, Tick(2), &mut sink);
     let mut row = [0; 5];
-    memory.write_columns_traced(0, o, 2, &mut row, &mut sink);
+    memory.write_columns_traced(0, o, Tick(2), &mut row, &mut sink);
     let events: Vec<ContagionTrace> = sink.records().map(|r| r.event).collect();
     assert_eq!(
         events,
@@ -850,15 +890,15 @@ fn the_trace_reports_onset_refresh_and_inputs() {
 fn percepts_of_another_observer_never_count() {
     // One buffer with the percepts of two guards: ME sees nothing, guard 2
     // sees 7 attack. ME's memory learns only its own.
-    let mut theirs = sighting(7, at(2, 0), ATTACK, 1);
+    let mut theirs = sighting(7, at(2, 0), ATTACK, Tick(1));
     theirs.observer = 2;
     let mut memory = Contagion::new(config(Grid::Square), 4, ME);
     assert_eq!(memory.owner(), ME);
     let mut sink = Collector::new(8, Overflow::DropNewest);
-    memory.learn_traced(&[theirs], 1, everyone, &mut sink);
+    memory.learn_traced(&[theirs], Tick(1), everyone, &mut sink);
     assert!(memory.is_empty());
     assert_eq!(sink.records().len(), 0);
-    assert_eq!(memory.inputs(0, at(0, 0), 1), DeedInputs::NONE);
+    assert_eq!(memory.inputs(0, at(0, 0), Tick(1)), DeedInputs::NONE);
     // A real mixed buffer: ME (facing +x) and guard 2 behind a wall look at
     // the same attacking ally; only ME's percepts count for ME, and guard
     // 2's memory, fed the same buffer, learns nothing.
@@ -875,30 +915,37 @@ fn percepts_of_another_observer_never_count() {
     let mut mine = Contagion::new(config(Grid::Square), 4, ME);
     let mut blind = Contagion::new(config(Grid::Square), 4, 2);
     for now in 1..=10 {
-        let mut all = look_on(&square(), &mut map, now, &me, &targets, &mut a);
-        all.extend(look_on(&square(), &mut map, now, &walled, &targets, &mut b));
-        mine.learn(&all, now, everyone);
-        blind.learn(&all, now, everyone);
+        let mut all = look_on(&square(), &mut map, Tick(now), &me, &targets, &mut a);
+        all.extend(look_on(
+            &square(),
+            &mut map,
+            Tick(now),
+            &walled,
+            &targets,
+            &mut b,
+        ));
+        mine.learn(&all, Tick(now), everyone);
+        blind.learn(&all, Tick(now), everyone);
     }
-    assert_eq!(mine.inputs(0, me.point, 10).doing, 1);
+    assert_eq!(mine.inputs(0, me.point, Tick(10)).doing, 1);
     assert!(blind.is_empty(), "guard 2 never saw 7");
 }
 
 #[test]
 fn a_stale_percept_does_not_rearm_the_window() {
     let o = at(0, 0);
-    let old = sighting(7, at(2, 0), ATTACK, 1);
+    let old = sighting(7, at(2, 0), ATTACK, Tick(1));
     let mut memory = Contagion::new(config(Grid::Square), 4, ME);
-    memory.learn(&[old], 1, everyone);
+    memory.learn(&[old], Tick(1), everyone);
     // The same percept passed again at 4 is skipped: the sighting stays at
     // 1, so the deed (window 5) has run out at 7.
     let mut sink = Collector::new(8, Overflow::DropNewest);
-    memory.learn_traced(&[old], 4, everyone, &mut sink);
+    memory.learn_traced(&[old], Tick(4), everyone, &mut sink);
     assert_eq!(sink.records().len(), 0);
-    assert_eq!(memory.inputs(0, o, 6).doing, 1);
-    assert_eq!(memory.inputs(0, o, 7).doing, 0);
+    assert_eq!(memory.inputs(0, o, Tick(6)).doing, 1);
+    assert_eq!(memory.inputs(0, o, Tick(7)).doing, 0);
     // A percept of an earlier check, passed first later, teaches nothing.
     let mut fresh = Contagion::new(config(Grid::Square), 4, ME);
-    fresh.learn(&[sighting(8, at(2, 0), FLEE, 2)], 3, everyone);
+    fresh.learn(&[sighting(8, at(2, 0), FLEE, Tick(2))], Tick(3), everyone);
     assert!(fresh.is_empty());
 }

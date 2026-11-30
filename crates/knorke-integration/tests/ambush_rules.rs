@@ -194,7 +194,7 @@ fn the_crew_knows_only_what_was_seen() {
     let first = scene.percepts[0];
     assert_eq!(
         (first.at, first.observer, first.event, first.cell),
-        (0, 5, PerceptKind::Noticed, [2, 10, 0])
+        (Tick(0), 5, PerceptKind::Noticed, [2, 10, 0])
     );
     assert!(
         scene
@@ -209,11 +209,12 @@ fn the_crew_knows_only_what_was_seen() {
         .iter()
         .find(|p| p.observer == 5 && p.event == PerceptKind::Lost)
         .unwrap();
-    assert_eq!(lost.at, 18);
+    assert_eq!(lost.at, Tick(18));
     assert!(!lost.placed);
     // Every placed sighting is the intruder's real cell at that tick.
     for p in scene.percepts.iter().filter(|p| p.placed) {
-        assert_eq!(p.cell, intruder_at(false, p.at), "{p:?}");
+        let t = u32::try_from(p.at.0).unwrap();
+        assert_eq!(p.cell, intruder_at(false, t), "{p:?}");
     }
 }
 

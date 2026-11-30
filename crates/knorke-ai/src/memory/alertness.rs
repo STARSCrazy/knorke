@@ -1,4 +1,5 @@
 // Ported from Sagax (https://github.com/STARSCrazy/sagax), revision fab00c0, crates/sagax-decide/src/memory/alertness.rs.
+use knorke_types::Tick;
 
 /// Most thresholds an [`AlertConfig`] can hold.
 const MAX_LEVELS: usize = 8;
@@ -27,8 +28,8 @@ pub struct AlertConfig {
 #[repr(C)]
 pub struct Alertness {
     value: u32,
-    last: u32,
-    last_stimulus: u32,
+    last: Tick,
+    last_stimulus: Tick,
     level: u8,
 }
 
@@ -36,7 +37,7 @@ impl Alertness {
     /// Applies the decay owed up to `now` (as [`update`](Self::update) does),
     /// adds `amount` (capped at `cfg.max`) and notes the time. The level is
     /// not changed here: call [`update`](Self::update) to get it.
-    pub fn stimulus(&mut self, amount: u32, now: u32, cfg: &AlertConfig) {
+    pub fn stimulus(&mut self, amount: u32, now: Tick, cfg: &AlertConfig) {
         self.decay(now, cfg);
         self.value = self.value.saturating_add(amount).min(cfg.max);
         self.last_stimulus = now;
@@ -44,13 +45,13 @@ impl Alertness {
 
     /// Loses the value owed for the ticks since the last decay that lie after
     /// the hold (`last_stimulus + hold`), and sets `last = now`.
-    fn decay(&mut self, now: u32, cfg: &AlertConfig) {
-        let since_last = now.wrapping_sub(self.last);
+    fn decay(&mut self, now: Tick, cfg: &AlertConfig) {
+        let since_last = now.age(self.last);
         let after_hold = now
-            .wrapping_sub(self.last_stimulus)
-            .saturating_sub(cfg.hold);
+            .age(self.last_stimulus)
+            .saturating_sub(u64::from(cfg.hold));
         let ticks = since_last.min(after_hold);
-        let lost = u64::from(cfg.decay_per_tick) * u64::from(ticks);
+        let lost = u64::from(cfg.decay_per_tick).saturating_mul(ticks);
         self.value = u64::from(self.value).saturating_sub(lost) as u32;
         self.last = now;
     }
@@ -61,7 +62,7 @@ impl Alertness {
     /// threshold minus `hysteresis` is still met (a level above `cfg.count`
     /// is first cut back to `cfg.count`). Returns `(from, to)` if the level
     /// changed.
-    pub fn update(&mut self, now: u32, cfg: &AlertConfig) -> Option<(u8, u8)> {
+    pub fn update(&mut self, now: Tick, cfg: &AlertConfig) -> Option<(u8, u8)> {
         self.decay(now, cfg);
 
         let n = (cfg.count as usize).min(MAX_LEVELS);

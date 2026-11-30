@@ -6,6 +6,7 @@ use super::squad::{Goal, plain_dist};
 use crate::memory::{Distance, Metric, Pos};
 use crate::{Candidate, Consideration, Curve, Decider};
 use knorke_observe::{NoopSink, Sink};
+use knorke_types::Tick;
 
 /// Column of [`GoalKeeper::inputs`]: 1 with a goal, else 0.
 pub const IN_HAS_GOAL: usize = 0;
@@ -68,8 +69,8 @@ impl From<[i32; 5]> for KeeperInputs {
 pub enum KeeperTrace {
     /// The goal was checked for giving up.
     Checked {
-        /// Ticks since the goal was postponed (wrapping); 0 when it is not.
-        waited: u32,
+        /// Ticks since the goal was postponed (saturating); 0 when it is not.
+        waited: u64,
         /// The give-up ticks it was checked against.
         limit: u32,
         /// The answer: true once `waited` reached `limit` (never while
@@ -86,7 +87,7 @@ pub enum KeeperTrace {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct GoalKeeper {
     pub(super) goal: Option<Goal>,
-    pub(super) postponed_at: Option<u32>,
+    pub(super) postponed_at: Option<Tick>,
     pub(super) suspended: bool,
 }
 
@@ -108,7 +109,7 @@ impl GoalKeeper {
     /// Takes a new goal, replacing the old one and clearing the postpone
     /// state. `now` is unused by the state itself (the goal carries its own
     /// `issued_at`) and kept for symmetry with the other calls.
-    pub fn set(&mut self, _now: u32, goal: Goal) {
+    pub fn set(&mut self, _now: Tick, goal: Goal) {
         self.goal = Some(goal);
         self.postponed_at = None;
     }
@@ -121,14 +122,14 @@ impl GoalKeeper {
 
     /// The member turns to something else for now. Already postponed: the
     /// first postpone time stays. Without a goal: nothing happens.
-    pub fn goal_postponed(&mut self, now: u32) {
+    pub fn goal_postponed(&mut self, now: Tick) {
         if self.goal.is_some() && self.postponed_at.is_none() {
             self.postponed_at = Some(now);
         }
     }
 
     /// The member is back on its goal: the postpone clock is reset.
-    pub fn goal_won(&mut self, _now: u32) {
+    pub fn goal_won(&mut self, _now: Tick) {
         self.postponed_at = None;
     }
 
@@ -169,7 +170,7 @@ impl GoalKeeper {
 
     /// The member is back in play; a postponed goal's clock restarts at
     /// `now`.
-    pub fn unsuspend(&mut self, now: u32) {
+    pub fn unsuspend(&mut self, now: Tick) {
         self.suspended = false;
         if self.postponed_at.is_some() {
             self.postponed_at = Some(now);
@@ -177,20 +178,21 @@ impl GoalKeeper {
     }
 
     /// True once the goal has been postponed for at least `give_up_ticks`
-    /// (wrap-safe); never while suspended.
-    pub fn broken(&self, now: u32, give_up_ticks: u32) -> bool {
+    /// (saturating age); never while suspended.
+    pub fn broken(&self, now: Tick, give_up_ticks: u32) -> bool {
         self.broken_traced(now, give_up_ticks, &mut NoopSink)
     }
 
     /// [`GoalKeeper::broken`] with a trace: one [`KeeperTrace::Checked`].
     pub fn broken_traced<S: Sink<KeeperTrace>>(
         &self,
-        now: u32,
+        now: Tick,
         give_up_ticks: u32,
         sink: &mut S,
     ) -> bool {
-        let waited = self.postponed_at.map_or(0, |at| now.wrapping_sub(at));
-        let broken = self.postponed_at.is_some() && !self.suspended && waited >= give_up_ticks;
+        let waited = self.postponed_at.map_or(0, |at| now.age(at));
+        let broken =
+            self.postponed_at.is_some() && !self.suspended && waited >= u64::from(give_up_ticks);
         if sink.enabled() {
             sink.emit(KeeperTrace::Checked {
                 waited,
@@ -210,7 +212,7 @@ impl GoalKeeper {
     /// was issued (saturated). `has_goal` and `signal_given` are 0 or 1.
     pub fn inputs(
         &self,
-        now: u32,
+        now: Tick,
         me: Pos,
         metric: Metric,
         signal_given: bool,
@@ -224,7 +226,7 @@ impl GoalKeeper {
     /// (`i32::MAX` when it cannot be reached); `None` is the metric's.
     pub fn inputs_with(
         &self,
-        now: u32,
+        now: Tick,
         me: Pos,
         metric: Metric,
         walk: Option<&mut dyn Distance>,
@@ -241,7 +243,7 @@ impl GoalKeeper {
             Some(g) => (
                 1,
                 g.pos.map_or(-1, dist_to),
-                i32::try_from(now.wrapping_sub(g.issued_at)).unwrap_or(i32::MAX),
+                i32::try_from(now.age(g.issued_at)).unwrap_or(i32::MAX),
             ),
             None => (0, -1, 0),
         };
@@ -261,7 +263,7 @@ mod tests {
     use crate::group::{GoalKind, SkillTable, Start};
     use crate::{Candidate, Decider, ONE};
 
-    fn goal(pos: Option<Pos>, issued_at: u32) -> Goal {
+    fn goal(pos: Option<Pos>, issued_at: Tick) -> Goal {
         Goal {
             kind: GoalKind::Move,
             pos,
@@ -280,76 +282,76 @@ mod tests {
     #[test]
     fn goal_postponed_until_give_up() {
         let mut k = GoalKeeper::new();
-        k.set(0, goal(Some([0, 0, 0]), 0));
-        assert!(!k.broken(100, 10));
-        k.goal_postponed(100);
-        assert!(!k.broken(109, 10));
-        assert!(k.broken(110, 10));
-        k.goal_postponed(105); // keeps the first time
-        assert!(k.broken(110, 10));
+        k.set(Tick(0), goal(Some([0, 0, 0]), Tick(0)));
+        assert!(!k.broken(Tick(100), 10));
+        k.goal_postponed(Tick(100));
+        assert!(!k.broken(Tick(109), 10));
+        assert!(k.broken(Tick(110), 10));
+        k.goal_postponed(Tick(105)); // keeps the first time
+        assert!(k.broken(Tick(110), 10));
     }
 
     #[test]
     fn goal_won_resets_postpone() {
         let mut k = GoalKeeper::new();
-        k.set(0, goal(None, 0));
-        k.goal_postponed(10);
-        k.goal_won(15);
-        assert!(!k.broken(1000, 10));
-        k.goal_postponed(20);
-        assert!(!k.broken(29, 10));
-        assert!(k.broken(30, 10));
-        k.set(30, goal(None, 30));
-        assert!(!k.broken(1000, 10), "a new goal clears the postpone");
+        k.set(Tick(0), goal(None, Tick(0)));
+        k.goal_postponed(Tick(10));
+        k.goal_won(Tick(15));
+        assert!(!k.broken(Tick(1000), 10));
+        k.goal_postponed(Tick(20));
+        assert!(!k.broken(Tick(29), 10));
+        assert!(k.broken(Tick(30), 10));
+        k.set(Tick(30), goal(None, Tick(30)));
+        assert!(!k.broken(Tick(1000), 10), "a new goal clears the postpone");
     }
 
     #[test]
     fn give_up_zero_breaks_at_once() {
         let mut k = GoalKeeper::new();
-        k.set(0, goal(None, 0));
-        assert!(!k.broken(5, 0), "not postponed: never broken");
-        k.goal_postponed(5);
-        assert!(k.broken(5, 0));
+        k.set(Tick(0), goal(None, Tick(0)));
+        assert!(!k.broken(Tick(5), 0), "not postponed: never broken");
+        k.goal_postponed(Tick(5));
+        assert!(k.broken(Tick(5), 0));
         k.suspend();
-        assert!(!k.broken(5, 0));
+        assert!(!k.broken(Tick(5), 0));
     }
 
     #[test]
     fn suspended_never_broken() {
         let mut k = GoalKeeper::new();
-        k.set(0, goal(None, 0));
-        k.goal_postponed(0);
+        k.set(Tick(0), goal(None, Tick(0)));
+        k.goal_postponed(Tick(0));
         k.suspend();
-        assert!(!k.broken(1000, 10));
-        k.unsuspend(1000);
-        assert!(!k.broken(1009, 10));
-        assert!(k.broken(1010, 10));
+        assert!(!k.broken(Tick(1000), 10));
+        k.unsuspend(Tick(1000));
+        assert!(!k.broken(Tick(1009), 10));
+        assert!(k.broken(Tick(1010), 10));
         let mut free = GoalKeeper::new();
-        free.set(0, goal(None, 0));
+        free.set(Tick(0), goal(None, Tick(0)));
         free.suspend();
-        free.unsuspend(5);
-        assert!(!free.broken(1000, 10), "not postponed stays so");
+        free.unsuspend(Tick(5));
+        assert!(!free.broken(Tick(1000), 10), "not postponed stays so");
     }
 
     #[test]
     fn inputs_layout() {
         let mut k = GoalKeeper::new();
         assert_eq!(
-            k.inputs(5, [0, 0, 0], Metric::Euclid, false, 7),
+            k.inputs(Tick(5), [0, 0, 0], Metric::Euclid, false, 7),
             [0, -1, 0, 0, 7]
         );
-        k.set(10, goal(Some([3, 4, 0]), 10));
+        k.set(Tick(10), goal(Some([3, 4, 0]), Tick(10)));
         assert_eq!(
-            k.inputs(25, [0, 0, 0], Metric::Euclid, true, ONE),
+            k.inputs(Tick(25), [0, 0, 0], Metric::Euclid, true, ONE),
             [1, 5, 15, 1, ONE as i32]
         );
         assert_eq!(
-            k.inputs(25, [0, 0, 0], Metric::Manhattan, false, 0),
+            k.inputs(Tick(25), [0, 0, 0], Metric::Manhattan, false, 0),
             [1, 7, 15, 0, 0]
         );
-        k.set(10, goal(None, 10));
+        k.set(Tick(10), goal(None, Tick(10)));
         assert_eq!(
-            k.inputs(12, [0, 0, 0], Metric::Euclid, false, 0),
+            k.inputs(Tick(12), [0, 0, 0], Metric::Euclid, false, 0),
             [1, -1, 2, 0, 0]
         );
         k.clear();
@@ -364,13 +366,16 @@ mod tests {
     fn broken_traced_reports_each_check() {
         use knorke_observe::{Collector, Overflow};
         let mut k = GoalKeeper::new();
-        k.set(0, goal(None, 0));
+        k.set(Tick(0), goal(None, Tick(0)));
         let mut seen = Collector::new(8, Overflow::DropNewest);
-        assert!(!k.broken_traced(5, 10, &mut seen));
-        k.goal_postponed(5);
-        assert_eq!(k.broken_traced(15, 10, &mut seen), k.broken(15, 10));
+        assert!(!k.broken_traced(Tick(5), 10, &mut seen));
+        k.goal_postponed(Tick(5));
+        assert_eq!(
+            k.broken_traced(Tick(15), 10, &mut seen),
+            k.broken(Tick(15), 10)
+        );
         k.suspend();
-        assert!(!k.broken_traced(20, 10, &mut seen));
+        assert!(!k.broken_traced(Tick(20), 10, &mut seen));
         let checked = |waited, limit, broken| KeeperTrace::Checked {
             waited,
             limit,
@@ -384,17 +389,21 @@ mod tests {
                 checked(15, 10, false)
             ]
         );
-        assert!(!k.broken_traced(20, 10, &mut NoopSink));
+        assert!(!k.broken_traced(Tick(20), 10, &mut NoopSink));
     }
 
     #[test]
-    fn give_up_wraps() {
+    fn give_up_past_u32() {
+        let t0 = u64::from(u32::MAX);
         let mut k = GoalKeeper::new();
-        k.set(u32::MAX - 5, goal(None, u32::MAX - 5));
-        k.goal_postponed(u32::MAX - 2);
-        assert!(!k.broken(4, 10)); // age 7
-        assert!(k.broken(7, 10)); // age 10
-        assert_eq!(k.inputs(4, [0, 0, 0], Metric::Euclid, false, 0)[2], 10);
+        k.set(Tick(t0 - 5), goal(None, Tick(t0 - 5)));
+        k.goal_postponed(Tick(t0 - 2));
+        assert!(!k.broken(Tick(t0 + 5), 10)); // age 7
+        assert!(k.broken(Tick(t0 + 8), 10)); // age 10
+        assert_eq!(
+            k.inputs(Tick(t0 + 5), [0, 0, 0], Metric::Euclid, false, 0)[2],
+            10
+        );
     }
 
     #[test]
@@ -411,8 +420,8 @@ mod tests {
             [0, 1, 2, 3, 4, 5]
         );
         let mut k = GoalKeeper::new();
-        k.set(10, goal(Some([3, 4, 0]), 10));
-        let row = k.inputs(25, [0, 0, 0], Metric::Euclid, true, ONE);
+        k.set(Tick(10), goal(Some([3, 4, 0]), Tick(10)));
+        let row = k.inputs(Tick(25), [0, 0, 0], Metric::Euclid, true, ONE);
         let named = KeeperInputs::from(row);
         assert_eq!(named.as_row(), row);
         assert_eq!(
@@ -442,11 +451,11 @@ mod tests {
     fn set_current_gives_discipline() {
         let mut d = goal_decider();
         let mut k = GoalKeeper::new();
-        k.set(0, goal(Some([0, 0, 0]), 0));
+        k.set(Tick(0), goal(Some([0, 0, 0]), Tick(0)));
         k.set_current(&mut d, 0, ONE / 2);
         let held = d.score(Candidate::new(0, 0), &[1, 0, 0, 0, 0]).unwrap();
         assert_eq!(held, 98302);
-        k.goal_postponed(5);
+        k.goal_postponed(Tick(5));
         k.set_current(&mut d, 0, ONE / 2);
         let postponed = d.score(Candidate::new(0, 0), &[1, 0, 0, 0, 0]).unwrap();
         assert_eq!(postponed, 65535);

@@ -2,7 +2,7 @@
 use super::{Pos, ZeroCapacity};
 use knorke_grid::Cell;
 use knorke_observe::{NoopSink, Sink};
-use knorke_types::{Reader, SnapshotError, SnapshotValue, Writer};
+use knorke_types::{Reader, SnapshotError, SnapshotValue, Tick, Writer};
 
 /// A remembered or announced area: a centre and radius, how long it lasts,
 /// whether it can be walked through, and a little data.
@@ -18,7 +18,7 @@ pub struct Area {
     /// Cost per cell for [`Areas::cost`] (non-blocking areas).
     pub strength: u32,
     /// Time the area was added or last renewed (set by [`Areas::add`]).
-    pub since: u32,
+    pub since: Tick,
     /// Ticks the area lasts; it expires at age `>= lifetime`.
     pub lifetime: u32,
     /// Caller data attached to the area.
@@ -93,7 +93,7 @@ impl Areas {
     /// the new centre is renewed: all fields are replaced. Otherwise the
     /// area is appended; when full, the oldest is removed first (on a tie
     /// the earlier slot), the rest keep their order. Returns the index.
-    pub fn add(&mut self, now: u32, area: Area) -> usize {
+    pub fn add(&mut self, now: Tick, area: Area) -> usize {
         self.add_traced(now, area, &mut NoopSink)
     }
 
@@ -102,7 +102,7 @@ impl Areas {
     /// records carry the area as stored (with `since`).
     pub fn add_traced<S: Sink<AreasTrace>>(
         &mut self,
-        now: u32,
+        now: Tick,
         mut area: Area,
         sink: &mut S,
     ) -> usize {
@@ -122,7 +122,7 @@ impl Areas {
             let mut oldest = 0;
             let mut oldest_age = 0;
             for (i, a) in self.items.iter().enumerate() {
-                let age = now.wrapping_sub(a.since);
+                let age = now.age(a.since);
                 if i == 0 || age > oldest_age {
                     oldest = i;
                     oldest_age = age;
@@ -143,16 +143,16 @@ impl Areas {
 
     /// Removes areas whose age is at least their own lifetime, keeping the
     /// order of the rest. Returns how many were removed.
-    pub fn expire(&mut self, now: u32) -> usize {
+    pub fn expire(&mut self, now: Tick) -> usize {
         self.expire_traced(now, &mut NoopSink)
     }
 
     /// [`Areas::expire`] with a trace: [`AreasTrace::Expired`] for each
     /// removed area, in slot order.
-    pub fn expire_traced<S: Sink<AreasTrace>>(&mut self, now: u32, sink: &mut S) -> usize {
+    pub fn expire_traced<S: Sink<AreasTrace>>(&mut self, now: Tick, sink: &mut S) -> usize {
         let before = self.items.len();
         self.items.retain(|a| {
-            let keep = now.wrapping_sub(a.since) < a.lifetime;
+            let keep = now.age(a.since) < u64::from(a.lifetime);
             if !keep && sink.enabled() {
                 sink.emit(AreasTrace::Expired(*a));
             }
