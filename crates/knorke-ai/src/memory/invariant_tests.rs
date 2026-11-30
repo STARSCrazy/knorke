@@ -85,12 +85,9 @@ fn knowledge_keeps_capacity_and_unique_facts() {
     }
     assert!(run_check(&k, KNOWLEDGE_INVALID, check_knowledge).is_empty());
 
-    // Restore checks only the capacity: a snapshot with a fact twice comes through, and
-    // the invariant reports it.
-    let mut twice = Knowledge::new(3, Evict::Oldest).unwrap();
-    twice.items.extend([fact(5, 1, 0), fact(5, 1, 3)]);
+    // Restore now rejects a fact twice; the invariant still reports it in live state.
     let mut restored = Knowledge::new(3, Evict::Oldest).unwrap();
-    crate::test_util::load_into(&mut restored, &crate::test_util::save(&twice)).unwrap();
+    restored.items.extend([fact(5, 1, 0), fact(5, 1, 3)]);
     let found = run_check(&restored, KNOWLEDGE_INVALID, check_knowledge);
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].message.contains("subject 5 kind 1"));

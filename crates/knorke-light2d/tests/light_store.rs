@@ -622,9 +622,11 @@ fn restore_drops_frame_lights_and_rejects_invalid_data() {
     let mut slots: Slots<LightDesc> = Slots::new();
     slots.insert(bad);
     let mut forged = SnapshotBuf::new();
-    forged.write_section(<LightStore as Snapshot>::ID, 1, |w: &mut Writer<'_>| {
-        w.put(&slots)
-    });
+    forged.write_section(
+        <LightStore as Snapshot>::ID,
+        <LightStore as Snapshot>::VERSION,
+        |w: &mut Writer<'_>| w.put(&slots),
+    );
     let e = restore(&mut Reader::new(forged.bytes()), &mut store).unwrap_err();
     assert!(matches!(e, SnapshotError::Invalid(_)), "{e:?}");
     // Unsupported version.

@@ -530,6 +530,16 @@ impl SnapshotValue for Knowledge {
             self.items.clear();
             return Err(BAD);
         }
+        // Same rule as `Timers`: a repeated key would make `find` hide one of the two.
+        let repeated = self.items.iter().enumerate().any(|(i, a)| {
+            self.items[..i]
+                .iter()
+                .any(|b| b.subject == a.subject && b.kind == a.kind)
+        });
+        if repeated {
+            self.items.clear();
+            return Err(SnapshotError::Invalid("knorke.ai: repeated knowledge fact"));
+        }
         self.capacity = capacity;
         self.evict = evict;
         Ok(())

@@ -119,6 +119,32 @@ fn timers_reject_bad_data() {
 }
 
 #[test]
+fn knowledge_rejects_a_repeated_fact() {
+    let fact = Fact {
+        subject: 4,
+        kind: 2,
+        ..Fact::default()
+    };
+    let bytes = |facts: &[Fact]| {
+        let mut b = Vec::new();
+        let mut w = Writer::new(&mut b);
+        w.put(&4u64);
+        w.put(&0u8);
+        w.put_len(facts.len());
+        for f in facts {
+            w.put(f);
+        }
+        b
+    };
+    let other = Fact { kind: 3, ..fact };
+    assert!(load::<Knowledge>(&bytes(&[fact, other])).is_ok());
+    assert!(
+        load::<Knowledge>(&bytes(&[fact, fact])).is_err(),
+        "repeated fact"
+    );
+}
+
+#[test]
 fn areas_round_trip_and_continue() {
     let mut a = Areas::new(2).unwrap();
     let area = |kind, x| Area {
