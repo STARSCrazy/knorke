@@ -6,7 +6,7 @@
 
 use knorke_types::{Reader, SnapshotError, SnapshotValue, Writer, by_fields, by_tag};
 
-use crate::{
+use super::{
     Apply, Candidate, Combine, Consideration, Curve, Decider, Factor, MEMORY_LIMIT, OptionDef, Pick,
 };
 
