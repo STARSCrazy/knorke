@@ -9,7 +9,7 @@ use knorke_integration::layers::{Layer, LayerSet};
 use knorke_integration::light2d::Light2dSettings;
 use knorke_light2d::projection::Projection;
 use knorke_light2d::settings::{GlowColor, LightSettings, Quality, QualitySettings, Resolutions};
-use knorke_math::{At, Vec2, Vec3};
+use knorke_math::{At, LinearRgba, Vec2};
 use knorke_post::color::kelvin;
 use knorke_post::output_rect::ScaleMode;
 use knorke_post::settings::{CrtPreset, CrtSettings, Filter, PostSettings};
@@ -60,7 +60,7 @@ pub(crate) fn check(variant: &str, hud_longest: u32, layer_suffix: &str) {
 pub(crate) fn settings(scene: &Scene) -> Light2dSettings {
     let mut s = Light2dSettings {
         light: LightSettings {
-            ambient: Vec3::new(0.03, 0.035, 0.05),
+            ambient: LinearRgba::rgb(0.03, 0.035, 0.05),
             quality: QualitySettings {
                 quality: Quality::Custom(Resolutions {
                     light: 1.0,
@@ -77,18 +77,22 @@ pub(crate) fn settings(scene: &Scene) -> Light2dSettings {
     s.light.glow.scale = 2.5;
     s.light.glow.color = GlowColor::Scene;
     s.light.haze.density = if scene.media.is_empty() { 0.0 } else { 0.012 };
-    s.light.haze.color = Vec3::new(0.8, 0.85, 1.0);
+    s.light.haze.color = LinearRgba::rgb(0.8, 0.85, 1.0);
     if let Some((o, crt)) = &scene.grade {
         let out = &mut s.post.output;
         out.saturation = o[0];
         out.contrast = o[1];
         let tint = kelvin(8000.0, 1.0);
-        out.tint = [tint.r, tint.g, tint.b];
-        assert_eq!(out.tint[..], o[2..5], "Kelvin(8000) differs from Chiaro's");
+        out.tint = LinearRgba::rgb(tint.r, tint.g, tint.b);
+        assert_eq!(
+            out.tint.rgb_array()[..],
+            o[2..5],
+            "Kelvin(8000) differs from Chiaro's"
+        );
         out.vignette.strength = o[5];
         out.vignette.radius = o[6];
         out.vignette.softness = o[7];
-        out.vignette.color = [o[8], o[9], o[10]];
+        out.vignette.color = LinearRgba::rgb(o[8], o[9], o[10]);
         out.dither = o[11] == 1.0;
         s.post.crt = CrtSettings::preset(CrtPreset::Subtle);
         let c = &s.post.crt;

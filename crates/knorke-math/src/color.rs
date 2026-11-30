@@ -1,5 +1,5 @@
-use crate::Vec4;
 use crate::srgb_table::{SRGB_ENCODE_THRESHOLDS, SRGB_TO_LINEAR};
+use crate::{Vec3, Vec4};
 
 /// Linear-light RGBA, premultiplication **not** implied. Layout: `[r, g, b, a]`, 16 bytes.
 ///
@@ -47,6 +47,30 @@ impl LinearRgba {
         Self { r, g, b, a }
     }
 
+    /// Opaque color (alpha 1) from linear components.
+    #[inline]
+    pub const fn rgb(r: f32, g: f32, b: f32) -> Self {
+        Self::new(r, g, b, 1.0)
+    }
+
+    /// Opaque color (alpha 1) from a linear RGB [`Vec3`] (`x = r`, …).
+    #[inline]
+    pub const fn from_vec3(v: Vec3) -> Self {
+        Self::rgb(v.x, v.y, v.z)
+    }
+
+    /// The RGB channels as a [`Vec3`]; alpha is dropped.
+    #[inline]
+    pub const fn rgb_vec3(self) -> Vec3 {
+        Vec3::new(self.r, self.g, self.b)
+    }
+
+    /// The RGB channels as an array; alpha is dropped.
+    #[inline]
+    pub const fn rgb_array(self) -> [f32; 3] {
+        [self.r, self.g, self.b]
+    }
+
     /// Same memory as a [`Vec4`] (`x = r`, …).
     #[inline]
     pub const fn to_vec4(self) -> Vec4 {
@@ -75,10 +99,34 @@ impl LinearRgba {
 }
 
 impl Srgba8 {
+    /// Opaque black.
+    pub const BLACK: Self = Self::rgb(0, 0, 0);
+    /// Opaque white.
+    pub const WHITE: Self = Self::rgb(255, 255, 255);
+
     /// Creates a color from sRGB-encoded bytes.
     #[inline]
     pub const fn new(r: u8, g: u8, b: u8, a: u8) -> Self {
         Self { r, g, b, a }
+    }
+
+    /// Opaque color from sRGB-encoded bytes.
+    #[inline]
+    pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
+        Self { r, g, b, a: 255 }
+    }
+
+    /// Opaque color from packed `0xRRGGBB` (the top byte is ignored), as C interfaces and
+    /// pixelraum pass it.
+    #[inline]
+    pub const fn from_rgb_u32(c: u32) -> Self {
+        Self::rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
+    }
+
+    /// Packed `0xRRGGBB`; alpha is dropped.
+    #[inline]
+    pub const fn to_rgb_u32(self) -> u32 {
+        (self.r as u32) << 16 | (self.g as u32) << 8 | self.b as u32
     }
 
     /// Decodes to linear light (exact piecewise sRGB curve).
@@ -107,9 +155,40 @@ pub fn step_alpha(a: f32) -> f32 {
 /// 4x4 Bayer matrix, values 0..15: the ordered dither of the renderer and the shadow stipple.
 pub const BAYER4: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
 
+/// Rec. 709 luminance weights of linear RGB (ADR 0030). `knorke-render` keeps Rec. 601 on
+/// sRGB values where its pictures depend on it.
+pub const LUMA_709: [f32; 3] = [0.2126, 0.7152, 0.0722];
+
+/// IEC 61966-2-1 sRGB decode of one channel in `[0, 1]` (exact curve through `det::pow`).
+/// For bytes, [`Srgba8::to_linear`] reads an exact table instead.
+pub fn srgb_to_linear(c: f32) -> f32 {
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        crate::det::pow((c + 0.055) / 1.055, 2.4)
+    }
+}
+
+/// IEC 61966-2-1 sRGB encode of one channel in `[0, 1]` (exact curve through `det::pow`).
+pub fn linear_to_srgb(c: f32) -> f32 {
+    if c <= 0.0031308 {
+        c * 12.92
+    } else {
+        1.055 * crate::det::pow(c, 1.0 / 2.4) - 0.055
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn packed_rgb_round_trips() {
+        let c = Srgba8::from_rgb_u32(0xff12_3456);
+        assert_eq!(c, Srgba8::new(0x12, 0x34, 0x56, 255));
+        assert_eq!(c.to_rgb_u32(), 0x12_3456);
+        assert_eq!(Srgba8::new(1, 2, 3, 0).to_rgb_u32(), 0x01_0203);
+    }
 
     #[test]
     fn srgb_round_trip_is_exact_for_all_bytes() {

@@ -31,6 +31,7 @@ use knorke_navigation::nav::Navigator;
 use knorke_navigation::search::Cost;
 use knorke_navigation::topology::Topology;
 use knorke_observe::{NoopSink, Sink};
+use knorke_types::Tick;
 
 pub use knorke_perception::*;
 
@@ -346,7 +347,7 @@ pub fn learn_percepts(
     known: &mut Knowledge,
     alert: &mut Alertness,
     alert_cfg: &AlertConfig,
-    now: u32,
+    now: Tick,
     percepts: &[Percept],
     kinds: &FactKinds,
     amounts: &AlertAmounts,
@@ -370,7 +371,7 @@ pub fn learn_percepts_traced(
     known: &mut Knowledge,
     alert: &mut Alertness,
     alert_cfg: &AlertConfig,
-    now: u32,
+    now: Tick,
     percepts: &[Percept],
     kinds: &FactKinds,
     amounts: &AlertAmounts,

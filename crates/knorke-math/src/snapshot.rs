@@ -2,8 +2,8 @@
 //! snapshots are identical on every platform.
 
 use crate::{
-    Aabb2, Affine2, At, Capsule2, Circle, IVec2, IVec3, LinearRgba, Mat4, Ray2, Segment2, Space,
-    Srgba8, Vec2, Vec3, Vec4,
+    Aabb2, Affine2, At, Capsule2, Circle, GridFrame, IVec2, IVec3, LinearRgba, Mat4, Ray2,
+    Segment2, Space, Srgba8, Vec2, Vec3, Vec4,
 };
 use knorke_types::{Reader, SnapshotError, SnapshotValue, Writer, by_fields};
 
@@ -22,6 +22,7 @@ by_fields! {
     Segment2 { a, b };
     Capsule2 { segment, radius };
     Ray2 { origin, dir };
+    GridFrame { origin, cell_size };
 }
 
 impl<S: Space, V: SnapshotValue> SnapshotValue for At<S, V> {

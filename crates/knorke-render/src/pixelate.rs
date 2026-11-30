@@ -77,21 +77,14 @@ pub struct Pixelate {
     palette_lab: Vec<[f32; 3]>,
 }
 
+/// Rec. 601 weights on sRGB values, as the palette code of pixelraum (ADR 0030).
 fn luma(c: [f32; 3]) -> f32 {
     0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]
 }
 
-fn to_linear(c: f32) -> f32 {
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        det::pow((c + 0.055) / 1.055, 2.4)
-    }
-}
-
 /// sRGB (0..1) to Oklab.
 pub fn oklab(c: [f32; 3]) -> [f32; 3] {
-    let [r, g, b] = c.map(to_linear);
+    let [r, g, b] = c.map(knorke_math::srgb_to_linear);
     let l = det::cbrt(0.412_221_46 * r + 0.536_332_55 * g + 0.051_445_99 * b);
     let m = det::cbrt(0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b);
     let s = det::cbrt(0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b);

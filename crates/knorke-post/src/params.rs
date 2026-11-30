@@ -264,7 +264,7 @@ pub fn output_params(settings: &PostSettings, frame: &OutputFrame<'_>) -> [u8; O
     }
     b.fs(&[scene_w, scene_h])
         .skip(8) // sceneSize, pad2
-        .fs(&[o.tint[0], o.tint[1], o.tint[2], o.saturation]) // tintSaturation
+        .fs(&[o.tint.r, o.tint.g, o.tint.b, o.saturation]) // tintSaturation
         .fs(&[
             o.vignette.strength,
             o.vignette.radius,
@@ -272,9 +272,9 @@ pub fn output_params(settings: &PostSettings, frame: &OutputFrame<'_>) -> [u8; O
             o.contrast,
         ])
         .fs(&[
-            linear_to_srgb(o.vignette.color[0]),
-            linear_to_srgb(o.vignette.color[1]),
-            linear_to_srgb(o.vignette.color[2]),
+            linear_to_srgb(o.vignette.color.r),
+            linear_to_srgb(o.vignette.color.g),
+            linear_to_srgb(o.vignette.color.b),
             2.0 / det::max(1.0, det::min(scene_w, scene_h)),
         ])
         .fs(&[
@@ -301,7 +301,7 @@ pub fn output_params(settings: &PostSettings, frame: &OutputFrame<'_>) -> [u8; O
             f |= shockwave_flags(shock_count, o.filter);
             b.fs(&[p.x_axis.x, p.x_axis.y, p.y_axis.x, p.y_axis.y])
                 .fs(&ground_inverse(p))
-                .fs(&[p.origin.x, p.origin.y]);
+                .fs(&[p.origin.raw().x, p.origin.raw().y]);
             for (i, w) in waves.distortion[..shock_count].iter().enumerate() {
                 rings[i] = w.ring;
                 strengths[i] = w.strength;
@@ -332,6 +332,7 @@ mod tests {
     use crate::output_rect::ScaleMode;
     use crate::settings::{CrtSettings, VignetteSettings};
     use crate::shockwave::{DistortionWave, Shockwave, ShockwaveList, collect_shockwaves};
+    use knorke_math::LinearRgba;
     use knorke_math::Vec2;
 
     fn f32_at(b: &[u8], offset: usize) -> f32 {
@@ -419,14 +420,14 @@ mod tests {
     #[test]
     fn grade_vignette_dither_and_overlay() {
         let mut s = PostSettings::default();
-        s.output.tint = [1.1, 1.0, 0.9];
+        s.output.tint = LinearRgba::rgb(1.1, 1.0, 0.9);
         s.output.saturation = 1.3;
         s.output.contrast = 1.15;
         s.output.vignette = VignetteSettings {
             strength: 0.5,
             radius: 0.6,
             softness: 1.2,
-            color: [1.0, 0.0, 0.0],
+            color: LinearRgba::rgb(1.0, 0.0, 0.0),
         };
         s.output.filter = Filter::Nearest;
         s.output.dither = true;
@@ -532,7 +533,7 @@ mod tests {
     #[test]
     fn shockwaves_fill_the_wave_tables() {
         let p = Projection {
-            origin: Vec2::new(10.0, 20.0),
+            origin: knorke_math::At::new(Vec2::new(10.0, 20.0)),
             x_axis: Vec2::new(2.0, 0.0),
             y_axis: Vec2::new(0.0, 1.0),
             z_axis: Vec2::new(0.0, 0.0),

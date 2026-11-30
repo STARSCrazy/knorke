@@ -74,6 +74,15 @@ impl<T> Slots<T> {
         self.entries.len() as u32
     }
 
+    /// The handle of the live value in slot `index`, or `None` for a free or unused slot.
+    /// For walking the values by slot while changing other state in between.
+    pub fn handle_at(&self, index: u32) -> Option<Handle<T>> {
+        match self.entries.get(index as usize)? {
+            Entry::Occupied { generation, .. } => Some(Handle::new(index, *generation)),
+            Entry::Free { .. } => None,
+        }
+    }
+
     /// Stores `value` and returns its handle.
     ///
     /// # Panics
@@ -350,25 +359,51 @@ impl<T: SnapshotValue> Slots<T> {
 
     pub(crate) fn snapshot_get_into(&mut self, r: &mut Reader<'_>) -> Result<(), SnapshotError> {
         let n = r.get_len()?;
-        self.entries.clear();
-        self.entries.reserve(n.min(r.remaining()));
+        // Every entry starts with a tag byte.
+        r.check_len(n, 1)?;
+        // A slot occupied before and in the snapshot reads into its value (`get_into`), so a
+        // restore into storage of the same shape allocates nothing (ADR 0010).
+        self.entries.truncate(n);
+        self.entries
+            .reserve(n.saturating_sub(self.entries.len()).min(r.remaining()));
         let mut len = 0;
-        for _ in 0..n {
-            let e = match r.get::<u8>()? {
+        for i in 0..n {
+            match r.get::<u8>()? {
                 0 => {
                     len += 1;
-                    Entry::Occupied {
-                        generation: r.get()?,
-                        value: r.get()?,
+                    let generation: Generation = r.get()?;
+                    match self.entries.get_mut(i) {
+                        Some(Entry::Occupied {
+                            generation: g,
+                            value,
+                        }) => {
+                            *g = generation;
+                            value.get_into(r)?;
+                        }
+                        slot => {
+                            let e = Entry::Occupied {
+                                generation,
+                                value: r.get()?,
+                            };
+                            match slot {
+                                Some(s) => *s = e,
+                                None => self.entries.push(e),
+                            }
+                        }
                     }
                 }
-                1 => Entry::Free {
-                    next_generation: Generation::new(r.get()?),
-                    next_free: r.get()?,
-                },
-                _ => return Err(SnapshotError::Invalid("slot entry tag")),
-            };
-            self.entries.push(e);
+                1 => {
+                    let e = Entry::Free {
+                        next_generation: Generation::new(r.get()?),
+                        next_free: r.get()?,
+                    };
+                    match self.entries.get_mut(i) {
+                        Some(s) => *s = e,
+                        None => self.entries.push(e),
+                    }
+                }
+                _ => return Err(SnapshotError::Invalid("knorke.types: slot entry tag")),
+            }
         }
         self.free_head = r.get()?;
         self.len = len;

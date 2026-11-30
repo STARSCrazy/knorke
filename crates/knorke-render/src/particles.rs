@@ -5,6 +5,7 @@
 
 use crate::grid::GridMap;
 use crate::math::Vec3;
+use knorke_math::Srgba8;
 
 /// Ignores light (sparks, glows).
 pub const PARTICLE_EMISSIVE: u32 = 1;
@@ -31,8 +32,8 @@ pub struct Particle {
     pub position: Vec3,
     /// Edge length in world units.
     pub size: f32,
-    /// 0xRRGGBB; tints the texture.
-    pub color: u32,
+    /// Tints the texture; alpha is ignored (see `alpha`).
+    pub color: Srgba8,
     /// Texture id, -1 = solid square.
     pub texture: i32,
     /// `PARTICLE_*` flags.
@@ -56,8 +57,8 @@ pub struct Emitter {
     pub speed: f32,
     /// Particle size in world units; <= 0 = default of the kind.
     pub size: f32,
-    /// Particle colour 0xRRGGBB.
-    pub color: u32,
+    /// Particle colour; alpha is ignored.
+    pub color: Srgba8,
     /// Texture id, -1 = solid squares.
     pub texture: i32,
     /// Horizontal drift in world units per second.
@@ -77,12 +78,9 @@ pub struct Emitted {
 
 /// Number in [0, 1) from (seed, index, channel); integer hash (splitmix64), the same everywhere.
 pub fn hash01(seed: u32, i: i64, k: u32) -> f32 {
-    let mut z = ((seed as u64) << 32 ^ (k as u64))
+    let z = ((seed as u64) << 32 ^ (k as u64))
         .wrapping_add((i as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15));
-    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    z ^= z >> 31;
-    (z >> 40) as f32 / (1u64 << 24) as f32
+    knorke_types::unit_f32(knorke_types::splitmix64(z))
 }
 
 fn finite(v: Vec3) -> bool {
@@ -296,7 +294,7 @@ mod tests {
             rate: 40.0,
             speed: 0.0,
             size: 0.0,
-            color: 0xffaa33,
+            color: Srgba8::rgb(0xff, 0xaa, 0x33),
             texture: -1,
             wind: [0.0, 0.0],
             seed: 7,

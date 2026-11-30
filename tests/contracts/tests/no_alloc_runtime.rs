@@ -6,7 +6,7 @@
 
 // The example is shared with this test; its `pub` items are its public face as an example.
 #[allow(dead_code, unreachable_pub, unused_imports)]
-#[path = "../../../crates/knorke-runtime/examples/guard_scene.rs"]
+#[path = "../../../crates/knorke-stealth/examples/guard_scene.rs"]
 mod guard_scene;
 
 use guard_scene::{Command, HIDEOUT, start};

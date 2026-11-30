@@ -57,7 +57,7 @@ use knorke_light2d::{
     AnimationStore, LightStore, MaskStore, NoResources, ObstacleStore, Projection, StoreResources,
     Triangulator,
 };
-use knorke_math::{At, Vec2, Vec3, World2};
+use knorke_math::{At, LinearRgba, Vec2, Vec3, World2};
 use knorke_types::{Reader, SnapshotBuf, restore};
 
 #[global_allocator]
@@ -191,7 +191,7 @@ fn steady_state_light2d_paths_allocate_nothing() {
             width: 8.0,
             depth: 8.0,
             vertices: poly.to_vec(),
-            ambient: [0.2, 0.3, 0.4],
+            ambient: LinearRgba::rgb(0.2, 0.3, 0.4),
             ..Default::default()
         };
         zones.create(make_stored_zone(&params).unwrap()).unwrap();
@@ -364,9 +364,9 @@ fn steady_state_light2d_paths_allocate_nothing() {
         fill_mask_atlas(&masks, mask_rows, &mut mask_atlas);
         collect_ambient_zones(
             &zones,
-            [0.3, 0.3, 0.3],
+            LinearRgba::rgb(0.3, 0.3, 0.3),
             &zone_scene,
-            [0.0; 3],
+            LinearRgba::BLACK,
             &mut zone_list,
         );
         let written = write_zones(&zone_list, &mut zone_records);
@@ -434,7 +434,7 @@ fn steady_state_light2d_paths_allocate_nothing() {
             scene_format_is_srgb: false,
             light_buffer: true,
             glow: Some(false),
-            ambient: Vec3::new(0.1, 0.1, 0.1),
+            ambient: LinearRgba::rgb(0.1, 0.1, 0.1),
             use_specular: false,
             direction: true,
             surface_buffer: true,

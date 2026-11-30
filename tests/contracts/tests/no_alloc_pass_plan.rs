@@ -15,7 +15,7 @@
 use knorke_contract_tests::counting_alloc::{Counting, allocations};
 
 use knorke_gpu::CommandBuffer;
-use knorke_gpu::test_support::{sampled_rgba8, with_chiaro_pack};
+use knorke_gpu::test_support::{sampled_rgba8, with_shader_packs};
 use knorke_light2d::ambient_zone::{AmbientZoneParams, ZoneShape, make_stored_zone};
 use knorke_light2d::ambient_zone_store::AmbientZoneStore;
 use knorke_light2d::frame_warnings::DebugChecks;
@@ -25,14 +25,14 @@ use knorke_light2d::pass_plan::{PassFrame, PassPlan, SceneStores};
 use knorke_light2d::ring_light::RingLight;
 use knorke_light2d::settings::LightSettings;
 use knorke_light2d::{LightStore, NoResources, ObstacleStore, Projection};
-use knorke_math::{At, Vec2, Vec3};
+use knorke_math::{At, LinearRgba, Vec2};
 
 #[global_allocator]
 static GLOBAL: Counting = Counting;
 
 #[test]
 fn steady_state_pass_plan_allocates_nothing() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let (w, h) = (96u32, 48u32);
 
         let mut lights = LightStore::new();
@@ -69,13 +69,13 @@ fn steady_state_pass_plan_allocates_nothing() {
             y: 24.0,
             width: 28.0,
             depth: 20.0,
-            ambient: [0.25, 0.5, 1.0],
+            ambient: LinearRgba::rgb(0.25, 0.5, 1.0),
             soft_edge: 4.0,
             ..Default::default()
         };
         zones.create(make_stored_zone(&zone).unwrap()).unwrap();
         let settings = LightSettings {
-            ambient: Vec3::new(0.3, 0.35, 0.4),
+            ambient: LinearRgba::rgb(0.3, 0.35, 0.4),
             ..LightSettings::default()
         };
         let scene = sampled_rgba8(gpu, w, h, &vec![255u8; (w * h * 4) as usize]);
@@ -106,7 +106,7 @@ fn steady_state_pass_plan_allocates_nothing() {
             ..SceneStores::new(&lights, &obstacles)
         };
 
-        let mut plan = PassPlan::new(gpu, pack.to_vec()).unwrap();
+        let mut plan = PassPlan::new(gpu, pack.clone()).unwrap();
         plan.set_debug_checks(DebugChecks::ALL);
         let frames = |n: u32, plan: &mut PassPlan<'_>| -> u64 {
             let mut counted = 0;

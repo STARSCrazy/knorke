@@ -158,8 +158,8 @@ impl CellChangeLog {
             *slot = if bits == 0 {
                 None
             } else {
-                let grid =
-                    ObstacleId::from_bits(bits).ok_or(SnapshotError::Invalid("cell log handle"))?;
+                let grid = ObstacleId::from_bits(bits)
+                    .ok_or(SnapshotError::Invalid("knorke.light2d: cell log handle"))?;
                 Some(CellChange { grid, cells })
             };
         }

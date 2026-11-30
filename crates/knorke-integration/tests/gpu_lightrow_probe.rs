@@ -29,6 +29,9 @@
 //!
 //! [`sun_map_against_the_reference`] does the same for the moon of the demo with its shadow from
 //! a sun map (plan 17.13, L3).
+// Test measurement and picture helpers, not simulation code: platform float functions are
+// fine here (ADR 0030 point 7).
+#![allow(clippy::disallowed_methods)]
 #![cfg(feature = "gpu")]
 
 #[path = "common/gpu.rs"]
@@ -38,12 +41,16 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use knorke_contract_tests::parity::save_png_rgba8;
+use knorke_gpu::ShaderPacks;
 use knorke_gpu::sys::gpu::{
     SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
     SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
     SDL_GPU_TEXTUREUSAGE_SAMPLER, SDL_GPUTextureFormat,
 };
-use knorke_gpu::test_support::{golden_bytes, read_texture, texture, with_chiaro_pack};
+use knorke_gpu::sys::rect::SDL_Rect;
+use knorke_gpu::test_support::{
+    expect_parity, golden_bytes, read_texture, texture, with_shader_packs,
+};
 use knorke_gpu::{
     Bindings, Blend, ColorTarget, CommandBuffer, Filter, Gpu, Load, PipelineCache, ProgramDesc,
     SamplerBinding, Samplers, ShaderLibrary, StageBindings, Texture, UploadBuffer,
@@ -66,7 +73,7 @@ use knorke_light2d::rows::{RowLamp, RowLookupParams, RowSpace, SUPPORTS, SunPara
 use knorke_light2d::settings::{GlowColor, LightSettings, Quality, QualitySettings, Resolutions};
 use knorke_light2d::shadow::{CellRect, MaskAnchor, OcclusionDomain};
 use knorke_light2d::{LightStore, NoResources, ObstacleStore};
-use knorke_math::{At, Vec2, Vec3};
+use knorke_math::{At, LinearRgba, Vec2, Vec3};
 use knorke_post::output_rect::ScaleMode;
 use knorke_post::pass::{PostFrame, PostRenderer};
 use knorke_post::settings::{Filter as PostFilter, PostSettings};
@@ -77,6 +84,11 @@ const H: u32 = 360;
 const OUT: (u32, u32) = (1280, 720);
 const HEIGHT_STEP: f32 = 0.1;
 const HALF: SDL_GPUTextureFormat = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+/// The exact march of the reference is slow: drawn in one submission it outlasts the driver's
+/// watchdog on a small GPU (Windows TDR, about 2 s: `VK_ERROR_DEVICE_LOST` on an Intel UHD).
+/// The reference light is drawn in this many horizontal bands (`KNORKE_PROBE_BANDS`), one
+/// submission each; every pixel is still drawn once, so the picture does not change.
+const BANDS: u32 = 60;
 /// World units every lamp moves to and fro in the case that builds all rows.
 const NUDGE: f32 = 0.02;
 
@@ -138,7 +150,7 @@ fn parse(
                 let mut d = LightDesc::new(kind);
                 d.position = At::new(Vec2::new(v(3), v(4)));
                 d.height = if auto { Height::Auto } else { Height::At(v(5)) };
-                d.color = Vec3::new(v(6), v(7), v(8));
+                d.color = LinearRgba::rgb(v(6), v(7), v(8));
                 d.intensity = v(9);
                 d.specular = 0.0;
                 d.haze = 0.0;
@@ -286,7 +298,7 @@ fn fence_grid(
 fn settings(shadow: f32) -> Light2dSettings {
     let mut s = Light2dSettings {
         light: LightSettings {
-            ambient: Vec3::new(0.03, 0.035, 0.05),
+            ambient: LinearRgba::rgb(0.03, 0.035, 0.05),
             quality: QualitySettings {
                 quality: Quality::Custom(Resolutions {
                     light: 1.0,
@@ -345,8 +357,8 @@ struct Truth<'d> {
 }
 
 impl<'d> Truth<'d> {
-    fn new(gpu: Gpu<'d>, pack: &[u8]) -> Result<Self, Diagnostic> {
-        let mut shaders = ShaderLibrary::new(gpu, pack.to_vec())?;
+    fn new(gpu: Gpu<'d>, pack: &ShaderPacks) -> Result<Self, Diagnostic> {
+        let mut shaders = ShaderLibrary::from_packs(gpu, pack.clone())?;
         let mut pipelines = PipelineCache::new(&shaders, &TRUTH)?;
         for program in 0..TRUTH.len() {
             pipelines.get(&mut shaders, program, HALF)?;
@@ -354,7 +366,7 @@ impl<'d> Truth<'d> {
         let target = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
         Ok(Self {
             composite: CompositeStage::new(gpu, &shaders)?,
-            post: PostRenderer::new(gpu, pack.to_vec())?,
+            post: PostRenderer::new(gpu, pack.clone())?,
             samplers: Samplers::new(gpu)?,
             shaders,
             pipelines,
@@ -422,9 +434,11 @@ impl<'d> Truth<'d> {
         lookup.domain[3] = env("KNORKE_PROBE_POINTS", 8.0);
         let lookup = lookup.to_bytes();
         let vertex = LightSurfacePassParams::new(p, W, H, top, 0).to_bytes();
-        self.finish(gpu, frame, settings, renderer, |cmd, t, clear| {
-            cmd.copy_pass()?
-                .upload_to_buffer(&t.lamps, (count * RowLamp::SIZE) as u32)?;
+        self.finish(gpu, frame, settings, renderer, |cmd, t, clear, band| {
+            if band.y == 0 {
+                cmd.copy_pass()?
+                    .upload_to_buffer(&t.lamps, (count * RowLamp::SIZE) as u32)?;
+            }
             let nearest = t.samplers.sampler(Filter::Nearest);
             let occlusion = renderer.plan().occlusion();
             let patterns = renderer.plan().patterns().maps();
@@ -447,6 +461,7 @@ impl<'d> Truth<'d> {
                 [&surface, &lookup, &params, medium.map_or(&[], |m| m.params)];
             let m = usize::from(medium.is_some());
             let mut pass = cmd.render_pass(&[ColorTarget::new(t.light.texture_ref(), clear)])?;
+            pass.set_scissor(band);
             pass.bind_program(
                 t.pipelines.pipeline(2 * m, HALF).unwrap(),
                 &Bindings {
@@ -494,7 +509,7 @@ impl<'d> Truth<'d> {
         let rays: Vec<u8> = block.iter().flat_map(|v| v.to_le_bytes()).collect();
         // The stand-in for the pattern records of a frame without them.
         self.lamps.reserve(RowLamp::SIZE as u64)?;
-        self.finish(gpu, frame, settings, renderer, |cmd, t, clear| {
+        self.finish(gpu, frame, settings, renderer, |cmd, t, clear, band| {
             let occlusion = renderer.plan().occlusion();
             let patterns = renderer.plan().patterns().maps();
             let scene = frame.scene;
@@ -516,6 +531,7 @@ impl<'d> Truth<'d> {
             let uniforms: [&[u8]; 4] = [&surface, &params, &rays, medium.map_or(&[], |m| m.params)];
             let m = usize::from(medium.is_some());
             let mut pass = cmd.render_pass(&[ColorTarget::new(t.light.texture_ref(), clear)])?;
+            pass.set_scissor(band);
             pass.bind_program(
                 t.pipelines.pipeline(1 + 2 * m, HALF).unwrap(),
                 &Bindings {
@@ -532,16 +548,18 @@ impl<'d> Truth<'d> {
         })
     }
 
-    /// `draw` records the light into `self.light` (to be cleared with the load it is given, the
-    /// ambient light); then the composite stage and the post pass draw `frame` with it, with the
-    /// medium stage's result of `renderer` (it does not depend on how the ground is shadowed).
+    /// `draw` records the light into `self.light` inside the scissor band it is given, once per
+    /// band of [`BANDS`] in its own submission (the first band clears to the ambient light with
+    /// the load it is given and uploads what the draw needs); then the composite stage and the
+    /// post pass draw `frame` with it, with the medium stage's result of `renderer` (it does
+    /// not depend on how the ground is shadowed).
     fn finish(
         &mut self,
         gpu: Gpu<'_>,
         frame: &Light2dFrame<'_>,
         settings: &Light2dSettings,
         renderer: &Light2dRenderer<'_>,
-        draw: impl FnOnce(&mut CommandBuffer<'_>, &Self, Load) -> Result<(), Diagnostic>,
+        mut draw: impl FnMut(&mut CommandBuffer<'_>, &Self, Load, &SDL_Rect) -> Result<(), Diagnostic>,
     ) -> Result<(), Diagnostic> {
         let light = &settings.light;
         let composite = CompositeFrame {
@@ -570,8 +588,25 @@ impl<'d> Truth<'d> {
             shockwaves: None,
         };
         let prepared = self.post.prepare(&post, &settings.post)?;
+        let bands = env("KNORKE_PROBE_BANDS", BANDS).clamp(1, H);
+        for i in 0..bands {
+            let (y0, y1) = (H * i / bands, H * (i + 1) / bands);
+            let band = SDL_Rect {
+                x: 0,
+                y: y0 as i32,
+                w: W as i32,
+                h: (y1 - y0) as i32,
+            };
+            let load = if i == 0 {
+                Load::Clear(ambient_clear(light.ambient))
+            } else {
+                Load::Load
+            };
+            let mut cmd = CommandBuffer::acquire(gpu.device())?;
+            draw(&mut cmd, self, load, &band)?;
+            cmd.submit_and_wait()?;
+        }
         let mut cmd = CommandBuffer::acquire(gpu.device())?;
-        draw(&mut cmd, self, Load::Clear(ambient_clear(light.ambient)))?;
         self.composite
             .record(&mut cmd, &self.samplers, &composite)?;
         self.post
@@ -671,6 +706,27 @@ fn compare(a: &[u8], b: &[u8]) -> (f64, f64, Vec<u8>) {
         100.0 * over as f64 / pixels as f64,
         diff,
     )
+}
+
+/// On another GPU than the one the bounds were measured on, how far a case may exceed its
+/// bound before it fails: sampling and half-float rounding differ between GPUs (on an Intel
+/// UHD the tile grids with patterns land 10 % over, the other cases equal to three places).
+const FOREIGN_GPU_SLACK: f64 = 1.5;
+
+/// Fails unless `got` (mean of 255, percent over 8) stays within `bound`: exactly on a reference
+/// GPU (`tests/golden/reference-gpus.txt`), with [`FOREIGN_GPU_SLACK`] elsewhere, where it
+/// reports the excess instead.
+fn within_bound(name: &str, got: (f64, f64), bound: (f64, f64), what: &str) {
+    let fits = |slack: f64| got.0 <= bound.0 * slack && got.1 <= bound.1 * slack;
+    expect_parity(
+        name,
+        fits(1.0),
+        format_args!("{what} {got:?}, bound {bound:?}"),
+    );
+    assert!(
+        fits(FOREIGN_GPU_SLACK),
+        "{name}: {what} {got:?}, beyond {FOREIGN_GPU_SLACK} x the bound {bound:?}"
+    );
 }
 
 /// Most the rows may differ from the reference per scene (mean of 255, percent of the pixels
@@ -842,7 +898,7 @@ fn light_rows_against_the_reference() {
     let out: Option<PathBuf> = std::env::var("KNORKE_PROBE_OUT").ok().map(PathBuf::from);
     let frames: usize = env("KNORKE_PROBE_FRAMES", 0);
     let runs: usize = env("KNORKE_PROBE_RUNS", 5);
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let text = String::from_utf8(golden_bytes("iso_night", "hard.txt")).unwrap();
         let plain = String::from_utf8(golden_bytes("iso_night", "plain.txt")).unwrap();
         let projection = Projection::iso(At::new(Vec2::new(18.0, 14.0)), 10.0, 1.0, W, H);
@@ -983,7 +1039,7 @@ fn light_rows_against_the_reference() {
             let none = LightStore::new();
             let patterns =
                 (!matches!(fence, Fences::Walls(_) | Fences::Tall(_))).then_some(&patterns);
-            let new = || Light2dRenderer::new(gpu, pack.to_vec()).unwrap();
+            let new = || Light2dRenderer::new(gpu, pack.clone()).unwrap();
             let mut renderers = [new(), new(), new()];
             let all = descs.len() as u32;
             let rows_all = all * supports;
@@ -1090,10 +1146,11 @@ fn light_rows_against_the_reference() {
                 );
             }
             eprint!("{report}");
-            assert!(
-                mean <= bound.1 && over <= bound.2,
-                "{name}: rows against the reference {:?}, bound {bound:?}",
-                (mean, over)
+            within_bound(
+                name,
+                (mean, over),
+                (bound.1, bound.2),
+                "rows against the reference",
             );
             assert!(
                 facade.is_none_or(|f| f <= FACADE.1),
@@ -1221,7 +1278,7 @@ fn sun_map_against_the_reference() {
     let out: Option<PathBuf> = std::env::var("KNORKE_PROBE_OUT").ok().map(PathBuf::from);
     let frames: usize = env("KNORKE_PROBE_FRAMES", 0);
     let runs: usize = env("KNORKE_PROBE_RUNS", 5);
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let text = String::from_utf8(golden_bytes("iso_night", "hard.txt")).unwrap();
         let plain = String::from_utf8(golden_bytes("iso_night", "plain.txt")).unwrap();
         let rows = settings(0.5);
@@ -1274,7 +1331,7 @@ fn sun_map_against_the_reference() {
                 let projection = Projection::iso(At::new(Vec2::new(x, y)), 10.0, 1.0, W, H);
                 let frame =
                     |i: usize| layers.frame(targets[i].texture_ref(), &projection, LayerSet::NONE);
-                let mut r_rows = Light2dRenderer::new(gpu, pack.to_vec()).unwrap();
+                let mut r_rows = Light2dRenderer::new(gpu, pack.clone()).unwrap();
                 let stores = stores_of(&lights, &obstacles, patterns);
                 let now = draw(gpu, &mut r_rows, &frame(0), &stores, &rows, true).lighting;
                 assert_eq!((now.suns, now.suns_built), (suns, suns), "every sun a map");
@@ -1366,7 +1423,7 @@ fn sun_map_against_the_reference() {
                 let mut lights = LightStore::new();
                 lights.create(moon, &NoResources).unwrap();
                 let stores = stores_of(&lights, &obstacles, None);
-                let mut r_rows = Light2dRenderer::new(gpu, pack.to_vec()).unwrap();
+                let mut r_rows = Light2dRenderer::new(gpu, pack.clone()).unwrap();
                 let mut now = Vec::new();
                 for _ in 0..runs {
                     now.push(time(frames, |wait| {
@@ -1386,10 +1443,7 @@ fn sun_map_against_the_reference() {
             std::fs::write(dir.join("sonne.txt"), &report).unwrap();
         }
         for (name, new, bound) in results {
-            assert!(
-                new.0 <= bound.0 && new.1 <= bound.1,
-                "{name}: the sun map against the reference {new:?}, bound {bound:?}"
-            );
+            within_bound(&name, new, bound, "the sun map against the reference");
         }
     });
 }

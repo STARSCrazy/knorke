@@ -1,0 +1,59 @@
+[package]
+name = "knorke-stealth"
+description = "The stealth yard, the first game on the Knorke Engine: walls, guards that look, decide and walk, an intruder under the player's or an agent's orders; profile `stealth` for the agent plane, its 2D-lit picture (feature `view`) and the window program (example `stealth_yard`) (ADR 0031)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+knorke-types = { workspace = true }
+knorke-math = { workspace = true }
+knorke-observe = { workspace = true }
+knorke-replay = { workspace = true }
+knorke-runtime = { workspace = true }
+knorke-scene = { workspace = true }
+knorke-game = { workspace = true }
+knorke-grid = { workspace = true }
+knorke-ai = { workspace = true }
+knorke-navigation = { workspace = true }
+knorke-perception = { workspace = true }
+knorke-collision = { workspace = true }
+knorke-integration = { workspace = true, default-features = false, features = ["ai"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+schemars = { workspace = true }
+# The picture (feature `view`): the 2D light of knorke-integration on knorke-gpu.
+knorke-gpu = { workspace = true, optional = true }
+knorke-light2d = { workspace = true, optional = true }
+
+[features]
+# The yard as a picture (`view`, `Profile::render`): needs a Vulkan device and the shader packs.
+view = ["dep:knorke-gpu", "knorke-gpu/sdl", "dep:knorke-light2d", "knorke-integration/gpu"]
+# `view` with SDL3 built from source and linked statically (needs CMake), as in knorke-gpu.
+sdl-build-static = ["view", "knorke-gpu/sdl-build-static"]
+# The window program `stealth_yard` on the window host (dev-dependency, ADR 0022).
+window = ["view", "knorke-host/sdl"]
+# Sound in the window program.
+audio = ["window", "knorke-host/audio"]
+
+[[example]]
+name = "stealth_yard"
+required-features = ["window"]
+
+[[example]]
+name = "guard_scene_view"
+required-features = ["view"]
+
+[dev-dependencies]
+# The window program and its tests: host, input, files, HUD (ADR 0022, 0023, 0025).
+knorke-host = { workspace = true }
+knorke-input = { workspace = true }
+knorke-assets = { workspace = true }
+knorke-text = { workspace = true }
+knorke-gpu = { workspace = true, features = ["test-support"] }
+knorke-contract-tests = { path = "../../tests/contracts" }
+
+[lints]
+workspace = true

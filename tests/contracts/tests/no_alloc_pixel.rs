@@ -47,22 +47,22 @@ fn steady_state_lit_frame_allocates_nothing() {
         rate: 40.0,
         speed: 0.0,
         size: 0.0,
-        color: 0xffa040,
+        color: Srgba8::rgb(0xff, 0xa0, 0x40),
         texture: -1,
         wind: [0.0, 0.0],
         seed: 7,
     });
     r.set_sun(Some(Sun {
         dir: Vec3::new(0.5, -0.5, 1.0),
-        color: 0xfff0d0,
+        color: Srgba8::rgb(0xff, 0xf0, 0xd0),
         strength: 0.8,
         shadows: true,
     }));
-    r.set_ambient(0x8090b0, 0.3);
+    r.set_ambient(Srgba8::rgb(0x80, 0x90, 0xb0), 0.3);
     for (x, z) in [(1.5, 4.5), (4.5, 1.5)] {
         r.create_light(PointLight {
             pos: Vec3::new(x, 1.0, z),
-            color: 0xffc080,
+            color: Srgba8::rgb(0xff, 0xc0, 0x80),
             strength: 1.5,
             radius: 4.0,
             flicker: 0.5,

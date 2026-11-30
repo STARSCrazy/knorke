@@ -6,7 +6,7 @@
 #![cfg(feature = "gpu")]
 
 use knorke_contract_tests::counting_alloc::{Counting, allocations};
-use knorke_gpu::test_support::{sampled_rgba8, with_chiaro_pack};
+use knorke_gpu::test_support::{sampled_rgba8, with_shader_packs};
 use knorke_gpu::{CommandBuffer, ShaderLibrary};
 use knorke_integration::layers::{Layer, LayerSet, Layers};
 use knorke_integration::medium::{MediumBatch, MediumItem};
@@ -17,8 +17,8 @@ static GLOBAL: Counting = Counting;
 
 #[test]
 fn steady_state_medium_draws_allocate_nothing() {
-    with_chiaro_pack(|gpu, pack| {
-        let mut shaders = ShaderLibrary::new(gpu, pack.to_vec()).unwrap();
+    with_shader_packs(|gpu, pack| {
+        let mut shaders = ShaderLibrary::from_packs(gpu, pack.clone()).unwrap();
         let mut batch = MediumBatch::new(gpu, &shaders).unwrap();
         let kinds = LayerSet::of(Layer::Scene).with(Layer::Medium);
         let mut layers = Layers::new(gpu, 32, 24, kinds).unwrap();

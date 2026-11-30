@@ -11,10 +11,11 @@
 mod common;
 
 use common::{H, W, check};
+use knorke_contract_tests::parity::{ParityBudget, compare_rgba8};
 use knorke_integration::pixel::prelude::*;
 
 /// Colour of the sun in these scenes (white, so only shadows change the image).
-const SUN: u32 = 0xffffff;
+const SUN: Srgba8 = Srgba8::WHITE;
 
 fn lit() -> Options {
     Options {
@@ -67,20 +68,17 @@ fn room(map: usize, lo: usize, hi: usize, walls: bool) -> common::Scene {
 fn frame(s: &mut common::Scene, o: Options, sun_dir: Option<[f32; 3]>, cam: &Camera) -> Vec<u8> {
     s.renderer.options = o;
     s.renderer.set_sun(sun_dir.map(|d| common::sun(d, SUN)));
-    s.renderer.set_ambient(0x8090b0, 0.3);
+    s.renderer.set_ambient(Srgba8::rgb(0x80, 0x90, 0xb0), 0.3);
     s.renderer.begin(cam);
     s.renderer.draw_grid(&s.grid);
     s.renderer.end();
     s.renderer.rgba().to_vec()
 }
 
+/// Pixels of two `W` x `H` frames whose colour differs (alpha ignored).
 fn differing(a: &[u8], b: &[u8]) -> usize {
-    a.as_chunks::<4>()
-        .0
-        .iter()
-        .zip(b.as_chunks::<4>().0)
-        .filter(|(p, q)| p[..3] != q[..3])
-        .count()
+    let report = compare_rgba8(a, b, W as u32, H as u32, &[], &ParityBudget::STRICT).unwrap();
+    report.differing as usize
 }
 
 const SUNS: [[f32; 3]; 5] = [
@@ -278,7 +276,7 @@ fn yard_cam() -> Camera {
 fn torch(x: f32, y: f32, z: f32) -> PointLight {
     PointLight {
         pos: Vec3::new(x, y, z),
-        color: 0xffc080,
+        color: Srgba8::rgb(0xff, 0xc0, 0x80),
         strength: 1.5,
         radius: 4.0,
         flicker: 0.0,
@@ -363,7 +361,7 @@ fn stipple_yard(
     };
     s.renderer
         .set_sun(Some(common::sun([0.5, -0.45, 1.0], SUN)));
-    s.renderer.set_ambient(0x8090b0, 0.3);
+    s.renderer.set_ambient(Srgba8::rgb(0x80, 0x90, 0xb0), 0.3);
     let cam = yard_cam();
     s.renderer.begin(&cam);
     s.renderer.draw_grid(&s.grid);
@@ -530,7 +528,7 @@ fn night(torch_on: bool, o: Options, extra: &dyn Fn(&mut Renderer)) -> Vec<u8> {
     let mut s = yard(-1);
     s.renderer.options = o;
     s.renderer.set_sun(None);
-    s.renderer.set_ambient(0x8090b0, 0.15);
+    s.renderer.set_ambient(Srgba8::rgb(0x80, 0x90, 0xb0), 0.15);
     if torch_on {
         s.renderer.create_light(torch(5.3, 0.8, 5.5));
     }
@@ -547,7 +545,7 @@ fn smoke(alpha: f32) -> impl Fn(&mut Renderer) {
             .map(|k| particles::Particle {
                 position: Vec3::new(4.3 + k as f32 * 0.1, 0.9, 5.5),
                 size: 0.15,
-                color: 0xa0a0a0,
+                color: Srgba8::rgb(0xa0, 0xa0, 0xa0),
                 texture: -1,
                 flags: 0,
                 alpha,

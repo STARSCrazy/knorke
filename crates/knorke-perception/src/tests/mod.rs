@@ -5,13 +5,14 @@ mod awareness;
 mod contagion;
 mod disguise;
 mod hear;
+pub(crate) mod invariants;
 mod line;
 mod look;
 mod world;
 
 use crate::*;
 use knorke_grid::{Cell, Pos};
-use knorke_types::Seed;
+use knorke_types::{Seed, Tick};
 
 /// Fine units per cell in the awareness tests.
 const S: i32 = 256;
@@ -52,7 +53,7 @@ fn person(point: Pos) -> Target {
 /// One `observe` on the given map; its percepts.
 fn check_on(
     map: &mut impl SenseMap,
-    now: u32,
+    now: Tick,
     eye: &Eye,
     target: &Target,
     aware: &mut Awareness,
@@ -63,7 +64,7 @@ fn check_on(
 }
 
 /// One `observe` in open air; its percepts.
-fn check(now: u32, eye: &Eye, target: &Target, aware: &mut Awareness) -> Vec<Percept> {
+fn check(now: Tick, eye: &Eye, target: &Target, aware: &mut Awareness) -> Vec<Percept> {
     check_on(&mut OpenAir, now, eye, target, aware)
 }
 

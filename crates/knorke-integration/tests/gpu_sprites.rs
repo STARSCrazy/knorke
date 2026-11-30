@@ -10,8 +10,8 @@
 
 use std::path::PathBuf;
 
-use knorke_gpu::kpak::source_checksum;
-use knorke_gpu::test_support::{read_texture, spirv, with_chiaro_pack};
+use knorke_gpu::ShaderPacks;
+use knorke_gpu::test_support::{read_texture, spirv, with_shader_packs};
 use knorke_gpu::{CommandBuffer, Gpu, Samplers, ShaderLibrary};
 use knorke_integration::layers::{Layer, LayerSet, Layers};
 use knorke_integration::sprites::{
@@ -109,8 +109,8 @@ struct Rig<'d> {
 }
 
 impl<'d> Rig<'d> {
-    fn new(gpu: Gpu<'d>, pack: &[u8]) -> Self {
-        let shaders = ShaderLibrary::new(gpu, pack.to_vec()).unwrap();
+    fn new(gpu: Gpu<'d>, pack: &ShaderPacks) -> Self {
+        let shaders = ShaderLibrary::from_packs(gpu, pack.clone()).unwrap();
         Self {
             gpu,
             samplers: Samplers::new(gpu).unwrap(),
@@ -156,7 +156,7 @@ fn empty() -> Vec<u8> {
 
 #[test]
 fn the_material_layer_equals_the_converted_map_placed_at_the_destination() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let mut rig = Rig::new(gpu, pack);
         let (color, normal) = (color(), normal());
         let sprite = rig.sprite(&SpriteDesc {
@@ -190,7 +190,7 @@ fn the_material_layer_equals_the_converted_map_placed_at_the_destination() {
 
 #[test]
 fn the_colour_is_blended_by_its_alpha_and_follows_source_rectangle_and_flip() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let mut rig = Rig::new(gpu, pack);
         let color = color();
         let sprite = rig.sprite(&SpriteDesc::new(S, S, &color));
@@ -226,7 +226,7 @@ fn the_colour_is_blended_by_its_alpha_and_follows_source_rectangle_and_flip() {
 
 #[test]
 fn maps_replace_what_lies_under_them_and_a_shadow_caster_marks_the_occlusion_layer() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let mut rig = Rig::new(gpu, pack);
         let color = color();
         let dry = rig.sprite(&SpriteDesc {
@@ -290,7 +290,7 @@ fn maps_replace_what_lies_under_them_and_a_shadow_caster_marks_the_occlusion_lay
 
 #[test]
 fn a_standing_sprite_writes_the_entries_of_encode_surface_sprite() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let mut rig = Rig::new(gpu, pack);
         let color = color();
         let world = 10.0;
@@ -329,7 +329,7 @@ fn a_standing_sprite_writes_the_entries_of_encode_surface_sprite() {
 
 #[test]
 fn a_batch_equals_single_draws() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let mut rig = Rig::new(gpu, pack);
         let (color, normal) = (color(), normal());
         let a = rig.sprite(&SpriteDesc {
@@ -360,7 +360,7 @@ fn a_batch_equals_single_draws() {
 
 #[test]
 fn errors_name_the_field_and_the_missing_layer() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let mut rig = Rig::new(gpu, pack);
         let color = color();
         let good = SpriteDesc::new(S, S, &color);
@@ -451,32 +451,6 @@ fn shader_dir(sub: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("shaders")
         .join(sub)
-}
-
-/// The committed blobs were compiled from the committed sources
-/// (`cargo xtask shaders --compile crates/knorke-integration/shaders`). `chiaro/` holds the
-/// Chiaro programs still in use as Chiaro's shadercross blobs; recompiling them with DXC
-/// changes some SPIR-V and drops their MSL, so a change there is a deliberate step. Both
-/// include `shared/`, so it counts for both.
-#[test]
-fn compiled_shaders_are_up_to_date() {
-    for dir in ["", "chiaro/"] {
-        let mut files: Vec<(String, Vec<u8>)> = std::fs::read_dir(shader_dir(&format!("{dir}src")))
-            .unwrap()
-            .chain(std::fs::read_dir(shader_dir("shared")).unwrap())
-            .map(|e| e.unwrap().path())
-            .map(|p| {
-                let name = p.file_name().unwrap().to_string_lossy().into_owned();
-                (name, std::fs::read(&p).unwrap())
-            })
-            .collect();
-        files.sort();
-        let sum = source_checksum(files.iter().map(|(n, b)| (n.as_str(), b.as_slice())));
-        let recorded =
-            std::fs::read_to_string(shader_dir(&format!("{dir}compiled")).join("sources.sum"))
-                .unwrap();
-        assert_eq!(format!("{sum:016x}"), recorded.trim(), "shaders/{dir}");
-    }
 }
 
 /// The hand-written reflection files match what the SPIR-V declares, at the descriptor sets

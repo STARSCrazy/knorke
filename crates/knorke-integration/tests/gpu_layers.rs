@@ -5,9 +5,10 @@
 //! failure with `KNORKE_REQUIRE_GPU=1`).
 #![cfg(feature = "gpu")]
 
+use knorke_gpu::ShaderPacks;
 use knorke_gpu::sys::gpu::{SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, SDL_GPUBufferUsageFlags};
 use knorke_gpu::test_support::{
-    queue_download, read_download, read_texture, sampled_rgba8, texture, with_chiaro_pack,
+    queue_download, read_download, read_texture, sampled_rgba8, texture, with_shader_packs,
     with_vulkan,
 };
 use knorke_gpu::{CommandBuffer, Gpu, Texture, TextureRef, UploadBuffer};
@@ -18,7 +19,7 @@ use knorke_light2d::light::{LightDesc, LightType};
 use knorke_light2d::obstacle::ShapeDesc;
 use knorke_light2d::pass_plan::{PassPrepared, PassStages, SceneStores};
 use knorke_light2d::{LightStore, NoResources, ObstacleStore, Projection};
-use knorke_math::{At, Vec2};
+use knorke_math::{At, LinearRgba, Vec2};
 
 const W: u32 = 32;
 const H: u32 = 24;
@@ -131,17 +132,17 @@ struct Fx<'d> {
 }
 
 impl<'d> Fx<'d> {
-    fn new(gpu: Gpu<'d>, pack: &[u8], light_at: (f32, f32)) -> Self {
+    fn new(gpu: Gpu<'d>, pack: &ShaderPacks, light_at: (f32, f32)) -> Self {
         let mut lights = LightStore::new();
         let mut d = LightDesc::new(LightType::Point);
         d.position = At::new(Vec2::new(light_at.0, light_at.1));
         d.radius = 20.0;
         lights.create(&d, &NoResources).unwrap();
         let mut settings = Light2dSettings::default();
-        settings.light.ambient = knorke_math::Vec3::new(0.1, 0.1, 0.1);
+        settings.light.ambient = LinearRgba::rgb(0.1, 0.1, 0.1);
         Self {
             gpu,
-            renderer: Light2dRenderer::new(gpu, pack.to_vec()).unwrap(),
+            renderer: Light2dRenderer::new(gpu, pack.clone()).unwrap(),
             lights,
             obstacles: ObstacleStore::new(),
             projection: Projection::default(),
@@ -169,7 +170,7 @@ impl<'d> Fx<'d> {
 
 #[test]
 fn a_frame_from_layers_equals_one_from_hand_made_buffers_and_a_field_overrides_its_layer() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let mut fx = Fx::new(gpu, pack, (6.0, 5.0));
         let px = [pattern(1, true), pattern(2, true), pattern(3, false)];
         let layers =
@@ -212,7 +213,7 @@ fn a_frame_from_layers_equals_one_from_hand_made_buffers_and_a_field_overrides_i
 
 #[test]
 fn an_occlusion_layer_nothing_drew_into_is_left_out() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let mut fx = Fx::new(gpu, pack, (4.0, 4.0));
         let mut wall = ShapeDesc::rect(2.0, 2.0);
         wall.common.position = At::new(Vec2::new(10.0, 6.0));
@@ -269,7 +270,7 @@ fn an_occlusion_layer_nothing_drew_into_is_left_out() {
 
 #[test]
 fn layers_rendered_again_without_a_clear_are_stale() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let mut fx = Fx::new(gpu, pack, (16.0, 12.0));
         fx.renderer.plan_mut().set_debug_checks(DebugChecks::LAYERS);
         let mut layers = Layers::new(gpu, W, H, LayerSet::NONE).unwrap();

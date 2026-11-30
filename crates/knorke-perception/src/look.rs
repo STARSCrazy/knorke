@@ -4,6 +4,7 @@
 //! crowd count.
 
 use knorke_observe::{NoopSink, Sink};
+use knorke_types::Tick;
 
 use crate::awareness::{Awareness, CHECKED, observe_traced, shows_instant};
 use crate::map::SenseMap;
@@ -23,6 +24,13 @@ pub struct Attention {
 // Simulation state: it decides which targets the next `look` checks.
 knorke_types::by_fields! {
     Attention { cursor };
+}
+
+/// The cursor of the round robin.
+impl knorke_observe::Inspect for Attention {
+    fn inspect(&self, v: &mut dyn knorke_observe::Visitor) {
+        v.field("cursor", self.cursor);
+    }
 }
 
 impl Attention {
@@ -63,7 +71,7 @@ pub enum Pick {
 pub fn look(
     world: &World,
     map: &mut impl SenseMap,
-    now: u32,
+    now: Tick,
     eye: &Eye,
     targets: &[Target],
     aware: &mut [Awareness],
@@ -106,7 +114,7 @@ pub fn look(
 pub fn look_traced<S: Sink<PerceptionTrace>>(
     world: &World,
     map: &mut impl SenseMap,
-    now: u32,
+    now: Tick,
     eye: &Eye,
     targets: &[Target],
     aware: &mut [Awareness],

@@ -29,8 +29,8 @@ use knorke_gpu::sys::video::{
     SDL_CreateWindow, SDL_DestroyWindow, SDL_WINDOW_RESIZABLE, SDL_Window,
 };
 use knorke_gpu::{
-    CommandBuffer, Device, Gpu, LiveCounter, TextureDesc, TextureRef, device_formats, init_video,
-    preferred_format,
+    CommandBuffer, Device, Gpu, LiveCounter, ShaderPacks, TextureDesc, TextureRef, device_formats,
+    init_video, preferred_format,
 };
 use knorke_input::{Button, InputEvent, MouseButton, PadAxis, PadButton, Scancode};
 use knorke_types::Diagnostic;
@@ -53,8 +53,9 @@ pub struct HostConfig {
     pub vsync: bool,
     /// Cap for one frame's `elapsed_nanos` ([`DEFAULT_MAX_FRAME_NANOS`]).
     pub max_frame_nanos: u64,
-    /// The game's shader pack, loaded from [`shader_dir`] and checked; `None` for none.
-    pub shader_pack: Option<ShaderPackSpec>,
+    /// The game's shader packs, one per crate with shaders it uses (ADR 0014 §3), loaded
+    /// from [`shader_dir`] and checked; empty for none.
+    pub shader_packs: Vec<ShaderPackSpec>,
 }
 
 impl Default for HostConfig {
@@ -65,7 +66,7 @@ impl Default for HostConfig {
             height: 720,
             vsync: true,
             max_frame_nanos: DEFAULT_MAX_FRAME_NANOS,
-            shader_pack: None,
+            shader_packs: Vec::new(),
         }
     }
 }
@@ -78,7 +79,7 @@ pub struct Host {
     device: ManuallyDrop<Device>,
     counter: LiveCounter,
     window: NonNull<SDL_Window>,
-    pack: Option<Vec<u8>>,
+    packs: ShaderPacks,
     max_frame_nanos: u64,
     // `&self` state, so a `Frame` can borrow the device while the next round's state moves.
     last_ns: Cell<u64>,
@@ -87,7 +88,7 @@ pub struct Host {
 }
 
 impl Host {
-    /// Opens window, device and swapchain and loads the shader pack. Fails with
+    /// Opens window, device and swapchain and loads the shader packs. Fails with
     /// [`DEVICE_UNAVAILABLE`] or a shader pack diagnostic, never with a fallback.
     pub fn new(config: &HostConfig) -> Result<Self, Diagnostic> {
         let unavailable =
@@ -135,7 +136,7 @@ impl Host {
             device: ManuallyDrop::new(device),
             counter: LiveCounter::new(),
             window,
-            pack: None,
+            packs: ShaderPacks::new(),
             max_frame_nanos: config.max_frame_nanos,
             // SAFETY: plain FFI call on the monotonic clock.
             last_ns: Cell::new(unsafe { SDL_GetTicksNS() }),
@@ -145,13 +146,17 @@ impl Host {
             // `host` drops here and releases what was claimed.
             return Err(unavailable("linear sRGB swapchain on the window"));
         }
-        let Some(spec) = config.shader_pack else {
+        if config.shader_packs.is_empty() {
             return Ok(host);
-        };
+        }
         let format = preferred_format(device_formats(host.gpu())).ok_or_else(|| {
             Diagnostic::error(DEVICE_UNAVAILABLE, "device takes no SPIR-V, MSL or DXIL")
         })?;
-        host.pack = Some(load_shader_pack(&shader_dir(), &spec, format)?);
+        let dir = shader_dir();
+        for spec in &config.shader_packs {
+            let bytes = load_shader_pack(&dir, spec, format)?;
+            host.packs.add(bytes).map_err(|d| d.at(spec.name))?;
+        }
         Ok(host)
     }
 
@@ -160,12 +165,13 @@ impl Host {
         Gpu::new(&self.device, &self.counter)
     }
 
-    /// The checked shader pack bytes (for `ShaderLibrary::new`), if one was configured.
-    pub fn shader_pack(&self) -> Option<&[u8]> {
-        self.pack.as_deref()
+    /// The checked shader packs (for `ShaderLibrary::from_packs`); empty if none were
+    /// configured.
+    pub fn shader_packs(&self) -> &ShaderPacks {
+        &self.packs
     }
 
-    /// The pack format the device prefers (what [`Host::shader_pack`] holds).
+    /// The pack format the device prefers (what [`Host::shader_packs`] holds).
     pub fn shader_format(&self) -> Option<ShaderFormat> {
         preferred_format(device_formats(self.gpu()))
     }

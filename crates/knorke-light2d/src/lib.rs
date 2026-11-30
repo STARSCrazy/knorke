@@ -84,7 +84,10 @@ pub mod pattern_store;
 pub mod profile;
 pub mod profile_import;
 pub mod profile_store;
-pub mod projection;
+pub mod projection {
+    //! World to scene-pixel projection: [`knorke_math::Projection`], shared with `knorke-post`.
+    pub use knorke_math::{Projection, ProjectionError};
+}
 pub mod resources;
 pub mod ring_light;
 pub mod rows;

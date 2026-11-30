@@ -7,8 +7,8 @@
 //! disguise) applies unchanged: an ally it could not see never counts.
 
 use knorke_grid::Pos;
-use knorke_observe::{NoopSink, Sink};
-use knorke_types::{Reader, SnapshotError, SnapshotValue, Writer};
+use knorke_observe::{Inspect, NoopSink, Sink, Violations, Visitor};
+use knorke_types::{DiagnosticCode, Reader, SnapshotError, SnapshotValue, Tick, Writer};
 
 use crate::percept::{Percept, Sense};
 use crate::world::{Grid, fit, grid_distance};
@@ -92,19 +92,19 @@ pub struct DeedInputs {
     /// Fine distance from the observer to the nearest ally doing it
     /// (`i32::MAX` when none).
     pub nearest: i32,
-    /// Ticks since the most recent onset among those allies (`u32::MAX`
+    /// Ticks since the most recent onset among those allies (`u64::MAX`
     /// when none).
-    pub since: u32,
+    pub since: u64,
 }
 
 impl DeedInputs {
-    /// Nobody seen: `0, 0, 0, i32::MAX, u32::MAX`.
+    /// Nobody seen: `0, 0, 0, i32::MAX, u64::MAX`.
     pub const NONE: DeedInputs = DeedInputs {
         doing: 0,
         seen: 0,
         share: 0,
         nearest: i32::MAX,
-        since: u32::MAX,
+        since: u64::MAX,
     };
 
     /// The [`DEED_COLUMNS`] Decider columns: `doing, seen, share, nearest,
@@ -116,7 +116,7 @@ impl DeedInputs {
             c(self.seen),
             c(self.share),
             self.nearest,
-            c(self.since),
+            i32::try_from(self.since).unwrap_or(i32::MAX),
         ]
     }
 }
@@ -176,7 +176,7 @@ struct Slot {
     used: bool,
     ally: u32,
     /// The latest recognised sighting.
-    last_seen: u32,
+    last_seen: Tick,
     /// Where it was then, fine point.
     point: Pos,
     /// The cue bits it showed then.
@@ -184,13 +184,13 @@ struct Slot {
     /// Deeds shown then whose `Expired` record is still due.
     live: u8,
     /// When each deed it shows started.
-    onset: [u32; MAX_DEEDS],
+    onset: [Tick; MAX_DEEDS],
 }
 
 /// Which percepts are recognised sightings of `owner` at `now` that may
 /// carry deeds: its own (`observer`), from a check at `now` (`at`), sight
 /// or thermal, stage recognised, with a place.
-fn is_sighting(p: &Percept, owner: u32, now: u32) -> bool {
+fn is_sighting(p: &Percept, owner: u32, now: Tick) -> bool {
     p.observer == owner
         && p.at == now
         && matches!(p.sense, Sense::Sight | Sense::Thermal)
@@ -255,7 +255,7 @@ impl Contagion {
     pub fn learn(
         &mut self,
         percepts: &[Percept],
-        now: u32,
+        now: Tick,
         is_ally: impl FnMut(u32, bool) -> bool,
     ) {
         self.learn_traced(percepts, now, is_ally, &mut NoopSink);
@@ -286,7 +286,7 @@ impl Contagion {
     pub fn learn_traced(
         &mut self,
         percepts: &[Percept],
-        now: u32,
+        now: Tick,
         mut is_ally: impl FnMut(u32, bool) -> bool,
         sink: &mut impl Sink<ContagionTrace>,
     ) {
@@ -316,7 +316,7 @@ impl Contagion {
     /// (fine point) at `now`; [`DeedInputs::NONE`] for a deed not in use.
     /// Reads filter by the window, so they are right whether or not
     /// [`learn`](Self::learn) ran this tick.
-    pub fn inputs(&self, deed: usize, observer: Pos, now: u32) -> DeedInputs {
+    pub fn inputs(&self, deed: usize, observer: Pos, now: Tick) -> DeedInputs {
         self.scan(deed, observer, now).0
     }
 
@@ -325,7 +325,7 @@ impl Contagion {
         &self,
         deed: usize,
         observer: Pos,
-        now: u32,
+        now: Tick,
         sink: &mut impl Sink<ContagionTrace>,
     ) -> DeedInputs {
         let inputs = self.inputs(deed, observer, now);
@@ -340,7 +340,7 @@ impl Contagion {
     /// `doing, seen, share, nearest, since` ([`DeedInputs::columns`]) to
     /// the start of `row` (pass `&mut row[first..]`); a shorter `row` gets
     /// only the columns that fit (a debug build asserts the room).
-    pub fn write_columns(&self, deed: usize, observer: Pos, now: u32, row: &mut [i32]) {
+    pub fn write_columns(&self, deed: usize, observer: Pos, now: Tick, row: &mut [i32]) {
         self.write_columns_traced(deed, observer, now, row, &mut NoopSink);
     }
 
@@ -349,7 +349,7 @@ impl Contagion {
         &self,
         deed: usize,
         observer: Pos,
-        now: u32,
+        now: Tick,
         row: &mut [i32],
         sink: &mut impl Sink<ContagionTrace>,
     ) {
@@ -364,7 +364,7 @@ impl Contagion {
 
     /// Where the nearest ally doing deed `deed` was last seen (fine
     /// point; ties: the lower slot), `None` when none.
-    pub fn nearest_point(&self, deed: usize, observer: Pos, now: u32) -> Option<Pos> {
+    pub fn nearest_point(&self, deed: usize, observer: Pos, now: Tick) -> Option<Pos> {
         self.scan(deed, observer, now)
             .1
             .map(|i| self.slots[i].point)
@@ -398,14 +398,14 @@ impl Contagion {
 
     /// `Expired` records for deeds past their window; frees entries past
     /// every window.
-    fn expire(&mut self, now: u32, sink: &mut impl Sink<ContagionTrace>) {
-        let longest = self.longest();
+    fn expire(&mut self, now: Tick, sink: &mut impl Sink<ContagionTrace>) {
+        let longest = u64::from(self.longest());
         let config = self.config;
         for s in self.slots.iter_mut().filter(|s| s.used) {
-            let age = now.wrapping_sub(s.last_seen);
+            let age = now.age(s.last_seen);
             for (d, r) in config.rules() {
                 let bit = 1u8 << d;
-                if s.live & bit != 0 && age > r.window {
+                if s.live & bit != 0 && age > u64::from(r.window) {
                     s.live &= !bit;
                     sink.emit(ContagionTrace::Expired {
                         ally: s.ally,
@@ -421,13 +421,18 @@ impl Contagion {
 
     /// A slot for the new `ally`: a free one, else the one seen longest
     /// ago (ties: the lower slot). `None` without slots.
-    fn take(&mut self, now: u32, ally: u32, sink: &mut impl Sink<ContagionTrace>) -> Option<usize> {
+    fn take(
+        &mut self,
+        now: Tick,
+        ally: u32,
+        sink: &mut impl Sink<ContagionTrace>,
+    ) -> Option<usize> {
         let i = match self.slots.iter().position(|s| !s.used) {
             Some(i) => i,
             None => {
-                let mut best: Option<(u32, usize)> = None;
+                let mut best: Option<(u64, usize)> = None;
                 for (i, s) in self.slots.iter().enumerate() {
-                    let age = now.wrapping_sub(s.last_seen);
+                    let age = now.age(s.last_seen);
                     if best.is_none_or(|(b, _)| age > b) {
                         best = Some((age, i));
                     }
@@ -455,7 +460,7 @@ impl Contagion {
         i: usize,
         fresh: bool,
         p: &Percept,
-        now: u32,
+        now: Tick,
         sink: &mut impl Sink<ContagionTrace>,
     ) {
         let config = self.config;
@@ -489,14 +494,14 @@ impl Contagion {
     }
 
     /// The inputs of `deed` and the slot of the nearest ally doing it.
-    fn scan(&self, deed: usize, observer: Pos, now: u32) -> (DeedInputs, Option<usize>) {
+    fn scan(&self, deed: usize, observer: Pos, now: Tick) -> (DeedInputs, Option<usize>) {
         let Some(r) = self.config.rule(deed) else {
             return (DeedInputs::NONE, None);
         };
         let mut out = DeedInputs::NONE;
         let mut best: Option<(i64, usize)> = None;
         for (i, s) in self.slots.iter().enumerate() {
-            if !s.used || now.wrapping_sub(s.last_seen) > r.window {
+            if !s.used || now.age(s.last_seen) > u64::from(r.window) {
                 continue;
             }
             out.seen += 1;
@@ -508,13 +513,120 @@ impl Contagion {
             if best.is_none_or(|(b, _)| d < b) {
                 best = Some((d, i));
             }
-            out.since = out.since.min(now.wrapping_sub(s.onset[deed]));
+            out.since = out.since.min(now.age(s.onset[deed]));
         }
         out.share = (out.doing * 256).checked_div(out.seen).unwrap_or(0);
         if let Some((d, _)) = best {
             out.nearest = fit(d);
         }
         (out, best.map(|(_, i)| i))
+    }
+}
+
+// --- Invariants and inspection (ADR 0007, ADR 0010) --------------------------------------
+
+/// Code of the invariant [`check_contagion`].
+pub const CONTAGION: DiagnosticCode = DiagnosticCode::new("knorke.perception.contagion");
+
+/// Invariant [`CONTAGION`] of one character's memory at `now`, the latest time passed to
+/// [`learn`](Contagion::learn):
+///
+/// * no ally is remembered twice;
+/// * a remembered ally's running deeds are deeds in use whose cue bits its last sighting
+///   showed;
+/// * no sighting lies after `now`, and no running deed started after the sighting.
+///
+/// Register it with `Invariants::add(CONTAGION, every, ...)`, looping over the characters.
+///
+/// O(capacity²) for the duplicate test (the memory holds a few allies), allocates only for
+/// the message of a violation.
+pub fn check_contagion(memory: &Contagion, now: Tick, v: &mut Violations<'_>) {
+    let owner = memory.owner;
+    let mut in_use = 0u8;
+    for (d, _) in memory.config.rules() {
+        in_use |= 1 << d;
+    }
+    for (i, s) in memory.slots.iter().enumerate().filter(|(_, s)| s.used) {
+        if let Some(j) = memory.slots[..i]
+            .iter()
+            .position(|o| o.used && o.ally == s.ally)
+        {
+            v.report(
+                format!(
+                    "owner {owner}: ally {} is remembered in slots {j} and {i}",
+                    s.ally
+                ),
+                None,
+            );
+        }
+        if s.last_seen > now {
+            v.report(
+                format!(
+                    "owner {owner}: ally {} seen at {} after now {now}",
+                    s.ally, s.last_seen
+                ),
+                None,
+            );
+        }
+        if s.live & !in_use != 0 {
+            v.report(
+                format!(
+                    "owner {owner}: ally {} runs deeds {:#010b} not in use ({in_use:#010b})",
+                    s.ally, s.live
+                ),
+                None,
+            );
+        }
+        for (d, r) in memory.config.rules() {
+            if s.live & (1 << d) == 0 {
+                continue;
+            }
+            if s.bits & r.bits == 0 {
+                v.report(
+                    format!(
+                        "owner {owner}: ally {} runs deed {d} but its sighting showed none of its bits",
+                        s.ally
+                    ),
+                    None,
+                );
+            }
+            if s.onset[d] > s.last_seen {
+                v.report(
+                    format!(
+                        "owner {owner}: ally {} started deed {d} at {}, after its sighting at {}",
+                        s.ally, s.onset[d], s.last_seen
+                    ),
+                    None,
+                );
+            }
+        }
+    }
+}
+
+/// The owner, the capacity, the deeds in use, and (for a visitor that
+/// [wants detail](Visitor::wants_detail)) every remembered ally: id, last sighting, its
+/// point, the cue bits it showed and the running deeds as bits.
+impl Inspect for Contagion {
+    fn inspect(&self, v: &mut dyn Visitor) {
+        v.field("owner", self.owner);
+        v.field("capacity", self.capacity());
+        v.field("remembered", self.len());
+        v.field("deeds", self.config.rules().count());
+        if v.wants_detail() {
+            v.begin_list("allies");
+            for s in self.slots.iter().filter(|s| s.used) {
+                v.begin_object("");
+                v.field("ally", s.ally);
+                v.field("last_seen", s.last_seen);
+                v.field("x", s.point[0]);
+                v.field("y", s.point[1]);
+                v.field("level", s.point[2]);
+                v.field("bits", s.bits);
+                v.field("live", s.live);
+                v.end();
+            }
+            v.end();
+        }
     }
 }
 
@@ -558,5 +670,7 @@ impl SnapshotValue for Contagion {
     }
 }
 
+#[cfg(test)]
+mod invariants;
 #[cfg(test)]
 mod value_bytes;

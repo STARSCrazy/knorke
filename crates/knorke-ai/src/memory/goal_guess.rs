@@ -20,7 +20,7 @@
 //! chances on every machine and in every interface. No heap: the whole
 //! guess is a plain value.
 
-use knorke_observe::{NoopSink, Sink};
+use knorke_observe::{Inspect, NoopSink, Sink, Violations, Visitor};
 use knorke_types::{Reader, SnapshotError, SnapshotValue, Writer};
 
 /// Most candidate goals one [`GoalGuess`] holds.
@@ -195,7 +195,7 @@ pub struct GoalGuess {
     /// The prior, in 1/65536 (sums to 65536 when `goals > 0`).
     prior: [u32; MAX_GOALS],
     /// The chances now, in 1/65536 (sums to 65536 when `goals > 0`).
-    chance: [u32; MAX_GOALS],
+    pub(super) chance: [u32; MAX_GOALS],
 }
 
 impl GoalGuess {
@@ -495,22 +495,68 @@ impl SnapshotValue for GoalGuess {
             prior: r.get()?,
             chance: r.get()?,
         };
-        let n = usize::from(g.goals);
-        let sum = |a: &[u32]| a.iter().map(|&x| u64::from(x)).sum::<u64>();
-        let want = if n == 0 { 0 } else { u64::from(SCALE) };
-        let valid = n <= MAX_GOALS
-            && sum(&g.prior) == want
-            && sum(&g.chance) == want
-            && g.prior[n.min(MAX_GOALS)..].iter().all(|&p| p == 0)
-            && g.chance[n.min(MAX_GOALS)..].iter().all(|&c| c == 0)
-            && g.prior
-                .iter()
-                .zip(&g.chance)
-                .all(|(&p, &c)| p > 0 || c == 0);
-        if !valid {
+        if !g.chances_valid() {
             return Err(SnapshotError::Invalid("knorke.ai: goal guess chances"));
         }
         Ok(g)
+    }
+}
+
+impl GoalGuess {
+    /// At most [`MAX_GOALS`] goals; prior and chances each add up to [`SCALE`] over the goals
+    /// (0 without goals) and are 0 beyond them; a goal the prior rules out has no chance.
+    fn chances_valid(&self) -> bool {
+        let n = usize::from(self.goals);
+        let sum = |a: &[u32]| a.iter().map(|&x| u64::from(x)).sum::<u64>();
+        let want = if n == 0 { 0 } else { u64::from(SCALE) };
+        n <= MAX_GOALS
+            && sum(&self.prior) == want
+            && sum(&self.chance) == want
+            && self.prior[n.min(MAX_GOALS)..].iter().all(|&p| p == 0)
+            && self.chance[n.min(MAX_GOALS)..].iter().all(|&c| c == 0)
+            && self
+                .prior
+                .iter()
+                .zip(&self.chance)
+                .all(|(&p, &c)| p > 0 || c == 0)
+    }
+}
+
+// --- Invariant and inspection (ADR 0010, ADR 0007) -----------------------------------------
+
+/// Reports a guess whose chances do not add up to 1 (65536) over its goals, that gives a
+/// chance beyond its goal count or to a goal the prior rules out, or the same for the prior
+/// ([`GOAL_GUESS_CHANCES`](crate::invariants::GOAL_GUESS_CHANCES)): the rule restore checks
+/// and every update keeps (it apportions exactly). Register with
+/// `Invariants::add(GOAL_GUESS_CHANCES, every, ...)`.
+pub fn check_goal_guess(g: &GoalGuess, v: &mut Violations<'_>) {
+    if !g.chances_valid() {
+        v.report(
+            format!(
+                "{} goals, prior {:?}, chances {:?}",
+                g.goals, g.prior, g.chance
+            ),
+            None,
+        );
+    }
+}
+
+/// Goal count, the leading goal and (in detail) each goal's chance in 1/256 ([`GoalGuess::chance`]).
+impl Inspect for GoalGuess {
+    fn inspect(&self, v: &mut dyn Visitor) {
+        v.field("goals", self.goals());
+        if let Some((goal, chance)) = self.best() {
+            v.field("best", goal);
+            v.field("best_chance", chance);
+        }
+        if v.wants_detail() {
+            let shares = self.shares();
+            v.begin_list("chances");
+            for &c in &shares[..self.goals()] {
+                v.field("", c);
+            }
+            v.end();
+        }
     }
 }
 

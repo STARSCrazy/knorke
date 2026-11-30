@@ -21,23 +21,11 @@ knorke-exec = { workspace = true, optional = true }
 knorke-gpu = { workspace = true, optional = true }
 knorke-light2d = { workspace = true, optional = true }
 knorke-post = { workspace = true, optional = true }
-knorke-replay = { workspace = true, optional = true }
-knorke-runtime = { workspace = true, optional = true }
-knorke-scene = { workspace = true, optional = true }
-# Walls and bodies of the stealth yard as collision queries (feature `stealth`, ADR 0026).
-knorke-collision = { workspace = true, optional = true }
-serde = { workspace = true, optional = true }
-schemars = { workspace = true, optional = true }
 
 [features]
 default = ["ai", "pixel"]
 ai = ["dep:knorke-ai", "dep:knorke-grid", "dep:knorke-navigation", "dep:knorke-observe", "dep:knorke-perception"]
 pixel = ["dep:knorke-math", "dep:knorke-render", "dep:knorke-lighting", "dep:knorke-exec"]
-# Profile `stealth`: a yard with guards and an intruder, built from a scene (knorke-scene) and
-# run by the runtime (ADR 0018). Not in default: it brings the text formats along.
-stealth = ["ai", "dep:knorke-collision", "dep:knorke-math", "dep:knorke-replay", "dep:knorke-runtime", "dep:knorke-scene", "dep:serde", "dep:schemars"]
-# The stealth profile as a picture: `stealth_view` (needs `stealth` and `gpu`).
-stealth-view = ["stealth", "gpu"]
 # GPU 2D light: the pass plan of knorke-light2d and the post pass of knorke-post (not in default).
 gpu = ["dep:knorke-gpu", "dep:knorke-math", "dep:knorke-light2d", "dep:knorke-post", "knorke-light2d/gpu", "knorke-post/gpu"]
 # `gpu` with SDL3 built from source and linked statically (needs CMake), as in knorke-gpu.
@@ -77,7 +65,7 @@ required-features = ["ai"]
 
 [dev-dependencies]
 # GPU scene test (feature `gpu`): golden PNGs and the parity metric of the Chiaro port (P3).
-png = "0.17"
+png = { workspace = true }
 # The shared GPU test helpers; only the tests get them (see the feature in knorke-gpu).
 knorke-gpu = { workspace = true, features = ["test-support"] }
 knorke-contract-tests = { path = "../../tests/contracts" }

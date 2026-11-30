@@ -43,8 +43,6 @@
 //! Textures are borrowed views ([`TextureRef`]) of the host's textures. The HDR buffer must have
 //! `SAMPLER` usage, the target `COLOR_TARGET`; the target is not cycled (it is the application's).
 
-use std::borrow::Cow;
-
 use knorke_gpu::formats::{OutputEncoding, format_text, is_srgb_format, output_encoding_for};
 use knorke_gpu::sys::gpu::{
     SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM, SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB,
@@ -54,7 +52,7 @@ use knorke_gpu::sys::gpu::{
 };
 use knorke_gpu::{
     Bindings, Blend, ColorTarget, CommandBuffer, Filter as GpuFilter, Gpu, Load, PipelineCache,
-    ProgramDesc, ProgramIndex, RenderTarget, SamplerBinding, Samplers, ShaderLibrary,
+    ProgramDesc, ProgramIndex, RenderTarget, SamplerBinding, Samplers, ShaderLibrary, ShaderPacks,
     StageBindings, TextureRef,
 };
 use knorke_types::{Diagnostic, DiagnosticCode};
@@ -197,10 +195,11 @@ pub struct PostRenderer<'d> {
 }
 
 impl<'d> PostRenderer<'d> {
-    /// Loads the shader pack (see [`REQUIRED_SHADERS`]) and creates samplers. Fails with a
-    /// `knorke.gpu.shader_pack.*` diagnostic if a shader is missing.
-    pub fn new(gpu: Gpu<'d>, pack: impl Into<Cow<'static, [u8]>>) -> Result<Self, Diagnostic> {
-        let shaders = ShaderLibrary::new(gpu, pack)?;
+    /// Takes the shader packs (at least `knorke-gpu` and `knorke-post`, ADR 0014 §3; see
+    /// [`REQUIRED_SHADERS`]) and creates samplers. Fails with a `knorke.gpu.shader_pack.*`
+    /// diagnostic if a shader is missing.
+    pub fn new(gpu: Gpu<'d>, packs: ShaderPacks) -> Result<Self, Diagnostic> {
+        let shaders = ShaderLibrary::from_packs(gpu, packs)?;
         shaders.require(&REQUIRED_SHADERS)?;
         let pipelines = PipelineCache::new(&shaders, &PROGRAMS)?;
         Ok(Self {

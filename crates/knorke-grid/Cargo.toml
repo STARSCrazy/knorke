@@ -9,6 +9,8 @@ publish.workspace = true
 
 [dependencies]
 knorke-types = { workspace = true }
+# Cells as `At<Tile, IVec2>`, mapped to the world by `GridFrame` (ADR 0032).
+knorke-math = { workspace = true }
 
 [lints]
 workspace = true

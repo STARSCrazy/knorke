@@ -4,7 +4,7 @@
 use super::{Activity, Hooks, Mission, View};
 use crate::memory::{Knowledge, Pos};
 use crate::mission::types::{Action, Detour, DetourEnd, MissionEvent, OnLost, StepKind, Where};
-use knorke_types::{Reader, SnapshotError, SnapshotValue, Writer};
+use knorke_types::{Reader, SnapshotError, SnapshotValue, Tick, Writer};
 
 /// The search that runs when the subject of an `Engage` is lost and the
 /// leash says [`OnLost::Search`].
@@ -13,7 +13,7 @@ pub(super) struct LostSearch {
     /// Where the subject was last known (internal coordinates).
     centre: Pos,
     /// When the search began.
-    begun_at: u32,
+    begun_at: Tick,
     /// The search point it goes to (a counter, cycled).
     point: usize,
 }
@@ -27,12 +27,12 @@ pub(super) struct DetourState {
     /// until the character's position is known (taken at the next tick).
     anchor: Option<Pos>,
     /// When the first detour began (a replacing detour keeps it).
-    started_at: u32,
+    started_at: Tick,
     /// What ran before the detour; it goes on after the walk back.
     pub(super) resume: Activity,
     /// How long the plan's step had run when the detour began; on resume
     /// the step goes on with the time it had left.
-    step_elapsed: u32,
+    step_elapsed: u64,
     /// [`MissionEvent::DetourStarted`] is due at the next tick.
     pub(super) announce: bool,
     /// The game called [`Mission::end_detour`].
@@ -51,7 +51,7 @@ impl DetourState {
                 param: 0,
             },
             anchor: None,
-            started_at: 0,
+            started_at: Tick::ZERO,
             resume: Activity::Idle,
             step_elapsed: 0,
             announce: false,
@@ -63,6 +63,15 @@ impl DetourState {
     /// The search counter of the lost-subject search, while it runs (for restore checks).
     pub(super) fn search_point(&self) -> Option<usize> {
         self.search.map(|s| s.point)
+    }
+
+    /// The latest time it was stamped with: when the first detour and the lost-subject
+    /// search began (for the invariant check).
+    pub(super) fn latest_stamp(&self) -> Tick {
+        match self.search {
+            Some(s) if s.begun_at > self.started_at => s.begun_at,
+            _ => self.started_at,
+        }
     }
 }
 
@@ -162,7 +171,7 @@ impl Mission {
     /// back and forth at the edge of its leash. Without a leash distance an
     /// `Engage` of a known subject is always taken; `Flee` and `Custom`
     /// always are.
-    pub fn detour(&mut self, now: u32, d: Detour, knowledge: &Knowledge) -> bool {
+    pub fn detour(&mut self, now: Tick, d: Detour, knowledge: &Knowledge) -> bool {
         let view = View {
             now,
             pos: self.last_pos.unwrap_or_default(),
@@ -192,7 +201,7 @@ impl Mission {
                 self.detour.resume = before;
                 self.detour.anchor = anchor;
                 self.detour.started_at = now;
-                self.detour.step_elapsed = now.wrapping_sub(self.step.begun_at);
+                self.detour.step_elapsed = now.age(self.step.begun_at);
             }
         }
         self.detour.kind = d;
@@ -269,13 +278,13 @@ impl Mission {
             .is_some_and(|d| !self.within(anchor, view.pos, d));
         let too_long = leash
             .ticks
-            .is_some_and(|t| view.now.wrapping_sub(self.detour.started_at) > t);
+            .is_some_and(|t| view.now.age(self.detour.started_at) > u64::from(t));
         if too_far || too_long {
             return self.end_with(DetourEnd::Leash, view, rules);
         }
         let pos = self.pos_in(fact.pos);
         let attack = Action::Attack { subject, pos };
-        if view.now.wrapping_sub(fact.seen_at) <= self.config.lost_after {
+        if view.now.age(fact.seen_at) <= u64::from(self.config.lost_after) {
             self.detour.search = None;
             return attack;
         }
@@ -289,7 +298,7 @@ impl Mission {
                     point: 0,
                 });
                 let s = *s;
-                if view.now.wrapping_sub(s.begun_at) >= ticks {
+                if view.now.age(s.begun_at) >= u64::from(ticks) {
                     return self.end_with(DetourEnd::Lost, view, rules);
                 }
                 let (point, at) = self.search_step(s.point, s.centre, radius, view.pos);
@@ -398,7 +407,8 @@ impl Mission {
                         self.step.begun_at = view.now;
                         self.step.search_point = 0;
                     } else {
-                        self.step.begun_at = view.now.wrapping_sub(self.detour.step_elapsed);
+                        self.step.begun_at =
+                            Tick(view.now.0.saturating_sub(self.detour.step_elapsed));
                     }
                 }
                 // The fail conditions were not checked during the detour;

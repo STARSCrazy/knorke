@@ -211,7 +211,7 @@ fn nothing_happens_the_trace_is_the_plain_script() {
         let k = Knowledge::new(8, Evict::Oldest).unwrap();
         let mut pos: Pos = start;
         for row in rows_of(guard).iter().filter(|r| r.tick < ATTACKER_FROM) {
-            let out = m.tick(row.tick, pos, &k, 0);
+            let out = m.tick(Tick(u64::from(row.tick)), pos, &k, 0);
             assert_eq!(out.action, row.action, "{guard} t={}", row.tick);
             assert_eq!(out.events(), &row.events[..], "{guard} t={}", row.tick);
             assert_eq!(m.step_index(), row.step);

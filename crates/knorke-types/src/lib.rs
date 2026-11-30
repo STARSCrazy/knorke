@@ -44,7 +44,7 @@ pub use commands::CommandBuffer;
 pub use diagnostic::{Diagnostic, DiagnosticCode, Severity};
 pub use events::{EventCursor, EventQueue, Events, Revision};
 pub use handle::{Generation, Handle};
-pub use hash::{StableHasher, StableState};
+pub use hash::{StableHasher, StableState, splitmix64, unit_f32};
 pub use parallel::{Parallel, Serial, chunk_count};
 #[doc(hidden)]
 pub use settings_error::__private;

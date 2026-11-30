@@ -3,8 +3,8 @@
 //! geometric [`in_sight`].
 
 use knorke_grid::Pos;
-use knorke_observe::{NoopSink, Sink};
-use knorke_types::{Reader, SnapshotError, SnapshotValue, Writer};
+use knorke_observe::{Inspect, NoopSink, Sink, Violations, Visitor};
+use knorke_types::{DiagnosticCode, Reader, SnapshotError, SnapshotValue, Tick, Writer};
 
 use crate::gain::{band_of, sense, sight_range, within};
 use crate::line::sight_line;
@@ -44,11 +44,11 @@ pub struct Awareness {
     pub(crate) flags: u8,
     pub(crate) _pad: u8,
     /// Time of the last check.
-    pub(crate) last: u32,
+    pub(crate) last: Tick,
     /// When the counter reached the waiting stage.
-    pub(crate) pending_since: u32,
+    pub(crate) pending_since: Tick,
     /// Time of the last check with the target in view.
-    pub(crate) last_seen: u32,
+    pub(crate) last_seen: Tick,
     /// Cue bits reported so far.
     pub(crate) cues: u32,
 }
@@ -70,8 +70,8 @@ impl Awareness {
     }
 
     /// The time of the last check that saw the target by sight or thermal
-    /// (0 if never; a scanner contact does not count).
-    pub fn last_seen(&self) -> u32 {
+    /// ([`Tick::ZERO`] if never; a scanner contact does not count).
+    pub fn last_seen(&self) -> Tick {
         self.last_seen
     }
 
@@ -93,7 +93,7 @@ impl Awareness {
     /// starts waiting. Returns the counted stage before and after.
     pub(crate) fn settle(
         &mut self,
-        now: u32,
+        now: Tick,
         p: &SenseProfile,
         stats: Stats,
         target: u32,
@@ -124,7 +124,7 @@ impl Awareness {
             if was <= from {
                 self.pending_since = now;
             }
-            if now.wrapping_sub(self.pending_since) >= u32::from(stats.reaction_ticks) {
+            if now.age(self.pending_since) >= u64::from(stats.reaction_ticks) {
                 self.stage = pending;
             }
         }
@@ -158,7 +158,7 @@ impl Awareness {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn raise_heard(
         &mut self,
-        now: u32,
+        now: Tick,
         p: &SenseProfile,
         stats: Stats,
         margin: i64,
@@ -182,7 +182,7 @@ impl Awareness {
 pub fn observe(
     world: &World,
     map: &mut impl SenseMap,
-    now: u32,
+    now: Tick,
     eye: &Eye,
     target: &Target,
     aware: &mut Awareness,
@@ -193,7 +193,7 @@ pub fn observe(
 
 /// One check of one observer–target pair, in the fixed steps:
 ///
-/// 1. **Credit** `min(now - aware.last, check_interval)` (wrapping time);
+/// 1. **Credit** `min(now.age(aware.last), check_interval)` (saturating time);
 ///    skipped time is never paid back. A zeroed `Awareness` has `last` 0:
 ///    start your clock at 1, or the first check at tick 0 credits nothing.
 /// 2. **Geometry**: within `range * sight_scale / 256` and inside a band.
@@ -238,7 +238,7 @@ pub fn observe(
 pub fn observe_traced(
     world: &World,
     map: &mut impl SenseMap,
-    now: u32,
+    now: Tick,
     eye: &Eye,
     target: &Target,
     aware: &mut Awareness,
@@ -247,10 +247,7 @@ pub fn observe_traced(
 ) {
     let p = eye.profile;
     let id = target.id;
-    let credit = u64::from(
-        now.wrapping_sub(aware.last)
-            .min(u32::from(p.check_interval.max(1))),
-    );
+    let credit = now.age(aware.last).min(u64::from(p.check_interval.max(1)));
     aware.last = now;
     let mut disguised = target.disguise > 0 && !aware.seen_through();
     let mask = |disguised: bool| if disguised { eye.disguise.hides } else { 0 };
@@ -295,7 +292,7 @@ pub fn observe_traced(
     };
     if seen {
         aware.last_seen = now;
-    } else if now.wrapping_sub(aware.last_seen) >= u32::from(p.hold) {
+    } else if now.age(aware.last_seen) >= u64::from(p.hold) {
         // A scanner contact keeps it noticed, never more.
         let floor = if found.scan > 0 { next.min(notice) } else { 0 };
         next = next
@@ -361,7 +358,7 @@ pub fn observe_traced(
             disguised,
             clarity,
             margin: 0,
-            arrive_at: 0,
+            arrive_at: Tick::ZERO,
             at: now,
         });
     };
@@ -415,6 +412,98 @@ pub(crate) fn shows_instant(eye: &Eye, target: &Target, aware: &Awareness) -> bo
         .cues
         .iter()
         .any(|r| r.instant > 0 && r.bits & visible != 0)
+}
+
+// --- Invariants and inspection (ADR 0007, ADR 0010) --------------------------------------
+
+/// Code of the invariant [`check_awareness`].
+pub const AWARENESS: DiagnosticCode = DiagnosticCode::new("knorke.perception.awareness");
+
+/// Invariant [`AWARENESS`] for the pair `observer`–`target` (ids only for the message),
+/// checked with `profile`, the observer's [`SenseProfile`] in every [`observe`],
+/// [`look`](crate::look) and [`hear`](crate::hear) of the pair, at `now`, the latest time
+/// passed to them:
+///
+/// * the counter is at most `profile.max`;
+/// * the counted stage is at most the waiting one, and both at most 2 (recognised);
+/// * no flag but in view and seen through is set (`look` clears its own before it returns);
+/// * no time lies after `now`, and the last sighting not after the last check.
+///
+/// Call it with the profile the pair is checked
+/// with; a game that changes `max` of a profile on the fly may see a counter above it until
+/// the next check. Register it with `Invariants::add(AWARENESS, every, ...)`, looping over
+/// the pairs the game stores.
+///
+/// O(1), allocates only for the message of a violation.
+pub fn check_awareness(
+    observer: u32,
+    target: u32,
+    aware: &Awareness,
+    profile: &SenseProfile,
+    now: Tick,
+    v: &mut Violations<'_>,
+) {
+    let pair =
+        |what: core::fmt::Arguments<'_>| format!("observer {observer} target {target}: {what}");
+    if aware.counter > profile.max {
+        v.report(
+            pair(format_args!(
+                "counter {} above the profile's max {}",
+                aware.counter, profile.max
+            )),
+            None,
+        );
+    }
+    if aware.stage > aware.pending || aware.pending > 2 {
+        v.report(
+            pair(format_args!(
+                "stage {} and waiting stage {}: expected stage <= waiting <= 2",
+                aware.stage, aware.pending
+            )),
+            None,
+        );
+    }
+    if aware.flags & !(IN_VIEW | SEEN_THROUGH) != 0 {
+        v.report(
+            pair(format_args!("unknown flags {:#04x}", aware.flags)),
+            None,
+        );
+    }
+    for (name, t) in [
+        ("last check", aware.last),
+        ("last sighting", aware.last_seen),
+        ("waiting since", aware.pending_since),
+    ] {
+        if t > now {
+            v.report(pair(format_args!("{name} {t} lies after now {now}")), None);
+        }
+    }
+    if aware.last_seen > aware.last {
+        v.report(
+            pair(format_args!(
+                "last sighting {} after the last check {}",
+                aware.last_seen, aware.last
+            )),
+            None,
+        );
+    }
+}
+
+/// Every field of the pair: stage, waiting stage and since when, counter, doubt, in view,
+/// seen through, the times of the last check and sighting, and the cue bits reported.
+impl Inspect for Awareness {
+    fn inspect(&self, v: &mut dyn Visitor) {
+        v.field("stage", self.stage);
+        v.field("pending", self.pending);
+        v.field("pending_since", self.pending_since);
+        v.field("counter", self.counter);
+        v.field("doubt", self.doubt);
+        v.field("in_view", self.in_view());
+        v.field("seen_through", self.seen_through());
+        v.field("last", self.last);
+        v.field("last_seen", self.last_seen);
+        v.field("cues", self.cues);
+    }
 }
 
 // --- Snapshot (ADR 0010, ADR 0012) -------------------------------------------------------

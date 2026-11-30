@@ -23,7 +23,6 @@
 //! Costs are non-negative integers ([`Cost`]). Sums that would overflow are
 //! not followed and are reported ([`Search::cost_overflow`]).
 
-mod hash;
 mod open_list;
 pub mod search;
 mod table;
@@ -37,9 +36,18 @@ pub mod nav;
 pub mod smooth;
 pub mod topology;
 
+#[cfg(test)]
+mod test_support;
+
 pub use nav::Budget;
 
 pub use search::{
-    Cost, Goal, Graph, Limits, NoGoal, PathResult, ReverseBuffers, Reversed, Search, SearchStatus,
-    SearchTrace, find_path,
+    Cost, Goal, Graph, Limits, NoGoal, PathResult, ReverseBuffers, Reversed, SEARCH_TREE, Search,
+    SearchStatus, SearchTrace, check_search, find_path,
 };
+
+// Invariants (ADR 0010): one code and one check per state type; register them with
+// `knorke_observe::Invariants::add(code, every, ...)`.
+pub use dstar::{DSTAR, check_dstar};
+pub use flow::{FLOW_FIELD, check_flow_field};
+pub use nav::{NAVIGATOR, check_navigator};

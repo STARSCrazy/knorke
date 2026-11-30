@@ -12,7 +12,7 @@ use knorke_light2d::light_mask::*;
 use knorke_light2d::mask::*;
 use knorke_light2d::mask_store::*;
 use knorke_light2d::{AnimationStore, LightStore, StoreResources};
-use knorke_math::{At, Vec2, Vec3};
+use knorke_math::{At, LinearRgba, Vec2, Vec3};
 use knorke_types::{Reader, SnapshotBuf, SnapshotError, restore};
 
 fn v(x: f32, y: f32, z: f32) -> Vec3 {
@@ -40,7 +40,7 @@ fn cross() -> Vec<u8> {
 }
 
 fn sample_r(texels: &[u8], u: f32, v: f32) -> f32 {
-    sample_mask_texels(texels, u, v).x
+    sample_mask_texels(texels, u, v).r
 }
 
 fn spot(x: f32, y: f32, z: f32) -> LightDesc {
@@ -68,7 +68,7 @@ fn presets_fill_every_field_and_pass_their_own_check() {
     ] {
         let s = MaskShape::preset(preset);
         assert!(s.columns >= 1 && s.rows >= 1);
-        assert_eq!(s.glass.x, 1.0);
+        assert_eq!(s.glass.r, 1.0);
         s.validate().unwrap();
     }
     let hall = MaskShape::preset(MaskPreset::WindowHall);
@@ -83,7 +83,7 @@ fn shape_check_names_the_bad_field() {
     assert!(rejected(&base, |s| s.columns = 0).contains("shape.columns"));
     assert!(rejected(&base, |s| s.bar_width = -0.1).contains("bar_width"));
     assert!(rejected(&base, |s| s.softness = f32::NAN).contains("softness"));
-    assert!(rejected(&base, |s| s.glass.y = 2.0).contains("glass"));
+    assert!(rejected(&base, |s| s.glass.g = 2.0).contains("glass"));
     // With a bar of 0.06 nothing is left for the panes.
     assert!(rejected(&base, |s| s.frame_width = 0.48).contains("no glass"));
     let e = MaskShape { columns: 0, ..base }.validate().unwrap_err();
@@ -104,12 +104,12 @@ fn window_cross_has_dark_bars_through_the_middle_and_the_frame_and_clear_panes()
 #[test]
 fn coloured_glass_tints_per_channel() {
     let mut shape = MaskShape::preset(MaskPreset::WindowCross);
-    shape.glass = v(1.0, 0.5, 0.0);
+    shape.glass = LinearRgba::rgb(1.0, 0.5, 0.0);
     let texels = shape_texels(&shape);
     let c = sample_mask_texels(&texels, 0.5, 0.5);
-    assert!(near(c.x, 1.0));
-    assert!(near_eps(c.y, 0.5, 0.01)); // sRGB 8 bit round trip
-    assert_eq!(c.z, 0.0);
+    assert!(near(c.r, 1.0));
+    assert!(near_eps(c.g, 0.5, 0.01)); // sRGB 8 bit round trip
+    assert_eq!(c.b, 0.0);
 }
 
 #[test]
@@ -117,8 +117,8 @@ fn pixel_masks_are_resampled_in_linear_light_first_row_on_top_errors_named() {
     let mut texels = Vec::new();
     build_pixel_mask(1, 1, &[255, 0, 0, 7], 4, &mut texels).unwrap();
     let c = sample_mask_texels(&texels, 0.3, -0.7);
-    assert!(near(c.x, 1.0));
-    assert_eq!(c.y, 0.0);
+    assert!(near(c.r, 1.0));
+    assert_eq!(c.g, 0.0);
     // 2 x 2: top row white, bottom row black.
     let rows = [
         255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 0, 255, 0, 0, 0, 255,
@@ -354,9 +354,9 @@ fn mask_factor_samples_the_texels_where_the_ray_passes() {
     let texels = cross();
     // A pane (u = v = 0.5 maps to a pane of the cross) and outside the square.
     let lit = mask_factor(&m, &texels, v(4.0, 4.0, -8.0));
-    assert!(near(lit.x, 1.0));
+    assert!(near(lit.r, 1.0));
     let dark = mask_factor(&m, &texels, v(20.0, 0.0, -8.0));
-    assert_eq!(dark, Vec3::ZERO);
+    assert_eq!(dark, LinearRgba::BLACK);
 }
 
 #[test]

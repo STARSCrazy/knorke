@@ -18,7 +18,7 @@ use knorke_light2d::settings::LightSettings;
 use knorke_light2d::{
     AnimationStore, LightStore, MaskStore, NoResources, Projection, StoreResources,
 };
-use knorke_math::{At, Vec2, Vec3};
+use knorke_math::{At, LinearRgba, Vec2, Vec3};
 
 fn at(x: f32, y: f32) -> At<knorke_math::World2, Vec2> {
     At::new(Vec2::new(x, y))
@@ -29,7 +29,7 @@ fn point(x: f32, y: f32, z: f32, radius: f32, haze: f32) -> LightDesc {
     d.position = at(x, y);
     d.height = Height::At(z);
     d.radius = radius;
-    d.color = Vec3::ONE;
+    d.color = LinearRgba::WHITE;
     d.intensity = 1.0;
     d.cast_shadows = false;
     d.haze = haze;
@@ -313,7 +313,7 @@ fn suns_are_every_enabled_directional_light_with_haze() {
     let mut store = LightStore::new();
     let mut sun = LightDesc::new(LightType::Directional);
     sun.direction = Vec3::new(0.0, 0.0, -2.0);
-    sun.color = Vec3::new(1.0, 0.5, 0.25);
+    sun.color = LinearRgba::rgb(1.0, 0.5, 0.25);
     sun.intensity = 2.0;
     sun.haze = 3.0;
     sun.cast_shadows = true;
@@ -334,7 +334,7 @@ fn suns_are_every_enabled_directional_light_with_haze() {
     let mut out: Vec<MediumSun> = Vec::new();
     collect_medium_suns(&store, 0.0, &LightModes::default(), &mut out);
     assert_eq!(out.len(), 2);
-    assert_eq!(out[0].color, Vec3::new(6.0, 3.0, 1.5)); // colour * intensity * haze
+    assert_eq!(out[0].color, LinearRgba::rgb(6.0, 3.0, 1.5)); // colour * intensity * haze
     assert_eq!(out[0].to_light, Vec3::new(0.0, 0.0, 1.0)); // unit vector toward the light
     assert!(!out[0].shadows); // shadows need the height mode
     assert_eq!(out[0].casters, Casters::All);

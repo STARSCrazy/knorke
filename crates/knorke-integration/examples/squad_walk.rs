@@ -21,7 +21,7 @@ pub const END: u32 = 120;
 const ENEMY: u32 = 1;
 /// Ticks per cell of the walk.
 const STEP: u32 = 2;
-const SEED: u64 = 7;
+const SEED: Seed = Seed(7);
 const WIDTH: i32 = 24;
 const HEIGHT: i32 = 12;
 /// The members: id, x, y. Member 1 leads.
@@ -44,7 +44,7 @@ struct Walker {
     /// Next cell of the way to take.
     next: usize,
     /// The walk starts after this tick.
-    from: u32,
+    from: Tick,
     /// The member chose its goal at the last decision.
     on_goal: bool,
 }
@@ -103,12 +103,12 @@ fn scene_crew() -> Crew {
     sq.add_tactic(tactics::formation(Shape::Line, 2));
     sq.add_tactic(tactics::flank(3, 4));
     crew.observe(
-        0,
+        Tick(0),
         Fact {
             subject: 10,
             kind: ENEMY,
             pos: [20, 5, 0],
-            seen_at: 0,
+            seen_at: Tick(0),
             ..Fact::default()
         },
     );
@@ -150,7 +150,7 @@ fn walker(id: u32) -> Walker {
             (WIDTH * HEIGHT) as usize,
         ),
         next: 0,
-        from: 0,
+        from: Tick::ZERO,
         on_goal: false,
     }
 }
@@ -172,14 +172,14 @@ pub fn run_scene(end: u32) -> Scene {
         stood: Vec::new(),
     };
     for t in 0..=end {
+        let now = Tick(u64::from(t));
         // 1. Walk: one cell per STEP ticks after the start, for a member on
         // its goal.
         for w in &mut walkers {
-            let d = t.wrapping_sub(w.from);
+            let d = now.since(w.from).unwrap_or(0);
             if w.on_goal
                 && d > 0
-                && d < 1 << 31
-                && d.is_multiple_of(STEP)
+                && d.is_multiple_of(u64::from(STEP))
                 && let Some(&cell) = w.nav.path().get(w.next)
             {
                 w.next += 1;
@@ -188,7 +188,7 @@ pub fn run_scene(end: u32) -> Scene {
             }
         }
         // 2. The group.
-        crew.tick(t, &[], &spots, SEED, &mut events).unwrap();
+        crew.tick(now, &[], &spots, SEED, &mut events).unwrap();
         for e in &events {
             if let CrewEvent::Order {
                 member,
@@ -201,13 +201,13 @@ pub fn run_scene(end: u32) -> Scene {
                 let to = Cell::from(goal.pos.unwrap());
                 w.nav.find_path(&mut map, at, &[to], Budget::UNLIMITED);
                 w.next = 1;
-                w.from = start_at.unwrap_or(t);
+                w.from = start_at.unwrap_or(now);
             }
             scene.events.push((t, *e));
         }
         // 3. Each member decides: its goal or idle.
         for w in &mut walkers {
-            let inputs = crew.member_inputs(w.id, t).unwrap();
+            let inputs = crew.member_inputs(w.id, now).unwrap();
             let discipline = u32::try_from(inputs.discipline).unwrap_or(0);
             crew.keeper(w.id)
                 .unwrap()
@@ -219,10 +219,10 @@ pub fn run_scene(end: u32) -> Scene {
             let row = inputs.as_row();
             let choice = w
                 .decider
-                .choose(&candidates, &[row, row], Pick::Best, 0)
+                .choose(&candidates, &[row, row], Pick::Best, Seed(0))
                 .unwrap();
             w.on_goal = choice.is_some_and(|c| c.candidate == 0);
-            assert!(crew.member_chose(w.id, t, w.on_goal));
+            assert!(crew.member_chose(w.id, now, w.on_goal));
         }
     }
     scene

@@ -25,25 +25,11 @@ use knorke_math::{LinearRgba, det};
 use crate::clamp;
 
 /// Rec. 709 luminance weights of linear RGB (saturation, E110).
-pub const LUMA_WEIGHTS: [f32; 3] = [0.2126, 0.7152, 0.0722];
+pub const LUMA_WEIGHTS: [f32; 3] = knorke_math::LUMA_709;
 
-/// IEC 61966-2-1 sRGB decode of one channel in `[0, 1]`.
-pub fn srgb_to_linear(c: f32) -> f32 {
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        det::pow((c + 0.055) / 1.055, 2.4)
-    }
-}
-
-/// IEC 61966-2-1 sRGB encode of one channel in `[0, 1]`.
-pub fn linear_to_srgb(c: f32) -> f32 {
-    if c <= 0.0031308 {
-        c * 12.92
-    } else {
-        1.055 * det::pow(c, 1.0 / 2.4) - 0.055
-    }
-}
+/// IEC 61966-2-1 sRGB decode and encode of one channel in `[0, 1]`; one definition for the
+/// workspace in `knorke-math` (ADR 0030).
+pub use knorke_math::{linear_to_srgb, srgb_to_linear};
 
 /// Linear sRGB of the black body at `kelvin` (Kim et al. 2002 Planckian locus, 1667 ... 25000 K), Y = 1
 /// (`CHI_PlanckRGB_`). The operations keep Chiaro's order, so the result is bit-equal.

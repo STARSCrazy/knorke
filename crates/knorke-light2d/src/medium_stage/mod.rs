@@ -249,7 +249,7 @@ pub fn plan_suns(
     };
     for (i, s) in suns.iter().enumerate() {
         let mut sp = SunParams {
-            color: [s.color.x, s.color.y, s.color.z, 0.0],
+            color: [s.color.r, s.color.g, s.color.b, 0.0],
             to_light: [s.to_light.x, s.to_light.y, s.to_light.z, top],
             ..Default::default()
         };
@@ -291,7 +291,7 @@ pub fn finish_suns(
 mod tests {
     use super::*;
     use crate::settings::{Quality, Resolutions};
-    use knorke_math::{Vec2, Vec3};
+    use knorke_math::{LinearRgba, Vec2, Vec3};
 
     #[test]
     fn sizes_follow_chiaro() {
@@ -354,7 +354,7 @@ mod tests {
 
     fn sun(z: f32, shadows: bool, casters: Casters) -> MediumSun {
         MediumSun {
-            color: Vec3::new(1.0, 0.5, 0.25),
+            color: LinearRgba::rgb(1.0, 0.5, 0.25),
             to_light: Vec3::new(0.6, 0.0, z),
             shadows,
             casters,

@@ -12,7 +12,8 @@
 //! Redesign against the C++ version:
 //!
 //! - [`AnimationType`] is an enum, so an "unknown type" cannot exist; `CHI_AnimationDesc` is
-//!   [`AnimationDesc`] with typed fields, and the sample is [`AnimationSample`] with a [`Vec3`].
+//!   [`AnimationDesc`] with typed fields, and the sample is [`AnimationSample`] with a
+//!   [`LinearRgba`] colour factor.
 //! - [`AnimationStore`] is built on [`Slots`]; its handles are generation-checked
 //!   [`AnimationId`]s. The C++ context refused to destroy an animation that lights still use; the
 //!   store does not know the lights, so [`AnimationStore::destroy`] takes the [`LightStore`].
@@ -26,7 +27,7 @@
 
 use crate::LightStore;
 use crate::light_math::flicker_noise;
-use knorke_math::{Vec3, det};
+use knorke_math::{LinearRgba, Vec3, det};
 use knorke_types::{
     Diagnostic, DiagnosticCode, Handle, Reader, Slots, Snapshot, SnapshotError, SnapshotValue,
     Writer,
@@ -83,7 +84,7 @@ impl AnimationType {
         Self::ALL
             .get(usize::from(t))
             .copied()
-            .ok_or(SnapshotError::Invalid("animation type"))
+            .ok_or(SnapshotError::Invalid("knorke.light2d: animation type"))
     }
 }
 
@@ -102,8 +103,9 @@ pub struct AnimationDesc {
     pub period: f32,
     /// Intensity factor at `w = 0`, `[0, 1]`.
     pub minimum: f32,
-    /// Colour factor at `w = 0`, each `>= 0`; `(1, 1, 1)` keeps the colour.
-    pub low_color: Vec3,
+    /// Colour factor at `w = 0`, each channel `>= 0`; white keeps the colour. Alpha is
+    /// ignored.
+    pub low_color: LinearRgba,
     /// Flash: share of the period one flash lasts, `(0, 1]`.
     pub duty: f32,
     /// Flash: flashes per period, `>= 1` with `(2 * count - 1) * duty <= 1`.
@@ -130,8 +132,8 @@ pub struct AnimationCurve {
 pub struct AnimationSample {
     /// Factor on the intensity.
     pub intensity: f32,
-    /// Factor on each colour channel.
-    pub color: Vec3,
+    /// Factor on each colour channel; alpha is always 1 and ignored by consumers.
+    pub color: LinearRgba,
     /// Degrees the direction and profile are turned about world z.
     pub rotation: f32,
 }
@@ -140,7 +142,7 @@ impl AnimationSample {
     /// The identity sample: intensity 1, colour factor `(1, 1, 1)`, no rotation.
     pub const IDENTITY: Self = Self {
         intensity: 1.0,
-        color: Vec3::ONE,
+        color: LinearRgba::WHITE,
         rotation: 0.0,
     };
 }
@@ -160,7 +162,7 @@ impl AnimationDesc {
             kind,
             period: 1.0,
             minimum: 0.2,
-            low_color: Vec3::ONE,
+            low_color: LinearRgba::WHITE,
             duty: 0.1,
             count: 1,
             attack: 0.04,
@@ -180,12 +182,12 @@ impl AnimationDesc {
             AnimationType::Fire => {
                 d.period = 0.12;
                 d.minimum = 0.55;
-                d.low_color = Vec3::new(1.0, 0.55, 0.3);
+                d.low_color = LinearRgba::rgb(1.0, 0.55, 0.3);
             }
             AnimationType::Envelope => {
                 d.period = 0.0;
                 d.minimum = 0.0;
-                d.low_color = Vec3::new(1.0, 0.35, 0.1);
+                d.low_color = LinearRgba::rgb(1.0, 0.35, 0.1);
             }
         }
         d
@@ -209,9 +211,9 @@ impl AnimationDesc {
             ("attack", self.attack),
             ("hold", self.hold),
             ("decay", self.decay),
-            ("low_color", self.low_color.x),
-            ("low_color", self.low_color.y),
-            ("low_color", self.low_color.z),
+            ("low_color", self.low_color.r),
+            ("low_color", self.low_color.g),
+            ("low_color", self.low_color.b),
         ];
         for (field, v) in scalars {
             if !v.is_finite() {
@@ -225,7 +227,7 @@ impl AnimationDesc {
             return Err(range("minimum", "must be in [0, 1]", self.minimum));
         }
         let c = self.low_color;
-        if let Some(v) = [c.x, c.y, c.z].into_iter().find(|v| *v < 0.0) {
+        if let Some(v) = [c.r, c.g, c.b].into_iter().find(|v| *v < 0.0) {
             return Err(range("low_color", "must be >= 0", v));
         }
         if self.duty <= 0.0 || self.duty > 1.0 {
@@ -331,10 +333,10 @@ impl AnimationDesc {
         let low = self.low_color;
         AnimationSample {
             intensity: self.minimum + (1.0 - self.minimum) * c.w,
-            color: Vec3::new(
-                low.x + (1.0 - low.x) * c.w,
-                low.y + (1.0 - low.y) * c.w,
-                low.z + (1.0 - low.z) * c.w,
+            color: LinearRgba::rgb(
+                low.r + (1.0 - low.r) * c.w,
+                low.g + (1.0 - low.g) * c.w,
+                low.b + (1.0 - low.b) * c.w,
             ),
             rotation: c.rotation,
         }
@@ -604,7 +606,8 @@ impl SnapshotValue for AnimationDesc {
 
 impl Snapshot for AnimationStore {
     const ID: &'static str = "knorke.light2d.animations";
-    const VERSION: u16 = 1;
+    /// 2: `low_color` is a `LinearRgba` (four floats).
+    const VERSION: u16 = 2;
 
     fn save(&self, w: &mut Writer<'_>) {
         w.put(&self.animations);

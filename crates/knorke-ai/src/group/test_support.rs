@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::memory::{Fact, Message, Metric};
+use knorke_types::Tick;
 
 /// Fact kind of the enemies in every group test.
 pub(super) const ENEMY: u32 = 1;
@@ -60,7 +61,7 @@ pub(super) fn four() -> [(u32, i32, i32, u32); 4] {
 }
 
 /// An [`ENEMY`] fact about `subject` at `(x, y)`, seen at `now`.
-pub(super) fn enemy(subject: u32, x: i32, y: i32, now: u32) -> Fact {
+pub(super) fn enemy(subject: u32, x: i32, y: i32, now: Tick) -> Fact {
     Fact {
         subject,
         kind: ENEMY,
@@ -71,7 +72,7 @@ pub(super) fn enemy(subject: u32, x: i32, y: i32, now: u32) -> Fact {
 }
 
 /// The squad itself sees enemy `id` at `(x, y)` at `now`.
-pub(super) fn see(sq: &mut Squad, id: u32, x: i32, y: i32, now: u32) {
+pub(super) fn see(sq: &mut Squad, id: u32, x: i32, y: i32, now: Tick) {
     sq.knowledge_mut().learn(now, enemy(id, x, y, now));
 }
 
@@ -123,7 +124,7 @@ pub(super) fn flank_member(id: u32, x: i32, y: i32) -> Member {
 
 /// Everything of the flank scene after the members are in: channels, leader, skill,
 /// tactics and member 2's report of enemy 11 at (24, 10), seen at `t0`.
-pub(super) fn setup_flank(sq: &mut Squad, t0: u32) {
+pub(super) fn setup_flank(sq: &mut Squad, t0: u64) {
     for (id, ..) in MEMBERS {
         if id != 1 {
             assert!(sq.set_channel(id, RADIO));
@@ -135,16 +136,16 @@ pub(super) fn setup_flank(sq: &mut Squad, t0: u32) {
     sq.add_tactic(tactics::rush());
     sq.add_tactic(tactics::formation(Shape::Line, 2));
     sq.add_tactic(tactics::flank(3, 4));
-    assert!(sq.report(Message::enemy(2, enemy(11, 24, 10, t0)), t0));
+    assert!(sq.report(Message::enemy(2, enemy(11, 24, 10, Tick(t0))), Tick(t0)));
 }
 
 /// What the leader sees in the flank scene: enemy 10 at (20, 0).
-pub(super) fn leader_sees(t0: u32) -> Fact {
-    enemy(10, 20, 0, t0)
+pub(super) fn leader_sees(t0: u64) -> Fact {
+    enemy(10, 20, 0, Tick(t0))
 }
 
 /// The whole flank scene as a crew, started at `t0`.
-pub(super) fn flank_crew(inbox: usize, t0: u32) -> Crew {
+pub(super) fn flank_crew(inbox: usize, t0: u64) -> Crew {
     let mut crew = Crew::new(CrewConfig {
         squad: flank_config(inbox),
         ..CrewConfig::default()
@@ -154,6 +155,6 @@ pub(super) fn flank_crew(inbox: usize, t0: u32) -> Crew {
         assert!(crew.add_member(flank_member(id, x, y)).is_some());
     }
     setup_flank(crew.squad_mut(), t0);
-    crew.observe(t0, leader_sees(t0));
+    crew.observe(Tick(t0), leader_sees(t0));
     crew
 }

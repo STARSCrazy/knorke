@@ -15,22 +15,20 @@
 #![cfg(feature = "gpu")]
 
 use knorke_contract_tests::parity::{
-    ParityBudget, compare_rgba8, load_png_rgba8, save_png_rgba8, scene_out,
+    ParityBudget, chiaro_golden, compare_rgba8, load_png_rgba8, save_png_rgba8, scene_out,
 };
 use knorke_gpu::sys::gpu::{
     SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
 };
-use knorke_gpu::test_support::{sampled_rgba8, texture, with_chiaro_pack, workspace_root};
+use knorke_gpu::test_support::{expect_parity, sampled_rgba8, texture, with_shader_packs};
 use knorke_gpu::{CommandBuffer, DownloadBuffer};
-use knorke_integration::light2d::{
-    Light2dFrame, Light2dRenderer, Light2dSettings, post_projection,
-};
+use knorke_integration::light2d::{Light2dFrame, Light2dRenderer, Light2dSettings};
 use knorke_light2d::light::{LightDesc, LightType};
 use knorke_light2d::pass_plan::{PassStages, SceneStores};
 use knorke_light2d::projection::Projection;
 use knorke_light2d::settings::LightSettings;
 use knorke_light2d::{LightStore, NoResources, ObstacleStore};
-use knorke_math::{At, LinearRgba, Vec2, Vec3};
+use knorke_math::{At, LinearRgba, Vec2};
 use knorke_post::settings::PostSettings;
 use knorke_post::shockwave::{Shockwave, ShockwaveFrame, ShockwaveList, collect_shockwaves};
 
@@ -119,8 +117,8 @@ fn scenes() -> [Scene; 2] {
 
 #[test]
 fn ring_lights_match_chiaro() {
-    with_chiaro_pack(|gpu, pack_bytes| {
-        let mut renderer = Light2dRenderer::new(gpu, pack_bytes.to_vec()).unwrap();
+    with_shader_packs(|gpu, pack_bytes| {
+        let mut renderer = Light2dRenderer::new(gpu, pack_bytes.clone()).unwrap();
         let out = scene_out();
         let color = sampled_rgba8(gpu, W, H, &checker());
         let target = texture(
@@ -132,7 +130,7 @@ fn ring_lights_match_chiaro() {
         );
         let settings = Light2dSettings {
             light: LightSettings {
-                ambient: Vec3::new(0.1, 0.1, 0.1),
+                ambient: LinearRgba::rgb(0.1, 0.1, 0.1),
                 ..LightSettings::default()
             },
             post: PostSettings::default(),
@@ -144,7 +142,7 @@ fn ring_lights_match_chiaro() {
         for scene in scenes() {
             let mut list = ShockwaveList::default();
             list.set(&scene.waves).unwrap();
-            let post = post_projection(&scene.projection);
+            let post = scene.projection;
             let mut waves = ShockwaveFrame::default();
             collect_shockwaves(&list, &post, W, H, &mut waves);
             let frame = Light2dFrame {
@@ -188,8 +186,7 @@ fn ring_lights_match_chiaro() {
             download.read(&mut pixels).unwrap();
 
             let reference = load_png_rgba8(
-                &workspace_root()
-                    .join(format!("tests/golden/chiaro/ring_light/{}.png", scene.name)),
+                &chiaro_golden(&format!("ring_light/{}.png", scene.name)),
                 W,
                 H,
             );
@@ -204,6 +201,10 @@ fn ring_lights_match_chiaro() {
                 save_png_rgba8(&dir.join(format!("{}.rust.png", scene.name)), &pixels, W, H);
             }
         }
-        assert!(failures.is_empty(), "STRICT parity missed: {failures:#?}");
+        expect_parity(
+            module_path!(),
+            failures.is_empty(),
+            format_args!("STRICT parity missed: {failures:#?}"),
+        );
     });
 }

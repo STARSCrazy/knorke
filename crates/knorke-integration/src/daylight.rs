@@ -6,7 +6,7 @@
 //! +1 south, -1 north) at `max_elevation` and sets in the west (-x).
 
 use knorke_lighting::Sun;
-use knorke_math::{Vec3, det};
+use knorke_math::{Srgba8, Vec3, det};
 
 use crate::pixel::LitRenderer;
 
@@ -24,22 +24,27 @@ pub struct DayCycle {
     pub twilight: f32,
     /// Highest sun and moon, in radians above the horizon.
     pub max_elevation: f32,
+    /// Lowest elevation the light of sun and moon comes from, in radians above the horizon:
+    /// near sunrise and sunset the direction stays at least this steep, so shadows do not grow
+    /// endlessly long. Position along the arc, colour and strength are unchanged. 0 (or less)
+    /// = no limit, the light comes from the horizon.
+    pub min_elevation: f32,
     /// Side the sun passes at noon: +1 south (+z), -1 north (-z).
     pub noon_side: f32,
-    /// Sun colour near the horizon and high up, `0xRRGGBB`; mixed by height.
-    pub sun_low: u32,
+    /// Sun colour near the horizon; mixed with `sun_high` by height. Colours here ignore alpha.
+    pub sun_low: Srgba8,
     /// Sun colour high up.
-    pub sun_high: u32,
+    pub sun_high: Srgba8,
     /// Sun strength high up; it fades to 0 at the horizon.
     pub sun_strength: f32,
     /// Moon colour.
-    pub moon: u32,
+    pub moon: Srgba8,
     /// Moon strength high up; 0 = no moon.
     pub moon_strength: f32,
     /// Ambient colour and strength at night.
-    pub ambient_night: (u32, f32),
+    pub ambient_night: (Srgba8, f32),
     /// Ambient colour and strength by day.
-    pub ambient_day: (u32, f32),
+    pub ambient_day: (Srgba8, f32),
     /// Sun and moon cast shadows.
     pub shadows: bool,
 }
@@ -51,14 +56,15 @@ impl Default for DayCycle {
             day_length: 720.0,
             twilight: 60.0,
             max_elevation: 1.0,
+            min_elevation: 0.0,
             noon_side: 1.0,
-            sun_low: 0xffa868,
-            sun_high: 0xfff4e0,
+            sun_low: Srgba8::rgb(0xff, 0xa8, 0x68),
+            sun_high: Srgba8::rgb(0xff, 0xf4, 0xe0),
             sun_strength: 0.85,
-            moon: 0x8898c8,
+            moon: Srgba8::rgb(0x88, 0x98, 0xc8),
             moon_strength: 0.3,
-            ambient_night: (0x404a78, 0.42),
-            ambient_day: (0xd0d4e0, 0.95),
+            ambient_night: (Srgba8::rgb(0x40, 0x4a, 0x78), 0.42),
+            ambient_day: (Srgba8::rgb(0xd0, 0xd4, 0xe0), 0.95),
             shadows: true,
         }
     }
@@ -69,8 +75,8 @@ impl Default for DayCycle {
 pub struct Daylight {
     /// Sun by day, moon by night (strength 0 when below the horizon).
     pub sun: Sun,
-    /// Ambient colour.
-    pub ambient_color: u32,
+    /// Ambient colour (opaque).
+    pub ambient_color: Srgba8,
     /// Ambient strength.
     pub ambient_strength: f32,
     /// 0 at night, 1 by full day, in between during twilight. Hosts use it for their own lights,
@@ -111,7 +117,12 @@ impl DayCycle {
 
         let (rise_sin, rise_cos) = det::sin_cos(core::f32::consts::PI * s);
         let height = rise_sin; // 0 at the horizon, 1 at the top of the arc
-        let (el_sin, el_cos) = det::sin_cos(self.max_elevation * height);
+        let mut elevation = self.max_elevation * height;
+        // Only a positive limit clamps, so the default (0) keeps every direction bit for bit.
+        if self.min_elevation > 0.0 && elevation < self.min_elevation {
+            elevation = self.min_elevation;
+        }
+        let (el_sin, el_cos) = det::sin_cos(elevation);
         let toward = Vec3::new(
             rise_cos * el_cos,
             el_sin,
@@ -146,11 +157,10 @@ fn smooth(a: f32) -> f32 {
     a * a * (3.0 - 2.0 * a)
 }
 
-/// Per-channel mix of two `0xRRGGBB` colours.
-fn mix(a: u32, b: u32, t: f32) -> u32 {
-    let ch = |c: u32, s: u32| ((c >> s) & 0xff) as f32;
-    let one = |s: u32| ((ch(a, s) + (ch(b, s) - ch(a, s)) * t).round() as u32) << s;
-    one(16) | one(8) | one(0)
+/// Per-channel mix of two sRGB colours (on the 8-bit codes, rounded); the result is opaque.
+fn mix(a: Srgba8, b: Srgba8, t: f32) -> Srgba8 {
+    let one = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    Srgba8::rgb(one(a.r, b.r), one(a.g, b.g), one(a.b, b.b))
 }
 
 #[cfg(test)]
@@ -188,6 +198,35 @@ mod tests {
             (midnight.ambient_color, midnight.ambient_strength),
             c.ambient_night
         );
+    }
+
+    #[test]
+    fn min_elevation_keeps_the_light_off_the_horizon() {
+        let free = DayCycle::default();
+        let low = DayCycle {
+            min_elevation: 0.2,
+            ..free
+        };
+        let (a, b) = (free.at(free.sunrise + 1.0), low.at(free.sunrise + 1.0));
+        assert!(a.sun.dir.y > -0.01, "unclamped: grazing light");
+        assert!((b.sun.dir.y + det::sin(0.2)).abs() < 1e-6);
+        assert!(b.sun.dir.x < -0.9, "still in the east");
+        assert_eq!(
+            (b.sun.strength, b.sun.color, b.day),
+            (a.sun.strength, a.sun.color, a.day)
+        );
+        // the moon too, and nothing above the limit changes
+        let dusk_moon = low.at(free.sunrise + free.day_length + 1.0);
+        assert!((dusk_moon.sun.dir.y + det::sin(0.2)).abs() < 1e-6);
+        assert_eq!(low.at(720.0), free.at(720.0));
+        // no limit: any value <= 0 gives the default's light
+        let off = DayCycle {
+            min_elevation: -1.0,
+            ..free
+        };
+        for m in (0..1440).step_by(7) {
+            assert_eq!(off.at(m as f32), free.at(m as f32));
+        }
     }
 
     #[test]

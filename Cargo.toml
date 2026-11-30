@@ -26,6 +26,8 @@ members = [
     "crates/knorke-assets",
     "crates/knorke-text",
     "crates/knorke-collision",
+    "crates/knorke-game",
+    "crates/knorke-stealth",
     "bindings/knorke-pixel-c",
     "tests/contracts",
     "xtask",
@@ -68,10 +70,13 @@ knorke-post = { path = "crates/knorke-post", version = "0.0.1" }
 oplon = { version = "1.0.0", default-features = false }
 knorke-audio = { path = "crates/knorke-audio", version = "0.0.1" }
 knorke-input = { path = "crates/knorke-input", version = "0.0.1" }
+knorke-host = { path = "crates/knorke-host", version = "0.0.1" }
 knorke-audio-sdl = { path = "crates/knorke-audio-sdl", version = "0.0.1" }
 knorke-assets = { path = "crates/knorke-assets", version = "0.0.1" }
 knorke-text = { path = "crates/knorke-text", version = "0.0.1" }
 knorke-collision = { path = "crates/knorke-collision", version = "0.0.1" }
+knorke-game = { path = "crates/knorke-game", version = "0.0.1" }
+knorke-stealth = { path = "crates/knorke-stealth", version = "0.0.1" }
 png = "0.17"
 # TrueType rasteriser for knorke-text (feature `ttf`, ADR 0025); without hashbrown/simd.
 fontdue = { version = "0.9.5", default-features = false }

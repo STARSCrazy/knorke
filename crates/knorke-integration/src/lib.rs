@@ -1,10 +1,9 @@
 // AI adapters ported from Sagax (https://github.com/STARSCrazy/sagax), revision fab00c0, crates/sagax/src/lib.rs.
 //! Adapters that join Knorke modules. Domain modules never depend on this crate (ADR 0001).
+//! Games live in their own crates and use these adapters (ADR 0031, e.g. `knorke-stealth`).
 //!
 //! Each profile is a feature, so a host pulls in only the modules it joins:
 //! - feature `ai`: navigation, perception and AI (ADR 0012), see below.
-//! - feature `stealth` (not in `default`): [`stealth`], a yard with guards and an intruder
-//!   built from a `knorke-scene` scene and run by `knorke-runtime` (ADR 0018).
 //! - feature `pixel`: [`pixel`], software renderer (`knorke-render`) + light pass
 //!   (`knorke-lighting`), profile `scene.render.lighting` (ADR 0013).
 //! - feature `gpu` (not in `default`): [`light2d`], the pass plan of `knorke-light2d` followed
@@ -28,6 +27,9 @@
 //! everything trace related.
 
 #[cfg(feature = "pixel")]
+// Presentation (light colour over the day), not simulation state: platform float functions
+// are fine here (ADR 0030 point 7). The rest of the crate keeps the workspace rules.
+#[allow(clippy::disallowed_methods)]
 pub mod daylight;
 #[cfg(feature = "gpu")]
 pub mod layers;
@@ -57,10 +59,6 @@ pub mod perception;
 pub mod prelude;
 #[cfg(feature = "ai")]
 pub mod rules;
-#[cfg(feature = "stealth")]
-pub mod stealth;
-#[cfg(feature = "stealth-view")]
-pub mod stealth_view;
 #[cfg(feature = "ai")]
 pub mod walk;
 

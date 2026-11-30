@@ -6,6 +6,7 @@
 
 use crate::math::Vec3;
 use crate::shadow::ShadowMap;
+use knorke_math::Srgba8;
 
 /// Maximum number of point lights used in one frame (the nearest visible ones).
 pub const MAX_LIGHTS: usize = 16;
@@ -15,8 +16,8 @@ pub const MAX_LIGHTS: usize = 16;
 pub struct Sun {
     /// Direction the light travels (need not be normalized).
     pub dir: Vec3,
-    /// Colour as `0xRRGGBB`.
-    pub color: u32,
+    /// Colour; alpha is ignored.
+    pub color: Srgba8,
     /// Strength; 0 or less = no sun.
     pub strength: f32,
     /// Cast shadows (sun shadow map).
@@ -28,8 +29,8 @@ pub struct Sun {
 pub struct PointLight {
     /// World position.
     pub pos: Vec3,
-    /// Colour as `0xRRGGBB`.
-    pub color: u32,
+    /// Colour; alpha is ignored.
+    pub color: Srgba8,
     /// Strength before flicker.
     pub strength: f32,
     /// Reach in world units; 0 or less = no light.
@@ -158,10 +159,10 @@ impl KeyHash {
     }
 }
 
-/// sRGB colour `0xRRGGBB` decoded to linear 0..1 per channel (table, ADR 0013 §6) times
-/// strength (may exceed 1 for strength > 1).
-pub fn color_scaled(c: u32, strength: f32) -> [f32; 3] {
-    let l = knorke_math::Srgba8::new((c >> 16) as u8, (c >> 8) as u8, c as u8, 255).to_linear();
+/// sRGB colour decoded to linear 0..1 per channel (table, ADR 0013 §6) times strength (may
+/// exceed 1 for strength > 1); alpha is ignored.
+pub fn color_scaled(c: Srgba8, strength: f32) -> [f32; 3] {
+    let l = c.to_linear();
     [l.r * strength, l.g * strength, l.b * strength]
 }
 
@@ -180,14 +181,14 @@ pub fn falloff(d: f32, r: f32) -> f32 {
     t * t
 }
 
-/// Integer hash to 0..1.
+/// Integer hash to 0..1 (MurmurHash3 finaliser; kept, the CPU light's flicker depends on it).
 fn hash01(step: i64, seed: u32) -> f32 {
     let mut h = (step as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
         ^ (seed as u64).wrapping_mul(0xc2b2_ae3d_27d4_eb4f);
     h ^= h >> 33;
     h = h.wrapping_mul(0xff51_afd7_ed55_8ccd);
     h ^= h >> 33;
-    (h >> 40) as f32 / (1u64 << 24) as f32
+    knorke_types::unit_f32(h)
 }
 
 /// Deterministic flicker noise in 0..1: a hashed value per 1/12 s step, blended linearly to the next.

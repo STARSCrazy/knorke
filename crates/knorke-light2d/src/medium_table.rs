@@ -10,21 +10,21 @@
 //!
 //! Redesign against the C++ version: presets are an enum ([`MediumPreset`]), so "is this a preset"
 //! and "unknown preset gives dust" are gone; failures are a [`MediumError`] with a stable code
-//! instead of an SDL error string; the colour is a [`Vec3`]. The table is host configuration, like
+//! instead of an SDL error string; the colour is a [`LinearRgba`] (alpha ignored). The table is host configuration, like
 //! the settings (ADR 0016), and has no snapshot. The limit of `|anisotropy|` is the haze's
 //! ([`MAX_ANISOTROPY`]).
 
 use crate::codec::MEDIUM_COUNT;
 use crate::settings::MAX_ANISOTROPY;
-use knorke_math::Vec3;
+use knorke_math::LinearRgba;
 use knorke_types::{Diagnostic, DiagnosticCode};
 
 /// A kind of medium: what floats in the air and swallows or scatters light.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MediumDesc {
     /// Albedo, each channel in `[0, 1]`: the share of the extinguished light that scatters. Soot is
-    /// near 0 (swallows), steam near 1 (scatters).
-    pub color: Vec3,
+    /// near 0 (swallows), steam near 1 (scatters). Alpha is ignored.
+    pub color: LinearRgba,
     /// Extinction per world unit at density 1, `>= 0`.
     pub extinction: f32,
     /// Henyey-Greenstein `g` of the phase function, `[-0.9, 0.9]`: `> 0` scatters forward, `< 0`
@@ -34,7 +34,7 @@ pub struct MediumDesc {
 
 impl MediumDesc {
     /// A description; checked by [`MediumTable::set`], not here.
-    pub const fn new(color: Vec3, extinction: f32, anisotropy: f32) -> Self {
+    pub const fn new(color: LinearRgba, extinction: f32, anisotropy: f32) -> Self {
         Self {
             color,
             extinction,
@@ -65,7 +65,7 @@ impl MediumDesc {
             g.abs() <= MAX_ANISOTROPY,
             "must be in [-0.9, 0.9]",
         )?;
-        for c in [self.color.x, self.color.y, self.color.z] {
+        for c in self.color.rgb_array() {
             field(
                 "color",
                 c,
@@ -100,13 +100,13 @@ impl MediumPreset {
     /// smoke and night demos.
     pub const fn desc(self) -> MediumDesc {
         let (grey, extinction, anisotropy) = match self {
-            Self::Dust => return MediumDesc::new(Vec3::new(0.55, 0.5, 0.42), 0.5, 0.5),
+            Self::Dust => return MediumDesc::new(LinearRgba::rgb(0.55, 0.5, 0.42), 0.5, 0.5),
             Self::Smoke => (0.35, 1.0, 0.3),
             Self::Soot => (0.05, 2.0, 0.2),
             Self::Steam => (0.95, 0.6, 0.8),
             Self::Fog => (0.9, 0.6, 0.7),
         };
-        MediumDesc::new(Vec3::new(grey, grey, grey), extinction, anisotropy)
+        MediumDesc::new(LinearRgba::rgb(grey, grey, grey), extinction, anisotropy)
     }
 }
 

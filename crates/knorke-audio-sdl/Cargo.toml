@@ -10,12 +10,14 @@ publish.workspace = true
 [features]
 default = []
 # Playback over SDL3. Links the SDL3 library the host provides, as in knorke-gpu.
-sdl = ["dep:sdl3-sys", "dep:knorke-audio"]
+sdl = ["dep:sdl3-sys", "dep:knorke-audio", "dep:knorke-types"]
 # Builds SDL3 from the bundled source and links it statically (needs CMake), as in knorke-gpu.
 sdl-build-static = ["sdl", "sdl3-sys/build-from-source-static"]
 
 [dependencies]
 knorke-audio = { workspace = true, optional = true }
+# Errors as diagnostics with a stable code (ADR 0030).
+knorke-types = { workspace = true, optional = true }
 sdl3-sys = { workspace = true, optional = true }
 
 [dev-dependencies]

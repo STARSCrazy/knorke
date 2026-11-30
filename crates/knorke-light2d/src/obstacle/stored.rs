@@ -417,7 +417,7 @@ impl SnapshotValue for StoredObstacle {
                 g.opacity = r.get()?;
                 g.edges = r.get()?;
             }
-            _ => return Err(SnapshotError::Invalid("obstacle kind")),
+            _ => return Err(SnapshotError::Invalid("knorke.light2d: obstacle kind")),
         }
         s.patterns = PatternAssignment {
             pattern: r.get()?,

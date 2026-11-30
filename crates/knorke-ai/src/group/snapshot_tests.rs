@@ -7,7 +7,7 @@ use super::*;
 use crate::memory::Metric;
 use crate::test_util::{load_into, save};
 use knorke_grid::HexLayout;
-use knorke_types::{Reader, SnapshotError, SnapshotValue};
+use knorke_types::{Reader, Seed, SnapshotError, SnapshotValue, Tick};
 
 fn load<T: SnapshotValue>(bytes: &[u8]) -> Result<T, SnapshotError> {
     T::get(&mut Reader::new(bytes))
@@ -19,27 +19,27 @@ fn squad() -> Squad {
         sq.group_mut().add(flank_member(id, x, y));
     }
     setup_flank(&mut sq, 0);
-    sq.observe(0, enemy(10, 20, 0, 0));
+    sq.observe(Tick(0), enemy(10, 20, 0, Tick(0)));
     sq
 }
 
 /// One tick of a squad: members drift, a danger report now and then; returns what happened.
-fn step(sq: &mut Squad, t: u32, out: &mut Vec<Order>) -> (Status, Vec<Order>) {
+fn step(sq: &mut Squad, t: u64, out: &mut Vec<Order>) -> (Status, Vec<Order>) {
     for (k, (id, x, y)) in MEMBERS.iter().enumerate() {
         let drift = (t as i32 + k as i32) / 3;
         sq.group_mut().set_pos(*id, [x + drift, *y, 0]);
     }
     if t.is_multiple_of(5) {
-        let _ = sq.report_danger(3, [t as i32, 1, 0], Some([20, 0, 0]), t + 2);
+        let _ = sq.report_danger(3, [t as i32, 1, 0], Some([20, 0, 0]), Tick(t + 2));
     }
-    let status = sq.check(t, &[], &flank_spots(), SEED).unwrap();
+    let status = sq.check(Tick(t), &[], &flank_spots(), Seed(SEED)).unwrap();
     out.clear();
-    sq.orders_due(t, out);
+    sq.orders_due(Tick(t), out);
     (status, out.clone())
 }
 
 /// Runs the squad until a plan is active and orders are still on their way; the tick after.
-fn run_until_orders_in_flight(sq: &mut Squad) -> u32 {
+fn run_until_orders_in_flight(sq: &mut Squad) -> u64 {
     let mut out = Vec::new();
     for t in 0..200 {
         step(sq, t, &mut out);
@@ -70,7 +70,7 @@ fn squad_round_trip_continues_identically() {
         assert_eq!(ra, rb, "tick {t}");
         seen_orders += ra.1.len();
         if t == t0 + 20 {
-            assert!(a.signal(t) == b.signal(t));
+            assert!(a.signal(Tick(t)) == b.signal(Tick(t)));
         }
     }
     assert!(seen_orders > 0, "the restored orders arrive");
@@ -109,7 +109,7 @@ fn rejects(bad: &Squad) {
     assert!(s.pending_plan().is_none() && s.active_plan().is_none());
     assert!(s.orders.is_empty() && s.dangers.is_empty() && s.tactics.is_empty());
     // Still usable.
-    assert_eq!(s.check(0, &[], &[], 0), Ok(Status::NoPlan));
+    assert_eq!(s.check(Tick(0), &[], &[], Seed(0)), Ok(Status::NoPlan));
     assert!(load::<Squad>(&bytes).is_err());
 }
 
@@ -149,7 +149,7 @@ fn squad_rejects_invalid_state() {
             sender: 1,
             centre: [0; 3],
             shooter: None,
-            arrive_at: 0,
+            arrive_at: Tick(0),
         });
     }
     rejects(&s);
@@ -260,8 +260,8 @@ fn keeper_round_trip() {
     run_until_orders_in_flight(&mut sq);
     let goal = sq.active_plan().unwrap().goals[0].1;
     let mut k = GoalKeeper::new();
-    k.set(3, goal);
-    k.goal_postponed(5);
+    k.set(Tick(3), goal);
+    k.goal_postponed(Tick(5));
     k.suspend();
     let bytes = save(&k);
     assert_eq!(load::<GoalKeeper>(&bytes), Ok(k));
@@ -283,7 +283,7 @@ fn crew_config() -> CrewConfig {
 
 /// One crew tick: members walk one cell toward their goal every other tick, member 3
 /// postpones its goal now and then.
-fn crew_step(c: &mut Crew, t: u32, events: &mut Vec<CrewEvent>) -> Vec<CrewEvent> {
+fn crew_step(c: &mut Crew, t: u64, events: &mut Vec<CrewEvent>) -> Vec<CrewEvent> {
     for (id, ..) in MEMBERS {
         let g = c.squad().group();
         let at = g.get(g.index(id).unwrap()).unwrap().pos;
@@ -295,16 +295,17 @@ fn crew_step(c: &mut Crew, t: u32, events: &mut Vec<CrewEvent>) -> Vec<CrewEvent
             assert!(c.set_pos(id, [s(at[0], to[0]), s(at[1], to[1]), 0]));
         }
     }
-    c.tick(t, &[], &flank_spots(), SEED, events).unwrap();
+    c.tick(Tick(t), &[], &flank_spots(), Seed(SEED), events)
+        .unwrap();
     for (id, ..) in MEMBERS {
         let won = !(id == 3 && t % 7 < 3);
-        c.member_chose(id, t, won);
+        c.member_chose(id, Tick(t), won);
     }
     events.clone()
 }
 
 /// Runs the crew until a plan is active and orders are on their way; the next tick.
-fn crew_until_orders_in_flight(c: &mut Crew) -> u32 {
+fn crew_until_orders_in_flight(c: &mut Crew) -> u64 {
     let mut events = Vec::new();
     for t in 0..200 {
         crew_step(c, t, &mut events);
@@ -335,7 +336,7 @@ fn crew_round_trip_continues_identically() {
         let xa = crew_step(&mut a, t, &mut ea);
         let xb = crew_step(&mut b, t, &mut eb);
         assert_eq!(xa, xb, "tick {t}");
-        assert_eq!(a.member_inputs(2, t), b.member_inputs(2, t));
+        assert_eq!(a.member_inputs(2, Tick(t)), b.member_inputs(2, Tick(t)));
         seen += xa.len();
     }
     assert!(seen > 0);
@@ -368,7 +369,7 @@ fn crew_rejects(bad: &Crew) {
     ));
     assert!(c.seats.is_empty() && c.squad().group().is_empty());
     let mut events = Vec::new();
-    c.tick(0, &[], &[], 0, &mut events).unwrap();
+    c.tick(Tick(0), &[], &[], Seed(0), &mut events).unwrap();
     assert!(load::<Crew>(&bytes).is_err());
 }
 
@@ -411,7 +412,7 @@ fn hex_crew_round_trip() {
         assert!(a.add_member(flank_member(id, x, y)).is_some());
     }
     setup_flank(a.squad_mut(), 0);
-    a.observe(0, enemy(10, 20, 0, 0));
+    a.observe(Tick(0), enemy(10, 20, 0, Tick(0)));
     let mut events = Vec::new();
     for t in 0..10 {
         crew_step(&mut a, t, &mut events);
@@ -437,7 +438,7 @@ fn value_bytes_are_pinned() {
         start: Start::AfterTicks(4),
         slot: 2,
         plan: 7,
-        issued_at: 5,
+        issued_at: Tick(5),
         start_delay: 6,
     };
     let slot = Slot {
@@ -483,8 +484,8 @@ fn value_bytes_are_pinned() {
         Compare::Equal => "02",
         Compare::NotEqual => "03",
         Spot { pos: [1, 2, 3], tags: 4 } => "01000000020000000300000004000000",
-        goal => "020101000000feffffff030000000100000109000000010400000002070000000500000006000000",
-        Order { member: 3, goal } => "03000000020101000000feffffff030000000100000109000000010400000002070000000500000006000000",
+        goal => "020101000000feffffff03000000010000010900000001040000000207000000050000000000000006000000",
+        Order { member: 3, goal } => "03000000020101000000feffffff03000000010000010900000001040000000207000000050000000000000006000000",
         Channel::Shout { range: -9 } => "00f7ffffffffffffff",
         Channel::Radio { base: 2, per_unit: 1 } => "010200000001000000",
         Channel::None => "02",
@@ -497,7 +498,7 @@ fn value_bytes_are_pinned() {
         MemberState::Suspended => "01",
         MemberState::Gone => "02",
         Member { id: 1, pos: [2, 3, 4], roles: 5, skill: 6, state: MemberState::Suspended } => "01000000020000000300000004000000050000000601",
-        DangerReport { sender: 1, centre: [2, 3, 4], shooter: Some([5, 6, 7]), arrive_at: 8 } => "010000000200000003000000040000000105000000060000000700000008000000",
-        DangerReport { sender: 1, centre: [2, 3, 4], shooter: None, arrive_at: 8 } => "010000000200000003000000040000000008000000",
+        DangerReport { sender: 1, centre: [2, 3, 4], shooter: Some([5, 6, 7]), arrive_at: Tick(8) } => "01000000020000000300000004000000010500000006000000070000000800000000000000",
+        DangerReport { sender: 1, centre: [2, 3, 4], shooter: None, arrive_at: Tick(8) } => "01000000020000000300000004000000000800000000000000",
     );
 }

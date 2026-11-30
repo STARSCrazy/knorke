@@ -4,11 +4,7 @@
 
 use knorke_light2d::codec::MEDIUM_COUNT;
 use knorke_light2d::medium_table::{MediumDesc, MediumError, MediumPreset, MediumTable};
-use knorke_math::Vec3;
-
-fn c(r: f32, g: f32, b: f32) -> Vec3 {
-    Vec3::new(r, g, b)
-}
+use knorke_math::LinearRgba;
 
 #[test]
 fn a_new_table_holds_the_presets_then_dust() {
@@ -25,17 +21,23 @@ fn a_new_table_holds_the_presets_then_dust() {
 #[test]
 fn preset_values() {
     let dust = MediumPreset::Dust.desc();
-    assert_eq!(dust.color, c(0.55, 0.5, 0.42));
+    assert_eq!(dust.color, LinearRgba::rgb(0.55, 0.5, 0.42));
     // Extinctions per metre, tuned on smoke_demo and iso_night_demo.
     assert_eq!(dust.extinction, 0.5);
     assert_eq!(MediumPreset::Smoke.desc().extinction, 1.0);
     assert_eq!(MediumPreset::Soot.desc().extinction, 2.0);
     assert_eq!(MediumPreset::Steam.desc().extinction, 0.6);
     assert_eq!(MediumPreset::Fog.desc().extinction, 0.6);
-    assert_eq!(MediumPreset::Smoke.desc().color, c(0.35, 0.35, 0.35));
-    assert_eq!(MediumPreset::Soot.desc().color.y, 0.05);
-    assert_eq!(MediumPreset::Steam.desc().color.z, 0.95);
-    assert_eq!(MediumPreset::Fog.desc().color, c(0.9, 0.9, 0.9));
+    assert_eq!(
+        MediumPreset::Smoke.desc().color,
+        LinearRgba::rgb(0.35, 0.35, 0.35)
+    );
+    assert_eq!(MediumPreset::Soot.desc().color.g, 0.05);
+    assert_eq!(MediumPreset::Steam.desc().color.b, 0.95);
+    assert_eq!(
+        MediumPreset::Fog.desc().color,
+        LinearRgba::rgb(0.9, 0.9, 0.9)
+    );
     // Henyey-Greenstein g.
     assert_eq!(dust.anisotropy, 0.5);
     assert_eq!(MediumPreset::Smoke.desc().anisotropy, 0.3);
@@ -47,15 +49,18 @@ fn preset_values() {
 #[test]
 fn set_replaces_an_entry() {
     let mut t = MediumTable::new();
-    let green = MediumDesc::new(c(0.2, 0.9, 0.1), 0.5, 0.0);
+    let green = MediumDesc::new(LinearRgba::rgb(0.2, 0.9, 0.1), 0.5, 0.0);
     t.set(15, green).unwrap();
     assert_eq!(*t.get(15).unwrap(), green);
     assert_eq!(*t.get(14).unwrap(), MediumPreset::Dust.desc());
     // The limits are valid.
-    t.set(0, MediumDesc::new(c(0.0, 1.0, 0.0), 0.0, 0.9))
+    t.set(0, MediumDesc::new(LinearRgba::rgb(0.0, 1.0, 0.0), 0.0, 0.9))
         .unwrap();
-    t.set(0, MediumDesc::new(c(0.0, 1.0, 0.0), 0.0, -0.9))
-        .unwrap();
+    t.set(
+        0,
+        MediumDesc::new(LinearRgba::rgb(0.0, 1.0, 0.0), 0.0, -0.9),
+    )
+    .unwrap();
 }
 
 #[test]
@@ -81,9 +86,9 @@ fn invalid_input_names_the_field_and_changes_nothing() {
         for channel in 0..3 {
             let mut bad = fog;
             match channel {
-                0 => bad.color.x = v,
-                1 => bad.color.y = v,
-                _ => bad.color.z = v,
+                0 => bad.color.r = v,
+                1 => bad.color.g = v,
+                _ => bad.color.b = v,
             }
             let e = t.set(3, bad).unwrap_err();
             assert!(e.to_string().contains("color"), "{v}: {e}");

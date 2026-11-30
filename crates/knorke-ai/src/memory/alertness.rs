@@ -1,4 +1,6 @@
 // Ported from Sagax (https://github.com/STARSCrazy/sagax), revision fab00c0, crates/sagax-decide/src/memory/alertness.rs.
+use knorke_observe::{Inspect, Violations, Visitor};
+use knorke_types::Tick;
 
 /// Most thresholds an [`AlertConfig`] can hold.
 const MAX_LEVELS: usize = 8;
@@ -26,17 +28,17 @@ pub struct AlertConfig {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(C)]
 pub struct Alertness {
-    value: u32,
-    last: u32,
-    last_stimulus: u32,
-    level: u8,
+    pub(super) value: u32,
+    last: Tick,
+    last_stimulus: Tick,
+    pub(super) level: u8,
 }
 
 impl Alertness {
     /// Applies the decay owed up to `now` (as [`update`](Self::update) does),
     /// adds `amount` (capped at `cfg.max`) and notes the time. The level is
     /// not changed here: call [`update`](Self::update) to get it.
-    pub fn stimulus(&mut self, amount: u32, now: u32, cfg: &AlertConfig) {
+    pub fn stimulus(&mut self, amount: u32, now: Tick, cfg: &AlertConfig) {
         self.decay(now, cfg);
         self.value = self.value.saturating_add(amount).min(cfg.max);
         self.last_stimulus = now;
@@ -44,13 +46,13 @@ impl Alertness {
 
     /// Loses the value owed for the ticks since the last decay that lie after
     /// the hold (`last_stimulus + hold`), and sets `last = now`.
-    fn decay(&mut self, now: u32, cfg: &AlertConfig) {
-        let since_last = now.wrapping_sub(self.last);
+    fn decay(&mut self, now: Tick, cfg: &AlertConfig) {
+        let since_last = now.age(self.last);
         let after_hold = now
-            .wrapping_sub(self.last_stimulus)
-            .saturating_sub(cfg.hold);
+            .age(self.last_stimulus)
+            .saturating_sub(u64::from(cfg.hold));
         let ticks = since_last.min(after_hold);
-        let lost = u64::from(cfg.decay_per_tick) * u64::from(ticks);
+        let lost = u64::from(cfg.decay_per_tick).saturating_mul(ticks);
         self.value = u64::from(self.value).saturating_sub(lost) as u32;
         self.last = now;
     }
@@ -61,7 +63,7 @@ impl Alertness {
     /// threshold minus `hysteresis` is still met (a level above `cfg.count`
     /// is first cut back to `cfg.count`). Returns `(from, to)` if the level
     /// changed.
-    pub fn update(&mut self, now: u32, cfg: &AlertConfig) -> Option<(u8, u8)> {
+    pub fn update(&mut self, now: Tick, cfg: &AlertConfig) -> Option<(u8, u8)> {
         self.decay(now, cfg);
 
         let n = (cfg.count as usize).min(MAX_LEVELS);
@@ -102,6 +104,50 @@ impl Alertness {
 // `value_bytes::value_bytes_are_pinned`.
 knorke_types::by_fields! {
     Alertness { value, last, last_stimulus, level };
+}
+
+// --- Invariant and inspection (ADR 0010, ADR 0007) -----------------------------------------
+
+/// Reports an alertness above `cfg.max`, at a level beyond `cfg.count` (at most 8)
+/// thresholds, or updated or stimulated after `now`
+/// ([`ALERTNESS_INVALID`](crate::invariants::ALERTNESS_INVALID)). [`Alertness::stimulus`]
+/// caps the value and [`Alertness::update`] the level, so both hold while the value is driven
+/// with `cfg`; a changed configuration or a hand-made snapshot can break them. Both calls
+/// stamp the `now` they are given. Register with
+/// `Invariants::add(ALERTNESS_INVALID, every, ...)`.
+pub fn check_alertness(a: &Alertness, cfg: &AlertConfig, now: Tick, v: &mut Violations<'_>) {
+    if a.last > now || a.last_stimulus > now {
+        v.report(
+            format!(
+                "alertness updated at {}, stimulated at {}, after {now}",
+                a.last, a.last_stimulus
+            ),
+            None,
+        );
+    }
+    if a.value > cfg.max {
+        v.report(
+            format!("alertness {} above its maximum {}", a.value, cfg.max),
+            None,
+        );
+    }
+    let levels = cfg.count.min(MAX_LEVELS as u32);
+    if u32::from(a.level) > levels {
+        v.report(
+            format!("alertness level {} beyond {levels} thresholds", a.level),
+            None,
+        );
+    }
+}
+
+/// Value, level, the time of the last update and of the last stimulus.
+impl Inspect for Alertness {
+    fn inspect(&self, v: &mut dyn Visitor) {
+        v.field("value", self.value);
+        v.field("level", self.level);
+        v.field("last", self.last);
+        v.field("last_stimulus", self.last_stimulus);
+    }
 }
 
 #[cfg(test)]

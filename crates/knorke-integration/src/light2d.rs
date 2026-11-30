@@ -15,9 +15,7 @@
 //! ([`Light2dSettings::post`], `output.scene_color_space`) is the composite's input colour space
 //! as well, so scene colours are decoded exactly once.
 
-use std::borrow::Cow;
-
-use knorke_gpu::{CommandBuffer, Gpu, TextureRef};
+use knorke_gpu::{CommandBuffer, Gpu, ShaderPacks, TextureRef};
 use knorke_light2d::Projection;
 use knorke_light2d::composite::InputColorSpace;
 use knorke_light2d::frame_warnings::{Warning, WarningSet};
@@ -27,7 +25,7 @@ use knorke_light2d::ring_light::{MAX_RING_LIGHTS, RingLight};
 use knorke_light2d::settings::LightSettings;
 use knorke_post::pass::{PostFrame, PostRenderer, Prepared as PostPrepared};
 use knorke_post::settings::{ColorSpace, PostSettings};
-use knorke_post::shockwave::{MAX_SHOCKWAVES, Projection as PostProjection, ShockwaveFrame};
+use knorke_post::shockwave::{MAX_SHOCKWAVES, ShockwaveFrame};
 use knorke_types::{Diagnostic, DiagnosticCode};
 
 use crate::layers::Layers;
@@ -88,19 +86,9 @@ pub struct Light2dFrame<'a> {
     /// Animation time in seconds, from the host's tick.
     pub time: f64,
     /// The shockwaves culled for this frame (`knorke_post::shockwave::collect_shockwaves`) with
-    /// the projection they were culled under ([`post_projection`] of `projection`): the
-    /// distortion goes to the post pass, the ring lights into the light buffer.
-    pub shockwaves: Option<(&'a PostProjection, &'a ShockwaveFrame)>,
-}
-
-/// The output crate's copy of a projection (the crates share no type, ADR 0014).
-pub fn post_projection(p: &Projection) -> PostProjection {
-    PostProjection {
-        origin: p.origin.raw(),
-        x_axis: p.x_axis,
-        y_axis: p.y_axis,
-        z_axis: p.z_axis,
-    }
+    /// the projection they were culled under (usually `projection`): the distortion goes to
+    /// the post pass, the ring lights into the light buffer.
+    pub shockwaves: Option<(&'a Projection, &'a ShockwaveFrame)>,
 }
 
 // Both crates size their wave arrays by the same Chiaro constant.
@@ -173,16 +161,20 @@ pub struct Light2dRenderer<'d> {
     rings: [RingLight; MAX_RING_LIGHTS],
 }
 
+/// The shader packs [`Light2dRenderer::new`] needs, by file stem (`<stem>.<format>.kpak`,
+/// ADR 0014 §3).
+pub const SHADER_PACKS: [&str; 3] = ["knorke-gpu", "knorke-light2d", "knorke-post"];
+
 impl<'d> Light2dRenderer<'d> {
-    /// Both renderers from one shader pack (`knorke-chiaro.<format>.kpak`).
+    /// Both renderers from the shader packs `knorke-gpu`, `knorke-light2d` and `knorke-post`
+    /// (ADR 0014 §3).
     ///
     /// # Errors
-    /// The pack is invalid or misses a shader of a stage.
-    pub fn new(gpu: Gpu<'d>, pack: impl Into<Cow<'static, [u8]>>) -> Result<Self, Diagnostic> {
-        let pack = pack.into();
+    /// The device does not take the packs' format, or a shader of a stage is missing.
+    pub fn new(gpu: Gpu<'d>, packs: ShaderPacks) -> Result<Self, Diagnostic> {
         Ok(Self {
-            plan: PassPlan::new(gpu, pack.clone())?,
-            post: PostRenderer::new(gpu, pack)?,
+            plan: PassPlan::new(gpu, packs.clone())?,
+            post: PostRenderer::new(gpu, packs)?,
             rings: [RingLight::default(); MAX_RING_LIGHTS],
         })
     }
@@ -300,7 +292,7 @@ mod tests {
             wave(60.0, 1.0, 0.5),
         ])
         .unwrap();
-        let p = post_projection(&Projection::default());
+        let p = Projection::default();
         let mut frame = ShockwaveFrame::default();
         collect_shockwaves(&list, &p, 128, 96, &mut frame);
         let mut out = [RingLight::default(); MAX_RING_LIGHTS];

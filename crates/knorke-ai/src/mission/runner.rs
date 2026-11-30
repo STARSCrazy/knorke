@@ -1,13 +1,13 @@
 // Ported from Sagax (https://github.com/STARSCrazy/sagax), revision fab00c0, crates/sagax-decide/src/mission/runner.rs.
 //! Running a plan: [`Mission`] and its tick.
 
-use knorke_observe::{NoopSink, Sink};
-use knorke_types::{Reader, SnapshotError, SnapshotValue, Writer};
+use knorke_observe::{Inspect, NoopSink, Sink, Violations, Visitor};
+use knorke_types::{Reader, SnapshotError, SnapshotValue, Tick, Writer};
 
 use super::rules::{BuiltInRules, FailCtx, MissionRules, PlanCtx};
 use super::types::{
     Action, BreakReason, Fail, Leeway, MAX_EVENTS, MissionConfig, MissionError, MissionEvent,
-    MissionTrace, Motive, Plan, StepKind, Where,
+    MissionTrace, Motive, MotiveKind, Plan, StepKind, Where,
 };
 use crate::memory::{Fact, Knowledge, Metric, Pos, dist_pos, limit, points_around};
 
@@ -23,6 +23,9 @@ pub use replan::{
 };
 use replan::{MAX_BUILT_IN_STEPS, Replan};
 
+#[cfg(test)]
+#[path = "invariant_tests.rs"]
+mod invariant_tests;
 #[cfg(test)]
 #[path = "snapshot_tests.rs"]
 mod snapshot_tests;
@@ -65,7 +68,7 @@ struct StepState {
     /// Index of the step in the plan.
     index: usize,
     /// When the step began.
-    begun_at: u32,
+    begun_at: Tick,
     /// Where the character stood when the step began (internal coordinates).
     here: Pos,
     /// The search point the step is going to (a counter, cycled).
@@ -77,7 +80,7 @@ struct StepState {
 /// What the tick sees: time, the character and what it knows.
 #[derive(Clone, Copy)]
 struct View<'k> {
-    now: u32,
+    now: Tick,
     /// The character's position (internal coordinates).
     pos: Pos,
     knowledge: &'k Knowledge,
@@ -261,7 +264,7 @@ impl Mission {
     /// what it knows (`knowledge`) and the game's condition bits for it
     /// (`flags`, built from that knowledge). [`Mission::tick_with`] with
     /// [`BuiltInRules`].
-    pub fn tick(&mut self, now: u32, pos: Pos, knowledge: &Knowledge, flags: u64) -> Output<'_> {
+    pub fn tick(&mut self, now: Tick, pos: Pos, knowledge: &Knowledge, flags: u64) -> Output<'_> {
         self.tick_with(now, pos, knowledge, flags, &mut BuiltInRules)
     }
 
@@ -326,7 +329,7 @@ impl Mission {
     /// [`Mission::detour`].
     pub fn tick_with(
         &mut self,
-        now: u32,
+        now: Tick,
         pos: Pos,
         knowledge: &Knowledge,
         flags: u64,
@@ -347,7 +350,7 @@ impl Mission {
     /// that check; the actions and events are the same with any sink.
     pub fn tick_traced<S: Sink<MissionTrace>>(
         &mut self,
-        now: u32,
+        now: Tick,
         pos: Pos,
         knowledge: &Knowledge,
         flags: u64,
@@ -586,14 +589,14 @@ impl Mission {
     }
 
     fn step_done(&self, kind: StepKind, action: Action, view: View<'_>) -> bool {
-        let elapsed = view.now.wrapping_sub(self.step.begun_at);
+        let elapsed = view.now.age(self.step.begun_at);
         match kind {
             StepKind::GoTo(_) => match action {
                 Action::GoTo(p) => self.arrived(view.pos, p),
                 _ => false,
             },
-            StepKind::Wait(ticks) | StepKind::Search { ticks, .. } => elapsed >= ticks,
-            StepKind::Pause => elapsed >= self.config.pause_ticks,
+            StepKind::Wait(ticks) | StepKind::Search { ticks, .. } => elapsed >= u64::from(ticks),
+            StepKind::Pause => elapsed >= u64::from(self.config.pause_ticks),
             StepKind::Follow(_) | StepKind::Hold(_) => false,
             StepKind::WaitFor { subject, radius } => self
                 .subject_pos(subject, view)
@@ -814,6 +817,76 @@ impl Mission {
             },
             Action::None | Action::Wait | Action::Wander => action,
         }
+    }
+}
+
+// --- Invariant and inspection (ADR 0010, ADR 0007) -----------------------------------------
+
+/// Reports a mission that breaks a rule of its state
+/// ([`MISSION_INVALID`](crate::invariants::MISSION_INVALID)): the cross-field rules restore
+/// checks (a held plan has steps, the running step and the search counters lie in the plan
+/// and the search pattern, an activity that needs a plan has one, the running option exists,
+/// a detour resumes a plan, wandering or nothing), at most [`MAX_EVENTS`] events, and no step,
+/// detour or lost-subject search begun after `now` (each is stamped with the `now` of the
+/// tick that began it). Ticking keeps all of them. Register with
+/// `Invariants::add(MISSION_INVALID, every, ...)`.
+pub fn check_mission(m: &Mission, now: Tick, v: &mut Violations<'_>) {
+    let (step, detour) = (m.step.begun_at, m.detour.latest_stamp());
+    if step > now || detour > now {
+        v.report(
+            format!("step begun at {step}, detour at {detour}, after {now}"),
+            None,
+        );
+    }
+    match m.check() {
+        Ok(()) => {}
+        Err(SnapshotError::Invalid(what)) => v.report(what, None),
+        Err(e) => v.report(format!("{e:?}"), None),
+    }
+    if m.events.len() > MAX_EVENTS {
+        v.report(
+            format!("{} events, limit {MAX_EVENTS}", m.events.len()),
+            None,
+        );
+    }
+}
+
+/// Motive, activity, whether a plan is held, its step count and repeat flag, the running step
+/// and option, and how many events the last tick had.
+impl Inspect for Mission {
+    fn inspect(&self, v: &mut dyn Visitor) {
+        v.field(
+            "motive",
+            match self.motive.kind {
+                MotiveKind::Guard => "guard",
+                MotiveKind::Defeat => "defeat",
+                MotiveKind::Reach => "reach",
+                MotiveKind::Custom(_) => "custom",
+            },
+        );
+        v.field(
+            "activity",
+            match self.activity {
+                Activity::Idle => "idle",
+                Activity::Plan => "plan",
+                Activity::Wander => "wander",
+                Activity::Detour => "detour",
+                Activity::Returning => "returning",
+            },
+        );
+        v.field("has_plan", self.has_plan);
+        if self.has_plan {
+            v.field("steps", self.plan.steps().len());
+            v.field("repeat", self.plan.repeat);
+        }
+        if let Some(i) = self.step_index() {
+            v.field("step", i);
+            v.field("step_begun_at", self.step.begun_at);
+        }
+        if let Some(o) = self.running_option {
+            v.field("option", o);
+        }
+        v.field("events", self.events.len());
     }
 }
 

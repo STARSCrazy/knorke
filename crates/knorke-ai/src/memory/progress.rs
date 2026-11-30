@@ -1,4 +1,5 @@
 // Ported from Sagax (https://github.com/STARSCrazy/sagax), revision fab00c0, crates/sagax-decide/src/memory/progress.rs.
+use knorke_types::Tick;
 /// Progress toward a goal: the best (smallest) value reached so far and when.
 ///
 /// Typically the value is the distance to a target. "Lost" is not here: it
@@ -10,14 +11,14 @@ pub struct Progress {
     /// Smallest value reached so far.
     pub best: i32,
     /// Time the best value was reached (or the check began).
-    pub since: u32,
+    pub since: Tick,
     /// 0 until [`Progress::start`].
     pub started: u8,
 }
 
 impl Progress {
     /// Starts (or restarts) the check from `value` at `now`.
-    pub fn start(&mut self, value: i32, now: u32) {
+    pub fn start(&mut self, value: i32, now: Tick) {
         *self = Self {
             best: value,
             since: now,
@@ -29,7 +30,7 @@ impl Progress {
     /// best so far, that counts as progress: `best` and `since` are updated
     /// and true is returned. Otherwise nothing changes (false). Before
     /// [`Progress::start`] nothing changes and false is returned.
-    pub fn update(&mut self, value: i32, now: u32, min_gain: i32) -> bool {
+    pub fn update(&mut self, value: i32, now: Tick, min_gain: i32) -> bool {
         if self.started == 0 {
             return false;
         }
@@ -43,8 +44,8 @@ impl Progress {
 
     /// True if the last progress is at least `limit` old. Does not change
     /// anything. Never started: false.
-    pub fn stalled(&self, now: u32, limit: u32) -> bool {
-        self.started != 0 && now.wrapping_sub(self.since) >= limit
+    pub fn stalled(&self, now: Tick, limit: u32) -> bool {
+        self.started != 0 && now.age(self.since) >= u64::from(limit)
     }
 
     /// Back to never started.

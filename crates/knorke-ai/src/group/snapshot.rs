@@ -6,7 +6,7 @@
 //! restored into any object (one built with the same config allocates nothing). Scratch
 //! buffers are not saved.
 
-use knorke_types::{Reader, SnapshotError, SnapshotValue, Writer, by_fields, by_tag};
+use knorke_types::{Reader, SnapshotError, SnapshotValue, Tick, Writer, by_fields, by_tag};
 
 use super::crew::{Crew, Seat};
 use super::keeper::GoalKeeper;
@@ -289,8 +289,8 @@ impl SnapshotValue for Plan {
             tactic: 0,
             target: None,
             goals: Vec::new(),
-            made_at: 0,
-            active_at: 0,
+            made_at: Tick::ZERO,
+            active_at: Tick::ZERO,
         };
         p.get_into(r)?;
         Ok(p)
@@ -351,10 +351,10 @@ impl SnapshotValue for Active {
                 tactic: 0,
                 target: None,
                 goals: Vec::new(),
-                made_at: 0,
-                active_at: 0,
+                made_at: Tick::ZERO,
+                active_at: Tick::ZERO,
             },
-            since: 0,
+            since: Tick::ZERO,
             signal_at: None,
             arrived: Vec::new(),
             broken: Vec::new(),

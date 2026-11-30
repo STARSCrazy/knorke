@@ -81,6 +81,25 @@ impl Hasher for StableHasher {
 /// presentation code. Not for simulation state (see the module documentation).
 pub type StableState = BuildHasherDefault<StableHasher>;
 
+/// SplitMix64 finaliser (Steele, Lea, Flood 2014): a bijection on `u64` that spreads every
+/// input bit over the output. The building block for integer hashes that turn a position,
+/// index or tick into a random value: mix the inputs into one `u64` (each user keeps its own
+/// mixing, images and replays depend on it), then call this. Same everywhere, `const`.
+#[inline]
+#[must_use]
+pub const fn splitmix64(mut z: u64) -> u64 {
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+/// The top 24 bits of `bits` as a float in `[0, 1)`: every value is exact in `f32`.
+#[inline]
+#[must_use]
+pub fn unit_f32(bits: u64) -> f32 {
+    (bits >> 40) as f32 / (1u64 << 24) as f32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -88,6 +107,14 @@ mod tests {
 
     fn h(v: impl Hash) -> u64 {
         StableState::default().hash_one(v)
+    }
+
+    #[test]
+    fn splitmix_and_unit_are_frozen() {
+        // Changing these changes particles, light flicker and every seed derivation.
+        assert_eq!(splitmix64(0x9E37_79B9_7F4A_7C15), 0xE220_A839_7B1D_CDAF);
+        assert_eq!(unit_f32(0), 0.0);
+        assert_eq!(unit_f32(u64::MAX), 1.0 - 1.0 / (1u64 << 24) as f32);
     }
 
     #[test]

@@ -4,6 +4,7 @@
 use super::test_support::*;
 use super::*;
 use crate::memory::{Metric, Pos, ZeroCapacity};
+use knorke_types::{Seed, Tick};
 
 fn member(id: u32) -> Member {
     Member {
@@ -436,9 +437,9 @@ fn skill_table_from_config() {
     sq.set_target_kind(ENEMY);
     assert!(sq.set_leader(1));
     sq.add_tactic(tactics::rush());
-    see(&mut sq, 10, 20, 0, 0);
-    sq.plan(100, &[], &[], 0).unwrap().unwrap();
-    assert_eq!(sq.pending_plan().unwrap().active_at, 107);
+    see(&mut sq, 10, 20, 0, Tick(0));
+    sq.plan(Tick(100), &[], &[], Seed(0)).unwrap().unwrap();
+    assert_eq!(sq.pending_plan().unwrap().active_at, Tick(107));
 }
 
 /// The scoring row of a squad with `roles`, one member per entry of
@@ -461,7 +462,7 @@ fn row_with(roles: Option<RoleCounts>, members: &[u32], extra_block: &[i32]) -> 
     }
     sq.set_target_kind(ENEMY);
     assert!(sq.set_extra_columns(extra_block.len()));
-    see(&mut sq, 10, 7, 0, 0);
+    see(&mut sq, 10, 7, 0, Tick(0));
     let fact = *sq.knowledge().iter().next().unwrap();
     let mut extra = vec![0; extra_block.len()];
     extra.extend_from_slice(extra_block);
@@ -469,7 +470,7 @@ fn row_with(roles: Option<RoleCounts>, members: &[u32], extra_block: &[i32]) -> 
     sq.row_into(
         &mut BuiltInRules,
         &mut row,
-        0,
+        Tick(0),
         [0; 3],
         Some(&fact),
         Some(1),
@@ -527,14 +528,14 @@ fn weak_squad_does_not_know_flank() {
     let mut sq = squad_of(Metric::Euclid, &four());
     let rush = sq.add_tactic(tactics::rush());
     let flank = sq.add_tactic(tactics::flank(2, 4));
-    see(&mut sq, 10, 20, 0, 0);
+    see(&mut sq, 10, 20, 0, Tick(0));
     sq.set_skill(0);
     for seed in 0..32 {
-        sq.plan(0, &[], &[], seed).unwrap().unwrap();
+        sq.plan(Tick(0), &[], &[], Seed(seed)).unwrap().unwrap();
         assert_eq!(sq.pending_plan().unwrap().tactic, rush);
     }
     sq.set_skill(255);
-    sq.plan(0, &[], &[], 0).unwrap().unwrap();
+    sq.plan(Tick(0), &[], &[], Seed(0)).unwrap().unwrap();
     assert_eq!(sq.pending_plan().unwrap().tactic, flank);
 }
 
@@ -545,10 +546,10 @@ fn elite_picks_best() {
     sq.add_tactic(tactics::formation(Shape::Line, 2));
     sq.add_tactic(tactics::focus());
     let flank = sq.add_tactic(tactics::flank(3, 4));
-    see(&mut sq, 10, 20, 0, 0);
+    see(&mut sq, 10, 20, 0, Tick(0));
     sq.set_skill(255);
     for seed in 0..32 {
-        sq.plan(0, &[], &[], seed).unwrap().unwrap();
+        sq.plan(Tick(0), &[], &[], Seed(seed)).unwrap().unwrap();
         let p = sq.pending_plan().unwrap();
         assert_eq!((p.tactic, p.target), (flank, Some(10)));
     }
@@ -565,7 +566,7 @@ fn weak_pick_is_seeded_and_repeatable() {
                 ..tactics::rush()
             });
         }
-        see(&mut sq, 10, 20, 0, 0);
+        see(&mut sq, 10, 20, 0, Tick(0));
         sq.set_skill(0);
         sq
     };
@@ -573,8 +574,8 @@ fn weak_pick_is_seeded_and_repeatable() {
     let mut b = build();
     let mut seen = [false; 4];
     for seed in 0..64 {
-        a.plan(7, &[], &[], seed).unwrap().unwrap();
-        b.plan(7, &[], &[], seed).unwrap().unwrap();
+        a.plan(Tick(7), &[], &[], Seed(seed)).unwrap().unwrap();
+        b.plan(Tick(7), &[], &[], Seed(seed)).unwrap().unwrap();
         let (pa, pb) = (a.pending_plan().unwrap(), b.pending_plan().unwrap());
         assert_eq!((pa.tactic, &pa.goals), (pb.tactic, &pb.goals));
         seen[pa.tactic] = true;
@@ -620,7 +621,7 @@ fn assign_roles_first_then_distance() {
     );
     sq.add_tactic(t);
     sq.set_skill(255);
-    let id = sq.plan(0, &[], &[], 0).unwrap().unwrap();
+    let id = sq.plan(Tick(0), &[], &[], Seed(0)).unwrap().unwrap();
     let p = sq.pending_plan().unwrap();
     assert_eq!(p.id, id);
     let got: Vec<(u32, u8)> = p.goals.iter().map(|(m, g)| (*m, g.slot)).collect();
@@ -637,10 +638,10 @@ fn assign_roles_first_then_distance() {
 fn assign_skips_suspended() {
     let mut sq = squad_of(Metric::Euclid, &four());
     sq.add_tactic(tactics::rush());
-    see(&mut sq, 10, 20, 0, 0);
+    see(&mut sq, 10, 20, 0, Tick(0));
     sq.group_mut().suspend(2);
     sq.group_mut().set_gone(3);
-    sq.plan(0, &[], &[], 0).unwrap().unwrap();
+    sq.plan(Tick(0), &[], &[], Seed(0)).unwrap().unwrap();
     // Nearest the wish point (the target's front) first.
     let ids: Vec<u32> = sq
         .pending_plan()
@@ -659,14 +660,14 @@ fn target_only_from_leader_memory() {
     sq.add_tactic(tactics::focus());
     sq.set_skill(255);
     // Nothing known: no plan with a target is possible.
-    assert_eq!(sq.plan(0, &[], &[], 0), Ok(None));
+    assert_eq!(sq.plan(Tick(0), &[], &[], Seed(0)), Ok(None));
     assert!(sq.pending_plan().is_none());
     // Enemy 11 stands right next to the group in the caller's world, but
     // the leader knows only enemy 10 (and a noise of 11, another kind).
     let _caller_world = [(10u32, [30, 0, 0]), (11u32, [2, 0, 0])];
-    see(&mut sq, 10, 30, 0, 0);
+    see(&mut sq, 10, 30, 0, Tick(0));
     sq.knowledge_mut().learn(
-        0,
+        Tick(0),
         Fact {
             subject: 11,
             kind: ENEMY + 1,
@@ -675,7 +676,7 @@ fn target_only_from_leader_memory() {
         },
     );
     for seed in 0..16 {
-        sq.plan(0, &[], &[], seed).unwrap().unwrap();
+        sq.plan(Tick(0), &[], &[], Seed(seed)).unwrap().unwrap();
         assert_eq!(sq.pending_plan().unwrap().target, Some(10));
     }
 }
@@ -691,17 +692,17 @@ fn per_target_scoring() {
     let f = sq.add_tactic(focus);
     sq.set_skill(255);
     assert!(sq.set_extra_columns(1));
-    see(&mut sq, 10, 60, 0, 0);
-    see(&mut sq, 11, 20, 0, 0);
+    see(&mut sq, 10, 60, 0, Tick(0));
+    see(&mut sq, 11, 20, 0, Tick(0));
     // Rows: no target, then the targets in memory order (10, 11).
-    sq.plan(0, &[0, 5, 2], &[], 0).unwrap().unwrap();
+    sq.plan(Tick(0), &[0, 5, 2], &[], Seed(0)).unwrap().unwrap();
     let p = sq.pending_plan().unwrap();
     assert_eq!((p.tactic, p.target), (f, Some(11)));
     // The nearer one is now too strong.
-    sq.plan(0, &[0, 5, 9], &[], 0).unwrap().unwrap();
+    sq.plan(Tick(0), &[0, 5, 9], &[], Seed(0)).unwrap().unwrap();
     assert_eq!(sq.pending_plan().unwrap().target, Some(10));
     // Plain distance: the nearer target wins on equal strength.
-    sq.plan(0, &[0, 5, 5], &[], 0).unwrap().unwrap();
+    sq.plan(Tick(0), &[0, 5, 5], &[], Seed(0)).unwrap().unwrap();
     assert_eq!(sq.pending_plan().unwrap().target, Some(11));
 }
 
@@ -716,10 +717,12 @@ fn isolate_picks_farthest_from_friends() {
     sq.add_tactic(iso);
     sq.set_skill(255);
     assert!(sq.set_extra_columns(1));
-    see(&mut sq, 10, 20, 0, 0);
-    see(&mut sq, 11, 22, 0, 0);
-    see(&mut sq, 12, 20, 30, 0);
-    sq.plan(0, &[0, 2, 2, 30], &[], 0).unwrap().unwrap();
+    see(&mut sq, 10, 20, 0, Tick(0));
+    see(&mut sq, 11, 22, 0, Tick(0));
+    see(&mut sq, 12, 20, 30, Tick(0));
+    sq.plan(Tick(0), &[0, 2, 2, 30], &[], Seed(0))
+        .unwrap()
+        .unwrap();
     let p = sq.pending_plan().unwrap();
     assert_eq!(p.target, Some(12));
     // Hold between 12 and its nearest friend 10; the rest attack.
@@ -755,8 +758,8 @@ fn hex_assign_same_as_square_shape() {
         sq.add_tactic(tactics::formation(Shape::Line, 2));
         sq.add_tactic(tactics::rush());
         sq.set_skill(255);
-        see(&mut sq, 10, 20, 0, 0);
-        sq.plan(0, &[], &[], 0).unwrap().unwrap();
+        see(&mut sq, 10, 20, 0, Tick(0));
+        sq.plan(Tick(0), &[], &[], Seed(0)).unwrap().unwrap();
         got.push(slots_of(&sq));
     }
     assert_eq!(got[0], got[1]);
@@ -772,8 +775,8 @@ fn flank_spreads_over_sides() {
     let mut sq = squad_of(Metric::Euclid, &four());
     sq.add_tactic(tactics::flank(3, 4));
     sq.set_skill(255);
-    see(&mut sq, 10, 20, 0, 0);
-    sq.plan(0, &[], &[], 0).unwrap().unwrap();
+    see(&mut sq, 10, 20, 0, Tick(0));
+    sq.plan(Tick(0), &[], &[], Seed(0)).unwrap().unwrap();
     let mut per_slot = [0; 3];
     for (_, slot, _) in slots_of(&sq) {
         per_slot[usize::from(slot)] += 1;
@@ -787,17 +790,17 @@ fn fall_back_without_target_moves_away_from_danger() {
     let fb = sq.add_tactic(tactics::fall_back());
     sq.set_skill(255);
     // No losses: fall back scores 0, nothing else known.
-    assert_eq!(sq.plan(0, &[], &[], 0), Ok(None));
+    assert_eq!(sq.plan(Tick(0), &[], &[], Seed(0)), Ok(None));
     sq.group_mut().set_gone(3);
     sq.group_mut().set_gone(4);
     // No target, no danger: stay at the leader.
-    sq.plan(0, &[], &[], 0).unwrap().unwrap();
+    sq.plan(Tick(0), &[], &[], Seed(0)).unwrap().unwrap();
     let p = sq.pending_plan().unwrap();
     assert_eq!((p.tactic, p.target), (fb, None));
     assert!(p.goals.iter().all(|(_, g)| g.pos == Some([0, 0, 0])));
     // A danger area to +x: retreat to -x behind the leader.
     sq.areas_mut().add(
-        0,
+        Tick(0),
         Area {
             pos: [20, 0, 0],
             radius: 3,
@@ -805,13 +808,13 @@ fn fall_back_without_target_moves_away_from_danger() {
             ..Area::default()
         },
     );
-    sq.plan(1, &[], &[], 0).unwrap().unwrap();
+    sq.plan(Tick(1), &[], &[], Seed(0)).unwrap().unwrap();
     let p = sq.pending_plan().unwrap();
     assert_eq!(p.goals[0].1.pos, Some([-tactics::FALL_BACK_DIST, 0, 0]));
     assert_eq!(p.goals[0].1.kind, GoalKind::Retreat);
     // A known enemy to +y beats the area as the nearest threat.
-    see(&mut sq, 10, 0, 5, 1);
-    sq.plan(2, &[], &[], 0).unwrap().unwrap();
+    see(&mut sq, 10, 0, 5, Tick(1));
+    sq.plan(Tick(2), &[], &[], Seed(0)).unwrap().unwrap();
     let p = sq.pending_plan().unwrap();
     assert_eq!(p.target, None);
     assert_eq!(p.goals[0].1.pos, Some([0, -tactics::FALL_BACK_DIST, 0]));
@@ -831,8 +834,8 @@ fn weak_spot_error_seeded() {
         let mut sq = squad_of(Metric::Euclid, &[(1, 0, 0, 0)]);
         sq.add_tactic(tactics::rush());
         sq.set_skill(skill);
-        see(&mut sq, 10, 20, 0, 0);
-        sq.plan(3, &[], &spots, seed).unwrap().unwrap();
+        see(&mut sq, 10, 20, 0, Tick(0));
+        sq.plan(Tick(3), &[], &spots, Seed(seed)).unwrap().unwrap();
         sq.pending_plan().unwrap().goals[0].1.pos.unwrap()
     };
     let mut ranks = [false; 6];
@@ -850,13 +853,17 @@ fn weak_spot_error_seeded() {
 fn plan_ids_increase_and_stamp_time() {
     let mut sq = squad_of(Metric::Euclid, &four());
     sq.add_tactic(tactics::rush());
-    see(&mut sq, 10, 20, 0, 0);
-    let a = sq.plan(0, &[], &[], 0).unwrap().unwrap();
-    let b = sq.plan(5, &[], &[], 0).unwrap().unwrap();
+    see(&mut sq, 10, 20, 0, Tick(0));
+    let a = sq.plan(Tick(0), &[], &[], Seed(0)).unwrap().unwrap();
+    let b = sq.plan(Tick(5), &[], &[], Seed(0)).unwrap().unwrap();
     assert!(b > a);
     let p = sq.pending_plan().unwrap();
-    assert_eq!(p.made_at, 5);
-    assert!(p.goals.iter().all(|(_, g)| g.issued_at == 5 && g.plan == b));
+    assert_eq!(p.made_at, Tick(5));
+    assert!(
+        p.goals
+            .iter()
+            .all(|(_, g)| g.issued_at == Tick(5) && g.plan == b)
+    );
     assert_eq!(
         [
             IN_LOSSES,
@@ -883,22 +890,22 @@ fn plan_rejects_column_beyond_row() {
     sq.add_tactic(tactics::rush());
     let f = sq.add_tactic(focus);
     sq.set_skill(255);
-    see(&mut sq, 10, 20, 0, 0);
+    see(&mut sq, 10, 20, 0, Tick(0));
     // No caller columns: a caller error, not a silent "no plan".
     let err = PlanError::InputOutOfRange {
         tactic: f,
         input: IN_EXTRA as u32,
     };
     assert_eq!(sq.validate(), Err(err));
-    assert_eq!(sq.plan(0, &[], &[], 0), Err(err));
+    assert_eq!(sq.plan(Tick(0), &[], &[], Seed(0)), Err(err));
     assert!(sq.pending_plan().is_none());
     // Also with nothing to plan for.
     sq.knowledge_mut().clear();
-    assert_eq!(sq.plan(0, &[], &[], 0), Err(err));
+    assert_eq!(sq.plan(Tick(0), &[], &[], Seed(0)), Err(err));
     assert!(sq.set_extra_columns(1));
     assert_eq!(sq.validate(), Ok(()));
-    see(&mut sq, 10, 20, 0, 0);
-    assert!(sq.plan(0, &[0, 10], &[], 0).unwrap().is_some());
+    see(&mut sq, 10, 20, 0, Tick(0));
+    assert!(sq.plan(Tick(0), &[0, 10], &[], Seed(0)).unwrap().is_some());
 }
 
 #[test]
@@ -911,18 +918,18 @@ fn required_roles_are_hard() {
         sq.add_tactic(tactics::rush());
         sq.add_tactic(ranged_flank.clone());
         sq.set_skill(255);
-        see(&mut sq, 10, 20, 0, 0);
+        see(&mut sq, 10, 20, 0, Tick(0));
         sq
     };
     // Nobody ranged: the flank is no candidate, rush is chosen.
     let mut sq = build(&four());
-    sq.plan(0, &[], &[], 0).unwrap().unwrap();
+    sq.plan(Tick(0), &[], &[], Seed(0)).unwrap().unwrap();
     assert_eq!(sq.pending_plan().unwrap().tactic, 0);
     // Member 4 is ranged: the flank wins, and only 4 fills the left side.
     let mut members = four();
     members[3].3 = ROLE_RANGED;
     let mut sq = build(&members);
-    sq.plan(0, &[], &[], 0).unwrap().unwrap();
+    sq.plan(Tick(0), &[], &[], Seed(0)).unwrap().unwrap();
     assert_eq!(sq.pending_plan().unwrap().tactic, 1);
     let left: Vec<u32> = slots_of(&sq)
         .iter()
@@ -960,7 +967,7 @@ fn open_slot_does_not_use_up_specialist() {
     // The only ranged member is nearest the open slot's wish point.
     let mut sq = squad_of(Metric::Euclid, &[(1, 0, 0, ROLE_RANGED), (2, 5, 0, 0)]);
     sq.add_tactic(t);
-    sq.plan(0, &[], &[], 0).unwrap().unwrap();
+    sq.plan(Tick(0), &[], &[], Seed(0)).unwrap().unwrap();
     let got: Vec<(u32, u8)> = slots_of(&sq).iter().map(|g| (g.0, g.1)).collect();
     assert_eq!(got, [(1, 1), (2, 0)]);
 }
@@ -973,9 +980,9 @@ fn gather_slot_has_then_pos() {
     let mut sq = squad_of(Metric::Euclid, &[(1, 0, 0, 0)]);
     sq.add_tactic(t);
     sq.add_tactic(tactics::rush());
-    see(&mut sq, 10, 20, 0, 0);
+    see(&mut sq, 10, 20, 0, Tick(0));
     sq.set_skill(255);
-    sq.plan(0, &[], &[], 0).unwrap().unwrap();
+    sq.plan(Tick(0), &[], &[], Seed(0)).unwrap().unwrap();
     // Gather at the leader first, then the target's front.
     let g = sq.pending_plan().unwrap().goals[0].1;
     assert_eq!((g.pos, g.then_pos), (Some([0, 0, 0]), Some([19, 0, 0])));
@@ -983,7 +990,7 @@ fn gather_slot_has_then_pos() {
     // spot (each phase picks from all spots).
     let mut sq = squad_of(Metric::Euclid, &[(1, 0, 0, 0), (2, 1, 0, 0)]);
     sq.add_tactic(tactics::flank(2, 4));
-    see(&mut sq, 10, 20, 0, 0);
+    see(&mut sq, 10, 20, 0, Tick(0));
     sq.set_skill(255);
     let spots = [
         Spot {
@@ -995,7 +1002,7 @@ fn gather_slot_has_then_pos() {
             tags: 0,
         },
     ];
-    sq.plan(0, &[], &spots, 0).unwrap().unwrap();
+    sq.plan(Tick(0), &[], &spots, Seed(0)).unwrap().unwrap();
     for (_, g) in &sq.pending_plan().unwrap().goals {
         assert!(g.pos.is_some());
         assert_eq!(g.then_pos, g.pos);
@@ -1003,8 +1010,8 @@ fn gather_slot_has_then_pos() {
     // Without a gather place there is no second position.
     let mut sq = squad_of(Metric::Euclid, &[(1, 0, 0, 0)]);
     sq.add_tactic(tactics::rush());
-    see(&mut sq, 10, 20, 0, 0);
-    sq.plan(0, &[], &[], 0).unwrap().unwrap();
+    see(&mut sq, 10, 20, 0, Tick(0));
+    sq.plan(Tick(0), &[], &[], Seed(0)).unwrap().unwrap();
     assert_eq!(sq.pending_plan().unwrap().goals[0].1.then_pos, None);
 }
 
@@ -1026,12 +1033,12 @@ fn active_flank() -> (Squad, PlanId) {
     sq.add_tactic(tactics::rush());
     sq.add_tactic(tactics::flank(2, 4));
     sq.set_skill(255);
-    see(&mut sq, 10, 20, 0, 0);
-    let Ok(Status::Replan(id)) = sq.check(0, &[], &[], 0) else {
+    see(&mut sq, 10, 20, 0, Tick(0));
+    let Ok(Status::Replan(id)) = sq.check(Tick(0), &[], &[], Seed(0)) else {
         panic!("first check makes a plan");
     };
     assert_eq!(sq.pending_plan().unwrap().tactic, 1);
-    assert_eq!(sq.check(5, &[], &[], 0), Ok(Status::Keep));
+    assert_eq!(sq.check(Tick(5), &[], &[], Seed(0)), Ok(Status::Keep));
     assert_eq!(sq.active_plan().unwrap().id, id);
     (sq, id)
 }
@@ -1050,43 +1057,44 @@ fn plan_waits_think_ticks() {
     let mut sq = squad_of(Metric::Euclid, &four());
     sq.add_tactic(tactics::rush());
     sq.set_skill(255);
-    see(&mut sq, 10, 20, 0, 0);
-    let id = sq.plan(100, &[], &[], 0).unwrap().unwrap();
-    let think = sq.skill_table().think_ticks[3];
-    assert_eq!(sq.pending_plan().unwrap().active_at, 100 + think);
+    see(&mut sq, 10, 20, 0, Tick(0));
+    let id = sq.plan(Tick(100), &[], &[], Seed(0)).unwrap().unwrap();
+    let think = u64::from(sq.skill_table().think_ticks[3]);
+    assert_eq!(sq.pending_plan().unwrap().active_at, Tick(100 + think));
     let mut out = Vec::new();
-    sq.orders_due(100 + think - 1, &mut out);
+    sq.orders_due(Tick(100 + think - 1), &mut out);
     assert!(out.is_empty());
     assert!(sq.active_plan().is_none());
     assert_eq!(sq.pending_plan().unwrap().id, id);
-    sq.orders_due(100 + think, &mut out);
+    sq.orders_due(Tick(100 + think), &mut out);
     assert!(sq.pending_plan().is_none());
     assert_eq!(sq.active_plan().unwrap().id, id);
     assert_eq!(members_of(&out), [1, 2, 3, 4]);
     assert!(out.iter().all(|o| o.goal.plan == id));
     // A weak squad thinks longer.
     sq.set_skill(0);
-    sq.plan(200, &[], &[], 0).unwrap().unwrap();
+    sq.plan(Tick(200), &[], &[], Seed(0)).unwrap().unwrap();
     assert_eq!(
         sq.pending_plan().unwrap().active_at,
-        200 + sq.skill_table().think_ticks[0]
+        Tick(200 + u64::from(sq.skill_table().think_ticks[0]))
     );
-    assert!(sq.skill_table().think_ticks[0] > think);
+    assert!(u64::from(sq.skill_table().think_ticks[0]) > think);
 }
 
 #[test]
-fn think_time_wraps() {
+fn think_time_runs_past_u32() {
     let mut sq = squad_of(Metric::Euclid, &four());
     sq.add_tactic(tactics::rush());
     sq.set_skill(255);
-    see(&mut sq, 10, 20, 0, u32::MAX - 1);
-    let think = sq.skill_table().think_ticks[3];
-    sq.plan(u32::MAX - 1, &[], &[], 0).unwrap().unwrap();
-    let at = (u32::MAX - 1).wrapping_add(think);
+    let start = Tick(u64::from(u32::MAX) - 1);
+    see(&mut sq, 10, 20, 0, start);
+    let think = u64::from(sq.skill_table().think_ticks[3]);
+    sq.plan(start, &[], &[], Seed(0)).unwrap().unwrap();
+    let at = start.after(think);
     assert_eq!(sq.pending_plan().unwrap().active_at, at);
     let mut out = Vec::new();
-    sq.orders_due(u32::MAX, &mut out);
-    sq.orders_due(at.wrapping_sub(1), &mut out);
+    sq.orders_due(start.next(), &mut out);
+    sq.orders_due(Tick(at.0 - 1), &mut out);
     assert!(out.is_empty() && sq.active_plan().is_none());
     sq.orders_due(at, &mut out);
     assert_eq!(out.len(), 4);
@@ -1098,7 +1106,7 @@ fn radio_delay_by_distance() {
     let mut sq = squad_of(Metric::Euclid, &[(1, 0, 0, 0), (2, 6, 8, 0)]);
     sq.add_tactic(tactics::rush());
     sq.set_skill(255);
-    see(&mut sq, 10, 20, 0, 0);
+    see(&mut sq, 10, 20, 0, Tick(0));
     assert!(sq.set_channel(
         2,
         Channel::Radio {
@@ -1107,7 +1115,7 @@ fn radio_delay_by_distance() {
         }
     ));
     assert!(!sq.set_channel(99, Channel::None));
-    sq.plan(0, &[], &[], 0).unwrap().unwrap();
+    sq.plan(Tick(0), &[], &[], Seed(0)).unwrap().unwrap();
     let at = sq.pending_plan().unwrap().active_at;
     let mut out = Vec::new();
     // The leader has its own order at once.
@@ -1115,9 +1123,9 @@ fn radio_delay_by_distance() {
     assert_eq!(members_of(&out), [1]);
     // Distance 10 from the leader: 3 + 10 * 2 ticks.
     out.clear();
-    sq.orders_due(at + 22, &mut out);
+    sq.orders_due(at.after(22), &mut out);
     assert!(out.is_empty());
-    sq.orders_due(at + 23, &mut out);
+    sq.orders_due(at.after(23), &mut out);
     assert_eq!(members_of(&out), [2]);
 }
 
@@ -1129,20 +1137,20 @@ fn shout_out_of_range_not_delivered() {
     );
     sq.add_tactic(tactics::rush());
     sq.set_skill(255);
-    see(&mut sq, 10, 20, 0, 0);
+    see(&mut sq, 10, 20, 0, Tick(0));
     assert!(sq.set_channel(2, Channel::Shout { range: 5 }));
     assert!(sq.set_channel(3, Channel::Shout { range: 5 }));
     assert!(sq.set_channel(4, Channel::None));
-    sq.plan(0, &[], &[], 0).unwrap().unwrap();
+    sq.plan(Tick(0), &[], &[], Seed(0)).unwrap().unwrap();
     let at = sq.pending_plan().unwrap().active_at;
     let mut out = Vec::new();
-    sq.orders_due(at + 2, &mut out);
+    sq.orders_due(at.after(2), &mut out);
     assert_eq!(members_of(&out), [1]);
     // Shout: one tick per unit of distance.
-    sq.orders_due(at + 3, &mut out);
+    sq.orders_due(at.after(3), &mut out);
     assert_eq!(members_of(&out), [1, 2]);
     // 9 is beyond the shout range, 4 has no channel.
-    sq.orders_due(at + 1000, &mut out);
+    sq.orders_due(at.after(1000), &mut out);
     assert_eq!(members_of(&out), [1, 2]);
 }
 
@@ -1162,34 +1170,34 @@ fn hold_bonus_prevents_flicker() {
         assert!(sq.set_extra_columns(1));
         assert!(sq.set_skill_table(table));
         sq.set_skill(255);
-        see(&mut sq, 10, 20, 0, 0);
+        see(&mut sq, 10, 20, 0, Tick(0));
         assert!(matches!(
-            sq.check(0, &[0, 40], &[], 0),
+            sq.check(Tick(0), &[0, 40], &[], Seed(0)),
             Ok(Status::Replan(_))
         ));
         assert_eq!(sq.pending_plan().unwrap().tactic, 0);
-        assert_eq!(sq.check(5, &[0, 40], &[], 0), Ok(Status::Keep));
+        assert_eq!(sq.check(Tick(5), &[0, 40], &[], Seed(0)), Ok(Status::Keep));
         assert_eq!(sq.active_plan().unwrap().tactic, 0);
         sq
     };
     // 0.6 does not beat 0.5 by more than the elite bonus (half).
     let mut sq = build(SkillTable::default());
-    assert_eq!(sq.check(6, &[0, 60], &[], 0), Ok(Status::Keep));
-    assert_eq!(sq.check(7, &[0, 70], &[], 0), Ok(Status::Keep));
+    assert_eq!(sq.check(Tick(6), &[0, 60], &[], Seed(0)), Ok(Status::Keep));
+    assert_eq!(sq.check(Tick(7), &[0, 70], &[], Seed(0)), Ok(Status::Keep));
     assert!(matches!(
-        sq.check(8, &[0, 90], &[], 0),
+        sq.check(Tick(8), &[0, 90], &[], Seed(0)),
         Ok(Status::Replan(_))
     ));
     assert_eq!(sq.pending_plan().unwrap().tactic, 1);
     // While the new plan is thought out, no further replan.
-    assert_eq!(sq.check(9, &[0, 100], &[], 0), Ok(Status::Keep));
+    assert_eq!(sq.check(Tick(9), &[0, 100], &[], Seed(0)), Ok(Status::Keep));
     // Without a bonus, 0.6 is enough.
     let mut sq = build(SkillTable {
         hold_bonus: [0; 8],
         ..SkillTable::default()
     });
     assert!(matches!(
-        sq.check(6, &[0, 60], &[], 0),
+        sq.check(Tick(6), &[0, 60], &[], Seed(0)),
         Ok(Status::Replan(_))
     ));
 }
@@ -1197,13 +1205,13 @@ fn hold_bonus_prevents_flicker() {
 #[test]
 fn abort_rule_replans() {
     let (mut sq, id) = active_flank();
-    assert!(sq.report(broken(2, id), 10));
-    assert!(sq.report(broken(3, id), 12));
+    assert!(sq.report(broken(2, id), Tick(10)));
+    assert!(sq.report(broken(3, id), Tick(12)));
     // A report for another plan does not count.
-    assert!(sq.report(broken(4, id + 7), 10));
-    assert_eq!(sq.check(9, &[], &[], 0), Ok(Status::Keep));
-    assert_eq!(sq.check(10, &[], &[], 0), Ok(Status::Keep));
-    let Ok(Status::Replan(next)) = sq.check(12, &[], &[], 0) else {
+    assert!(sq.report(broken(4, id + 7), Tick(10)));
+    assert_eq!(sq.check(Tick(9), &[], &[], Seed(0)), Ok(Status::Keep));
+    assert_eq!(sq.check(Tick(10), &[], &[], Seed(0)), Ok(Status::Keep));
+    let Ok(Status::Replan(next)) = sq.check(Tick(12), &[], &[], Seed(0)) else {
         panic!("two members off plan abort the flank");
     };
     assert_ne!(next, id);
@@ -1211,14 +1219,14 @@ fn abort_rule_replans() {
     assert_eq!(sq.pending_plan().unwrap().tactic, 0);
     // The flank stays active until the new plan is ready.
     assert_eq!(sq.active_plan().unwrap().id, id);
-    assert_eq!(sq.check(13, &[], &[], 0), Ok(Status::Keep));
+    assert_eq!(sq.check(Tick(13), &[], &[], Seed(0)), Ok(Status::Keep));
 }
 
 #[test]
 fn leader_death_keeps_plan() {
     let (mut sq, id) = active_flank();
     let mut out = Vec::new();
-    sq.orders_due(5, &mut out);
+    sq.orders_due(Tick(5), &mut out);
     assert_eq!(out.len(), 4);
     let goals = sq.active_plan().unwrap().goals.clone();
     assert_eq!(sq.leader(), Some(1));
@@ -1226,12 +1234,12 @@ fn leader_death_keeps_plan() {
     // Next active member in slot order: the first one of slot 0.
     let first_of_slot0 = goals.iter().find(|(_, g)| g.slot == 0).unwrap().0;
     assert_eq!(sq.leader(), Some(first_of_slot0));
-    assert_eq!(sq.check(6, &[], &[], 0), Ok(Status::Keep));
+    assert_eq!(sq.check(Tick(6), &[], &[], Seed(0)), Ok(Status::Keep));
     let p = sq.active_plan().unwrap();
     assert_eq!((p.id, &p.goals), (id, &goals));
     assert!(sq.pending_plan().is_none());
     out.clear();
-    sq.orders_due(1000, &mut out);
+    sq.orders_due(Tick(1000), &mut out);
     assert!(out.is_empty());
     // Marking the new leader gone on the group directly works the same way.
     sq.group_mut().set_gone(first_of_slot0);
@@ -1251,8 +1259,8 @@ fn report_only_after_arrival() {
     sq.set_skill(255);
     assert!(sq.set_gone(3) && sq.set_gone(4));
     // The shooter stood at (25, -2).
-    assert!(sq.report_danger(2, [20, 0, 0], Some([25, -2, 0]), 50));
-    sq.plan(49, &[], &[], 0).unwrap().unwrap();
+    assert!(sq.report_danger(2, [20, 0, 0], Some([25, -2, 0]), Tick(50)));
+    sq.plan(Tick(49), &[], &[], Seed(0)).unwrap().unwrap();
     assert!(sq.areas().is_empty());
     assert!(
         sq.pending_plan()
@@ -1261,7 +1269,7 @@ fn report_only_after_arrival() {
             .iter()
             .all(|(_, g)| g.pos == Some([0, 0, 0]))
     );
-    sq.plan(50, &[], &[], 0).unwrap().unwrap();
+    sq.plan(Tick(50), &[], &[], Seed(0)).unwrap().unwrap();
     let a = *sq.areas().iter().next().unwrap();
     assert_eq!(
         (a.pos, a.source, a.has_source, a.data),
@@ -1275,24 +1283,24 @@ fn report_only_after_arrival() {
         kind: REPORT_ENEMY,
         subject: 10,
         pos: [0, 5, 0],
-        seen_at: 55,
+        seen_at: Tick(55),
         sender: 2,
         ..Message::default()
     };
-    assert!(sq.report(enemy, 60));
-    sq.plan(59, &[], &[], 0).unwrap().unwrap();
+    assert!(sq.report(enemy, Tick(60)));
+    sq.plan(Tick(59), &[], &[], Seed(0)).unwrap().unwrap();
     assert_eq!(sq.targets().count(), 0);
-    sq.plan(60, &[], &[], 0).unwrap().unwrap();
+    sq.plan(Tick(60), &[], &[], Seed(0)).unwrap().unwrap();
     let f = *sq.targets().next().unwrap();
     assert_eq!((f.subject, f.pos, f.source), (10, [0, 5, 0], SOURCE_TOLD));
     // The leader's own sight counts as its own.
     sq.observe(
-        61,
+        Tick(61),
         Fact {
             subject: 11,
             kind: ENEMY,
             pos: [3, 3, 0],
-            seen_at: 61,
+            seen_at: Tick(61),
             ..Fact::default()
         },
     );
@@ -1306,7 +1314,7 @@ fn report_only_after_arrival() {
 fn flank_gather_then_simultaneous_attack() {
     let (mut sq, id) = active_flank();
     let mut first = Vec::new();
-    sq.orders_due(5, &mut first);
+    sq.orders_due(Tick(5), &mut first);
     assert_eq!(first.len(), 4);
     // Gather first: go there now, only move; the attack comes on the signal.
     assert!(
@@ -1316,19 +1324,19 @@ fn flank_gather_then_simultaneous_attack() {
     );
     assert!(first.iter().all(|o| o.goal.then_pos.is_some()));
     for (m, t) in [(4, 6), (2, 7), (3, 8)] {
-        assert!(sq.arrived(m, t));
-        assert_eq!(sq.check(t, &[], &[], 0), Ok(Status::Keep));
+        assert!(sq.arrived(m, Tick(t)));
+        assert_eq!(sq.check(Tick(t), &[], &[], Seed(0)), Ok(Status::Keep));
     }
-    assert!(!sq.arrived(99, 8));
-    assert!(sq.arrived(1, 9));
-    assert_eq!(sq.check(9, &[], &[], 0), Ok(Status::Signal));
+    assert!(!sq.arrived(99, Tick(8)));
+    assert!(sq.arrived(1, Tick(9)));
+    assert_eq!(sq.check(Tick(9), &[], &[], Seed(0)), Ok(Status::Signal));
     assert!(sq.signal_given());
     // Once per plan.
-    assert_eq!(sq.check(10, &[], &[], 0), Ok(Status::Keep));
-    assert!(!sq.signal(10));
+    assert_eq!(sq.check(Tick(10), &[], &[], Seed(0)), Ok(Status::Keep));
+    assert!(!sq.signal(Tick(10)));
     // Every member gets its attack order, all due at the same tick.
     let mut attack = Vec::new();
-    sq.orders_due(9, &mut attack);
+    sq.orders_due(Tick(9), &mut attack);
     assert_eq!(members_of(&attack), [1, 2, 3, 4]);
     for o in &attack {
         let before = first.iter().find(|f| f.member == o.member).unwrap();
@@ -1336,11 +1344,11 @@ fn flank_gather_then_simultaneous_attack() {
         assert_eq!(o.goal.unchecked, before.goal.then_unchecked);
         assert_eq!(
             (o.goal.kind, o.goal.start, o.goal.plan, o.goal.issued_at),
-            (GoalKind::Attack, Start::Now, id, 9)
+            (GoalKind::Attack, Start::Now, id, Tick(9))
         );
         assert_eq!(o.goal.start_delay, 0);
     }
-    sq.orders_due(1000, &mut attack);
+    sq.orders_due(Tick(1000), &mut attack);
     assert_eq!(attack.len(), 4);
 }
 
@@ -1348,11 +1356,17 @@ fn flank_gather_then_simultaneous_attack() {
 fn flank_max_wait_fires_signal() {
     let (mut sq, _) = active_flank();
     for m in [4, 2, 3] {
-        sq.arrived(m, 6);
+        sq.arrived(m, Tick(6));
     }
-    let wait = tactics::FLANK_MAX_WAIT;
-    assert_eq!(sq.check(5 + wait - 1, &[], &[], 0), Ok(Status::Keep));
-    assert_eq!(sq.check(5 + wait, &[], &[], 0), Ok(Status::Signal));
+    let wait = u64::from(tactics::FLANK_MAX_WAIT);
+    assert_eq!(
+        sq.check(Tick(5 + wait - 1), &[], &[], Seed(0)),
+        Ok(Status::Keep)
+    );
+    assert_eq!(
+        sq.check(Tick(5 + wait), &[], &[], Seed(0)),
+        Ok(Status::Signal)
+    );
 }
 
 #[test]
@@ -1361,26 +1375,26 @@ fn suspended_member_gets_no_order() {
     sq.add_tactic(tactics::rush());
     sq.add_tactic(tactics::flank(2, 4));
     sq.set_skill(255);
-    see(&mut sq, 10, 20, 0, 0);
-    let Ok(Status::Replan(id)) = sq.check(0, &[], &[], 0) else {
+    see(&mut sq, 10, 20, 0, Tick(0));
+    let Ok(Status::Replan(id)) = sq.check(Tick(0), &[], &[], Seed(0)) else {
         panic!("plan");
     };
     // Suspended while the plan is thought out.
     sq.group_mut().suspend(3);
     let mut out = Vec::new();
-    sq.orders_due(5, &mut out);
+    sq.orders_due(Tick(5), &mut out);
     assert_eq!(members_of(&out), [1, 2, 4]);
     // Its broken report does not count as off plan.
-    assert!(sq.report(broken(3, id), 6));
-    assert!(sq.report(broken(2, id), 6));
-    assert_eq!(sq.check(6, &[], &[], 0), Ok(Status::Keep));
+    assert!(sq.report(broken(3, id), Tick(6)));
+    assert!(sq.report(broken(2, id), Tick(6)));
+    assert_eq!(sq.check(Tick(6), &[], &[], Seed(0)), Ok(Status::Keep));
     // All active members arrived: the signal, nothing for 3.
     for m in [1, 2, 4] {
-        sq.arrived(m, 7);
+        sq.arrived(m, Tick(7));
     }
-    assert_eq!(sq.check(7, &[], &[], 0), Ok(Status::Signal));
+    assert_eq!(sq.check(Tick(7), &[], &[], Seed(0)), Ok(Status::Signal));
     out.clear();
-    sq.orders_due(7, &mut out);
+    sq.orders_due(Tick(7), &mut out);
     assert_eq!(members_of(&out), [1, 2, 4]);
 }
 
@@ -1390,10 +1404,10 @@ fn weak_timing_spread_seeded() {
         let mut sq = squad_of(Metric::Euclid, &four());
         sq.add_tactic(tactics::rush());
         sq.set_skill(skill);
-        see(&mut sq, 10, 20, 0, 0);
-        sq.check(0, &[], &[], seed).unwrap();
+        see(&mut sq, 10, 20, 0, Tick(0));
+        sq.check(Tick(0), &[], &[], Seed(seed)).unwrap();
         let mut out = Vec::new();
-        sq.orders_due(1000, &mut out);
+        sq.orders_due(Tick(1000), &mut out);
         out.sort_by_key(|o| o.member);
         out.iter().map(|o| o.goal.start_delay).collect::<Vec<u32>>()
     };
@@ -1416,26 +1430,29 @@ fn target_in_radius_signals_ambush() {
     let mut sq = squad_of(Metric::Euclid, &four());
     sq.add_tactic(tactics::ambush());
     sq.set_skill(255);
-    see(&mut sq, 10, 30, 0, 0);
-    assert!(matches!(sq.check(0, &[], &[], 0), Ok(Status::Replan(_))));
-    assert_eq!(sq.check(5, &[], &[], 0), Ok(Status::Keep));
+    see(&mut sq, 10, 30, 0, Tick(0));
+    assert!(matches!(
+        sq.check(Tick(0), &[], &[], Seed(0)),
+        Ok(Status::Replan(_))
+    ));
+    assert_eq!(sq.check(Tick(5), &[], &[], Seed(0)), Ok(Status::Keep));
     let mut first = Vec::new();
-    sq.orders_due(5, &mut first);
+    sq.orders_due(Tick(5), &mut first);
     assert_eq!(first.len(), 4);
-    let at = |x: i64, t: u32| Fact {
+    let at = |x: i64, t: u64| Fact {
         subject: 10,
         kind: ENEMY,
         pos: [x as i32, 0, 0],
-        seen_at: t,
+        seen_at: Tick(t),
         ..Fact::default()
     };
-    sq.observe(6, at(tactics::AMBUSH_RADIUS + 1, 6));
-    assert_eq!(sq.check(6, &[], &[], 0), Ok(Status::Keep));
-    sq.observe(7, at(tactics::AMBUSH_RADIUS, 7));
-    assert_eq!(sq.check(7, &[], &[], 0), Ok(Status::Signal));
+    sq.observe(Tick(6), at(tactics::AMBUSH_RADIUS + 1, 6));
+    assert_eq!(sq.check(Tick(6), &[], &[], Seed(0)), Ok(Status::Keep));
+    sq.observe(Tick(7), at(tactics::AMBUSH_RADIUS, 7));
+    assert_eq!(sq.check(Tick(7), &[], &[], Seed(0)), Ok(Status::Signal));
     // On-signal goals without a second place get a "go" at the same spot.
     let mut go = Vec::new();
-    sq.orders_due(7, &mut go);
+    sq.orders_due(Tick(7), &mut go);
     assert_eq!(members_of(&go), [1, 2, 3, 4]);
     for o in &go {
         let before = first.iter().find(|f| f.member == o.member).unwrap();
@@ -1448,14 +1465,14 @@ fn manual_signal_once() {
     let mut sq = squad_of(Metric::Euclid, &four());
     sq.add_tactic(tactics::rush());
     sq.set_skill(255);
-    see(&mut sq, 10, 20, 0, 0);
-    assert!(!sq.signal(0));
-    sq.check(0, &[], &[], 0).unwrap();
-    assert!(sq.signal(5));
-    assert!(!sq.signal(6));
+    see(&mut sq, 10, 20, 0, Tick(0));
+    assert!(!sq.signal(Tick(0)));
+    sq.check(Tick(0), &[], &[], Seed(0)).unwrap();
+    assert!(sq.signal(Tick(5)));
+    assert!(!sq.signal(Tick(6)));
     // Rush goals start at once: no further orders.
     let mut out = Vec::new();
-    sq.orders_due(1000, &mut out);
+    sq.orders_due(Tick(1000), &mut out);
     assert_eq!(out.len(), 4);
 }
 
@@ -1486,20 +1503,20 @@ fn role_feasibility_is_joint() {
     // Two slots each need a ranged member; only one is ranged.
     let mut sq = squad_of(Metric::Euclid, &[(1, 0, 0, ROLE_RANGED), (2, 1, 0, 0)]);
     sq.add_tactic(t(vec![slot(ROLE_RANGED), slot(ROLE_RANGED)]));
-    assert_eq!(sq.plan(0, &[], &[], 0), Ok(None));
+    assert_eq!(sq.plan(Tick(0), &[], &[], Seed(0)), Ok(None));
     let mut sq = squad_of(
         Metric::Euclid,
         &[(1, 0, 0, ROLE_RANGED), (2, 1, 0, ROLE_RANGED)],
     );
     sq.add_tactic(t(vec![slot(ROLE_RANGED), slot(ROLE_RANGED)]));
-    assert!(sq.plan(0, &[], &[], 0).unwrap().is_some());
+    assert!(sq.plan(Tick(0), &[], &[], Seed(0)).unwrap().is_some());
     // Nested needs: member 1 can do both, member 2 only ranged. Slot 0
     // (ranged) would take the nearer member 1 and leave slot 1 empty;
     // the pick keeps every minimum reachable.
     let both = ROLE_RANGED | ROLE_AREA;
     let mut sq = squad_of(Metric::Euclid, &[(1, 0, 0, both), (2, 5, 0, ROLE_RANGED)]);
     sq.add_tactic(t(vec![slot(ROLE_RANGED), slot(both)]));
-    sq.plan(0, &[], &[], 0).unwrap().unwrap();
+    sq.plan(Tick(0), &[], &[], Seed(0)).unwrap().unwrap();
     let mut got: Vec<(u32, u8)> = slots_of(&sq).iter().map(|g| (g.0, g.1)).collect();
     got.sort_unstable();
     assert_eq!(got, [(1, 1), (2, 0)]);
@@ -1507,7 +1524,7 @@ fn role_feasibility_is_joint() {
 
 #[test]
 fn better_replan_never_restarts_same_pair() {
-    let think = SkillTable::default().think_ticks[0];
+    let think = Tick(u64::from(SkillTable::default().think_ticks[0]));
     for seed in 0..16 {
         let mut sq = squad_of(Metric::Euclid, &four());
         sq.add_tactic(Tactic {
@@ -1521,18 +1538,18 @@ fn better_replan_never_restarts_same_pair() {
         });
         assert!(sq.set_extra_columns(1));
         sq.set_skill(0);
-        see(&mut sq, 10, 20, 0, 0);
+        see(&mut sq, 10, 20, 0, Tick(0));
         // The second tactic scores 0 at first: the weak pick must take rush.
         assert!(matches!(
-            sq.check(0, &[0, 0], &[], seed),
+            sq.check(Tick(0), &[0, 0], &[], Seed(seed)),
             Ok(Status::Replan(_))
         ));
-        assert_eq!(sq.check(think, &[0, 0], &[], seed), Ok(Status::Keep));
+        assert_eq!(sq.check(think, &[0, 0], &[], Seed(seed)), Ok(Status::Keep));
         assert_eq!(sq.active_plan().unwrap().tactic, 0);
         // 0.6 beats 0.5 by more than the weak bonus; with a fixed seed the
         // chance pick must never restart rush.
-        for now in think + 1..think + 200 {
-            if let Ok(Status::Replan(_)) = sq.check(now, &[0, 60], &[], seed) {
+        for now in (think.0 + 1..think.0 + 200).map(Tick) {
+            if let Ok(Status::Replan(_)) = sq.check(now, &[0, 60], &[], Seed(seed)) {
                 assert_eq!(sq.pending_plan().unwrap().tactic, 1, "seed {seed}");
             }
         }
@@ -1545,9 +1562,12 @@ fn all_arrived_needs_an_active_member() {
     let mut sq = squad_of(Metric::Euclid, &four());
     sq.add_tactic(tactics::flank(2, 4));
     sq.set_skill(255);
-    see(&mut sq, 10, 20, 0, 0);
-    assert!(matches!(sq.check(0, &[], &[], 0), Ok(Status::Replan(_))));
-    assert_eq!(sq.check(5, &[], &[], 0), Ok(Status::Keep));
+    see(&mut sq, 10, 20, 0, Tick(0));
+    assert!(matches!(
+        sq.check(Tick(0), &[], &[], Seed(0)),
+        Ok(Status::Replan(_))
+    ));
+    assert_eq!(sq.check(Tick(5), &[], &[], Seed(0)), Ok(Status::Keep));
     // A newcomer outside the plan keeps the group in play; every plan
     // member is suspended.
     sq.group_mut().add(Member {
@@ -1560,12 +1580,18 @@ fn all_arrived_needs_an_active_member() {
     for m in 1..=4 {
         sq.group_mut().suspend(m);
     }
-    let wait = tactics::FLANK_MAX_WAIT;
-    assert_eq!(sq.check(5 + wait, &[], &[], 0), Ok(Status::Keep));
+    let wait = u64::from(tactics::FLANK_MAX_WAIT);
+    assert_eq!(
+        sq.check(Tick(5 + wait), &[], &[], Seed(0)),
+        Ok(Status::Keep)
+    );
     assert!(!sq.signal_given());
     // One plan member back: max_wait has passed, the signal fires.
     sq.group_mut().resume(2);
-    assert_eq!(sq.check(6 + wait, &[], &[], 0), Ok(Status::Signal));
+    assert_eq!(
+        sq.check(Tick(6 + wait), &[], &[], Seed(0)),
+        Ok(Status::Signal)
+    );
 }
 
 #[test]
@@ -1584,28 +1610,28 @@ fn no_better_replan_after_signal() {
         });
         assert!(sq.set_extra_columns(1));
         sq.set_skill(255);
-        see(&mut sq, 10, 20, 0, 0);
-        sq.check(0, &[0, 40], &[], 0).unwrap();
-        assert_eq!(sq.check(5, &[0, 40], &[], 0), Ok(Status::Keep));
+        see(&mut sq, 10, 20, 0, Tick(0));
+        sq.check(Tick(0), &[0, 40], &[], Seed(0)).unwrap();
+        assert_eq!(sq.check(Tick(5), &[0, 40], &[], Seed(0)), Ok(Status::Keep));
         assert_eq!(sq.active_plan().unwrap().tactic, 0);
         sq
     };
     // Without the signal 0.9 beats 0.5 by more than the bonus ...
     let mut sq = build();
     assert!(matches!(
-        sq.check(8, &[0, 90], &[], 0),
+        sq.check(Tick(8), &[0, 90], &[], Seed(0)),
         Ok(Status::Replan(_))
     ));
     // ... after it the started attack is carried through.
     let mut sq = build();
-    assert!(sq.signal(6));
-    assert_eq!(sq.check(8, &[0, 90], &[], 0), Ok(Status::Keep));
-    assert_eq!(sq.check(9, &[0, 100], &[], 0), Ok(Status::Keep));
+    assert!(sq.signal(Tick(6)));
+    assert_eq!(sq.check(Tick(8), &[0, 90], &[], Seed(0)), Ok(Status::Keep));
+    assert_eq!(sq.check(Tick(9), &[0, 100], &[], Seed(0)), Ok(Status::Keep));
     assert!(sq.pending_plan().is_none());
     // An abort rule still ends it.
     assert!(sq.set_gone(4));
     assert!(matches!(
-        sq.check(10, &[0, 100], &[], 0),
+        sq.check(Tick(10), &[0, 100], &[], Seed(0)),
         Ok(Status::Replan(_))
     ));
 }
@@ -1615,20 +1641,20 @@ fn signal_orders_wait_for_the_slowest() {
     let mut sq = squad_of(Metric::Euclid, &[(1, 0, 0, 0), (2, 3, 0, 0), (3, 6, 0, 0)]);
     sq.add_tactic(tactics::flank(2, 4));
     sq.set_skill(255);
-    see(&mut sq, 10, 20, 0, 0);
+    see(&mut sq, 10, 20, 0, Tick(0));
     let radio = Channel::Radio {
         base: 0,
         per_unit: 1,
     };
     assert!(sq.set_channel(2, radio) && sq.set_channel(3, radio));
-    sq.check(0, &[], &[], 0).unwrap();
-    sq.check(5, &[], &[], 0).unwrap();
-    assert!(sq.signal(6));
+    sq.check(Tick(0), &[], &[], Seed(0)).unwrap();
+    sq.check(Tick(5), &[], &[], Seed(0)).unwrap();
+    assert!(sq.signal(Tick(6)));
     let mut out = Vec::new();
-    sq.orders_due(1000, &mut out);
+    sq.orders_due(Tick(1000), &mut out);
     let mut second: Vec<(u32, Start)> = out
         .iter()
-        .filter(|o| o.goal.issued_at == 6)
+        .filter(|o| o.goal.issued_at == Tick(6))
         .map(|o| (o.member, o.goal.start))
         .collect();
     second.sort_unstable_by_key(|&(m, _)| m);
@@ -1653,7 +1679,7 @@ fn signal_orders_wait_for_the_slowest() {
 use crate::memory::distance;
 
 /// Ticks per cell of the scripted walk.
-const STEP: u32 = 2;
+const STEP: u64 = 2;
 /// Enemy the leader sees at (20, 0) in the flank scenes.
 const E1: u32 = 10;
 /// Enemy member 2 reports in the flank scenes.
@@ -1661,19 +1687,19 @@ const E2: u32 = 11;
 /// What happened, for the scene asserts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Ev {
-    Planned { t: u32, tactic: usize },
-    Active { t: u32 },
-    Order { t: u32, member: u32 },
-    Arrived { t: u32, member: u32 },
-    Signal { t: u32 },
-    Attack { t: u32, member: u32 },
+    Planned { t: u64, tactic: usize },
+    Active { t: u64 },
+    Order { t: u64, member: u32 },
+    Arrived { t: u64, member: u32 },
+    Signal { t: u64 },
+    Attack { t: u64, member: u32 },
 }
 
 /// The scripted body of one member.
 struct Walker {
     id: u32,
     goal: Option<Goal>,
-    start_at: u32,
+    start_at: u64,
     gathered: bool,
     keeper: GoalKeeper,
 }
@@ -1793,7 +1819,7 @@ impl Scene {
     /// E2 at `e2`, both read at tick 0.
     fn enemies_at_start(&mut self, e2: Pos) {
         self.sq.observe(
-            0,
+            Tick(0),
             Fact {
                 subject: E1,
                 kind: ENEMY,
@@ -1809,7 +1835,7 @@ impl Scene {
                 sender: 2,
                 ..Message::default()
             },
-            0,
+            Tick(0),
         ));
     }
 
@@ -1817,7 +1843,7 @@ impl Scene {
         self.walkers.iter_mut().find(|w| w.id == id).unwrap()
     }
 
-    fn tick(&mut self, t: u32) {
+    fn tick(&mut self, t: u64) {
         let metric = self.metric;
         for w in &mut self.walkers {
             let i = self.sq.group().index(w.id).unwrap();
@@ -1834,11 +1860,15 @@ impl Scene {
             let gathers = goal.then_pos.is_some() || goal.start == Start::OnSignal;
             if gathers && !w.gathered && at[..2] == to[..2] {
                 w.gathered = true;
-                assert!(self.sq.arrived(w.id, t));
+                assert!(self.sq.arrived(w.id, Tick(t)));
                 self.events.push(Ev::Arrived { t, member: w.id });
             }
         }
-        match self.sq.check(t, &[], &self.spots, SEED).unwrap() {
+        match self
+            .sq
+            .check(Tick(t), &[], &self.spots, Seed(SEED))
+            .unwrap()
+        {
             Status::Replan(_) => {
                 let tactic = self.sq.pending_plan().unwrap().tactic;
                 self.events.push(Ev::Planned { t, tactic });
@@ -1846,7 +1876,7 @@ impl Scene {
             Status::Signal => self.events.push(Ev::Signal { t }),
             Status::Keep | Status::NoPlan => {}
         }
-        self.sq.orders_due(t, &mut self.out);
+        self.sq.orders_due(Tick(t), &mut self.out);
         let now_active = self.sq.active_plan().map(|p| p.id);
         if now_active != self.active {
             self.active = now_active;
@@ -1859,9 +1889,9 @@ impl Scene {
                 Start::Now | Start::OnSignal => 0,
             };
             w.goal = Some(o.goal);
-            w.start_at = t + o.goal.start_delay + after;
+            w.start_at = t + u64::from(o.goal.start_delay) + u64::from(after);
             w.gathered = false;
-            w.keeper.set(t, o.goal);
+            w.keeper.set(Tick(t), o.goal);
             self.order_targets.push(o.goal.target);
             self.events.push(Ev::Order {
                 t,
@@ -1879,32 +1909,32 @@ impl Scene {
         }
     }
 
-    fn run(&mut self, ticks: std::ops::RangeInclusive<u32>) {
+    fn run(&mut self, ticks: std::ops::RangeInclusive<u64>) {
         for t in ticks {
             self.tick(t);
         }
     }
 
     /// `(tick, member)` of the events `pick` selects, in order.
-    fn pairs(&self, pick: impl Fn(&Ev) -> Option<(u32, u32)>) -> Vec<(u32, u32)> {
+    fn pairs(&self, pick: impl Fn(&Ev) -> Option<(u64, u32)>) -> Vec<(u64, u32)> {
         self.events.iter().filter_map(pick).collect()
     }
 
-    fn orders(&self) -> Vec<(u32, u32)> {
+    fn orders(&self) -> Vec<(u64, u32)> {
         self.pairs(|e| match *e {
             Ev::Order { t, member } => Some((t, member)),
             _ => None,
         })
     }
 
-    fn attacks(&self) -> Vec<(u32, u32)> {
+    fn attacks(&self) -> Vec<(u64, u32)> {
         self.pairs(|e| match *e {
             Ev::Attack { t, member } => Some((t, member)),
             _ => None,
         })
     }
 
-    fn arrivals(&self) -> Vec<(u32, u32)> {
+    fn arrivals(&self) -> Vec<(u64, u32)> {
         self.pairs(|e| match *e {
             Ev::Arrived { t, member } => Some((t, member)),
             _ => None,
@@ -1928,10 +1958,10 @@ impl Scene {
 /// tick and one attack tick for all four members.
 fn assert_flank_run(
     s: &Scene,
-    orders: &[(u32, u32)],
-    arrivals: &[(u32, u32)],
-    signal: u32,
-    attack: u32,
+    orders: &[(u64, u32)],
+    arrivals: &[(u64, u32)],
+    signal: u64,
+    attack: u64,
 ) {
     const FLANK: usize = 2;
     assert_eq!(
@@ -2102,7 +2132,7 @@ fn game_orders_first() {
     // keeper suspended.
     assert!(s.sq.group_mut().suspend(3));
     let w = s.walker(3);
-    w.keeper.goal_postponed(20);
+    w.keeper.goal_postponed(Tick(20));
     w.keeper.suspend();
     let table = SkillTable::default();
     let give_up = table.give_up_ticks[table.level(192)];
@@ -2112,7 +2142,7 @@ fn game_orders_first() {
         for w in &s.walkers {
             // A member reports its goal broken only once its keeper says
             // so; a suspended keeper never does.
-            assert!(!w.keeper.broken(t, give_up), "member {} at {t}", w.id);
+            assert!(!w.keeper.broken(Tick(t), give_up), "member {} at {t}", w.id);
         }
     }
     // Not off plan: the plan made at 0 stays, nothing replans.
@@ -2143,18 +2173,18 @@ fn ambush_on_target_in_radius() {
     ];
     let mut s = Scene::new(Metric::Chebyshev, 192, &MEMBERS, hidden.to_vec());
     let ambush = s.sq.add_tactic(tactics::ambush());
-    let x_at = |start: i32, t: u32| start - (t / STEP) as i32;
+    let x_at = |start: i32, t: u64| start - (t / STEP) as i32;
     // Well past the attack: E2 walks through the group and E1 would then
     // score higher, but a started attack is carried through.
     for t in 0..=200 {
         for (id, start) in [(E1, 40), (E2, 44)] {
             s.sq.observe(
-                t,
+                Tick(t),
                 Fact {
                     subject: id,
                     kind: ENEMY,
                     pos: [x_at(start, t), 0, 0],
-                    seen_at: t,
+                    seen_at: Tick(t),
                     ..Fact::default()
                 },
             );
@@ -2310,17 +2340,19 @@ fn no_cheat() {
                             subject: id,
                             kind: ENEMY,
                             pos,
-                            seen_at: t,
+                            seen_at: Tick(t),
                             ..Fact::default()
                         };
-                        s.sq.observe(t, fact);
+                        s.sq.observe(Tick(t), fact);
                     } else if t % 17 == 0 {
-                        let at = RADIO.arrival(Metric::Chebyshev, m.pos, lpos, t).unwrap();
+                        let at = RADIO
+                            .arrival(Metric::Chebyshev, m.pos, lpos, Tick(t))
+                            .unwrap();
                         let msg = Message {
                             kind: REPORT_ENEMY,
                             subject: id,
                             pos,
-                            seen_at: t,
+                            seen_at: Tick(t),
                             sender: m.id,
                             ..Message::default()
                         };
@@ -2356,24 +2388,27 @@ fn lost_target_ends_the_plan() {
     // After the signal the plan holds, but not once its target is gone
     // from the leader's knowledge.
     let (mut sq, id) = active_flank();
-    assert!(sq.signal(6));
-    see(&mut sq, 11, 30, 0, 6);
+    assert!(sq.signal(Tick(6)));
+    see(&mut sq, 11, 30, 0, Tick(6));
     assert!(sq.knowledge_mut().remove(10, ENEMY));
-    let Ok(Status::Replan(next)) = sq.check(7, &[], &[], 0) else {
+    let Ok(Status::Replan(next)) = sq.check(Tick(7), &[], &[], Seed(0)) else {
         panic!("a lost target ends the plan");
     };
     assert_ne!(next, id);
     assert_eq!(sq.pending_plan().unwrap().target, Some(11));
     // With no target left nothing can be planned: the plan is dropped.
     let (mut sq, _) = active_flank();
-    assert!(sq.signal(6));
+    assert!(sq.signal(Tick(6)));
     sq.knowledge_mut().clear();
-    assert_eq!(sq.check(7, &[], &[], 0), Ok(Status::NoPlan));
+    assert_eq!(sq.check(Tick(7), &[], &[], Seed(0)), Ok(Status::NoPlan));
     assert!(sq.active_plan().is_none());
     // A target not seen for 255 ticks ends the shipped tactics too.
     let (mut sq, _) = active_flank();
-    assert_eq!(sq.check(254, &[], &[], 0), Ok(Status::Signal));
-    assert!(matches!(sq.check(255, &[], &[], 0), Ok(Status::Replan(_))));
+    assert_eq!(sq.check(Tick(254), &[], &[], Seed(0)), Ok(Status::Signal));
+    assert!(matches!(
+        sq.check(Tick(255), &[], &[], Seed(0)),
+        Ok(Status::Replan(_))
+    ));
     assert_eq!(sq.pending_plan().unwrap().tactic, 0, "rush has no abort");
 }
 
@@ -2381,7 +2416,7 @@ fn lost_target_ends_the_plan() {
 fn better_replan_takes_only_clearly_better() {
     // A (1/2), then B (1.0) and C (0.1): the weak bonus is 1/8, so only B
     // beats A; C must never be picked, for any constant seed.
-    let think = SkillTable::default().think_ticks[0];
+    let think = Tick(u64::from(SkillTable::default().think_ticks[0]));
     for seed in 0..32 {
         let mut sq = squad_of(Metric::Euclid, &four());
         let a = sq.add_tactic(Tactic {
@@ -2402,15 +2437,18 @@ fn better_replan_takes_only_clearly_better() {
         sq.add_tactic(column(1));
         assert!(sq.set_extra_columns(2));
         sq.set_skill(0);
-        see(&mut sq, 10, 20, 0, 0);
+        see(&mut sq, 10, 20, 0, Tick(0));
         assert!(matches!(
-            sq.check(0, &[0, 0, 0, 0], &[], seed),
+            sq.check(Tick(0), &[0, 0, 0, 0], &[], Seed(seed)),
             Ok(Status::Replan(_))
         ));
-        assert_eq!(sq.check(think, &[0, 0, 0, 0], &[], seed), Ok(Status::Keep));
+        assert_eq!(
+            sq.check(think, &[0, 0, 0, 0], &[], Seed(seed)),
+            Ok(Status::Keep)
+        );
         assert_eq!(sq.active_plan().unwrap().tactic, a);
-        for now in think + 1..think + 300 {
-            if let Ok(Status::Replan(_)) = sq.check(now, &[0, 0, 100, 10], &[], seed) {
+        for now in (think.0 + 1..think.0 + 300).map(Tick) {
+            if let Ok(Status::Replan(_)) = sq.check(now, &[0, 0, 100, 10], &[], Seed(seed)) {
                 assert_eq!(sq.pending_plan().unwrap().tactic, b, "seed {seed} at {now}");
             }
         }
@@ -2426,23 +2464,26 @@ fn second_order_never_overtakes_the_first() {
     let mut sq = squad_of(Metric::Euclid, &[(1, 0, 0, 0), (2, 40, 0, 0)]);
     sq.add_tactic(tactics::ambush());
     sq.set_skill(255);
-    see(&mut sq, 10, 60, 0, 0);
+    see(&mut sq, 10, 60, 0, Tick(0));
     assert!(sq.set_channel(2, RADIO));
-    assert!(matches!(sq.check(0, &[], &[], 0), Ok(Status::Replan(_))));
+    assert!(matches!(
+        sq.check(Tick(0), &[], &[], Seed(0)),
+        Ok(Status::Replan(_))
+    ));
     let mut got = Vec::new();
     let mut out = Vec::new();
-    sq.orders_due(5, &mut out);
+    sq.orders_due(Tick(5), &mut out);
     got.extend(out.drain(..).map(|o| (5, o)));
     assert!(sq.group_mut().set_pos(2, [1, 0, 0]));
-    assert!(sq.signal(6));
+    assert!(sq.signal(Tick(6)));
     for t in 6..=100 {
-        sq.orders_due(t, &mut out);
+        sq.orders_due(Tick(t), &mut out);
         got.extend(out.drain(..).map(|o| (t, o)));
     }
-    let two: Vec<(u32, u32)> = got
+    let two: Vec<(u64, u64)> = got
         .iter()
         .filter(|(_, o)| o.member == 2)
-        .map(|(t, o)| (*t, o.goal.issued_at))
+        .map(|(t, o)| (*t, o.goal.issued_at.0))
         .collect();
     // One order only, the signal's (issued at 6), when the first would
     // have come: 5 + 2 + 40.
@@ -2450,7 +2491,7 @@ fn second_order_never_overtakes_the_first() {
     // The leader waits for it: its own second order starts then too.
     let lead = got
         .iter()
-        .find(|(_, o)| o.member == 1 && o.goal.issued_at == 6)
+        .find(|(_, o)| o.member == 1 && o.goal.issued_at == Tick(6))
         .unwrap();
     assert_eq!((lead.0, lead.1.goal.start), (6, Start::AfterTicks(41)));
 }
@@ -2462,7 +2503,7 @@ fn areas_expire_inside_the_squad() {
     sq.set_skill(255);
     assert!(sq.set_gone(3) && sq.set_gone(4));
     sq.areas_mut().add(
-        0,
+        Tick(0),
         Area {
             pos: [20, 0, 0],
             radius: 3,
@@ -2470,11 +2511,11 @@ fn areas_expire_inside_the_squad() {
             ..Area::default()
         },
     );
-    sq.plan(9, &[], &[], 0).unwrap().unwrap();
+    sq.plan(Tick(9), &[], &[], Seed(0)).unwrap().unwrap();
     let g = sq.pending_plan().unwrap().goals[0].1;
     assert_eq!(g.pos, Some([-tactics::FALL_BACK_DIST, 0, 0]));
     // Its lifetime is over: no danger left, the members stay.
-    sq.plan(10, &[], &[], 0).unwrap().unwrap();
+    sq.plan(Tick(10), &[], &[], Seed(0)).unwrap().unwrap();
     assert!(sq.areas().is_empty());
     let g = sq.pending_plan().unwrap().goals[0].1;
     assert_eq!(g.pos, Some([0, 0, 0]));
@@ -2486,10 +2527,10 @@ fn fall_back_does_not_take_cover_near_the_enemy() {
     sq.add_tactic(tactics::fall_back());
     sq.set_skill(255);
     assert!(sq.set_gone(3) && sq.set_gone(4));
-    see(&mut sq, 10, 10, 0, 0);
+    see(&mut sq, 10, 10, 0, Tick(0));
     // Cover right at the enemy, a plain spot near the retreat point.
     let spots = [spot(9, 0, TAG_COVER), spot(-7, 0, 0)];
-    sq.plan(0, &[], &spots, 0).unwrap().unwrap();
+    sq.plan(Tick(0), &[], &spots, Seed(0)).unwrap().unwrap();
     let got: Vec<Option<Pos>> = sq
         .pending_plan()
         .unwrap()
@@ -2511,11 +2552,11 @@ fn reinstated_member_rejoins_after_signal() {
         s.first(|e| matches!(e, Ev::Signal { .. })),
         Some(Ev::Signal { t: 49 })
     );
-    assert!(s.sq.reinstate(3, 60));
-    assert!(!s.sq.reinstate(99, 60));
+    assert!(s.sq.reinstate(3, Tick(60)));
+    assert!(!s.sq.reinstate(99, Tick(60)));
     s.run(60..=120);
     // It gets the attack order by radio and attacks.
-    let late: Vec<(u32, u32)> = s
+    let late: Vec<(u64, u32)> = s
         .orders()
         .into_iter()
         .filter(|&(t, m)| m == 3 && t >= 60)
@@ -2528,23 +2569,23 @@ fn reinstated_member_rejoins_after_signal() {
 fn reinstate_before_signal_resends_the_gather_order() {
     let (mut sq, id) = active_flank();
     let mut out = Vec::new();
-    sq.orders_due(5, &mut out);
+    sq.orders_due(Tick(5), &mut out);
     assert!(sq.group_mut().suspend(3));
-    assert!(sq.reinstate(3, 6));
+    assert!(sq.reinstate(3, Tick(6)));
     out.clear();
-    sq.orders_due(6, &mut out);
+    sq.orders_due(Tick(6), &mut out);
     assert_eq!(members_of(&out), [3]);
     let g = out[0].goal;
     assert_eq!((g.kind, g.start, g.plan), (GoalKind::Move, Start::Now, id));
     assert!(g.then_pos.is_some());
     // A member that was not suspended gets nothing again.
-    assert!(sq.reinstate(2, 7));
-    sq.orders_due(7, &mut out);
+    assert!(sq.reinstate(2, Tick(7)));
+    sq.orders_due(Tick(7), &mut out);
     assert_eq!(members_of(&out), [3]);
     // Without an active plan a reinstate only puts the member back.
     let mut sq = squad_of(Metric::Euclid, &four());
     assert!(sq.group_mut().suspend(2));
-    assert!(sq.reinstate(2, 0));
+    assert!(sq.reinstate(2, Tick(0)));
     assert_eq!(sq.group().get(1).unwrap().state, MemberState::Active);
 }
 
@@ -2559,17 +2600,17 @@ fn arrival_reports_count_once_in() {
     // Sent at 6, in at 20; a sender that is no member does not count.
     let (mut sq, id) = active_flank();
     for m in 1..=4 {
-        assert!(sq.report(arrived(m, id), 20));
+        assert!(sq.report(arrived(m, id), Tick(20)));
     }
-    assert!(sq.report(arrived(9, id), 7));
-    assert_eq!(sq.check(19, &[], &[], 0), Ok(Status::Keep));
-    assert_eq!(sq.check(20, &[], &[], 0), Ok(Status::Signal));
+    assert!(sq.report(arrived(9, id), Tick(7)));
+    assert_eq!(sq.check(Tick(19), &[], &[], Seed(0)), Ok(Status::Keep));
+    assert_eq!(sq.check(Tick(20), &[], &[], Seed(0)), Ok(Status::Signal));
     // A report for another plan does not count.
     let (mut sq, id) = active_flank();
     for m in 1..=4 {
-        assert!(sq.report(arrived(m, id + 1), 7));
+        assert!(sq.report(arrived(m, id + 1), Tick(7)));
     }
-    assert_eq!(sq.check(8, &[], &[], 0), Ok(Status::Keep));
+    assert_eq!(sq.check(Tick(8), &[], &[], Seed(0)), Ok(Status::Keep));
     assert_eq!(REPORT_ARRIVED, 4);
 }
 
@@ -2607,16 +2648,16 @@ fn squad_spot_radius_setting() {
     let mut sq = squad_of(Metric::Euclid, &[(1, 0, 0, 0)]);
     sq.add_tactic(tactics::rush());
     sq.set_skill(255);
-    see(&mut sq, 10, 20, 0, 0);
+    see(&mut sq, 10, 20, 0, Tick(0));
     assert_eq!(sq.spot_radius(), None);
     // Rush's wish is (19, 0); its default spot radius is 3.
     let spots = [spot(14, 0, 0)];
-    sq.plan(0, &[], &spots, 0).unwrap().unwrap();
+    sq.plan(Tick(0), &[], &spots, Seed(0)).unwrap().unwrap();
     let g = sq.pending_plan().unwrap().goals[0].1;
     assert_eq!((g.pos, g.unchecked), (Some([19, 0, 0]), true));
     sq.set_spot_radius(Some(5));
     assert_eq!(sq.spot_radius(), Some(5));
-    sq.plan(0, &[], &spots, 0).unwrap().unwrap();
+    sq.plan(Tick(0), &[], &spots, Seed(0)).unwrap().unwrap();
     let g = sq.pending_plan().unwrap().goals[0].1;
     assert_eq!((g.pos, g.unchecked), (Some([14, 0, 0]), false));
     sq.set_spot_radius(None);
@@ -2631,14 +2672,14 @@ fn flank_gathers_off_the_attack_spot() {
     let mut sq = squad_of(Metric::Chebyshev, &[(1, 0, 0, 0), (2, 0, 2, 0)]);
     sq.add_tactic(tactics::flank(2, 4));
     sq.set_skill(255);
-    see(&mut sq, 10, 20, 0, 0);
+    see(&mut sq, 10, 20, 0, Tick(0));
     let spots = [
         spot(20, 9, 0),
         spot(20, -9, 0),
         spot(20, 4, 0),
         spot(20, -4, 0),
     ];
-    sq.plan(0, &[], &spots, 0).unwrap().unwrap();
+    sq.plan(Tick(0), &[], &spots, Seed(0)).unwrap().unwrap();
     let mut got: Vec<(Option<Pos>, Option<Pos>)> = sq
         .pending_plan()
         .unwrap()
@@ -2662,12 +2703,12 @@ fn isolate_scores_the_friend_distance() {
     let mut sq = squad_of(Metric::Euclid, &four());
     sq.add_tactic(tactics::isolate());
     sq.set_skill(255);
-    see(&mut sq, 10, 20, 0, 0);
+    see(&mut sq, 10, 20, 0, Tick(0));
     // Alone: no friend, isolate scores 0.
-    assert_eq!(sq.plan(0, &[], &[], 0), Ok(None));
-    see(&mut sq, 11, 22, 0, 0);
-    see(&mut sq, 12, 20, 30, 0);
-    sq.plan(0, &[], &[], 0).unwrap().unwrap();
+    assert_eq!(sq.plan(Tick(0), &[], &[], Seed(0)), Ok(None));
+    see(&mut sq, 11, 22, 0, Tick(0));
+    see(&mut sq, 12, 20, 30, Tick(0));
+    sq.plan(Tick(0), &[], &[], Seed(0)).unwrap().unwrap();
     assert_eq!(sq.pending_plan().unwrap().target, Some(12));
 }
 
@@ -2688,12 +2729,12 @@ fn extra_columns_are_bounded() {
     sq.add_tactic(t);
     sq.set_skill(255);
     assert_eq!(sq.validate(), Ok(()));
-    see(&mut sq, 10, 20, 0, 0);
+    see(&mut sq, 10, 20, 0, Tick(0));
     // One block for no target, then the target's block.
     let mut extra = vec![0; 2 * MAX_EXTRA_COLUMNS];
-    assert_eq!(sq.plan(0, &extra, &[], 0), Ok(None));
+    assert_eq!(sq.plan(Tick(0), &extra, &[], Seed(0)), Ok(None));
     extra[2 * MAX_EXTRA_COLUMNS - 1] = 1;
-    assert!(sq.plan(0, &extra, &[], 0).unwrap().is_some());
+    assert!(sq.plan(Tick(0), &extra, &[], Seed(0)).unwrap().is_some());
 }
 
 #[test]
@@ -2706,7 +2747,7 @@ fn validate_rejects_more_than_255_slots() {
     let t = sq.add_tactic(big.clone());
     let err = PlanError::TooManySlots { tactic: t };
     assert_eq!(sq.validate(), Err(err));
-    assert_eq!(sq.plan(0, &[], &[], 0), Err(err));
+    assert_eq!(sq.plan(Tick(0), &[], &[], Seed(0)), Err(err));
     assert_eq!(err.to_string(), "tactic 1 has more than 255 slots");
     let mut ok = squad_of(Metric::Euclid, &four());
     big.slots.truncate(255);
@@ -2738,7 +2779,7 @@ fn goal_with(start: Start, delay: u32, then_pos: Option<Pos>) -> Goal {
         start,
         slot: 0,
         plan: 1,
-        issued_at: 0,
+        issued_at: Tick(0),
         start_delay: delay,
     }
 }
@@ -2746,12 +2787,22 @@ fn goal_with(start: Start, delay: u32, then_pos: Option<Pos>) -> Goal {
 #[test]
 fn start_tick_adds_delay_and_after_ticks() {
     assert_eq!(
-        goal_with(Start::AfterTicks(5), 3, None).start_tick(100),
-        Some(108)
+        goal_with(Start::AfterTicks(5), 3, None).start_tick(Tick(100)),
+        Some(Tick(108))
     );
-    assert_eq!(goal_with(Start::Now, 2, None).start_tick(100), Some(102));
-    assert_eq!(goal_with(Start::OnSignal, 2, None).start_tick(100), None);
-    assert_eq!(goal_with(Start::Now, 2, None).start_tick(u32::MAX), Some(1));
+    assert_eq!(
+        goal_with(Start::Now, 2, None).start_tick(Tick(100)),
+        Some(Tick(102))
+    );
+    assert_eq!(
+        goal_with(Start::OnSignal, 2, None).start_tick(Tick(100)),
+        None
+    );
+    // Saturates instead of wrapping.
+    assert_eq!(
+        goal_with(Start::Now, 2, None).start_tick(Tick(u64::MAX - 1)),
+        Some(Tick(u64::MAX))
+    );
 }
 
 #[test]
@@ -2786,7 +2837,7 @@ fn report_constructors() {
         subject: 8,
         kind: 1,
         pos: [5, 6, 1],
-        seen_at: 40,
+        seen_at: Tick(40),
         strength: 3,
         data: 12,
         source: 0,
@@ -2797,7 +2848,7 @@ fn report_constructors() {
             kind: REPORT_ENEMY,
             subject: 8,
             pos: [5, 6, 1],
-            seen_at: 40,
+            seen_at: Tick(40),
             strength: 3,
             data: 12,
             sender: 2,
@@ -2812,16 +2863,16 @@ fn danger_without_shooter_has_no_source() {
     sq.add_tactic(tactics::fall_back());
     sq.set_skill(255);
     assert!(sq.set_gone(3) && sq.set_gone(4));
-    assert!(sq.report_danger(3, [20, 0, 0], None, 5));
-    sq.plan(4, &[], &[], 0).unwrap().unwrap();
+    assert!(sq.report_danger(3, [20, 0, 0], None, Tick(5)));
+    sq.plan(Tick(4), &[], &[], Seed(0)).unwrap().unwrap();
     assert!(sq.areas().is_empty());
-    sq.plan(5, &[], &[], 0).unwrap().unwrap();
+    sq.plan(Tick(5), &[], &[], Seed(0)).unwrap().unwrap();
     let a = *sq.areas().iter().next().unwrap();
     assert_eq!((a.pos, a.has_source, a.data), ([20, 0, 0], 0, 3));
 }
 
 #[test]
-fn danger_queue_wraps_near_max() {
+fn danger_queue_past_u32() {
     let fresh = || {
         let mut sq = squad_of(Metric::Euclid, &four());
         sq.add_tactic(tactics::fall_back());
@@ -2830,18 +2881,22 @@ fn danger_queue_wraps_near_max() {
         sq
     };
     let mut sq = fresh();
-    assert!(sq.report_danger(3, [20, 0, 0], None, u32::MAX));
-    sq.plan(u32::MAX - 1, &[], &[], 0).unwrap().unwrap();
+    let max = Tick(u64::from(u32::MAX));
+    assert!(sq.report_danger(3, [20, 0, 0], None, max));
+    sq.plan(Tick(max.0 - 1), &[], &[], Seed(0))
+        .unwrap()
+        .unwrap();
     assert!(sq.areas().is_empty(), "not there at MAX - 1");
-    sq.plan(u32::MAX, &[], &[], 0).unwrap().unwrap();
+    sq.plan(max, &[], &[], Seed(0)).unwrap().unwrap();
     assert_eq!(sq.areas().iter().count(), 1, "there at MAX");
 
     let mut sq = fresh();
-    assert!(sq.report_danger(3, [20, 0, 0], None, 0));
-    sq.plan(u32::MAX, &[], &[], 0).unwrap().unwrap();
-    assert!(sq.areas().is_empty(), "0 comes after MAX");
-    sq.plan(0, &[], &[], 0).unwrap().unwrap();
-    assert_eq!(sq.areas().iter().count(), 1, "there at 0");
+    let later = max.after(1);
+    assert!(sq.report_danger(3, [20, 0, 0], None, later));
+    sq.plan(max, &[], &[], Seed(0)).unwrap().unwrap();
+    assert!(sq.areas().is_empty(), "MAX + 1 comes after MAX");
+    sq.plan(later, &[], &[], Seed(0)).unwrap().unwrap();
+    assert_eq!(sq.areas().iter().count(), 1, "there at MAX + 1");
 }
 
 #[test]
@@ -2851,8 +2906,8 @@ fn danger_queue_full_refuses() {
         ..SquadConfig::default()
     })
     .unwrap();
-    assert!(sq.report_danger(1, [0; 3], None, 0));
-    assert!(!sq.report_danger(2, [1, 0, 0], None, 0));
+    assert!(sq.report_danger(1, [0; 3], None, Tick(0)));
+    assert!(!sq.report_danger(2, [1, 0, 0], None, Tick(0)));
 }
 
 #[test]
@@ -2860,11 +2915,11 @@ fn danger_queue_frees_room_when_read() {
     let mut sq = squad_of(Metric::Euclid, &four());
     sq.add_tactic(tactics::fall_back());
     for i in 0..8 {
-        assert!(sq.report_danger(2, [i, 0, 0], None, 10));
+        assert!(sq.report_danger(2, [i, 0, 0], None, Tick(10)));
     }
-    assert!(!sq.report_danger(2, [9, 0, 0], None, 10));
-    sq.check(10, &[], &[], 0).unwrap();
-    assert!(sq.report_danger(2, [9, 0, 0], None, 10));
+    assert!(!sq.report_danger(2, [9, 0, 0], None, Tick(10)));
+    sq.check(Tick(10), &[], &[], Seed(0)).unwrap();
+    assert!(sq.report_danger(2, [9, 0, 0], None, Tick(10)));
 }
 
 #[test]
@@ -2878,8 +2933,8 @@ fn inbox_kind_3_is_dropped() {
         sender: 2,
         ..Message::default()
     };
-    assert!(sq.report(old_danger, 0));
-    sq.check(0, &[], &[], 0).unwrap();
+    assert!(sq.report(old_danger, Tick(0)));
+    sq.check(Tick(0), &[], &[], Seed(0)).unwrap();
     assert!(sq.areas().is_empty());
 }
 
@@ -2889,17 +2944,17 @@ fn take_activated_once() {
         let mut sq = squad_of(Metric::Euclid, &four());
         sq.add_tactic(tactics::rush());
         sq.set_skill(255);
-        see(&mut sq, 10, 20, 0, 0);
-        let id = sq.plan(0, &[], &[], 0).unwrap().unwrap();
+        see(&mut sq, 10, 20, 0, Tick(0));
+        let id = sq.plan(Tick(0), &[], &[], Seed(0)).unwrap().unwrap();
         (sq, id)
     };
     assert_eq!(sq.take_activated(), None);
-    sq.orders_due(4, &mut Vec::new());
+    sq.orders_due(Tick(4), &mut Vec::new());
     assert_eq!(sq.take_activated(), None);
-    sq.orders_due(5, &mut Vec::new());
+    sq.orders_due(Tick(5), &mut Vec::new());
     assert_eq!(sq.take_activated(), Some(id));
     assert_eq!(sq.take_activated(), None);
-    sq.orders_due(6, &mut Vec::new());
+    sq.orders_due(Tick(6), &mut Vec::new());
     assert_eq!(sq.take_activated(), None);
 }
 
@@ -2917,10 +2972,10 @@ fn report_arrives_at_mirrors_orders() {
         }
     ));
     assert!(sq.set_channel(3, Channel::None));
-    assert_eq!(sq.report_arrives_at(2, 10), Some(15));
-    assert_eq!(sq.report_arrives_at(1, 10), Some(10));
-    assert_eq!(sq.report_arrives_at(3, 10), None);
-    assert_eq!(sq.report_arrives_at(99, 10), None);
+    assert_eq!(sq.report_arrives_at(2, Tick(10)), Some(Tick(15)));
+    assert_eq!(sq.report_arrives_at(1, Tick(10)), Some(Tick(10)));
+    assert_eq!(sq.report_arrives_at(3, Tick(10)), None);
+    assert_eq!(sq.report_arrives_at(99, Tick(10)), None);
 }
 
 // --- Abort comparisons and the lost-target switch ---
@@ -2975,10 +3030,10 @@ fn lost_target_switch_off_keeps_plan() {
     // The shipped abort on the target's age would fire on the missing fact.
     sq.tactics[1].abort_if_target_lost = false;
     sq.tactics[1].aborts.clear();
-    assert!(sq.signal(6));
-    see(&mut sq, 11, 30, 0, 6);
+    assert!(sq.signal(Tick(6)));
+    see(&mut sq, 11, 30, 0, Tick(6));
     assert!(sq.knowledge_mut().remove(10, ENEMY));
-    assert_eq!(sq.check(7, &[], &[], 0), Ok(Status::Keep));
+    assert_eq!(sq.check(Tick(7), &[], &[], Seed(0)), Ok(Status::Keep));
     assert!(sq.active_plan().is_some());
 }
 
@@ -3016,9 +3071,9 @@ fn three_row_table_plans() {
         ..SkillTable::default()
     }));
     sq.set_skill(200);
-    see(&mut sq, 10, 20, 0, 0);
-    sq.plan(100, &[], &[], 0).unwrap().unwrap();
-    assert_eq!(sq.pending_plan().unwrap().active_at, 100 + 3);
+    see(&mut sq, 10, 20, 0, Tick(0));
+    sq.plan(Tick(100), &[], &[], Seed(0)).unwrap().unwrap();
+    assert_eq!(sq.pending_plan().unwrap().active_at, Tick(100 + 3));
 }
 
 #[test]
@@ -3058,16 +3113,16 @@ fn plan_trace_lists_candidates() {
     sq.add_tactic(tactics::rush());
     sq.add_tactic(tactics::focus());
     sq.set_skill(255);
-    see(&mut sq, 10, 20, 0, 0);
-    see(&mut sq, 11, 30, 0, 0);
-    sq.plan(0, &[], &[], 0).unwrap().unwrap();
+    see(&mut sq, 10, 20, 0, Tick(0));
+    see(&mut sq, 11, 30, 0, Tick(0));
+    sq.plan(Tick(0), &[], &[], Seed(0)).unwrap().unwrap();
     let mut twin = sq.clone();
     let mut trace = Collector::new(4096, Overflow::DropNewest);
     let made = sq
-        .plan_traced(1, &[], &[], 0, &mut BuiltInRules, &mut trace)
+        .plan_traced(Tick(1), &[], &[], Seed(0), &mut BuiltInRules, &mut trace)
         .unwrap();
     // Same result and state as the plain call.
-    assert_eq!(made, twin.plan(1, &[], &[], 0).unwrap());
+    assert_eq!(made, twin.plan(Tick(1), &[], &[], Seed(0)).unwrap());
     assert_eq!(sq.pending_plan(), twin.pending_plan());
     let decides: Vec<(usize, Option<u32>, DecideTrace)> = trace
         .records()
@@ -3138,7 +3193,7 @@ fn plan_trace_lists_candidates() {
     assert_eq!(assigned, p.goals.len());
     // Off is off.
     let mut off: Collector<SquadTrace> = Collector::new(0, Overflow::DropNewest);
-    let _ = sq.check_traced(10, &[], &[], 0, &mut BuiltInRules, &mut off);
+    let _ = sq.check_traced(Tick(10), &[], &[], Seed(0), &mut BuiltInRules, &mut off);
     assert_eq!(off.records().len(), 0);
 }
 
@@ -3176,10 +3231,10 @@ fn squad_story(
     };
     out.push(format!(
         "{:?}",
-        sq.observe_traced(0, enemy(10, 20, 0), sink)
+        sq.observe_traced(Tick(0), enemy(10, 20, Tick(0)), sink)
     ));
-    assert!(sq.report_traced(Message::enemy(3, enemy(11, 24, 1)), 2, sink));
-    assert!(sq.report_danger(2, [5, 5, 0], Some([9, 9, 0]), 3));
+    assert!(sq.report_traced(Message::enemy(3, enemy(11, 24, Tick(1))), Tick(2), sink));
+    assert!(sq.report_danger(2, [5, 5, 0], Some([9, 9, 0]), Tick(3)));
     for now in 0..40 {
         if now == 12 {
             assert!(sq.group_mut().suspend(4));
@@ -3187,22 +3242,22 @@ fn squad_story(
         if now == 20 {
             out.push(format!(
                 "{:?}",
-                sq.reinstate_traced(4, now, Some(&mut BuiltInRules), sink)
+                sq.reinstate_traced(4, Tick(now), Some(&mut BuiltInRules), sink)
             ));
         }
         if now == 25 {
             out.push(format!(
                 "{:?}",
-                sq.signal_traced(now, &mut BuiltInRules, sink)
+                sq.signal_traced(Tick(now), &mut BuiltInRules, sink)
             ));
         }
-        let status = sq.check_traced(now, &[], &spots, 3, &mut BuiltInRules, sink);
+        let status = sq.check_traced(Tick(now), &[], &spots, Seed(3), &mut BuiltInRules, sink);
         out.push(format!("{status:?}"));
         orders.clear();
-        sq.orders_due_traced(now, &mut orders, sink);
+        sq.orders_due_traced(Tick(now), &mut orders, sink);
         out.push(format!("{orders:?}"));
     }
-    let made = sq.plan_traced(41, &[], &spots, 9, &mut BuiltInRules, sink);
+    let made = sq.plan_traced(Tick(41), &[], &spots, Seed(9), &mut BuiltInRules, sink);
     out.push(format!(
         "{made:?} {:?} {:?}",
         sq.pending_plan(),
@@ -3238,7 +3293,7 @@ fn squad_traced_calls_change_nothing() {
         ));
         assert!(has(&|e| matches!(
             e,
-            SquadTrace::Inbox(crate::memory::MessageTrace::Queued { msg, arrive_at: 2 })
+            SquadTrace::Inbox(crate::memory::MessageTrace::Queued { msg, arrive_at: Tick(2) })
                 if msg.subject == 11
         )));
         assert!(has(&|e| matches!(

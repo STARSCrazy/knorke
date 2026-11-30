@@ -10,8 +10,9 @@
 //! failure with `KNORKE_REQUIRE_GPU=1`).
 #![cfg(feature = "gpu")]
 
+use knorke_gpu::ShaderPacks;
 use knorke_gpu::test_support::{
-    half_to_f32, queue_download, read_download, sampled_rgba8, with_chiaro_pack,
+    half_to_f32, queue_download, read_download, sampled_rgba8, with_shader_packs,
 };
 use knorke_gpu::{CommandBuffer, Gpu, Texture};
 use knorke_light2d::codec::surface_pixel;
@@ -20,7 +21,7 @@ use knorke_light2d::obstacle::{ObstacleCommon, ObstacleId, Shape, ShapeDesc};
 use knorke_light2d::pass_plan::{PassFrame, PassPlan, PassRecord, SceneStores};
 use knorke_light2d::settings::LightSettings;
 use knorke_light2d::{LightStore, NoResources, ObstacleStore, Projection};
-use knorke_math::{At, Vec2, Vec3};
+use knorke_math::{At, LinearRgba, Vec2, Vec3};
 
 const W: u32 = 64;
 const H: u32 = 32;
@@ -42,7 +43,7 @@ struct Fx<'d> {
 impl<'d> Fx<'d> {
     /// Upper half (y < 16): a static wall at x 20..22; lower half: a dynamic disc at (21, 24).
     /// `height` 0 is infinitely tall; directional shadows need a finite one.
-    fn new(gpu: Gpu<'d>, pack: &[u8], height: f32) -> Self {
+    fn new(gpu: Gpu<'d>, pack: &ShaderPacks, height: f32) -> Self {
         let flat = surface_pixel(0.0, 1.0, Vec3::new(0.0, 0.0, 1.0));
         let mut obstacles = ObstacleStore::new();
         let common = ObstacleCommon {
@@ -74,7 +75,7 @@ impl<'d> Fx<'d> {
         Self {
             disc,
             gpu,
-            plan: PassPlan::new(gpu, pack.to_vec()).unwrap(),
+            plan: PassPlan::new(gpu, pack.clone()).unwrap(),
             scene: sampled_rgba8(gpu, W, H, &vec![255u8; BYTES]),
             surface: sampled_rgba8(gpu, W, H, &flat.repeat((W * H) as usize)),
             normals: false,
@@ -82,7 +83,7 @@ impl<'d> Fx<'d> {
             obstacles,
             projection: Projection::default(),
             settings: LightSettings {
-                ambient: Vec3::ZERO,
+                ambient: LinearRgba::BLACK,
                 ..LightSettings::default()
             },
         }
@@ -140,7 +141,7 @@ const FILTERS: [ShadowFilter; 3] = [
 
 #[test]
 fn dynamic_only_shadows_the_disc_but_not_the_wall_static_only_the_reverse() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         for normals in [false, true] {
             for filter in FILTERS {
                 // One light per frame: the other row's light would reach the probe past the
@@ -175,7 +176,7 @@ fn dynamic_only_shadows_the_disc_but_not_the_wall_static_only_the_reverse() {
 
 #[test]
 fn both_filters_in_one_frame_use_both_class_masks_and_a_directional_light_filters_too() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let mut fx = Fx::new(gpu, pack, 0.0);
         fx.light(Some(ShadowFilter::DynamicOnly), 8.0);
         fx.light(Some(ShadowFilter::StaticOnly), 24.0);
@@ -206,7 +207,7 @@ fn both_filters_in_one_frame_use_both_class_masks_and_a_directional_light_filter
 /// dynamic disc, bit for bit: the class mask and heights are the static obstacles' alone.
 #[test]
 fn a_static_only_light_equals_an_unfiltered_one_without_the_dynamic_disc() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         for sun in [false, true] {
             let mut images = Vec::new();
             for (filter, disc) in [(ShadowFilter::StaticOnly, true), (ShadowFilter::All, false)] {
@@ -234,7 +235,7 @@ fn a_static_only_light_equals_an_unfiltered_one_without_the_dynamic_disc() {
 
 #[test]
 fn caster_masks_count_up_and_back_to_none_in_one_plan() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let mut fx = Fx::new(gpu, pack, 0.0);
         fx.light(None, 4.0);
         assert_eq!(fx.render().0.mask.caster_masks, 0); // no shadow caster: no occlusion
@@ -258,7 +259,7 @@ fn caster_masks_count_up_and_back_to_none_in_one_plan() {
 
 #[test]
 fn without_a_visible_filtered_light_the_frame_is_bit_identical_with_the_same_draws() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         // A filtered light that is not visible (outside the scene) must not change anything.
         let mut out = Vec::new();
         for far in [false, true] {

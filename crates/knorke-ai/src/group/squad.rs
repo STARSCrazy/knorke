@@ -14,7 +14,7 @@ use crate::memory::{
 };
 use crate::{Candidate, DecideTrace, Decider, INPUT_SINCE_OPTION, choose};
 use knorke_observe::{MapSink, Sink};
-use knorke_types::Seed;
+use knorke_types::{Seed, Tick};
 
 /// Built-in row column: own losses, every member marked gone (also the
 /// leader) that is still listed, however long ago; the count does not reset
@@ -128,7 +128,7 @@ pub struct Goal {
     /// The plan this goal belongs to.
     pub plan: PlanId,
     /// When the goal was made.
-    pub issued_at: u32,
+    pub issued_at: Tick,
     /// Ticks the member starts late (timing spread from skill and seed).
     pub start_delay: u32,
 }
@@ -136,14 +136,14 @@ pub struct Goal {
 impl Goal {
     /// The tick the goal starts, for an order that arrived at `received`:
     /// `received + start_delay`, plus `n` for [`Start::AfterTicks`]`(n)`
-    /// (wrapping). `None` for [`Start::OnSignal`]: it starts on the signal.
-    pub fn start_tick(&self, received: u32) -> Option<u32> {
+    /// (saturating). `None` for [`Start::OnSignal`]: it starts on the signal.
+    pub fn start_tick(&self, received: Tick) -> Option<Tick> {
         let wait = match self.start {
             Start::Now => 0,
             Start::AfterTicks(n) => n,
             Start::OnSignal => return None,
         };
-        Some(received.wrapping_add(self.start_delay).wrapping_add(wait))
+        Some(received.after(u64::from(self.start_delay) + u64::from(wait)))
     }
 
     /// True when the member must report its arrival at the first spot:
@@ -166,10 +166,10 @@ pub struct Plan {
     /// `(member id, goal)` in assignment order.
     pub goals: Vec<(u32, Goal)>,
     /// When it was made.
-    pub made_at: u32,
+    pub made_at: Tick,
     /// When it becomes active: `made_at + think_ticks` of the skill
-    /// (wrapping).
-    pub active_at: u32,
+    /// (saturating).
+    pub active_at: Tick,
 }
 
 /// Why [`Squad::plan`] refused: a caller error in the tactics or columns.
@@ -221,10 +221,11 @@ const SALT_SPOT: u64 = 0x5350_4f54_0000_0001;
 const SALT_TIME: u64 = 0x5449_4d45_0000_0002;
 const SALT_PICK: u64 = 0x5049_434b_0000_0003;
 
-/// A seeded number for one member at one tick.
-fn draw(seed: u64, salt: u64, member: usize, now: u32) -> u64 {
-    Seed(seed ^ salt)
-        .derive(member as u64 ^ (u64::from(now) << 32))
+/// A seeded number for one member at one tick. The tick goes into the high
+/// half of the stream (rotated, so ticks past `u32::MAX` still mix in).
+fn draw(seed: Seed, salt: u64, member: usize, now: Tick) -> u64 {
+    Seed(seed.0 ^ salt)
+        .derive(member as u64 ^ now.0.rotate_left(32))
         .0
 }
 
@@ -302,7 +303,7 @@ pub enum SquadTrace {
         /// Its number.
         plan: PlanId,
         /// When it becomes active.
-        until: u32,
+        until: Tick,
     },
     /// A member was assigned to a slot of the new plan, in assignment
     /// order.
@@ -339,7 +340,7 @@ pub enum SquadTrace {
         /// The member's id.
         member: u32,
         /// Ticks until it arrives; `None`: it does not reach the member.
-        delay: Option<u32>,
+        delay: Option<u64>,
     },
     /// The leader's knowledge changed (an own sighting, an enemy report, a
     /// [`ReportAction::Forget`](super::ReportAction::Forget)).
@@ -456,9 +457,9 @@ pub(super) struct Scratch {
 pub(super) struct Active {
     pub(super) plan: Plan,
     /// When it became active (its `active_at`).
-    pub(super) since: u32,
+    pub(super) since: Tick,
     /// When the signal was given.
-    pub(super) signal_at: Option<u32>,
+    pub(super) signal_at: Option<Tick>,
     /// Members that called [`Squad::arrived`].
     pub(super) arrived: Vec<u32>,
     /// Members that reported their goal broken.
@@ -486,7 +487,7 @@ const DANGER: Area = Area {
     pos: [0; 3],
     radius: 2,
     strength: 1,
-    since: 0,
+    since: Tick::ZERO,
     lifetime: 255,
     data: 0,
     source: [0; 3],
@@ -531,7 +532,7 @@ pub(super) struct DangerReport {
     pub(super) sender: u32,
     pub(super) centre: Pos,
     pub(super) shooter: Option<Pos>,
-    pub(super) arrive_at: u32,
+    pub(super) arrive_at: Tick,
 }
 
 /// The squad leader: the group, what the leader knows, the tactics it can
@@ -571,7 +572,7 @@ pub struct Squad {
     pub(super) rule_columns: usize,
     pub(super) pending: Option<Plan>,
     pub(super) active: Option<Active>,
-    pub(super) orders: Vec<(Order, u32)>,
+    pub(super) orders: Vec<(Order, Tick)>,
     pub(super) channels: Vec<(u32, Channel)>,
     pub(super) danger: Area,
     pub(super) spot_radius: Option<u32>,
@@ -957,7 +958,7 @@ impl Squad {
         &self,
         rules: &mut dyn SquadRules,
         row: &mut Vec<i32>,
-        now: u32,
+        now: Tick,
         centre: Pos,
         target: Option<&Fact>,
         block: Option<usize>,
@@ -989,7 +990,7 @@ impl Squad {
         row[IN_TARGET_DIST] = i32::MAX;
         row[IN_TARGET_FRIEND_DIST] = -1;
         if let Some(f) = target {
-            row[IN_TARGET_AGE] = clamp_i32(i128::from(now.wrapping_sub(f.seen_at)));
+            row[IN_TARGET_AGE] = clamp_i32(i128::from(now.age(f.seen_at)));
             row[IN_TARGET_DIST] = self.target_dist(rules, centre, f.pos);
             if let Some(d) = self
                 .targets()
@@ -1007,7 +1008,7 @@ impl Squad {
                 .filter(|&&id| self.is_active_member(id))
                 .count();
             row[IN_OFF_PLAN] = to_i32(off);
-            row[IN_PLAN_AGE] = clamp_i32(i128::from(now.wrapping_sub(a.since)));
+            row[IN_PLAN_AGE] = clamp_i32(i128::from(now.age(a.since)));
         }
         if let Some(b) = block {
             let n = self.extra_columns;
@@ -1074,7 +1075,7 @@ impl Squad {
         &self,
         s: &mut Scratch,
         rules: &mut dyn SquadRules,
-        ctx: (usize, Option<Fact>, u32, bool),
+        ctx: (usize, Option<Fact>, Tick, bool),
     ) {
         let (tactic, target, now, active) = ctx;
         let (row, out) = s.rows.split_at_mut(self.rule_start());
@@ -1095,7 +1096,7 @@ impl Squad {
     pub(super) fn score_candidates<S: Sink<SquadTrace>>(
         &self,
         s: &mut Scratch,
-        now: u32,
+        now: Tick,
         centre: Pos,
         extra: &[i32],
         keep: Option<(usize, usize)>,
@@ -1297,10 +1298,10 @@ impl Squad {
     /// ([`Squad::validate`]), checked before anything else but the rules.
     pub fn plan(
         &mut self,
-        now: u32,
+        now: Tick,
         extra: &[i32],
         spots: &[Spot],
-        seed: u64,
+        seed: Seed,
     ) -> Result<Option<PlanId>, PlanError> {
         if self.needs_rules() {
             return Err(PlanError::NeedsRules);
@@ -1315,10 +1316,10 @@ impl Squad {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn plan_now<S: Sink<SquadTrace>>(
         &mut self,
-        now: u32,
+        now: Tick,
         extra: &[i32],
         spots: &[Spot],
-        seed: u64,
+        seed: Seed,
         bar: Option<u64>,
         rules: &mut dyn SquadRules,
         sink: &mut S,
@@ -1333,10 +1334,10 @@ impl Squad {
     fn plan_inner<S: Sink<SquadTrace>>(
         &mut self,
         s: &mut Scratch,
-        now: u32,
+        now: Tick,
         extra: &[i32],
         spots: &[Spot],
-        seed: u64,
+        seed: Seed,
         bar: Option<u64>,
         rules: &mut dyn SquadRules,
         sink: &mut S,
@@ -1358,7 +1359,7 @@ impl Squad {
                 }
             }
         }
-        let pick_seed = Seed(seed ^ SALT_PICK).derive(u64::from(now)).0;
+        let pick_seed = Seed(seed.0 ^ SALT_PICK).derive(now.0);
         let Some(choice) = choose(&s.scores, self.table.pick[level], pick_seed, &mut s.order)
         else {
             if sink.enabled() {
@@ -1571,7 +1572,7 @@ impl Squad {
             };
             goals.push((member.id, goal));
         }
-        let until = now.wrapping_add(self.table.think_ticks[level]);
+        let until = now.after(u64::from(self.table.think_ticks[level]));
         self.pending = Some(Plan {
             id,
             tactic: t,

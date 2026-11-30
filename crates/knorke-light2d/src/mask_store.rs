@@ -168,7 +168,7 @@ impl MaskStore {
             used |= 1u64 << (m.block & 63);
         }
         if !valid {
-            return Err(SnapshotError::Invalid("mask atlas block"));
+            return Err(SnapshotError::Invalid("knorke.light2d: mask atlas block"));
         }
         if self.texels.len() < MAX_MASKS as usize {
             self.texels.resize_with(MAX_MASKS as usize, Vec::new);

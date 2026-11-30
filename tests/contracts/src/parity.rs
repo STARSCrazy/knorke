@@ -15,6 +15,14 @@
 
 use std::path::{Path, PathBuf};
 
+/// `tests/golden/chiaro/<rest>` of the workspace: the Chiaro goldens and fixtures (`rest` may
+/// be empty for the directory itself).
+pub fn chiaro_golden(rest: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../golden/chiaro")
+        .join(rest)
+}
+
 /// The directory of `KNORKE_SCENE_OUT`, where the image tests write what they drew, if set.
 pub fn scene_out() -> Option<PathBuf> {
     std::env::var("KNORKE_SCENE_OUT").ok().map(PathBuf::from)

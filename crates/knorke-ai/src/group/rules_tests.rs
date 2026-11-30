@@ -7,7 +7,7 @@ use super::*;
 use crate::memory::{Area, Fact, Message, Metric, Pos, ZeroCapacity};
 use crate::{Consideration, Curve, DecideTrace, ONE};
 use knorke_observe::{Collector, Overflow};
-use knorke_types::Seed;
+use knorke_types::{Seed, Tick};
 
 /// A collector for squad traces.
 fn log() -> Collector<SquadTrace> {
@@ -59,7 +59,7 @@ impl SquadRules for Counting {
         self.spot += 1;
         Some(ctx.built_in)
     }
-    fn trigger(&mut self, _: u32, _: &SquadView<'_>, _: u32) -> bool {
+    fn trigger(&mut self, _: u32, _: &SquadView<'_>, _: Tick) -> bool {
         self.later += 1;
         false
     }
@@ -71,7 +71,7 @@ impl SquadRules for Counting {
         self.later += 1;
         None
     }
-    fn report(&mut self, _: &SquadView<'_>, _: &Message, _: u32, _: &mut ReportActions<'_>) {
+    fn report(&mut self, _: &SquadView<'_>, _: &Message, _: Tick, _: &mut ReportActions<'_>) {
         self.later += 1;
     }
 }
@@ -93,12 +93,12 @@ fn scene(k: usize, skill: u8) -> (Squad, Vec<i32>, Vec<Spot>) {
     match k {
         0 => {
             sq.add_tactic(tactics::formation(Shape::Wedge, 2));
-            see(&mut sq, 10, 20, 0, 0);
+            see(&mut sq, 10, 20, 0, Tick(0));
         }
         1 => {
             sq.add_tactic(tactics::flank(3, 4));
-            see(&mut sq, 10, 20, 0, 0);
-            see(&mut sq, 11, 22, 6, 0);
+            see(&mut sq, 10, 20, 0, Tick(0));
+            see(&mut sq, 11, 22, 6, Tick(0));
         }
         2 => {
             let mut iso = tactics::isolate();
@@ -110,16 +110,16 @@ fn scene(k: usize, skill: u8) -> (Squad, Vec<i32>, Vec<Spot>) {
             ));
             sq.add_tactic(iso);
             assert!(sq.set_extra_columns(1));
-            see(&mut sq, 10, 20, 0, 0);
-            see(&mut sq, 11, 22, 0, 0);
-            see(&mut sq, 12, 20, 30, 0);
+            see(&mut sq, 10, 20, 0, Tick(0));
+            see(&mut sq, 11, 22, 0, Tick(0));
+            see(&mut sq, 12, 20, 30, Tick(0));
             extra = vec![0, 2, 2, 30];
         }
         3 => {
             sq.add_tactic(tactics::fall_back());
             sq.group_mut().set_gone(4);
             sq.areas_mut().add(
-                0,
+                Tick(0),
                 Area {
                     pos: [20, 0, 0],
                     radius: 3,
@@ -130,7 +130,7 @@ fn scene(k: usize, skill: u8) -> (Squad, Vec<i32>, Vec<Spot>) {
         }
         _ => {
             sq.add_tactic(tactics::ambush());
-            see(&mut sq, 10, 60, 0, 0);
+            see(&mut sq, 10, 60, 0, Tick(0));
             spots.push(spot(1, 1, TAG_HIDDEN));
         }
     }
@@ -140,17 +140,17 @@ fn scene(k: usize, skill: u8) -> (Squad, Vec<i32>, Vec<Spot>) {
 }
 
 /// Changes during the 30 checks: the target moves, members are lost.
-fn step(sq: &mut Squad, now: u32) {
-    if now == 8 {
+fn step(sq: &mut Squad, now: Tick) {
+    if now == Tick(8) {
         see(sq, 10, 12, 4, now);
     }
-    if now == 15 {
+    if now == Tick(15) {
         sq.group_mut().set_gone(3);
     }
-    if now == 18 {
+    if now == Tick(18) {
         sq.group_mut().set_gone(2);
     }
-    if now == 22 {
+    if now == Tick(22) {
         see(sq, 10, 4, 0, now);
     }
 }
@@ -163,9 +163,9 @@ fn builtin_rules_change_nothing() {
             let (mut a, extra, spots) = scene(k, skill);
             let (mut b, mut c) = (a.clone(), a.clone());
             let mut counting = Counting::default();
-            let pa = a.plan(0, &extra, &spots, 7);
-            let pb = b.plan_with(0, &extra, &spots, 7, &mut BuiltInRules);
-            let pc = c.plan_with(0, &extra, &spots, 7, &mut counting);
+            let pa = a.plan(Tick(0), &extra, &spots, Seed(7));
+            let pb = b.plan_with(Tick(0), &extra, &spots, Seed(7), &mut BuiltInRules);
+            let pc = c.plan_with(Tick(0), &extra, &spots, Seed(7), &mut counting);
             assert_eq!(pa, pb, "scene {k} skill {skill}");
             assert_eq!(pa, pc, "scene {k} skill {skill}");
             assert!(pa.unwrap().is_some(), "scene {k} skill {skill}");
@@ -173,11 +173,11 @@ fn builtin_rules_change_nothing() {
             assert_eq!(a.pending_plan(), c.pending_plan());
             for now in 1..=30 {
                 for sq in [&mut a, &mut b, &mut c] {
-                    step(sq, now);
+                    step(sq, Tick(now));
                 }
-                let sa = a.check(now, &extra, &spots, 7 + u64::from(now));
-                let sb = b.check_with(now, &extra, &spots, 7 + u64::from(now), &mut BuiltInRules);
-                let sc = c.check_with(now, &extra, &spots, 7 + u64::from(now), &mut counting);
+                let sa = a.check(Tick(now), &extra, &spots, Seed(7 + now));
+                let sb = b.check_with(Tick(now), &extra, &spots, Seed(7 + now), &mut BuiltInRules);
+                let sc = c.check_with(Tick(now), &extra, &spots, Seed(7 + now), &mut counting);
                 assert_eq!(sa, sb, "scene {k} skill {skill} tick {now}");
                 assert_eq!(sa, sc, "scene {k} skill {skill} tick {now}");
                 assert_eq!(a.pending_plan(), b.pending_plan());
@@ -294,12 +294,19 @@ fn targets_slot_drops_candidates() {
     let t = sq.add_tactic(rush);
     assert!(sq.set_extra_columns(1));
     sq.set_skill(255);
-    see(&mut sq, 10, 20, 0, 0);
-    see(&mut sq, 11, 23, 0, 0);
+    see(&mut sq, 10, 20, 0, Tick(0));
+    see(&mut sq, 11, 23, 0, Tick(0));
     let mut trace = log();
-    sq.plan_traced(0, &[0, 5, 9], &[], 0, &mut KeepOnly(&[11]), &mut trace)
-        .unwrap()
-        .unwrap();
+    sq.plan_traced(
+        Tick(0),
+        &[0, 5, 9],
+        &[],
+        Seed(0),
+        &mut KeepOnly(&[11]),
+        &mut trace,
+    )
+    .unwrap()
+    .unwrap();
     let p = sq.pending_plan().unwrap();
     assert_eq!((p.tactic, p.target), (t, Some(11)));
     // Only 11 was scored; it read its own block (2) and its dropped friend.
@@ -318,15 +325,15 @@ fn targets_slot_keeps_active_pair() {
     let mut sq = squad_of(Metric::Chebyshev, &four());
     sq.add_tactic(tactics::rush());
     sq.set_skill(255);
-    see(&mut sq, 10, 20, 0, 0);
-    see(&mut sq, 11, 20, 2, 0);
-    sq.plan(0, &[], &[], 0).unwrap().unwrap();
+    see(&mut sq, 10, 20, 0, Tick(0));
+    see(&mut sq, 11, 20, 2, Tick(0));
+    sq.plan(Tick(0), &[], &[], Seed(0)).unwrap().unwrap();
     assert_eq!(sq.pending_plan().unwrap().target, Some(10));
-    assert_eq!(sq.check(10, &[], &[], 0), Ok(Status::Keep));
+    assert_eq!(sq.check(Tick(10), &[], &[], Seed(0)), Ok(Status::Keep));
     assert_eq!(sq.active_plan().unwrap().target, Some(10));
     // Dropping the active target does not end the plan: the pair stays a
     // candidate, and 11 is not clearly better.
-    let status = sq.check_with(11, &[], &[], 0, &mut KeepOnly(&[11]));
+    let status = sq.check_with(Tick(11), &[], &[], Seed(0), &mut KeepOnly(&[11]));
     assert_eq!(status, Ok(Status::Keep));
     assert!(sq.pending_plan().is_none());
 }
@@ -362,13 +369,13 @@ fn columns_slot_fills_after_extra() {
     rush.considerations = vec![Consideration::new(start as u32 + 1, Curve::Linear, 0, 9)];
     sq.add_tactic(rush);
     sq.set_skill(255);
-    see(&mut sq, 10, 20, 0, 0);
+    see(&mut sq, 10, 20, 0, Tick(0));
     let mut rules = Columns {
         values: [7, 9],
         seen: Vec::new(),
     };
     let mut trace = log();
-    sq.plan_traced(0, &[0, 3], &[], 0, &mut rules, &mut trace)
+    sq.plan_traced(Tick(0), &[0, 3], &[], Seed(0), &mut rules, &mut trace)
         .unwrap()
         .unwrap();
     assert_eq!(rules.seen, [(start, 2)]);
@@ -407,12 +414,14 @@ fn place_custom_gets_ctx() {
     let mut sq = squad_of(Metric::Chebyshev, &[(1, 2, 0, 0), (2, 0, 0, 0)]);
     sq.add_tactic(custom_tactic(Place::Custom(5)));
     sq.set_skill(255);
-    see(&mut sq, 10, 10, 0, 0);
+    see(&mut sq, 10, 10, 0, Tick(0));
     let mut rules = PlaceAt {
         at: [3, 4, 0],
         seen: Vec::new(),
     };
-    sq.plan_with(0, &[], &[], 0, &mut rules).unwrap().unwrap();
+    sq.plan_with(Tick(0), &[], &[], Seed(0), &mut rules)
+        .unwrap()
+        .unwrap();
     assert_eq!(rules.seen.len(), 1);
     let (id, ctx) = rules.seen[0];
     assert_eq!(id, 5);
@@ -442,7 +451,7 @@ fn member_cost_swaps_assignment() {
     t.slots[0].min = 1;
     sq.add_tactic(t);
     sq.set_skill(255);
-    see(&mut sq, 10, 10, 0, 0);
+    see(&mut sq, 10, 10, 0, Tick(0));
     let members = |sq: &Squad| -> Vec<u32> {
         sq.pending_plan()
             .unwrap()
@@ -451,16 +460,16 @@ fn member_cost_swaps_assignment() {
             .map(|(m, _)| *m)
             .collect()
     };
-    sq.plan_with(0, &[], &[], 0, &mut BuiltInRules)
+    sq.plan_with(Tick(0), &[], &[], Seed(0), &mut BuiltInRules)
         .unwrap()
         .unwrap();
     assert_eq!(members(&sq), [1]);
-    sq.plan_with(0, &[], &[], 0, &mut Costs(|_, _, d| Some(-d)))
+    sq.plan_with(Tick(0), &[], &[], Seed(0), &mut Costs(|_, _, d| Some(-d)))
         .unwrap()
         .unwrap();
     assert_eq!(members(&sq), [2]);
     // Nobody may take the slot: the plan is still made, without goals.
-    sq.plan_with(0, &[], &[], 0, &mut Costs(|_, _, _| None))
+    sq.plan_with(Tick(0), &[], &[], Seed(0), &mut Costs(|_, _, _| None))
         .unwrap()
         .unwrap();
     assert_eq!(members(&sq), Vec::<u32>::new());
@@ -486,19 +495,19 @@ fn spot_score_prefers_hidden() {
     sq.add_tactic(custom_tactic(Place::Here));
     sq.set_skill(255);
     sq.set_spot_radius(Some(10));
-    see(&mut sq, 10, 10, 0, 0);
+    see(&mut sq, 10, 10, 0, Tick(0));
     let spots = [spot(1, 0, 0), spot(4, 0, 0)];
     let goal = |sq: &Squad| sq.pending_plan().unwrap().goals[0].1;
-    sq.plan_with(0, &[], &spots, 0, &mut BuiltInRules)
+    sq.plan_with(Tick(0), &[], &spots, Seed(0), &mut BuiltInRules)
         .unwrap()
         .unwrap();
     assert_eq!(goal(&sq).pos, Some([1, 0, 0]));
-    sq.plan_with(0, &[], &spots, 0, &mut Scores(true))
+    sq.plan_with(Tick(0), &[], &spots, Seed(0), &mut Scores(true))
         .unwrap()
         .unwrap();
     assert_eq!(goal(&sq).pos, Some([4, 0, 0]));
     assert!(!goal(&sq).unchecked);
-    sq.plan_with(0, &[], &spots, 0, &mut Scores(false))
+    sq.plan_with(Tick(0), &[], &spots, Seed(0), &mut Scores(false))
         .unwrap()
         .unwrap();
     assert_eq!(goal(&sq).pos, Some([0, 0, 0]));
@@ -569,11 +578,13 @@ fn slot_call_order_is_fixed() {
     sq.add_tactic(tactics::rush());
     sq.set_skill(255);
     sq.set_spot_radius(Some(100));
-    see(&mut sq, 10, 20, 0, 0);
-    see(&mut sq, 11, 20, 4, 0);
+    see(&mut sq, 10, 20, 0, Tick(0));
+    see(&mut sq, 11, 20, 4, Tick(0));
     let spots = [spot(0, 5, 0), spot(1, -5, 0)];
     let mut rec = Recorder::default();
-    sq.plan_with(0, &[], &spots, 0, &mut rec).unwrap().unwrap();
+    sq.plan_with(Tick(0), &[], &spots, Seed(0), &mut rec)
+        .unwrap()
+        .unwrap();
     let p = sq.pending_plan().unwrap();
     assert_eq!((p.tactic, p.target), (0, Some(10)));
     assert_eq!(
@@ -646,11 +657,20 @@ fn needs_rules_for_custom_place() {
     assert!(g.needs_rules());
     sq.add_tactic(custom_tactic(Place::Custom(5)));
     assert!(sq.needs_rules());
-    see(&mut sq, 10, 10, 0, 0);
-    assert_eq!(sq.plan(0, &[], &[], 0), Err(PlanError::NeedsRules));
-    assert_eq!(sq.check(0, &[], &[], 0), Err(PlanError::NeedsRules));
+    see(&mut sq, 10, 10, 0, Tick(0));
+    assert_eq!(
+        sq.plan(Tick(0), &[], &[], Seed(0)),
+        Err(PlanError::NeedsRules)
+    );
+    assert_eq!(
+        sq.check(Tick(0), &[], &[], Seed(0)),
+        Err(PlanError::NeedsRules)
+    );
     assert!(sq.pending_plan().is_none());
-    assert!(sq.plan_with(0, &[], &[], 0, &mut BuiltInRules).is_ok());
+    assert!(
+        sq.plan_with(Tick(0), &[], &[], Seed(0), &mut BuiltInRules)
+            .is_ok()
+    );
     // Rule columns and custom aborts need rules too.
     let cols = squad_with(
         SquadConfig {
@@ -680,13 +700,13 @@ fn scratch_does_not_grow_after_warm_up() {
         )
     };
     let mut after_two = None;
-    for n in 1..=50u32 {
+    for n in 1..=50u64 {
         // Move the targets so that the squad keeps replanning.
-        see(&mut sq, 10, 20 - (n % 7) as i32, 0, n);
-        see(&mut sq, 11, 22, (n % 5) as i32, n);
-        sq.plan_with(n, &extra, &spots, u64::from(n), &mut rules)
+        see(&mut sq, 10, 20 - (n % 7) as i32, 0, Tick(n));
+        see(&mut sq, 11, 22, (n % 5) as i32, Tick(n));
+        sq.plan_with(Tick(n), &extra, &spots, Seed(n), &mut rules)
             .unwrap();
-        sq.check_with(n, &extra, &spots, u64::from(n), &mut rules)
+        sq.check_with(Tick(n), &extra, &spots, Seed(n), &mut rules)
             .unwrap();
         if n == 2 {
             after_two = Some(caps(&sq));
@@ -700,7 +720,7 @@ fn scratch_does_not_grow_after_warm_up() {
 fn view_with_hex_converts_positions() {
     use knorke_grid::HexLayout;
     let mut sq = squad_of(Metric::Hex, &[(1, 2, 3, 0)]);
-    see(&mut sq, 10, 4, 5, 0);
+    see(&mut sq, 10, 4, 5, Tick(0));
     let layout = HexLayout::OddR;
     let view = SquadView::new(&sq);
     let hex = view.with_hex(layout);
@@ -730,20 +750,20 @@ fn line_squad(metric: Metric, xs: &[i32]) -> Squad {
 }
 
 /// The orders due at `now`, as `(member, now)`.
-fn due(sq: &mut Squad, now: u32) -> Vec<(u32, u32)> {
+fn due(sq: &mut Squad, now: Tick) -> Vec<(u32, u64)> {
     let mut out = Vec::new();
     sq.orders_due(now, &mut out);
-    out.iter().map(|o| (o.member, now)).collect()
+    out.iter().map(|o| (o.member, now.0)).collect()
 }
 
 /// Fires the custom trigger from tick `from` on; records what it saw.
 struct FireFrom {
-    from: u32,
-    seen: Vec<(u32, u32, Option<PlanInfo>)>,
+    from: Tick,
+    seen: Vec<(u32, Tick, Option<PlanInfo>)>,
 }
 
 impl SquadRules for FireFrom {
-    fn trigger(&mut self, id: u32, view: &SquadView<'_>, now: u32) -> bool {
+    fn trigger(&mut self, id: u32, view: &SquadView<'_>, now: Tick) -> bool {
         self.seen.push((id, now, view.active_plan()));
         now >= self.from
     }
@@ -756,14 +776,19 @@ fn trigger_events(metric: Metric) -> (Vec<Status>, FireFrom, Squad) {
         trigger: Trigger::Custom(3),
         ..tactics::rush()
     });
-    see(&mut sq, 10, 20, 0, 0);
+    see(&mut sq, 10, 20, 0, Tick(0));
     let mut rules = FireFrom {
-        from: 40,
+        from: Tick(40),
         seen: Vec::new(),
     };
-    sq.plan_with(0, &[], &[], 0, &mut rules).unwrap().unwrap();
+    sq.plan_with(Tick(0), &[], &[], Seed(0), &mut rules)
+        .unwrap()
+        .unwrap();
     let statuses = (1..=42)
-        .map(|now| sq.check_with(now, &[], &[], 0, &mut rules).unwrap())
+        .map(|now| {
+            sq.check_with(Tick(now), &[], &[], Seed(0), &mut rules)
+                .unwrap()
+        })
         .collect();
     (statuses, rules, sq)
 }
@@ -780,18 +805,21 @@ fn trigger_custom_fires_signal() {
     // Asked from activation (tick 5) to the signal, never after it.
     assert_eq!(rules.seen.len(), 36);
     let (id, now, plan) = *rules.seen.last().unwrap();
-    assert_eq!((id, now), (3, 40));
+    assert_eq!((id, now), (3, Tick(40)));
     let plan = plan.unwrap();
     assert_eq!(plan.id, sq.active_plan().unwrap().id);
-    assert_eq!((plan.tactic, plan.target, plan.since), (0, Some(10), 5));
+    assert_eq!(
+        (plan.tactic, plan.target, plan.since),
+        (0, Some(10), Tick(5))
+    );
     assert!(!plan.signal_given);
 }
 
 /// Fires custom abort 1 from tick `from` on; records `(id, tactic, target,
 /// active, now)` of every call.
 struct AbortFrom {
-    from: u32,
-    seen: Vec<(u32, usize, Option<u32>, bool, u32)>,
+    from: Tick,
+    seen: Vec<(u32, usize, Option<u32>, bool, Tick)>,
 }
 
 impl SquadRules for AbortFrom {
@@ -816,20 +844,22 @@ fn abort_events(metric: Metric) -> (Vec<Status>, AbortFrom, Squad, Collector<Squ
         ..tactics::ambush()
     });
     sq.add_tactic(tactics::rush());
-    see(&mut sq, 10, 60, 0, 0);
-    see(&mut sq, 11, 50, 0, 0);
+    see(&mut sq, 10, 60, 0, Tick(0));
+    see(&mut sq, 11, 50, 0, Tick(0));
     let mut rules = AbortFrom {
-        from: 30,
+        from: Tick(30),
         seen: Vec::new(),
     };
-    sq.plan_with(0, &[], &[], 0, &mut rules).unwrap().unwrap();
+    sq.plan_with(Tick(0), &[], &[], Seed(0), &mut rules)
+        .unwrap()
+        .unwrap();
     let p = sq.pending_plan().unwrap();
     assert_eq!((p.tactic, p.target), (0, Some(10)));
     let mut trace = log();
     let statuses = (1..=30)
         .map(|now| {
             trace.clear();
-            sq.check_traced(now, &[], &[], 0, &mut rules, &mut trace)
+            sq.check_traced(Tick(now), &[], &[], Seed(0), &mut rules, &mut trace)
                 .unwrap()
         })
         .collect();
@@ -846,19 +876,24 @@ fn abort_custom_replans() {
     };
     let p = sq.pending_plan().unwrap();
     assert_eq!((p.id, p.tactic), (id, 1));
-    let at_30: Vec<_> = rules.seen.iter().filter(|c| c.4 == 30).copied().collect();
+    let at_30: Vec<_> = rules
+        .seen
+        .iter()
+        .filter(|c| c.4 == Tick(30))
+        .copied()
+        .collect();
     // First the active row (in the check), then the candidates of the
     // replan: the active pair is still the active row, the other is not.
     assert_eq!(
         at_30,
         [
-            (1, 0, Some(10), true, 30),
-            (1, 0, Some(10), true, 30),
-            (1, 0, Some(11), false, 30),
+            (1, 0, Some(10), true, Tick(30)),
+            (1, 0, Some(10), true, Tick(30)),
+            (1, 0, Some(11), false, Tick(30)),
         ]
     );
     // Before tick 30 the other candidate was asked as a candidate.
-    assert!(rules.seen.contains(&(1, 0, Some(11), false, 0)));
+    assert!(rules.seen.contains(&(1, 0, Some(11), false, Tick(0))));
     // The ambush candidates scored 0 while the abort fired: only rush was
     // scored, and the trace says why.
     let scored = decides(&trace);
@@ -889,7 +924,7 @@ impl SquadRules for Delay {
 
 /// The channel scene: leader at 0, member 2 at 4 on `two`, member 3 at 5
 /// on a radio, member 4 at 6 on a shout; the orders due from tick 1 to 20.
-fn channel_events(metric: Metric, two: Channel, rules: &mut Delay) -> (Vec<(u32, u32)>, Squad) {
+fn channel_events(metric: Metric, two: Channel, rules: &mut Delay) -> (Vec<(u32, u64)>, Squad) {
     let mut sq = line_squad(metric, &[0, 4, 5, 6]);
     sq.add_tactic(tactics::rush());
     assert!(sq.set_channel(2, two));
@@ -901,12 +936,14 @@ fn channel_events(metric: Metric, two: Channel, rules: &mut Delay) -> (Vec<(u32,
         }
     ));
     assert!(sq.set_channel(4, Channel::Shout { range: 10 }));
-    see(&mut sq, 10, 20, 0, 0);
-    sq.plan_with(0, &[], &[], 0, rules).unwrap().unwrap();
+    see(&mut sq, 10, 20, 0, Tick(0));
+    sq.plan_with(Tick(0), &[], &[], Seed(0), rules)
+        .unwrap()
+        .unwrap();
     let mut orders = Vec::new();
     for now in 1..=20 {
-        sq.check_with(now, &[], &[], 0, rules).unwrap();
-        orders.extend(due(&mut sq, now));
+        sq.check_with(Tick(now), &[], &[], Seed(0), rules).unwrap();
+        orders.extend(due(&mut sq, Tick(now)));
     }
     (orders, sq)
 }
@@ -933,7 +970,7 @@ fn channel_custom_times_orders() {
             from: [0, 0, 0],
             to: [4, 0, 0],
             distance: 4,
-            now: 5,
+            now: Tick(5),
             report: false,
         }
     );
@@ -943,7 +980,7 @@ fn channel_custom_times_orders() {
         seen: Vec::new(),
     };
     let (today, _) = channel_events(Metric::Chebyshev, Channel::default(), &mut plain);
-    let others = |o: &[(u32, u32)]| -> Vec<(u32, u32)> {
+    let others = |o: &[(u32, u64)]| -> Vec<(u32, u64)> {
         o.iter()
             .copied()
             .filter(|&(m, _)| m == 3 || m == 4)
@@ -961,14 +998,20 @@ fn channel_custom_times_orders() {
     assert!(lost.iter().all(|&(m, _)| m != 2));
     assert_eq!(never.seen.len(), 1);
     assert_eq!(
-        Channel::Custom(2).arrival(Metric::Chebyshev, [0; 3], [4, 0, 0], 5),
+        Channel::Custom(2).arrival(Metric::Chebyshev, [0; 3], [4, 0, 0], Tick(5)),
         None
     );
     // Reports over the custom channel, from the member to the leader.
-    assert_eq!(sq.report_arrives_at(2, 30), None);
+    assert_eq!(sq.report_arrives_at(2, Tick(30)), None);
     rules.seen.clear();
-    assert_eq!(sq.report_arrives_at_with(2, 30, &mut rules), Some(38));
-    assert_eq!(sq.report_arrives_at_with(1, 30, &mut rules), Some(30));
+    assert_eq!(
+        sq.report_arrives_at_with(2, Tick(30), &mut rules),
+        Some(Tick(38))
+    );
+    assert_eq!(
+        sq.report_arrives_at_with(1, Tick(30), &mut rules),
+        Some(Tick(30))
+    );
     assert_eq!(
         rules.seen,
         [(
@@ -979,7 +1022,7 @@ fn channel_custom_times_orders() {
                 from: [4, 0, 0],
                 to: [0, 0, 0],
                 distance: 4,
-                now: 30,
+                now: Tick(30),
                 report: true,
             }
         )]
@@ -988,11 +1031,11 @@ fn channel_custom_times_orders() {
 
 /// Records the kind and tick of every report it gets.
 #[derive(Default)]
-struct Reports(Vec<(u32, u32)>);
+struct Reports(Vec<(u32, u64)>);
 
 impl SquadRules for Reports {
-    fn report(&mut self, _: &SquadView<'_>, msg: &Message, now: u32, _: &mut ReportActions<'_>) {
-        self.0.push((msg.kind, now));
+    fn report(&mut self, _: &SquadView<'_>, msg: &Message, now: Tick, _: &mut ReportActions<'_>) {
+        self.0.push((msg.kind, now.0));
     }
 }
 
@@ -1009,14 +1052,16 @@ fn report_slot_gets_unknown_kinds() {
     assert_eq!(REPORT_GAME_FIRST, 16);
     let mut sq = line_squad(Metric::Chebyshev, &[0, 2]);
     sq.add_tactic(tactics::rush());
-    see(&mut sq, 10, 20, 0, 0);
+    see(&mut sq, 10, 20, 0, Tick(0));
     let mut rules = Reports::default();
-    sq.plan_with(0, &[], &[], 0, &mut rules).unwrap().unwrap();
+    sq.plan_with(Tick(0), &[], &[], Seed(0), &mut rules)
+        .unwrap()
+        .unwrap();
     let plan = sq.pending_plan().unwrap().id;
     let enemy = Fact {
         subject: 11,
         pos: [30, 0, 0],
-        seen_at: 1,
+        seen_at: Tick(1),
         ..Fact::default()
     };
     for (msg, at) in [
@@ -1027,10 +1072,11 @@ fn report_slot_gets_unknown_kinds() {
         (Message::arrived(2, plan), 10),
         (kind(99, 2), 12),
     ] {
-        assert!(sq.report(msg, at));
+        assert!(sq.report(msg, Tick(at)));
     }
     for now in 1..=13 {
-        sq.check_with(now, &[], &[], 0, &mut rules).unwrap();
+        sq.check_with(Tick(now), &[], &[], Seed(0), &mut rules)
+            .unwrap();
     }
     assert_eq!(rules.0, [(3, 10), (16, 10), (99, 12)]);
     // The core kinds still did their part.
@@ -1064,7 +1110,13 @@ struct Acts {
 }
 
 impl SquadRules for Acts {
-    fn report(&mut self, view: &SquadView<'_>, msg: &Message, _: u32, act: &mut ReportActions<'_>) {
+    fn report(
+        &mut self,
+        view: &SquadView<'_>,
+        msg: &Message,
+        _: Tick,
+        act: &mut ReportActions<'_>,
+    ) {
         match msg.kind {
             KIND_A => {
                 assert!(act.add_area(area_a()));
@@ -1093,10 +1145,15 @@ impl SquadRules for Acts {
 fn acts_squad(rules: &mut Acts) -> Squad {
     let mut sq = line_squad(Metric::Chebyshev, &[0, 2]);
     sq.add_tactic(tactics::rush());
-    see(&mut sq, 10, 20, 0, 0);
-    see(&mut sq, 11, 25, 0, 0);
-    sq.plan_with(0, &[], &[], 0, rules).unwrap().unwrap();
-    assert_eq!(sq.check_with(5, &[], &[], 0, rules), Ok(Status::Keep));
+    see(&mut sq, 10, 20, 0, Tick(0));
+    see(&mut sq, 11, 25, 0, Tick(0));
+    sq.plan_with(Tick(0), &[], &[], Seed(0), rules)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        sq.check_with(Tick(5), &[], &[], Seed(0), rules),
+        Ok(Status::Keep)
+    );
     assert_eq!(sq.active_plan().unwrap().target, Some(10));
     sq
 }
@@ -1109,10 +1166,10 @@ fn report_actions_apply_after_all_reports() {
         ..Acts::default()
     };
     let mut sq = acts_squad(&mut rules);
-    assert!(sq.report(kind(KIND_A, 2), 10));
-    assert!(sq.report(kind(KIND_B, 2), 10));
+    assert!(sq.report(kind(KIND_A, 2), Tick(10)));
+    assert!(sq.report(kind(KIND_B, 2), Tick(10)));
     assert_eq!(
-        sq.check_with(10, &[], &[], 0, &mut rules),
+        sq.check_with(Tick(10), &[], &[], Seed(0), &mut rules),
         Ok(Status::Signal)
     );
     assert!(sq.signal_given());
@@ -1128,9 +1185,9 @@ fn report_actions_apply_after_all_reports() {
         ..Acts::default()
     };
     let mut sq = acts_squad(&mut rules);
-    assert!(sq.report(kind(KIND_A, 2), 10));
-    assert!(sq.report(kind(KIND_B, 2), 10));
-    let status = sq.check_with(10, &[], &[], 0, &mut rules);
+    assert!(sq.report(kind(KIND_A, 2), Tick(10)));
+    assert!(sq.report(kind(KIND_B, 2), Tick(10)));
+    let status = sq.check_with(Tick(10), &[], &[], Seed(0), &mut rules);
     assert!(matches!(status, Ok(Status::Replan(_))), "{status:?}");
     assert!(!sq.signal_given());
     assert_eq!(sq.pending_plan().unwrap().target, Some(11));
@@ -1138,9 +1195,9 @@ fn report_actions_apply_after_all_reports() {
     // While the new plan is pending a signal action still signals the
     // active plan.
     rules.forget = None;
-    assert!(sq.report(kind(KIND_A, 2), 11));
+    assert!(sq.report(kind(KIND_A, 2), Tick(11)));
     assert_eq!(
-        sq.check_with(11, &[], &[], 0, &mut rules),
+        sq.check_with(Tick(11), &[], &[], Seed(0), &mut rules),
         Ok(Status::Signal)
     );
     assert!(sq.signal_given());
@@ -1148,8 +1205,11 @@ fn report_actions_apply_after_all_reports() {
     // At most four actions per report.
     let mut rules = Acts::default();
     let mut sq = acts_squad(&mut rules);
-    assert!(sq.report(kind(KIND_FULL, 2), 10));
-    assert_eq!(sq.check_with(10, &[], &[], 0, &mut rules), Ok(Status::Keep));
+    assert!(sq.report(kind(KIND_FULL, 2), Tick(10)));
+    assert_eq!(
+        sq.check_with(Tick(10), &[], &[], Seed(0), &mut rules),
+        Ok(Status::Keep)
+    );
     assert_eq!(rules.pushed, [true, true, true, true, false]);
 }
 
@@ -1162,9 +1222,9 @@ fn a_forget_action_is_traced_as_removed() {
     };
     let mut sq = acts_squad(&mut rules);
     let target = *sq.knowledge().get(10, ENEMY).unwrap();
-    assert!(sq.report(kind(KIND_B, 2), 10));
+    assert!(sq.report(kind(KIND_B, 2), Tick(10)));
     let mut trace = Collector::new(1 << 12, Overflow::DropNewest);
-    let _ = sq.check_traced(10, &[], &[], 0, &mut rules, &mut trace);
+    let _ = sq.check_traced(Tick(10), &[], &[], Seed(0), &mut rules, &mut trace);
     assert!(sq.knowledge().get(10, ENEMY).is_none());
     let removed: Vec<_> = trace
         .records()
@@ -1176,9 +1236,9 @@ fn a_forget_action_is_traced_as_removed() {
     assert_eq!(removed, [target]);
     // A forget of an unknown target changes nothing and records nothing.
     rules.forget = Some(77);
-    assert!(sq.report(kind(KIND_B, 2), 11));
+    assert!(sq.report(kind(KIND_B, 2), Tick(11)));
     let mut trace = Collector::new(1 << 12, Overflow::DropNewest);
-    let _ = sq.check_traced(11, &[], &[], 0, &mut rules, &mut trace);
+    let _ = sq.check_traced(Tick(11), &[], &[], Seed(0), &mut rules, &mut trace);
     assert!(
         !trace
             .records()
@@ -1191,12 +1251,12 @@ fn report_actions_do_not_grow_after_warm_up() {
     let mut rules = Acts::default();
     let mut sq = acts_squad(&mut rules);
     let mut after_two = None;
-    for now in 6..=60u32 {
+    for now in (6..=60).map(Tick) {
         for _ in 0..3 {
             assert!(sq.report(kind(KIND_FULL, 2), now));
         }
-        sq.check_with(now, &[], &[], 0, &mut rules).unwrap();
-        if now == 7 {
+        sq.check_with(now, &[], &[], Seed(0), &mut rules).unwrap();
+        if now == Tick(7) {
             after_two = Some(sq.scratch.actions.capacity());
             assert!(sq.scratch.actions.capacity() >= 3 * MAX_REPORT_ACTIONS);
         }
@@ -1208,49 +1268,61 @@ fn report_actions_do_not_grow_after_warm_up() {
 fn plain_calls_refuse_custom_parts() {
     let mut sq = line_squad(Metric::Chebyshev, &[0, 4]);
     sq.add_tactic(tactics::rush());
-    see(&mut sq, 10, 20, 0, 0);
+    see(&mut sq, 10, 20, 0, Tick(0));
     assert!(!sq.needs_rules());
     assert!(sq.set_channel(2, Channel::Custom(1)));
     assert!(sq.needs_rules());
-    assert_eq!(sq.plan(0, &[], &[], 0), Err(PlanError::NeedsRules));
-    assert_eq!(sq.check(0, &[], &[], 0), Err(PlanError::NeedsRules));
+    assert_eq!(
+        sq.plan(Tick(0), &[], &[], Seed(0)),
+        Err(PlanError::NeedsRules)
+    );
+    assert_eq!(
+        sq.check(Tick(0), &[], &[], Seed(0)),
+        Err(PlanError::NeedsRules)
+    );
     let mut rules = Delay {
         per: Some(2),
         seen: Vec::new(),
     };
-    let id = sq.plan_with(0, &[], &[], 0, &mut rules).unwrap().unwrap();
-    assert_eq!(sq.pending_plan().unwrap().active_at, 5);
+    let id = sq
+        .plan_with(Tick(0), &[], &[], Seed(0), &mut rules)
+        .unwrap()
+        .unwrap();
+    assert_eq!(sq.pending_plan().unwrap().active_at, Tick(5));
     // Plain calls do not activate the due plan.
-    assert_eq!(due(&mut sq, 5), []);
+    assert_eq!(due(&mut sq, Tick(5)), []);
     assert_eq!(sq.active_plan(), None);
     assert_eq!(sq.take_activated(), None);
-    assert!(!sq.arrived(1, 5));
+    assert!(!sq.arrived(1, Tick(5)));
     assert_eq!(sq.active_plan(), None);
     // The next call with rules does, timed from `active_at`.
-    assert_eq!(sq.check_with(6, &[], &[], 0, &mut rules), Ok(Status::Keep));
+    assert_eq!(
+        sq.check_with(Tick(6), &[], &[], Seed(0), &mut rules),
+        Ok(Status::Keep)
+    );
     assert_eq!(sq.take_activated(), Some(id));
-    assert_eq!(SquadView::new(&sq).active_plan().unwrap().since, 5);
-    assert_eq!(rules.seen[0].1.now, 5);
-    assert_eq!(due(&mut sq, 6), [(1, 6)]);
-    assert_eq!(due(&mut sq, 12), []);
-    assert_eq!(due(&mut sq, 13), [(2, 13)]);
+    assert_eq!(SquadView::new(&sq).active_plan().unwrap().since, Tick(5));
+    assert_eq!(rules.seen[0].1.now, Tick(5));
+    assert_eq!(due(&mut sq, Tick(6)), [(1, 6)]);
+    assert_eq!(due(&mut sq, Tick(12)), []);
+    assert_eq!(due(&mut sq, Tick(13)), [(2, 13)]);
     // The plain signal refuses; with rules it is given.
-    assert!(!sq.signal(7));
+    assert!(!sq.signal(Tick(7)));
     assert!(!sq.signal_given());
-    assert!(sq.signal_with(7, &mut rules));
+    assert!(sq.signal_with(Tick(7), &mut rules));
     assert!(sq.signal_given());
     // A suspended member on the custom channel: the plain reinstate puts
     // it back without an order, with rules it gets one at its delay.
     assert!(sq.group_mut().suspend(2));
-    assert!(sq.reinstate(2, 20));
+    assert!(sq.reinstate(2, Tick(20)));
     let state = |sq: &Squad| sq.group().iter().find(|m| m.id == 2).unwrap().state;
     assert_eq!(state(&sq), MemberState::Active);
-    assert!((20..=60).all(|now| due(&mut sq, now).is_empty()));
+    assert!((20..=60).all(|now| due(&mut sq, Tick(now)).is_empty()));
     assert!(sq.group_mut().suspend(2));
-    assert!(sq.reinstate_with(2, 70, &mut rules));
+    assert!(sq.reinstate_with(2, Tick(70), &mut rules));
     assert_eq!(state(&sq), MemberState::Active);
-    assert_eq!(due(&mut sq, 77), []);
-    assert_eq!(due(&mut sq, 78), [(2, 78)]);
+    assert_eq!(due(&mut sq, Tick(77)), []);
+    assert_eq!(due(&mut sq, Tick(78)), [(2, 78)]);
 }
 
 #[test]

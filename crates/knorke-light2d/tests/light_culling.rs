@@ -22,7 +22,7 @@ use knorke_light2d::settings::{LightSettings, Quality, QualitySettings, Resoluti
 use knorke_light2d::{
     AnimationStore, LightStore, MaskStore, NoResources, Projection, StoreResources,
 };
-use knorke_math::{At, Vec2, Vec3};
+use knorke_math::{At, LinearRgba, Vec2, Vec3};
 use knorke_types::Handle;
 
 const W: u32 = 128;
@@ -117,7 +117,7 @@ fn shadowed_lights_carry_their_mask_space_shadow_parameters() {
 fn directional_lights_go_into_the_ambient_sum_unless_they_cast_shadows_in_height_mode() {
     let mut store = LightStore::new();
     let mut d = LightDesc::new(LightType::Directional);
-    d.color = v(0.5, 1.0, 1.0);
+    d.color = LinearRgba::rgb(0.5, 1.0, 1.0);
     d.direction = v(1.0, 0.0, -1.0); // elevation 45 degrees, light from -x
     d.cast_shadows = true;
     store.create(&d, &NoResources).unwrap();
@@ -125,7 +125,7 @@ fn directional_lights_go_into_the_ambient_sum_unless_they_cast_shadows_in_height
 
     // No heights: phase 3 behaviour.
     let list = collect(&store, &s, &p, 0.0, &LightModes::default());
-    assert!(near(list.ambient.x, 1.5));
+    assert!(near(list.ambient.r, 1.5));
     assert!(list.directional.is_empty());
 
     let height = LightModes {
@@ -133,7 +133,7 @@ fn directional_lights_go_into_the_ambient_sum_unless_they_cast_shadows_in_height
         ..LightModes::default()
     };
     let list = collect(&store, &s, &p, 0.0, &height);
-    assert!(near(list.ambient.x, 1.0));
+    assert!(near(list.ambient.r, 1.0));
     assert_eq!(list.directional.len(), 1);
     let g = &list.directional[0];
     assert!(near(g.dir_slope[0], -1.0)); // toward the light in the mask
@@ -148,7 +148,7 @@ fn directional_lights_go_into_the_ambient_sum_unless_they_cast_shadows_in_height
     unshadowed.create(&d, &NoResources).unwrap();
     let list = collect(&unshadowed, &s, &p, 0.0, &height);
     assert!(list.directional.is_empty());
-    assert!(near(list.ambient.x, 1.5));
+    assert!(near(list.ambient.r, 1.5));
 }
 
 #[test]
@@ -195,7 +195,7 @@ fn normal_mode_draws_every_directional_light_per_pixel() {
     let list = collect(&store, &s, &p, 0.0, &normal);
     assert_eq!(list.directional.len(), 2);
     assert_eq!(list.directional_shadows, 0); // no height mode: nothing can shadow them
-    assert!(near(list.ambient.x, 1.0)); // settings ambient only
+    assert!(near(list.ambient.r, 1.0)); // settings ambient only
     let list = collect(&store, &s, &p, 0.0, &LightModes::default());
     assert!(list.directional.is_empty());
 }
@@ -284,7 +284,7 @@ fn point(x: f32, y: f32) -> LightDesc {
     let mut d = LightDesc::new(LightType::Point);
     d.position = at(x, y);
     d.radius = 30.0;
-    d.color = v(1.0, 0.5, 0.25);
+    d.color = LinearRgba::rgb(1.0, 0.5, 0.25);
     d.intensity = 2.0;
     d
 }
@@ -296,7 +296,7 @@ fn lights_without_animation_are_bit_identical_animated_ones_get_factors() {
     let mut pulse = AnimationDesc::new(AnimationType::Pulse);
     pulse.period = 2.0;
     pulse.minimum = 0.0;
-    pulse.low_color.z = 0.0;
+    pulse.low_color.b = 0.0;
     let a = animations.create(&pulse).unwrap();
     let res = StoreResources::new(&animations, &masks);
     let mut lights = LightStore::new();
@@ -436,8 +436,8 @@ fn animated_directional_lights_in_the_ambient_sum_are_tinted_and_scaled() {
         f64::from(1.0 + env.attack + 0.5 * env.hold),
         &modes,
     );
-    assert!(near(at_peak.ambient.x, base.x + 1.0));
-    assert!(near(at_peak.ambient.y, base.y + 1.0));
+    assert!(near(at_peak.ambient.r, base.r + 1.0));
+    assert!(near(at_peak.ambient.g, base.g + 1.0));
 }
 
 #[test]

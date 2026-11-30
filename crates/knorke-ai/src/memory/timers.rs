@@ -1,6 +1,6 @@
 // Ported from Sagax (https://github.com/STARSCrazy/sagax), revision fab00c0, crates/sagax-decide/src/memory/timers.rs.
-use knorke_observe::{NoopSink, Sink};
-use knorke_types::{Reader, SnapshotError, SnapshotValue, Writer};
+use knorke_observe::{Inspect, NoopSink, Sink, Violations, Visitor};
+use knorke_types::{Reader, SnapshotError, SnapshotValue, Tick, Writer};
 
 use super::ZeroCapacity;
 
@@ -36,10 +36,18 @@ pub enum TimersTrace {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Timer {
+pub(super) struct Timer {
     id: u32,
-    since: u32,
+    since: Tick,
     duration: u32,
+}
+
+impl Timer {
+    /// Ticks left at `now` (at most `duration`, so it fits in `u32`).
+    fn left(&self, now: Tick) -> u32 {
+        let left = u64::from(self.duration).saturating_sub(now.age(self.since));
+        u32::try_from(left).unwrap_or(u32::MAX)
+    }
 }
 
 /// A bounded set of timers: each id is "on" for `duration` ticks after it
@@ -50,8 +58,8 @@ struct Timer {
 /// the earlier slot).
 #[derive(Clone, Debug)]
 pub struct Timers {
-    items: Vec<Timer>,
-    capacity: usize,
+    pub(super) items: Vec<Timer>,
+    pub(super) capacity: usize,
 }
 
 impl Timers {
@@ -70,7 +78,7 @@ impl Timers {
     /// Starts `id` at `now` for `duration` ticks. A present id is renewed
     /// (new start and duration, same slot); when full the entry with the
     /// least time left is replaced.
-    pub fn set(&mut self, id: u32, now: u32, duration: u32) {
+    pub fn set(&mut self, id: u32, now: Tick, duration: u32) {
         self.set_traced(id, now, duration, &mut NoopSink);
     }
 
@@ -79,7 +87,7 @@ impl Timers {
     pub fn set_traced<S: Sink<TimersTrace>>(
         &mut self,
         id: u32,
-        now: u32,
+        now: Tick,
         duration: u32,
         sink: &mut S,
     ) {
@@ -105,7 +113,7 @@ impl Timers {
         let mut weakest = 0;
         let mut least = u32::MAX;
         for (i, t) in self.items.iter().enumerate() {
-            let left = t.duration.saturating_sub(now.wrapping_sub(t.since));
+            let left = t.left(now);
             if i == 0 || left < least {
                 weakest = i;
                 least = left;
@@ -124,16 +132,16 @@ impl Timers {
     }
 
     /// True if `id` was set less than its duration ago.
-    pub fn active(&self, id: u32, now: u32) -> bool {
+    pub fn active(&self, id: u32, now: Tick) -> bool {
         self.left(id, now) > 0
     }
 
     /// Ticks left for `id`; 0 if unknown or run out.
-    pub fn left(&self, id: u32, now: u32) -> u32 {
+    pub fn left(&self, id: u32, now: Tick) -> u32 {
         self.items
             .iter()
             .find(|t| t.id == id)
-            .map_or(0, |t| t.duration.saturating_sub(now.wrapping_sub(t.since)))
+            .map_or(0, |t| t.left(now))
     }
 
     /// Removes `id`. False if unknown.
@@ -199,6 +207,51 @@ impl SnapshotValue for Timers {
             return Err(SnapshotError::Invalid("knorke.ai: repeated timer id"));
         }
         Ok(())
+    }
+}
+
+// --- Invariant and inspection (ADR 0010, ADR 0007) -----------------------------------------
+
+/// Reports timers over their capacity or with an id twice
+/// ([`TIMERS_INVALID`](crate::invariants::TIMERS_INVALID)); [`Timers::set`] renews a present
+/// id and replaces one when full. Quadratic in the (small, bounded) count. Register with
+/// `Invariants::add(TIMERS_INVALID, every, ...)`.
+pub fn check_timers(t: &Timers, now: Tick, v: &mut Violations<'_>) {
+    if let Some(a) = t.items.iter().find(|a| a.since > now) {
+        v.report(
+            format!("timer {} started at {}, after {now}", a.id, a.since),
+            None,
+        );
+    }
+    if t.items.len() > t.capacity {
+        v.report(
+            format!("{} timers, capacity {}", t.items.len(), t.capacity),
+            None,
+        );
+    }
+    for (i, a) in t.items.iter().enumerate() {
+        if t.items[..i].iter().any(|b| b.id == a.id) {
+            v.report(format!("timer id {} twice", a.id), None);
+        }
+    }
+}
+
+impl Inspect for Timer {
+    fn inspect(&self, v: &mut dyn Visitor) {
+        v.field("id", self.id);
+        v.field("since", self.since);
+        v.field("duration", self.duration);
+    }
+}
+
+/// Count, capacity and (in detail) every timer with its id, start and duration.
+impl Inspect for Timers {
+    fn inspect(&self, v: &mut dyn Visitor) {
+        v.field("len", self.items.len());
+        v.field("capacity", self.capacity);
+        if v.wants_detail() {
+            v.list("timers", &self.items);
+        }
     }
 }
 

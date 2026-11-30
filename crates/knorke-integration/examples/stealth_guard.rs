@@ -94,7 +94,7 @@ const LOST_ROUNDS: u32 = 2;
 const SHOUT_AGAIN: u32 = 10;
 /// The round the sneaker knocks something over.
 pub const NOISE_ROUND: u32 = 2;
-const SEED: u64 = 11;
+const SEED: Seed = Seed(11);
 const ALERT_CFG: AlertConfig = AlertConfig {
     max: 100,
     decay_per_tick: 10,
@@ -331,9 +331,10 @@ pub(crate) fn run_scene(end: u32, ambient: u8) -> Scene {
         lifetime: u32::MAX,
         ..Area::default()
     };
-    lit.add(0, torch);
+    lit.add(Tick(0), torch);
     let (mut picked, mut msgs, mut percepts) = (Vec::new(), Vec::new(), Vec::new());
     for t in 1..=end {
+        let now = Tick(u64::from(t));
         let mut yard = Yard {
             day: Lit {
                 inner: OpenAir,
@@ -372,12 +373,12 @@ pub(crate) fn run_scene(end: u32, ambient: u8) -> Scene {
                     loudness: NOISE_LOUDNESS,
                     channel: 0,
                     disguise: 0,
-                    at: t,
+                    at: now,
                 };
                 if hear(
                     &world,
                     &mut yard,
-                    t,
+                    now,
                     &eye,
                     &noise,
                     None,
@@ -394,7 +395,7 @@ pub(crate) fn run_scene(end: u32, ambient: u8) -> Scene {
             look(
                 &world,
                 &mut yard,
-                t,
+                now,
                 &eye,
                 &[sneaker],
                 std::slice::from_mut(&mut g.aware),
@@ -406,7 +407,7 @@ pub(crate) fn run_scene(end: u32, ambient: u8) -> Scene {
                 &mut g.known,
                 &mut g.alert,
                 &ALERT_CFG,
-                t,
+                now,
                 &percepts,
                 &KINDS,
                 &AMOUNTS,
@@ -428,22 +429,22 @@ pub(crate) fn run_scene(end: u32, ambient: u8) -> Scene {
             }
             // Shouts that have arrived.
             msgs.clear();
-            g.inbox.take_due(t, &mut msgs);
+            g.inbox.take_due(now, &mut msgs);
             for m in &msgs {
-                g.known.learn_message(t, m, SOURCE_TOLD);
-                g.alert.stimulus(TOLD, t, &ALERT_CFG);
+                g.known.learn_message(now, m, SOURCE_TOLD);
+                g.alert.stimulus(TOLD, now, &ALERT_CFG);
                 ev.push(Event::Told { t, guard: me });
             }
             // A recognised sneaker: shout, unless shouted lately.
-            if recognised && !g.timers.active(SHOUTED, t) {
-                g.timers.set(SHOUTED, t, SHOUT_AGAIN);
+            if recognised && !g.timers.active(SHOUTED, now) {
+                g.timers.set(SHOUTED, now, SHOUT_AGAIN);
                 ev.push(Event::Shout { t, guard: me });
                 let from = g.pos;
                 let shout = Message {
                     kind: SEEN,
                     subject: SNEAKER,
                     pos: at,
-                    seen_at: t,
+                    seen_at: now,
                     sender: me,
                     ..Message::default()
                 };
@@ -459,12 +460,12 @@ pub(crate) fn run_scene(end: u32, ambient: u8) -> Scene {
                 for &j in &picked {
                     let o = &mut guards[j as usize];
                     // One round per cell.
-                    let when = arrival(t, 0, hex(from, o.pos) as u32, 1);
+                    let when = arrival(now, 0, hex(from, o.pos) as u32, 1);
                     assert!(o.inbox.push(shout, when));
                 }
             }
             let g = &mut guards[i];
-            if let Some((from, to)) = g.alert.update(t, &ALERT_CFG) {
+            if let Some((from, to)) = g.alert.update(now, &ALERT_CFG) {
                 ev.push(Event::Level {
                     t,
                     guard: me,
@@ -488,10 +489,10 @@ pub(crate) fn run_scene(end: u32, ambient: u8) -> Scene {
                 flags |= F_ARRIVED;
             }
             // "Lost": the own sighting is too old (it may be refreshed above).
-            if sighting(g).is_some_and(|f| t.wrapping_sub(f.seen_at) >= LOST_ROUNDS) {
+            if sighting(g).is_some_and(|f| now.age(f.seen_at) >= u64::from(LOST_ROUNDS)) {
                 flags |= F_LOST;
             }
-            if let Some(c) = g.sm.update(t, flags) {
+            if let Some(c) = g.sm.update(now, flags) {
                 ev.push(Event::State {
                     t,
                     guard: me,

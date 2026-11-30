@@ -3,7 +3,7 @@
 
 use knorke_grid::{Cell, Pos};
 use knorke_observe::{NoopSink, Sink};
-use knorke_types::Seed;
+use knorke_types::{Seed, Tick};
 
 use crate::awareness::Awareness;
 use crate::line::sound_cost;
@@ -36,7 +36,7 @@ pub struct Stimulus {
     /// listener that has not seen through it (hearing never sees through).
     pub disguise: u8,
     /// When it was made.
-    pub at: u32,
+    pub at: Tick,
 }
 
 /// One hearing check of one listener; [`hear_traced`] with [`NoopSink`].
@@ -44,13 +44,13 @@ pub struct Stimulus {
 pub fn hear(
     world: &World,
     map: &mut impl SenseMap,
-    now: u32,
+    now: Tick,
     ear: &Eye,
     stimulus: &Stimulus,
     cost: Option<i32>,
     aware: Option<&mut Awareness>,
     out: &mut Vec<Percept>,
-    seed: u64,
+    seed: Seed,
 ) -> bool {
     hear_traced(
         world,
@@ -84,7 +84,7 @@ pub fn hear(
 ///   cell and its centre as the point (`placed`).
 /// * **Fuzz** in whole cells: the source's cell moves by at most
 ///   `r = cost * fuzz / (256 * S)` cells. With
-///   `h = Seed(seed).derive(ear.id << 32 ^ stimulus.id)` and `m = 2r + 1`:
+///   `h = seed.derive(ear.id << 32 ^ stimulus.id)` and `m = 2r + 1`:
 ///   `dx = h % m - r`, `dy = (h >> 16) % m - r` (on hex `dq`, `dr`; a pair
 ///   farther than `r` hexes is redrawn from `h = Seed(h).derive(0)` up to 4 times,
 ///   else no offset). Same inputs, same cell; `r = 0` is the true cell.
@@ -108,13 +108,13 @@ pub fn hear(
 pub fn hear_traced(
     world: &World,
     map: &mut impl SenseMap,
-    now: u32,
+    now: Tick,
     ear: &Eye,
     stimulus: &Stimulus,
     cost: Option<i32>,
     aware: Option<&mut Awareness>,
     out: &mut Vec<Percept>,
-    seed: u64,
+    seed: Seed,
     sink: &mut impl Sink<PerceptionTrace>,
 ) -> bool {
     let ch = stimulus.channel;
@@ -159,7 +159,7 @@ pub fn hear_traced(
     });
     let margin = range - cost;
     let arrive_at = if channel.speed > 0 {
-        stimulus.at.wrapping_add((cost / channel.speed) as u32)
+        stimulus.at.after((cost / channel.speed) as u64)
     } else {
         stimulus.at
     };
@@ -233,12 +233,12 @@ fn circle_cost(world: &World, a: Pos, b: Pos) -> i32 {
 }
 
 /// The source's cell moved by the deterministic fuzz (see [`hear_traced`]).
-fn fuzzed(world: &World, ear: u32, stimulus: &Stimulus, cost: i32, fuzz: u16, seed: u64) -> Cell {
+fn fuzzed(world: &World, ear: u32, stimulus: &Stimulus, cost: i32, fuzz: u16, seed: Seed) -> Cell {
     let truth = cell_of(world, stimulus.point);
     let r = i64::from(cost) * i64::from(fuzz) / (256 * world.size());
     let m = (2 * r + 1) as u64;
     let draw = |h: u64| ((h % m) as i64 - r, ((h >> 16) % m) as i64 - r);
-    let mut h = Seed(seed)
+    let mut h = seed
         .derive((u64::from(ear) << 32) ^ u64::from(stimulus.id))
         .0;
     let mut d = draw(h);

@@ -16,7 +16,7 @@ use knorke_gpu::{
     Blend, ColorTarget, CommandBuffer, Filter, Gpu, Load, PipelineCache, PipelineRef, ProgramDesc,
     RenderTarget, SamplerBinding, Samplers, SecondTarget, ShaderLibrary, TextureRef, UploadBuffer,
 };
-use knorke_math::Vec3;
+use knorke_math::LinearRgba;
 use knorke_types::{Diagnostic, DiagnosticCode};
 
 use super::{
@@ -116,8 +116,8 @@ pub struct MediumStageFrame<'a> {
     /// The pure ambient of the ambient zones (the base pass reads it per pixel); `None`
     /// without zones.
     pub pure_ambient: Option<TextureRef<'a>>,
-    /// The flat directional sum of the zones.
-    pub zone_directional: Vec3,
+    /// The flat directional sum of the zones; alpha is ignored.
+    pub zone_directional: LinearRgba,
     /// The light pass's rows and sun maps (prepared, and recorded before this stage), which the
     /// shaft rows and sun heights are read from.
     pub rows: &'a RowLights<'a>,
@@ -597,7 +597,7 @@ impl<'d> MediumStage<'d> {
         // ZoneParams: the flat directional sum D of the zones.
         let d = frame.zone_directional;
         let mut zone = [0u8; 16];
-        for (i, v) in [d.x, d.y, d.z].into_iter().enumerate() {
+        for (i, v) in d.rgb_array().into_iter().enumerate() {
             zone[i * 4..][..4].copy_from_slice(&v.to_le_bytes());
         }
         let query = self.query.to_bytes();

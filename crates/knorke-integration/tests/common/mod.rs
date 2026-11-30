@@ -310,7 +310,7 @@ pub(crate) fn joint_floor(width: usize, height: usize) -> (Renderer, GridMap, i3
     }
     r.options = Options {
         texture_lod: true,
-        background: 0x303848,
+        background: Srgba8::rgb(0x30, 0x38, 0x48),
         ..Options::default()
     };
     let cam = Camera {
@@ -523,7 +523,7 @@ pub(crate) fn check(name: &str, rgba: &[u8]) {
     let out = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("golden-out");
     std::fs::create_dir_all(&out).unwrap();
     let preview = out.join(format!("{name}.png"));
-    std::fs::write(&preview, png::encode_rgba(W, H, rgba, 4)).unwrap();
+    save_png(&preview, W, H, rgba, 4);
     let path = golden_dir().join(format!("{name}.ppm"));
     let mut actual = format!("P6\n{W} {H}\n255\n").into_bytes();
     for p in rgba.as_chunks::<4>().0 {
@@ -543,11 +543,36 @@ pub(crate) fn check(name: &str, rgba: &[u8]) {
 }
 
 /// Shadow-casting sun of full strength.
-pub(crate) fn sun(dir: [f32; 3], color: u32) -> light::Sun {
+pub(crate) fn sun(dir: [f32; 3], color: Srgba8) -> light::Sun {
     light::Sun {
         dir: Vec3::new(dir[0], dir[1], dir[2]),
         color,
         strength: 1.0,
         shadows: true,
     }
+}
+
+/// Writes `rgba` (`width` x `height`) as a PNG, each pixel enlarged to a `scale` x `scale`
+/// block, for looking at test output.
+pub(crate) fn save_png(
+    path: &std::path::Path,
+    width: usize,
+    height: usize,
+    rgba: &[u8],
+    scale: usize,
+) {
+    let s = scale.max(1);
+    let (w, h) = (width * s, height * s);
+    let mut big = Vec::with_capacity(w * h * 4);
+    for y in 0..h {
+        for x in 0..w {
+            let i = ((y / s) * width + x / s) * 4;
+            big.extend_from_slice(&rgba[i..i + 4]);
+        }
+    }
+    let file = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
+    let mut enc = ::png::Encoder::new(file, w as u32, h as u32);
+    enc.set_color(::png::ColorType::Rgba);
+    enc.set_depth(::png::BitDepth::Eight);
+    enc.write_header().unwrap().write_image_data(&big).unwrap();
 }

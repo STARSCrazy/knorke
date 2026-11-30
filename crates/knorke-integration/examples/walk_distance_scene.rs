@@ -46,7 +46,7 @@ pub const ENEMY: u32 = 1;
 /// The ticks a run lasts at most.
 pub const TICKS: u32 = 40;
 /// Seed of the crew's ticks.
-pub const SEED: u64 = 7;
+pub const SEED: Seed = Seed(7);
 
 /// Whether the yard's wall is at `x`, `y`.
 pub fn wall(x: i32, y: i32) -> bool {
@@ -127,12 +127,12 @@ pub fn crew() -> Crew {
     sq.set_target_kind(ENEMY);
     sq.add_tactic(intercept());
     crew.observe(
-        0,
+        Tick(0),
         Fact {
             subject: 10,
             kind: ENEMY,
             pos: [ENEMY_AT.0, ENEMY_AT.1, 0],
-            seen_at: 0,
+            seen_at: Tick(0),
             ..Fact::default()
         },
     );
@@ -165,12 +165,20 @@ pub fn run(walking: bool) -> Run {
     let mut field: FlowField<Cell> = FlowField::default();
     let mut walker: Option<(u32, Cell)> = None;
     for t in 0..=TICKS {
+        let now = Tick(u64::from(t));
         if walking {
             let mut walk = fd.on(&mut map);
-            crew.tick_with(t, &[], &[], SEED, &mut Walking::new(&mut walk), &mut events)
-                .expect("no rules needed");
+            crew.tick_with(
+                now,
+                &[],
+                &[],
+                SEED,
+                &mut Walking::new(&mut walk),
+                &mut events,
+            )
+            .expect("no rules needed");
         } else {
-            crew.tick(t, &[], &[], SEED, &mut events)
+            crew.tick(now, &[], &[], SEED, &mut events)
                 .expect("no rules needed");
         }
         for e in &events {

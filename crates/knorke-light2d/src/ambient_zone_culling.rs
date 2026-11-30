@@ -8,13 +8,14 @@
 //! fold order, as [`GpuZone`] records for the zone pass.
 //!
 //! Redesign against the C++ version: the scene arguments are a [`CullScene`] (projection, height
-//! limit, surface flag and size) instead of seven loose parameters, colours are `[f32; 3]`, and
+//! limit, surface flag and size) instead of seven loose parameters, colours are [`LinearRgba`], and
 //! the output buffer is a host-owned [`AmbientZoneList`] that keeps its capacity from frame to
 //! frame.
 
 use crate::ambient_zone::{GpuZone, ZoneShape, zone_color, zone_scene_rect};
 use crate::ambient_zone_store::AmbientZoneStore;
 use crate::projection::Projection;
+use knorke_math::LinearRgba;
 
 /// The scene a frame is culled against.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -44,12 +45,13 @@ pub struct AmbientZoneList {
 
 /// Culls the store's zones against the scene and writes each visible one as [`GpuZone`]: colour
 /// `C` (relative zones times the global ambient) plus `directional` (the flat directional sum of
-/// the lights). Disabled zones and zones whose rectangle misses the scene fall away.
+/// the lights). Disabled zones and zones whose rectangle misses the scene fall away. The alpha
+/// of both colours is ignored.
 pub fn collect_ambient_zones(
     store: &AmbientZoneStore,
-    global: [f32; 3],
+    global: LinearRgba,
     scene: &CullScene,
-    directional: [f32; 3],
+    directional: LinearRgba,
     out: &mut AmbientZoneList,
 ) {
     out.zones.clear();
@@ -75,9 +77,9 @@ pub fn collect_ambient_zones(
         let mut g = GpuZone {
             scene_rect: rect,
             color: [
-                c[0] + directional[0],
-                c[1] + directional[1],
-                c[2] + directional[2],
+                c.r + directional.r,
+                c.g + directional.g,
+                c.b + directional.b,
                 p.shape.code(),
             ],
             shape: [p.x, p.y, cos_r, sin_r],

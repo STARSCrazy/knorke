@@ -38,7 +38,7 @@ use crate::light_math::{box_bounds, ground_radius, rect_intersects_scene};
 use crate::mask::mask_atlas_blocks;
 use crate::rows::row_key;
 use crate::{LightStore, Projection};
-use knorke_math::{Vec3, det};
+use knorke_math::{LinearRgba, Vec3, det};
 
 /// A light with light shafts: the medium stage traces its shadow ray through the media.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -181,8 +181,9 @@ pub fn collect_medium_lights(
 /// A directional light in the medium (one fullscreen draw of `medium_directional.frag`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MediumSun {
-    /// Colour * intensity (animation and flicker applied) * haze factor.
-    pub color: Vec3,
+    /// Colour * intensity (animation and flicker applied) * haze factor; alpha is 1 and
+    /// ignored.
+    pub color: LinearRgba,
     /// Unit vector toward the light, world space.
     pub to_light: Vec3,
     /// `cast_shadows` in height mode (E24): it can have a sun shadow height map.
@@ -218,10 +219,10 @@ pub fn collect_medium_suns(
         let shadows = d.cast_shadows && modes.height_mode;
         out.push(MediumSun {
             // (colour * strength) * haze in this order: the same rounding as Chiaro.
-            color: Vec3::new(
-                animated.color.x * animated.strength * d.haze,
-                animated.color.y * animated.strength * d.haze,
-                animated.color.z * animated.strength * d.haze,
+            color: LinearRgba::rgb(
+                animated.color.r * animated.strength * d.haze,
+                animated.color.g * animated.strength * d.haze,
+                animated.color.b * animated.strength * d.haze,
             ),
             to_light: -animated.stored.direction,
             shadows,

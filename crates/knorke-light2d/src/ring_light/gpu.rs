@@ -11,7 +11,7 @@ use knorke_gpu::{
     Bindings, Blend, ColorTarget, CommandBuffer, Filter, Load, PipelineCache, ProgramDesc,
     SamplerBinding, Samplers, ShaderLibrary, StageBindings, TextureRef,
 };
-use knorke_math::Vec3;
+use knorke_math::LinearRgba;
 use knorke_types::{Diagnostic, DiagnosticCode};
 
 use super::{MAX_RING_LIGHTS, RingFragParams, RingLight, RingPassParams};
@@ -79,7 +79,7 @@ impl<'d> RingLightPass<'d> {
     }
 
     /// The pass into `light`: loads it when `load` (zones or lights already wrote it this
-    /// frame), else clears it to `ambient` (alpha 0).
+    /// frame), else clears it to `ambient` (alpha 0; the alpha of `ambient` is ignored).
     ///
     /// # Errors
     /// The pipeline is missing, or the pass or a binding failed.
@@ -88,7 +88,7 @@ impl<'d> RingLightPass<'d> {
         cmd: &mut CommandBuffer<'_>,
         samplers: &Samplers<'_>,
         frame: &LightingFrame<'_>,
-        ambient: Vec3,
+        ambient: LinearRgba,
         light: TextureRef<'_>,
         load: bool,
     ) -> Result<(), Diagnostic> {

@@ -3,6 +3,7 @@ use super::test_support::*;
 use super::*;
 use crate::memory::{Area, Fact, Message, Metric, Pos};
 use knorke_grid::HexLayout;
+use knorke_types::{Seed, Tick};
 
 /// Ticks per cell of the scripted walk.
 const STEP: u32 = 2;
@@ -16,21 +17,21 @@ fn step_toward(from: Pos, to: Pos) -> Pos {
 #[derive(Clone, Copy, Default)]
 struct Walk {
     to: Option<Pos>,
-    from: u32,
+    from: Tick,
 }
 
 impl Walk {
     /// Notes an order received at `now`.
-    fn order(&mut self, now: u32, goal: &Goal, start_at: Option<u32>) {
+    fn order(&mut self, now: Tick, goal: &Goal, start_at: Option<Tick>) {
         self.to = goal.pos;
         self.from = start_at.unwrap_or(now);
     }
 
     /// The next position at `now`: one cell per `STEP` ticks after `from`.
-    fn next(&self, now: u32, at: Pos) -> Option<Pos> {
+    fn next(&self, now: Tick, at: Pos) -> Option<Pos> {
         let to = self.to?;
-        let d = now.wrapping_sub(self.from);
-        (d > 0 && d < 1 << 31 && d.is_multiple_of(STEP) && at != to).then(|| step_toward(at, to))
+        let d = now.since(self.from).unwrap_or(0);
+        (d > 0 && d.is_multiple_of(u64::from(STEP)) && at != to).then(|| step_toward(at, to))
     }
 }
 
@@ -38,7 +39,7 @@ fn walk_index(id: u32) -> usize {
     MEMBERS.iter().position(|m| m.0 == id).unwrap()
 }
 
-fn note_orders(walks: &mut [Walk], now: u32, events: &[CrewEvent]) {
+fn note_orders(walks: &mut [Walk], now: Tick, events: &[CrewEvent]) {
     for e in events {
         if let CrewEvent::Order {
             member,
@@ -53,22 +54,23 @@ fn note_orders(walks: &mut [Walk], now: u32, events: &[CrewEvent]) {
 
 /// Runs the flank scene with a `Crew` for ticks `t0 ..= t0 + len`; returns
 /// `(tick, event)` in order.
-fn run_crew(crew: &mut Crew, t0: u32, len: u32) -> Vec<(u32, CrewEvent)> {
+fn run_crew(crew: &mut Crew, t0: u64, len: u64) -> Vec<(u64, CrewEvent)> {
     let spots = flank_spots();
     let mut walks = [Walk::default(); 4];
     let mut all = Vec::new();
     let mut events = Vec::new();
     for k in 0..=len {
-        let t = t0.wrapping_add(k);
+        let t = t0 + k;
         for (i, (id, ..)) in MEMBERS.iter().enumerate() {
             let g = crew.squad().group();
             let at = g.get(g.index(*id).unwrap()).unwrap().pos;
-            if let Some(p) = walks[i].next(t, at) {
+            if let Some(p) = walks[i].next(Tick(t), at) {
                 assert!(crew.set_pos(*id, p));
             }
         }
-        crew.tick(t, &[], &spots, SEED, &mut events).unwrap();
-        note_orders(&mut walks, t, &events);
+        crew.tick(Tick(t), &[], &spots, Seed(SEED), &mut events)
+            .unwrap();
+        note_orders(&mut walks, Tick(t), &events);
         all.extend(events.iter().map(|e| (t, *e)));
     }
     all
@@ -78,20 +80,20 @@ fn run_crew(crew: &mut Crew, t0: u32, len: u32) -> Vec<(u32, CrewEvent)> {
 #[derive(Clone, Copy, Default)]
 struct HandMember {
     keeper: GoalKeeper,
-    start_at: Option<u32>,
+    start_at: Option<Tick>,
     started: bool,
     arrived: bool,
     broken: bool,
 }
 
 /// The flank scene with the blocks by hand, in the crew's tick order.
-fn run_by_hand(len: u32) -> Vec<(u32, CrewEvent)> {
+fn run_by_hand(len: u64) -> Vec<(u64, CrewEvent)> {
     let mut sq = Squad::new(flank_config(8)).unwrap();
     for (id, x, y) in MEMBERS {
         sq.group_mut().add(flank_member(id, x, y));
     }
     setup_flank(&mut sq, 0);
-    sq.observe(0, leader_sees(0));
+    sq.observe(Tick(0), leader_sees(0));
     let spots = flank_spots();
     let mut walks = [Walk::default(); 4];
     let mut hand = [HandMember::default(); 4];
@@ -102,12 +104,12 @@ fn run_by_hand(len: u32) -> Vec<(u32, CrewEvent)> {
         for (i, (id, ..)) in MEMBERS.iter().enumerate() {
             let g = sq.group();
             let at = g.get(g.index(*id).unwrap()).unwrap().pos;
-            if let Some(p) = walks[i].next(t, at) {
+            if let Some(p) = walks[i].next(Tick(t), at) {
                 sq.group_mut().set_pos(*id, p);
             }
         }
         events.clear();
-        match sq.check(t, &[], &spots, SEED).unwrap() {
+        match sq.check(Tick(t), &[], &spots, Seed(SEED)).unwrap() {
             Status::Replan(id) => events.push(CrewEvent::Planned(id)),
             Status::Signal => events.push(CrewEvent::Signal),
             Status::NoPlan => events.push(CrewEvent::NoPlan),
@@ -116,11 +118,11 @@ fn run_by_hand(len: u32) -> Vec<(u32, CrewEvent)> {
         if let Some(id) = sq.take_activated() {
             events.push(CrewEvent::Activated(id));
         }
-        sq.orders_due(t, &mut orders);
+        sq.orders_due(Tick(t), &mut orders);
         for o in orders.drain(..) {
             let h = &mut hand[walk_index(o.member)];
-            h.keeper.set(t, o.goal);
-            h.start_at = o.goal.start_tick(t);
+            h.keeper.set(Tick(t), o.goal);
+            h.start_at = o.goal.start_tick(Tick(t));
             h.started = false;
             h.arrived = false;
             h.broken = false;
@@ -134,7 +136,7 @@ fn run_by_hand(len: u32) -> Vec<(u32, CrewEvent)> {
             let h = &mut hand[i];
             if let Some(s) = h.start_at
                 && !h.started
-                && t.wrapping_sub(s) < 1 << 31
+                && s <= Tick(t)
             {
                 h.started = true;
                 events.push(CrewEvent::Start { member: *id });
@@ -150,7 +152,7 @@ fn run_by_hand(len: u32) -> Vec<(u32, CrewEvent)> {
             if h.arrived || !goal.awaits_arrival() || goal.pos != Some(at) {
                 continue;
             }
-            match sq.report_arrives_at(*id, t) {
+            match sq.report_arrives_at(*id, Tick(t)) {
                 Some(when) => {
                     if sq.report(Message::arrived(*id, goal.plan), when) {
                         h.arrived = true;
@@ -167,30 +169,30 @@ fn run_by_hand(len: u32) -> Vec<(u32, CrewEvent)> {
         for h in &hand {
             assert!(
                 !h.keeper
-                    .broken(t, sq.skill_table().give_up_ticks_for(SKILL))
+                    .broken(Tick(t), sq.skill_table().give_up_ticks_for(SKILL))
             );
         }
-        note_orders(&mut walks, t, &events);
+        note_orders(&mut walks, Tick(t), &events);
         all.extend(events.iter().map(|e| (t, *e)));
     }
     all
 }
 
-fn ticks_of(run: &[(u32, CrewEvent)], want: impl Fn(&CrewEvent) -> bool) -> Vec<u32> {
+fn ticks_of(run: &[(u64, CrewEvent)], want: impl Fn(&CrewEvent) -> bool) -> Vec<u64> {
     run.iter()
         .filter(|(_, e)| want(e))
         .map(|(t, _)| *t)
         .collect()
 }
 
-fn orders_of(run: &[(u32, CrewEvent)]) -> Vec<(u32, u32, Pos, Option<u32>)> {
+fn orders_of(run: &[(u64, CrewEvent)]) -> Vec<(u64, u32, Pos, Option<u64>)> {
     run.iter()
         .filter_map(|(t, e)| match e {
             CrewEvent::Order {
                 member,
                 goal,
                 start_at,
-            } => Some((*t, *member, goal.pos.unwrap(), *start_at)),
+            } => Some((*t, *member, goal.pos.unwrap(), start_at.map(|s| s.0))),
             _ => None,
         })
         .collect()
@@ -224,7 +226,7 @@ fn crew_flank_scene_matches_blocks_by_hand() {
             (10, 4, [16, 2, 0], Some(10)),
         ]
     );
-    let arrived: Vec<(u32, u32)> = by_crew
+    let arrived: Vec<(u64, u32)> = by_crew
         .iter()
         .filter_map(|(t, e)| match e {
             CrewEvent::Arrived { member } => Some((*t, *member)),
@@ -249,7 +251,7 @@ fn crew_flank_scene_matches_blocks_by_hand() {
             (61, 3, [20, -4, 0], Some(61)),
         ]
     );
-    let attacks: Vec<u32> = by_crew
+    let attacks: Vec<u64> = by_crew
         .iter()
         .filter(|(t, e)| matches!(e, CrewEvent::Start { .. }) && *t > 55)
         .map(|(t, _)| *t)
@@ -281,17 +283,18 @@ fn crew_events_keep_the_tick_order() {
         for (i, (id, ..)) in MEMBERS.iter().enumerate() {
             let g = crew.squad().group();
             let at = g.get(g.index(*id).unwrap()).unwrap().pos;
-            if let Some(p) = walks[i].next(t, at) {
+            if let Some(p) = walks[i].next(Tick(t), at) {
                 assert!(crew.set_pos(*id, p));
             }
         }
         // Member 3 puts its goal off from tick 20; its second order (61)
         // resets the clock, so it breaks 68 ticks after that.
         if t >= 20 {
-            assert!(crew.member_chose(3, t, false));
+            assert!(crew.member_chose(3, Tick(t), false));
         }
-        crew.tick(t, &[], &spots, SEED, &mut events).unwrap();
-        note_orders(&mut walks, t, &events);
+        crew.tick(Tick(t), &[], &spots, Seed(SEED), &mut events)
+            .unwrap();
+        note_orders(&mut walks, Tick(t), &events);
         let ranks: Vec<u8> = events.iter().map(rank).collect();
         assert!(
             ranks.windows(2).all(|w| w[0] <= w[1]),
@@ -318,7 +321,7 @@ fn crew_events_keep_the_tick_order() {
 fn crew_tick_clears_events() {
     let mut crew = crew_with_orders(0);
     let mut events = vec![CrewEvent::NoPlan; 3];
-    crew.tick(11, &[], &flank_spots(), SEED, &mut events)
+    crew.tick(Tick(11), &[], &flank_spots(), Seed(SEED), &mut events)
         .unwrap();
     assert!(events.is_empty());
 }
@@ -334,12 +337,13 @@ fn crew_arrival_needs_a_channel() {
         for (i, (id, ..)) in MEMBERS.iter().enumerate() {
             let g = crew.squad().group();
             let at = g.get(g.index(*id).unwrap()).unwrap().pos;
-            if let Some(p) = walks[i].next(t, at) {
+            if let Some(p) = walks[i].next(Tick(t), at) {
                 assert!(crew.set_pos(*id, p));
             }
         }
-        crew.tick(t, &[], &spots, SEED, &mut events).unwrap();
-        note_orders(&mut walks, t, &events);
+        crew.tick(Tick(t), &[], &spots, Seed(SEED), &mut events)
+            .unwrap();
+        note_orders(&mut walks, Tick(t), &events);
         // Member 4 has its order (tick 10), then loses its radio.
         if t == 10 {
             assert!(crew.squad_mut().set_channel(4, Channel::None));
@@ -355,7 +359,7 @@ fn crew_arrival_needs_a_channel() {
     let active = ticks_of(&all, |e| matches!(e, CrewEvent::Activated(_)))[0];
     assert_eq!(
         ticks_of(&all, |e| matches!(e, CrewEvent::Signal)),
-        [active + tactics::FLANK_MAX_WAIT]
+        [active + u64::from(tactics::FLANK_MAX_WAIT)]
     );
 }
 
@@ -363,7 +367,7 @@ fn crew_arrival_needs_a_channel() {
 fn crew_arrival_waits_for_room_in_the_inbox() {
     let mut crew = flank_crew(1, 0);
     let run = run_crew(&mut crew, 0, 90);
-    let arrived: Vec<(u32, u32)> = run
+    let arrived: Vec<(u64, u32)> = run
         .iter()
         .filter_map(|(t, e)| match e {
             CrewEvent::Arrived { member } => Some((*t, *member)),
@@ -391,10 +395,10 @@ fn crew_with_orders(arrive_radius: u32) -> Crew {
         assert!(crew.add_member(flank_member(id, x, y)).is_some());
     }
     setup_flank(crew.squad_mut(), 0);
-    crew.observe(0, leader_sees(0));
+    crew.observe(Tick(0), leader_sees(0));
     let mut events = Vec::new();
     for t in 0..=10 {
-        crew.tick(t, &[], &flank_spots(), SEED, &mut events)
+        crew.tick(Tick(t), &[], &flank_spots(), Seed(SEED), &mut events)
             .unwrap();
     }
     crew
@@ -409,7 +413,7 @@ fn crew_arrive_radius() {
         let mut events = Vec::new();
         let mut arrived = false;
         for t in 11..=30 {
-            crew.tick(t, &[], &flank_spots(), SEED, &mut events)
+            crew.tick(Tick(t), &[], &flank_spots(), Seed(SEED), &mut events)
                 .unwrap();
             arrived |= events.contains(&CrewEvent::Arrived { member: 1 });
         }
@@ -419,7 +423,7 @@ fn crew_arrive_radius() {
     let mut crew = crew_with_orders(1);
     assert!(crew.set_pos(1, [16, 0, 1]));
     let mut events = Vec::new();
-    crew.tick(11, &[], &flank_spots(), SEED, &mut events)
+    crew.tick(Tick(11), &[], &flank_spots(), Seed(SEED), &mut events)
         .unwrap();
     assert!(!events.contains(&CrewEvent::Arrived { member: 1 }));
 }
@@ -433,8 +437,8 @@ fn crew_broken_once_after_give_up() {
     let mut orders = Vec::new();
     // Member 2 got its order at 9 and puts it off from 11 on.
     for t in 11..=200 {
-        assert!(crew.member_chose(2, t, false));
-        crew.tick(t, &[], &flank_spots(), SEED, &mut events)
+        assert!(crew.member_chose(2, Tick(t), false));
+        crew.tick(Tick(t), &[], &flank_spots(), Seed(SEED), &mut events)
             .unwrap();
         for e in &events {
             match e {
@@ -444,12 +448,12 @@ fn crew_broken_once_after_give_up() {
             }
         }
     }
-    assert_eq!(broken[0], 11 + give_up);
+    assert_eq!(broken[0], 11 + u64::from(give_up));
     // A goal breaks once: another `Broken` only after a new order.
     for w in broken.windows(2) {
         assert!(orders.iter().any(|&o| w[0] < o && o <= w[1]), "{broken:?}");
     }
-    assert!(!crew.member_chose(99, 11, false));
+    assert!(!crew.member_chose(99, Tick(11), false));
 }
 
 #[test]
@@ -457,8 +461,8 @@ fn crew_member_chose_won_keeps_the_goal() {
     let mut crew = crew_with_orders(0);
     let mut events = Vec::new();
     for t in 11..=200 {
-        assert!(crew.member_chose(2, t, t % 10 != 0));
-        crew.tick(t, &[], &flank_spots(), SEED, &mut events)
+        assert!(crew.member_chose(2, Tick(t), t % 10 != 0));
+        crew.tick(Tick(t), &[], &flank_spots(), Seed(SEED), &mut events)
             .unwrap();
         assert!(!events.contains(&CrewEvent::Broken { member: 2 }));
     }
@@ -475,9 +479,9 @@ fn crew_suspended_member_never_broken() {
     assert!(crew.set_pos(2, [20, 4, 0]));
     assert!(crew.set_pos(3, [20, -4, 0]));
     for t in 11..=300 {
-        crew.member_chose(2, t, false);
-        crew.member_chose(3, t, false);
-        crew.tick(t, &[], &flank_spots(), SEED, &mut events)
+        crew.member_chose(2, Tick(t), false);
+        crew.member_chose(3, Tick(t), false);
+        crew.tick(Tick(t), &[], &flank_spots(), Seed(SEED), &mut events)
             .unwrap();
         for e in &events {
             assert!(
@@ -490,23 +494,23 @@ fn crew_suspended_member_never_broken() {
                 "tick {t}: {e:?}"
             );
         }
-        assert!(!crew.keeper(2).unwrap().broken(t, 0));
-        assert!(!crew.keeper(3).unwrap().broken(t, 0));
+        assert!(!crew.keeper(2).unwrap().broken(Tick(t), 0));
+        assert!(!crew.keeper(3).unwrap().broken(Tick(t), 0));
     }
     // The squad replanned without it (plan 2, active at 16): its keeper was
     // cleared then. Back in play it gets no order and holds no goal.
     assert!(crew.goal(2).is_none());
-    assert!(crew.reinstate(2, 301));
+    assert!(crew.reinstate(2, Tick(301)));
     assert!(crew.goal(2).is_none());
     for t in 301..=500 {
-        crew.member_chose(2, t, false);
-        crew.tick(t, &[], &flank_spots(), SEED, &mut events)
+        crew.member_chose(2, Tick(t), false);
+        crew.tick(Tick(t), &[], &flank_spots(), Seed(SEED), &mut events)
             .unwrap();
         assert!(
             !events.contains(&CrewEvent::Broken { member: 2 }),
             "tick {t}"
         );
-        assert_eq!(crew.member_inputs(2, t).unwrap().has_goal, 0);
+        assert_eq!(crew.member_inputs(2, Tick(t)).unwrap().has_goal, 0);
     }
 }
 
@@ -529,15 +533,15 @@ fn crew_drops_the_goal_of_a_member_the_new_plan_left_out() {
     // by the low-level call (no order) before the plan becomes active.
     assert!(crew.suspend(2));
     assert!(crew.set_gone(3));
-    crew.tick(11, &[], &flank_spots(), SEED, &mut events)
+    crew.tick(Tick(11), &[], &flank_spots(), Seed(SEED), &mut events)
         .unwrap();
     assert!(matches!(events[..], [CrewEvent::Planned(_)]));
     assert!(crew.squad_mut().group_mut().resume(2));
     let old = crew.goal(2).unwrap();
     let mut activated = None;
     for t in 12..=250 {
-        crew.member_chose(2, t, false);
-        crew.tick(t, &[], &flank_spots(), SEED, &mut events)
+        crew.member_chose(2, Tick(t), false);
+        crew.tick(Tick(t), &[], &flank_spots(), Seed(SEED), &mut events)
             .unwrap();
         if activated.is_none() {
             if !events.iter().any(|e| matches!(e, CrewEvent::Activated(_))) {
@@ -560,7 +564,7 @@ fn crew_drops_the_goal_of_a_member_the_new_plan_left_out() {
         }
         assert!(!about(&events, 2), "tick {t}: {events:?}");
         assert!(crew.goal(2).is_none());
-        assert_eq!(crew.member_inputs(2, t).unwrap().has_goal, 0);
+        assert_eq!(crew.member_inputs(2, Tick(t)).unwrap().has_goal, 0);
     }
     assert_eq!(activated, Some(16));
 }
@@ -578,11 +582,11 @@ fn crew_ignores_a_dead_plans_goal_while_the_new_order_travels() {
     let old = crew.goal(2).unwrap();
     let mut order_at = None;
     for t in 11..=40 {
-        crew.member_chose(2, t, false);
+        crew.member_chose(2, Tick(t), false);
         if t == 16 {
             assert!(crew.set_pos(2, old.pos.unwrap()));
         }
-        crew.tick(t, &[], &flank_spots(), SEED, &mut events)
+        crew.tick(Tick(t), &[], &flank_spots(), Seed(SEED), &mut events)
             .unwrap();
         if events
             .iter()
@@ -607,19 +611,19 @@ fn crew_reinstate_without_a_goal_clears_the_keeper() {
     let mut events = Vec::new();
     assert!(crew.suspend(2));
     assert!(crew.set_gone(3));
-    crew.tick(11, &[], &flank_spots(), SEED, &mut events)
+    crew.tick(Tick(11), &[], &flank_spots(), Seed(SEED), &mut events)
         .unwrap();
     assert!(crew.goal(2).is_some(), "still the old plan's goal");
     // Back at 16: the reinstate itself makes plan 2 (without member 2)
     // active, before any tick saw it.
-    assert!(crew.reinstate(2, 16));
+    assert!(crew.reinstate(2, Tick(16)));
     assert!(crew.goal(2).is_none());
-    assert_eq!(crew.member_inputs(2, 16).unwrap().has_goal, 0);
-    crew.tick(16, &[], &flank_spots(), SEED, &mut events)
+    assert_eq!(crew.member_inputs(2, Tick(16)).unwrap().has_goal, 0);
+    crew.tick(Tick(16), &[], &flank_spots(), Seed(SEED), &mut events)
         .unwrap();
     assert!(events.iter().any(|e| matches!(e, CrewEvent::Activated(_))));
     assert!(!about(&events, 2));
-    assert!(!crew.reinstate(99, 16));
+    assert!(!crew.reinstate(99, Tick(16)));
 }
 
 #[test]
@@ -628,8 +632,8 @@ fn crew_suspend_through_the_squad_pauses_the_keeper() {
     let mut events = Vec::new();
     assert!(crew.squad_mut().group_mut().suspend(2));
     for t in 11..=200 {
-        crew.member_chose(2, t, false);
-        crew.tick(t, &[], &flank_spots(), SEED, &mut events)
+        crew.member_chose(2, Tick(t), false);
+        crew.tick(Tick(t), &[], &flank_spots(), Seed(SEED), &mut events)
             .unwrap();
         assert!(!events.contains(&CrewEvent::Broken { member: 2 }));
     }
@@ -647,7 +651,7 @@ fn crew_keeper_slots_follow_the_group() {
             .is_some()
     );
     let mut events = Vec::new();
-    crew.tick(11, &[], &flank_spots(), SEED, &mut events)
+    crew.tick(Tick(11), &[], &flank_spots(), Seed(SEED), &mut events)
         .unwrap();
     assert!(crew.keeper(4).is_none());
     assert!(crew.keeper(7).unwrap().goal().is_none());
@@ -658,7 +662,7 @@ fn crew_keeper_slots_follow_the_group() {
 }
 
 /// `(tick - t0, event)` with goal times relative to `t0` too.
-fn relative(run: &[(u32, CrewEvent)], t0: u32) -> Vec<(u32, CrewEvent)> {
+fn relative(run: &[(u64, CrewEvent)], t0: u64) -> Vec<(u64, CrewEvent)> {
     run.iter()
         .map(|(t, e)| {
             let e = match *e {
@@ -667,25 +671,26 @@ fn relative(run: &[(u32, CrewEvent)], t0: u32) -> Vec<(u32, CrewEvent)> {
                     mut goal,
                     start_at,
                 } => {
-                    goal.issued_at = goal.issued_at.wrapping_sub(t0);
+                    goal.issued_at = Tick(goal.issued_at.0 - t0);
                     CrewEvent::Order {
                         member,
                         goal,
-                        start_at: start_at.map(|s| s.wrapping_sub(t0)),
+                        start_at: start_at.map(|s| Tick(s.0 - t0)),
                     }
                 }
                 e => e,
             };
-            (t.wrapping_sub(t0), e)
+            (t - t0, e)
         })
         .collect()
 }
 
 #[test]
-fn crew_start_event_wraps() {
+fn crew_start_event_past_u32() {
     let mut crew = flank_crew(8, 0);
     let from_zero = run_crew(&mut crew, 0, 90);
-    for t0 in [u32::MAX - 50, u32::MAX - 20, u32::MAX - 7] {
+    let end = u64::from(u32::MAX);
+    for t0 in [end - 50, end - 20, end - 7] {
         let mut crew = flank_crew(8, t0);
         let run = run_crew(&mut crew, t0, 90);
         let rel = relative(&run, t0);
@@ -781,7 +786,7 @@ fn crew_hex_spots_come_back_in_offset_coords() {
         sq.set_spot_radius(Some(40));
         sq.add_tactic(tactics::flank(3, 4));
         crew.observe(
-            0,
+            Tick(0),
             Fact {
                 subject: 10,
                 kind: ENEMY,
@@ -802,7 +807,8 @@ fn crew_hex_spots_come_back_in_offset_coords() {
         let mut checked = 0;
         let mut odd = 0;
         for t in 0..=30 {
-            crew.tick(t, &[], &spots, SEED, &mut events).unwrap();
+            crew.tick(Tick(t), &[], &spots, Seed(SEED), &mut events)
+                .unwrap();
             for e in &events {
                 let CrewEvent::Order { member, goal, .. } = e else {
                     continue;
@@ -851,13 +857,14 @@ fn crew_hex_observe_and_danger_go_in_axial() {
         crew.squad().group().get(0).unwrap().pos,
         layout.to_axial_pos([3, 3, 0])
     );
-    crew.observe(0, leader_sees(0));
+    crew.observe(Tick(0), leader_sees(0));
     let known = crew.squad().knowledge().iter().next().unwrap().pos;
     assert_eq!(known, layout.to_axial_pos([20, 0, 0]));
-    assert!(crew.report_danger(1, [5, 7, 0], Some([9, 3, 0]), 0));
+    assert!(crew.report_danger(1, [5, 7, 0], Some([9, 3, 0]), Tick(0)));
     crew.squad_mut().add_tactic(tactics::fall_back());
     let mut events = Vec::new();
-    crew.tick(0, &[], &[], SEED, &mut events).unwrap();
+    crew.tick(Tick(0), &[], &[], Seed(SEED), &mut events)
+        .unwrap();
     let a = *crew.squad().areas().iter().next().unwrap();
     assert_eq!(a.pos, layout.to_axial_pos([5, 7, 0]));
     assert_eq!(a.source, layout.to_axial_pos([9, 3, 0]));
@@ -869,24 +876,24 @@ fn crew_member_inputs_match_keeper() {
     let mut events = Vec::new();
     for t in 11..=70 {
         if t % 7 == 0 {
-            crew.member_chose(3, t, false);
+            crew.member_chose(3, Tick(t), false);
         }
-        crew.tick(t, &[], &flank_spots(), SEED, &mut events)
+        crew.tick(Tick(t), &[], &flank_spots(), Seed(SEED), &mut events)
             .unwrap();
         for (id, ..) in MEMBERS {
             let g = crew.squad().group();
             let m = *g.get(g.index(id).unwrap()).unwrap();
             let want = crew.keeper(id).unwrap().inputs(
-                t,
+                Tick(t),
                 m.pos,
                 Metric::Chebyshev,
                 crew.squad().signal_given(),
                 crew.squad().skill_table().hold_bonus_for(m.skill),
             );
-            assert_eq!(crew.member_inputs(id, t).unwrap().as_row(), want);
+            assert_eq!(crew.member_inputs(id, Tick(t)).unwrap().as_row(), want);
         }
     }
-    assert_eq!(crew.member_inputs(99, 70), None);
+    assert_eq!(crew.member_inputs(99, Tick(70)), None);
 }
 
 #[test]
@@ -899,17 +906,17 @@ fn crew_clears_goals_when_the_plan_ends() {
     // The leader forgets every target: the plan aborts with nothing to
     // replan.
     crew.squad_mut().knowledge_mut().clear();
-    crew.tick(11, &[], &flank_spots(), SEED, &mut events)
+    crew.tick(Tick(11), &[], &flank_spots(), Seed(SEED), &mut events)
         .unwrap();
     assert_eq!(events, [CrewEvent::NoPlan]);
     assert!(crew.squad().active_plan().is_none());
     for t in 12..=200 {
         for (id, ..) in MEMBERS {
             assert!(crew.goal(id).is_none());
-            assert_eq!(crew.member_inputs(id, t).unwrap().has_goal, 0);
-            crew.member_chose(id, t, false);
+            assert_eq!(crew.member_inputs(id, Tick(t)).unwrap().has_goal, 0);
+            crew.member_chose(id, Tick(t), false);
         }
-        crew.tick(t, &[], &flank_spots(), SEED, &mut events)
+        crew.tick(Tick(t), &[], &flank_spots(), Seed(SEED), &mut events)
             .unwrap();
         assert_eq!(events, [CrewEvent::NoPlan], "tick {t}");
     }
@@ -934,12 +941,13 @@ fn crew_no_plan_without_a_plan_leaves_keepers_alone() {
         start: Start::Now,
         slot: 0,
         plan: 0,
-        issued_at: 0,
+        issued_at: Tick(0),
         start_delay: 0,
     };
-    crew.keeper_mut(1).unwrap().set(0, goal);
+    crew.keeper_mut(1).unwrap().set(Tick(0), goal);
     let mut events = Vec::new();
-    crew.tick(0, &[], &[], SEED, &mut events).unwrap();
+    crew.tick(Tick(0), &[], &[], Seed(SEED), &mut events)
+        .unwrap();
     assert_eq!(events, [CrewEvent::NoPlan]);
     assert_eq!(crew.goal(1), Some(goal), "no plan went away");
 }
@@ -950,25 +958,25 @@ fn crew_no_plan_without_a_plan_leaves_keepers_alone() {
 /// `tick`; returns `(tick, event)` in order.
 fn run_crew_by(
     crew: &mut Crew,
-    t0: u32,
-    len: u32,
-    mut tick: impl FnMut(&mut Crew, u32, &[Spot], &mut Vec<CrewEvent>),
-) -> Vec<(u32, CrewEvent)> {
+    t0: u64,
+    len: u64,
+    mut tick: impl FnMut(&mut Crew, Tick, &[Spot], &mut Vec<CrewEvent>),
+) -> Vec<(u64, CrewEvent)> {
     let spots = flank_spots();
     let mut walks = [Walk::default(); 4];
     let mut all = Vec::new();
     let mut events = Vec::new();
     for k in 0..=len {
-        let t = t0.wrapping_add(k);
+        let t = t0 + k;
         for (i, (id, ..)) in MEMBERS.iter().enumerate() {
             let g = crew.squad().group();
             let at = g.get(g.index(*id).unwrap()).unwrap().pos;
-            if let Some(p) = walks[i].next(t, at) {
+            if let Some(p) = walks[i].next(Tick(t), at) {
                 assert!(crew.set_pos(*id, p));
             }
         }
-        tick(crew, t, &spots, &mut events);
-        note_orders(&mut walks, t, &events);
+        tick(crew, Tick(t), &spots, &mut events);
+        note_orders(&mut walks, Tick(t), &events);
         all.extend(events.iter().map(|e| (t, *e)));
     }
     all
@@ -978,11 +986,11 @@ fn run_crew_by(
 fn crew_tick_equals_tick_with_builtin() {
     let mut plain = flank_crew(8, 0);
     let a = run_crew_by(&mut plain, 0, 200, |c, t, spots, ev| {
-        c.tick(t, &[], spots, SEED, ev).unwrap();
+        c.tick(t, &[], spots, Seed(SEED), ev).unwrap();
     });
     let mut lent = flank_crew(8, 0);
     let b = run_crew_by(&mut lent, 0, 200, |c, t, spots, ev| {
-        c.tick_with(t, &[], spots, SEED, &mut BuiltInRules, ev)
+        c.tick_with(t, &[], spots, Seed(SEED), &mut BuiltInRules, ev)
             .unwrap();
     });
     assert!(a.iter().any(|(_, e)| matches!(e, CrewEvent::Signal)));
@@ -1010,7 +1018,7 @@ fn crew_rules_time_orders_and_reports() {
     }
     let mut events = Vec::new();
     assert_eq!(
-        crew.tick(0, &[], &flank_spots(), SEED, &mut events),
+        crew.tick(Tick(0), &[], &flank_spots(), Seed(SEED), &mut events),
         Err(PlanError::NeedsRules)
     );
     let mut rules = FixedDelay {
@@ -1018,12 +1026,13 @@ fn crew_rules_time_orders_and_reports() {
         seen: Vec::new(),
     };
     let run = run_crew_by(&mut crew, 0, 200, |c, t, spots, ev| {
-        c.tick_with(t, &[], spots, SEED, &mut rules, ev).unwrap();
+        c.tick_with(t, &[], spots, Seed(SEED), &mut rules, ev)
+            .unwrap();
     });
     let activated = ticks_of(&run, |e| matches!(e, CrewEvent::Activated(_)));
     let signals = ticks_of(&run, |e| matches!(e, CrewEvent::Signal));
     assert!(!activated.is_empty() && !signals.is_empty());
-    let sent: Vec<u32> = activated.iter().chain(&signals).copied().collect();
+    let sent: Vec<u64> = activated.iter().chain(&signals).copied().collect();
     let orders = orders_of(&run);
     for (t, member, ..) in &orders {
         let delay = if *member == 1 { 0 } else { 3 };
@@ -1040,7 +1049,7 @@ fn crew_rules_time_orders_and_reports() {
     }
     // Arrival reports go over the channel at the event tick, and the
     // leader reads them 3 ticks later: the signal comes with the last.
-    let arrived: Vec<(u32, u32)> = run
+    let arrived: Vec<(u64, u32)> = run
         .iter()
         .filter_map(|(t, e)| match e {
             CrewEvent::Arrived { member } if *member != 1 => Some((*t, *member)),
@@ -1053,7 +1062,7 @@ fn crew_rules_time_orders_and_reports() {
             rules
                 .seen
                 .iter()
-                .any(|(id, c)| *id == 1 && c.report && c.sender == m && c.now == t),
+                .any(|(id, c)| *id == 1 && c.report && c.sender == m && c.now == Tick(t)),
             "report of {m} at {t}"
         );
     }
@@ -1154,7 +1163,7 @@ impl SquadRules for OffsetOnly {
         Some(ctx.built_in)
     }
 
-    fn trigger(&mut self, _: u32, view: &SquadView<'_>, _: u32) -> bool {
+    fn trigger(&mut self, _: u32, view: &SquadView<'_>, _: Tick) -> bool {
         self.calls[5] += 1;
         self.view(view);
         false
@@ -1176,7 +1185,13 @@ impl SquadRules for OffsetOnly {
         Some(1)
     }
 
-    fn report(&mut self, view: &SquadView<'_>, msg: &Message, _: u32, act: &mut ReportActions<'_>) {
+    fn report(
+        &mut self,
+        view: &SquadView<'_>,
+        msg: &Message,
+        _: Tick,
+        act: &mut ReportActions<'_>,
+    ) {
         self.calls[8] += 1;
         self.view(view);
         self.pos(msg.pos, "report msg");
@@ -1259,7 +1274,7 @@ fn run_hex_offset(place_at: Pos, with_spots: bool) -> (OffsetOnly, Vec<Option<Po
     sq.add_tactic(tactic);
     for (subject, pos) in [(10, target), (11, friend)] {
         crew.observe(
-            0,
+            Tick(0),
             Fact {
                 subject,
                 kind: ENEMY,
@@ -1294,9 +1309,9 @@ fn run_hex_offset(place_at: Pos, with_spots: bool) -> (OffsetOnly, Vec<Option<Po
                 sender: 2,
                 ..Message::default()
             };
-            assert!(crew.report_with(t, msg, &mut rules));
+            assert!(crew.report_with(Tick(t), msg, &mut rules));
         }
-        crew.tick_with(t, &[], spots, SEED, &mut rules, &mut events)
+        crew.tick_with(Tick(t), &[], spots, Seed(SEED), &mut rules, &mut events)
             .unwrap();
         for e in &events {
             if let CrewEvent::Order { goal, .. } = e {
@@ -1312,11 +1327,11 @@ fn run_hex_offset(place_at: Pos, with_spots: bool) -> (OffsetOnly, Vec<Option<Po
 
 /// Records the kind and tick of every report the report slot gets.
 #[derive(Default)]
-struct SeenReports(Vec<(u32, u32)>);
+struct SeenReports(Vec<(u32, u64)>);
 
 impl SquadRules for SeenReports {
-    fn report(&mut self, _: &SquadView<'_>, msg: &Message, now: u32, _: &mut ReportActions<'_>) {
-        self.0.push((msg.kind, now));
+    fn report(&mut self, _: &SquadView<'_>, msg: &Message, now: Tick, _: &mut ReportActions<'_>) {
+        self.0.push((msg.kind, now.0));
     }
 }
 
@@ -1331,26 +1346,40 @@ fn crew_report_uses_the_channel() {
     let mut crew = flank_crew(8, 0);
     assert!(crew.set_pos(2, [0, 3, 0]));
     let mut rules = SeenReports::default();
-    assert!(crew.report(10, game(2)));
+    assert!(crew.report(Tick(10), game(2)));
     let mut events = Vec::new();
     for t in 0..=20 {
-        crew.tick_with(t, &[], &flank_spots(), SEED, &mut rules, &mut events)
-            .unwrap();
+        crew.tick_with(
+            Tick(t),
+            &[],
+            &flank_spots(),
+            Seed(SEED),
+            &mut rules,
+            &mut events,
+        )
+        .unwrap();
     }
     assert_eq!(rules.0, [(REPORT_GAME_FIRST, 15)]);
     // No way to the leader: dropped, nothing to send.
     let mut crew = flank_crew(8, 0);
     assert!(crew.squad_mut().set_channel(2, Channel::None));
     let mut rules = SeenReports::default();
-    assert!(crew.report_with(0, game(2), &mut rules));
+    assert!(crew.report_with(Tick(0), game(2), &mut rules));
     for t in 0..=20 {
-        crew.tick_with(t, &[], &flank_spots(), SEED, &mut rules, &mut events)
-            .unwrap();
+        crew.tick_with(
+            Tick(t),
+            &[],
+            &flank_spots(),
+            Seed(SEED),
+            &mut rules,
+            &mut events,
+        )
+        .unwrap();
     }
     assert!(rules.0.is_empty());
     // The inbox (1) holds member 2's enemy report already.
     let mut crew = flank_crew(1, 0);
-    assert!(!crew.report(0, game(3)));
+    assert!(!crew.report(Tick(0), game(3)));
 }
 
 #[test]
@@ -1365,18 +1394,39 @@ fn crew_reinstate_with_custom_channel() {
     };
     let mut events = Vec::new();
     for t in 0..=12 {
-        crew.tick_with(t, &[], &flank_spots(), SEED, &mut rules, &mut events)
-            .unwrap();
+        crew.tick_with(
+            Tick(t),
+            &[],
+            &flank_spots(),
+            Seed(SEED),
+            &mut rules,
+            &mut events,
+        )
+        .unwrap();
     }
     let goal = crew.goal(2).unwrap();
     assert!(crew.suspend(2));
-    crew.tick_with(13, &[], &flank_spots(), SEED, &mut rules, &mut events)
-        .unwrap();
-    assert!(crew.reinstate_with(2, 14, &mut rules));
+    crew.tick_with(
+        Tick(13),
+        &[],
+        &flank_spots(),
+        Seed(SEED),
+        &mut rules,
+        &mut events,
+    )
+    .unwrap();
+    assert!(crew.reinstate_with(2, Tick(14), &mut rules));
     let mut got = None;
     for t in 14..=24 {
-        crew.tick_with(t, &[], &flank_spots(), SEED, &mut rules, &mut events)
-            .unwrap();
+        crew.tick_with(
+            Tick(t),
+            &[],
+            &flank_spots(),
+            Seed(SEED),
+            &mut rules,
+            &mut events,
+        )
+        .unwrap();
         for e in &events {
             if let CrewEvent::Order {
                 member: 2, goal: g, ..
@@ -1387,7 +1437,7 @@ fn crew_reinstate_with_custom_channel() {
         }
     }
     assert_eq!(got, Some((18, goal)));
-    assert!(!crew.reinstate_with(99, 14, &mut rules));
+    assert!(!crew.reinstate_with(99, Tick(14), &mut rules));
 }
 
 /// The decider records among squad records.
@@ -1413,7 +1463,7 @@ fn crew_tick_traced_equals_tick_and_nests_the_squad() {
         for (i, (id, ..)) in MEMBERS.iter().enumerate() {
             let g = plain.squad().group();
             let at = g.get(g.index(*id).unwrap()).unwrap().pos;
-            if let Some(p) = walks[i].next(t, at) {
+            if let Some(p) = walks[i].next(Tick(t), at) {
                 assert!(plain.set_pos(*id, p));
                 assert!(traced.set_pos(*id, p));
             }
@@ -1421,15 +1471,32 @@ fn crew_tick_traced_equals_tick_and_nests_the_squad() {
         // The squad's check on a clone traces the same scoring.
         let mut twin = traced.squad().clone();
         let mut alone = Collector::new(1 << 16, Overflow::DropNewest);
-        let _ = twin.check_traced(t, &[], &spots, SEED, &mut BuiltInRules, &mut alone);
+        let _ = twin.check_traced(
+            Tick(t),
+            &[],
+            &spots,
+            Seed(SEED),
+            &mut BuiltInRules,
+            &mut alone,
+        );
         trace.clear();
-        plain.tick(t, &[], &spots, SEED, &mut a).unwrap();
+        plain
+            .tick(Tick(t), &[], &spots, Seed(SEED), &mut a)
+            .unwrap();
         traced
-            .tick_traced(t, &[], &spots, SEED, &mut BuiltInRules, &mut b, &mut trace)
+            .tick_traced(
+                Tick(t),
+                &[],
+                &spots,
+                Seed(SEED),
+                &mut BuiltInRules,
+                &mut b,
+                &mut trace,
+            )
             .unwrap();
         assert_eq!(a, b, "tick {t}");
         assert_eq!(trace.dropped(), 0);
-        note_orders(&mut walks, t, &a);
+        note_orders(&mut walks, Tick(t), &a);
         let inner = trace.records().filter_map(|r| match r.event {
             CrewTrace::Squad(e) => Some(e),
             _ => None,
@@ -1462,10 +1529,10 @@ fn crew_tick_traced_equals_tick_and_nests_the_squad() {
     let mut off: Collector<CrewTrace> = Collector::new(0, Overflow::DropNewest);
     traced
         .tick_traced(
-            t0 + 61,
+            Tick(t0 + 61),
             &[],
             &spots,
-            SEED,
+            Seed(SEED),
             &mut BuiltInRules,
             &mut b,
             &mut off,
@@ -1483,13 +1550,13 @@ fn crew_traces_keeper_checks_and_reports() {
     let mut trace = Collector::new(4096, Overflow::DropNewest);
     let mut checks = Vec::new();
     for t in 11..400 {
-        assert!(crew.member_chose(id, t, false));
+        assert!(crew.member_chose(id, Tick(t), false));
         trace.clear();
         crew.tick_traced(
-            t,
+            Tick(t),
             &[],
             &flank_spots(),
-            SEED,
+            Seed(SEED),
             &mut BuiltInRules,
             &mut events,
             &mut trace,
@@ -1519,7 +1586,7 @@ fn crew_traces_keeper_checks_and_reports() {
     else {
         panic!("no keeper check");
     };
-    assert!(broken && waited >= limit);
+    assert!(broken && waited >= u64::from(limit));
     assert!(
         checks[..checks.len() - 1]
             .iter()
@@ -1533,7 +1600,7 @@ fn crew_traces_keeper_checks_and_reports() {
         sender: 3,
         ..Message::default()
     };
-    assert!(crew.report_traced(500, msg, &mut BuiltInRules, &mut trace));
+    assert!(crew.report_traced(Tick(500), msg, &mut BuiltInRules, &mut trace));
     assert_eq!(
         trace.records().map(|r| r.event).collect::<Vec<_>>(),
         [CrewTrace::Sent {
@@ -1565,7 +1632,7 @@ fn crew_hex_trace_is_in_offset_coords() {
         ..Fact::default()
     };
     let mut trace = Collector::new(16, Overflow::DropNewest);
-    assert_eq!(crew.observe_traced(0, fact, &mut trace), None);
+    assert_eq!(crew.observe_traced(Tick(0), fact, &mut trace), None);
     let added = Fact {
         source: crate::memory::SOURCE_OWN,
         ..fact

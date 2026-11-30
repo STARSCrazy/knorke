@@ -4,7 +4,7 @@ use knorke_assets::Folder;
 use knorke_text::{Align, BAD_GRID, Font, Glyph, Style, draw_rgba8, layout};
 
 fn font8x8() -> Font {
-    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../knorke-integration/assets");
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../knorke-stealth/assets");
     let img = Folder::new(root).image("fonts/font8x8").unwrap();
     Font::from_grid(&img.rgba, img.width, img.height, 16, 6, ' ').unwrap()
 }

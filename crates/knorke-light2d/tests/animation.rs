@@ -9,7 +9,7 @@
 use knorke_light2d::animation::*;
 use knorke_light2d::light::{LightDesc, LightRef, LightType};
 use knorke_light2d::{LightStore, MaskStore, StoreResources};
-use knorke_math::Vec3;
+use knorke_math::{LinearRgba, Vec3};
 use knorke_types::{Reader, Slots, Snapshot, SnapshotBuf, SnapshotError, Writer, restore};
 
 const NAN: f32 = f32::NAN;
@@ -80,7 +80,7 @@ fn beacon_keeps_full_intensity_and_turns_once_per_period() {
     d.period = 2.0;
     let s = d.sample(0.5, 0.0, 0);
     assert_eq!(s.intensity, 1.0);
-    assert_eq!(s.color.x, 1.0);
+    assert_eq!(s.color.r, 1.0);
     assert!(near(s.rotation, 90.0));
     assert!(near(d.sample(3.0, 0.0, 0).rotation, 180.0));
     assert!(near(d.sample(-0.5, 0.0, 0).rotation, 270.0));
@@ -117,7 +117,7 @@ fn fire_is_bounded_deterministic_differs_between_seeds_and_redder_when_dark() {
         }
     }
     assert!(dark.intensity < bright.intensity);
-    assert!(dark.color.y / dark.color.x < bright.color.y / bright.color.x);
+    assert!(dark.color.g / dark.color.r < bright.color.g / bright.color.r);
     assert!(dark.intensity >= d.minimum);
 }
 
@@ -147,13 +147,13 @@ fn envelope_has_attack_hold_quadratic_decay_once_or_repeated() {
 fn colour_factor_follows_low_color_at_zero_and_is_white_at_one() {
     let mut d = make(AnimationType::Pulse);
     d.minimum = 0.0;
-    d.low_color = Vec3::new(1.0, 0.5, 0.0);
+    d.low_color = LinearRgba::rgb(1.0, 0.5, 0.0);
     let low = d.sample(0.0, 0.0, 0);
-    assert!(near(low.color.y, 0.5));
-    assert!(low.color.z.abs() < 1e-6);
+    assert!(near(low.color.g, 0.5));
+    assert!(low.color.b.abs() < 1e-6);
     let high = d.sample(0.5, 0.0, 0);
-    assert!(near(high.color.y, 1.0));
-    assert!(near(high.color.z, 1.0));
+    assert!(near(high.color.g, 1.0));
+    assert!(near(high.color.b, 1.0));
 }
 
 #[test]
@@ -161,7 +161,7 @@ fn validation_rejects_unusable_descs_with_a_message_naming_the_field() {
     use AnimationType::*;
     assert!(rejected(Pulse, |d| d.period = 0.0).contains("period"));
     assert!(rejected(Pulse, |d| d.minimum = 1.5).contains("minimum"));
-    assert!(rejected(Pulse, |d| d.low_color.y = -0.1).contains("low_color"));
+    assert!(rejected(Pulse, |d| d.low_color.g = -0.1).contains("low_color"));
     let mut d = make(Flash);
     d.duty = 0.3;
     d.count = 2;
@@ -196,7 +196,10 @@ fn rotate_about_z_turns_counter_clockwise_and_keeps_z() {
 #[test]
 fn no_animation_is_the_identity() {
     let s = AnimationSample::IDENTITY;
-    assert_eq!((s.intensity, s.color, s.rotation), (1.0, Vec3::ONE, 0.0));
+    assert_eq!(
+        (s.intensity, s.color, s.rotation),
+        (1.0, LinearRgba::WHITE, 0.0)
+    );
 }
 
 #[test]

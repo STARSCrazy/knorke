@@ -22,8 +22,8 @@ mod common;
 use common::at;
 use common::light_host::{Host, L, L0, Out, Scene, with_host};
 use knorke_gpu::test_support::{
-    expected_bytes, golden_bytes, half_to_f32, queue_download, read_download, rgba16f_diff,
-    sampled_rgba8, with_chiaro_pack,
+    expect_parity, expected_bytes, golden_bytes, half_to_f32, queue_download, read_download,
+    rgba16f_diff, sampled_rgba8, with_shader_packs,
 };
 use knorke_gpu::{CommandBuffer, Gpu, Texture};
 use knorke_light2d::ambient_zone::{AmbientZoneParams, ZoneShape, fold_ambient, make_stored_zone};
@@ -44,7 +44,7 @@ use knorke_light2d::profile::{PROFILE_VALUES, ProfilePreset, profile_factor};
 use knorke_light2d::profile_import::import_ies;
 use knorke_light2d::shadow::MaskUpdate;
 use knorke_light2d::{MaskId, Projection, StoreResources};
-use knorke_math::{Vec2, Vec3};
+use knorke_math::{LinearRgba, Vec2, Vec3};
 
 /// Pointing down, as the Chiaro tests aim their profiled and masked lights.
 const DOWN: Vec3 = Vec3::new(0.0, 0.0, -1.0);
@@ -56,7 +56,7 @@ fn zone_box(x: f32, y: f32, w: f32, d: f32, c: [f32; 3]) -> AmbientZoneParams {
         y,
         width: w,
         depth: d,
-        ambient: c,
+        ambient: LinearRgba::rgb(c[0], c[1], c[2]),
         ..Default::default()
     }
 }
@@ -67,7 +67,7 @@ fn zone_disc(x: f32, y: f32, r: f32, c: [f32; 3]) -> AmbientZoneParams {
         x,
         y,
         radius: r,
-        ambient: c,
+        ambient: LinearRgba::rgb(c[0], c[1], c[2]),
         ..Default::default()
     }
 }
@@ -76,7 +76,7 @@ fn zone_polygon(xy: &[f32], c: [f32; 3]) -> AmbientZoneParams {
     AmbientZoneParams {
         shape: ZoneShape::Polygon,
         vertices: xy.chunks(2).map(|p| Vec2::new(p[0], p[1])).collect(),
-        ambient: c,
+        ambient: LinearRgba::rgb(c[0], c[1], c[2]),
         ..Default::default()
     }
 }
@@ -109,7 +109,7 @@ fn golden_atlas(scene: &str, kind: &str) -> Option<(u32, u32, u64)> {
 
 /// `SceneProfile`: three profiles (blocks 0 to 2), one light shadowed.
 fn scene_profile() -> Scene {
-    let mut s = Scene::golden("profile", Vec3::new(0.02, 0.02, 0.02), 1.0);
+    let mut s = Scene::golden("profile", LinearRgba::rgb(0.02, 0.02, 0.02), 1.0);
     s.polygon(&[56.0, 30.0, 62.0, 30.0, 62.0, 42.0, 56.0, 42.0], 0.0, 1.0)
         .circle(3.0, 50.0, 14.0, 0.0);
     let hat = s.profile(ProfilePreset::HatLamp, [None, Some(0.5), None, Some(0.0)]);
@@ -132,7 +132,7 @@ fn scene_profile() -> Scene {
             y: 22.0,
             height: Height::At(8.0),
             radius: 45.0,
-            color: Vec3::new(1.0, 0.9, 0.7),
+            color: LinearRgba::rgb(1.0, 0.9, 0.7),
             shadows: true,
             direction: Vec3::new(0.2, 0.3, -1.0),
             inner: 20.0,
@@ -171,11 +171,11 @@ fn half_gobo() -> Vec<u8> {
 
 /// `SceneMask`: a projector cross, a half gobo, a shadowed window lamp with blue glass.
 fn scene_mask() -> Scene {
-    let mut s = Scene::golden("mask", Vec3::new(0.02, 0.02, 0.02), 1.0);
+    let mut s = Scene::golden("mask", LinearRgba::rgb(0.02, 0.02, 0.02), 1.0);
     s.polygon(&[40.0, 14.0, 44.0, 14.0, 44.0, 34.0, 40.0, 34.0], 0.0, 1.0);
-    let cross = s.mask_shape(MaskPreset::WindowCross, Vec3::new(1.0, 1.0, 1.0));
+    let cross = s.mask_shape(MaskPreset::WindowCross, LinearRgba::rgb(1.0, 1.0, 1.0));
     let gobo = s.mask_pixels(16, 1, &half_gobo());
-    let blue = s.mask_shape(MaskPreset::WindowCross, Vec3::new(0.5, 0.8, 1.0));
+    let blue = s.mask_shape(MaskPreset::WindowCross, LinearRgba::rgb(0.5, 0.8, 1.0));
     s.lights(&[
         L {
             x: 66.0,
@@ -193,7 +193,7 @@ fn scene_mask() -> Scene {
             y: 40.0,
             height: Height::At(6.0),
             radius: 14.0,
-            color: Vec3::new(1.0, 0.9, 0.8),
+            color: LinearRgba::rgb(1.0, 0.9, 0.8),
             direction: DOWN,
             mask: Some(gobo),
             mask_angle: Some(45.0),
@@ -222,7 +222,7 @@ fn scene_mask() -> Scene {
 
 /// `SceneZones`: flat mode, five zones, lights on top and a flat directional sum.
 fn scene_zones() -> Scene {
-    let mut s = Scene::golden("zones", Vec3::new(0.3, 0.35, 0.4), 1.0);
+    let mut s = Scene::golden("zones", LinearRgba::rgb(0.3, 0.35, 0.4), 1.0);
     s.polygon(&[60.0, 8.0, 64.0, 8.0, 64.0, 20.0, 60.0, 20.0], 0.0, 1.0);
     s.lights(&[
         L {
@@ -236,7 +236,7 @@ fn scene_zones() -> Scene {
             x: 70.0,
             y: 14.0,
             radius: 28.0,
-            color: Vec3::new(1.0, 0.8, 0.6),
+            color: LinearRgba::rgb(1.0, 0.8, 0.6),
             source: 2.0,
             shadows: true,
             ..L0
@@ -278,7 +278,7 @@ fn scene_zones() -> Scene {
 
 /// `SceneZonesOnly`: zones without a light.
 fn scene_zones_only() -> Scene {
-    let mut s = Scene::golden("zones_only", Vec3::new(0.1, 0.1, 0.1), 1.0);
+    let mut s = Scene::golden("zones_only", LinearRgba::rgb(0.1, 0.1, 0.1), 1.0);
     s.zone(&AmbientZoneParams {
         soft_edge: 6.0,
         ..zone_box(48.0, 24.0, 40.0, 24.0, CELLAR)
@@ -292,7 +292,7 @@ fn scene_zones_only() -> Scene {
 
 /// `SceneZonesDirection`: a material buffer at half light resolution.
 fn scene_zones_direction() -> Scene {
-    let mut s = Scene::golden("zones_direction", Vec3::new(0.3, 0.3, 0.3), 0.5);
+    let mut s = Scene::golden("zones_direction", LinearRgba::rgb(0.3, 0.3, 0.3), 0.5);
     s.material = true;
     s.light(L {
         x: 30.0,
@@ -382,7 +382,11 @@ fn scenes_match_chiaro() {
                 }
             }
         }
-        assert!(failures.is_empty(), "not bit identical: {failures:#?}");
+        expect_parity(
+            module_path!(),
+            failures.is_empty(),
+            format_args!("not bit identical: {failures:#?}"),
+        );
     });
 }
 
@@ -426,10 +430,10 @@ fn expected(s: &Scene, id: knorke_light2d::light::LightId, x: u32, y: u32) -> [f
     if let Some(m) = d.mask {
         tint = match make_mask_placement(st, height) {
             None => [0.0; 3],
-            Some(p) => arr(mask_factor(&p, s.masks.find(m).unwrap(), to)),
+            Some(p) => mask_factor(&p, s.masks.find(m).unwrap(), to).rgb_array(),
         };
     }
-    let c = arr(d.color);
+    let c = d.color.rgb_array();
     [
         value * c[0] * tint[0],
         value * c[1] * tint[1],
@@ -811,7 +815,7 @@ fn a_culled_masked_light_and_an_unused_mask_change_nothing() {
                 ..L0
             });
         }
-        let mask = with.mask_shape(MaskPreset::WindowHall, Vec3::ONE);
+        let mask = with.mask_shape(MaskPreset::WindowHall, LinearRgba::WHITE);
         with.light(L {
             x: -500.0,
             direction: DOWN,
@@ -831,7 +835,7 @@ fn a_projector_mask_matches_the_cpu_model_in_every_program() {
         for case in CASES {
             let mut host = fresh();
             let mut s = case.scene();
-            let cross = s.mask_shape(MaskPreset::WindowCross, Vec3::ONE);
+            let cross = s.mask_shape(MaskPreset::WindowCross, LinearRgba::WHITE);
             let id = s.light(masked(&case, cross));
             let out = host.frame(&s, 0.0);
             let (worst, peak) = max_error(&s, &out, &[id], WINDOW56);
@@ -863,7 +867,7 @@ fn masked_and_unmasked_lights_in_one_frame_read_their_own_masks() {
                 ..case.light()
             };
             let plain2 = L { x: 50.0, ..plain };
-            let cross = s.mask_shape(MaskPreset::WindowCross, Vec3::ONE);
+            let cross = s.mask_shape(MaskPreset::WindowCross, LinearRgba::WHITE);
             let gobo_mask = s.mask_pixels(16, 1, &half_gobo());
             let gobo = L {
                 x: 16.0,
@@ -899,7 +903,7 @@ fn a_masked_light_in_direction_material_mode_renders_through_the_mask() {
         let mut host = fresh();
         let mut s = Scene::new("direction", 0.0, 0.5);
         s.material = true;
-        let cross = s.mask_shape(MaskPreset::WindowCross, Vec3::ONE);
+        let cross = s.mask_shape(MaskPreset::WindowCross, LinearRgba::WHITE);
         s.light(masked(&CASES[5], cross));
         let out = host.frame(&s, 0.0);
         assert_eq!(out.result.detail_mode, DetailMode::Direction);
@@ -921,7 +925,7 @@ fn the_mask_colour_multiplies_the_light_colour_per_channel() {
         // sRGB (255, 128, 0): red passes, green ~0.216 (linear), blue is held back.
         let gobo = s.mask_pixels(1, 1, &[255, 128, 0, 255]);
         let id = s.light(L {
-            color: Vec3::new(0.5, 1.0, 1.0),
+            color: LinearRgba::rgb(0.5, 1.0, 1.0),
             mask: Some(gobo),
             mask_angle: Some(60.0),
             ..CASES[0].light()
@@ -964,7 +968,7 @@ fn a_window_mask_falls_where_the_geometry_puts_it_both_ways_round() {
         for way in 0..2 {
             let mut host = fresh();
             let mut s = CASES[0].scene();
-            let cross = s.mask_shape(MaskPreset::WindowCross, Vec3::ONE);
+            let cross = s.mask_shape(MaskPreset::WindowCross, LinearRgba::WHITE);
             // Lamp inside the hall, light out onto the street; or a lamp high outside, light
             // into the hall.
             let (x, height) = if way == 0 { (26.0, 5.0) } else { (50.0, 12.0) };
@@ -1024,7 +1028,7 @@ fn a_window_lamp_inside_a_building_lights_the_street_and_obstacles_outside_still
                 if outside_obstacle {
                     s.circle(1.5, 42.0, 33.0, hall_height);
                 }
-                let cross = s.mask_shape(MaskPreset::WindowCross, Vec3::ONE);
+                let cross = s.mask_shape(MaskPreset::WindowCross, LinearRgba::WHITE);
                 let id = s.light(window_light(&case, cross, 26.0, 5.0));
                 let out = host.frame(&s, 0.0);
                 (s, id, out)
@@ -1033,7 +1037,7 @@ fn a_window_lamp_inside_a_building_lights_the_street_and_obstacles_outside_still
             // Outside the hall the street is lit as without obstacles (the shadow ray ends at
             // the window).
             let mut model = CASES[0].scene();
-            let cross = model.mask_shape(MaskPreset::WindowCross, Vec3::ONE);
+            let cross = model.mask_shape(MaskPreset::WindowCross, LinearRgba::WHITE);
             let model_id = model.light(window_light(&CASES[0], cross, 26.0, 5.0));
             let (worst, peak) = max_error(&model, &open, &[model_id], (39, 64, 0, 64));
             assert!(worst < 0.03, "heights {heights}: error {worst}");
@@ -1144,11 +1148,11 @@ fn check_against_fold(s: &Scene, out: &Out) {
         for x in 0..s.size.0 {
             let want = fold_ambient(
                 &s.zones,
-                [ambient.x, ambient.y, ambient.z],
+                ambient,
                 Vec3::new(x as f32 + 0.5, y as f32 + 0.5, 0.0),
                 true,
             );
-            for (c, w) in arr(want).into_iter().enumerate() {
+            for (c, w) in want.rgb_array().into_iter().enumerate() {
                 let got = out.px(x, y, c);
                 if (got - w).abs() > tol * w.abs().max(1.0) {
                     bad += 1;
@@ -1319,7 +1323,7 @@ fn a_relative_zone_follows_the_global_ambient() {
             relative: true,
             ..zone_box(32.0, 32.0, 20.0, 20.0, [0.5; 3])
         });
-        s.settings.ambient = Vec3::new(0.4, 0.4, 0.4);
+        s.settings.ambient = LinearRgba::rgb(0.4, 0.4, 0.4);
         let out = host.frame(&s, 0.0);
         assert!(near(out.px(32, 32, 0), 0.2));
         assert!(near(out.px(2, 2, 0), 0.4));
@@ -1373,7 +1377,7 @@ fn the_flat_directional_sum_stays_inside_the_zones() {
         let mut s = zone_scene(0.2);
         s.light(L {
             kind: LightType::Directional,
-            color: Vec3::new(0.1, 0.2, 0.3),
+            color: LinearRgba::rgb(0.1, 0.2, 0.3),
             intensity: 1.0,
             direction: Vec3::new(0.0, 0.0, -1.0),
             ..L0
@@ -1397,7 +1401,7 @@ fn pixels_outside_the_zones_are_bit_identical_in_every_mode() {
         ] {
             let build = |zoned: bool| {
                 let mut s = zone_scene(0.0);
-                s.settings.ambient = Vec3::new(0.3, 0.35, 0.4);
+                s.settings.ambient = LinearRgba::rgb(0.3, 0.35, 0.4);
                 s.surface = surface;
                 s.material = material;
                 s.light(point(20.0, 40.0, 30.0, 1.2, true));
@@ -1445,9 +1449,9 @@ fn a_whole_image_zone_equals_the_global_ambient() {
                 let build = |zoned: bool| {
                     let mut s = zone_scene(0.0);
                     s.settings.ambient = if zoned {
-                        Vec3::new(1.0, 1.0, 1.0)
+                        LinearRgba::rgb(1.0, 1.0, 1.0)
                     } else {
-                        Vec3::new(c[0], c[1], c[2])
+                        LinearRgba::rgb(c[0], c[1], c[2])
                     };
                     s.surface = surface;
                     s.material = material;
@@ -1768,7 +1772,7 @@ fn plan_frame(
 
 /// A plan per call of the closure, on the device with the pack, with the leak check.
 fn with_plan(body: impl for<'d> FnOnce(Gpu<'d>, &dyn Fn() -> PassPlan<'d>)) {
-    with_chiaro_pack(|gpu, pack| body(gpu, &|| PassPlan::new(gpu, pack.to_vec()).unwrap()));
+    with_shader_packs(|gpu, pack| body(gpu, &|| PassPlan::new(gpu, pack.clone()).unwrap()));
 }
 
 #[test]
@@ -1819,7 +1823,11 @@ fn pass_plan_matches_chiaro_up_to_the_hdr_buffer() {
             let mut sink = Diagnostics::default();
             assert_eq!(plan.check_invariants(&mut sink), 0, "{name}: {:?}", sink.0);
         }
-        assert!(failures.is_empty(), "not bit identical: {failures:#?}");
+        expect_parity(
+            module_path!(),
+            failures.is_empty(),
+            format_args!("not bit identical: {failures:#?}"),
+        );
     });
 }
 

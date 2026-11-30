@@ -35,10 +35,12 @@ use sdl3_sys::error::SDL_GetError;
 use sdl3_sys::gpu::{
     SDL_CreateGPUDevice, SDL_DestroyGPUDevice, SDL_GPUBuffer, SDL_GPUDevice,
     SDL_GPUGraphicsPipeline, SDL_GPUSampler, SDL_GPUShader, SDL_GPUShaderFormat, SDL_GPUTexture,
-    SDL_GPUTransferBuffer, SDL_ReleaseGPUBuffer, SDL_ReleaseGPUGraphicsPipeline,
-    SDL_ReleaseGPUSampler, SDL_ReleaseGPUShader, SDL_ReleaseGPUTexture,
-    SDL_ReleaseGPUTransferBuffer,
+    SDL_GPUTransferBuffer, SDL_GetGPUDeviceProperties, SDL_PROP_GPU_DEVICE_DRIVER_NAME_STRING,
+    SDL_PROP_GPU_DEVICE_DRIVER_VERSION_STRING, SDL_PROP_GPU_DEVICE_NAME_STRING,
+    SDL_ReleaseGPUBuffer, SDL_ReleaseGPUGraphicsPipeline, SDL_ReleaseGPUSampler,
+    SDL_ReleaseGPUShader, SDL_ReleaseGPUTexture, SDL_ReleaseGPUTransferBuffer,
 };
+use sdl3_sys::properties::SDL_GetStringProperty;
 
 use crate::LiveCounter;
 
@@ -150,6 +152,40 @@ impl Device {
     pub(crate) fn non_null(&self) -> NonNull<SDL_GPUDevice> {
         self.raw
     }
+
+    /// What the device runs on, as the driver reports it: for logs, bug reports and for
+    /// picking per-GPU reference images. Fields the driver does not report are empty.
+    pub fn adapter(&self) -> AdapterInfo {
+        // SAFETY: `self.raw` is a live device (invariant of `Device`).
+        let props = unsafe { SDL_GetGPUDeviceProperties(self.raw.as_ptr()) };
+        let get = |name: *const core::ffi::c_char| {
+            // SAFETY: `props` comes from SDL (0 is a valid "no properties" id), `name` is one
+            // of SDL's NUL-terminated property names, the default is a valid empty string.
+            let p = unsafe { SDL_GetStringProperty(props, name, c"".as_ptr()) };
+            if p.is_null() {
+                return String::new();
+            }
+            // SAFETY: SDL returns a NUL-terminated string that stays valid while the device
+            // lives; we copy it out immediately.
+            unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
+        };
+        AdapterInfo {
+            name: get(SDL_PROP_GPU_DEVICE_NAME_STRING),
+            driver: get(SDL_PROP_GPU_DEVICE_DRIVER_NAME_STRING),
+            driver_version: get(SDL_PROP_GPU_DEVICE_DRIVER_VERSION_STRING),
+        }
+    }
+}
+
+/// The GPU and driver behind a [`Device`] ([`Device::adapter`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AdapterInfo {
+    /// The adapter, e.g. `Intel(R) UHD Graphics`.
+    pub name: String,
+    /// The driver's own name.
+    pub driver: String,
+    /// The driver version in the driver's format.
+    pub driver_version: String,
 }
 
 impl Drop for Device {

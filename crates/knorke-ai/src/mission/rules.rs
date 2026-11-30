@@ -3,12 +3,13 @@
 
 use super::types::Motive;
 use crate::memory::Pos;
+use knorke_types::Tick;
 
 /// What [`MissionRules::fail`] sees.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct FailCtx {
     /// The time of the tick.
-    pub now: u32,
+    pub now: Tick,
     /// Where the character stands.
     pub pos: Pos,
     /// The index of the step the condition belongs to; `None` for a
@@ -27,7 +28,7 @@ pub struct FailCtx {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PlanCtx {
     /// The time of the tick.
-    pub now: u32,
+    pub now: Tick,
     /// Where the character stands.
     pub pos: Pos,
     /// The candidate's decider option (playbook slot, or

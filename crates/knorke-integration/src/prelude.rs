@@ -40,3 +40,4 @@ pub use knorke_navigation::grid::{CellMap, DenseGrid, GridRules, Preset};
 pub use knorke_navigation::nav::Status as NavStatus;
 pub use knorke_navigation::nav::{ANY_LEVEL, Navigator, Output, Report};
 pub use knorke_navigation::topology::Topology;
+pub use knorke_types::{Seed, Tick};

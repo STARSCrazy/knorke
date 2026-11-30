@@ -807,9 +807,10 @@ impl ObstacleStore {
     /// Checks a restored store: every span lies inside its arena and the saved triangles are
     /// those of the described shape. Recomputes the counters and the garbage of the arenas.
     fn check_restored(&mut self) -> Result<(), SnapshotError> {
-        const BAD: SnapshotError = SnapshotError::Invalid("obstacle violates the obstacle rules");
+        const BAD: SnapshotError =
+            SnapshotError::Invalid("knorke.light2d: obstacle violates the obstacle rules");
         const BAD_SPAN: SnapshotError =
-            SnapshotError::Invalid("obstacle geometry outside its arena");
+            SnapshotError::Invalid("knorke.light2d: obstacle geometry outside its arena");
         let mut live = (0usize, 0usize);
         for (_, s) in self.obstacles.iter() {
             let (outline, shape) = match s.kind {
@@ -860,10 +861,12 @@ impl ObstacleStore {
     /// inside the arenas, values by the description rules, derived counts, pattern limits.
     /// Recomputes the garbage of the byte and word arenas.
     fn check_restored_grids(&mut self) -> Result<(), SnapshotError> {
-        const BAD: SnapshotError = SnapshotError::Invalid("obstacle violates the obstacle rules");
+        const BAD: SnapshotError =
+            SnapshotError::Invalid("knorke.light2d: obstacle violates the obstacle rules");
         const BAD_SPAN: SnapshotError =
-            SnapshotError::Invalid("obstacle cells outside their arena");
-        const BAD_PATTERN: SnapshotError = SnapshotError::Invalid("obstacle pattern assignment");
+            SnapshotError::Invalid("knorke.light2d: obstacle cells outside their arena");
+        const BAD_PATTERN: SnapshotError =
+            SnapshotError::Invalid("knorke.light2d: obstacle pattern assignment");
         let (mut live_bytes, mut live_words) = (0usize, 0usize);
         for (_, s) in self.obstacles.iter_mut() {
             let p = s.patterns;

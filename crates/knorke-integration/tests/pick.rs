@@ -1,4 +1,7 @@
 //! Picking (what is under a pixel) and grid raycasts.
+// Test measurement and picture helpers, not simulation code: platform float functions are
+// fine here (ADR 0030 point 7).
+#![allow(clippy::disallowed_methods)]
 #![cfg(feature = "pixel")]
 
 mod common;
@@ -388,7 +391,7 @@ fn particles_are_see_through_for_picking() {
     r.draw_particles(&[knorke_render::particles::Particle {
         position: Vec3::new(1.5, 0.5, 1.5),
         size: 0.5,
-        color: 0xff0000,
+        color: Srgba8::rgb(0xff, 0x00, 0x00),
         texture: -1,
         flags: 1,
         alpha: 1.0,
@@ -464,7 +467,7 @@ fn draws_after_end_are_ignored() {
             r.draw_particles(&[knorke_render::particles::Particle {
                 position: Vec3::new(1.5, 0.5, 1.5),
                 size: 0.5,
-                color: 0xff0000,
+                color: Srgba8::rgb(0xff, 0x00, 0x00),
                 texture: -1,
                 flags: 1,
                 alpha: 1.0,
@@ -487,7 +490,7 @@ fn draws_after_end_are_ignored() {
 
 /// 3 x 3 room (see `room`) with a door on the north side of cell (1, 1): leaf rect u 0.25..0.75,
 /// top 0.75, separate leaf texture 0.
-fn door_room(mode: i32, open: f32, angle: f32) -> GridMap {
+fn door_room(mode: grid::DoorMode, open: f32, angle: f32) -> GridMap {
     let mut g = room(0);
     g.cell_mut(1, 1).unwrap().walls[grid::NORTH] = Wall {
         texture: 0,
@@ -503,7 +506,7 @@ fn door_room(mode: i32, open: f32, angle: f32) -> GridMap {
     g
 }
 
-type Hit5 = Option<(i32, i32, i32, i32, f32)>;
+type Hit5 = Option<(i32, i32, i32, grid::Part, f32)>;
 
 /// (cell_x, cell_z, side, part, distance) of the first hit.
 fn hit5(g: &GridMap, o: [f32; 3], d: [f32; 3]) -> Hit5 {
@@ -511,10 +514,10 @@ fn hit5(g: &GridMap, o: [f32; 3], d: [f32; 3]) -> Hit5 {
 }
 
 const N: [f32; 3] = [0.0, 0.0, -1.0];
-const LEAF: i32 = grid::PART_LEAF;
-const FRAME: i32 = grid::PART_WALL;
+const LEAF: grid::Part = grid::Part::LEAF;
+const FRAME: grid::Part = grid::Part::WALL;
 
-fn door_at(part: i32, d: f32) -> Hit5 {
+fn door_at(part: grid::Part, d: f32) -> Hit5 {
     Some((1, 1, grid::NORTH as i32, part, d))
 }
 fn outer_wall() -> Hit5 {
@@ -524,41 +527,41 @@ fn outer_wall() -> Hit5 {
 #[test]
 fn raycast_door_frame_always_blocks() {
     for mode in [
-        grid::DOOR_UP,
-        grid::DOOR_SLIDE_LEFT,
-        grid::DOOR_SLIDE_RIGHT,
-        grid::DOOR_SWING_LEFT,
-        grid::DOOR_SWING_RIGHT,
+        grid::DoorMode::Up,
+        grid::DoorMode::SlideLeft,
+        grid::DoorMode::SlideRight,
+        grid::DoorMode::SwingLeft,
+        grid::DoorMode::SwingRight,
     ] {
         for open in [0.0, 0.5, 1.0] {
             let g = door_room(mode, open, 90.0);
             assert_eq!(
                 hit5(&g, [1.1, 0.3, 2.5], N),
                 door_at(FRAME, 1.5),
-                "left strip, mode {mode} open {open}"
+                "left strip, mode {mode:?} open {open}"
             );
             assert_eq!(
                 hit5(&g, [1.9, 0.3, 2.5], N),
                 door_at(FRAME, 1.5),
-                "right strip, mode {mode} open {open}"
+                "right strip, mode {mode:?} open {open}"
             );
             assert_eq!(
                 hit5(&g, [1.5, 0.9, 2.5], N),
                 door_at(FRAME, 1.5),
-                "above the leaf, mode {mode} open {open}"
+                "above the leaf, mode {mode:?} open {open}"
             );
             if open == 0.0 {
                 assert_eq!(
                     hit5(&g, [1.5, 0.3, 2.5], N),
                     door_at(LEAF, 1.5),
-                    "closed leaf, mode {mode}"
+                    "closed leaf, mode {mode:?}"
                 );
             }
             if open == 1.0 {
                 assert_eq!(
                     hit5(&g, [1.5, 0.3, 2.5], N),
                     outer_wall(),
-                    "open leaf, mode {mode}"
+                    "open leaf, mode {mode:?}"
                 );
             }
         }
@@ -568,19 +571,19 @@ fn raycast_door_frame_always_blocks() {
 #[test]
 fn raycast_door_up_and_slide() {
     // UP, half open: the leaf (height 0.75) is lifted by 0.375; the part above 0.75 is hidden in the frame
-    let g = door_room(grid::DOOR_UP, 0.5, 90.0);
+    let g = door_room(grid::DoorMode::Up, 0.5, 90.0);
     assert_eq!(hit5(&g, [1.5, 0.3, 2.5], N), outer_wall());
     assert_eq!(hit5(&g, [1.5, 0.5, 2.5], N), door_at(LEAF, 1.5));
     // SLIDE_LEFT, half open: the leaf covers u 0.25..0.5
-    let g = door_room(grid::DOOR_SLIDE_LEFT, 0.5, 90.0);
+    let g = door_room(grid::DoorMode::SlideLeft, 0.5, 90.0);
     assert_eq!(hit5(&g, [1.4, 0.3, 2.5], N), door_at(LEAF, 1.5));
     assert_eq!(hit5(&g, [1.6, 0.3, 2.5], N), outer_wall());
     // SLIDE_RIGHT, half open: u 0.5..0.75
-    let g = door_room(grid::DOOR_SLIDE_RIGHT, 0.5, 90.0);
+    let g = door_room(grid::DoorMode::SlideRight, 0.5, 90.0);
     assert_eq!(hit5(&g, [1.4, 0.3, 2.5], N), outer_wall());
     assert_eq!(hit5(&g, [1.6, 0.3, 2.5], N), door_at(LEAF, 1.5));
     // from the other side (cell (1, 0) looking south) the same wall and parts are reported
-    let g = door_room(grid::DOOR_SLIDE_LEFT, 0.5, 90.0);
+    let g = door_room(grid::DoorMode::SlideLeft, 0.5, 90.0);
     assert_eq!(
         hit5(&g, [1.4, 0.3, 0.5], [0.0, 0.0, 1.0]),
         door_at(LEAF, 0.5)
@@ -594,7 +597,7 @@ fn raycast_door_up_and_slide() {
 #[test]
 fn raycast_door_swing() {
     // SWING_LEFT, fully open at 90 degrees: hinge at x 1.25 on z = 1, leaf along +z (into the cell) to z = 1.5
-    let g = door_room(grid::DOOR_SWING_LEFT, 1.0, 90.0);
+    let g = door_room(grid::DoorMode::SwingLeft, 1.0, 90.0);
     let e = [1.0, 0.0, 0.0];
     let h = hit5(&g, [0.6, 0.3, 1.25], e).unwrap();
     assert_eq!((h.0, h.1, h.2, h.3), (1, 1, grid::NORTH as i32, LEAF));
@@ -606,7 +609,7 @@ fn raycast_door_swing() {
         Some((1, 1))
     );
     // negative angle: into the neighbour cell (1, 0), z 0.5..1; still reported as the wall of (1, 1)
-    let g = door_room(grid::DOOR_SWING_LEFT, 1.0, -90.0);
+    let g = door_room(grid::DoorMode::SwingLeft, 1.0, -90.0);
     let h = hit5(&g, [0.6, 0.3, 0.75], e).unwrap();
     assert_eq!((h.0, h.1, h.2, h.3), (1, 1, grid::NORTH as i32, LEAF));
     assert!((h.4 - 0.65).abs() < 1e-5, "{h:?}");
@@ -616,24 +619,24 @@ fn raycast_door_swing() {
         "nothing inside (1, 1)"
     );
     // half open = 45 degrees: the ray north along x = 1.5 meets the leaf at z = 1.25
-    let g = door_room(grid::DOOR_SWING_LEFT, 0.5, 90.0);
+    let g = door_room(grid::DoorMode::SwingLeft, 0.5, 90.0);
     let h = hit5(&g, [1.5, 0.3, 1.9], N).unwrap();
     assert_eq!((h.0, h.1, h.2, h.3), (1, 1, grid::NORTH as i32, LEAF));
     assert!((h.4 - 0.65).abs() < 1e-5, "{h:?}");
     // SWING_RIGHT, fully open: hinge at x 1.75, leaf along +z
-    let g = door_room(grid::DOOR_SWING_RIGHT, 1.0, 90.0);
+    let g = door_room(grid::DoorMode::SwingRight, 1.0, 90.0);
     let h = hit5(&g, [2.4, 0.3, 1.25], [-1.0, 0.0, 0.0]).unwrap();
     assert_eq!((h.0, h.1, h.2, h.3), (1, 1, grid::NORTH as i32, LEAF));
     assert!((h.4 - 0.65).abs() < 1e-5, "{h:?}");
     // 100 degrees: the leaf leans back over the wall line; the opening stays free
-    let g = door_room(grid::DOOR_SWING_LEFT, 1.0, 100.0);
+    let g = door_room(grid::DoorMode::SwingLeft, 1.0, 100.0);
     assert_eq!(hit5(&g, [1.5, 0.3, 2.5], N), outer_wall());
     // without a separate leaf the whole wall swings (part WALL): hinge at x = 1, leaf along x = 1, z 1..2
     let mut g = room(0);
     g.cell_mut(1, 1).unwrap().walls[grid::NORTH] = Wall {
         texture: 0,
         open: 1.0,
-        door_mode: grid::DOOR_SWING_LEFT,
+        door_mode: grid::DoorMode::SwingLeft,
         ..Wall::default()
     };
     assert_eq!(hit5(&g, [1.5, 0.3, 2.5], N), outer_wall());
@@ -668,7 +671,7 @@ fn pick_leaf_vs_frame_and_back() {
     let mut r = Renderer::new(W, H).unwrap();
     let t = white(&mut r);
     r.options.pick = true;
-    let mut g = door_room(grid::DOOR_UP, 0.0, 90.0);
+    let mut g = door_room(grid::DoorMode::Up, 0.0, 90.0);
     {
         let w = &mut g.cell_mut(1, 1).unwrap().walls[grid::NORTH];
         w.texture = t;
@@ -682,12 +685,12 @@ fn pick_leaf_vs_frame_and_back() {
     let leaf = r.pick(W as i32 / 2, H as i32 / 2 + 2).unwrap();
     assert_eq!(
         (leaf.kind, leaf.cell_x, leaf.cell_z, leaf.side, leaf.part),
-        (PICK_GRID, 1, 1, grid::NORTH as i32, grid::PART_LEAF)
+        (PICK_GRID, 1, 1, grid::NORTH as i32, grid::Part::LEAF)
     );
     let frame = r.pick(21, H as i32 / 2).unwrap();
     assert_eq!(
         (frame.cell_x, frame.cell_z, frame.side, frame.part),
-        (1, 1, grid::NORTH as i32, grid::PART_WALL)
+        (1, 1, grid::NORTH as i32, grid::Part::WALL)
     );
     // from behind: same wall, back face
     r.begin(&Camera {
@@ -700,7 +703,12 @@ fn pick_leaf_vs_frame_and_back() {
     let back = r.pick(W as i32 / 2, H as i32 / 2 + 2).unwrap();
     assert_eq!(
         (back.cell_x, back.cell_z, back.side, back.part),
-        (1, 1, grid::NORTH as i32, grid::PART_LEAF | grid::PART_BACK)
+        (
+            1,
+            1,
+            grid::NORTH as i32,
+            grid::Part::LEAF | grid::Part::BACK
+        )
     );
     assert!(
         (back.normal.z + 1.0).abs() < 1e-6,
@@ -716,7 +724,7 @@ fn default_wall_matches_c_defaults() {
     let d = Wall::default();
     assert_eq!(
         (d.texture, d.open, d.alpha, d.door_mode),
-        (-1, 0.0, 1.0, grid::DOOR_UP)
+        (-1, 0.0, 1.0, grid::DoorMode::Up)
     );
     assert_eq!(
         (

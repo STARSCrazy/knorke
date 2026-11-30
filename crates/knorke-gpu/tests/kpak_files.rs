@@ -1,11 +1,13 @@
-//! Checks the committed test packs (`tests/data/test.*.kpak`) and, when it was built, the
-//! full Chiaro pack (`target/shaders/knorke-chiaro.*.kpak`, from `cargo xtask shaders`).
+//! Checks the committed test packs (`tests/data/test.*.kpak`) and, when they were built, the
+//! packs of every crate with shaders (`target/shaders/<crate>.*.kpak`, from
+//! `cargo xtask shaders`).
 //!
 //! The reflection contracts are ported from Chiaro tests/gpu/ShaderLibraryTests.cpp
-//! (revision 9bc5b9b); they run against the full pack and skip when it is absent.
+//! (revision 9bc5b9b); they run against the built packs and skip when they are absent.
 
 use std::path::PathBuf;
 
+use knorke_gpu::ShaderPacks;
 use knorke_gpu::kpak::{Reflection, ShaderFormat, ShaderPack, Stage};
 
 fn data(name: &str) -> PathBuf {
@@ -50,20 +52,27 @@ fn committed_test_packs_are_valid() {
     }
 }
 
-fn full_pack(format: ShaderFormat) -> Option<Vec<u8>> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/shaders")
-        .join(format.pack_file_name("knorke-chiaro"));
-    match std::fs::read(&path) {
-        Ok(b) => Some(b),
-        Err(_) => {
+/// The packs of every crate with shaders in `format`, or `None` with a skip note.
+fn full_packs(format: ShaderFormat) -> Option<ShaderPacks> {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/shaders");
+    let mut packs = ShaderPacks::new();
+    for name in [
+        "knorke-gpu",
+        "knorke-light2d",
+        "knorke-post",
+        "knorke-integration",
+    ] {
+        let path = dir.join(format.pack_file_name(name));
+        let Ok(bytes) = std::fs::read(&path) else {
             eprintln!(
                 "skipped: {} missing (run `cargo xtask shaders`)",
                 path.display()
             );
-            None
-        }
+            return None;
+        };
+        packs.add(bytes).unwrap();
     }
+    Some(packs)
 }
 
 fn r(samplers: u16, storage_buffers: u16, uniform_buffers: u16) -> Reflection {
@@ -77,10 +86,9 @@ fn r(samplers: u16, storage_buffers: u16, uniform_buffers: u16) -> Reflection {
 
 #[test]
 fn reflection_counts_match_the_shader_contracts() {
-    let Some(bytes) = full_pack(ShaderFormat::Spirv) else {
+    let Some(pack) = full_packs(ShaderFormat::Spirv) else {
         return;
     };
-    let pack = ShaderPack::parse(&bytes).unwrap();
     let get = |n: &str| pack.get(n).unwrap();
     let check = |n: &str, stage: Stage, want: Reflection| {
         let p = get(n);
@@ -156,10 +164,9 @@ fn reflection_counts_match_the_shader_contracts() {
 
 #[test]
 fn msl_blobs_use_the_main0_entry_point() {
-    let Some(bytes) = full_pack(ShaderFormat::Msl) else {
+    let Some(pack) = full_packs(ShaderFormat::Msl) else {
         return;
     };
-    let pack = ShaderPack::parse(&bytes).unwrap();
     for p in pack.iter() {
         assert_eq!(p.entry_point, "main0");
         let text = std::str::from_utf8(p.code).unwrap();

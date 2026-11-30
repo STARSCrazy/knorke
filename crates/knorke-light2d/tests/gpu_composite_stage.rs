@@ -11,13 +11,14 @@
 mod common;
 
 use common::{H, W, at, dome_material_pixels};
+use knorke_gpu::ShaderPacks;
 use knorke_gpu::sys::gpu::{
     SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB,
     SDL_GPUTextureFormat,
 };
 use knorke_gpu::test_support::{
-    expected_bytes, half_to_f32, queue_download, read_download, rgba16f_diff, sampled,
-    sampled_rgba8, with_chiaro_pack,
+    expect_parity, expected_bytes, half_to_f32, queue_download, read_download, rgba16f_diff,
+    sampled, sampled_rgba8, with_shader_packs,
 };
 use knorke_gpu::{CommandBuffer, Gpu, Samplers, ShaderLibrary, Texture};
 use knorke_light2d::codec::surface_pixel;
@@ -30,7 +31,7 @@ use knorke_light2d::light_culling::{LightList, LightModes, collect_lights};
 use knorke_light2d::lighting::{DetailMode, LightingFrame, LightingResult, LightingStage};
 use knorke_light2d::settings::{GlowColor, LightSettings, Quality, Resolutions};
 use knorke_light2d::{LightStore, NoResources, Projection};
-use knorke_math::{Vec3, det};
+use knorke_math::{LinearRgba, Vec3, det};
 
 fn srgb_to_linear(c: f32) -> f32 {
     if c <= 0.04045 {
@@ -113,7 +114,7 @@ impl Lights {
                 let mut d = LightDesc::new(LightType::Point);
                 d.position = at(20.0, 24.0);
                 d.radius = 40.0;
-                d.color = Vec3::new(1.0, 0.8, 0.6);
+                d.color = LinearRgba::rgb(1.0, 0.8, 0.6);
                 d.intensity = 1.2;
                 add(d);
                 let mut d = LightDesc::new(LightType::Point);
@@ -126,7 +127,7 @@ impl Lights {
                 d.position = at(84.0, 38.0);
                 d.height = Height::At(6.0);
                 d.radius = 45.0;
-                d.color = Vec3::new(0.5, 0.7, 1.0);
+                d.color = LinearRgba::rgb(0.5, 0.7, 1.0);
                 d.direction = Vec3::new(-1.0, -0.5, -0.3);
                 d.inner_angle = 20.0;
                 d.outer_angle = 35.0;
@@ -137,7 +138,7 @@ impl Lights {
                 d.position = at(-4.0, 2.0);
                 d.height = Height::At(5.0);
                 d.radius = 24.0;
-                d.color = Vec3::new(1.0, 0.8, 0.6);
+                d.color = LinearRgba::rgb(1.0, 0.8, 0.6);
                 d.intensity = 1.2;
                 add(d);
                 let mut d = LightDesc::new(LightType::Point);
@@ -149,7 +150,7 @@ impl Lights {
                 d.position = at(4.0, -8.0);
                 d.height = Height::At(6.0);
                 d.radius = 26.0;
-                d.color = Vec3::new(0.5, 0.7, 1.0);
+                d.color = LinearRgba::rgb(0.5, 0.7, 1.0);
                 d.direction = Vec3::new(-0.3, 0.8, -0.5);
                 d.inner_angle = 15.0;
                 d.outer_angle = 35.0;
@@ -280,7 +281,7 @@ impl Scene {
     fn settings(&self) -> LightSettings {
         let a = self.ambient;
         let mut s = LightSettings {
-            ambient: Vec3::new(a, a * 1.2, a * 1.4),
+            ambient: LinearRgba::rgb(a, a * 1.2, a * 1.4),
             ..LightSettings::default()
         };
         s.glow.scale = self.glow_scale;
@@ -311,8 +312,8 @@ struct Host<'d> {
 }
 
 impl<'d> Host<'d> {
-    fn new(gpu: Gpu<'d>, pack: &[u8]) -> Self {
-        let shaders = ShaderLibrary::new(gpu, pack.to_vec()).unwrap();
+    fn new(gpu: Gpu<'d>, pack: &ShaderPacks) -> Self {
+        let shaders = ShaderLibrary::from_packs(gpu, pack.clone()).unwrap();
         Self {
             gpu,
             samplers: Samplers::new(gpu).unwrap(),
@@ -412,7 +413,7 @@ impl<'d> Host<'d> {
 }
 
 fn with_host(body: impl for<'d> FnOnce(&mut dyn FnMut() -> Host<'d>)) {
-    with_chiaro_pack(|gpu, pack| body(&mut || Host::new(gpu, pack)));
+    with_shader_packs(|gpu, pack| body(&mut || Host::new(gpu, pack)));
 }
 
 #[test]
@@ -443,7 +444,11 @@ fn hdr_buffers_match_chiaro() {
                 failures.push(format!("{name}: {n} texels, max {max}"));
             }
         }
-        assert!(failures.is_empty(), "differs from Chiaro: {failures:?}");
+        expect_parity(
+            module_path!(),
+            failures.is_empty(),
+            format_args!("differs from Chiaro: {failures:?}"),
+        );
     });
 }
 
@@ -472,7 +477,7 @@ struct Run<'a> {
     scene: Vec<u8>,
     scene_format: SDL_GPUTextureFormat,
     glow: Option<(Vec<u8>, SDL_GPUTextureFormat)>,
-    ambient: Vec3,
+    ambient: LinearRgba,
     space: InputColorSpace,
     settings: LightSettings,
     _marker: core::marker::PhantomData<&'a ()>,
@@ -484,7 +489,7 @@ impl Run<'_> {
             scene: image([255; 4], &[]),
             scene_format: SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
             glow: None,
-            ambient: Vec3::ZERO,
+            ambient: LinearRgba::BLACK,
             space: InputColorSpace::Srgb,
             settings: LightSettings::default(),
             _marker: core::marker::PhantomData,
@@ -634,7 +639,7 @@ fn glow_does_not_depend_on_the_ambient() {
     with_host(|fresh| {
         let mut host = fresh();
         let mut run = Run::new();
-        run.ambient = Vec3::new(0.25, 0.25, 0.25);
+        run.ambient = LinearRgba::rgb(0.25, 0.25, 0.25);
         let without = run.render(&mut host);
         run.glow = Some((
             image([255, 255, 255, 255], &[]),
@@ -658,7 +663,7 @@ fn an_srgb_scene_texture_is_not_decoded_twice() {
     with_host(|fresh| {
         let mut host = fresh();
         let mut run = Run::new();
-        run.ambient = Vec3::new(1.0, 1.0, 1.0);
+        run.ambient = LinearRgba::rgb(1.0, 1.0, 1.0);
         run.scene = image([128, 128, 128, 255], &[]);
         run.scene_format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB;
         let once = srgb_to_linear(128.0 / 255.0);
@@ -674,7 +679,7 @@ fn a_linear_input_colour_space_skips_the_decode() {
     with_host(|fresh| {
         let mut host = fresh();
         let mut run = Run::new();
-        run.ambient = Vec3::new(1.0, 1.0, 1.0);
+        run.ambient = LinearRgba::rgb(1.0, 1.0, 1.0);
         run.scene = image([128, 128, 128, 255], &[]);
         run.space = InputColorSpace::Linear;
         close(px(&run.render(&mut host), 8, 8), [128.0 / 255.0; 3], 0.002);
@@ -686,7 +691,7 @@ fn without_a_light_buffer_the_ambient_is_the_light() {
     with_host(|fresh| {
         let mut host = fresh();
         let mut run = Run::new();
-        run.ambient = Vec3::new(0.5, 0.25, 0.125);
+        run.ambient = LinearRgba::rgb(0.5, 0.25, 0.125);
         run.scene = image([255, 255, 255, 255], &[]);
         close(px(&run.render(&mut host), 3, 3), [0.5, 0.25, 0.125], 0.001);
     });
@@ -707,7 +712,7 @@ fn the_hdr_target_is_reallocated_only_when_the_scene_size_changes() {
                 material: None,
                 surface: None,
                 light: CompositeLight {
-                    ambient: Vec3::ONE,
+                    ambient: LinearRgba::WHITE,
                     light_buffer: None,
                     use_specular: false,
                     specular: None,
@@ -743,7 +748,7 @@ fn missing_inputs_and_missing_prepare_are_diagnostics() {
             material: None,
             surface: None,
             light: CompositeLight {
-                ambient: Vec3::ONE,
+                ambient: LinearRgba::WHITE,
                 light_buffer: None,
                 use_specular: true,
                 specular: None,

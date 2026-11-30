@@ -13,8 +13,10 @@ mod common;
 
 use common::light_host::MaskStages;
 use common::{at, polygon, programs, rect_xy, scene_mask_into};
+use knorke_gpu::ShaderPacks;
 use knorke_gpu::test_support::{
-    assert_same_bytes, golden_bytes, queue_download, read_download, sampled_rgba8, with_chiaro_pack,
+    assert_same_bytes, golden_bytes, queue_download, read_download, sampled_rgba8,
+    with_shader_packs,
 };
 use knorke_gpu::{CommandBuffer, Filter, Gpu, PipelineCache, Samplers, ShaderLibrary, TextureRef};
 use knorke_light2d::obstacle::ObstacleCommon;
@@ -42,8 +44,8 @@ struct Host<'d> {
 }
 
 impl<'d> Host<'d> {
-    fn new(gpu: Gpu<'d>, pack: &[u8]) -> Self {
-        let shaders = ShaderLibrary::new(gpu, pack.to_vec()).unwrap();
+    fn new(gpu: Gpu<'d>, pack: &ShaderPacks) -> Self {
+        let shaders = ShaderLibrary::from_packs(gpu, pack.clone()).unwrap();
         let pipelines = PipelineCache::new(&shaders, &programs()).unwrap();
         let mut mask = MaskStages::new(gpu);
         // Local updates are never cheaper at this size (as in field_ref.cpp).
@@ -89,7 +91,7 @@ impl<'d> Host<'d> {
 }
 
 fn with_host(body: impl for<'d> FnOnce(&mut Host<'d>, &(dyn Fn() -> Host<'d> + 'd))) {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let fresh = || Host::new(gpu, pack);
         body(&mut fresh(), &fresh);
     });

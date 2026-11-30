@@ -10,6 +10,7 @@
 mod stealth_guard;
 
 use knorke_integration::decide::memory::SOURCE_HEARD;
+use knorke_integration::prelude::Tick;
 use stealth_guard::Event::*;
 use stealth_guard::*;
 
@@ -42,7 +43,7 @@ fn the_noise_gives_a_heard_fact() {
     let fact = scene.guards[0].known.get(SNEAKER, NOISE).copied().unwrap();
     assert_eq!(fact.source, SOURCE_HEARD);
     assert_eq!(fact.pos, sneaker_at(NOISE_ROUND).0);
-    assert_eq!(fact.seen_at, NOISE_ROUND);
+    assert_eq!(fact.seen_at, Tick(u64::from(NOISE_ROUND)));
     for g in &scene.guards[1..] {
         assert!(g.known.get(SNEAKER, NOISE).is_none());
     }

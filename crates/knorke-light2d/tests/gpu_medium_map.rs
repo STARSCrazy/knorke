@@ -9,7 +9,8 @@ mod common;
 use common::at;
 use common::light_host::{L, L0, Scene};
 use knorke_gpu::test_support::{
-    expected_bytes, queue_download, read_download, rgba16f_diff, sampled_rgba8, with_chiaro_pack,
+    expect_parity, expected_bytes, queue_download, read_download, rgba16f_diff, sampled_rgba8,
+    with_shader_packs,
 };
 use knorke_gpu::{CommandBuffer, Gpu};
 use knorke_light2d::light::{Height, LightType};
@@ -18,7 +19,7 @@ use knorke_light2d::obstacle::{ObstacleCommon, Shape, ShapeDesc};
 use knorke_light2d::pass_plan::{PassFrame, PassPlan, PassStages, SceneStores};
 use knorke_light2d::settings::{Quality, Resolutions};
 use knorke_light2d::{LightStore, Projection};
-use knorke_math::{Vec2, Vec3};
+use knorke_math::{LinearRgba, Vec2, Vec3};
 
 const MOON: Vec3 = Vec3::new(-0.7, 0.15, -0.7);
 
@@ -56,7 +57,7 @@ fn light(kind: LightType, (x, y): (f32, f32), height: Height, radius: f32) -> L 
 
 /// Identity projection, no obstacles, unshadowed lights.
 fn scene_top() -> Scene {
-    let mut s = Scene::golden("top", Vec3::new(0.03, 0.03, 0.04), 1.0);
+    let mut s = Scene::golden("top", LinearRgba::rgb(0.03, 0.03, 0.04), 1.0);
     let point = light(LightType::Point, (48.0, 24.0), Height::At(20.0), 60.0);
     s.light(L {
         intensity: 1.5,
@@ -74,7 +75,7 @@ fn scene_top() -> Scene {
 /// Isometric with a fractional origin, shadow resolution 0.5, a box, shadowed spot and
 /// directional light.
 fn scene_iso() -> Scene {
-    let mut s = Scene::golden("iso", Vec3::new(0.03, 0.03, 0.04), 1.0);
+    let mut s = Scene::golden("iso", LinearRgba::rgb(0.03, 0.03, 0.04), 1.0);
     s.projection = Projection {
         origin: knorke_math::At::new(Vec2::new(48.3, 10.6)),
         x_axis: Vec2::new(1.6, 0.8),
@@ -144,11 +145,11 @@ fn render(gpu: Gpu<'_>, plan: &mut PassPlan<'_>, s: &Scene, medium: bool) -> (Ve
 
 #[test]
 fn medium_map_matches_chiaro_bit_for_bit() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let mut failures = Vec::new();
         for s in [scene_top(), scene_iso()] {
             let name = s.name;
-            let mut plan = PassPlan::new(gpu, pack.to_vec()).unwrap();
+            let mut plan = PassPlan::new(gpu, pack.clone()).unwrap();
             let (map, light) = render(gpu, &mut plan, &s, true);
             for (what, got, file) in [("map", &map, "map"), ("light", &light, "light")] {
                 let (n, max) = rgba16f_diff(
@@ -163,22 +164,26 @@ fn medium_map_matches_chiaro_bit_for_bit() {
             // The map matters: without the layer the same lights are brighter.
             let (none, plain) = render(
                 gpu,
-                &mut PassPlan::new(gpu, pack.to_vec()).unwrap(),
+                &mut PassPlan::new(gpu, pack.clone()).unwrap(),
                 &s,
                 false,
             );
             assert!(none.is_empty());
             assert_ne!(plain, light, "{name}: the medium changes nothing");
         }
-        assert!(failures.is_empty(), "differences from Chiaro: {failures:?}");
+        expect_parity(
+            module_path!(),
+            failures.is_empty(),
+            format_args!("differences from Chiaro: {failures:?}"),
+        );
     });
 }
 
 #[test]
 fn a_frame_without_medium_or_lights_builds_nothing() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let s = scene_top();
-        let mut plan = PassPlan::new(gpu, pack.to_vec()).unwrap();
+        let mut plan = PassPlan::new(gpu, pack.clone()).unwrap();
         render(gpu, &mut plan, &s, true);
         assert_eq!(plan.medium_map().pipeline_count(), 3);
         // The next frame without the layer releases the map.
@@ -208,7 +213,7 @@ fn a_frame_without_medium_or_lights_builds_nothing() {
 
 #[test]
 fn a_medium_layer_of_another_format_is_refused() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let s = scene_top();
         let (w, h) = s.size;
         let scene = sampled_rgba8(gpu, w, h, &vec![255u8; (w * h * 4) as usize]);
@@ -223,7 +228,7 @@ fn a_medium_layer_of_another_format_is_refused() {
             medium: Some(layer.texture_ref()),
             ..PassFrame::new(scene.texture_ref(), &s.projection)
         };
-        let mut plan = PassPlan::new(gpu, pack.to_vec()).unwrap();
+        let mut plan = PassPlan::new(gpu, pack.clone()).unwrap();
         let e = plan
             .prepare(
                 &frame,

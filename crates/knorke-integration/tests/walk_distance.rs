@@ -183,12 +183,12 @@ fn crew() -> Crew {
     t.slots[0].place = knorke_integration::decide::group::Place::Here;
     sq.add_tactic(t);
     crew.observe(
-        0,
+        Tick(0),
         Fact {
             subject: 10,
             kind: 1,
             pos: [9, 0, 0],
-            seen_at: 0,
+            seen_at: Tick(0),
             ..Fact::default()
         },
     );
@@ -207,10 +207,19 @@ fn crew_with_flow_distance_sends_the_one_who_can_walk_there() {
             match fd.as_deref_mut() {
                 Some(fd) => {
                     let mut walk = fd.on(&mut map);
-                    crew.tick_with(t, &[], &[], SEED, &mut Walking::new(&mut walk), &mut events)
-                        .unwrap();
+                    crew.tick_with(
+                        Tick(t),
+                        &[],
+                        &[],
+                        Seed(SEED),
+                        &mut Walking::new(&mut walk),
+                        &mut events,
+                    )
+                    .unwrap();
                 }
-                None => crew.tick(t, &[], &[], SEED, &mut events).unwrap(),
+                None => crew
+                    .tick(Tick(t), &[], &[], Seed(SEED), &mut events)
+                    .unwrap(),
             }
             for e in &events {
                 if let CrewEvent::Order { member, .. } = e {

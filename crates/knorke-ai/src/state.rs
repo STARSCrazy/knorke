@@ -14,11 +14,11 @@
 //! matches wins, so put aborts ("dead", "under fire") first. A timeout is
 //! checked after all transitions. At most one change per update.
 //!
-//! Time is the game's own count (frames, turns, seconds); it may wrap around.
-//! Everything is deterministic: same ticks, same states.
+//! Time is the simulation [`Tick`]; durations (`after`, timeouts) are `u32`
+//! ticks. Everything is deterministic: same ticks, same states.
 
-use knorke_observe::{NoopSink, Sink};
-use knorke_types::{Reader, SnapshotError, SnapshotValue, Writer};
+use knorke_observe::{Inspect, NoopSink, Sink, Violations, Visitor};
+use knorke_types::{Reader, SnapshotError, SnapshotValue, Tick, Writer};
 
 /// `from` of a transition that leaves any state (an abort). It does not
 /// fire in its own target state, so an abort does not restart that state.
@@ -101,7 +101,7 @@ pub enum StateTrace {
         /// Index of the transition in the order added.
         transition: usize,
         /// How long the current state has run.
-        elapsed: u32,
+        elapsed: u64,
         /// How long it must run first ([`Transition::after`]).
         after: u32,
     },
@@ -132,11 +132,11 @@ pub struct StateMachine {
     states: Vec<StateDef>,
     transitions: Vec<Transition>,
     current: u32,
-    entered: u32,
+    entered: Tick,
 }
 
 impl StateMachine {
-    /// `states` states (0..states), starting in `initial` at time 0.
+    /// `states` states (0..states), starting in `initial` at [`Tick::ZERO`].
     pub fn new(states: u32, initial: u32) -> Result<Self, UnknownState> {
         if initial >= states {
             return Err(UnknownState(initial));
@@ -145,7 +145,7 @@ impl StateMachine {
             states: vec![StateDef::default(); states as usize],
             transitions: Vec::new(),
             current: initial,
-            entered: 0,
+            entered: Tick::ZERO,
         })
     }
 
@@ -184,17 +184,17 @@ impl StateMachine {
     }
 
     /// When the current state was entered.
-    pub fn entered(&self) -> u32 {
+    pub fn entered(&self) -> Tick {
         self.entered
     }
 
-    /// How long the current state has run at `now`.
-    pub fn elapsed(&self, now: u32) -> u32 {
-        now.wrapping_sub(self.entered)
+    /// How long the current state has run at `now` (0 if `now` is earlier).
+    pub fn elapsed(&self, now: Tick) -> u64 {
+        now.age(self.entered)
     }
 
     /// Puts the machine into `state` at `now` (also to start the clock).
-    pub fn set_state(&mut self, state: u32, now: u32) -> Result<Change, UnknownState> {
+    pub fn set_state(&mut self, state: u32, now: Tick) -> Result<Change, UnknownState> {
         self.check(state)?;
         let change = Change {
             from: self.current,
@@ -208,7 +208,7 @@ impl StateMachine {
 
     /// One tick: `flags` are the conditions that hold now. Returns the
     /// change, if any.
-    pub fn update(&mut self, now: u32, flags: u64) -> Option<Change> {
+    pub fn update(&mut self, now: Tick, flags: u64) -> Option<Change> {
         self.update_traced(now, flags, &mut NoopSink)
     }
 
@@ -217,7 +217,7 @@ impl StateMachine {
     /// change ([`StateTrace::Changed`]).
     pub fn update_traced<S: Sink<StateTrace>>(
         &mut self,
-        now: u32,
+        now: Tick,
         flags: u64,
         sink: &mut S,
     ) -> Option<Change> {
@@ -229,7 +229,7 @@ impl StateMachine {
         let fired = self
             .transitions
             .iter()
-            .position(|t| ready(t) && elapsed >= t.after);
+            .position(|t| ready(t) && elapsed >= u64::from(t.after));
         if sink.enabled() {
             let checked = fired.unwrap_or(self.transitions.len());
             for (transition, t) in self.transitions[..checked].iter().enumerate() {
@@ -246,7 +246,7 @@ impl StateMachine {
             Some(i) => (self.transitions[i].to, Reason::Transition(i)),
             None => {
                 let s = self.states[self.current as usize];
-                if s.timeout == 0 || elapsed < s.timeout {
+                if s.timeout == 0 || elapsed < u64::from(s.timeout) {
                     return None;
                 }
                 (s.next, Reason::Timeout)
@@ -288,7 +288,7 @@ impl SnapshotValue for StateMachine {
             states: Vec::new(),
             transitions: Vec::new(),
             current: 0,
-            entered: 0,
+            entered: Tick::ZERO,
         };
         m.get_into(r)?;
         Ok(m)
@@ -316,10 +316,85 @@ impl SnapshotValue for StateMachine {
     }
 }
 
+// --- Invariant and inspection (ADR 0010, ADR 0007) -----------------------------------------
+
+/// Reports a machine that stands in, times out to or has a transition from or to a state it
+/// does not have, or that entered its state after `now`
+/// ([`STATE_INVALID`](crate::invariants::STATE_INVALID)). The setters refuse unknown states
+/// and restore rejects them; the entry time is the `now` of the call that changed the state.
+/// Register with `Invariants::add(STATE_INVALID, every, ...)`.
+pub fn check_state_machine(m: &StateMachine, now: Tick, v: &mut Violations<'_>) {
+    if m.entered > now {
+        v.report(
+            format!("state {} entered at {}, after {now}", m.current, m.entered),
+            None,
+        );
+    }
+    let n = m.states.len();
+    let ok = |s: u32| (s as usize) < n;
+    if !ok(m.current) {
+        v.report(format!("current state {} of {n}", m.current), None);
+    }
+    for (i, d) in m.states.iter().enumerate() {
+        if !ok(d.next) {
+            v.report(
+                format!("state {i} times out to state {} of {n}", d.next),
+                None,
+            );
+        }
+    }
+    for (i, t) in m.transitions.iter().enumerate() {
+        if !(t.from == ANY || ok(t.from)) || !ok(t.to) {
+            v.report(
+                format!("transition {i} goes {} -> {} of {n} states", t.from, t.to),
+                None,
+            );
+        }
+    }
+}
+
+/// The current state, when it was entered and how many states and transitions there are.
+impl Inspect for StateMachine {
+    fn inspect(&self, v: &mut dyn Visitor) {
+        v.field("state", self.current);
+        v.field("entered", self.entered);
+        v.field("states", self.states.len());
+        v.field("transitions", self.transitions.len());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::invariants::STATE_INVALID;
+    use crate::test_util::{field_names, run_check_at};
     use knorke_observe::{Collector, Overflow};
+
+    #[test]
+    fn the_states_stay_in_the_machine() {
+        let mut m = guard();
+        m.update(Tick(2), SEEN).unwrap();
+        assert!(run_check_at(&m, Tick(2), STATE_INVALID, check_state_machine).is_empty());
+
+        m.current = 4;
+        m.states[1].next = 9;
+        m.transitions[0].to = 5;
+        let found = run_check_at(&m, Tick(2), STATE_INVALID, check_state_machine);
+        assert_eq!(found.len(), 3, "{found:?}");
+        assert!(found[0].message.contains("current state 4"));
+        // Checked a tick before the change: entered in the future.
+        let found = run_check_at(&m, Tick(1), STATE_INVALID, check_state_machine);
+        assert_eq!(found.len(), 4, "{found:?}");
+        assert!(found[0].message.contains("entered at t2, after t1"));
+    }
+
+    #[test]
+    fn a_machine_shows_its_fields() {
+        assert_eq!(
+            field_names(&guard()),
+            ["state", "entered", "states", "transitions"]
+        );
+    }
 
     const PATROL: u32 = 0;
     const CHASE: u32 = 1;
@@ -346,42 +421,48 @@ mod tests {
     #[test]
     fn a_guard_patrols_chases_searches_and_gives_up() {
         let mut m = guard();
-        assert_eq!(m.update(1, 0), None);
-        let c = m.update(2, SEEN).unwrap();
+        assert_eq!(m.update(Tick(1), 0), None);
+        let c = m.update(Tick(2), SEEN).unwrap();
         assert_eq!(
             (c.from, c.to, c.reason),
             (PATROL, CHASE, Reason::Transition(1))
         );
         // lost sight, but chases at least 10 ticks
-        assert_eq!(m.update(5, 0), None);
-        assert_eq!(m.update(12, 0).map(|c| c.to), Some(SEARCH));
+        assert_eq!(m.update(Tick(5), 0), None);
+        assert_eq!(m.update(Tick(12), 0).map(|c| c.to), Some(SEARCH));
         // searches 100 ticks, then back on patrol
-        assert_eq!(m.update(111, 0), None);
-        let c = m.update(112, 0).unwrap();
+        assert_eq!(m.update(Tick(111), 0), None);
+        let c = m.update(Tick(112), 0).unwrap();
         assert_eq!((c.to, c.reason), (PATROL, Reason::Timeout));
-        assert_eq!(m.entered(), 112);
+        assert_eq!(m.entered(), Tick(112));
     }
 
     #[test]
-    fn aborts_win_and_time_wraps() {
+    fn aborts_win_and_time_runs_past_u32() {
+        // Ticks are `u64`: a clock past `u32::MAX` keeps counting.
+        let t0 = u64::from(u32::MAX) - 5;
         let mut m = guard();
-        m.set_state(SEARCH, u32::MAX - 5).unwrap();
+        m.set_state(SEARCH, Tick(t0)).unwrap();
         // the abort comes before "seen again"
-        let c = m.update(3, SEEN | KILLED).unwrap();
+        let c = m.update(Tick(t0 + 9), SEEN | KILLED).unwrap();
         assert_eq!((c.to, c.reason), (DEAD, Reason::Transition(0)));
-        assert_eq!(m.update(4, KILLED), None); // stays dead, the clock is not restarted
+        assert_eq!(m.update(Tick(t0 + 10), KILLED), None); // stays dead, the clock is not restarted
         let mut m = guard();
-        m.set_state(SEARCH, u32::MAX - 5).unwrap();
-        assert_eq!(m.elapsed(3), 9);
-        assert_eq!(m.update(94, 0).map(|c| c.reason), Some(Reason::Timeout));
+        m.set_state(SEARCH, Tick(t0)).unwrap();
+        assert_eq!(m.elapsed(Tick(t0 + 9)), 9);
+        assert_eq!(m.elapsed(Tick(t0 - 1)), 0, "an earlier tick is age 0");
+        assert_eq!(
+            m.update(Tick(t0 + 100), 0).map(|c| c.reason),
+            Some(Reason::Timeout)
+        );
     }
 
     #[test]
     fn the_trace_tells_why_the_machine_waits() {
         let mut m = guard();
-        m.update(2, SEEN).unwrap();
+        m.update(Tick(2), SEEN).unwrap();
         let mut log = Collector::new(10, Overflow::DropNewest);
-        assert_eq!(m.update_traced(5, 0, &mut log), None);
+        assert_eq!(m.update_traced(Tick(5), 0, &mut log), None);
         let wait = StateTrace::Waiting {
             transition: 2,
             elapsed: 3,
@@ -389,16 +470,16 @@ mod tests {
         };
         assert_eq!(log.records().map(|r| r.event).collect::<Vec<_>>(), [wait]);
         log.clear();
-        let c = m.update_traced(12, 0, &mut log).unwrap();
+        let c = m.update_traced(Tick(12), 0, &mut log).unwrap();
         assert_eq!(
             log.records().map(|r| r.event).collect::<Vec<_>>(),
             [StateTrace::Changed(c)]
         );
         // a transition that fires first hides the waiting one behind it
         let mut m = guard();
-        m.set_state(CHASE, 0).unwrap();
+        m.set_state(CHASE, Tick(0)).unwrap();
         log.clear();
-        let c = m.update_traced(1, KILLED, &mut log).unwrap();
+        let c = m.update_traced(Tick(1), KILLED, &mut log).unwrap();
         assert_eq!(c.reason, Reason::Transition(0));
         assert_eq!(
             log.records().map(|r| r.event).collect::<Vec<_>>(),
@@ -423,9 +504,9 @@ mod tests {
         let mut log = Collector::new(100, Overflow::DropNewest);
         let mut off = Collector::new(0, Overflow::DropNewest);
         for (now, flags) in ticks {
-            let p = plain.update(now, flags);
-            assert_eq!(p, traced.update_traced(now, flags, &mut log));
-            assert_eq!(p, silent.update_traced(now, flags, &mut off));
+            let p = plain.update(Tick(now), flags);
+            assert_eq!(p, traced.update_traced(Tick(now), flags, &mut log));
+            assert_eq!(p, silent.update_traced(Tick(now), flags, &mut off));
             assert_eq!(
                 (plain.state(), plain.entered()),
                 (traced.state(), traced.entered())
@@ -442,7 +523,7 @@ mod tests {
         assert!(m.add_transition(Transition::new(9, 0, 0)).is_err());
         assert!(m.add_transition(Transition::new(ANY, 9, 0)).is_err());
         assert!(m.set_timeout(0, 1, 9).is_err());
-        assert!(m.set_state(4, 0).is_err());
+        assert!(m.set_state(4, Tick(0)).is_err());
     }
 
     /// Exact bytes of the plain machine values (see `knorke_types::assert_bytes!`).

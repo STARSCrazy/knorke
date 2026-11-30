@@ -1,6 +1,7 @@
 // Ported from Sagax (https://github.com/STARSCrazy/sagax), revision fab00c0, crates/sagax-decide/src/mission/tests.rs.
 use super::*;
 use crate::DecideTrace;
+use knorke_types::Tick;
 
 #[test]
 fn presets_match_spec() {
@@ -137,7 +138,7 @@ fn patrol_loops_like_a_script() {
     let mut pos = [0, 0, 0];
     let mut trace = Vec::new();
     for now in 0..20 {
-        let out = m.tick(now, pos, &k, 0);
+        let out = m.tick(Tick(now), pos, &k, 0);
         let action = out.action;
         let events = out.events().to_vec();
         trace.push((now, m.step_index(), action, events));
@@ -147,7 +148,7 @@ fn patrol_loops_like_a_script() {
     use MissionEvent::{Looped, StepDone};
     let a = GoTo([2, 0, 0]);
     let b = GoTo([0, 0, 0]);
-    let expected: Vec<(u32, Option<usize>, Action, Vec<MissionEvent>)> = vec![
+    let expected: Vec<(u64, Option<usize>, Action, Vec<MissionEvent>)> = vec![
         (0, Some(0), a, vec![]),
         (1, Some(0), a, vec![]),
         (2, Some(1), Wait, vec![StepDone(0)]),
@@ -177,7 +178,7 @@ fn no_plan_takes_default_plan() {
     let mut m = mission(MissionConfig::default());
     assert_eq!(m.plan(), None);
     assert_eq!(m.step_index(), None);
-    let out = m.tick(0, [3, 0, 0], &knowledge(), 0);
+    let out = m.tick(Tick(0), [3, 0, 0], &knowledge(), 0);
     assert_eq!(out.action, Action::GoTo([0, 0, 0]));
     assert_eq!(out.events(), &[MissionEvent::Replanned { option: 8 }]);
     assert_eq!(m.step_index(), Some(0));
@@ -188,15 +189,15 @@ fn follow_reads_knowledge_only() {
     let mut m = mission(MissionConfig::default());
     m.set_plan(&Plan::once(&[Step::follow(5)])).unwrap();
     let mut k = knowledge();
-    k.learn(0, fact(5, [4, 0, 0]));
+    k.learn(Tick(0), fact(5, [4, 0, 0]));
     let follow = |pos| Action::Follow { subject: 5, pos };
-    assert_eq!(m.tick(0, [0, 0, 0], &k, 0).action, follow([4, 0, 0]));
+    assert_eq!(m.tick(Tick(0), [0, 0, 0], &k, 0).action, follow([4, 0, 0]));
     // In the game's truth the subject walks on to (6, 0), but this
     // character is not told: its knowledge keeps (4, 0).
-    assert_eq!(m.tick(1, [1, 0, 0], &k, 0).action, follow([4, 0, 0]));
+    assert_eq!(m.tick(Tick(1), [1, 0, 0], &k, 0).action, follow([4, 0, 0]));
     // Now it learns it.
     k.set_pos(5, KIND, [6, 0, 0]);
-    assert_eq!(m.tick(2, [2, 0, 0], &k, 0).action, follow([6, 0, 0]));
+    assert_eq!(m.tick(Tick(2), [2, 0, 0], &k, 0).action, follow([6, 0, 0]));
     assert_eq!(m.step_index(), Some(0));
 }
 
@@ -208,8 +209,8 @@ fn attack_done_when_known_defeated() {
     m.set_plan(&Plan::once(&[Step::attack(5), Step::signal(9)]))
         .unwrap();
     let mut k = knowledge();
-    k.learn(0, fact(5, [3, 0, 0]));
-    let out = m.tick(0, [0, 0, 0], &k, 0);
+    k.learn(Tick(0), fact(5, [3, 0, 0]));
+    let out = m.tick(Tick(0), [0, 0, 0], &k, 0);
     assert_eq!(
         out.action,
         Action::Attack {
@@ -219,10 +220,10 @@ fn attack_done_when_known_defeated() {
     );
     assert!(out.events().is_empty());
     k.set_data(5, KIND, defeated);
-    let out = m.tick(1, [1, 0, 0], &k, 0);
+    let out = m.tick(Tick(1), [1, 0, 0], &k, 0);
     assert_eq!(out.events(), &[MissionEvent::StepDone(0)]);
     assert_eq!(out.action, Action::None);
-    let out = m.tick(2, [1, 0, 0], &k, 0);
+    let out = m.tick(Tick(2), [1, 0, 0], &k, 0);
     // The plan ends; the mission replans to the default plan.
     assert_eq!(
         out.events(),
@@ -243,28 +244,28 @@ fn attack_done_when_forgotten() {
     m.set_plan(&Plan::once(&[Step::attack(5), Step::wait(10)]))
         .unwrap();
     let mut k = knowledge();
-    k.learn(0, fact(5, [3, 0, 0]));
-    m.tick(0, [0, 0, 0], &k, 0);
+    k.learn(Tick(0), fact(5, [3, 0, 0]));
+    m.tick(Tick(0), [0, 0, 0], &k, 0);
     k.remove(5, KIND);
-    let out = m.tick(1, [0, 0, 0], &k, 0);
+    let out = m.tick(Tick(1), [0, 0, 0], &k, 0);
     assert_eq!(out.events(), &[MissionEvent::StepDone(0)]);
     assert_eq!(out.action, Action::Wait);
 }
 
 #[test]
-fn wait_survives_time_wrap() {
+fn wait_runs_past_u32_ticks() {
     let mut m = mission(MissionConfig::default());
     m.set_plan(&Plan::once(&[Step::wait(3), Step::signal(9)]))
         .unwrap();
     let k = knowledge();
-    let mut now = u32::MAX - 1;
+    let mut now = Tick(u64::from(u32::MAX) - 1);
     for _ in 0..3 {
         let out = m.tick(now, [0, 0, 0], &k, 0);
         assert_eq!(out.action, Action::Wait);
         assert!(out.events().is_empty());
-        now = now.wrapping_add(1);
+        now = now.next();
     }
-    assert_eq!(now, 1);
+    assert_eq!(now, Tick(u64::from(u32::MAX) + 2));
     let out = m.tick(now, [0, 0, 0], &k, 0);
     assert_eq!(out.events(), &[MissionEvent::StepDone(0)]);
     assert_eq!(m.step_index(), Some(1));
@@ -279,10 +280,10 @@ fn pause_waits_pause_ticks() {
     m.set_plan(&Plan::once(&[Step::pause(), Step::wait(5)]))
         .unwrap();
     let k = knowledge();
-    assert_eq!(m.tick(0, [0, 0, 0], &k, 0).action, Action::Wait);
-    assert!(m.tick(1, [0, 0, 0], &k, 0).events().is_empty());
+    assert_eq!(m.tick(Tick(0), [0, 0, 0], &k, 0).action, Action::Wait);
+    assert!(m.tick(Tick(1), [0, 0, 0], &k, 0).events().is_empty());
     assert_eq!(
-        m.tick(2, [0, 0, 0], &k, 0).events(),
+        m.tick(Tick(2), [0, 0, 0], &k, 0).events(),
         &[MissionEvent::StepDone(0)]
     );
 }
@@ -298,7 +299,7 @@ fn empty_knowledge_subject_step_breaks() {
         let mut m = mission(MissionConfig::default());
         m.set_plan(&Plan::once(&[step])).unwrap();
         // The break replans to the default plan (go to the guarded place).
-        let out = m.tick(0, [1, 0, 0], &k, 0);
+        let out = m.tick(Tick(0), [1, 0, 0], &k, 0);
         assert_eq!(out.action, Action::GoTo([0, 0, 0]));
         assert_eq!(
             out.events(),
@@ -307,7 +308,7 @@ fn empty_knowledge_subject_step_breaks() {
                 MissionEvent::Replanned { option: 8 }
             ]
         );
-        let out = m.tick(1, [1, 0, 0], &k, 0);
+        let out = m.tick(Tick(1), [1, 0, 0], &k, 0);
         assert_eq!(out.action, Action::GoTo([0, 0, 0]));
         assert!(out.events().is_empty());
     }
@@ -321,7 +322,7 @@ fn impossible_step_skipped_when_asked() {
         Step::go_to([3, 0, 0]),
     ]))
     .unwrap();
-    let out = m.tick(0, [0, 0, 0], &knowledge(), 0);
+    let out = m.tick(Tick(0), [0, 0, 0], &knowledge(), 0);
     assert_eq!(out.events(), &[MissionEvent::StepDone(0)]);
     assert_eq!(out.action, Action::GoTo([3, 0, 0]));
 }
@@ -329,15 +330,15 @@ fn impossible_step_skipped_when_asked() {
 #[test]
 fn fails_break_step_then_plan() {
     let mut k = knowledge();
-    k.learn(0, fact(5, [3, 0, 0]));
+    k.learn(Tick(0), fact(5, [3, 0, 0]));
 
     // A step fail on flags.
     let mut m = mission(MissionConfig::default());
     let flag = Fail::Flags { mask: 4, value: 4 };
     m.set_plan(&Plan::looping(&[Step::wait(9).fails_when(flag)]))
         .unwrap();
-    assert_eq!(m.tick(0, [0, 0, 0], &k, 0).action, Action::Wait);
-    let out = m.tick(1, [0, 0, 0], &k, 4);
+    assert_eq!(m.tick(Tick(0), [0, 0, 0], &k, 0).action, Action::Wait);
+    let out = m.tick(Tick(1), [0, 0, 0], &k, 4);
     let replanned = MissionEvent::Replanned { option: 8 };
     assert_eq!(
         out.events(),
@@ -351,7 +352,7 @@ fn fails_break_step_then_plan() {
     let mut m = mission(MissionConfig::default());
     m.set_plan(&Plan::once(&[Step::wait(9).fails_when(step_fail)]).fails_when(plan_fail))
         .unwrap();
-    let out = m.tick(0, [0, 0, 0], &k, 0);
+    let out = m.tick(Tick(0), [0, 0, 0], &k, 0);
     assert_eq!(
         out.events(),
         &[
@@ -375,7 +376,7 @@ fn fails_break_step_then_plan() {
             .fails_when(Fail::Defeated { subject: 5 }),
     )
     .unwrap();
-    let out = m.tick(0, [0, 0, 0], &k, 0);
+    let out = m.tick(Tick(0), [0, 0, 0], &k, 0);
     assert!(out.events().is_empty());
     assert_eq!(out.action, Action::Wait);
 
@@ -389,9 +390,9 @@ fn fails_break_step_then_plan() {
     let mut m = mission(MissionConfig::default());
     m.set_plan(&Plan::once(&[Step::wait(9)]).fails_when(stolen))
         .unwrap();
-    assert!(m.tick(0, [0, 0, 0], &k, 0).events().is_empty());
+    assert!(m.tick(Tick(0), [0, 0, 0], &k, 0).events().is_empty());
     k.set_data(5, KIND, 8);
-    let out = m.tick(1, [0, 0, 0], &k, 0);
+    let out = m.tick(Tick(1), [0, 0, 0], &k, 0);
     assert_eq!(
         out.events(),
         &[MissionEvent::Broken(BreakReason::Fail(stolen)), replanned]
@@ -412,15 +413,15 @@ fn custom_step_waits_for_finish_step() {
         pos: Some([1, 1, 0]),
         param: 7,
     };
-    assert_eq!(m.tick(0, [1, 1, 0], &k, 0).action, custom);
+    assert_eq!(m.tick(Tick(0), [1, 1, 0], &k, 0).action, custom);
     // `Here` was fixed when the step began.
     for now in 1..5 {
-        let out = m.tick(now, [2, 2, 0], &k, 0);
+        let out = m.tick(Tick(now), [2, 2, 0], &k, 0);
         assert_eq!(out.action, custom);
         assert!(out.events().is_empty());
     }
     m.finish_step();
-    let out = m.tick(5, [2, 2, 0], &k, 0);
+    let out = m.tick(Tick(5), [2, 2, 0], &k, 0);
     assert_eq!(out.events(), &[MissionEvent::StepDone(0)]);
     assert_eq!(out.action, Action::Wait);
 }
@@ -435,13 +436,13 @@ fn wander_ends_the_plan() {
     ]))
     .unwrap();
     let k = knowledge();
-    assert_eq!(m.tick(0, [0, 0, 0], &k, 0).action, Action::Wait);
+    assert_eq!(m.tick(Tick(0), [0, 0, 0], &k, 0).action, Action::Wait);
     // The wander step begins and wanders ...
-    let out = m.tick(1, [0, 0, 0], &k, 0);
+    let out = m.tick(Tick(1), [0, 0, 0], &k, 0);
     assert_eq!(out.events(), &[MissionEvent::StepDone(0)]);
     assert_eq!(out.action, Action::Wander);
     // ... and ends the plan at the next tick, without looping.
-    let out = m.tick(2, [0, 0, 0], &k, 0);
+    let out = m.tick(Tick(2), [0, 0, 0], &k, 0);
     assert_eq!(
         out.events(),
         &[MissionEvent::StepDone(1), MissionEvent::PlanDone]
@@ -449,7 +450,7 @@ fn wander_ends_the_plan() {
     assert_eq!(out.action, Action::Wander);
     assert_eq!(m.step_index(), None);
     for now in 3..8 {
-        let out = m.tick(now, [0, 0, 0], &k, 0);
+        let out = m.tick(Tick(now), [0, 0, 0], &k, 0);
         assert_eq!(out.action, Action::Wander);
         assert!(out.events().is_empty());
     }
@@ -467,10 +468,10 @@ fn call_and_squad_without_widen_are_done() {
     let k = knowledge();
     // One step change per tick: the call is done on the first tick, the
     // squad step begins and is done on the next.
-    let out = m.tick(0, [0, 0, 0], &k, 0);
+    let out = m.tick(Tick(0), [0, 0, 0], &k, 0);
     assert_eq!(out.events(), &[MissionEvent::StepDone(0)]);
     assert_eq!(out.action, Action::None);
-    let out = m.tick(1, [0, 0, 0], &k, 0);
+    let out = m.tick(Tick(1), [0, 0, 0], &k, 0);
     assert_eq!(out.events(), &[MissionEvent::StepDone(1)]);
     assert_eq!(out.action, Action::Wait);
 }
@@ -481,12 +482,12 @@ fn wait_for_subject_within_radius() {
     m.set_plan(&Plan::once(&[Step::wait_for(5, 2), Step::wait(1)]))
         .unwrap();
     let mut k = knowledge();
-    assert_eq!(m.tick(0, [0, 0, 0], &k, 0).action, Action::Wait);
-    k.learn(1, fact(5, [3, 0, 0]));
-    assert!(m.tick(1, [0, 0, 0], &k, 0).events().is_empty());
+    assert_eq!(m.tick(Tick(0), [0, 0, 0], &k, 0).action, Action::Wait);
+    k.learn(Tick(1), fact(5, [3, 0, 0]));
+    assert!(m.tick(Tick(1), [0, 0, 0], &k, 0).events().is_empty());
     k.set_pos(5, KIND, [2, 1, 0]);
     assert_eq!(
-        m.tick(2, [0, 0, 0], &k, 0).events(),
+        m.tick(Tick(2), [0, 0, 0], &k, 0).events(),
         &[MissionEvent::StepDone(0)]
     );
 }
@@ -502,12 +503,12 @@ fn euclid_arrival_compares_squares() {
         .unwrap();
     let k = knowledge();
     // 2² + 1² = 5 > 4: not there.
-    assert!(m.tick(0, [2, 1, 0], &k, 0).events().is_empty());
+    assert!(m.tick(Tick(0), [2, 1, 0], &k, 0).events().is_empty());
     // On another level: not there.
-    assert!(m.tick(1, [0, 0, 1], &k, 0).events().is_empty());
+    assert!(m.tick(Tick(1), [0, 0, 1], &k, 0).events().is_empty());
     // 1² + 1² = 2 <= 4: there.
     assert_eq!(
-        m.tick(2, [1, 1, 0], &k, 0).events(),
+        m.tick(Tick(2), [1, 1, 0], &k, 0).events(),
         &[MissionEvent::StepDone(0)]
     );
 }
@@ -537,7 +538,7 @@ fn search_visits_points_until_time_is_up() {
     let mut pos = centre;
     let mut seen = Vec::new();
     for now in 0..30 {
-        let out = m.tick(now, pos, &k, 0);
+        let out = m.tick(Tick(now), pos, &k, 0);
         let Action::Search(at) = out.action else {
             panic!("tick {now}: {:?}", out.action)
         };
@@ -547,7 +548,7 @@ fn search_visits_points_until_time_is_up() {
         pos = step_toward(pos, out.action);
     }
     assert_eq!(&seen[..4], &[p(0), p(1), p(2), p(0)]);
-    let out = m.tick(30, pos, &k, 0);
+    let out = m.tick(Tick(30), pos, &k, 0);
     assert_eq!(out.events(), &[MissionEvent::StepDone(0)]);
 }
 
@@ -567,19 +568,19 @@ fn hex_positions_in_offset() {
     .unwrap();
     let mut k = knowledge();
     // Offset (3, 2) is axial (2, 2) in odd-r; the game gives offset.
-    k.learn(0, fact(5, [3, 2, 0]));
+    k.learn(Tick(0), fact(5, [3, 2, 0]));
     // Offset (1, 1) is one cell away by Chebyshev but two hexes.
-    let out = m.tick(0, [1, 1, 0], &k, 0);
+    let out = m.tick(Tick(0), [1, 1, 0], &k, 0);
     assert_eq!(out.action, Action::GoTo([0, 0, 0]));
     assert!(out.events().is_empty());
     // Offset (0, 1) is a neighbour hex of (0, 0).
-    let out = m.tick(1, [0, 1, 0], &k, 0);
+    let out = m.tick(Tick(1), [0, 1, 0], &k, 0);
     assert_eq!(out.events(), &[MissionEvent::StepDone(0)]);
     assert_eq!(out.action, Action::GoTo([3, 2, 0]));
     // Offset (1, 2) is two hexes from (3, 2); (3, 3) is a neighbour.
-    assert!(m.tick(2, [1, 2, 0], &k, 0).events().is_empty());
+    assert!(m.tick(Tick(2), [1, 2, 0], &k, 0).events().is_empty());
     assert_eq!(
-        m.tick(3, [3, 3, 0], &k, 0).events(),
+        m.tick(Tick(3), [3, 3, 0], &k, 0).events(),
         &[MissionEvent::StepDone(1)]
     );
 }
@@ -647,7 +648,7 @@ fn search_skips_points_outside_radius() {
     let mut pos = centre;
     let mut seen = Vec::new();
     for now in 0..30 {
-        let out = m.tick(now, pos, &k, 0);
+        let out = m.tick(Tick(now), pos, &k, 0);
         if let Action::Search(at) = out.action
             && seen.last() != Some(&at)
         {
@@ -662,7 +663,10 @@ fn search_skips_points_outside_radius() {
     let mut m = mission(config);
     m.set_plan(&plan(1)).unwrap();
     for now in 0..3 {
-        assert_eq!(m.tick(now, centre, &k, 0).action, Action::Search(centre));
+        assert_eq!(
+            m.tick(Tick(now), centre, &k, 0).action,
+            Action::Search(centre)
+        );
     }
 }
 
@@ -693,14 +697,14 @@ fn hex_search_and_here_in_offset() {
         .unwrap();
     // Standing at the centre (point 0): on to point 1, in offset and in
     // the map's bounds.
-    let out = m.tick(0, centre, &knowledge(), 0);
+    let out = m.tick(Tick(0), centre, &knowledge(), 0);
     assert_eq!(out.action, Action::Search(expected));
 
     // `Here` comes back in offset too.
     let mut m = mission(config);
     m.set_plan(&Plan::once(&[Step::hold(Where::Here)])).unwrap();
     assert_eq!(
-        m.tick(0, [3, 2, 0], &knowledge(), 0).action,
+        m.tick(Tick(0), [3, 2, 0], &knowledge(), 0).action,
         Action::Hold([3, 2, 0])
     );
 }
@@ -730,7 +734,7 @@ fn guard_at_gate(leeway: Leeway) -> Mission {
     m.set_plan(&Plan::looping(&[Step::hold(Where::Fixed([0, 0, 0]))]))
         .unwrap();
     assert_eq!(
-        m.tick(0, [0, 0, 0], &knowledge(), 0).action,
+        m.tick(Tick(0), [0, 0, 0], &knowledge(), 0).action,
         Action::Hold([0, 0, 0])
     );
     m
@@ -741,16 +745,16 @@ fn strict_guard_steps_three_and_returns() {
     let gate = [0, 0, 0];
     let mut m = guard_at_gate(Leeway::STRICT);
     let mut k = knowledge();
-    k.learn(0, fact(5, [1, 0, 0]));
-    assert!(m.detour(0, Detour::Engage(5), &k));
+    k.learn(Tick(0), fact(5, [1, 0, 0]));
+    assert!(m.detour(Tick(0), Detour::Engage(5), &k));
     assert!(m.in_detour());
     let mut pos = gate;
     let mut trace = Vec::new();
     for now in 1..=10 {
         // The attacker walks away one cell per tick, and the guard sees it.
         k.set_pos(5, KIND, [now as i32 + 1, 0, 0]);
-        k.touch(5, KIND, now);
-        let out = m.tick(now, pos, &k, 0);
+        k.touch(5, KIND, Tick(now));
+        let out = m.tick(Tick(now), pos, &k, 0);
         trace.push((pos, out.action, out.events().to_vec()));
         pos = step_toward(pos, out.action);
     }
@@ -773,7 +777,7 @@ fn strict_guard_steps_three_and_returns() {
     assert!(!m.in_detour() && !m.returning());
     assert_eq!(m.step_index(), Some(0));
     // The attacker is far outside the leash now: no new detour.
-    assert!(!m.detour(11, Detour::Engage(5), &k));
+    assert!(!m.detour(Tick(11), Detour::Engage(5), &k));
 }
 
 #[test]
@@ -781,21 +785,21 @@ fn refused_while_attacker_outside_leash() {
     let mut m = guard_at_gate(Leeway::STRICT);
     let mut k = knowledge();
     // An unknown subject is refused.
-    assert!(!m.detour(0, Detour::Engage(5), &k));
-    k.learn(0, fact(5, [4, 0, 0]));
+    assert!(!m.detour(Tick(0), Detour::Engage(5), &k));
+    k.learn(Tick(0), fact(5, [4, 0, 0]));
     for now in 1..10 {
-        k.touch(5, KIND, now);
-        assert!(!m.detour(now, Detour::Engage(5), &k));
-        let out = m.tick(now, [0, 0, 0], &k, 0);
+        k.touch(5, KIND, Tick(now));
+        assert!(!m.detour(Tick(now), Detour::Engage(5), &k));
+        let out = m.tick(Tick(now), [0, 0, 0], &k, 0);
         assert!(out.events().is_empty());
         assert_eq!(out.action, Action::Hold([0, 0, 0]));
     }
     // Within the leash it is taken; without a distance leash always.
     k.set_pos(5, KIND, [3, 0, 0]);
-    assert!(m.detour(10, Detour::Engage(5), &k));
+    assert!(m.detour(Tick(10), Detour::Engage(5), &k));
     let mut m = guard_at_gate(Leeway::FREE);
     k.set_pos(5, KIND, [99, 0, 0]);
-    assert!(m.detour(1, Detour::Engage(5), &k));
+    assert!(m.detour(Tick(1), Detour::Engage(5), &k));
 }
 
 #[test]
@@ -806,14 +810,14 @@ fn default_search_pattern_is_in_cells() {
     m.set_plan(&Plan::once(&[Step::wait(500)])).unwrap();
     let mut k = knowledge();
     let mut attacker = fact(5, [20, 20, 0]);
-    attacker.seen_at = 0;
-    k.learn(0, attacker);
-    m.tick(0, [20, 20, 0], &k, 0);
-    assert!(m.detour(0, Detour::Engage(5), &k));
+    attacker.seen_at = Tick(0);
+    k.learn(Tick(0), attacker);
+    m.tick(Tick(0), [20, 20, 0], &k, 0);
+    assert!(m.detour(Tick(0), Detour::Engage(5), &k));
     let mut pos = [20, 20, 0];
     let mut points = Vec::new();
     for now in 1..60 {
-        let action = m.tick(now, pos, &k, 0).action;
+        let action = m.tick(Tick(now), pos, &k, 0).action;
         if let Action::Search(at) = action
             && !points.contains(&at)
         {
@@ -836,7 +840,8 @@ fn flexible_guard_searches_then_resumes_patrol() {
     let OnLost::Search { ticks: search, .. } = Leeway::FLEXIBLE.leash.on_lost else {
         panic!("FLEXIBLE searches")
     };
-    let lost_after = m.config().lost_after;
+    let search = u64::from(search);
+    let lost_after = u64::from(m.config().lost_after);
     m.set_plan(&Plan::looping(&[
         Step::go_to([2, 0, 0]),
         Step::wait(10),
@@ -847,18 +852,18 @@ fn flexible_guard_searches_then_resumes_patrol() {
     let mut pos = [0, 0, 0];
     // Ticks 0 and 1 walk, the wait begins at tick 2.
     for now in 0..5 {
-        pos = step_toward(pos, m.tick(now, pos, &k, 0).action);
+        pos = step_toward(pos, m.tick(Tick(now), pos, &k, 0).action);
     }
     assert_eq!(m.step_index(), Some(1));
     // At tick 5 the wait has run 3 of its 10 ticks. The attacker is seen
     // once at tick 4, never again.
     let mut attacker = fact(5, [4, 0, 0]);
-    attacker.seen_at = 4;
-    k.learn(4, attacker);
-    assert!(m.detour(5, Detour::Engage(5), &k));
+    attacker.seen_at = Tick(4);
+    k.learn(Tick(4), attacker);
+    assert!(m.detour(Tick(5), Detour::Engage(5), &k));
     let mut log = Vec::new();
     for now in 5..200 {
-        let out = m.tick(now, pos, &k, 0);
+        let out = m.tick(Tick(now), pos, &k, 0);
         let (action, events) = (out.action, out.events().to_vec());
         log.push((now, action, events, m.step_index()));
         pos = step_toward(pos, action);
@@ -890,16 +895,16 @@ fn free_guard_keeps_on_until_defeated() {
     let mut m = guard_at_gate(Leeway::FREE);
     let defeated = m.config().defeated_bits;
     let mut k = knowledge();
-    k.learn(0, fact(5, [2, 0, 0]));
-    assert!(m.detour(0, Detour::Engage(5), &k));
+    k.learn(Tick(0), fact(5, [2, 0, 0]));
+    assert!(m.detour(Tick(0), Detour::Engage(5), &k));
     let mut pos = [0, 0, 0];
     for now in 1..80 {
         // The attacker runs to (11, 0) and is not seen after tick 10.
         if now <= 10 {
             k.set_pos(5, KIND, [now as i32 + 1, 0, 0]);
-            k.touch(5, KIND, now);
+            k.touch(5, KIND, Tick(now));
         }
-        let out = m.tick(now, pos, &k, 0);
+        let out = m.tick(Tick(now), pos, &k, 0);
         assert!(
             !out.events()
                 .iter()
@@ -911,7 +916,7 @@ fn free_guard_keeps_on_until_defeated() {
     }
     assert_eq!(pos, [11, 0, 0]);
     k.set_data(5, KIND, defeated);
-    let out = m.tick(80, pos, &k, 0);
+    let out = m.tick(Tick(80), pos, &k, 0);
     assert_eq!(
         out.events(),
         &[MissionEvent::DetourEnded(DetourEnd::Defeated)]
@@ -925,24 +930,24 @@ fn forgotten_target_ends_detour() {
     let mut m = mission(MissionConfig::default());
     m.set_plan(&Plan::once(&[Step::wait(50)])).unwrap();
     let mut k = knowledge();
-    k.learn(0, fact(5, [2, 0, 0]));
-    m.tick(0, [0, 0, 0], &k, 0);
-    assert!(m.detour(0, Detour::Engage(5), &k));
-    assert_eq!(m.tick(1, [1, 0, 0], &k, 0).action, attack([2, 0, 0]));
+    k.learn(Tick(0), fact(5, [2, 0, 0]));
+    m.tick(Tick(0), [0, 0, 0], &k, 0);
+    assert!(m.detour(Tick(0), Detour::Engage(5), &k));
+    assert_eq!(m.tick(Tick(1), [1, 0, 0], &k, 0).action, attack([2, 0, 0]));
     k.remove(5, KIND);
-    let out = m.tick(2, [1, 0, 0], &k, 0);
+    let out = m.tick(Tick(2), [1, 0, 0], &k, 0);
     assert_eq!(
         out.events(),
         &[MissionEvent::DetourEnded(DetourEnd::Forgotten)]
     );
     assert_eq!(out.action, Action::GoTo([0, 0, 0]));
-    let out = m.tick(3, [0, 0, 0], &k, 0);
+    let out = m.tick(Tick(3), [0, 0, 0], &k, 0);
     assert_eq!(out.events(), &[MissionEvent::Returned]);
     assert_eq!(out.action, Action::Wait);
 }
 
 #[test]
-fn leash_ticks_wrap() {
+fn leash_ticks_past_u32() {
     let mut m = mission(MissionConfig::default());
     m.set_leeway(Leeway {
         leash: Leash {
@@ -953,7 +958,7 @@ fn leash_ticks_wrap() {
         ..Leeway::FREE
     });
     m.set_plan(&Plan::once(&[Step::wait(50)])).unwrap();
-    let start = u32::MAX - 2;
+    let start = Tick(u64::from(u32::MAX) - 2);
     let mut k = knowledge();
     let mut attacker = fact(5, [2, 0, 0]);
     attacker.seen_at = start;
@@ -961,12 +966,12 @@ fn leash_ticks_wrap() {
     m.tick(start, [0, 0, 0], &k, 0);
     assert!(m.detour(start, Detour::Engage(5), &k));
     for i in 1..=5 {
-        let now = start.wrapping_add(i);
+        let now = start.after(i);
         k.touch(5, KIND, now);
         let out = m.tick(now, [0, 0, 0], &k, 0);
         assert_eq!(out.action, attack([2, 0, 0]), "tick {now}");
     }
-    let now = start.wrapping_add(6);
+    let now = start.after(6);
     k.touch(5, KIND, now);
     let out = m.tick(now, [0, 0, 0], &k, 0);
     assert_eq!(
@@ -986,20 +991,23 @@ fn flee_until_safe_or_arrived() {
     });
     m.set_plan(&Plan::once(&[Step::wait(50)])).unwrap();
     let mut k = knowledge();
-    k.learn(0, fact(7, [-1, 0, 0]));
-    m.tick(0, [0, 0, 0], &k, 0);
+    k.learn(Tick(0), fact(7, [-1, 0, 0]));
+    m.tick(Tick(0), [0, 0, 0], &k, 0);
     let away = Detour::Flee {
         from: Where::Subject(7),
         to: None,
     };
-    assert!(m.detour(0, away, &k));
+    assert!(m.detour(Tick(0), away, &k));
     // Away from the threat: as far beyond as it is behind.
-    let out = m.tick(1, [0, 0, 0], &k, 0);
+    let out = m.tick(Tick(1), [0, 0, 0], &k, 0);
     assert_eq!(out.events(), &[MissionEvent::DetourStarted]);
     assert_eq!(out.action, Action::Flee([1, 0, 0]));
-    assert_eq!(m.tick(2, [2, 0, 0], &k, 0).action, Action::Flee([5, 0, 0]));
+    assert_eq!(
+        m.tick(Tick(2), [2, 0, 0], &k, 0).action,
+        Action::Flee([5, 0, 0])
+    );
     // 4 > 3 from the threat: safe.
-    let out = m.tick(3, [3, 0, 0], &k, 0);
+    let out = m.tick(Tick(3), [3, 0, 0], &k, 0);
     assert_eq!(out.events(), &[MissionEvent::DetourEnded(DetourEnd::Safe)]);
     assert_eq!(out.action, Action::GoTo([0, 0, 0]));
 
@@ -1008,9 +1016,12 @@ fn flee_until_safe_or_arrived() {
         from: Where::Fixed([-1, 0, 0]),
         to: Some([0, 2, 0]),
     };
-    assert!(m.detour(4, to, &k));
-    assert_eq!(m.tick(4, [0, 1, 0], &k, 0).action, Action::Flee([0, 2, 0]));
-    let out = m.tick(5, [0, 2, 0], &k, 0);
+    assert!(m.detour(Tick(4), to, &k));
+    assert_eq!(
+        m.tick(Tick(4), [0, 1, 0], &k, 0).action,
+        Action::Flee([0, 2, 0])
+    );
+    let out = m.tick(Tick(5), [0, 2, 0], &k, 0);
     assert_eq!(
         out.events(),
         &[MissionEvent::DetourEnded(DetourEnd::Arrived)]
@@ -1024,13 +1035,16 @@ fn flee_until_safe_or_arrived() {
         },
         ..MissionConfig::default()
     });
-    m.tick(0, [0, 0, 0], &k, 0);
+    m.tick(Tick(0), [0, 0, 0], &k, 0);
     let from_right = Detour::Flee {
         from: Where::Fixed([1, 1, 0]),
         to: None,
     };
-    assert!(m.detour(0, from_right, &k));
-    assert_eq!(m.tick(1, [0, 0, 0], &k, 0).action, Action::Flee([0, 0, 0]));
+    assert!(m.detour(Tick(0), from_right, &k));
+    assert_eq!(
+        m.tick(Tick(1), [0, 0, 0], &k, 0).action,
+        Action::Flee([0, 0, 0])
+    );
 }
 
 #[test]
@@ -1038,15 +1052,15 @@ fn custom_detour_ends_by_game_and_keeps_first_anchor() {
     let mut m = mission(MissionConfig::default());
     m.set_plan(&Plan::once(&[Step::wait(50)])).unwrap();
     let k = knowledge();
-    m.tick(0, [0, 0, 0], &k, 0);
+    m.tick(Tick(0), [0, 0, 0], &k, 0);
     let custom = Detour::Custom {
         kind: 3,
         at: Where::Fixed([4, 4, 0]),
         param: 1,
     };
-    assert!(m.detour(0, custom, &k));
+    assert!(m.detour(Tick(0), custom, &k));
     for now in 1..5 {
-        let out = m.tick(now, [now as i32, 0, 0], &k, 0);
+        let out = m.tick(Tick(now), [now as i32, 0, 0], &k, 0);
         assert_eq!(
             out.action,
             Action::Custom {
@@ -1057,13 +1071,13 @@ fn custom_detour_ends_by_game_and_keeps_first_anchor() {
         );
     }
     // A new detour replaces it; the anchor stays the first one.
-    assert!(m.detour(5, custom, &k));
+    assert!(m.detour(Tick(5), custom, &k));
     assert_eq!(
-        m.tick(5, [5, 0, 0], &k, 0).events(),
+        m.tick(Tick(5), [5, 0, 0], &k, 0).events(),
         &[MissionEvent::DetourStarted]
     );
     m.end_detour();
-    let out = m.tick(6, [5, 0, 0], &k, 0);
+    let out = m.tick(Tick(6), [5, 0, 0], &k, 0);
     assert_eq!(out.events(), &[MissionEvent::DetourEnded(DetourEnd::Ended)]);
     assert_eq!(out.action, Action::GoTo([0, 0, 0]));
 }
@@ -1073,16 +1087,16 @@ fn resumes_at_once_when_step_goes_elsewhere() {
     let mut m = mission(MissionConfig::default());
     m.set_plan(&Plan::once(&[Step::go_to([9, 0, 0])])).unwrap();
     let k = knowledge();
-    m.tick(0, [0, 0, 0], &k, 0);
+    m.tick(Tick(0), [0, 0, 0], &k, 0);
     let custom = Detour::Custom {
         kind: 1,
         at: Where::Here,
         param: 0,
     };
-    assert!(m.detour(0, custom, &k));
-    m.tick(1, [0, 3, 0], &k, 0);
+    assert!(m.detour(Tick(0), custom, &k));
+    m.tick(Tick(1), [0, 3, 0], &k, 0);
     m.end_detour();
-    let out = m.tick(2, [0, 3, 0], &k, 0);
+    let out = m.tick(Tick(2), [0, 3, 0], &k, 0);
     assert_eq!(
         out.events(),
         &[
@@ -1106,17 +1120,20 @@ fn hex_detour_in_offset() {
     m.set_plan(&Plan::looping(&[Step::hold(Where::Fixed([3, 2, 0]))]))
         .unwrap();
     let mut k = knowledge();
-    k.learn(0, fact(5, [3, 3, 0]));
-    m.tick(0, [3, 2, 0], &k, 0);
-    assert!(m.detour(0, Detour::Engage(5), &k));
-    assert_eq!(m.tick(1, [3, 2, 0], &k, 0).action, attack([3, 3, 0]));
+    k.learn(Tick(0), fact(5, [3, 3, 0]));
+    m.tick(Tick(0), [3, 2, 0], &k, 0);
+    assert!(m.detour(Tick(0), Detour::Engage(5), &k));
+    assert_eq!(m.tick(Tick(1), [3, 2, 0], &k, 0).action, attack([3, 3, 0]));
     m.end_detour();
-    assert_eq!(m.tick(2, [3, 3, 0], &k, 0).action, Action::GoTo([3, 2, 0]));
+    assert_eq!(
+        m.tick(Tick(2), [3, 3, 0], &k, 0).action,
+        Action::GoTo([3, 2, 0])
+    );
     // On the gate's row, offset (6, 2) is three hexes away, (7, 2) four.
     k.set_pos(5, KIND, [7, 2, 0]);
-    assert!(!m.detour(3, Detour::Engage(5), &k));
+    assert!(!m.detour(Tick(3), Detour::Engage(5), &k));
     k.set_pos(5, KIND, [6, 2, 0]);
-    assert!(m.detour(3, Detour::Engage(5), &k));
+    assert!(m.detour(Tick(3), Detour::Engage(5), &k));
 }
 
 // ---- Breaks, replanning, default plans, widening, rules ----
@@ -1157,7 +1174,7 @@ fn stolen_fact() -> Fact {
 
 fn thief_known() -> Knowledge {
     let mut k = knowledge();
-    k.learn(0, fact(THIEF, [5, 0, 0]));
+    k.learn(Tick(0), fact(THIEF, [5, 0, 0]));
     k
 }
 
@@ -1175,10 +1192,10 @@ fn patrol_guard(leeway: Leeway) -> Mission {
 
 /// Runs `m` for `ticks` ticks from `start`, walking toward each action;
 /// returns every event.
-fn run(m: &mut Mission, k: &Knowledge, pos: &mut Pos, start: u32, ticks: u32) -> Vec<MissionEvent> {
+fn run(m: &mut Mission, k: &Knowledge, pos: &mut Pos, start: u64, ticks: u64) -> Vec<MissionEvent> {
     let mut events = Vec::new();
     for now in start..start + ticks {
-        let out = m.tick(now, *pos, k, 0);
+        let out = m.tick(Tick(now), *pos, k, 0);
         events.extend_from_slice(out.events());
         *pos = step_toward(*pos, out.action);
     }
@@ -1195,8 +1212,8 @@ fn stolen_item_replans_to_thief() {
     let mut k = thief_known();
     let mut pos = [0, 0, 0];
     assert!(!broke(&run(&mut m, &k, &mut pos, 0, 4)));
-    k.learn(4, stolen_fact());
-    let out = m.tick(4, pos, &k, 0);
+    k.learn(Tick(4), stolen_fact());
+    let out = m.tick(Tick(4), pos, &k, 0);
     assert_eq!(
         out.events(),
         &[
@@ -1221,8 +1238,8 @@ fn strict_never_replans() {
     let mut k = thief_known();
     let mut pos = [0, 0, 0];
     assert!(!broke(&run(&mut m, &k, &mut pos, 0, 4)));
-    k.learn(4, stolen_fact());
-    let out = m.tick(4, pos, &k, 0);
+    k.learn(Tick(4), stolen_fact());
+    let out = m.tick(Tick(4), pos, &k, 0);
     assert_eq!(
         out.events(),
         &[
@@ -1234,7 +1251,7 @@ fn strict_never_replans() {
     assert_eq!(m.plan().unwrap().steps(), &[Step::hold(Where::Here)]);
     // It keeps holding there, the playbook ignored.
     for now in 5..10 {
-        let out = m.tick(now, pos, &k, 0);
+        let out = m.tick(Tick(now), pos, &k, 0);
         assert_eq!(out.action, Action::Hold(pos));
         assert!(out.events().is_empty());
     }
@@ -1250,7 +1267,7 @@ fn uninformed_guard_keeps_patrolling() {
     run(&mut told, &k_told, &mut p_told, 0, 4);
     run(&mut other, &k_other, &mut p_other, 0, 4);
     // In the game's truth the item is gone; only one guard is told.
-    k_told.learn(4, stolen_fact());
+    k_told.learn(Tick(4), stolen_fact());
     assert!(broke(&run(&mut told, &k_told, &mut p_told, 4, 1)));
     let events = run(&mut other, &k_other, &mut p_other, 4, 40);
     assert!(!broke(&events));
@@ -1268,12 +1285,12 @@ fn defeat_without_subject_attacks_nearest_enemy() {
         data,
         ..fact(subject, pos)
     };
-    k.learn(0, with(7, [3, 0, 0], enemy));
-    k.learn(0, with(4, [-3, 0, 0], enemy));
+    k.learn(Tick(0), with(7, [3, 0, 0], enemy));
+    k.learn(Tick(0), with(4, [-3, 0, 0], enemy));
     // Nearer, but no enemy, or already defeated.
-    k.learn(0, with(2, [1, 0, 0], 0));
-    k.learn(0, with(3, [1, 1, 0], enemy | defeated));
-    let out = m.tick(0, [0, 0, 0], &k, 0);
+    k.learn(Tick(0), with(2, [1, 0, 0], 0));
+    k.learn(Tick(0), with(3, [1, 1, 0], enemy | defeated));
+    let out = m.tick(Tick(0), [0, 0, 0], &k, 0);
     assert_eq!(out.events(), &[MissionEvent::Replanned { option: DEFAULT }]);
     // Equally near: the lower id.
     assert_eq!(
@@ -1285,7 +1302,7 @@ fn defeat_without_subject_attacks_nearest_enemy() {
     );
     // Once it is defeated the plan ends and the next enemy is taken.
     k.set_data(4, KIND, enemy | defeated);
-    let out = m.tick(1, [0, 0, 0], &k, 0);
+    let out = m.tick(Tick(1), [0, 0, 0], &k, 0);
     assert_eq!(
         out.events(),
         &[
@@ -1312,7 +1329,7 @@ fn default_plans_per_motive() {
     };
     let lost_after = config.lost_after;
     let mut k = knowledge();
-    k.learn(0, fact(5, [4, 0, 0]));
+    k.learn(Tick(0), fact(5, [4, 0, 0]));
     let first = |motive, now, k: &Knowledge| {
         let mut m = Mission::new(config.clone(), motive).unwrap();
         let out = m.tick(now, [0, 0, 0], k, 0);
@@ -1320,7 +1337,7 @@ fn default_plans_per_motive() {
     };
     let replanned = vec![MissionEvent::Replanned { option: DEFAULT }];
 
-    let (a, e, p) = first(Motive::guard_place([2, 0, 0]), 0, &k);
+    let (a, e, p) = first(Motive::guard_place([2, 0, 0]), Tick(0), &k);
     assert_eq!((a, &e), (Action::GoTo([2, 0, 0]), &replanned));
     assert_eq!(
         p.unwrap().steps(),
@@ -1330,7 +1347,7 @@ fn default_plans_per_motive() {
         ]
     );
 
-    let (a, _, _) = first(Motive::guard_subject(5), 0, &k);
+    let (a, _, _) = first(Motive::guard_subject(5), Tick(0), &k);
     assert_eq!(
         a,
         Action::Follow {
@@ -1339,7 +1356,7 @@ fn default_plans_per_motive() {
         }
     );
 
-    let (_, e, p) = first(Motive::reach([2, 0, 0]), 0, &k);
+    let (_, e, p) = first(Motive::reach([2, 0, 0]), Tick(0), &k);
     assert_eq!(e, replanned);
     assert_eq!(
         p.unwrap().steps(),
@@ -1355,7 +1372,7 @@ fn default_plans_per_motive() {
         radius: 4,
         ..Motive::defeat(5)
     };
-    let (a, _, p) = first(wide, lost_after + 1, &k);
+    let (a, _, p) = first(wide, Tick(u64::from(lost_after) + 1), &k);
     assert!(matches!(a, Action::Search(_)));
     assert_eq!(
         p.unwrap().steps(),
@@ -1369,7 +1386,7 @@ fn default_plans_per_motive() {
         Motive::defeat(6),
         Motive::guard_subject(6),
     ] {
-        let (a, e, _) = first(motive, 0, &k);
+        let (a, e, _) = first(motive, Tick(0), &k);
         assert_eq!((a, e), held.clone(), "{motive:?}");
     }
 }
@@ -1378,7 +1395,7 @@ fn default_plans_per_motive() {
 fn no_plan_strict_holds_here() {
     let mut m = mission(MissionConfig::default());
     m.set_leeway(Leeway::STRICT);
-    let out = m.tick(0, [3, 0, 0], &knowledge(), 0);
+    let out = m.tick(Tick(0), [3, 0, 0], &knowledge(), 0);
     assert_eq!(out.events(), &[MissionEvent::FellBack]);
     assert_eq!(out.action, Action::Hold([3, 0, 0]));
 }
@@ -1409,9 +1426,9 @@ impl MissionRules for Veto {
 fn veto_by_rules() {
     let mut m = patrol_guard(Leeway::FLEXIBLE);
     let mut k = thief_known();
-    k.learn(0, stolen_fact());
+    k.learn(Tick(0), stolen_fact());
     let mut rules = Veto::default();
-    let out = m.tick_with(0, [0, 0, 0], &k, 0, &mut rules);
+    let out = m.tick_with(Tick(0), [0, 0, 0], &k, 0, &mut rules);
     assert_eq!(
         out.events(),
         &[
@@ -1447,7 +1464,7 @@ fn custom_fails_ask_rules_in_order() {
     )
     .unwrap();
     let mut rules = Fires { log: Vec::new() };
-    let out = m.tick_with(0, [0, 0, 0], &knowledge(), 0, &mut rules);
+    let out = m.tick_with(Tick(0), [0, 0, 0], &knowledge(), 0, &mut rules);
     assert_eq!(
         out.events(),
         &[
@@ -1479,7 +1496,7 @@ fn same_seed_same_pick() {
         let mut options = Vec::new();
         for now in 0..60 {
             m.set_plan(&breaks).unwrap();
-            for e in m.tick(now, [0, 0, 0], &k, 1).events() {
+            for e in m.tick(Tick(now), [0, 0, 0], &k, 1).events() {
                 if let MissionEvent::Replanned { option } = e {
                     options.push(*option);
                 }
@@ -1519,7 +1536,7 @@ fn closer_plan_wins_with_distance_and_game_columns() {
     // Option 2 is nearest, but the game's column rules it out.
     let mine = Consideration::new(IN_EXTRA as u32, Curve::Step, 1, 1);
     assert!(m.decider_mut().add_consideration(2, mine));
-    let out = m.tick_with(0, [0, 0, 0], &knowledge(), 0, &mut Columns);
+    let out = m.tick_with(Tick(0), [0, 0, 0], &knowledge(), 0, &mut Columns);
     assert_eq!(out.events(), &[MissionEvent::Replanned { option: 1 }]);
     assert_eq!(out.action, Action::GoTo([2, 0, 0]));
 }
@@ -1559,8 +1576,8 @@ fn traced_replan_shows_why_a_plan_won() {
     let mut plain = make();
     let mut traced = make();
     let mut collector = Collector::new(256, Overflow::DropNewest);
-    let a = plain.tick_with(0, [0, 0, 0], &k, 0, &mut Rules);
-    let b = traced.tick_traced(0, [0, 0, 0], &k, 0, &mut Rules, &mut collector);
+    let a = plain.tick_with(Tick(0), [0, 0, 0], &k, 0, &mut Rules);
+    let b = traced.tick_traced(Tick(0), [0, 0, 0], &k, 0, &mut Rules, &mut collector);
     assert_eq!(a.action, b.action);
     assert_eq!(a.events(), b.events());
     assert_eq!(b.events(), &[MissionEvent::Replanned { option: 1 }]);
@@ -1664,10 +1681,10 @@ fn traced_replan_shows_why_a_plan_won() {
     // A tick that does not replan traces nothing; a disabled sink nothing
     // at all.
     let before = collector.records().len();
-    traced.tick_traced(1, [1, 0, 0], &k, 0, &mut Rules, &mut collector);
+    traced.tick_traced(Tick(1), [1, 0, 0], &k, 0, &mut Rules, &mut collector);
     assert_eq!(collector.records().len(), before);
     let mut off = Collector::new(0, Overflow::DropNewest);
-    make().tick_traced(0, [0, 0, 0], &k, 0, &mut Rules, &mut off);
+    make().tick_traced(Tick(0), [0, 0, 0], &k, 0, &mut Rules, &mut off);
     assert_eq!((off.records().len(), off.dropped()), (0, 0));
 }
 
@@ -1698,10 +1715,10 @@ fn traced_ticks_match_the_plain_ones_and_report_each_begin() {
         let k = knowledge();
         let mut pos = [0, 0, 0];
         for now in 0..12 {
-            let a = plain.tick(now, pos, &k, 0);
-            let b = traced.tick_traced(now, pos, &k, 0, &mut BuiltInRules, &mut log);
+            let a = plain.tick(Tick(now), pos, &k, 0);
+            let b = traced.tick_traced(Tick(now), pos, &k, 0, &mut BuiltInRules, &mut log);
             assert_eq!((a.action, a.events()), (b.action, b.events()));
-            let c = silent.tick_traced(now, pos, &k, 0, &mut BuiltInRules, &mut off);
+            let c = silent.tick_traced(Tick(now), pos, &k, 0, &mut BuiltInRules, &mut off);
             assert_eq!((a.action, a.events()), (c.action, c.events()));
             if let Action::GoTo(p) = a.action {
                 pos = p;
@@ -1769,7 +1786,7 @@ fn widening_emits_call() {
         .unwrap();
     let k = knowledge();
     let widen = m.widen_option();
-    let out = m.tick(0, [1, 0, 0], &k, 1);
+    let out = m.tick(Tick(0), [1, 0, 0], &k, 1);
     assert_eq!(
         out.events(),
         &[
@@ -1787,7 +1804,7 @@ fn widening_emits_call() {
         ]
     );
     let motive = m.motive();
-    let out = m.tick(1, [1, 0, 0], &k, 0);
+    let out = m.tick(Tick(1), [1, 0, 0], &k, 0);
     assert_eq!(
         out.events(),
         &[
@@ -1812,7 +1829,7 @@ fn widening_emits_call() {
         m.set_plan(&Plan::looping(&[Step::wait(9)]).fails_when(flag))
             .unwrap();
         m.add_playbook(&squad, ONE, true).unwrap();
-        let out = m.tick(0, [0, 0, 0], &k, 1);
+        let out = m.tick(Tick(0), [0, 0, 0], &k, 1);
         let option = chosen.unwrap_or(DEFAULT);
         assert_eq!(
             out.events(),
@@ -1821,7 +1838,7 @@ fn widening_emits_call() {
                 MissionEvent::Replanned { option }
             ]
         );
-        let out = m.tick(1, [0, 0, 0], &k, 0);
+        let out = m.tick(Tick(1), [0, 0, 0], &k, 0);
         if chosen.is_some() {
             assert_eq!(
                 out.events(),
@@ -1851,7 +1868,7 @@ fn plan_end_replans_or_holds() {
     m.set_plan(&once).unwrap();
     m.add_playbook(&Plan::once(&[Step::wait(1)]), ONE, false)
         .unwrap();
-    let out = m.tick(0, [1, 0, 0], &k, 0);
+    let out = m.tick(Tick(0), [1, 0, 0], &k, 0);
     assert_eq!(
         out.events(),
         &[
@@ -1862,7 +1879,7 @@ fn plan_end_replans_or_holds() {
         ]
     );
     assert_eq!(out.action, Action::Wait);
-    let out = m.tick(1, [1, 0, 0], &k, 0);
+    let out = m.tick(Tick(1), [1, 0, 0], &k, 0);
     assert_eq!(
         out.events(),
         &[
@@ -1878,7 +1895,7 @@ fn plan_end_replans_or_holds() {
     let mut m = mission(MissionConfig::default());
     m.set_leeway(Leeway::STRICT);
     m.set_plan(&once).unwrap();
-    let out = m.tick(0, [1, 0, 0], &k, 0);
+    let out = m.tick(Tick(0), [1, 0, 0], &k, 0);
     assert_eq!(
         out.events(),
         &[
@@ -1899,22 +1916,22 @@ fn break_during_detour_replans_after_return() {
     m.add_playbook(&Plan::once(&[Step::attack(THIEF)]), ONE, false)
         .unwrap();
     let mut k = thief_known();
-    m.tick(0, [0, 0, 0], &k, 0);
+    m.tick(Tick(0), [0, 0, 0], &k, 0);
     let custom = Detour::Custom {
         kind: 1,
         at: Where::Here,
         param: 0,
     };
-    assert!(m.detour(0, custom, &k));
-    m.tick(1, [1, 0, 0], &k, 0);
-    k.learn(2, stolen_fact());
+    assert!(m.detour(Tick(0), custom, &k));
+    m.tick(Tick(1), [1, 0, 0], &k, 0);
+    k.learn(Tick(2), stolen_fact());
     // Not checked during the detour.
-    assert!(!broke(m.tick(2, [1, 0, 0], &k, 0).events()));
+    assert!(!broke(m.tick(Tick(2), [1, 0, 0], &k, 0).events()));
     m.end_detour();
-    let out = m.tick(3, [1, 0, 0], &k, 0);
+    let out = m.tick(Tick(3), [1, 0, 0], &k, 0);
     assert_eq!(out.events(), &[MissionEvent::DetourEnded(DetourEnd::Ended)]);
     assert_eq!(out.action, Action::GoTo([0, 0, 0]));
-    let out = m.tick(4, [0, 0, 0], &k, 0);
+    let out = m.tick(Tick(4), [0, 0, 0], &k, 0);
     assert_eq!(
         out.events(),
         &[
@@ -1961,7 +1978,7 @@ fn no_alloc_after_new() {
             m.set_plan(&breaks).unwrap();
         }
         let flags = u64::from(now % 7 == 0);
-        let out = m.tick_with(now, pos, &k, flags, &mut BuiltInRules);
+        let out = m.tick_with(Tick(now), pos, &k, flags, &mut BuiltInRules);
         replans += out
             .events()
             .iter()
@@ -1980,17 +1997,17 @@ fn wander_replans_only_when_a_plan_condition_fires() {
     m.set_plan(&Plan::once(&[Step::wander()]).fails_when(flag))
         .unwrap();
     let k = knowledge();
-    let out = m.tick(0, [0, 0, 0], &k, 0);
+    let out = m.tick(Tick(0), [0, 0, 0], &k, 0);
     assert_eq!(
         out.events(),
         &[MissionEvent::StepDone(0), MissionEvent::PlanDone]
     );
     assert_eq!(out.action, Action::Wander);
-    let out = m.tick(1, [0, 0, 0], &k, 0);
+    let out = m.tick(Tick(1), [0, 0, 0], &k, 0);
     assert!(out.events().is_empty());
     assert_eq!(out.action, Action::Wander);
-    assert!(m.tick(2, [0, 0, 0], &k, 0).events().is_empty());
-    let out = m.tick(3, [4, 0, 0], &k, 1);
+    assert!(m.tick(Tick(2), [0, 0, 0], &k, 0).events().is_empty());
+    let out = m.tick(Tick(3), [4, 0, 0], &k, 1);
     assert_eq!(
         out.events(),
         &[
@@ -2045,21 +2062,21 @@ fn strict_walks_back_before_holding() {
     m.set_plan(&Plan::looping(&[Step::go_to([9, 0, 0])]).fails_when(STOLEN))
         .unwrap();
     let mut k = thief_known();
-    m.tick(0, [2, 0, 0], &k, 0);
+    m.tick(Tick(0), [2, 0, 0], &k, 0);
     let custom = Detour::Custom {
         kind: 1,
         at: Where::Here,
         param: 0,
     };
-    assert!(m.detour(0, custom, &k));
-    m.tick(1, [2, 3, 0], &k, 0);
-    k.learn(1, stolen_fact());
+    assert!(m.detour(Tick(0), custom, &k));
+    m.tick(Tick(1), [2, 3, 0], &k, 0);
+    k.learn(Tick(1), stolen_fact());
     m.end_detour();
     // The step goes elsewhere, but the strict guard walks back first.
     let mut pos = [2, 3, 0];
     let mut held = None;
     for now in 2..10 {
-        let out = m.tick(now, pos, &k, 0);
+        let out = m.tick(Tick(now), pos, &k, 0);
         if out.events().contains(&MissionEvent::FellBack) {
             assert_eq!(
                 out.events(),
@@ -2086,14 +2103,14 @@ fn clear_playbook_forgets_the_running_slot() {
         .unwrap();
     let k = knowledge();
     assert_eq!(
-        m.tick(0, [0, 0, 0], &k, 0).events(),
+        m.tick(Tick(0), [0, 0, 0], &k, 0).events(),
         &[MissionEvent::Replanned { option: 0 }]
     );
     m.clear_playbook();
     m.add_playbook(&Plan::once(&[Step::wait(5)]), ONE, false)
         .unwrap();
     // The plan of slot 0 ends; the new plan in slot 0 is a candidate.
-    let out = m.tick(1, [0, 0, 0], &k, 0);
+    let out = m.tick(Tick(1), [0, 0, 0], &k, 0);
     assert_eq!(
         out.events().last(),
         Some(&MissionEvent::Replanned { option: 0 })
@@ -2112,23 +2129,23 @@ fn fallback_hold_takes_a_plan_once_one_wins() {
         m.set_leeway(Leeway::FLEXIBLE);
         let mut k = knowledge();
         // Nothing known: no default plan, hold where it stands.
-        let out = m.tick(0, [2, 0, 0], &k, 0);
+        let out = m.tick(Tick(0), [2, 0, 0], &k, 0);
         assert_eq!(out.events(), &[MissionEvent::FellBack], "{motive:?}");
         assert_eq!(out.action, Action::Hold([2, 0, 0]));
         // It looks again each tick, but says nothing while nothing wins.
         for now in 1..5 {
-            let out = m.tick(now, [2, 0, 0], &k, 0);
+            let out = m.tick(Tick(now), [2, 0, 0], &k, 0);
             assert!(out.events().is_empty(), "{motive:?} {now}");
             assert_eq!(out.action, Action::Hold([2, 0, 0]));
         }
         k.learn(
-            5,
+            Tick(5),
             Fact {
                 data: enemy,
                 ..fact(5, [6, 0, 0])
             },
         );
-        let out = m.tick(5, [2, 0, 0], &k, 0);
+        let out = m.tick(Tick(5), [2, 0, 0], &k, 0);
         assert_eq!(
             out.events(),
             &[MissionEvent::Replanned { option: DEFAULT }],
@@ -2153,20 +2170,20 @@ fn flee_from_own_cell_moves_away() {
     });
     m.set_plan(&Plan::once(&[Step::wait(50)])).unwrap();
     let k = knowledge();
-    m.tick(0, [0, 0, 0], &k, 0);
+    m.tick(Tick(0), [0, 0, 0], &k, 0);
     let flee = Detour::Flee {
         from: Where::Here,
         to: None,
     };
-    assert!(m.detour(0, flee, &k));
+    assert!(m.detour(Tick(0), flee, &k));
     // On the spot it flees from: safe_distance + 1 cells east.
-    let out = m.tick(1, [0, 0, 0], &k, 0);
+    let out = m.tick(Tick(1), [0, 0, 0], &k, 0);
     assert_eq!(out.events(), &[MissionEvent::DetourStarted]);
     assert_eq!(out.action, Action::Flee([4, 0, 0]));
     let mut pos = step_toward([0, 0, 0], out.action);
     let mut ended = false;
     for now in 2..10 {
-        let out = m.tick(now, pos, &k, 0);
+        let out = m.tick(Tick(now), pos, &k, 0);
         if out.events() == [MissionEvent::DetourEnded(DetourEnd::Safe)] {
             assert_eq!(pos, [4, 0, 0]);
             ended = true;
@@ -2187,9 +2204,12 @@ fn flee_from_own_cell_moves_away() {
         ..MissionConfig::default()
     });
     m.set_plan(&Plan::once(&[Step::wait(50)])).unwrap();
-    m.tick(0, [0, 0, 0], &k, 0);
-    assert!(m.detour(0, flee, &k));
-    assert_eq!(m.tick(1, [0, 0, 0], &k, 0).action, Action::Flee([-4, 0, 0]));
+    m.tick(Tick(0), [0, 0, 0], &k, 0);
+    assert!(m.detour(Tick(0), flee, &k));
+    assert_eq!(
+        m.tick(Tick(1), [0, 0, 0], &k, 0).action,
+        Action::Flee([-4, 0, 0])
+    );
 }
 
 #[test]
@@ -2259,7 +2279,7 @@ fn custom_fail_during_replan_sees_the_candidate() {
     )
     .unwrap();
     let mut rules = Log(Vec::new());
-    let out = m.tick_with(0, [0, 0, 0], &knowledge(), 0, &mut rules);
+    let out = m.tick_with(Tick(0), [0, 0, 0], &knowledge(), 0, &mut rules);
     assert_eq!(
         out.events(),
         &[

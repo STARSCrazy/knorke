@@ -1,0 +1,4 @@
+# GPUs the committed dumps under tests/golden were made on, one adapter-name fragment per line.
+# Bit-identical comparisons (knorke_gpu::test_support::expect_parity) fail only on these; on any
+# other GPU they report the difference. Vulkan driver (docs/chiaro-port/ABLAUF.md).
+AMD Radeon RX 6700 XT

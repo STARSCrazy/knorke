@@ -8,7 +8,7 @@
 
 use knorke_light2d::light::*;
 use knorke_light2d::{LightStore, NoResources};
-use knorke_math::{At, Vec2, Vec3};
+use knorke_math::{At, LinearRgba, Vec2, Vec3};
 use knorke_types::{
     Handle, Reader, Slots, Snapshot, SnapshotBuf, SnapshotError, SnapshotValue, Writer, restore,
 };
@@ -34,7 +34,7 @@ fn near(a: f32, b: f32) -> bool {
 fn light_desc_defaults() {
     let d = light(LightType::Spot);
     assert_eq!(d.kind, LightType::Spot);
-    assert_eq!(d.color, Vec3::ONE);
+    assert_eq!(d.color, LinearRgba::WHITE);
     assert_eq!(
         (d.intensity, d.specular, d.radius, d.falloff),
         (1.0, 1.0, 100.0, 2.0)
@@ -58,7 +58,7 @@ fn invalid_light_descs_are_rejected() {
         |d| d.outer_angle = 10.0, // < inner
         |d| d.outer_angle = 90.0,
         |d| d.intensity = -1.0,
-        |d| d.color.z = -0.5,
+        |d| d.color.b = -0.5,
         |d| d.flicker = 1.5,
         |d| d.falloff = 0.0,
         |d| d.direction.x = 0.0,
@@ -180,7 +180,7 @@ fn light_errors_name_the_field_and_the_received_value() {
     assert!(s(spot, |d| d.radius = -4.0).contains("desc.radius must be > 0 (got -4)"));
     assert!(s(spot, |d| d.falloff = 0.0).contains("desc.falloff"));
     assert!(s(spot, |d| d.height = Height::At(INF)).contains("desc.x/y/height must be finite"));
-    assert!(s(spot, |d| d.color.x = INF).contains("desc.color must be finite"));
+    assert!(s(spot, |d| d.color.r = INF).contains("desc.color must be finite"));
     assert!(s(spot, |d| d.flicker_speed = INF).contains("desc.flicker_speed must be finite"));
     assert!(s(spot, |d| d.intensity = -1.0).contains("desc.intensity must be >= 0 (got -1)"));
     assert!(s(spot, |d| d.outer_angle = 95.0).contains("(got 20, 95)"));
@@ -622,9 +622,11 @@ fn restore_drops_frame_lights_and_rejects_invalid_data() {
     let mut slots: Slots<LightDesc> = Slots::new();
     slots.insert(bad);
     let mut forged = SnapshotBuf::new();
-    forged.write_section(<LightStore as Snapshot>::ID, 1, |w: &mut Writer<'_>| {
-        w.put(&slots)
-    });
+    forged.write_section(
+        <LightStore as Snapshot>::ID,
+        <LightStore as Snapshot>::VERSION,
+        |w: &mut Writer<'_>| w.put(&slots),
+    );
     let e = restore(&mut Reader::new(forged.bytes()), &mut store).unwrap_err();
     assert!(matches!(e, SnapshotError::Invalid(_)), "{e:?}");
     // Unsupported version.

@@ -18,17 +18,16 @@ mod common;
 
 use common::check_layout;
 use knorke_gpu::ShaderLibrary;
-use knorke_gpu::kpak::ShaderPack;
 use knorke_gpu::test_support::spirv::decode;
-use knorke_gpu::test_support::{chiaro_pack, with_chiaro_pack};
+use knorke_gpu::test_support::{shader_packs, with_shader_packs};
 use knorke_light2d::composite::{
     COMPOSITE_PROGRAMS, CompositeParams, CompositeStage, composite_layout_of,
 };
 
 #[test]
 fn every_composite_program_layout_matches_its_shaders() {
-    let Some(bytes) = chiaro_pack() else { return };
-    let pack = ShaderPack::parse(&bytes).unwrap();
+    let Some(bytes) = shader_packs() else { return };
+    let pack = bytes;
     for program in COMPOSITE_PROGRAMS {
         let frag = pack.get(program.fragment()).unwrap();
         let vert = pack.get(program.vertex()).unwrap();
@@ -74,8 +73,8 @@ const MEMBERS: [(&str, usize, usize); 16] = [
 
 #[test]
 fn rust_layout_matches_every_composite_shader() {
-    let Some(bytes) = chiaro_pack() else { return };
-    let pack = ShaderPack::parse(&bytes).unwrap();
+    let Some(bytes) = shader_packs() else { return };
+    let pack = bytes;
     assert_eq!(size_of::<CompositeParams>(), 160);
     for program in COMPOSITE_PROGRAMS {
         let shader = program.fragment();
@@ -103,8 +102,8 @@ fn rust_layout_matches_every_composite_shader() {
 
 #[test]
 fn all_composite_pipelines_build_lazily() {
-    with_chiaro_pack(|gpu, bytes| {
-        let mut shaders = ShaderLibrary::new(gpu, bytes.to_vec()).unwrap();
+    with_shader_packs(|gpu, bytes| {
+        let mut shaders = ShaderLibrary::from_packs(gpu, bytes.clone()).unwrap();
         // The stage resolves all six programs up front and creates none of the pipelines.
         let stage = CompositeStage::new(gpu, &shaders).unwrap();
         assert!(stage.hdr_buffer().is_none());

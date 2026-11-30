@@ -1,5 +1,6 @@
 //! Picking: what was drawn under a pixel in the last frame (Options::pick).
 
+use crate::grid::Part;
 use crate::math::Vec3;
 
 /// `Pick::kind`: nothing.
@@ -26,8 +27,8 @@ pub struct PickEntry {
     pub level: i32,
     /// Grid side (-1 for others).
     pub side: i32,
-    /// Grid wall part (PART_*).
-    pub part: i32,
+    /// Grid wall part (`Part::WALL` for others).
+    pub part: Part,
 }
 
 /// Result of `Renderer::pick`.
@@ -45,8 +46,9 @@ pub struct Pick {
     pub level: i32,
     /// Grid side (-1 for others).
     pub side: i32,
-    /// Grid walls: PART_WALL or PART_LEAF, plus PART_BACK for the face seen from the neighbour (see grid).
-    pub part: i32,
+    /// Grid walls: `Part::WALL` or `Part::LEAF`, plus `Part::BACK` for the face seen from the neighbour
+    /// (see grid); `Part::WALL` for others.
+    pub part: Part,
     /// World position of the surface point and view depth.
     pub position: Vec3,
     /// View depth of the surface point.

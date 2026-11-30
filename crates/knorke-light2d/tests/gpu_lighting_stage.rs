@@ -14,30 +14,34 @@ mod common;
 use common::light_host::{L, L0, Scene, with_host};
 use common::{H, W, at};
 use knorke_gpu::CommandBuffer;
-use knorke_gpu::test_support::{expected_bytes, rgba16f_diff, sampled_rgba8};
+use knorke_gpu::test_support::{expect_parity, expected_bytes, rgba16f_diff, sampled_rgba8};
 use knorke_light2d::light::{Height, LightType};
 use knorke_light2d::light_culling::LightList;
 use knorke_light2d::light_math::attenuation;
 use knorke_light2d::lighting::{DetailMode, LightingFrame, LightingRecord};
 use knorke_light2d::settings::LightSettings;
 use knorke_light2d::{NoResources, Projection};
-use knorke_math::Vec3;
+use knorke_math::{LinearRgba, Vec3};
 
 /// A 96 x 48 scene of `light_ref.cpp`: grey ambient and a light resolution.
 fn scene(name: &'static str, ambient: f32, light_resolution: f32) -> Scene {
-    Scene::golden(name, Vec3::new(ambient, ambient, ambient), light_resolution)
+    Scene::golden(
+        name,
+        LinearRgba::rgb(ambient, ambient, ambient),
+        light_resolution,
+    )
 }
 
 /// `SceneFlat` of `light_ref.cpp`.
 fn scene_flat() -> Scene {
     let mut s = scene("flat", 0.0, 1.0);
-    s.settings.ambient = Vec3::new(0.05, 0.06, 0.07);
+    s.settings.ambient = LinearRgba::rgb(0.05, 0.06, 0.07);
     s.lights(&[
         L {
             x: 20.0,
             y: 24.0,
             radius: 30.0,
-            color: Vec3::new(1.0, 0.8, 0.6),
+            color: LinearRgba::rgb(1.0, 0.8, 0.6),
             intensity: 1.2,
             ..L0
         },
@@ -64,7 +68,7 @@ fn scene_flat() -> Scene {
             x: 40.0,
             y: 40.0,
             radius: 18.0,
-            color: Vec3::new(0.4, 0.7, 1.0),
+            color: LinearRgba::rgb(0.4, 0.7, 1.0),
             axis: Vec3::new(12.0, 0.0, 0.0),
             ..L0
         },
@@ -104,7 +108,7 @@ fn scene_shadow() -> Scene {
             x: 80.0,
             y: 36.0,
             radius: 45.0,
-            color: Vec3::new(1.0, 0.7, 0.5),
+            color: LinearRgba::rgb(1.0, 0.7, 0.5),
             source: 3.0,
             shadows: true,
             ..L0
@@ -126,7 +130,7 @@ fn scene_shadow() -> Scene {
             x: 30.0,
             y: 6.0,
             radius: 30.0,
-            color: Vec3::new(0.6, 0.8, 1.0),
+            color: LinearRgba::rgb(0.6, 0.8, 1.0),
             shadows: true,
             direction: Vec3::new(0.0, 1.0, 0.0),
             axis: Vec3::new(6.0, 0.0, 0.0),
@@ -146,7 +150,7 @@ fn scene_shadow() -> Scene {
 /// `SceneHeight` of `light_ref.cpp`.
 fn scene_height() -> Scene {
     let mut s = scene("height", 0.0, 1.0);
-    s.settings.ambient = Vec3::new(0.04, 0.04, 0.05);
+    s.settings.ambient = LinearRgba::rgb(0.04, 0.04, 0.05);
     obstacles(&mut s, 6.0, 3.0, 1.0);
     s.lights(&[
         L {
@@ -192,7 +196,7 @@ fn scene_material(name: &'static str, light_resolution: f32) -> Scene {
             x: 20.0,
             y: 24.0,
             radius: 40.0,
-            color: Vec3::new(1.0, 0.9, 0.8),
+            color: LinearRgba::rgb(1.0, 0.9, 0.8),
             ..L0
         },
         L {
@@ -209,7 +213,7 @@ fn scene_material(name: &'static str, light_resolution: f32) -> Scene {
             y: 44.0,
             height: Height::At(6.0),
             radius: 50.0,
-            color: Vec3::new(0.5, 0.7, 1.0),
+            color: LinearRgba::rgb(0.5, 0.7, 1.0),
             shadows: true,
             direction: Vec3::new(-1.0, -0.5, -0.3),
             inner: 20.0,
@@ -266,7 +270,11 @@ fn light_buffers_match_chiaro() {
                 }
             }
         }
-        assert!(failures.is_empty(), "not bit identical: {failures:#?}");
+        expect_parity(
+            module_path!(),
+            failures.is_empty(),
+            format_args!("not bit identical: {failures:#?}"),
+        );
     });
 }
 
@@ -313,7 +321,7 @@ fn ambient_alone_needs_no_light_pass() {
         let out = host.frame(&s, 0.0);
         assert!(!out.result.light_buffer);
         assert_eq!(out.record, LightingRecord::default());
-        assert_eq!(out.result.ambient, Vec3::new(0.25, 0.25, 0.25));
+        assert_eq!(out.result.ambient, LinearRgba::rgb(0.25, 0.25, 0.25));
     });
 }
 
@@ -396,7 +404,7 @@ fn directional_light_without_shadows_stays_in_the_ambient() {
         });
         let out = host.frame(&s, 0.0);
         assert!(!out.result.light_buffer);
-        assert_eq!(out.result.ambient, Vec3::new(0.5, 0.5, 0.5));
+        assert_eq!(out.result.ambient, LinearRgba::rgb(0.5, 0.5, 0.5));
     });
 }
 

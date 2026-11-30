@@ -14,7 +14,7 @@
 //! against Chiaro and against the member offsets in the compiled SPIR-V
 //! (`tests/composite_uniform_layouts.rs`).
 
-use knorke_math::Vec3;
+use knorke_math::LinearRgba;
 use knorke_math::uniform_block;
 
 use crate::binding_layout::{LayoutBuilder, LightLayout, LightSampler as S, LightUniform as U};
@@ -160,8 +160,8 @@ pub struct CompositeParamsInput<'a> {
     /// The frame has a glow buffer: `Some(true)` if its format is `*_SRGB`.
     pub glow: Option<bool>,
     /// Ambient plus the directional lights not drawn per pixel; in direction mode the pure
-    /// ambient.
-    pub ambient: Vec3,
+    /// ambient. Alpha is ignored (the block's w is 1).
+    pub ambient: LinearRgba,
     /// The composite adds the specular buffer (exact material mode).
     pub use_specular: bool,
     /// Direction material mode: the direction sums are in the detail slot.
@@ -227,7 +227,7 @@ impl CompositeParams {
             use_light_buffer: u32::from(i.light_buffer),
             use_glow: u32::from(i.glow.is_some()),
             decode_glow: u32::from(i.glow == Some(false) && srgb_input),
-            ambient: [i.ambient.x, i.ambient.y, i.ambient.z, 1.0],
+            ambient: [i.ambient.r, i.ambient.g, i.ambient.b, 1.0],
             glow_from_scene: u32::from(settings.glow.color == GlowColor::Scene),
             glow_scale: settings.glow.scale,
             use_specular: u32::from(i.use_specular),
@@ -386,7 +386,7 @@ mod tests {
             scene_format_is_srgb: false,
             light_buffer: true,
             glow: None,
-            ambient: Vec3::new(0.1, 0.2, 0.3),
+            ambient: LinearRgba::rgb(0.1, 0.2, 0.3),
             use_specular: false,
             direction: false,
             surface_buffer: false,

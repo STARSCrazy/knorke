@@ -19,7 +19,7 @@ mod demo_scene;
 mod iso_night;
 
 use demo_scene::{DemoFrames, H, OUT, Scene, W};
-use knorke_gpu::test_support::{sampled_rgba8, with_chiaro_pack};
+use knorke_gpu::test_support::{sampled_rgba8, with_shader_packs};
 use knorke_integration::layers::{Layer, LayerSet};
 use knorke_light2d::frame_warnings::Warning;
 use knorke_light2d::light::{LightDesc, LightType, MaskMode};
@@ -78,7 +78,7 @@ fn set_walls(scene: &mut Scene, ids: &[knorke_light2d::ObstacleId], opacity: f32
 /// (`unshadowed_lights`).
 #[test]
 fn a_lamp_beyond_a_rows_reach_warns() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         iso_night::with_demo("hard", 44, "", |demo| {
             demo.with_frames(gpu, pack, &iso_night::settings, &mut |f| {
                 drop_patterns(&mut f.scene);
@@ -122,7 +122,7 @@ fn a_lamp_beyond_a_rows_reach_warns() {
 /// moon takes its shadow from the map.
 #[test]
 fn pattern_obstacles_are_runs_of_the_row() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         iso_night::with_demo("hard", 44, "", |demo| {
             demo.with_frames(gpu, pack, &iso_night::settings, &mut |f| {
                 let (_, with) = f.frame();
@@ -166,7 +166,7 @@ fn pattern_obstacles_are_runs_of_the_row() {
 /// row. Behind the walls the picture lies between the frames with opaque walls and without them.
 #[test]
 fn half_transparent_walls_are_runs_of_the_row() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         iso_night::with_demo("hard", 44, "", |demo| {
             demo.with_frames(gpu, pack, &iso_night::settings, &mut |f| {
                 let walls = drop_patterns(&mut f.scene);
@@ -214,7 +214,7 @@ fn half_transparent_walls_are_runs_of_the_row() {
 /// window tilted, and as a projector mask. `KNORKE_ROWS_OUT=<dir>` writes the window's light.
 #[test]
 fn the_hall_window_is_a_row_light() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         for (variant, hud) in [("hard", 44), ("plain", 45)] {
             iso_night::with_demo(variant, hud, "", |demo| {
                 demo.with_frames(gpu, pack, &iso_night::settings, &mut |f| {
@@ -296,7 +296,7 @@ fn the_hall_window_is_a_row_light() {
 /// `gpu_light2d_scenes`, `minimal_normal_map`, bit-identical.)
 #[test]
 fn a_frame_without_surface_buffer_draws_row_lights() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         iso_night::with_demo("hard", 44, "", |demo| {
             demo.with_frames(gpu, pack, &iso_night::settings, &mut |f| {
                 f.skip = LayerSet::of(Layer::Surface).with(Layer::Material);
@@ -316,7 +316,7 @@ fn a_frame_without_surface_buffer_draws_row_lights() {
 /// normal", measures the same squares against the reference).
 #[test]
 fn a_sprite_mask_casts_row_shadows() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         iso_night::with_demo("hard", 44, "", |demo| {
             demo.with_frames(gpu, pack, &iso_night::settings, &mut |f| {
                 let (plain, _) = f.frame();
@@ -348,7 +348,7 @@ fn a_sprite_mask_casts_row_shadows() {
 /// that of a plan that builds every row and map.
 #[test]
 fn rows_are_built_only_when_lamp_or_mask_change() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         iso_night::with_demo("hard", 44, "", |demo| {
             demo.with_frames(gpu, pack, &iso_night::settings, &mut |f| {
                 drop_patterns(&mut f.scene);
@@ -482,7 +482,7 @@ fn every_variant_draws_the_picture_of_a_new_plan() {
         ("cutaway", 44, "_cutaway"),
         ("grade_crt", 44, ""),
     ];
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         for (variant, hud, suffix) in variants {
             iso_night::with_demo(variant, hud, suffix, |demo| {
                 demo.with_frames(gpu, pack, &iso_night::settings, &mut |f| {
@@ -530,7 +530,7 @@ fn demo_projection() -> knorke_light2d::Projection {
 /// so is it moved far outside. Each picture is that of a plan that builds every row and map.
 #[test]
 fn pattern_and_partial_obstacles_keep_the_suns_map() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         iso_night::with_demo("hard", 44, "", |demo| {
             demo.with_frames(gpu, pack, &iso_night::settings, &mut |f| {
                 // Sun maps, built whole, updated, texels drawn.

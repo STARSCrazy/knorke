@@ -43,7 +43,7 @@ use crate::rows::{MAX_ROWS, RowLight, RowSpace, light_suits, row_key, row_span};
 use crate::settings::LightSettings;
 use crate::shadow::{MaskAnchor, OcclusionDomain};
 use crate::{LightStore, Projection};
-use knorke_math::{Vec3, det};
+use knorke_math::{LinearRgba, Vec3, det};
 use std::borrow::Cow;
 
 use crate::light_math::DEG_TO_RAD;
@@ -201,11 +201,12 @@ pub struct LightList {
     /// One-sided rect lights facing away from all they could reach (E51), not drawn.
     pub facing_away_lights: u32,
 
-    /// Ambient plus every enabled directional light that is not in `directional`.
-    pub ambient: Vec3,
+    /// Ambient plus every enabled directional light that is not in `directional`; alpha is
+    /// ignored.
+    pub ambient: LinearRgba,
     /// The directional part of `ambient` alone (the flat directional sum), summed beside it, not
-    /// as a difference.
-    pub directional_ambient: Vec3,
+    /// as a difference. Alpha is ignored.
+    pub directional_ambient: LinearRgba,
 }
 
 impl LightList {
@@ -225,7 +226,7 @@ impl LightList {
         self.unreachable_lights = 0;
         self.facing_away_lights = 0;
 
-        self.directional_ambient = Vec3::ZERO;
+        self.directional_ambient = LinearRgba::BLACK;
     }
 }
 
@@ -234,8 +235,8 @@ impl LightList {
 pub struct AnimatedLight<'a> {
     /// The stored light, or the copy turned by a beacon.
     pub stored: Cow<'a, StoredLight>,
-    /// Description colour times the animation's colour.
-    pub color: Vec3,
+    /// Description colour times the animation's colour; alpha is ignored.
+    pub color: LinearRgba,
     /// Intensity times the animation's intensity and the flicker.
     pub strength: f32,
 }
@@ -260,12 +261,13 @@ pub fn animate_light<'a>(
     if let (Some(id), Some(animations)) = (d.animation, animations) {
         let a = animations.sample(Some(id), time, d.animation_offset, seed);
         out.strength *= a.intensity;
-        out.color = Vec3::new(
-            out.color.x * a.color.x,
-            out.color.y * a.color.y,
-            out.color.z * a.color.z,
+        out.color = LinearRgba::new(
+            out.color.r * a.color.r,
+            out.color.g * a.color.g,
+            out.color.b * a.color.b,
+            out.color.a,
         );
-        let peak = det::max(det::max(out.color.x, out.color.y), out.color.z);
+        let peak = det::max(det::max(out.color.r, out.color.g), out.color.b);
         if out.strength * peak <= 0.0 {
             return None;
         }
@@ -345,9 +347,9 @@ pub fn make_gpu_light(
     let mut g = GpuLight {
         position_radius: [pos.x, pos.y, z, d.radius],
         color_falloff: [
-            light.color.x * light.strength,
-            light.color.y * light.strength,
-            light.color.z * light.strength,
+            light.color.r * light.strength,
+            light.color.g * light.strength,
+            light.color.b * light.strength,
             d.falloff,
         ],
         direction_type: [
@@ -408,7 +410,7 @@ pub fn make_gpu_light(
 /// `tan(elevation) * hypot(Lx, Ly) / |m|` per texel at that elevation.
 fn make_directional(
     stored: &StoredLight,
-    color: Vec3,
+    color: LinearRgba,
     strength: f32,
     p: &Projection,
     domain: &OcclusionDomain,
@@ -441,9 +443,9 @@ fn make_directional(
         rise = 0.5 * (top - bottom) * ground / m;
     }
     g.color = [
-        color.x * strength,
-        color.y * strength,
-        color.z * strength,
+        color.r * strength,
+        color.g * strength,
+        color.b * strength,
         0.0, // set by the caller
     ];
     g.world = [lx, ly, lz, d.specular];
@@ -520,9 +522,12 @@ pub fn collect_lights(
                 out.directional_shadows += u32::from(shadows);
                 continue;
             }
-            let lit = Vec3::new(color.x * strength, color.y * strength, color.z * strength);
-            out.ambient += lit;
-            out.directional_ambient += lit;
+            let lit = [color.r * strength, color.g * strength, color.b * strength];
+            for c in [&mut out.ambient, &mut out.directional_ambient] {
+                c.r += lit[0];
+                c.g += lit[1];
+                c.b += lit[2];
+            }
             continue;
         }
         // Only the ground disc of radius sqrt(r^2 - z^2) can receive light. With a surface

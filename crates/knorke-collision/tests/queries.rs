@@ -2,7 +2,7 @@
 //! and corner cases.
 
 use knorke_collision::{Body, Filter, GridWorld, Query, Shape, Target, WALLS};
-use knorke_math::{Aabb2, Circle, Ray2, Vec2};
+use knorke_math::{Aabb2, Circle, GridFrame, Ray2, Vec2};
 
 fn v(x: f32, y: f32) -> Vec2 {
     Vec2::new(x, y)
@@ -10,7 +10,7 @@ fn v(x: f32, y: f32) -> Vec2 {
 
 /// 10 × 10, one wall column at x = 5 (y 0..=7), one wall cell at (2, 2).
 fn world() -> GridWorld {
-    let mut w = GridWorld::new(10, 10, 1.0);
+    let mut w = GridWorld::new(10, 10, GridFrame::UNIT);
     for y in 0..=7 {
         w.set_wall([5, y], true);
     }

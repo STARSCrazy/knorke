@@ -4,14 +4,14 @@
 
 use knorke_collision::{Body, Filter, GridWorld, Query, Shape};
 use knorke_contract_tests::counting_alloc::{Counting, allocations};
-use knorke_math::{Circle, Ray2, Vec2};
+use knorke_math::{Circle, GridFrame, Ray2, Vec2};
 
 #[global_allocator]
 static GLOBAL: Counting = Counting;
 
 #[test]
 fn collision_steady_state_allocates_nothing() {
-    let mut w = GridWorld::new(32, 32, 1.0);
+    let mut w = GridWorld::new(32, 32, GridFrame::UNIT);
     for y in 4..28 {
         w.set_wall([16, y], true);
     }

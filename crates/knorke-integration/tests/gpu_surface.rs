@@ -10,7 +10,8 @@
 
 use std::path::PathBuf;
 
-use knorke_gpu::test_support::{read_texture, spirv, with_chiaro_pack};
+use knorke_gpu::ShaderPacks;
+use knorke_gpu::test_support::{read_texture, spirv, with_shader_packs};
 use knorke_gpu::{CommandBuffer, Gpu, ShaderLibrary};
 use knorke_integration::layers::{LAYER_TARGETS, Layer, LayerSet, Layers};
 use knorke_integration::surface::{SURFACE_NOT_PREPARED, SurfaceBatch};
@@ -39,8 +40,8 @@ struct Rig<'d> {
 }
 
 impl<'d> Rig<'d> {
-    fn new(gpu: Gpu<'d>, pack: &[u8]) -> Self {
-        let shaders = ShaderLibrary::new(gpu, pack.to_vec()).unwrap();
+    fn new(gpu: Gpu<'d>, pack: &ShaderPacks) -> Self {
+        let shaders = ShaderLibrary::from_packs(gpu, pack.clone()).unwrap();
         Self {
             gpu,
             batch: SurfaceBatch::new(gpu, &shaders).unwrap(),
@@ -124,7 +125,7 @@ fn demo_box(g: &mut SurfaceGeometry, x0: f32, y0: f32, x1: f32, y1: f32, top: f3
 
 #[test]
 fn a_box_equals_the_demo_gradient_building_bytes_exact() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let mut rig = Rig::new(gpu, pack);
         let boxes = [
             boxed(0.0, 0.0, 6.0, 4.0, 5.0),
@@ -153,7 +154,7 @@ fn a_box_equals_the_demo_gradient_building_bytes_exact() {
 
 #[test]
 fn a_wall_faces_the_viewer_and_every_pixel_holds_its_height() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let mut rig = Rig::new(gpu, pack);
         let (a, b) = (Vec3::new(-4.0, 2.0, 0.0), Vec3::new(4.0, 2.0, 0.0));
         let (mut ab, mut ba) = (SurfaceGeometry::new(), SurfaceGeometry::new());
@@ -188,7 +189,7 @@ fn a_wall_faces_the_viewer_and_every_pixel_holds_its_height() {
 
 #[test]
 fn floor_and_quad_encode_height_and_normal_exactly() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let mut rig = Rig::new(gpu, pack);
         let xy = [(-3.0, -3.0), (3.0, -3.0), (3.0, 3.0), (-3.0, 3.0)];
         let mut floor = SurfaceGeometry::new();
@@ -226,7 +227,7 @@ fn floor_and_quad_encode_height_and_normal_exactly() {
 
 #[test]
 fn one_geometry_draws_in_painters_order() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let mut rig = Rig::new(gpu, pack);
         let (a, b) = (Vec3::new(-6.0, 1.0, 0.0), Vec3::new(6.0, 1.0, 0.0));
         let floor = [(-8.0, -6.0), (8.0, -6.0), (8.0, 6.0), (-8.0, 6.0)]
@@ -256,7 +257,7 @@ fn one_geometry_draws_in_painters_order() {
 
 #[test]
 fn errors_for_an_unprepared_batch_and_a_missing_surface_layer() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let mut rig = Rig::new(gpu, pack);
         let mut g = SurfaceGeometry::new();
         g.push_boxes(&ISO, STEP, &[boxed(0.0, 0.0, 2.0, 2.0, 1.0)])

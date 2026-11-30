@@ -145,6 +145,12 @@ pub struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
+    /// Most elements of a length-prefixed sequence that may decode from zero bytes each
+    /// (`Vec<()>`, or a type whose [`SnapshotValue::MIN_ENCODED_LEN`] is 0 and that wrote
+    /// nothing). Every other element consumes input, so the remaining bytes bound the work;
+    /// without this cap a crafted length of 2^32 would loop billions of times on no data.
+    pub const MAX_EMPTY_ELEMENTS: usize = 1 << 24;
+
     /// Reads from `data`.
     pub fn new(data: &'a [u8]) -> Self {
         Self { data, pos: 0 }
@@ -188,14 +194,54 @@ impl<'a> Reader<'a> {
         out: &mut Vec<T>,
     ) -> Result<(), SnapshotError> {
         let n = self.get_len()?;
+        self.check_len(n, T::MIN_ENCODED_LEN)?;
         out.truncate(n);
+        let mut empty = 0;
         for v in out.iter_mut() {
+            let before = self.remaining();
             v.get_into(self)?;
+            self.count_empty(&mut empty, T::MIN_ENCODED_LEN, before)?;
         }
         let missing = n - out.len();
         out.reserve(missing.min(self.remaining()));
         for _ in 0..missing {
+            let before = self.remaining();
             out.push(self.get()?);
+            self.count_empty(&mut empty, T::MIN_ENCODED_LEN, before)?;
+        }
+        Ok(())
+    }
+
+    /// Rejects a sequence length `n` whose elements, at least `min_encoded_len` bytes each,
+    /// cannot fit the remaining bytes. Call it right after [`get_len`](Self::get_len) when
+    /// reading a sequence by hand.
+    #[inline]
+    pub fn check_len(&self, n: usize, min_encoded_len: usize) -> Result<(), SnapshotError> {
+        if min_encoded_len > 0 && n > self.remaining() / min_encoded_len {
+            Err(SnapshotError::Invalid(
+                "knorke.types: length exceeds the remaining bytes",
+            ))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Counts an element that consumed no bytes (only possible if `min_encoded_len` is 0)
+    /// and fails once more than [`MAX_EMPTY_ELEMENTS`](Self::MAX_EMPTY_ELEMENTS) did.
+    #[inline]
+    fn count_empty(
+        &self,
+        empty: &mut usize,
+        min_encoded_len: usize,
+        before: usize,
+    ) -> Result<(), SnapshotError> {
+        if min_encoded_len == 0 && self.remaining() == before {
+            *empty += 1;
+            if *empty > Self::MAX_EMPTY_ELEMENTS {
+                return Err(SnapshotError::Invalid(
+                    "knorke.types: too many elements without data",
+                ));
+            }
         }
         Ok(())
     }
@@ -335,6 +381,10 @@ pub fn restore<S: Snapshot + ?Sized>(
 
 /// A value that can be written into and read from a snapshot.
 pub trait SnapshotValue: Sized {
+    /// Lower bound of the bytes [`put`](Self::put) writes for any value. Readers use it to
+    /// reject sequence lengths that cannot fit the data. 0 (the default) means "unknown or
+    /// possibly empty"; a wrong, too large value rejects valid snapshots.
+    const MIN_ENCODED_LEN: usize = 0;
     /// Writes the value.
     fn put(&self, w: &mut Writer<'_>);
     /// Reads a value.
@@ -349,6 +399,7 @@ pub trait SnapshotValue: Sized {
 macro_rules! le_value {
     ($($t:ty),+) => {$(
         impl SnapshotValue for $t {
+            const MIN_ENCODED_LEN: usize = size_of::<$t>();
             #[inline]
             fn put(&self, w: &mut Writer<'_>) { w.put_bytes(&self.to_le_bytes()); }
             #[inline]
@@ -369,6 +420,7 @@ le_value!(u8, u16, u32, u64, i8, i16, i32, i64);
 macro_rules! float_value {
     ($($t:ty => $bits:ty, $nan:expr);+ $(;)?) => {$(
         impl SnapshotValue for $t {
+            const MIN_ENCODED_LEN: usize = size_of::<$t>();
             #[inline]
             fn put(&self, w: &mut Writer<'_>) {
                 let bits: $bits = if self.is_nan() { $nan } else { self.to_bits() };
@@ -387,6 +439,7 @@ float_value! {
 }
 
 impl SnapshotValue for bool {
+    const MIN_ENCODED_LEN: usize = 1;
     fn put(&self, w: &mut Writer<'_>) {
         w.put(&(*self as u8));
     }
@@ -394,7 +447,7 @@ impl SnapshotValue for bool {
         match r.get::<u8>()? {
             0 => Ok(false),
             1 => Ok(true),
-            _ => Err(SnapshotError::Invalid("bool must be 0 or 1")),
+            _ => Err(SnapshotError::Invalid("knorke.types: bool must be 0 or 1")),
         }
     }
 }
@@ -407,6 +460,7 @@ impl SnapshotValue for () {
 }
 
 impl<T: SnapshotValue> SnapshotValue for Option<T> {
+    const MIN_ENCODED_LEN: usize = 1;
     fn put(&self, w: &mut Writer<'_>) {
         match self {
             None => w.put(&0u8),
@@ -420,12 +474,15 @@ impl<T: SnapshotValue> SnapshotValue for Option<T> {
         match r.get::<u8>()? {
             0 => Ok(None),
             1 => Ok(Some(r.get()?)),
-            _ => Err(SnapshotError::Invalid("option tag must be 0 or 1")),
+            _ => Err(SnapshotError::Invalid(
+                "knorke.types: option tag must be 0 or 1",
+            )),
         }
     }
 }
 
 impl<A: SnapshotValue, B: SnapshotValue> SnapshotValue for (A, B) {
+    const MIN_ENCODED_LEN: usize = A::MIN_ENCODED_LEN + B::MIN_ENCODED_LEN;
     fn put(&self, w: &mut Writer<'_>) {
         self.0.put(w);
         self.1.put(w);
@@ -436,6 +493,7 @@ impl<A: SnapshotValue, B: SnapshotValue> SnapshotValue for (A, B) {
 }
 
 impl<T: SnapshotValue + Default + Copy, const N: usize> SnapshotValue for [T; N] {
+    const MIN_ENCODED_LEN: usize = T::MIN_ENCODED_LEN * N;
     fn put(&self, w: &mut Writer<'_>) {
         for v in self {
             v.put(w);
@@ -451,6 +509,7 @@ impl<T: SnapshotValue + Default + Copy, const N: usize> SnapshotValue for [T; N]
 }
 
 impl<T: SnapshotValue> SnapshotValue for Vec<T> {
+    const MIN_ENCODED_LEN: usize = 4;
     fn put(&self, w: &mut Writer<'_>) {
         w.put_slice(self);
     }
@@ -468,6 +527,7 @@ impl<T: SnapshotValue> SnapshotValue for Vec<T> {
 macro_rules! tuple_newtype_value {
     ($($t:ident),+) => {$(
         impl SnapshotValue for $t {
+            const MIN_ENCODED_LEN: usize = 8;
             fn put(&self, w: &mut Writer<'_>) {
                 w.put(&self.0);
             }
@@ -479,23 +539,30 @@ macro_rules! tuple_newtype_value {
 }
 tuple_newtype_value!(Tick, Seed, Revision, Checksum);
 impl SnapshotValue for Generation {
+    const MIN_ENCODED_LEN: usize = 4;
     fn put(&self, w: &mut Writer<'_>) {
         w.put(&self.get());
     }
     fn get(r: &mut Reader<'_>) -> Result<Self, SnapshotError> {
-        Generation::new(r.get()?).ok_or(SnapshotError::Invalid("generation must not be zero"))
+        Generation::new(r.get()?).ok_or(SnapshotError::Invalid(
+            "knorke.types: generation must not be zero",
+        ))
     }
 }
 impl<T: ?Sized> SnapshotValue for Handle<T> {
+    const MIN_ENCODED_LEN: usize = 8;
     fn put(&self, w: &mut Writer<'_>) {
         w.put(&self.to_bits());
     }
     fn get(r: &mut Reader<'_>) -> Result<Self, SnapshotError> {
-        Handle::from_bits(r.get()?).ok_or(SnapshotError::Invalid("handle with zero generation"))
+        Handle::from_bits(r.get()?).ok_or(SnapshotError::Invalid(
+            "knorke.types: handle with zero generation",
+        ))
     }
 }
 
 impl SnapshotValue for BitSet {
+    const MIN_ENCODED_LEN: usize = 4;
     fn put(&self, w: &mut Writer<'_>) {
         w.put_slice(self.words());
     }
@@ -510,6 +577,7 @@ impl SnapshotValue for BitSet {
 }
 
 impl<T: SnapshotValue> SnapshotValue for Slots<T> {
+    const MIN_ENCODED_LEN: usize = 5;
     fn put(&self, w: &mut Writer<'_>) {
         self.snapshot_put(w);
     }
@@ -524,6 +592,7 @@ impl<T: SnapshotValue> SnapshotValue for Slots<T> {
 }
 
 impl<K: ?Sized, V: SnapshotValue> SnapshotValue for HandleMap<K, V> {
+    const MIN_ENCODED_LEN: usize = 4;
     fn put(&self, w: &mut Writer<'_>) {
         self.snapshot_put(w);
     }
@@ -538,6 +607,7 @@ impl<K: ?Sized, V: SnapshotValue> SnapshotValue for HandleMap<K, V> {
 }
 
 impl<E: SnapshotValue> SnapshotValue for EventQueue<E> {
+    const MIN_ENCODED_LEN: usize = 16;
     fn put(&self, w: &mut Writer<'_>) {
         self.snapshot_put(w);
     }
@@ -552,6 +622,7 @@ impl<E: SnapshotValue> SnapshotValue for EventQueue<E> {
 }
 
 impl<C: SnapshotValue> SnapshotValue for CommandBuffer<C> {
+    const MIN_ENCODED_LEN: usize = 4;
     fn put(&self, w: &mut Writer<'_>) {
         w.put_slice(self.pending());
     }
@@ -654,6 +725,7 @@ macro_rules! by_tag {
         $( $tag:literal => $v:ident $( ( $($a:ident),+ $(,)? ) )? $( { $($f:ident),+ $(,)? } )? ),+ $(,)?
     } );+ $(;)?) => {$(
         impl $crate::SnapshotValue for $t {
+            const MIN_ENCODED_LEN: usize = 1;
             fn put(&self, w: &mut $crate::Writer<'_>) {
                 match self {
                     $( Self::$v $( ( $($a),+ ) )? $( { $($f),+ } )? => {
@@ -942,5 +1014,33 @@ mod tests {
         assert!(bool::get(&mut Reader::new(&[2])).is_err());
         assert!(<Generation as SnapshotValue>::get(&mut Reader::new(&[0, 0, 0, 0])).is_err());
         assert!(Option::<u8>::get(&mut Reader::new(&[7])).is_err());
+    }
+
+    #[test]
+    fn crafted_lengths_are_rejected_without_looping() {
+        let huge = u32::MAX.to_le_bytes();
+        // Elements with data: the length cannot fit the 4 bytes that follow.
+        let mut bytes = huge.to_vec();
+        bytes.extend_from_slice(&[0; 4]);
+        let too_long = Some(SnapshotError::Invalid(
+            "knorke.types: length exceeds the remaining bytes",
+        ));
+        assert_eq!(Reader::new(&bytes).get::<Vec<u16>>().err(), too_long);
+        assert_eq!(Reader::new(&bytes).get::<Vec<Option<u8>>>().err(), too_long);
+        assert_eq!(Reader::new(&bytes).get::<Slots<u8>>().err(), too_long);
+        // Zero-sized elements: capped instead of 2^32 empty reads.
+        let empty = Some(SnapshotError::Invalid(
+            "knorke.types: too many elements without data",
+        ));
+        assert_eq!(Reader::new(&huge).get::<Vec<()>>().err(), empty);
+        assert_eq!(Reader::new(&huge).get::<Vec<Vec<()>>>().err(), too_long);
+        // Legal: up to the cap, and lengths that fit.
+        let cap = u32::try_from(Reader::MAX_EMPTY_ELEMENTS).unwrap();
+        let ok = Reader::new(&cap.to_le_bytes()).get::<Vec<()>>().unwrap();
+        assert_eq!(ok.len(), Reader::MAX_EMPTY_ELEMENTS);
+        assert_eq!(
+            Reader::new(&[2, 0, 0, 0, 1, 0, 2, 0]).get::<Vec<u16>>(),
+            Ok(alloc::vec![1, 2])
+        );
     }
 }

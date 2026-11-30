@@ -10,7 +10,7 @@ use knorke_contract_tests::parity::{ParityBudget, compare_rgba8};
 use knorke_gpu::sys::gpu::{
     SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
 };
-use knorke_gpu::test_support::{expected_bytes, sampled_rgba8, texture, with_chiaro_pack};
+use knorke_gpu::test_support::{expected_bytes, sampled_rgba8, texture, with_shader_packs};
 use knorke_gpu::{CommandBuffer, DownloadBuffer};
 use knorke_integration::light2d::{Light2dFrame, Light2dRenderer, Light2dSettings};
 use knorke_light2d::light::{Height, LightDesc, LightType};
@@ -20,7 +20,7 @@ use knorke_light2d::pattern_store::{PatternDesc, Sheet, SheetFormat, raw_id};
 use knorke_light2d::projection::Projection;
 use knorke_light2d::settings::LightSettings;
 use knorke_light2d::{LightStore, NoResources, ObstacleStore, PatternStore};
-use knorke_math::{At, Vec2, Vec3};
+use knorke_math::{At, LinearRgba, Vec2, Vec3};
 use knorke_post::settings::PostSettings;
 
 const W: u32 = 96;
@@ -121,8 +121,8 @@ fn height_scene(
 
 #[test]
 fn pattern_scene_matches_chiaro_through_light2d_renderer() {
-    with_chiaro_pack(|gpu, pack| {
-        let mut renderer = Light2dRenderer::new(gpu, pack.to_vec()).unwrap();
+    with_shader_packs(|gpu, pack| {
+        let mut renderer = Light2dRenderer::new(gpu, pack.clone()).unwrap();
         let (mut patterns, mut obstacles, mut lights) =
             (PatternStore::new(), ObstacleStore::new(), LightStore::new());
         height_scene(&mut patterns, &mut obstacles, &mut lights);
@@ -139,7 +139,7 @@ fn pattern_scene_matches_chiaro_through_light2d_renderer() {
         let frame = Light2dFrame::new(scene.texture_ref(), target.texture_ref(), &projection);
         let settings = Light2dSettings {
             light: LightSettings {
-                ambient: Vec3::new(0.03, 0.03, 0.04),
+                ambient: LinearRgba::rgb(0.03, 0.03, 0.04),
                 ..LightSettings::default()
             },
             post: PostSettings::default(),

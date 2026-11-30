@@ -22,7 +22,7 @@ static GLOBAL: Counting = Counting;
 #[test]
 fn post_parameter_blocks_allocate_nothing() {
     let projection = Projection {
-        origin: Vec2::new(0.0, 0.0),
+        origin: knorke_math::At::new(Vec2::new(0.0, 0.0)),
         x_axis: Vec2::new(1.0, 0.0),
         y_axis: Vec2::new(0.0, 1.0),
         z_axis: Vec2::new(0.0, 0.0),

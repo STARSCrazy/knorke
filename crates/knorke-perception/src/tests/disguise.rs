@@ -37,7 +37,7 @@ fn disguise_holds() {
     let mut a = Awareness::default();
     let mut cues = 0;
     for now in 1..=500 {
-        for pc in check(now, &e, &agent(at(2, 0), 200), &mut a) {
+        for pc in check(Tick(now), &e, &agent(at(2, 0), 200), &mut a) {
             assert!(pc.disguised);
             assert_eq!(bits(&pc) & 1, 0);
             assert_ne!(pc.event, PerceptKind::SeenThrough);
@@ -67,9 +67,9 @@ fn disguise_holds_random_sequences() {
         let n = 1 + rng.below(4) as usize;
         let mut aware = vec![Awareness::default(); n];
         let mut attention = Attention::default();
-        let mut now = rng.below(1000) as u32;
+        let mut now = Tick(rng.below(1000));
         for _ in 0..40 {
-            now = now.wrapping_add(rng.below(5) as u32);
+            now = now.after(rng.below(5));
             let mut e = eye(&p);
             e.facing = rng.below(256) as u8;
             e.stats.reaction_ticks = rng.below(3) as u16;
@@ -109,7 +109,7 @@ fn disguise_holds_random_sequences() {
                     None,
                     Some(&mut aware[i]),
                     &mut out,
-                    seq,
+                    Seed(seq),
                 ));
             } else if pick == 0 {
                 let i = rng.below(n as u64) as usize;
@@ -173,7 +173,7 @@ fn see_through_when_on() {
     let mut through = Vec::new();
     let mut first_one = None;
     for now in 1..=80 {
-        for pc in check(now, &e, &t, &mut a) {
+        for pc in check(Tick(now), &e, &t, &mut a) {
             if pc.event == PerceptKind::SeenThrough {
                 through.push(now);
             }
@@ -190,14 +190,14 @@ fn see_through_when_on() {
     assert_eq!(through, [12 + 32]);
     assert_eq!(first_one, Some(44));
     assert!(a.seen_through());
-    let out = check(81, &e, &t, &mut a);
+    let out = check(Tick(81), &e, &t, &mut a);
     assert!(!out.last().unwrap().disguised);
     assert_eq!(out.last().unwrap().cues, 3);
     // Until reset: disguised again from the start.
     a.reset();
     assert_eq!(a, Awareness::default());
     for now in 82..=100 {
-        for pc in check(now, &e, &t, &mut a) {
+        for pc in check(Tick(now), &e, &t, &mut a) {
             assert!(pc.disguised);
             assert_eq!(bits(&pc) & 1, 0);
         }
@@ -211,10 +211,10 @@ fn disguise_zero_breaks_at_once() {
     e.disguise = hides_one(None);
     let mut a = Awareness::default();
     for now in 1..=12 {
-        check(now, &e, &agent(at(2, 0), 200), &mut a);
+        check(Tick(now), &e, &agent(at(2, 0), 200), &mut a);
     }
     assert_eq!(a.stage(), 2);
-    let out = check(13, &e, &agent(at(2, 0), 0), &mut a);
+    let out = check(Tick(13), &e, &agent(at(2, 0), 0), &mut a);
     assert!(out.iter().all(|p| !p.disguised));
     assert!(has(&out, PerceptKind::Cues { new: 1 }));
     assert!(!a.seen_through(), "no see-through, just no disguise");

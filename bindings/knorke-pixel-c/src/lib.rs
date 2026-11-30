@@ -5,22 +5,42 @@
 //! Origin: pixelraum @ 81927d8, `src/capi.rs` (MIT); ported 1:1, only the imports and the palette
 //! flag (knorke-render has no `has_palette`) changed. Mirrors `include/pixelraum.h` exactly; keep
 //! both in sync. The API is frozen until `knorke-abi` (plan 17.1).
-// FFI boundary (ADR 0005): every `unsafe fn` here takes C pointers whose validity the caller
-// promises as documented in the header; the bodies only turn non-null pointers into references
-// or slices of the documented length.
+//!
+//! # Safety
+//!
+//! Every `unsafe` `pr_*` function relies on the contract of `include/pixelraum.h`; the
+//! `// SAFETY:` comments below refer to its points:
+//!
+//! 1. a renderer or grid pointer is NULL or was returned by `pr_renderer_create` /
+//!    `pr_grid_create` and not yet passed to the matching destroy function;
+//! 2. a pointer to an input struct is NULL or points to an initialised value of that type
+//!    (`pr_set_options`: at least its `struct_size` field, see there);
+//! 3. an output pointer is NULL or valid for writing one value of its type;
+//! 4. an array pointer that comes with a count or size is NULL or points to at least that many
+//!    initialised elements (`w * h * 4` bytes RGBA, `w * h` palette indices or mask bytes,
+//!    `count * 3` palette bytes, `count` vertices, particles or frame ids, 3 floats for a
+//!    vector);
+//! 5. during the call no other thread uses the same renderer or grid, and no argument points
+//!    into memory another argument owns (an output struct does not live inside the renderer).
+//!
+//! The bodies check NULL and sizes and otherwise only turn pointers into references or slices
+//! of the documented length; what the contract promises cannot be checked here.
+// FFI boundary (ADR 0005): unsafe code is allowed in this crate only; every unsafe operation
+// sits in its own `unsafe` block with a `// SAFETY:` comment (enforced by the lint table).
 #![allow(unsafe_code)]
+// The `pr_*` functions share one contract (module docs above) instead of a `# Safety`
+// section each.
 #![allow(
     clippy::missing_safety_doc,
     non_camel_case_types,
     missing_docs,
-    clippy::too_many_arguments,
-    unsafe_op_in_unsafe_fn
+    clippy::too_many_arguments
 )]
 
 use knorke_integration::daylight::DayCycle;
 use knorke_integration::pixel::prelude::{
-    self as px, Camera, Cell, GridMap, NearFade, Options, PointLight, Renderer, Sprite, Sun,
-    Texture, Vec3, Vertex, Wall,
+    self as px, Camera, Cell, DoorMode, GridMap, NearFade, Options, PointLight, Renderer, Sprite,
+    Srgba8, Sun, Texture, Vec3, Vertex, Wall,
     particles::{Emitter, Particle},
 };
 use std::slice;
@@ -70,12 +90,12 @@ impl From<Options> for PR_Options {
     fn from(o: Options) -> Self {
         PR_Options {
             struct_size: std::mem::size_of::<PR_Options>() as u32,
-            background: o.background,
+            background: o.background.to_rgb_u32(),
             light_levels: o.light_levels as i32,
             fog_start: o.fog_start,
             fog_end: o.fog_end,
             fog_min: o.fog_min,
-            fog_color: o.fog_color,
+            fog_color: o.fog_color.to_rgb_u32(),
             sun_dir: o.sun_dir,
             sun_strength: o.sun_strength,
             quantize: o.quantize as i32,
@@ -85,7 +105,7 @@ impl From<Options> for PR_Options {
             outlines: o.outlines as i32,
             outline_depth: o.outline_depth,
             outline_normal: o.outline_normal,
-            outline_color: o.outline_color,
+            outline_color: o.outline_color.to_rgb_u32(),
             pick: o.pick as i32,
             draw_distance: o.draw_distance,
             texture_lod: o.texture_lod as i32,
@@ -109,12 +129,12 @@ impl From<Options> for PR_Options {
 impl From<PR_Options> for Options {
     fn from(o: PR_Options) -> Self {
         Options {
-            background: o.background,
+            background: Srgba8::from_rgb_u32(o.background),
             light_levels: o.light_levels.max(0) as u32,
             fog_start: o.fog_start,
             fog_end: o.fog_end,
             fog_min: o.fog_min,
-            fog_color: o.fog_color,
+            fog_color: Srgba8::from_rgb_u32(o.fog_color),
             sun_dir: o.sun_dir,
             sun_strength: o.sun_strength,
             quantize: o.quantize != 0,
@@ -124,7 +144,7 @@ impl From<PR_Options> for Options {
             outlines: o.outlines != 0,
             outline_depth: o.outline_depth,
             outline_normal: o.outline_normal,
-            outline_color: o.outline_color,
+            outline_color: Srgba8::from_rgb_u32(o.outline_color),
             // The C interface keeps flat outlines (ABI unchanged).
             outline_mix: 1.0,
             pick: o.pick != 0,
@@ -184,7 +204,7 @@ impl From<&Wall> for PR_Wall {
             alpha: w.alpha,
             back_texture: w.back_texture,
             leaf_texture: w.leaf_texture,
-            door_mode: w.door_mode,
+            door_mode: w.door_mode as i32,
             leaf_u0: w.leaf_u0,
             leaf_u1: w.leaf_u1,
             leaf_top: w.leaf_top,
@@ -201,7 +221,11 @@ impl From<&PR_Wall> for Wall {
             alpha: w.alpha,
             back_texture: w.back_texture,
             leaf_texture: w.leaf_texture,
-            door_mode: w.door_mode,
+            // PR_DOOR_* 0..4; other numbers open like PR_DOOR_UP, as they always did
+            door_mode: usize::try_from(w.door_mode)
+                .ok()
+                .and_then(DoorMode::from_index)
+                .unwrap_or_default(),
             leaf_u0: w.leaf_u0,
             leaf_u1: w.leaf_u1,
             leaf_top: w.leaf_top,
@@ -280,8 +304,14 @@ pub struct PR_GridHit {
 pub struct PR_Renderer(Renderer, bool, bool);
 pub struct PR_Grid(GridMap);
 
+/// The renderer behind `p`, or None for NULL.
+///
+/// # Safety
+///
+/// `p` is NULL or a live renderer that nothing else uses for `'a` (contract points 1 and 5).
 unsafe fn r<'a>(p: *mut PR_Renderer) -> Option<&'a mut Renderer> {
-    p.as_mut().map(|x| &mut x.0)
+    // SAFETY: guaranteed by the caller, see above.
+    unsafe { p.as_mut() }.map(|x| &mut x.0)
 }
 
 #[unsafe(no_mangle)]
@@ -308,13 +338,16 @@ pub extern "C" fn pr_renderer_create(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pr_renderer_destroy(p: *mut PR_Renderer) {
     if !p.is_null() {
-        drop(Box::from_raw(p));
+        // SAFETY: `p` came from `Box::into_raw` in `pr_renderer_create` and is destroyed only
+        // once (contract point 1).
+        drop(unsafe { Box::from_raw(p) });
     }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pr_renderer_resize(p: *mut PR_Renderer, width: i32, height: i32) -> i32 {
-    match r(p) {
+    // SAFETY: `p` is NULL or a live renderer (contract points 1 and 5).
+    match unsafe { r(p) } {
         Some(x) if width > 0 && height > 0 => x.resize(width as usize, height as usize) as i32,
         _ => 0,
     }
@@ -322,35 +355,49 @@ pub unsafe extern "C" fn pr_renderer_resize(p: *mut PR_Renderer, width: i32, hei
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pr_default_options(out: *mut PR_Options) {
-    if let Some(o) = out.as_mut() {
+    // SAFETY: `out` is NULL or writable (contract points 3 and 5).
+    if let Some(o) = unsafe { out.as_mut() } {
         *o = Options::default().into();
     }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pr_set_options(p: *mut PR_Renderer, o: *const PR_Options) -> i32 {
-    let (Some(x), Some(o)) = (r(p), o.as_ref()) else {
+    // SAFETY: `p` is NULL or a live renderer (contract points 1 and 5).
+    let Some(x) = (unsafe { r(p) }) else {
         return 0;
     };
+    if o.is_null() {
+        return 0;
+    }
     // read only the size field first: a caller with an older/newer struct may have passed fewer bytes
-    let size = std::ptr::read_unaligned(o as *const PR_Options as *const u32);
+    // SAFETY: `o` is not NULL and points to a `PR_Options` of some version, which starts with
+    // its `u32` size field (contract point 2).
+    let size = unsafe { std::ptr::read_unaligned(o as *const u32) };
     if size as usize != std::mem::size_of::<PR_Options>() {
         return 0;
     }
-    x.options = (*o).into();
+    // SAFETY: the size field says the caller passed a whole `PR_Options` of this version
+    // (contract point 2).
+    x.options = unsafe { *o }.into();
     1
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pr_get_options(p: *mut PR_Renderer, out: *mut PR_Options) {
-    if let (Some(x), Some(o)) = (r(p), out.as_mut()) {
+    // SAFETY: `p` is NULL or a live renderer, `out` is NULL or writable (contract points 1, 3 and
+    // 5).
+    if let (Some(x), Some(o)) = (unsafe { r(p) }, unsafe { out.as_mut() }) {
         *o = x.options.into();
     }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pr_set_palette(p: *mut PR_Renderer, rgb: *const u8, count: i32) -> i32 {
-    let Some(pr) = p.as_mut() else { return 0 };
+    // SAFETY: `p` is NULL or a live renderer (contract points 1 and 5).
+    let Some(pr) = (unsafe { p.as_mut() }) else {
+        return 0;
+    };
     if rgb.is_null() || count <= 0 {
         pr.2 = false;
         return pr.0.set_palette(&[]) as i32;
@@ -358,13 +405,20 @@ pub unsafe extern "C" fn pr_set_palette(p: *mut PR_Renderer, rgb: *const u8, cou
     if count > 256 {
         return 0;
     }
+    // SAFETY: `rgb` is not NULL and 1 <= count <= 256; it points to `count * 3` bytes
+    // (contract point 4).
     let ok =
-        pr.0.set_palette(slice::from_raw_parts(rgb, count as usize * 3));
+        pr.0.set_palette(unsafe { slice::from_raw_parts(rgb, count as usize * 3) });
     // a rejected palette leaves the old one in place, as in knorke-render
     pr.2 |= ok;
     ok as i32
 }
 
+/// A texture from `w * h` RGBA pixels, or None for NULL or bad sizes.
+///
+/// # Safety
+///
+/// `rgba` is NULL or points to `w * h * 4` bytes (contract point 4).
 unsafe fn texture_rgba(w: i32, h: i32, rgba: *const u8) -> Option<Texture> {
     if w <= 0 || h <= 0 || rgba.is_null() {
         return None;
@@ -372,10 +426,18 @@ unsafe fn texture_rgba(w: i32, h: i32, rgba: *const u8) -> Option<Texture> {
     Texture::from_rgba(
         w as usize,
         h as usize,
-        slice::from_raw_parts(rgba, (w * h * 4) as usize),
+        // SAFETY: `rgba` is not NULL and w, h > 0; the caller guarantees the length.
+        unsafe { slice::from_raw_parts(rgba, (w * h * 4) as usize) },
     )
 }
 
+/// A texture from `w * h` palette indices and `n` RGB palette entries, or None for NULL or bad
+/// sizes.
+///
+/// # Safety
+///
+/// `px` is NULL or points to `w * h` bytes, `pal` is NULL or points to `n * 3` bytes (contract
+/// point 4).
 unsafe fn texture_indexed(
     w: i32,
     h: i32,
@@ -390,8 +452,10 @@ unsafe fn texture_indexed(
     Texture::from_indexed(
         w as usize,
         h as usize,
-        slice::from_raw_parts(px, (w * h) as usize),
-        slice::from_raw_parts(pal, n as usize * 3),
+        // SAFETY: `px` is not NULL and w, h > 0; the caller guarantees `w * h` bytes.
+        unsafe { slice::from_raw_parts(px, (w * h) as usize) },
+        // SAFETY: `pal` is not NULL and 1 <= n <= 256; the caller guarantees `n * 3` bytes.
+        unsafe { slice::from_raw_parts(pal, n as usize * 3) },
         if (0..256).contains(&transp) {
             Some(transp as u8)
         } else {
@@ -407,7 +471,9 @@ pub unsafe extern "C" fn pr_texture_rgba(
     h: i32,
     rgba: *const u8,
 ) -> i32 {
-    match (r(p), texture_rgba(w, h, rgba)) {
+    // SAFETY: `p` is NULL or a live renderer, `rgba` is NULL or holds `w * h * 4` bytes
+    // (contract points 1, 4 and 5).
+    match (unsafe { r(p) }, unsafe { texture_rgba(w, h, rgba) }) {
         (Some(x), Some(t)) => x.add_texture(t),
         _ => -1,
     }
@@ -424,8 +490,11 @@ pub unsafe extern "C" fn pr_texture_indexed(
     transparent_index: i32,
 ) -> i32 {
     match (
-        r(p),
-        texture_indexed(w, h, pixels, palette_rgb, palette_count, transparent_index),
+        // SAFETY: `p` is NULL or a live renderer (contract points 1 and 5).
+        unsafe { r(p) },
+        // SAFETY: the pixel and palette pointers hold the sizes passed with them (contract
+        // point 4).
+        unsafe { texture_indexed(w, h, pixels, palette_rgb, palette_count, transparent_index) },
     ) {
         (Some(x), Some(t)) => x.add_texture(t),
         _ => -1,
@@ -440,7 +509,9 @@ pub unsafe extern "C" fn pr_texture_update_rgba(
     h: i32,
     rgba: *const u8,
 ) -> i32 {
-    match (r(p), texture_rgba(w, h, rgba)) {
+    // SAFETY: `p` is NULL or a live renderer, `rgba` is NULL or holds `w * h * 4` bytes
+    // (contract points 1, 4 and 5).
+    match (unsafe { r(p) }, unsafe { texture_rgba(w, h, rgba) }) {
         (Some(x), Some(t)) => x.replace_texture(id, t) as i32,
         _ => 0,
     }
@@ -458,8 +529,11 @@ pub unsafe extern "C" fn pr_texture_update_indexed(
     transparent_index: i32,
 ) -> i32 {
     match (
-        r(p),
-        texture_indexed(w, h, pixels, palette_rgb, palette_count, transparent_index),
+        // SAFETY: `p` is NULL or a live renderer (contract points 1 and 5).
+        unsafe { r(p) },
+        // SAFETY: the pixel and palette pointers hold the sizes passed with them (contract
+        // point 4).
+        unsafe { texture_indexed(w, h, pixels, palette_rgb, palette_count, transparent_index) },
     ) {
         (Some(x), Some(t)) => x.replace_texture(id, t) as i32,
         _ => 0,
@@ -478,8 +552,11 @@ pub unsafe extern "C" fn pr_texture_add_level_indexed(
     transparent_index: i32,
 ) -> i32 {
     match (
-        r(p),
-        texture_indexed(w, h, pixels, palette_rgb, palette_count, transparent_index),
+        // SAFETY: `p` is NULL or a live renderer (contract points 1 and 5).
+        unsafe { r(p) },
+        // SAFETY: the pixel and palette pointers hold the sizes passed with them (contract
+        // point 4).
+        unsafe { texture_indexed(w, h, pixels, palette_rgb, palette_count, transparent_index) },
     ) {
         (Some(x), Some(t)) => x.add_texture_level(id, t) as i32,
         _ => 0,
@@ -487,6 +564,11 @@ pub unsafe extern "C" fn pr_texture_add_level_indexed(
 }
 
 /// Mask slice of `w * h` bytes, or None for a null pointer; Err for bad sizes.
+///
+/// # Safety
+///
+/// `mask` is NULL or points to `w * h` bytes that stay unchanged for `'a` (contract points 4
+/// and 5).
 unsafe fn mask_arg<'a>(mask: *const u8, w: i32, h: i32) -> Result<Option<&'a [u8]>, ()> {
     if mask.is_null() {
         return Ok(None);
@@ -494,10 +576,10 @@ unsafe fn mask_arg<'a>(mask: *const u8, w: i32, h: i32) -> Result<Option<&'a [u8
     if w <= 0 || h <= 0 {
         return Err(());
     }
-    Ok(Some(std::slice::from_raw_parts(
-        mask,
-        w as usize * h as usize,
-    )))
+    // SAFETY: `mask` is not NULL and w, h > 0; the caller guarantees the length.
+    Ok(Some(unsafe {
+        std::slice::from_raw_parts(mask, w as usize * h as usize)
+    }))
 }
 
 #[unsafe(no_mangle)]
@@ -508,7 +590,8 @@ pub unsafe extern "C" fn pr_texture_set_contour(
     w: i32,
     h: i32,
 ) -> i32 {
-    pr_texture_set_level_contour(p, id, 0, mask, w, h)
+    // SAFETY: same arguments and contract as this function.
+    unsafe { pr_texture_set_level_contour(p, id, 0, mask, w, h) }
 }
 
 #[unsafe(no_mangle)]
@@ -520,7 +603,8 @@ pub unsafe extern "C" fn pr_texture_set_level_contour(
     w: i32,
     h: i32,
 ) -> i32 {
-    let Some(x) = r(p) else { return 0 };
+    // SAFETY: `p` is NULL or a live renderer (contract points 1 and 5).
+    let Some(x) = (unsafe { r(p) }) else { return 0 };
     if level < 0 {
         return 0;
     }
@@ -535,7 +619,8 @@ pub unsafe extern "C" fn pr_texture_set_level_contour(
     if !mask.is_null() && (w as usize != lt.width || h as usize != lt.height) {
         return 0;
     }
-    match mask_arg(mask, w, h) {
+    // SAFETY: `mask` is NULL or holds `w * h` bytes (contract point 4).
+    match unsafe { mask_arg(mask, w, h) } {
         Ok(m) => x.set_texture_level_contour(id, level as usize, m) as i32,
         Err(()) => 0,
     }
@@ -547,7 +632,8 @@ pub unsafe extern "C" fn pr_texture_contour_auto(
     id: i32,
     strength: f32,
 ) -> i32 {
-    match r(p) {
+    // SAFETY: `p` is NULL or a live renderer (contract points 1 and 5).
+    match unsafe { r(p) } {
         Some(x) => x.texture_contour_auto(id, strength) as i32,
         None => 0,
     }
@@ -555,14 +641,17 @@ pub unsafe extern "C" fn pr_texture_contour_auto(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pr_set_sky(p: *mut PR_Renderer, texture: i32, repeats: f32) {
-    if let Some(x) = r(p) {
+    // SAFETY: `p` is NULL or a live renderer (contract points 1 and 5).
+    if let Some(x) = unsafe { r(p) } {
         x.set_sky(texture, repeats);
     }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pr_begin(p: *mut PR_Renderer, cam: *const PR_Camera) {
-    if let (Some(pr), Some(c)) = (p.as_mut(), cam.as_ref()) {
+    // SAFETY: `p` is NULL or a live renderer, `cam` is NULL or initialised (contract points 1, 2
+    // and 5).
+    if let (Some(pr), Some(c)) = (unsafe { p.as_mut() }, unsafe { cam.as_ref() }) {
         pr.1 = true;
         pr.0.begin(&Camera {
             position: Vec3::new(c.x, c.y, c.z),
@@ -578,14 +667,17 @@ pub unsafe extern "C" fn pr_begin(p: *mut PR_Renderer, cam: *const PR_Camera) {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pr_draw_grid(p: *mut PR_Renderer, g: *const PR_Grid) {
-    if let (Some(x), Some(g)) = (r(p), g.as_ref()) {
+    // SAFETY: `p` is NULL or a live renderer, `g` is NULL or a live grid (contract points 1 and 5).
+    if let (Some(x), Some(g)) = (unsafe { r(p) }, unsafe { g.as_ref() }) {
         x.draw_grid(&g.0);
     }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pr_draw_sprite(p: *mut PR_Renderer, s: *const PR_Sprite) {
-    if let (Some(x), Some(s)) = (r(p), s.as_ref()) {
+    // SAFETY: `p` is NULL or a live renderer, `s` is NULL or initialised (contract points 1, 2 and
+    // 5).
+    if let (Some(x), Some(s)) = (unsafe { r(p) }, unsafe { s.as_ref() }) {
         x.draw_sprite(&Sprite {
             position: Vec3::new(s.x, s.y, s.z),
             width: s.width,
@@ -610,12 +702,14 @@ pub unsafe extern "C" fn pr_draw_triangles(
     light: f32,
     cull: i32,
 ) {
-    if let Some(x) = r(p)
+    // SAFETY: `p` is NULL or a live renderer (contract points 1 and 5).
+    if let Some(x) = unsafe { r(p) }
         && !verts.is_null()
         && count > 0
     {
         x.draw_triangles(
-            slice::from_raw_parts(verts, count as usize),
+            // SAFETY: `verts` is not NULL and points to `count` > 0 vertices (contract point 4).
+            unsafe { slice::from_raw_parts(verts, count as usize) },
             texture,
             light,
             cull != 0,
@@ -648,10 +742,12 @@ pub struct PR_Light {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pr_set_sun(p: *mut PR_Renderer, sun: *const PR_Sun) {
-    if let Some(x) = r(p) {
-        x.set_sun(sun.as_ref().map(|s| Sun {
+    // SAFETY: `p` is NULL or a live renderer (contract points 1 and 5).
+    if let Some(x) = unsafe { r(p) } {
+        // SAFETY: `sun` is NULL or initialised (contract point 2).
+        x.set_sun(unsafe { sun.as_ref() }.map(|s| Sun {
             dir: Vec3::new(s.dir[0], s.dir[1], s.dir[2]),
-            color: s.color,
+            color: Srgba8::from_rgb_u32(s.color),
             strength: s.strength,
             shadows: s.shadows != 0,
         }));
@@ -660,8 +756,9 @@ pub unsafe extern "C" fn pr_set_sun(p: *mut PR_Renderer, sun: *const PR_Sun) {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pr_set_ambient(p: *mut PR_Renderer, color: u32, strength: f32) {
-    if let Some(x) = r(p) {
-        x.set_ambient(color, strength);
+    // SAFETY: `p` is NULL or a live renderer (contract points 1 and 5).
+    if let Some(x) = unsafe { r(p) } {
+        x.set_ambient(Srgba8::from_rgb_u32(color), strength);
     }
 }
 
@@ -694,14 +791,14 @@ impl From<DayCycle> for PR_DayCycle {
             twilight: c.twilight,
             max_elevation: c.max_elevation,
             noon_side: c.noon_side,
-            sun_low: c.sun_low,
-            sun_high: c.sun_high,
+            sun_low: c.sun_low.to_rgb_u32(),
+            sun_high: c.sun_high.to_rgb_u32(),
             sun_strength: c.sun_strength,
-            moon: c.moon,
+            moon: c.moon.to_rgb_u32(),
             moon_strength: c.moon_strength,
-            ambient_night: c.ambient_night.0,
+            ambient_night: c.ambient_night.0.to_rgb_u32(),
             ambient_night_strength: c.ambient_night.1,
-            ambient_day: c.ambient_day.0,
+            ambient_day: c.ambient_day.0.to_rgb_u32(),
             ambient_day_strength: c.ambient_day.1,
             shadows: c.shadows as i32,
         }
@@ -715,14 +812,19 @@ impl From<&PR_DayCycle> for DayCycle {
             day_length: c.day_length,
             twilight: c.twilight,
             max_elevation: c.max_elevation,
+            // Not in the frozen C struct (ADR 0024): no limit, as before.
+            min_elevation: 0.0,
             noon_side: c.noon_side,
-            sun_low: c.sun_low,
-            sun_high: c.sun_high,
+            sun_low: Srgba8::from_rgb_u32(c.sun_low),
+            sun_high: Srgba8::from_rgb_u32(c.sun_high),
             sun_strength: c.sun_strength,
-            moon: c.moon,
+            moon: Srgba8::from_rgb_u32(c.moon),
             moon_strength: c.moon_strength,
-            ambient_night: (c.ambient_night, c.ambient_night_strength),
-            ambient_day: (c.ambient_day, c.ambient_day_strength),
+            ambient_night: (
+                Srgba8::from_rgb_u32(c.ambient_night),
+                c.ambient_night_strength,
+            ),
+            ambient_day: (Srgba8::from_rgb_u32(c.ambient_day), c.ambient_day_strength),
             shadows: c.shadows != 0,
         }
     }
@@ -730,7 +832,8 @@ impl From<&PR_DayCycle> for DayCycle {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pr_default_day_cycle(out: *mut PR_DayCycle) {
-    if let Some(o) = out.as_mut() {
+    // SAFETY: `out` is NULL or writable (contract points 3 and 5).
+    if let Some(o) = unsafe { out.as_mut() } {
         *o = DayCycle::default().into();
     }
 }
@@ -743,7 +846,9 @@ pub unsafe extern "C" fn pr_set_daylight(
     c: *const PR_DayCycle,
     minute: f32,
 ) -> f32 {
-    let (Some(x), Some(c)) = (r(p), c.as_ref()) else {
+    // SAFETY: `p` is NULL or a live renderer, `c` is NULL or initialised (contract points 1, 2 and
+    // 5).
+    let (Some(x), Some(c)) = (unsafe { r(p) }, unsafe { c.as_ref() }) else {
         return -1.0;
     };
     let light = DayCycle::from(c).at(minute);
@@ -770,7 +875,8 @@ pub unsafe extern "C" fn pr_near_fade(
     y: f32,
     z: f32,
 ) -> f32 {
-    let (Some(c), Some(f)) = (cam.as_ref(), f.as_ref()) else {
+    // SAFETY: `cam` is NULL or initialised, `f` is NULL or initialised (contract point 2).
+    let (Some(c), Some(f)) = (unsafe { cam.as_ref() }, unsafe { f.as_ref() }) else {
         return 1.0;
     };
     let cam = Camera {
@@ -789,14 +895,16 @@ pub unsafe extern "C" fn pr_near_fade(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pr_set_sky_tint(p: *mut PR_Renderer, color: u32, strength: f32) {
-    if let Some(x) = r(p) {
-        x.set_sky_tint(color, strength);
+    // SAFETY: `p` is NULL or a live renderer (contract points 1 and 5).
+    if let Some(x) = unsafe { r(p) } {
+        x.set_sky_tint(Srgba8::from_rgb_u32(color), strength);
     }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pr_set_time(p: *mut PR_Renderer, time: f64) {
-    if let Some(x) = r(p) {
+    // SAFETY: `p` is NULL or a live renderer (contract points 1 and 5).
+    if let Some(x) = unsafe { r(p) } {
         x.set_time(time);
     }
 }
@@ -842,7 +950,7 @@ fn emitter_from_c(e: &PR_Emitter) -> Emitter {
         rate: e.rate,
         speed: e.speed,
         size: e.size,
-        color: e.color,
+        color: Srgba8::from_rgb_u32(e.color),
         texture: e.texture,
         wind: [e.wind_x, e.wind_z],
         seed: e.seed,
@@ -855,18 +963,20 @@ pub unsafe extern "C" fn pr_draw_particles(
     list: *const PR_Particle,
     count: i32,
 ) {
-    let Some(x) = r(p) else { return };
+    // SAFETY: `p` is NULL or a live renderer (contract points 1 and 5).
+    let Some(x) = (unsafe { r(p) }) else { return };
     if list.is_null() || count <= 0 {
         return;
     }
     // only the first PARTICLE_BUDGET can be drawn; draw_particles counts the rest as dropped
     // (pixelraum counted them here; knorke-render keeps drop_particles private)
-    let ps: Vec<Particle> = slice::from_raw_parts(list, count as usize)
+    // SAFETY: `list` is not NULL and points to `count` > 0 particles (contract point 4).
+    let ps: Vec<Particle> = unsafe { slice::from_raw_parts(list, count as usize) }
         .iter()
         .map(|q| Particle {
             position: Vec3::new(q.x, q.y, q.z),
             size: q.size,
-            color: q.color,
+            color: Srgba8::from_rgb_u32(q.color),
             texture: q.texture,
             flags: q.flags,
             alpha: q.alpha,
@@ -878,7 +988,9 @@ pub unsafe extern "C" fn pr_draw_particles(
 /// Persistent emitter; id >= 0, or -1 on a bad pointer or when ids are used up.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pr_emitter_create(p: *mut PR_Renderer, e: *const PR_Emitter) -> i32 {
-    let (Some(x), Some(e)) = (r(p), e.as_ref()) else {
+    // SAFETY: `p` is NULL or a live renderer, `e` is NULL or initialised (contract points 1, 2 and
+    // 5).
+    let (Some(x), Some(e)) = (unsafe { r(p) }, unsafe { e.as_ref() }) else {
         return -1;
     };
     let id = x.create_emitter(emitter_from_c(e));
@@ -892,7 +1004,9 @@ pub unsafe extern "C" fn pr_emitter_create(p: *mut PR_Renderer, e: *const PR_Emi
 /// 1 = changed, 0 = unknown id or bad pointer.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pr_emitter_set(p: *mut PR_Renderer, id: i32, e: *const PR_Emitter) -> i32 {
-    let (Some(x), Some(e)) = (r(p), e.as_ref()) else {
+    // SAFETY: `p` is NULL or a live renderer, `e` is NULL or initialised (contract points 1, 2 and
+    // 5).
+    let (Some(x), Some(e)) = (unsafe { r(p) }, unsafe { e.as_ref() }) else {
         return 0;
     };
     (id >= 0 && x.set_emitter(id as u32, emitter_from_c(e))) as i32
@@ -901,22 +1015,25 @@ pub unsafe extern "C" fn pr_emitter_set(p: *mut PR_Renderer, id: i32, e: *const 
 /// 1 = removed, 0 = unknown id or bad pointer.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pr_emitter_destroy(p: *mut PR_Renderer, id: i32) -> i32 {
-    let Some(x) = r(p) else { return 0 };
+    // SAFETY: `p` is NULL or a live renderer (contract points 1 and 5).
+    let Some(x) = (unsafe { r(p) }) else { return 0 };
     (id >= 0 && x.destroy_emitter(id as u32)) as i32
 }
 
 /// Between pr_begin and pr_end; grid NULL = no indoor culling of rain and snow.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pr_draw_emitters(p: *mut PR_Renderer, g: *const PR_Grid) {
-    if let Some(x) = r(p) {
-        x.draw_emitters(g.as_ref().map(|g| &g.0));
+    // SAFETY: `p` is NULL or a live renderer (contract points 1 and 5).
+    if let Some(x) = unsafe { r(p) } {
+        // SAFETY: `g` is NULL or a live grid (contract points 1 and 5).
+        x.draw_emitters(unsafe { g.as_ref() }.map(|g| &g.0));
     }
 }
 
 fn light_from_c(l: &PR_Light) -> PointLight {
     PointLight {
         pos: Vec3::new(l.x, l.y, l.z),
-        color: l.color,
+        color: Srgba8::from_rgb_u32(l.color),
         strength: l.strength,
         radius: l.radius,
         flicker: l.flicker,
@@ -928,7 +1045,9 @@ fn light_from_c(l: &PR_Light) -> PointLight {
 /// Persistent light; id >= 0, or -1 on a bad pointer or when ids are used up.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pr_light_create(p: *mut PR_Renderer, light: *const PR_Light) -> i32 {
-    let (Some(x), Some(l)) = (r(p), light.as_ref()) else {
+    // SAFETY: `p` is NULL or a live renderer, `light` is NULL or initialised (contract points 1, 2
+    // and 5).
+    let (Some(x), Some(l)) = (unsafe { r(p) }, unsafe { light.as_ref() }) else {
         return -1;
     };
     let id = x.create_light(light_from_c(l));
@@ -942,7 +1061,9 @@ pub unsafe extern "C" fn pr_light_create(p: *mut PR_Renderer, light: *const PR_L
 /// 1 = changed, 0 = unknown id or bad pointer.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pr_light_set(p: *mut PR_Renderer, id: i32, light: *const PR_Light) -> i32 {
-    let (Some(x), Some(l)) = (r(p), light.as_ref()) else {
+    // SAFETY: `p` is NULL or a live renderer, `light` is NULL or initialised (contract points 1, 2
+    // and 5).
+    let (Some(x), Some(l)) = (unsafe { r(p) }, unsafe { light.as_ref() }) else {
         return 0;
     };
     (id >= 0 && x.set_light(id as u32, light_from_c(l))) as i32
@@ -951,7 +1072,8 @@ pub unsafe extern "C" fn pr_light_set(p: *mut PR_Renderer, id: i32, light: *cons
 /// 1 = removed, 0 = unknown id or bad pointer.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pr_light_destroy(p: *mut PR_Renderer, id: i32) -> i32 {
-    let Some(x) = r(p) else { return 0 };
+    // SAFETY: `p` is NULL or a live renderer (contract points 1 and 5).
+    let Some(x) = (unsafe { r(p) }) else { return 0 };
     (id >= 0 && x.destroy_light(id as u32)) as i32
 }
 
@@ -968,12 +1090,14 @@ pub unsafe extern "C" fn pr_draw_triangles_ex(
     alpha: f32,
     blend: i32,
 ) {
-    if let Some(x) = r(p)
+    // SAFETY: `p` is NULL or a live renderer (contract points 1 and 5).
+    if let Some(x) = unsafe { r(p) }
         && !verts.is_null()
         && count > 0
     {
         x.draw_triangles_ex(
-            slice::from_raw_parts(verts, count as usize),
+            // SAFETY: `verts` is not NULL and points to `count` > 0 vertices (contract point 4).
+            unsafe { slice::from_raw_parts(verts, count as usize) },
             texture,
             light,
             cull != 0,
@@ -987,7 +1111,8 @@ pub unsafe extern "C" fn pr_draw_triangles_ex(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pr_end(p: *mut PR_Renderer) {
-    if let Some(pr) = p.as_mut() {
+    // SAFETY: `p` is NULL or a live renderer (contract points 1 and 5).
+    if let Some(pr) = unsafe { p.as_mut() } {
         pr.0.end();
         pr.1 = false;
     }
@@ -995,12 +1120,14 @@ pub unsafe extern "C" fn pr_end(p: *mut PR_Renderer) {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pr_pixels_rgba(p: *mut PR_Renderer) -> *const u8 {
-    r(p).map_or(std::ptr::null(), |x| x.rgba().as_ptr())
+    // SAFETY: `p` is NULL or a live renderer (contract points 1 and 5).
+    unsafe { r(p) }.map_or(std::ptr::null(), |x| x.rgba().as_ptr())
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pr_pixels_indexed(p: *mut PR_Renderer) -> *const u8 {
-    match p.as_mut() {
+    // SAFETY: `p` is NULL or a live renderer (contract points 1 and 5).
+    match unsafe { p.as_mut() } {
         Some(pr) if pr.2 => pr.0.indexed().as_ptr(),
         _ => std::ptr::null(),
     }
@@ -1008,20 +1135,26 @@ pub unsafe extern "C" fn pr_pixels_indexed(p: *mut PR_Renderer) -> *const u8 {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pr_depth(p: *mut PR_Renderer) -> *const f32 {
-    r(p).map_or(std::ptr::null(), |x| x.depth().as_ptr())
+    // SAFETY: `p` is NULL or a live renderer (contract points 1 and 5).
+    unsafe { r(p) }.map_or(std::ptr::null(), |x| x.depth().as_ptr())
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pr_normals(p: *mut PR_Renderer) -> *const f32 {
-    r(p).map_or(std::ptr::null(), |x| x.normals().as_ptr())
+    // SAFETY: `p` is NULL or a live renderer (contract points 1 and 5).
+    unsafe { r(p) }.map_or(std::ptr::null(), |x| x.normals().as_ptr())
 }
 
 /// 1 = something drawn under (x, y) in the last frame (needs options.pick); `out` is zeroed otherwise.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pr_pick(p: *mut PR_Renderer, x: i32, y: i32, out: *mut PR_Pick) -> i32 {
-    let Some(out) = out.as_mut() else { return 0 };
+    // SAFETY: `out` is NULL or writable (contract points 3 and 5).
+    let Some(out) = (unsafe { out.as_mut() }) else {
+        return 0;
+    };
     *out = PR_Pick::default();
-    let Some(k) = r(p).and_then(|r| r.pick(x, y)) else {
+    // SAFETY: `p` is NULL or a live renderer (contract points 1 and 5).
+    let Some(k) = unsafe { r(p) }.and_then(|r| r.pick(x, y)) else {
         return 0;
     };
     *out = PR_Pick {
@@ -1037,7 +1170,7 @@ pub unsafe extern "C" fn pr_pick(p: *mut PR_Renderer, x: i32, y: i32, out: *mut 
         nx: k.normal.x,
         ny: k.normal.y,
         nz: k.normal.z,
-        part: k.part,
+        part: k.part.bits().into(),
         level: k.level,
     };
     1
@@ -1055,9 +1188,13 @@ pub struct PR_Stats {
 /// Counters of the last pr_end; 1 = ok, 0 on a NULL pointer (`out` zeroed when given).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pr_stats(p: *mut PR_Renderer, out: *mut PR_Stats) -> i32 {
-    let Some(out) = out.as_mut() else { return 0 };
+    // SAFETY: `out` is NULL or writable (contract points 3 and 5).
+    let Some(out) = (unsafe { out.as_mut() }) else {
+        return 0;
+    };
     *out = PR_Stats::default();
-    let Some(x) = r(p) else { return 0 };
+    // SAFETY: `p` is NULL or a live renderer (contract points 1 and 5).
+    let Some(x) = (unsafe { r(p) }) else { return 0 };
     let s = x.stats();
     *out = PR_Stats {
         dropped_fragments: s.dropped_fragments,
@@ -1077,14 +1214,25 @@ pub unsafe extern "C" fn pr_grid_raycast(
     max_dist: f32,
     out: *mut PR_GridHit,
 ) -> i32 {
-    let Some(out) = out.as_mut() else { return 0 };
+    // SAFETY: `out` is NULL or writable (contract points 3 and 5).
+    let Some(out) = (unsafe { out.as_mut() }) else {
+        return 0;
+    };
     *out = PR_GridHit::default();
-    let Some(g) = g.as_ref() else { return 0 };
+    // SAFETY: `g` is NULL or a live grid (contract points 1 and 5).
+    let Some(g) = (unsafe { g.as_ref() }) else {
+        return 0;
+    };
     if origin.is_null() || dir.is_null() {
         return 0;
     }
-    let o = slice::from_raw_parts(origin, 3);
-    let d = slice::from_raw_parts(dir, 3);
+    // SAFETY: `origin` and `dir` are not NULL and point to 3 floats each (contract point 4).
+    let (o, d) = unsafe {
+        (
+            slice::from_raw_parts(origin, 3),
+            slice::from_raw_parts(dir, 3),
+        )
+    };
     let Some(h) = g.0.raycast(
         Vec3::new(o[0], o[1], o[2]),
         Vec3::new(d[0], d[1], d[2]),
@@ -1101,7 +1249,7 @@ pub unsafe extern "C" fn pr_grid_raycast(
         x: h.point.x,
         y: h.point.y,
         z: h.point.z,
-        part: h.part,
+        part: h.part.bits().into(),
         level: h.level,
     };
     1
@@ -1136,7 +1284,8 @@ pub extern "C" fn pr_grid_create(
 /// Storeys of the grid (as given to pr_grid_create); 0 for NULL.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pr_grid_levels(g: *const PR_Grid) -> i32 {
-    g.as_ref().map_or(0, |g| g.0.levels as i32)
+    // SAFETY: `g` is NULL or a live grid (contract points 1 and 5).
+    unsafe { g.as_ref() }.map_or(0, |g| g.0.levels as i32)
 }
 
 /// The cell (x, z, level) or None for out-of-range indices.
@@ -1150,20 +1299,24 @@ fn grid_cell_mut(g: &mut PR_Grid, x: i32, z: i32, level: i32) -> Option<&mut Cel
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pr_grid_destroy(g: *mut PR_Grid) {
     if !g.is_null() {
-        drop(Box::from_raw(g));
+        // SAFETY: `g` came from `Box::into_raw` in `pr_grid_create` and is destroyed only once
+        // (contract point 1).
+        drop(unsafe { Box::from_raw(g) });
     }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pr_default_wall(out: *mut PR_Wall) {
-    if let Some(o) = out.as_mut() {
+    // SAFETY: `out` is NULL or writable (contract points 3 and 5).
+    if let Some(o) = unsafe { out.as_mut() } {
         *o = (&Wall::default()).into();
     }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pr_default_cell(out: *mut PR_Cell) {
-    if let Some(o) = out.as_mut() {
+    // SAFETY: `out` is NULL or writable (contract points 3 and 5).
+    if let Some(o) = unsafe { out.as_mut() } {
         *o = cell_to_c(&Cell::default());
     }
 }
@@ -1190,7 +1343,8 @@ pub unsafe extern "C" fn pr_grid_set_cell(
     level: i32,
     c: *const PR_Cell,
 ) -> i32 {
-    let (Some(g), Some(c)) = (g.as_mut(), c.as_ref()) else {
+    // SAFETY: `g` is NULL or a live grid, `c` is NULL or initialised (contract points 1, 2 and 5).
+    let (Some(g), Some(c)) = (unsafe { g.as_mut() }, unsafe { c.as_ref() }) else {
         return 0;
     };
     match grid_cell_mut(g, x, z, level) {
@@ -1220,7 +1374,8 @@ pub unsafe extern "C" fn pr_grid_get_cell(
     level: i32,
     out: *mut PR_Cell,
 ) -> i32 {
-    let (Some(g), Some(o)) = (g.as_ref(), out.as_mut()) else {
+    // SAFETY: `g` is NULL or a live grid, `out` is NULL or writable (contract points 1, 3 and 5).
+    let (Some(g), Some(o)) = (unsafe { g.as_ref() }, unsafe { out.as_mut() }) else {
         return 0;
     };
     if level < 0 {
@@ -1245,7 +1400,10 @@ pub unsafe extern "C" fn pr_grid_set_wall(
     texture: i32,
     open: f32,
 ) -> i32 {
-    let Some(g) = g.as_mut() else { return 0 };
+    // SAFETY: `g` is NULL or a live grid (contract points 1 and 5).
+    let Some(g) = (unsafe { g.as_mut() }) else {
+        return 0;
+    };
     if !(0..4).contains(&side) {
         return 0;
     }
@@ -1269,17 +1427,25 @@ pub unsafe extern "C" fn pr_texture_anim(
     count: i32,
     fps: f32,
 ) -> i32 {
-    let Some(x) = r(p) else { return -1 };
+    // SAFETY: `p` is NULL or a live renderer (contract points 1 and 5).
+    let Some(x) = (unsafe { r(p) }) else {
+        return -1;
+    };
     if frames.is_null() || count <= 0 {
         return -1;
     }
-    x.add_texture_anim(std::slice::from_raw_parts(frames, count as usize), fps)
+    // SAFETY: `frames` is not NULL and points to `count` > 0 ids (contract point 4).
+    x.add_texture_anim(
+        unsafe { std::slice::from_raw_parts(frames, count as usize) },
+        fps,
+    )
 }
 
 /// Scroll speed of texture `id` in texture coordinates per second; 1 = ok, 0 = unknown id.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pr_texture_scroll(p: *mut PR_Renderer, id: i32, du: f32, dv: f32) -> i32 {
-    match r(p) {
+    // SAFETY: `p` is NULL or a live renderer (contract points 1 and 5).
+    match unsafe { r(p) } {
         Some(x) => x.set_texture_scroll(id, du, dv) as i32,
         None => 0,
     }
@@ -1332,7 +1498,9 @@ fn backdrop_from_c(b: &PR_Backdrop) -> px::Backdrop {
 /// Persistent background layer; id >= 0, or -1 on a bad pointer, an invalid backdrop or when ids are used up.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pr_backdrop_create(p: *mut PR_Renderer, b: *const PR_Backdrop) -> i32 {
-    let (Some(x), Some(b)) = (r(p), b.as_ref()) else {
+    // SAFETY: `p` is NULL or a live renderer, `b` is NULL or initialised (contract points 1, 2 and
+    // 5).
+    let (Some(x), Some(b)) = (unsafe { r(p) }, unsafe { b.as_ref() }) else {
         return -1;
     };
     match x.create_backdrop(backdrop_from_c(b)) {
@@ -1352,7 +1520,9 @@ pub unsafe extern "C" fn pr_backdrop_set(
     id: i32,
     b: *const PR_Backdrop,
 ) -> i32 {
-    let (Some(x), Some(b)) = (r(p), b.as_ref()) else {
+    // SAFETY: `p` is NULL or a live renderer, `b` is NULL or initialised (contract points 1, 2 and
+    // 5).
+    let (Some(x), Some(b)) = (unsafe { r(p) }, unsafe { b.as_ref() }) else {
         return 0;
     };
     (id >= 0 && x.set_backdrop(id as u32, backdrop_from_c(b))) as i32
@@ -1361,7 +1531,8 @@ pub unsafe extern "C" fn pr_backdrop_set(
 /// 1 = removed, 0 = unknown id or bad pointer.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pr_backdrop_destroy(p: *mut PR_Renderer, id: i32) -> i32 {
-    let Some(x) = r(p) else { return 0 };
+    // SAFETY: `p` is NULL or a live renderer (contract points 1 and 5).
+    let Some(x) = (unsafe { r(p) }) else { return 0 };
     (id >= 0 && x.destroy_backdrop(id as u32)) as i32
 }
 
@@ -1384,39 +1555,58 @@ mod tests {
         }
     }
 
-    unsafe fn scene() -> (*mut PR_Renderer, *mut PR_Grid) {
-        let r = pr_renderer_create(VERSION, 32, 32);
-        let tex = [200u8, 200, 200, 255];
-        let t = pr_texture_rgba(r, 1, 1, tex.as_ptr());
-        let mut o: PR_Options = std::mem::zeroed();
-        pr_default_options(&mut o);
-        o.lighting = 1;
-        pr_set_options(r, &o);
-        pr_set_ambient(r, 0xffffff, 0.1);
-        let g = pr_grid_create(3, 3, 1, 1.0);
-        let mut c: PR_Cell = std::mem::zeroed();
-        pr_default_cell(&mut c);
-        c.floor_texture = t;
-        c.ceiling_texture = t;
-        for z in 0..3 {
-            for x in 0..3 {
-                c.walls[0].texture = if z == 0 { t } else { -1 };
-                pr_grid_set_cell(g, x, z, 0, &c);
+    /// A 32 x 32 renderer and a 3 x 3 grid; the caller destroys both.
+    fn scene() -> (*mut PR_Renderer, *mut PR_Grid) {
+        // SAFETY: `r` and `g` come from the create calls here; all other arguments are locals
+        // that outlive each call (`tex` holds the 1 x 1 RGBA pixel passed with it).
+        unsafe {
+            let r = pr_renderer_create(VERSION, 32, 32);
+            let tex = [200u8, 200, 200, 255];
+            let t = pr_texture_rgba(r, 1, 1, tex.as_ptr());
+            let mut o: PR_Options = std::mem::zeroed();
+            pr_default_options(&mut o);
+            o.lighting = 1;
+            pr_set_options(r, &o);
+            pr_set_ambient(r, 0xffffff, 0.1);
+            let g = pr_grid_create(3, 3, 1, 1.0);
+            let mut c: PR_Cell = std::mem::zeroed();
+            pr_default_cell(&mut c);
+            c.floor_texture = t;
+            c.ceiling_texture = t;
+            for z in 0..3 {
+                for x in 0..3 {
+                    c.walls[0].texture = if z == 0 { t } else { -1 };
+                    pr_grid_set_cell(g, x, z, 0, &c);
+                }
             }
+            (r, g)
         }
-        (r, g)
     }
 
+    /// Draws `g` into `r` and copies the RGBA result.
+    ///
+    /// # Safety
+    ///
+    /// `r` is a live 32 x 32 renderer and `g` a live grid, both from [`scene`].
     unsafe fn frame(r: *mut PR_Renderer, g: *mut PR_Grid) -> Vec<u8> {
         let c = cam();
-        pr_begin(r, &c);
-        pr_draw_grid(r, g);
-        pr_end(r);
-        slice::from_raw_parts(pr_pixels_rgba(r), 32 * 32 * 4).to_vec()
+        // SAFETY: `r` and `g` are live (see above), `c` outlives the call; the RGBA buffer of
+        // a 32 x 32 renderer holds 32 * 32 * 4 bytes and stays valid until the next `pr_end`.
+        unsafe {
+            pr_begin(r, &c);
+            pr_draw_grid(r, g);
+            pr_end(r);
+            slice::from_raw_parts(pr_pixels_rgba(r), 32 * 32 * 4).to_vec()
+        }
     }
 
     #[test]
     fn capi_draws_after_end_ignored_and_stats() {
+        // SAFETY: renderer and grid pointers come from the create calls of this test (or are
+        // NULL on purpose) and are not used after their destroy call; every other pointer is NULL
+        // on purpose or points to a local that outlives the call and holds the count passed with
+        // it; result slices read at most width * height entries (RGBA: times 4) of the current
+        // frame. `mem::zeroed` only builds `repr(C)` structs of integers and floats.
         unsafe {
             let (r, g) = scene();
             let base = frame(r, g);
@@ -1503,6 +1693,11 @@ mod tests {
 
     #[test]
     fn capi_particles_and_emitters() {
+        // SAFETY: renderer and grid pointers come from the create calls of this test (or are
+        // NULL on purpose) and are not used after their destroy call; every other pointer is NULL
+        // on purpose or points to a local that outlives the call and holds the count passed with
+        // it; result slices read at most width * height entries (RGBA: times 4) of the current
+        // frame. `mem::zeroed` only builds `repr(C)` structs of integers and floats.
         unsafe {
             let (r, g) = scene();
             let base = frame(r, g);
@@ -1571,6 +1766,11 @@ mod tests {
 
     #[test]
     fn capi_persistent_lights() {
+        // SAFETY: renderer and grid pointers come from the create calls of this test (or are
+        // NULL on purpose) and are not used after their destroy call; every other pointer is NULL
+        // on purpose or points to a local that outlives the call and holds the count passed with
+        // it; result slices read at most width * height entries (RGBA: times 4) of the current
+        // frame. `mem::zeroed` only builds `repr(C)` structs of integers and floats.
         unsafe {
             let (r, g) = scene();
             let l = PR_Light {
@@ -1623,6 +1823,11 @@ mod tests {
 
     #[test]
     fn texture_anim_and_scroll() {
+        // SAFETY: renderer and grid pointers come from the create calls of this test (or are
+        // NULL on purpose) and are not used after their destroy call; every other pointer is NULL
+        // on purpose or points to a local that outlives the call and holds the count passed with
+        // it; result slices read at most width * height entries (RGBA: times 4) of the current
+        // frame. `mem::zeroed` only builds `repr(C)` structs of integers and floats.
         unsafe {
             let r = pr_renderer_create(VERSION, 8, 8);
             let px = [10u8, 20, 30, 255];
@@ -1645,6 +1850,11 @@ mod tests {
 
     #[test]
     fn texture_contour_calls() {
+        // SAFETY: renderer and grid pointers come from the create calls of this test (or are
+        // NULL on purpose) and are not used after their destroy call; every other pointer is NULL
+        // on purpose or points to a local that outlives the call and holds the count passed with
+        // it; result slices read at most width * height entries (RGBA: times 4) of the current
+        // frame. `mem::zeroed` only builds `repr(C)` structs of integers and floats.
         unsafe {
             let r = pr_renderer_create(VERSION, 8, 8);
             let px = [100u8; 4 * 4 * 4];
@@ -1814,6 +2024,11 @@ mod tests {
 
     #[test]
     fn create_checks_header_version() {
+        // SAFETY: renderer and grid pointers come from the create calls of this test (or are
+        // NULL on purpose) and are not used after their destroy call; every other pointer is NULL
+        // on purpose or points to a local that outlives the call and holds the count passed with
+        // it; result slices read at most width * height entries (RGBA: times 4) of the current
+        // frame. `mem::zeroed` only builds `repr(C)` structs of integers and floats.
         unsafe {
             for v in [VERSION, VERSION ^ 0x7f] {
                 let r = pr_renderer_create(v, 8, 8);
@@ -1832,6 +2047,11 @@ mod tests {
 
     #[test]
     fn set_options_checks_struct_size() {
+        // SAFETY: renderer and grid pointers come from the create calls of this test (or are
+        // NULL on purpose) and are not used after their destroy call; every other pointer is NULL
+        // on purpose or points to a local that outlives the call and holds the count passed with
+        // it; result slices read at most width * height entries (RGBA: times 4) of the current
+        // frame. `mem::zeroed` only builds `repr(C)` structs of integers and floats.
         unsafe {
             let r = pr_renderer_create(VERSION, 8, 8);
             let mut o: PR_Options = std::mem::zeroed();
@@ -1897,6 +2117,11 @@ mod tests {
 
     #[test]
     fn backdrop_round_trip() {
+        // SAFETY: renderer and grid pointers come from the create calls of this test (or are
+        // NULL on purpose) and are not used after their destroy call; every other pointer is NULL
+        // on purpose or points to a local that outlives the call and holds the count passed with
+        // it; result slices read at most width * height entries (RGBA: times 4) of the current
+        // frame. `mem::zeroed` only builds `repr(C)` structs of integers and floats.
         unsafe {
             let r = pr_renderer_create(VERSION, 16, 16);
             let tex = [10u8, 200, 30, 255];
@@ -1942,6 +2167,11 @@ mod tests {
 
     #[test]
     fn daylight_and_near_fade_through_c() {
+        // SAFETY: renderer and grid pointers come from the create calls of this test (or are
+        // NULL on purpose) and are not used after their destroy call; every other pointer is NULL
+        // on purpose or points to a local that outlives the call and holds the count passed with
+        // it; result slices read at most width * height entries (RGBA: times 4) of the current
+        // frame. `mem::zeroed` only builds `repr(C)` structs of integers and floats.
         unsafe {
             let mut c = std::mem::zeroed::<PR_DayCycle>();
             pr_default_day_cycle(&mut c);

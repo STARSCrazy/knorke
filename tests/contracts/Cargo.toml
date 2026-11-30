@@ -12,7 +12,7 @@ knorke-types = { workspace = true }
 knorke-math = { workspace = true }
 knorke-replay = { workspace = true }
 # Golden PNGs of the parity tests (`parity::load_png_rgba8`).
-png = "0.17"
+png = { workspace = true }
 
 [features]
 # GPU contracts (no_alloc_pass_plan, no_alloc_sprites, no_alloc_surface): need a Vulkan device and the shader pack.
@@ -25,7 +25,7 @@ knorke-observe = { workspace = true, features = ["std"] }
 knorke-exec = { workspace = true }
 knorke-runtime = { workspace = true }
 knorke-render = { workspace = true }
-knorke-integration = { workspace = true, features = ["stealth"] }
+knorke-integration = { workspace = true }
 knorke-scene = { workspace = true }
 knorke-light2d = { workspace = true }
 knorke-post = { workspace = true }
@@ -33,6 +33,8 @@ knorke-audio = { workspace = true }
 knorke-input = { workspace = true }
 knorke-text = { workspace = true }
 knorke-collision = { workspace = true }
+# The guard scene of the runtime contract (`no_alloc_runtime`).
+knorke-stealth = { workspace = true }
 knorke-gpu = { workspace = true, features = ["test-support"] }
 
 # Own lint table: the allocation counter needs `unsafe impl GlobalAlloc`.

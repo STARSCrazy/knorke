@@ -23,6 +23,25 @@ impl Tick {
     pub const fn since(self, earlier: Tick) -> Option<u64> {
         self.0.checked_sub(earlier.0)
     }
+
+    /// Ticks elapsed from `earlier` to `self`, 0 if `earlier` is later.
+    ///
+    /// The saturating counterpart of [`since`](Self::since) for ages and timeouts: ticks
+    /// are monotonic, so a time stamp from the future (e.g. a restored or host-set value)
+    /// reads as "just now" instead of wrapping to a huge age.
+    #[inline]
+    #[must_use]
+    pub const fn age(self, earlier: Tick) -> u64 {
+        self.0.saturating_sub(earlier.0)
+    }
+
+    /// The tick `ticks` after `self`, saturating at `u64::MAX` (for due times and
+    /// deadlines computed from configured delays).
+    #[inline]
+    #[must_use]
+    pub const fn after(self, ticks: u64) -> Tick {
+        Tick(self.0.saturating_add(ticks))
+    }
 }
 
 impl fmt::Display for Tick {
@@ -59,10 +78,7 @@ impl Seed {
 /// `u64`. Same function as `sagax_core::mix` (sagax fab00c0, crates/sagax-core/src/turn.rs:70).
 #[inline]
 const fn mix(seed: u64) -> u64 {
-    let mut z = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^ (z >> 31)
+    crate::splitmix64(seed.wrapping_add(0x9E37_79B9_7F4A_7C15))
 }
 
 #[cfg(test)]
@@ -74,6 +90,16 @@ mod tests {
         assert_eq!(Tick::ZERO.next().next(), Tick(2));
         assert_eq!(Tick(10).since(Tick(4)), Some(6));
         assert_eq!(Tick(4).since(Tick(10)), None);
+    }
+
+    #[test]
+    fn tick_age_and_after_saturate() {
+        assert_eq!(Tick(10).age(Tick(4)), 6);
+        assert_eq!(Tick(4).age(Tick(10)), 0);
+        assert_eq!(Tick(7).age(Tick(7)), 0);
+        assert_eq!(Tick(u64::MAX).age(Tick::ZERO), u64::MAX);
+        assert_eq!(Tick(5).after(3), Tick(8));
+        assert_eq!(Tick(u64::MAX - 1).after(5), Tick(u64::MAX));
     }
 
     #[test]

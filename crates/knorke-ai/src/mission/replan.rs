@@ -415,9 +415,7 @@ impl Mission {
             scores.push(score);
             options.push(option);
         }
-        let seed = Seed(u64::from(self.config.id))
-            .derive(u64::from(view.now))
-            .0;
+        let seed = Seed(u64::from(self.config.id)).derive(view.now.0);
         let choice = choose(&scores, self.config.pick, seed, &mut order);
         let chosen = choice.map(|c| options[c.candidate]);
         if tracing {
@@ -551,7 +549,7 @@ impl Mission {
     /// The [`IN_KNOWN`] column of `plan`.
     fn known_column(&self, plan: &Plan, view: View<'_>) -> i32 {
         let mut named = false;
-        let mut freshest: Option<u32> = None;
+        let mut freshest: Option<u64> = None;
         for step in plan.steps() {
             let subject = match step.kind {
                 StepKind::Follow(s)
@@ -567,12 +565,12 @@ impl Mission {
             let Some(subject) = subject else { continue };
             named = true;
             if let Some(f) = self.fact(subject, view) {
-                let age = view.now.wrapping_sub(f.seen_at);
+                let age = view.now.age(f.seen_at);
                 freshest = Some(freshest.map_or(age, |a| a.min(age)));
             }
         }
         match freshest {
-            Some(age) => age.min(KNOWN_CAP as u32) as i32,
+            Some(age) => age.min(KNOWN_CAP as u64) as i32,
             None if named => KNOWN_CAP,
             None => 0,
         }
@@ -630,7 +628,7 @@ impl Mission {
                 };
                 let lost_after = self.config.lost_after;
                 match target {
-                    Some(f) if view.now.wrapping_sub(f.seen_at) <= lost_after => {
+                    Some(f) if view.now.age(f.seen_at) <= u64::from(lost_after) => {
                         put(&[Step::attack(f.subject)])
                     }
                     Some(f) => put(&[Step::search(

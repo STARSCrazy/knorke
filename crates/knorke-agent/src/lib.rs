@@ -12,22 +12,21 @@
 //! - [`render`]: the same run, drawn after its last tick and written as a PNG (feature
 //!   `gpu`).
 //!
-//! For now the one profile is `knorke_integration::stealth`.
+//! Every operation is generic over the game's [`Profile`] (ADR 0031): `run::<P>` is the whole
+//! command line for the game `P`. The program `knorke` runs it for the built-in game
+//! (`knorke_stealth::Stealth`); another game gets its own program with one line.
 
 mod render;
 
-pub use render::{DEFAULT_SHADERS, NO_GPU, NO_SHADERS, render};
+pub use render::{DEFAULT_SHADERS, render};
 
 use std::path::Path;
 
-use knorke_integration::Cell;
-use knorke_integration::stealth::{self, Command, Event};
+use knorke_game::{Profile, Timed};
 use knorke_replay::{NoRecord, Simulation};
 use knorke_runtime::{FixedStep, Runtime};
 use knorke_scene::{ChangeSet, Scene, diagnostic_json, has_errors};
 use knorke_types::{Diagnostic, DiagnosticCode, EventCursor, SnapshotBuf, Tick};
-use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// A file could not be read or written.
@@ -44,26 +43,21 @@ pub const MAX_TICKS: u64 = 100_000;
 
 const USAGE_TEXT: &str = "knorke discover | inspect <scene> [entity] | validate <scene> | \
     mutate <scene> <changes> [--undo <file>] | execute <scene> [--ticks <n>] [--orders <file>] | \
-    render <scene> --out <file.png> [--ticks <n>] [--orders <file>] [--shaders <pack>]";
+    render <scene> --out <file.png> [--ticks <n>] [--orders <file>] [--shaders <dir>]";
 
-/// One input of a run: at `tick` the intruder is told to walk to `goto`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Order {
-    /// The tick the command enters at.
-    pub tick: u64,
-    /// The cell `[x, y]` to walk to.
-    pub goto: [i32; 2],
-}
+/// One input of a run of the game `P`: its order at a tick (`{"tick": n, …}`).
+pub type Order<P> = Timed<<P as Profile>::Order>;
 
-/// What exists: the formats and component types as JSON Schema, and the operations.
-pub fn discover() -> Value {
+/// What exists: the formats and component types of the game `P` as JSON Schema, and the
+/// operations.
+pub fn discover<P: Profile>() -> Value {
     let schema = |s: schemars::Schema| serde_json::to_value(s).unwrap_or(Value::Null);
     json!({
         "scene": schema(schemars::schema_for!(Scene)),
         "change_set": schema(schemars::schema_for!(ChangeSet)),
-        "orders": schema(schemars::schema_for!(Vec<Order>)),
-        "components": stealth::registry().schemas(),
+        "game": P::NAME,
+        "orders": schema(schemars::schema_for!(Vec<Order<P>>)),
+        "components": P::registry().schemas(),
         "operations": USAGE_TEXT,
     })
 }
@@ -92,16 +86,9 @@ pub fn inspect(scene: &Scene, entity: Option<&str>) -> Result<Value, Diagnostic>
     }
 }
 
-fn state_name(state: u32) -> &'static str {
-    ["post", "chase", "return", "caught"]
-        .get(state as usize)
-        .copied()
-        .unwrap_or("unknown")
-}
-
 /// The start of a headless run of `scene`: one tick per call.
-fn start(scene: &Scene) -> Result<Runtime<stealth::Sim>, Vec<Diagnostic>> {
-    let sim = stealth::build(scene)?;
+fn start<P: Profile>(scene: &Scene) -> Result<Runtime<P::Sim>, Vec<Diagnostic>> {
+    let sim = P::build(scene)?;
     Ok(Runtime::new(
         sim,
         NoRecord,
@@ -111,56 +98,44 @@ fn start(scene: &Scene) -> Result<Runtime<stealth::Sim>, Vec<Diagnostic>> {
 }
 
 /// Runs the next tick with the orders that name it.
-fn tick(rt: &mut Runtime<stealth::Sim>, orders: &[Order]) {
+fn tick<P: Profile>(rt: &mut Runtime<P::Sim>, orders: &[Order<P>]) {
     let now = rt.next_tick().0;
     for order in orders.iter().filter(|o| o.tick == now) {
-        rt.submit(Command::Goto(Cell::new(order.goto[0], order.goto[1], 0)));
+        rt.submit(P::command(&order.order));
     }
     rt.tick();
 }
 
 /// Runs `scene` headless for `ticks` ticks with `orders` and reports the events, where
-/// everyone ended up and the checksum of the final state (equal runs have equal checksums).
+/// everyone ended up ([`Profile::report_state`]) and the checksum of the final state (equal
+/// runs have equal checksums).
 ///
 /// # Errors
-/// What `knorke_integration::stealth::build` reports for the scene.
-pub fn execute(scene: &Scene, orders: &[Order], ticks: u64) -> Result<Value, Vec<Diagnostic>> {
-    let mut rt = start(scene)?;
-    let actors = &rt.sim.world.actors;
-    let names: Vec<String> = actors.guards.iter().map(|g| g.name.clone()).collect();
+/// What [`Profile::build`] reports for the scene.
+pub fn execute<P: Profile>(
+    scene: &Scene,
+    orders: &[Order<P>],
+    ticks: u64,
+) -> Result<Value, Vec<Diagnostic>> {
+    let mut rt = start::<P>(scene)?;
     let mut cursor = EventCursor::default();
     let mut events = Vec::new();
     for t in 0..ticks.min(MAX_TICKS) {
-        tick(&mut rt, orders);
-        let queue = &rt.sim.world.actors.events;
-        for &e in queue.read(&mut cursor).since().unwrap_or_default() {
-            events.push(match e {
-                Event::Spotted { guard, at } => json!({
-                    "tick": t, "kind": "spotted", "guard": names[guard as usize],
-                    "at": [at.x, at.y],
-                }),
-                Event::State { guard, from, to } => json!({
-                    "tick": t, "kind": "state", "guard": names[guard as usize],
-                    "from": state_name(from), "to": state_name(to),
-                }),
-            });
-        }
+        tick::<P>(&mut rt, orders);
+        P::report_events(&rt.sim, &mut cursor, t, &mut events);
     }
-    let a = &rt.sim.world.actors;
-    let guards: Vec<Value> = a
-        .guards
-        .iter()
-        .map(|g| json!({ "name": g.name, "cell": [g.cell.x, g.cell.y], "state": state_name(g.sm.state()) }))
-        .collect();
     let mut state = SnapshotBuf::new();
     rt.sim.save(&mut state);
-    Ok(json!({
+    let mut answer = json!({
         "ticks": rt.next_tick().0,
         "events": events,
-        "intruder": [a.intruder.x, a.intruder.y],
-        "guards": guards,
         "checksum": format!("{:016x}", state.checksum().0),
-    }))
+    });
+    if let (Value::Object(answer), Value::Object(report)) = (&mut answer, P::report_state(&rt.sim))
+    {
+        answer.extend(report);
+    }
+    Ok(answer)
 }
 
 /// The [`IO`] diagnostic for `path`, shared by every read and write.
@@ -201,16 +176,16 @@ fn option<'a>(args: &'a [String], flag: &str) -> Result<Option<&'a str>, Vec<Dia
     }
 }
 
-fn operate(args: &[String]) -> Result<Value, Vec<Diagnostic>> {
+fn operate<P: Profile>(args: &[String]) -> Result<Value, Vec<Diagnostic>> {
     let arg = |i: usize| args.get(i).map(String::as_str);
     match (arg(0), arg(1)) {
-        (Some("discover"), None) => Ok(discover()),
+        (Some("discover"), None) => Ok(discover::<P>()),
         (Some("inspect"), Some(path)) => {
             inspect(&read_scene(path).map_err(one)?, arg(2)).map_err(one)
         }
         (Some("validate"), Some(path)) => {
             let scene = read_scene(path).map_err(one)?;
-            let found = stealth::registry().validate(&scene);
+            let found = P::registry().validate(&scene);
             if has_errors(&found) {
                 return Err(found);
             }
@@ -221,7 +196,7 @@ fn operate(args: &[String]) -> Result<Value, Vec<Diagnostic>> {
             let changes = arg(2).ok_or_else(usage)?;
             let mut scene = read_scene(path).map_err(one)?;
             let set: ChangeSet = read_json(changes).map_err(one)?;
-            let undo = scene.apply(&stealth::registry(), &set)?;
+            let undo = scene.apply(&P::registry(), &set)?;
             write(path, &scene.to_text()).map_err(one)?;
             if let Some(file) = option(args, "--undo")? {
                 let text = serde_json::to_string_pretty(&undo).unwrap_or_default();
@@ -231,7 +206,7 @@ fn operate(args: &[String]) -> Result<Value, Vec<Diagnostic>> {
         }
         (Some(op @ ("execute" | "render")), Some(path)) => {
             let scene = read_scene(path).map_err(one)?;
-            let orders: Vec<Order> = match option(args, "--orders")? {
+            let orders: Vec<Order<P>> = match option(args, "--orders")? {
                 Some(file) => read_json(file).map_err(one)?,
                 None => Vec::new(),
             };
@@ -239,24 +214,24 @@ fn operate(args: &[String]) -> Result<Value, Vec<Diagnostic>> {
                 .map(|n| n.parse().map_err(|_| usage()))
                 .transpose()?;
             if op == "execute" {
-                execute(&scene, &orders, ticks.unwrap_or(60))
+                execute::<P>(&scene, &orders, ticks.unwrap_or(60))
             } else {
                 let out = option(args, "--out")?.ok_or_else(usage)?;
                 let shaders = option(args, "--shaders")?;
                 // Without `--ticks` the picture shows the scene as it starts.
-                render(&scene, &orders, ticks.unwrap_or(0), shaders, out)
+                render::<P>(&scene, &orders, ticks.unwrap_or(0), shaders, out)
             }
         }
         _ => Err(usage()),
     }
 }
 
-/// The command line: runs the operation `args` name (without the program name) and returns
-/// the exit code with the answer. The answer is `{"ok": true, ...}` with exit code 0, or
+/// The command line for the game `P`: runs the operation `args` name (without the program
+/// name) and returns the exit code with the answer. The answer is `{"ok": true, ...}` with exit code 0, or
 /// `{"ok": false, "diagnostics": [...]}` with exit code 1 (2 for a command line that was
 /// not understood).
-pub fn run(args: &[String]) -> (i32, Value) {
-    match operate(args) {
+pub fn run<P: Profile>(args: &[String]) -> (i32, Value) {
+    match operate::<P>(args) {
         Ok(Value::Object(mut answer)) => {
             answer.insert("ok".into(), Value::Bool(true));
             (0, Value::Object(answer))

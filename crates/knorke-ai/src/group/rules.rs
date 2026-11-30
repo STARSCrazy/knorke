@@ -116,6 +116,7 @@ use super::tactic::{Abort, Place, Tactic, Trigger};
 use crate::memory::{Area, Distance, Fact, Message, Metric, Pos, dist_pos, distance, limit};
 use knorke_grid::HexLayout;
 use knorke_observe::{MapSink, NoopSink, Sink};
+use knorke_types::{Seed, Tick};
 
 /// Game logic a squad calls at fixed points; see the [module](self) for the
 /// call order and the defaults.
@@ -170,7 +171,7 @@ pub trait SquadRules {
     /// Slot 6, **trigger**: whether the [`Trigger::Custom`]`(id)` of the
     /// active plan fires at `now` (asked in [`Squad::check_with`] while the
     /// plan holds and its signal was not given). Default: never.
-    fn trigger(&mut self, id: u32, view: &SquadView<'_>, now: u32) -> bool {
+    fn trigger(&mut self, id: u32, view: &SquadView<'_>, now: Tick) -> bool {
         let _ = (id, view, now);
         false
     }
@@ -186,7 +187,7 @@ pub trait SquadRules {
 
     /// Slot 8, **channel delay**: the delay in ticks of the
     /// [`Channel::Custom`]`(id)`, or `None` when the message does not
-    /// arrive; it arrives at `ctx.now + delay` (wrapping). Default: never
+    /// arrive; it arrives at `ctx.now + delay` (saturating). Default: never
     /// arrives.
     fn channel_delay(&mut self, id: u32, ctx: &ChannelCtx) -> Option<u32> {
         let _ = (id, ctx);
@@ -206,7 +207,7 @@ pub trait SquadRules {
         &mut self,
         view: &SquadView<'_>,
         msg: &Message,
-        now: u32,
+        now: Tick,
         actions: &mut ReportActions<'_>,
     ) {
         let _ = (view, msg, now, actions);
@@ -252,7 +253,7 @@ macro_rules! forward_decision_slots {
             $target.spot_score(ctx)
         }
 
-        fn trigger(&mut self, id: u32, view: &SquadView<'_>, now: u32) -> bool {
+        fn trigger(&mut self, id: u32, view: &SquadView<'_>, now: Tick) -> bool {
             let $this = self;
             $target.trigger(id, view, now)
         }
@@ -271,7 +272,7 @@ macro_rules! forward_decision_slots {
             &mut self,
             view: &SquadView<'_>,
             msg: &Message,
-            now: u32,
+            now: Tick,
             actions: &mut ReportActions<'_>,
         ) {
             let $this = self;
@@ -394,7 +395,7 @@ pub struct RowCtx<'a> {
     /// The row (for `columns`: up to [`Squad::rule_start`]).
     pub row: &'a [i32],
     /// The tick of the call.
-    pub now: u32,
+    pub now: Tick,
     /// True for the row of the active (tactic, target).
     pub active: bool,
 }
@@ -487,7 +488,7 @@ pub struct ChannelCtx {
     /// [`Metric::Euclid`] the rounded-down root).
     pub distance: u32,
     /// When it is sent.
-    pub now: u32,
+    pub now: Tick,
     /// True for a report, false for an order.
     pub report: bool,
 }
@@ -572,7 +573,7 @@ pub struct PlanInfo {
     /// The target's id, if the tactic has one.
     pub target: Option<u32>,
     /// When it became active.
-    pub since: u32,
+    pub since: Tick,
     /// True once its signal was given.
     pub signal_given: bool,
 }
@@ -786,10 +787,10 @@ impl Squad {
     /// for when each slot is called.
     pub fn plan_with(
         &mut self,
-        now: u32,
+        now: Tick,
         extra: &[i32],
         spots: &[Spot],
-        seed: u64,
+        seed: Seed,
         rules: &mut dyn SquadRules,
     ) -> Result<Option<PlanId>, PlanError> {
         self.plan_traced(now, extra, spots, seed, rules, &mut NoopSink)
@@ -802,10 +803,10 @@ impl Squad {
     /// new plan its assignment, spots and think time.
     pub fn plan_traced<S: Sink<SquadTrace>>(
         &mut self,
-        now: u32,
+        now: Tick,
         extra: &[i32],
         spots: &[Spot],
-        seed: u64,
+        seed: Seed,
         rules: &mut dyn SquadRules,
         sink: &mut S,
     ) -> Result<Option<PlanId>, PlanError> {
@@ -823,10 +824,10 @@ impl Squad {
     /// for when each slot is called.
     pub fn check_with(
         &mut self,
-        now: u32,
+        now: Tick,
         extra: &[i32],
         spots: &[Spot],
-        seed: u64,
+        seed: Seed,
         rules: &mut dyn SquadRules,
     ) -> Result<Status, PlanError> {
         self.check_traced(now, extra, spots, seed, rules, &mut NoopSink)

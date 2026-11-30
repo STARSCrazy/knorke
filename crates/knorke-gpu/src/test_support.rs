@@ -12,6 +12,11 @@
 //!   on a machine with a GPU set it, so a silent skip cannot hide a broken test.
 //! - **Golden files and readbacks** (`tests/golden/chiaro/<dir>/<name>`, RGBA16F decoding,
 //!   texture upload and download) so no test carries its own copy.
+//! - **Reference GPUs.** The Chiaro dumps are bit-identical only on the GPU they were made on;
+//!   another GPU rounds half floats differently (1 ULP in the light buffer grows into visible
+//!   byte differences further down). [`expect_parity`] fails on a GPU listed in
+//!   `tests/golden/reference-gpus.txt` and only reports elsewhere, so the same tests stay
+//!   strict on the reference machine and runnable on any other.
 
 use std::ffi::CStr;
 use std::fmt::Display;
@@ -25,12 +30,15 @@ use sdl3_sys::gpu::{
     SDL_GPUTextureUsageFlags,
 };
 
+use crate::kpak::ShaderFormat;
 use crate::{
-    CommandBuffer, Device, DownloadBuffer, Gpu, LiveCounter, Texture, TextureDesc, TextureRef,
-    init_video,
+    AdapterInfo, CommandBuffer, Device, DownloadBuffer, Gpu, LiveCounter, ShaderPacks, Texture,
+    TextureDesc, TextureRef, init_video,
 };
 
 static SERIAL: Mutex<()> = Mutex::new(());
+/// The adapter of the last device a test created (all tests of a binary share the machine).
+static ADAPTER: Mutex<Option<AdapterInfo>> = Mutex::new(None);
 
 /// A device together with the lock that keeps the other GPU tests of this binary waiting.
 /// Derefs to the [`Device`]; the device drops before the lock is released.
@@ -78,10 +86,13 @@ fn create(guard: MutexGuard<'static, ()>, vulkan: bool) -> Option<GpuTest> {
     };
     init_video(driver);
     match Device::create(formats, false) {
-        Ok(device) => Some(GpuTest {
-            device,
-            _serial: guard,
-        }),
+        Ok(device) => {
+            *ADAPTER.lock().unwrap_or_else(|e| e.into_inner()) = Some(device.adapter());
+            Some(GpuTest {
+                device,
+                _serial: guard,
+            })
+        }
         Err(e) => skip(format_args!("no GPU device ({})", e.message)),
     }
 }
@@ -101,27 +112,40 @@ pub fn workspace_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// The full Chiaro SPIR-V pack of `cargo xtask shaders` (`target/shaders/`, not committed), or
-/// `None` after a skip note.
-pub fn chiaro_pack() -> Option<Vec<u8>> {
-    let path = workspace_root().join("target/shaders/knorke-chiaro.spirv.kpak");
-    std::fs::read(&path).map_or_else(
-        |_| {
-            skip(format_args!(
+/// The packs of every crate with shaders, in the order the tests load them (ADR 0014 §3).
+pub const PACKS: [&str; 4] = [
+    "knorke-gpu",
+    "knorke-light2d",
+    "knorke-post",
+    "knorke-integration",
+];
+
+/// The SPIR-V packs of [`PACKS`] from `cargo xtask shaders` (`target/shaders/`, not
+/// committed), or `None` after a skip note.
+pub fn shader_packs() -> Option<ShaderPacks> {
+    let dir = workspace_root().join("target/shaders");
+    let mut packs = ShaderPacks::new();
+    for name in PACKS {
+        let path = dir.join(ShaderFormat::Spirv.pack_file_name(name));
+        let Ok(bytes) = std::fs::read(&path) else {
+            return skip(format_args!(
                 "no shader pack at {} (cargo xtask shaders)",
                 path.display()
-            ))
-        },
-        Some,
-    )
+            ));
+        };
+        packs
+            .add(bytes)
+            .unwrap_or_else(|d| panic!("{}: {d:?}", path.display()));
+    }
+    Some(packs)
 }
 
-/// A Vulkan device and the full Chiaro pack. The lock is taken before the pack is looked for,
-/// so a missing pack never lets two tests race for the device.
-pub fn vulkan_device_with_pack() -> Option<(GpuTest, Vec<u8>)> {
+/// A Vulkan device and the packs of [`shader_packs`]. The lock is taken before the packs are
+/// looked for, so missing packs never let two tests race for the device.
+pub fn vulkan_device_with_packs() -> Option<(GpuTest, ShaderPacks)> {
     let guard = serial();
-    let pack = chiaro_pack()?;
-    Some((create(guard, true)?, pack))
+    let packs = shader_packs()?;
+    Some((create(guard, true)?, packs))
 }
 
 /// Runs `body` on a Vulkan device with a fresh [`LiveCounter`] and fails if any GPU object
@@ -133,12 +157,12 @@ pub fn with_vulkan(body: impl for<'d> FnOnce(Gpu<'d>)) {
     run_counted(&device, body);
 }
 
-/// [`with_vulkan`] on the device with the full Chiaro pack, which `body` gets as bytes.
-pub fn with_chiaro_pack(body: impl for<'d> FnOnce(Gpu<'d>, &[u8])) {
-    let Some((device, pack)) = vulkan_device_with_pack() else {
+/// [`with_vulkan`] on the device with the packs of [`shader_packs`].
+pub fn with_shader_packs(body: impl for<'d> FnOnce(Gpu<'d>, &ShaderPacks)) {
+    let Some((device, packs)) = vulkan_device_with_packs() else {
         return;
     };
-    run_counted(&device, |gpu| body(gpu, &pack));
+    run_counted(&device, |gpu| body(gpu, &packs));
 }
 
 fn run_counted(device: &Device, body: impl for<'d> FnOnce(Gpu<'d>)) {
@@ -213,14 +237,20 @@ pub fn rgba16f_diff(a: &[u8], b: &[u8]) -> (usize, f32) {
     (differing, largest)
 }
 
-/// Differing bytes of a readback against a dump and the largest byte difference; both are
-/// reported on stderr so a run documents how close it came.
-pub fn compare_bytes(name: &str, got: &[u8], want: &[u8]) -> (usize, u8) {
-    assert_eq!(got.len(), want.len(), "{name}: size");
-    let (count, max) = got.iter().zip(want).fold((0, 0), |(n, m), (a, b)| {
+/// Differing bytes of two buffers (compared up to the shorter one) and the largest byte
+/// difference.
+pub fn byte_diff(got: &[u8], want: &[u8]) -> (usize, u8) {
+    got.iter().zip(want).fold((0, 0), |(n, m), (a, b)| {
         let d = a.abs_diff(*b);
         (n + usize::from(d > 0), m.max(d))
-    });
+    })
+}
+
+/// Differing bytes of a readback against a dump and the largest byte difference ([`byte_diff`]);
+/// both are reported on stderr so a run documents how close it came.
+pub fn compare_bytes(name: &str, got: &[u8], want: &[u8]) -> (usize, u8) {
+    assert_eq!(got.len(), want.len(), "{name}: size");
+    let (count, max) = byte_diff(got, want);
     eprintln!(
         "{name} vs C++ Chiaro: {count} of {} bytes differ, max difference {max}",
         got.len()
@@ -228,10 +258,56 @@ pub fn compare_bytes(name: &str, got: &[u8], want: &[u8]) -> (usize, u8) {
     (count, max)
 }
 
-/// [`compare_bytes`] that fails unless the readback equals the dump byte for byte.
+/// [`compare_bytes`] that expects the readback to equal the dump byte for byte
+/// ([`expect_parity`]).
 pub fn assert_same_bytes(name: &str, got: &[u8], want: &[u8]) {
     let (count, max) = compare_bytes(name, got, want);
-    assert_eq!(count, 0, "{name}: {count} bytes differ (max {max})");
+    expect_parity(
+        name,
+        count == 0,
+        format_args!("{count} bytes differ (max {max})"),
+    );
+}
+
+// ---- Reference GPUs ---------------------------------------------------------------------
+
+/// The adapter of the device the tests of this binary run on, once one was created.
+pub fn adapter() -> Option<AdapterInfo> {
+    ADAPTER.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// Whether the tests run on a GPU the committed dumps were made on: its adapter name contains
+/// a line of `tests/golden/reference-gpus.txt` (`#` starts a comment).
+/// `KNORKE_REFERENCE_GPU=1` or `=0` overrides the list for one run.
+pub fn on_reference_gpu() -> bool {
+    match std::env::var("KNORKE_REFERENCE_GPU").as_deref() {
+        Ok("1") => return true,
+        Ok("0") => return false,
+        _ => {}
+    }
+    let Some(adapter) = adapter() else {
+        return false;
+    };
+    let path = workspace_root().join("tests/golden/reference-gpus.txt");
+    let list = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    list.lines()
+        .map(|l| l.split('#').next().unwrap_or("").trim())
+        .any(|l| !l.is_empty() && adapter.name.contains(l))
+}
+
+/// Ends a comparison against a dump made on a reference GPU: unless `identical`, it fails
+/// with `details` on a reference GPU ([`on_reference_gpu`]) and reports on stderr elsewhere,
+/// since another GPU may round differently.
+pub fn expect_parity(name: &str, identical: bool, details: impl Display) {
+    if identical {
+        return;
+    }
+    assert!(
+        !on_reference_gpu(),
+        "{name}: not identical on a reference GPU: {details}"
+    );
+    let adapter = adapter().map(|a| a.name).unwrap_or_default();
+    eprintln!("{name}: not identical on '{adapter}' (not a reference GPU, not checked): {details}");
 }
 
 // ---- Textures ---------------------------------------------------------------------------

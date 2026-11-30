@@ -68,7 +68,7 @@ pub const SHOCKWAVE_SNAP: u32 = 65536;
 pub fn grade_flags(output: &OutputSettings) -> u32 {
     let mut flags = 0;
     let t = output.tint;
-    if output.saturation != 1.0 || t[0] != 1.0 || t[1] != 1.0 || t[2] != 1.0 {
+    if output.saturation != 1.0 || t.r != 1.0 || t.g != 1.0 || t.b != 1.0 {
         flags |= GRADE;
     }
     if output.contrast != 1.0 {
@@ -152,7 +152,7 @@ mod tests {
         let mut shape_only = nearest;
         shape_only.vignette.radius = 1.0;
         shape_only.vignette.softness = 0.2;
-        shape_only.vignette.color = [1.0, 0.0, 0.0];
+        shape_only.vignette.color = knorke_math::LinearRgba::rgb(1.0, 0.0, 0.0);
         assert_eq!(grade_flags(&shape_only), 0);
     }
 
@@ -161,9 +161,9 @@ mod tests {
         let lin = Filter::Linear;
         assert_eq!(with(|o| o.saturation = 0.0, lin), GRADE);
         assert_eq!(with(|o| o.saturation = 1.5, lin), GRADE);
-        assert_eq!(with(|o| o.tint[0] = 0.9, lin), GRADE);
-        assert_eq!(with(|o| o.tint[1] = 1.1, lin), GRADE);
-        assert_eq!(with(|o| o.tint[2] = 0.5, lin), GRADE);
+        assert_eq!(with(|o| o.tint.r = 0.9, lin), GRADE);
+        assert_eq!(with(|o| o.tint.g = 1.1, lin), GRADE);
+        assert_eq!(with(|o| o.tint.b = 0.5, lin), GRADE);
         assert_eq!(with(|o| o.contrast = 1.2, lin), CONTRAST);
         assert_eq!(with(|o| o.contrast = 0.0, Filter::Nearest), CONTRAST);
         assert_eq!(with(|o| o.vignette.strength = 0.3, lin), VIGNETTE);

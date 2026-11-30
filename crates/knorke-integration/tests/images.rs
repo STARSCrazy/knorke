@@ -14,7 +14,7 @@ use knorke_integration::pixel::prelude::*;
 use std::path::PathBuf;
 
 /// Colour of the sun in these scenes (warm daylight).
-const SUN: u32 = 0xfff0d0;
+const SUN: Srgba8 = Srgba8::rgb(0xff, 0xf0, 0xd0);
 
 /// Orthonormal `(right, up)` for a light direction, as the sun shadow map builds it
 /// (copy of `knorke-lighting`'s private `shadow::basis`).
@@ -241,7 +241,7 @@ fn light_ids_stable() {
     let mut r = Renderer::new(W, H).unwrap();
     let l = |x: f32| light::PointLight {
         pos: Vec3::new(x, 1.0, 0.0),
-        color: 0xffffff,
+        color: Srgba8::rgb(0xff, 0xff, 0xff),
         strength: 1.0,
         radius: 5.0,
         flicker: 0.0,
@@ -333,7 +333,8 @@ fn render_lit(
 ) -> Vec<u8> {
     s.renderer.options = opts;
     s.renderer.set_sun(sun_dir.map(|d| common::sun(d, SUN)));
-    s.renderer.set_ambient(0x8090b0, ambient);
+    s.renderer
+        .set_ambient(Srgba8::rgb(0x80, 0x90, 0xb0), ambient);
     let r = &mut s.renderer;
     r.begin(cam);
     r.draw_grid(&s.grid);
@@ -481,7 +482,7 @@ fn sun_degenerate_directions() {
 fn torch(pos: [f32; 3], shadows: bool) -> PointLight {
     PointLight {
         pos: Vec3::new(pos[0], pos[1], pos[2]),
-        color: 0xffc080,
+        color: Srgba8::rgb(0xff, 0xc0, 0x80),
         strength: 1.5,
         radius: 4.0,
         flicker: 0.0,
@@ -505,7 +506,8 @@ fn render_torch(
     let opts = lit_options();
     s.renderer.options = opts;
     s.renderer.set_sun(sun_dir.map(|d| common::sun(d, SUN)));
-    s.renderer.set_ambient(0x8090b0, ambient);
+    s.renderer
+        .set_ambient(Srgba8::rgb(0x80, 0x90, 0xb0), ambient);
     s.renderer.set_time(time);
     let r = &mut s.renderer;
     let ids: Vec<_> = lights.iter().map(|l| r.create_light(*l)).collect();
@@ -720,7 +722,7 @@ fn party_light_no_shadow() {
     let p = cam.position;
     let (dark, _) = render_torch(None, &mut courtyard(true), None, 0.2, &[], None, 0.0, &cam);
     let party = PointLight {
-        color: 0xffffff,
+        color: Srgba8::rgb(0xff, 0xff, 0xff),
         strength: 1.0,
         radius: 6.0,
         ..torch([p.x, p.y, p.z], false)
@@ -784,7 +786,7 @@ fn sky_tint_darkens_sky() {
         &cam,
     );
     let mut b = courtyard(true);
-    b.renderer.set_sky_tint(0x202040, 1.0);
+    b.renderer.set_sky_tint(Srgba8::rgb(0x20, 0x20, 0x40), 1.0);
     let (tinted, _) = render_torch(
         None,
         &mut b,
@@ -805,18 +807,18 @@ fn sky_tint_darkens_sky() {
     let mut c = courtyard(true);
     c.renderer.set_sky(-1, 0.0);
     let o = Options {
-        background: 0x8080ff,
+        background: Srgba8::rgb(0x80, 0x80, 0xff),
         ..lit_options()
     };
     c.renderer.options = o;
-    c.renderer.set_sky_tint(0x202040, 1.0);
+    c.renderer.set_sky_tint(Srgba8::rgb(0x20, 0x20, 0x40), 1.0);
     c.renderer.begin(&cam);
     c.renderer.end();
     // multiplied in linear space: lin(0x80) * lin(0x20) encodes to 10, lin(0xff) * lin(0x40) to 0x40
     assert_eq!(&c.renderer.rgba()[..3], &[10, 10, 0x40]);
     // tint without lighting changes nothing
     let mut d = courtyard(true);
-    d.renderer.set_sky_tint(0x202040, 1.0);
+    d.renderer.set_sky_tint(Srgba8::rgb(0x20, 0x20, 0x40), 1.0);
     common::render(&mut d, &cam, 0.0);
     let mut e = courtyard(true);
     common::render(&mut e, &cam, 0.0);
@@ -849,7 +851,7 @@ fn sun_shadow_stable_while_gliding() {
                 shadows,
                 ..common::sun(sun_dir, SUN)
             }));
-            s.renderer.set_ambient(0x8090b0, 0.3);
+            s.renderer.set_ambient(Srgba8::rgb(0x80, 0x90, 0xb0), 0.3);
             let r = &mut s.renderer;
             r.begin(&cam);
             r.draw_grid(&s.grid);
@@ -930,7 +932,7 @@ fn torch_yard_run(
     };
     s.renderer
         .set_sun(Some(common::sun([0.5, -0.45, 1.0], SUN)));
-    s.renderer.set_ambient(0x8090b0, 0.3);
+    s.renderer.set_ambient(Srgba8::rgb(0x80, 0x90, 0xb0), 0.3);
     let cam = yard_camera();
     let torch_at = |k: usize, f: usize| {
         let dx = if moving {
@@ -1078,7 +1080,7 @@ fn timing_soft_sun_wiz() {
             };
             s.renderer
                 .set_sun(Some(common::sun([0.5, -0.45, 1.0], SUN)));
-            s.renderer.set_ambient(0x8090b0, 0.3);
+            s.renderer.set_ambient(Srgba8::rgb(0x80, 0x90, 0xb0), 0.3);
             let mut times = Vec::new();
             for f in 0..61 {
                 let mut cam = yard_camera();
@@ -1114,7 +1116,7 @@ fn point_soft_is_separate() {
             ..lit_options()
         };
         s.renderer.set_sun(None);
-        s.renderer.set_ambient(0x8090b0, 0.1);
+        s.renderer.set_ambient(Srgba8::rgb(0x80, 0x90, 0xb0), 0.1);
         s.renderer.create_light(torch([4.0, 1.2, 3.0], true));
         s.renderer.begin(&yard_camera());
         s.renderer.draw_grid(&s.grid);
@@ -1312,7 +1314,7 @@ fn shadow_cache_follows_changes() {
         s.renderer.options = lit_options();
         s.renderer
             .set_sun(Some(common::sun([0.5, -0.45, 1.0], SUN)));
-        s.renderer.set_ambient(0x8090b0, 0.3);
+        s.renderer.set_ambient(Srgba8::rgb(0x80, 0x90, 0xb0), 0.3);
         if transparent_wall {
             s.renderer.replace_texture(2, glass.clone());
         }
@@ -1373,7 +1375,8 @@ fn shadow_cache_follows_changes() {
     open.renderer.options = lit_options();
     open.renderer
         .set_sun(Some(common::sun([0.5, -0.45, 1.0], SUN)));
-    open.renderer.set_ambient(0x8090b0, 0.3);
+    open.renderer
+        .set_ambient(Srgba8::rgb(0x80, 0x90, 0xb0), 0.3);
     open.renderer.create_light(torch([4.5, 1.0, 3.0], true));
     assert_eq!(
         frame(&mut open),
@@ -1451,7 +1454,7 @@ fn render_anim_shadow(s: &mut common::Scene, anim: i32, time: f64) -> Vec<u8> {
     s.renderer.options = lit_options();
     s.renderer
         .set_sun(Some(common::sun([0.0, -0.6, -1.0], SUN)));
-    s.renderer.set_ambient(0x8090b0, 0.3);
+    s.renderer.set_ambient(Srgba8::rgb(0x80, 0x90, 0xb0), 0.3);
     s.renderer.set_time(time);
     let r = &mut s.renderer;
     r.begin(&yard_camera());
@@ -1623,10 +1626,10 @@ fn glass_wall_shows_room_behind() {
             threads,
             ..Options::default()
         };
-        s.renderer.set_ambient(0xffffff, 0.4);
+        s.renderer.set_ambient(Srgba8::rgb(0xff, 0xff, 0xff), 0.4);
         s.renderer.create_light(PointLight {
             pos: Vec3::new(3.5, 0.8, 2.5),
-            color: 0xffcc88,
+            color: Srgba8::rgb(0xff, 0xcc, 0x88),
             strength: 1.0,
             radius: 4.0,
             flicker: 0.0,
@@ -1824,7 +1827,7 @@ use knorke_render::particles::{
     self, EMIT_RAIN, EMIT_SMOKE, EMIT_SNOW, EMIT_SPARKS, Emitter, Particle,
 };
 
-fn emitter(kind: i32, pos: [f32; 3], size: [f32; 3], rate: f32, color: u32) -> Emitter {
+fn emitter(kind: i32, pos: [f32; 3], size: [f32; 3], rate: f32, color: Srgba8) -> Emitter {
     Emitter {
         kind,
         position: Vec3::new(pos[0], pos[1], pos[2]),
@@ -1855,7 +1858,7 @@ fn rain_scene(roof_all: bool, roof_part: bool) -> common::Scene {
         [4.5, 1.6, 6.0],
         [8.0, 4.0, 8.0],
         1500.0,
-        0xa0b8d0,
+        Srgba8::rgb(0xa0, 0xb8, 0xd0),
     );
     rain.wind = [0.6, 0.0];
     s.renderer.create_emitter(rain);
@@ -1874,7 +1877,7 @@ fn render_particles(
         ..lit_options()
     };
     s.renderer.set_sun(Some(common::sun([0.5, -0.8, 0.4], SUN)));
-    s.renderer.set_ambient(0x8090b0, 0.35);
+    s.renderer.set_ambient(Srgba8::rgb(0x80, 0x90, 0xb0), 0.35);
     s.renderer.set_time(time);
     let r = &mut s.renderer;
     r.begin(cam);
@@ -1894,7 +1897,7 @@ fn particles_same_time_same_image() {
         [4.5, 0.1, 6.0],
         [0.3, 0.0, 0.3],
         60.0,
-        0xffa040,
+        Srgba8::rgb(0xff, 0xa0, 0x40),
     ));
     let a = render_particles(&mut s, &cam, 3.25, 1, &[]);
     let _ = render_particles(&mut s, &cam, 9.0, 1, &[]);
@@ -1914,7 +1917,7 @@ fn sparks_rise_over_time() {
         [0.0, 0.0, 0.0],
         [0.2, 0.0, 0.2],
         40.0,
-        0xffa040,
+        Srgba8::rgb(0xff, 0xa0, 0x40),
     );
     // particle 20 is born at 0.5 s
     let early = particles::emit_one(&e, 0.55, 20).unwrap();
@@ -1951,7 +1954,13 @@ fn no_rain_indoors() {
 
 #[test]
 fn snow_at_grid_border_no_nan() {
-    let mut e = emitter(EMIT_SNOW, [0.0, 1.0, 0.0], [6.0, 3.0, 6.0], 800.0, 0xffffff);
+    let mut e = emitter(
+        EMIT_SNOW,
+        [0.0, 1.0, 0.0],
+        [6.0, 3.0, 6.0],
+        800.0,
+        Srgba8::rgb(0xff, 0xff, 0xff),
+    );
     e.wind = [-0.3, 0.2];
     let mut out = Vec::new();
     particles::emit(&e, 4.0, 10_000, &mut out);
@@ -1991,7 +2000,13 @@ fn snow_at_grid_border_no_nan() {
 #[test]
 fn particles_negative_time() {
     for kind in [EMIT_SPARKS, EMIT_SMOKE, EMIT_RAIN, EMIT_SNOW] {
-        let e = emitter(kind, [1.0, 1.0, 1.0], [2.0, 2.0, 2.0], 50.0, 0xffffff);
+        let e = emitter(
+            kind,
+            [1.0, 1.0, 1.0],
+            [2.0, 2.0, 2.0],
+            50.0,
+            Srgba8::rgb(0xff, 0xff, 0xff),
+        );
         for t in [-5.0, -0.01, 0.0] {
             let (mut a, mut b) = (Vec::new(), Vec::new());
             particles::emit(&e, t, 10_000, &mut a);
@@ -2017,7 +2032,7 @@ fn particles_negative_time() {
 #[test]
 fn particle_budget_drops_by_index() {
     let cam = yard_camera();
-    let dot = |x: f32, color: u32| Particle {
+    let dot = |x: f32, color: Srgba8| Particle {
         position: Vec3::new(x, 0.5, 6.0),
         size: 0.3,
         color,
@@ -2027,11 +2042,11 @@ fn particle_budget_drops_by_index() {
     };
     // the first 4096 all sit at one spot, then one red particle elsewhere
     let mut list: Vec<Particle> = (0..particles::PARTICLE_BUDGET)
-        .map(|_| dot(4.5, 0x00ff00))
+        .map(|_| dot(4.5, Srgba8::rgb(0x00, 0xff, 0x00)))
         .collect();
     let mut s = courtyard(false);
     let full = render_particles(&mut s, &cam, 0.0, 1, &list);
-    list.push(dot(3.0, 0xff0000));
+    list.push(dot(3.0, Srgba8::rgb(0xff, 0x00, 0x00)));
     assert!(
         render_particles(&mut s, &cam, 0.0, 1, &list) == full,
         "past the budget nothing is drawn"
@@ -2068,15 +2083,21 @@ fn campfire_sparks_smoke() {
         [4.5, 0.05, 5.5],
         [0.4, 0.0, 0.4],
         50.0,
-        0xffa040,
+        Srgba8::rgb(0xff, 0xa0, 0x40),
     ));
-    let mut smoke = emitter(EMIT_SMOKE, [4.5, 0.3, 5.5], [0.3, 0.0, 0.3], 6.0, 0x707070);
+    let mut smoke = emitter(
+        EMIT_SMOKE,
+        [4.5, 0.3, 5.5],
+        [0.3, 0.0, 0.3],
+        6.0,
+        Srgba8::rgb(0x70, 0x70, 0x70),
+    );
     smoke.wind = [0.15, 0.0];
     s.renderer.create_emitter(smoke);
     s.renderer.create_light(torch([4.5, 0.4, 5.5], false));
     s.renderer.options = lit_options();
     s.renderer.set_sun(None);
-    s.renderer.set_ambient(0x8090b0, 0.15);
+    s.renderer.set_ambient(Srgba8::rgb(0x80, 0x90, 0xb0), 0.15);
     s.renderer.set_time(2.4);
     let cam = Camera {
         position: Vec3::new(4.5, 1.0, 8.0),
@@ -2106,7 +2127,7 @@ fn negative_light_stays_dark() {
             lighting,
             ..Options::default()
         };
-        r.set_ambient(0xffffff, 1.0);
+        r.set_ambient(Srgba8::rgb(0xff, 0xff, 0xff), 1.0);
         let t = r.add_texture(flat(1, 1, [200, 150, 100, 255]));
         r.begin(&Camera::default());
         r.draw_triangles(&square(-3.0), t, -1.0, false);
@@ -2125,7 +2146,7 @@ fn negative_light_stays_dark() {
             lighting,
             ..Options::default()
         };
-        s.renderer.set_ambient(0xffffff, 1.0);
+        s.renderer.set_ambient(Srgba8::rgb(0xff, 0xff, 0xff), 1.0);
         for c in s.grid.cells.iter_mut() {
             c.light = -1.0;
         }
@@ -2235,7 +2256,7 @@ fn particles_after_end_are_ignored() {
     let dot = Particle {
         position: Vec3::new(4.5, 0.5, 6.0),
         size: 0.5,
-        color: 0xff0000,
+        color: Srgba8::rgb(0xff, 0x00, 0x00),
         texture: -1,
         flags: particles::PARTICLE_EMISSIVE,
         alpha: 1.0,
@@ -2290,11 +2311,11 @@ fn torch_lights_glass_beyond_opaque_pixels() {
             lighting: true,
             ..Options::default()
         };
-        r.set_ambient(0xffffff, 0.2);
+        r.set_ambient(Srgba8::rgb(0xff, 0xff, 0xff), 0.2);
         if torch {
             r.create_light(PointLight {
                 pos: Vec3::new(0.0, 0.0, -4.5),
-                color: 0xffcc88,
+                color: Srgba8::rgb(0xff, 0xcc, 0x88),
                 strength: 1.0,
                 radius: 2.0,
                 flicker: 0.0,
@@ -2321,7 +2342,7 @@ fn stats_of_last_frame() {
     let wall = |r: &mut Renderer| r.draw_triangles(&square(-6.0), t, 1.0, false);
     r.create_light(PointLight {
         pos: Vec3::new(0.0, 0.0, -5.0),
-        color: 0xffffff,
+        color: Srgba8::rgb(0xff, 0xff, 0xff),
         strength: 1.0,
         radius: 3.0,
         flicker: 0.0,
@@ -2346,7 +2367,7 @@ fn stats_of_last_frame() {
         let dot = Particle {
             position: Vec3::new(0.0, 0.0, -3.0),
             size: 0.1,
-            color: 0xffffff,
+            color: Srgba8::rgb(0xff, 0xff, 0xff),
             texture: -1,
             flags: particles::PARTICLE_EMISSIVE,
             alpha: 1.0,
@@ -2568,7 +2589,7 @@ fn soft_off_or_invalid_is_hard() {
         s.renderer.options = soft_options(soft);
         s.renderer
             .set_sun(Some(common::sun([0.5, -0.45, 1.0], SUN)));
-        s.renderer.set_ambient(0x8090b0, 0.3);
+        s.renderer.set_ambient(Srgba8::rgb(0x80, 0x90, 0xb0), 0.3);
         s.renderer.begin(&yard_camera());
         s.renderer.draw_grid(&s.grid);
         s.renderer.end();
@@ -2586,7 +2607,7 @@ fn soft_huge_is_clamped() {
         s.renderer.options = soft_options(soft);
         s.renderer
             .set_sun(Some(common::sun([0.5, -0.45, 1.0], SUN)));
-        s.renderer.set_ambient(0x8090b0, 0.3);
+        s.renderer.set_ambient(Srgba8::rgb(0x80, 0x90, 0xb0), 0.3);
         s.renderer.create_light(torch([4.5, 1.0, 5.0], true));
         s.renderer.begin(&yard_camera());
         s.renderer.draw_grid(&s.grid);
@@ -2629,7 +2650,7 @@ fn soft_sun_shadow_stable_while_gliding() {
                 strength: if sun_on { 1.0 } else { 0.0 },
                 ..common::sun(sun_dir, SUN)
             }));
-            s.renderer.set_ambient(0x8090b0, 0.3);
+            s.renderer.set_ambient(Srgba8::rgb(0x80, 0x90, 0xb0), 0.3);
             let r = &mut s.renderer;
             r.begin(&cam);
             r.draw_grid(&s.grid);
@@ -2737,7 +2758,7 @@ fn wiz_wall_render(
             ..common::sun([1.0, -0.8, -0.6], SUN)
         }));
     }
-    s.renderer.set_ambient(0x8090b0, 0.3);
+    s.renderer.set_ambient(Srgba8::rgb(0x80, 0x90, 0xb0), 0.3);
     let cam = Camera {
         position: Vec3::new(4.5, 0.5, 8.5),
         yaw: 0.0,
@@ -2783,16 +2804,20 @@ fn wall_diff(sun_soft: f32, point_soft: f32, torch_light: bool, name: &str) -> (
         }
         v
     };
-    std::fs::write(
-        out.join(format!("{name}_hard.png")),
-        png::encode_rgba(WZ_W * 3, WZ_H * 3, &up(&hard), 4),
-    )
-    .unwrap();
-    std::fs::write(
-        out.join(format!("{name}_soft.png")),
-        png::encode_rgba(WZ_W * 3, WZ_H * 3, &up(&soft), 4),
-    )
-    .unwrap();
+    common::save_png(
+        &out.join(format!("{name}_hard.png")),
+        WZ_W * 3,
+        WZ_H * 3,
+        &up(&hard),
+        4,
+    );
+    common::save_png(
+        &out.join(format!("{name}_soft.png")),
+        WZ_W * 3,
+        WZ_H * 3,
+        &up(&soft),
+        4,
+    );
     let n = wall.iter().filter(|&&w| w).count();
     // pixels the hard shadow already darkens (point light acne in the very last row at the foot) are
     // not the soft pattern's doing
@@ -2839,14 +2864,14 @@ fn shift_render(w: usize, h: usize, cam: &Camera) -> Vec<u8> {
     };
     s.renderer
         .set_sun(Some(common::sun([0.5, -0.6, -0.4], SUN)));
-    s.renderer.set_ambient(0x8090b0, 0.3);
+    s.renderer.set_ambient(Srgba8::rgb(0x80, 0x90, 0xb0), 0.3);
     s.renderer.create_light(torch([2.5, 0.7, 2.5], true));
     s.renderer.create_emitter(emitter(
         particles::EMIT_SPARKS,
         [3.0, 0.1, 3.5],
         [0.3, 0.0, 0.3],
         40.0,
-        0xffa040,
+        Srgba8::rgb(0xff, 0xa0, 0x40),
     ));
     s.renderer.set_time(1.0);
     let r = &mut s.renderer;
@@ -3081,7 +3106,7 @@ fn door_scene(w: usize, h: usize) -> (common::Scene, i32, i32) {
     (s, frame, leaf)
 }
 
-fn door_wall(frame: i32, leaf: i32, mode: i32, open: f32, angle: f32) -> Wall {
+fn door_wall(frame: i32, leaf: i32, mode: grid::DoorMode, open: f32, angle: f32) -> Wall {
     Wall {
         texture: frame,
         leaf_texture: leaf,
@@ -3154,7 +3179,7 @@ fn panels(list: &[Vec<u8>], pw: usize) -> Vec<u8> {
 
 const DOOR_PW: usize = 52;
 
-fn door_strip(mode: i32, cam: &Camera, angle: f32) -> Vec<u8> {
+fn door_strip(mode: grid::DoorMode, cam: &Camera, angle: f32) -> Vec<u8> {
     let list: Vec<Vec<u8>> = [0.0, 0.5, 1.0]
         .iter()
         .map(|&open| {
@@ -3173,22 +3198,22 @@ fn door_strip(mode: i32, cam: &Camera, angle: f32) -> Vec<u8> {
 #[test]
 fn door_modes_goldens() {
     let modes = [
-        ("door_up", grid::DOOR_UP),
-        ("door_slide_left", grid::DOOR_SLIDE_LEFT),
-        ("door_slide_right", grid::DOOR_SLIDE_RIGHT),
-        ("door_swing_left", grid::DOOR_SWING_LEFT),
-        ("door_swing_right", grid::DOOR_SWING_RIGHT),
+        ("door_up", grid::DoorMode::Up),
+        ("door_slide_left", grid::DoorMode::SlideLeft),
+        ("door_slide_right", grid::DoorMode::SlideRight),
+        ("door_swing_left", grid::DoorMode::SwingLeft),
+        ("door_swing_right", grid::DoorMode::SwingRight),
     ];
     for (name, mode) in modes {
         check(name, &door_strip(mode, &door_front_cam(), 90.0));
     }
     check(
         "door_swing_left_side",
-        &door_strip(grid::DOOR_SWING_LEFT, &door_side_cam(), 90.0),
+        &door_strip(grid::DoorMode::SwingLeft, &door_side_cam(), 90.0),
     );
     check(
         "door_swing_right_side",
-        &door_strip(grid::DOOR_SWING_RIGHT, &door_side_cam(), 90.0),
+        &door_strip(grid::DoorMode::SwingRight, &door_side_cam(), 90.0),
     );
     // 100 degrees, fully open, front and side view
     let pw = 79;
@@ -3198,7 +3223,7 @@ fn door_modes_goldens() {
             render_door(
                 pw,
                 H,
-                door_wall(-2, -2, grid::DOOR_SWING_LEFT, 1.0, 100.0),
+                door_wall(-2, -2, grid::DoorMode::SwingLeft, 1.0, 100.0),
                 c,
                 Options::default(),
             )
@@ -3214,15 +3239,15 @@ fn closed_doors_look_the_same() {
     let up = render_door(
         DOOR_PW,
         H,
-        door_wall(-2, -2, grid::DOOR_UP, 0.0, 90.0),
+        door_wall(-2, -2, grid::DoorMode::Up, 0.0, 90.0),
         &cam,
         Options::default(),
     );
     for mode in [
-        grid::DOOR_SLIDE_LEFT,
-        grid::DOOR_SLIDE_RIGHT,
-        grid::DOOR_SWING_LEFT,
-        grid::DOOR_SWING_RIGHT,
+        grid::DoorMode::SlideLeft,
+        grid::DoorMode::SlideRight,
+        grid::DoorMode::SwingLeft,
+        grid::DoorMode::SwingRight,
     ] {
         assert_eq!(
             render_door(
@@ -3233,7 +3258,7 @@ fn closed_doors_look_the_same() {
                 Options::default()
             ),
             up,
-            "mode {mode}"
+            "mode {mode:?}"
         );
     }
     // without a separate leaf, UP at any opening is today's door (whole wall slides up)
@@ -3248,7 +3273,7 @@ fn closed_doors_look_the_same() {
             DOOR_PW,
             H,
             Wall {
-                door_mode: grid::DOOR_UP,
+                door_mode: grid::DoorMode::Up,
                 leaf_u0: 0.2,
                 leaf_u1: 0.4,
                 leaf_top: 0.5,
@@ -3260,7 +3285,7 @@ fn closed_doors_look_the_same() {
         assert_eq!(a, b, "leaf rect is ignored without a leaf texture");
     }
     // a zeroed leaf rect (u0 = u1 = 0, top 0) means the whole wall
-    let whole = door_wall(-2, -2, grid::DOOR_SLIDE_LEFT, 0.5, 90.0);
+    let whole = door_wall(-2, -2, grid::DoorMode::SlideLeft, 0.5, 90.0);
     let zeroed = Wall {
         leaf_u0: 0.0,
         leaf_u1: 0.0,
@@ -3358,13 +3383,13 @@ fn swung_leaf_shadow() {
     let lit = |open: f32, threads: usize| {
         let (mut s, _, _) = door_scene(W, H);
         s.grid.cell_mut(2, 3).unwrap().walls[grid::NORTH] =
-            door_wall(8, 9, grid::DOOR_SWING_LEFT, open, 90.0);
+            door_wall(8, 9, grid::DoorMode::SwingLeft, open, 90.0);
         s.renderer.options = Options {
             lighting: true,
             threads,
             ..Options::default()
         };
-        s.renderer.set_ambient(0x8090b0, 0.2);
+        s.renderer.set_ambient(Srgba8::rgb(0x80, 0x90, 0xb0), 0.2);
         s.renderer.create_light(torch([3.6, 0.9, 3.5], true));
         let r = &mut s.renderer;
         r.begin(&cam);
@@ -3396,7 +3421,7 @@ fn swung_leaf_shadow() {
     let leaf_px = |img_open: f32| -> Vec<bool> {
         let (mut s, _, _) = door_scene(W, H);
         s.grid.cell_mut(2, 3).unwrap().walls[grid::NORTH] =
-            door_wall(8, 9, grid::DOOR_SWING_LEFT, img_open, 90.0);
+            door_wall(8, 9, grid::DoorMode::SwingLeft, img_open, 90.0);
         s.renderer.options.pick = true;
         s.renderer.begin(&cam);
         s.renderer.draw_grid(&s.grid);
@@ -3405,7 +3430,7 @@ fn swung_leaf_shadow() {
             .map(|i| {
                 s.renderer
                     .pick((i % W) as i32, (i / W) as i32)
-                    .is_some_and(|p| p.part == grid::PART_LEAF)
+                    .is_some_and(|p| p.part == grid::Part::LEAF)
             })
             .collect()
     };
@@ -3427,7 +3452,7 @@ fn door_alpha_and_slope() {
     let solid = render_door(
         DOOR_PW,
         H,
-        door_wall(-2, -2, grid::DOOR_SLIDE_LEFT, 0.5, 90.0),
+        door_wall(-2, -2, grid::DoorMode::SlideLeft, 0.5, 90.0),
         &cam,
         Options::default(),
     );
@@ -3436,14 +3461,15 @@ fn door_alpha_and_slope() {
         H,
         Wall {
             alpha: 0.5,
-            ..door_wall(-2, -2, grid::DOOR_SLIDE_LEFT, 0.5, 90.0)
+            ..door_wall(-2, -2, grid::DoorMode::SlideLeft, 0.5, 90.0)
         },
         &cam,
         Options::default(),
     );
     assert_ne!(solid, glass);
     let (mut s, _, _) = door_scene(W, H);
-    s.grid.cell_mut(2, 3).unwrap().walls[grid::NORTH] = door_wall(8, 9, grid::DOOR_UP, 0.5, 90.0);
+    s.grid.cell_mut(2, 3).unwrap().walls[grid::NORTH] =
+        door_wall(8, 9, grid::DoorMode::Up, 0.5, 90.0);
     s.grid.cell_mut(2, 3).unwrap().ceiling_corners = [0.5, 0.0, 0.0, 0.0];
     let mut quads = Vec::new();
     s.grid.cell_quads(2, 3, 0, &mut quads);
@@ -3887,7 +3913,7 @@ fn backdrop_order_and_destroy() {
 #[test]
 fn band_holes_and_clamps() {
     let mut r = Renderer::new(W, H).unwrap();
-    r.options.background = 0x000040;
+    r.options.background = Srgba8::rgb(0x00, 0x00, 0x40);
     // two rows: top green, bottom red; column 1 is a hole
     let t = r.add_texture(rgba_tex(2, 2, |x, y| {
         if x == 1 {
@@ -3949,14 +3975,14 @@ fn backdrop_set_sky_equivalent() {
         let mut a = Renderer::new(W, H).unwrap();
         a.options = opts;
         let t = a.add_texture(common::sky());
-        a.set_sky_tint(0x8090ff, 0.9);
+        a.set_sky_tint(Srgba8::rgb(0x80, 0x90, 0xff), 0.9);
         a.set_sky(t, 4.0);
         a.begin(&cam);
         a.end();
         let mut b = Renderer::new(W, H).unwrap();
         b.options = opts;
         let t = b.add_texture(common::sky());
-        b.set_sky_tint(0x8090ff, 0.9);
+        b.set_sky_tint(Srgba8::rgb(0x80, 0x90, 0xff), 0.9);
         b.create_backdrop(band(
             t,
             0,
@@ -4015,7 +4041,7 @@ fn backdrop_threads_identical() {
             fog_start: 2.0,
             fog_end: 8.0,
             fog_min: 0.3,
-            fog_color: 0x405060,
+            fog_color: Srgba8::rgb(0x40, 0x50, 0x60),
             ..Options::default()
         };
         add_layers(&mut s.renderer);
@@ -4056,7 +4082,7 @@ fn backdrop_blend_fog_anim_scroll() {
     };
     let (cx, cy) = (W / 2, H / 2);
     let mut r = Renderer::new(W, H).unwrap();
-    r.options.background = 0x404040;
+    r.options.background = Srgba8::rgb(0x40, 0x40, 0x40);
     let white = r.add_texture(rgba_tex(3, 3, |_, _| [200, 200, 200, 255]));
     let id = r
         .create_backdrop(Backdrop {
@@ -4099,7 +4125,7 @@ fn backdrop_blend_fog_anim_scroll() {
     r.options.fog_start = 1.0;
     r.options.fog_end = 5.0;
     r.options.fog_min = 0.25;
-    r.options.fog_color = 0x0000ff;
+    r.options.fog_color = Srgba8::rgb(0x00, 0x00, 0xff);
     assert_eq!(px(&mut r, 0.0, cx, cy), [106, 106, 243], "fog");
     r.set_backdrop(
         id,

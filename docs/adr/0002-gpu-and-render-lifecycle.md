@@ -1,6 +1,6 @@
 # ADR 0002 – GPU-Ownership und Render-Lifecycle
 
-**Status:** vorgeschlagen – Bestätigung nach Spike A (Plan Phase 1)
+**Status:** angenommen – Spike A durch ADR 0014 (Schnitt) und ADR 0015 (Chiaro-Gate) bestätigt; Status nachgezogen 2026-11-30
 **Datum:** 2026-11-23
 
 ## Kontext

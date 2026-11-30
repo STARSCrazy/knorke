@@ -64,10 +64,10 @@ Nichts davon wird von Hand doppelt gepflegt. Damit ist der in ADR 0004 vorgeschl
 
 ## Stufe 2 (2026-11-25): `render`
 
-- `knorke render <scene> --out <bild.png> [--ticks n] [--orders datei] [--shaders pack]` spielt die Szene wie `execute` und schreibt das Bild nach dem letzten Tick als PNG (ohne `--ticks`: die Szene, wie sie startet). Antwort: Pfad, Breite, Höhe, Tick.
+- `knorke render <scene> --out <bild.png> [--ticks n] [--orders datei] [--shaders verzeichnis]` spielt die Szene wie `execute` und schreibt das Bild nach dem letzten Tick als PNG (ohne `--ticks`: die Szene, wie sie startet). Antwort: Pfad, Breite, Höhe, Tick.
 - Das Zeichnen liegt als Bibliothek in `knorke_integration::stealth_view` (Features `stealth` + `gpu`, zusammen `stealth-view`); vorher war es Beispielcode. Die Kommandozeile spielt den Host (ADR 0002): Sie legt das Gerät an, submitted und liest zurück.
 - GPU ist ein Cargo-Feature von `knorke-agent` (`gpu`, `sdl-build-static`). Ohne das Feature, ohne Vulkan-Gerät oder ohne Shader-Paket antwortet `render` mit `knorke.agent.no_gpu` bzw. `knorke.agent.no_shaders`; alle anderen Operationen laufen ohne GPU.
-- Das Shader-Paket kommt aus `--shaders`, sonst aus `KNORKE_SHADERS`, sonst aus `target/shaders/knorke-chiaro.spirv.kpak` (`cargo xtask shaders`). Es ist SPIR-V, also wird ein Vulkan-Gerät verlangt.
+- Die Shader-Pakete (`knorke-gpu`, `knorke-light2d`, `knorke-post` als `*.spirv.kpak`, ADR 0014 §3) kommen aus dem Verzeichnis `--shaders`, sonst `KNORKE_SHADERS`, sonst `target/shaders` (`cargo xtask shaders`). Sie sind SPIR-V, also wird ein Vulkan-Gerät verlangt. (Geändert 2026-11-30: vorher ein gemeinsames Paket `knorke-chiaro`.)
 - Neue Codes: `knorke.agent.no_gpu`, `knorke.agent.no_shaders`, `knorke.stealth.view.invalid_scene`.
 
 ## Bewusst nicht umgesetzt

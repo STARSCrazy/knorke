@@ -3,8 +3,9 @@
 //! zones, light pass), the scene description the dumpers share, and the readback of one frame.
 //! The tests play the host (ADR 0002); the dumpers are `tests/golden/chiaro/{light,atlas}/*.cpp`.
 
+use knorke_gpu::ShaderPacks;
 use knorke_gpu::test_support::{
-    half_to_f32, queue_download, read_download, sampled_rgba8, with_chiaro_pack,
+    half_to_f32, queue_download, read_download, sampled_rgba8, with_shader_packs,
 };
 use knorke_gpu::{
     CommandBuffer, DownloadBuffer, Filter, Gpu, PipelineCache, SamplerRef, Samplers, ShaderLibrary,
@@ -36,7 +37,7 @@ use knorke_light2d::{
     LightStore, MaskId, MaskStore, ObstacleStore, Projection, StoreResources,
     profile_store::ProfileStore,
 };
-use knorke_math::{Vec2, Vec3};
+use knorke_math::{LinearRgba, Vec2, Vec3};
 
 use super::{H, W, at, dome_material_pixels, programs};
 
@@ -48,7 +49,7 @@ pub(crate) struct L {
     pub(crate) y: f32,
     pub(crate) height: Height,
     pub(crate) radius: f32,
-    pub(crate) color: Vec3,
+    pub(crate) color: LinearRgba,
     pub(crate) intensity: f32,
     pub(crate) source: f32,
     pub(crate) falloff: f32,
@@ -72,7 +73,7 @@ pub(crate) const L0: L = L {
     y: 0.0,
     height: Height::Auto,
     radius: 30.0,
-    color: Vec3::new(1.0, 1.0, 1.0),
+    color: LinearRgba::WHITE,
     intensity: 1.0,
     source: 0.0,
     falloff: 2.0,
@@ -141,7 +142,7 @@ pub(crate) struct Scene {
 impl Scene {
     pub(crate) fn new(name: &'static str, ambient: f32, light_resolution: f32) -> Self {
         let mut settings = LightSettings {
-            ambient: Vec3::new(ambient, ambient, ambient),
+            ambient: LinearRgba::rgb(ambient, ambient, ambient),
             ..LightSettings::default()
         };
         if light_resolution < 1.0 {
@@ -169,7 +170,7 @@ impl Scene {
     }
 
     /// The 96 x 48 scenes of the dumper.
-    pub(crate) fn golden(name: &'static str, ambient: Vec3, light_resolution: f32) -> Self {
+    pub(crate) fn golden(name: &'static str, ambient: LinearRgba, light_resolution: f32) -> Self {
         let mut s = Self::new(name, 0.0, light_resolution);
         s.settings.ambient = ambient;
         s.size = (W, H);
@@ -232,7 +233,7 @@ impl Scene {
             .unwrap()
     }
 
-    pub(crate) fn mask_shape(&mut self, preset: MaskPreset, glass: Vec3) -> MaskId {
+    pub(crate) fn mask_shape(&mut self, preset: MaskPreset, glass: LinearRgba) -> MaskId {
         let mut shape = MaskShape::preset(preset);
         shape.glass = glass;
         shape.validate().unwrap();
@@ -367,8 +368,8 @@ pub(crate) struct Host<'d> {
 }
 
 impl<'d> Host<'d> {
-    pub(crate) fn new(gpu: Gpu<'d>, pack: &[u8]) -> Self {
-        let shaders = ShaderLibrary::new(gpu, pack.to_vec()).unwrap();
+    pub(crate) fn new(gpu: Gpu<'d>, pack: &ShaderPacks) -> Self {
+        let shaders = ShaderLibrary::from_packs(gpu, pack.clone()).unwrap();
         let pipelines = PipelineCache::new(&shaders, &programs()).unwrap();
         Self {
             gpu,
@@ -420,11 +421,9 @@ impl<'d> Host<'d> {
             &modes,
             &mut self.list,
         );
-        let ambient = s.settings.ambient;
-        let da = self.list.directional_ambient;
         collect_ambient_zones(
             &s.zones,
-            [ambient.x, ambient.y, ambient.z],
+            s.settings.ambient,
             &CullScene {
                 projection: s.projection,
                 max_height,
@@ -432,7 +431,7 @@ impl<'d> Host<'d> {
                 width: w,
                 height: h,
             },
-            [da.x, da.y, da.z],
+            self.list.directional_ambient,
             &mut self.zone_list,
         );
         let active = s.obstacles.iter().any(|(_, o)| o.is_active());
@@ -537,5 +536,5 @@ impl<'d> Host<'d> {
 pub(crate) type Fresh<'a, 'd> = &'a mut dyn FnMut() -> Host<'d>;
 
 pub(crate) fn with_host(body: impl for<'d> FnOnce(Fresh<'_, 'd>)) {
-    with_chiaro_pack(|gpu, pack| body(&mut || Host::new(gpu, pack)));
+    with_shader_packs(|gpu, pack| body(&mut || Host::new(gpu, pack)));
 }

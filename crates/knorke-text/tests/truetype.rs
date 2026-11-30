@@ -5,7 +5,7 @@ use knorke_assets::Folder;
 use knorke_text::{Font, Style, TTF, draw_rgba8, layout};
 
 fn ttf(px: f32) -> Font {
-    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../knorke-integration/assets");
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../knorke-stealth/assets");
     let bytes = Folder::new(root)
         .bytes("fonts/atkinson_hyperlegible", "ttf")
         .unwrap();
@@ -80,7 +80,7 @@ fn bad_files_and_sizes() {
         Font::from_ttf(b"not a font", 16.0, ['a']).unwrap_err().code,
         TTF
     );
-    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../knorke-integration/assets");
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../knorke-stealth/assets");
     let bytes = Folder::new(root)
         .bytes("fonts/atkinson_hyperlegible", "ttf")
         .unwrap();

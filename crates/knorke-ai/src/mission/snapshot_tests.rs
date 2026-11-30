@@ -4,7 +4,7 @@ use super::*;
 use crate::memory::{Evict, Fact, Knowledge};
 use crate::mission::types::{Detour, Step};
 use crate::test_util::{load_into, save};
-use knorke_types::{Reader, SnapshotError, SnapshotValue};
+use knorke_types::{Reader, SnapshotError, SnapshotValue, Tick};
 
 const KIND: u32 = 0;
 
@@ -28,8 +28,8 @@ fn guard() -> Mission {
 }
 
 /// The world at `now`: subject 5 shows up at tick 4 and is defeated at tick 12.
-fn world(k: &mut Knowledge, now: u32) {
-    if now == 4 {
+fn world(k: &mut Knowledge, now: Tick) {
+    if now == Tick(4) {
         k.learn(
             now,
             Fact {
@@ -39,10 +39,10 @@ fn world(k: &mut Knowledge, now: u32) {
                 ..Fact::default()
             },
         );
-    } else if now > 4 {
+    } else if now > Tick(4) {
         k.touch(5, KIND, now);
     }
-    if now == 12 {
+    if now == Tick(12) {
         k.set_data(5, KIND, 2);
     }
 }
@@ -50,14 +50,14 @@ fn world(k: &mut Knowledge, now: u32) {
 type Record = (Action, Vec<MissionEvent>, Vec<u8>);
 
 /// Runs ticks `from..to`, starting the detour at tick 5; records action, events, bytes.
-fn drive(m: &mut Mission, k: &mut Knowledge, pos: &mut Pos, from: u32, to: u32) -> Vec<Record> {
+fn drive(m: &mut Mission, k: &mut Knowledge, pos: &mut Pos, from: u64, to: u64) -> Vec<Record> {
     let mut out = Vec::new();
     for now in from..to {
-        world(k, now);
+        world(k, Tick(now));
         if now == 5 {
-            assert!(m.detour(now, Detour::Engage(5), k));
+            assert!(m.detour(Tick(now), Detour::Engage(5), k));
         }
-        let o = m.tick(now, *pos, k, 0);
+        let o = m.tick(Tick(now), *pos, k, 0);
         let (action, events) = (o.action, o.events().to_vec());
         if let Action::GoTo(t) | Action::Attack { pos: t, .. } | Action::Search(t) = action {
             *pos = [
@@ -73,7 +73,7 @@ fn drive(m: &mut Mission, k: &mut Knowledge, pos: &mut Pos, from: u32, to: u32) 
 
 #[test]
 fn round_trip_at_every_tick_continues_identically() {
-    const END: u32 = 40;
+    const END: u64 = 40;
     let mut saw_detour = false;
     for split in 0..END {
         let mut m = guard();
@@ -132,13 +132,13 @@ fn assert_refused(bad: &[u8], mut into: Mission) {
     assert!(into.plan().is_none());
     assert!(into.events.is_empty());
     let k = Knowledge::new(8, Evict::Oldest).unwrap();
-    let _ = into.tick(0, [0, 0, 0], &k, 0);
+    let _ = into.tick(Tick(0), [0, 0, 0], &k, 0);
 }
 
 fn running() -> Mission {
     let mut m = guard();
     let k = Knowledge::new(8, Evict::Oldest).unwrap();
-    let _ = m.tick(0, [0, 0, 0], &k, 0);
+    let _ = m.tick(Tick(0), [0, 0, 0], &k, 0);
     assert_eq!(m.activity, Activity::Plan);
     m
 }

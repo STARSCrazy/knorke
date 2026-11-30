@@ -17,8 +17,8 @@
 #![allow(unsafe_code)]
 
 use crate::{
-    Aabb2, Affine2, At, Capsule2, Circle, IVec2, IVec3, LinearRgba, Mat4, Ray2, Segment2, Space,
-    Srgba8, Transform2, Vec2, Vec3, Vec4,
+    Aabb2, Affine2, At, Capsule2, Circle, GridFrame, IVec2, IVec3, LinearRgba, Mat4, Ray2,
+    Segment2, Space, Srgba8, Transform2, Vec2, Vec3, Vec4,
 };
 use bytemuck::{Pod, Zeroable};
 use core::mem::{align_of, offset_of, size_of};
@@ -71,6 +71,7 @@ pod! {
     Segment2 { a: Vec2, b: Vec2 } => 16, 4;
     Capsule2 { segment: Segment2, radius: f32 } => 20, 4;
     Ray2 { origin: Vec2, dir: Vec2 } => 16, 4;
+    GridFrame { origin: Vec2, cell_size: Vec2 } => 16, 4;
 }
 
 // The generic wrappers cannot be checked per instantiation by the macro; these assertions

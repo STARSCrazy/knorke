@@ -4,7 +4,8 @@
 //! `KNORKE_REQUIRE_GPU=1`).
 #![cfg(feature = "gpu")]
 
-use knorke_gpu::test_support::{read_texture, sampled_rgba8, with_chiaro_pack};
+use knorke_gpu::ShaderPacks;
+use knorke_gpu::test_support::{read_texture, sampled_rgba8, with_shader_packs};
 use knorke_gpu::{CommandBuffer, Gpu, ShaderLibrary, TextureRef};
 use knorke_integration::layers::{LAYER_TARGETS, Layer, LayerSet, Layers};
 use knorke_integration::medium::{MediumBatch, MediumItem};
@@ -44,8 +45,8 @@ struct Fixture<'d> {
 }
 
 impl<'d> Fixture<'d> {
-    fn new(gpu: Gpu<'d>, pack: &[u8]) -> Self {
-        let shaders = ShaderLibrary::new(gpu, pack.to_vec()).unwrap();
+    fn new(gpu: Gpu<'d>, pack: &ShaderPacks) -> Self {
+        let shaders = ShaderLibrary::from_packs(gpu, pack.clone()).unwrap();
         let batch = MediumBatch::new(gpu, &shaders).unwrap();
         let kinds = LayerSet::of(Layer::Scene).with(Layer::Medium);
         let layers = Layers::new(gpu, W, H, kinds).unwrap();
@@ -108,7 +109,7 @@ fn shaped(d: MediumDraw, t: TextureRef<'_>) -> MediumItem<'_> {
 
 #[test]
 fn overlapping_draws_add_density_and_keep_the_max_of_heights_and_kind() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let mut f = Fixture::new(gpu, pack);
         let draws = [
             draw(RECT_A, 0.3, 0.0, 2.0, 1),
@@ -133,7 +134,7 @@ fn overlapping_draws_add_density_and_keep_the_max_of_heights_and_kind() {
 
 #[test]
 fn added_density_saturates_at_one() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let mut f = Fixture::new(gpu, pack);
         let px = f.run(&[plain(draw(RECT_A, 0.4, 0.0, 2.0, 0)); 4]);
         assert_eq!(at(&px, 2, 2), [2, 255, 0, 255]);
@@ -142,7 +143,7 @@ fn added_density_saturates_at_one() {
 
 #[test]
 fn a_shape_scales_the_density_and_thins_the_slab_toward_its_middle() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let mut f = Fixture::new(gpu, pack);
         let (full, half, clear) = (shape(gpu, 255), shape(gpu, 128), shape(gpu, 0));
         let (left, right, under) = (
@@ -173,7 +174,7 @@ fn a_shape_scales_the_density_and_thins_the_slab_toward_its_middle() {
 
 #[test]
 fn where_the_shape_thins_the_slab_to_nothing_nothing_is_written() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let mut f = Fixture::new(gpu, pack);
         let (faint, thin) = (shape(gpu, 10), shape(gpu, 40));
         let px = f.run(&[
@@ -197,7 +198,7 @@ fn where_the_shape_thins_the_slab_to_nothing_nothing_is_written() {
 
 #[test]
 fn one_invalid_draw_rejects_the_batch_and_layers_without_medium_fail() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let mut f = Fixture::new(gpu, pack);
         let ok = draw(RECT_A, 0.5, 0.0, 2.0, 1);
         let bad = MediumDraw { medium: 99, ..ok };

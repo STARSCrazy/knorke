@@ -14,6 +14,7 @@ use super::squad::{Goal, PlanError, PlanId, Squad, SquadConfig, SquadTrace};
 use crate::memory::{Area, Distance, Fact, Message, Metric, Pos, dist_pos, limit};
 use knorke_grid::HexLayout;
 use knorke_observe::{MapSink, NoopSink, Sink};
+use knorke_types::{Seed, Tick};
 
 /// The trace record of a [`Crew`]: what its `*_traced` calls decided
 /// ([`Crew::tick_traced`], [`Crew::observe_traced`],
@@ -38,7 +39,7 @@ pub enum CrewTrace {
         msg: Message,
         /// Ticks until it reaches the leader; `None`: it never arrives and
         /// nothing was sent.
-        delay: Option<u32>,
+        delay: Option<u64>,
         /// True when the inbox took it.
         queued: bool,
     },
@@ -109,7 +110,7 @@ pub enum CrewEvent {
         goal: Goal,
         /// The tick it starts ([`Goal::start_tick`] of the arrival tick);
         /// `None` when it starts on the signal.
-        start_at: Option<u32>,
+        start_at: Option<Tick>,
     },
     /// A member's start tick has come (once per order).
     Start {
@@ -139,7 +140,7 @@ pub(super) struct Seat {
     pub(super) keeper: GoalKeeper,
     /// The keeper is suspended (its member is not active).
     pub(super) paused: bool,
-    pub(super) start_at: Option<u32>,
+    pub(super) start_at: Option<Tick>,
     pub(super) started: bool,
     pub(super) arrived: bool,
     pub(super) broken: bool,
@@ -159,7 +160,7 @@ impl Seat {
     }
 
     /// Suspends or resumes the keeper when that changes.
-    fn set_paused(&mut self, paused: bool, now: u32) {
+    fn set_paused(&mut self, paused: bool, now: Tick) {
         if paused == self.paused {
             return;
         }
@@ -284,7 +285,7 @@ impl Crew {
         if !self.squad.group_mut().suspend(id) {
             return false;
         }
-        self.pause(id, true, 0);
+        self.pause(id, true, Tick::ZERO);
         true
     }
 
@@ -293,14 +294,14 @@ impl Crew {
     /// the active plan has no goal for it (none is active, or the plan was
     /// made without it), its keeper is cleared: it has no goal until an
     /// order comes. False when the id is unknown.
-    pub fn reinstate(&mut self, id: u32, now: u32) -> bool {
+    pub fn reinstate(&mut self, id: u32, now: Tick) -> bool {
         self.reinstate_traced(id, now, None, &mut NoopSink)
     }
 
     /// [`Crew::reinstate`] with the game's rules ([`Squad::reinstate_with`]:
     /// the goal goes over a [`Channel::Custom`](super::Channel::Custom) too;
     /// the slots see offset coordinates with a hex layout).
-    pub fn reinstate_with(&mut self, id: u32, now: u32, rules: &mut dyn SquadRules) -> bool {
+    pub fn reinstate_with(&mut self, id: u32, now: Tick, rules: &mut dyn SquadRules) -> bool {
         self.reinstate_traced(id, now, Some(rules), &mut NoopSink)
     }
 
@@ -310,7 +311,7 @@ impl Crew {
     pub fn reinstate_traced<S: Sink<CrewTrace>>(
         &mut self,
         id: u32,
-        now: u32,
+        now: Tick,
         rules: Option<&mut dyn SquadRules>,
         sink: &mut S,
     ) -> bool {
@@ -328,7 +329,7 @@ impl Crew {
     }
 
     /// What the crew does after the squad reinstated `id` (`known`).
-    fn reinstated(&mut self, id: u32, now: u32, known: bool) -> bool {
+    fn reinstated(&mut self, id: u32, now: Tick, known: bool) -> bool {
         if !known {
             return false;
         }
@@ -345,13 +346,13 @@ impl Crew {
         if !self.squad.set_gone(id) {
             return false;
         }
-        self.pause(id, true, 0);
+        self.pause(id, true, Tick::ZERO);
         true
     }
 
     /// The leader's own sighting ([`Squad::observe`]; offset coordinates
     /// with a hex layout). Returns the fact dropped to make room, if any.
-    pub fn observe(&mut self, now: u32, fact: Fact) -> Option<Fact> {
+    pub fn observe(&mut self, now: Tick, fact: Fact) -> Option<Fact> {
         self.observe_traced(now, fact, &mut NoopSink)
     }
 
@@ -359,7 +360,7 @@ impl Crew {
     /// in [`CrewTrace::Squad`]).
     pub fn observe_traced<S: Sink<CrewTrace>>(
         &mut self,
-        now: u32,
+        now: Tick,
         fact: Fact,
         sink: &mut S,
     ) -> Option<Fact> {
@@ -385,7 +386,7 @@ impl Crew {
         sender: u32,
         centre: Pos,
         shooter: Option<Pos>,
-        arrive_at: u32,
+        arrive_at: Tick,
     ) -> bool {
         let centre = self.pos_in(centre);
         let shooter = shooter.map(|p| self.pos_in(p));
@@ -401,7 +402,7 @@ impl Crew {
     /// a game's own kinds go to [`SquadRules::report`] in
     /// [`Crew::tick_with`].
     #[must_use]
-    pub fn report(&mut self, now: u32, msg: Message) -> bool {
+    pub fn report(&mut self, now: Tick, msg: Message) -> bool {
         self.report_with(now, msg, &mut BuiltInRules)
     }
 
@@ -409,7 +410,7 @@ impl Crew {
     /// [`Channel::Custom`](super::Channel::Custom) times it through
     /// [`SquadRules::channel_delay`] ([`Squad::report_arrives_at_with`]).
     #[must_use]
-    pub fn report_with(&mut self, now: u32, msg: Message, rules: &mut dyn SquadRules) -> bool {
+    pub fn report_with(&mut self, now: Tick, msg: Message, rules: &mut dyn SquadRules) -> bool {
         self.report_traced(now, msg, rules, &mut NoopSink)
     }
 
@@ -419,7 +420,7 @@ impl Crew {
     #[must_use]
     pub fn report_traced<S: Sink<CrewTrace>>(
         &mut self,
-        now: u32,
+        now: Tick,
         msg: Message,
         rules: &mut dyn SquadRules,
         sink: &mut S,
@@ -450,7 +451,7 @@ impl Crew {
     ///    ([`GoalKeeper::set`]); [`CrewEvent::Order`] with
     ///    [`Goal::start_tick`] of `now`.
     /// 5. [`CrewEvent::Start`] once per order when `now` reaches its start
-    ///    tick (wrap-safe), for an active member.
+    ///    tick, for an active member.
     /// 6. An active member whose goal [`awaits_arrival`](Goal::awaits_arrival)
     ///    and that stands within the arrive radius of the goal's `pos` (on
     ///    the same level) sends [`Message::arrived`] over its channel
@@ -475,10 +476,10 @@ impl Crew {
     /// [`PlanError::NeedsRules`].
     pub fn tick(
         &mut self,
-        now: u32,
+        now: Tick,
         extra: &[i32],
         spots: &[Spot],
-        seed: u64,
+        seed: Seed,
         events: &mut Vec<CrewEvent>,
     ) -> Result<(), PlanError> {
         self.run(now, extra, spots, seed, None, events, &mut NoopSink)
@@ -497,10 +498,10 @@ impl Crew {
     /// same in both).
     pub fn tick_with(
         &mut self,
-        now: u32,
+        now: Tick,
         extra: &[i32],
         spots: &[Spot],
-        seed: u64,
+        seed: Seed,
         rules: &mut dyn SquadRules,
         events: &mut Vec<CrewEvent>,
     ) -> Result<(), PlanError> {
@@ -514,10 +515,10 @@ impl Crew {
     #[allow(clippy::too_many_arguments)]
     pub fn tick_traced<S: Sink<CrewTrace>>(
         &mut self,
-        now: u32,
+        now: Tick,
         extra: &[i32],
         spots: &[Spot],
-        seed: u64,
+        seed: Seed,
         rules: &mut dyn SquadRules,
         events: &mut Vec<CrewEvent>,
         sink: &mut S,
@@ -530,10 +531,10 @@ impl Crew {
     #[allow(clippy::too_many_arguments)]
     fn run<S: Sink<CrewTrace>>(
         &mut self,
-        now: u32,
+        now: Tick,
         extra: &[i32],
         spots: &[Spot],
-        seed: u64,
+        seed: Seed,
         rules: Option<&mut dyn SquadRules>,
         events: &mut Vec<CrewEvent>,
         sink: &mut S,
@@ -627,11 +628,7 @@ impl Crew {
         for seat in &mut self.seats {
             let Some(s) = seat.start_at else { continue };
             let goal_live = seat.keeper.goal().is_some_and(|g| Some(g.plan) == live);
-            if !seat.started
-                && goal_live
-                && now.wrapping_sub(s) < 1 << 31
-                && is_active(&self.squad, seat.id)
-            {
+            if !seat.started && goal_live && s <= now && is_active(&self.squad, seat.id) {
                 seat.started = true;
                 events.push(CrewEvent::Start { member: seat.id });
             }
@@ -699,7 +696,7 @@ impl Crew {
     /// its position, the squad's metric, [`Squad::signal_given`] and the
     /// [`hold_bonus`](super::SkillTable::hold_bonus_for) of its own skill
     /// as discipline). `None` when the id is unknown.
-    pub fn member_inputs(&self, id: u32, now: u32) -> Option<KeeperInputs> {
+    pub fn member_inputs(&self, id: u32, now: Tick) -> Option<KeeperInputs> {
         self.member_inputs_with(id, now, &mut BuiltInRules)
     }
 
@@ -710,7 +707,7 @@ impl Crew {
     pub fn member_inputs_with(
         &self,
         id: u32,
-        now: u32,
+        now: Tick,
         rules: &mut dyn SquadRules,
     ) -> Option<KeeperInputs> {
         let seat = self.seat(id)?;
@@ -735,7 +732,7 @@ impl Crew {
     /// What the member chose at `now`: its goal (`goal_won`,
     /// [`GoalKeeper::goal_won`]) or something else
     /// ([`GoalKeeper::goal_postponed`]). False when the id is unknown.
-    pub fn member_chose(&mut self, id: u32, now: u32, goal_won: bool) -> bool {
+    pub fn member_chose(&mut self, id: u32, now: Tick, goal_won: bool) -> bool {
         let Some(k) = self.keeper_mut(id) else {
             return false;
         };
@@ -772,7 +769,7 @@ impl Crew {
     }
 
     /// Pauses or resumes (at `now`) the keeper of `id`, if it has one.
-    fn pause(&mut self, id: u32, paused: bool, now: u32) {
+    fn pause(&mut self, id: u32, paused: bool, now: Tick) {
         if let Some(seat) = self.seats.iter_mut().find(|s| s.id == id) {
             seat.set_paused(paused, now);
         }
@@ -797,7 +794,7 @@ impl Crew {
 
     /// Keepers follow their member's state (also when it changed through
     /// the squad): paused while it is not active, resumed at `now`.
-    fn pause_inactive(&mut self, now: u32) {
+    fn pause_inactive(&mut self, now: Tick) {
         for i in 0..self.seats.len() {
             let active = is_active(&self.squad, self.seats[i].id);
             self.seats[i].set_paused(!active, now);
@@ -810,7 +807,7 @@ impl Crew {
         &mut self,
         msg: Message,
         id: u32,
-        now: u32,
+        now: Tick,
         rules: &mut dyn SquadRules,
         sink: &mut S,
     ) -> bool {
@@ -831,7 +828,7 @@ impl Crew {
                     pos: self.pos_out(msg.pos),
                     ..msg
                 },
-                delay: at.map(|t| t.wrapping_sub(now)),
+                delay: at.map(|t| t.age(now)),
                 queued,
             });
         }
@@ -969,7 +966,7 @@ impl SquadRules for HexRules<'_> {
         self.inner.spot_score(&ctx)
     }
 
-    fn trigger(&mut self, id: u32, view: &SquadView<'_>, now: u32) -> bool {
+    fn trigger(&mut self, id: u32, view: &SquadView<'_>, now: Tick) -> bool {
         self.inner.trigger(id, &view.with_hex(self.layout), now)
     }
 
@@ -991,7 +988,7 @@ impl SquadRules for HexRules<'_> {
         &mut self,
         view: &SquadView<'_>,
         msg: &Message,
-        now: u32,
+        now: Tick,
         actions: &mut ReportActions<'_>,
     ) {
         let msg = Message {

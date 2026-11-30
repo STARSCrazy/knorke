@@ -1,6 +1,6 @@
 use alloc::format;
 use alloc::vec::Vec;
-use knorke_math::{Aabb2, Ray2, Vec2};
+use knorke_math::{Aabb2, At, GridFrame, IVec2, Ray2, Vec2};
 use knorke_observe::Violations;
 use knorke_types::{BitSet, DiagnosticCode};
 
@@ -10,32 +10,27 @@ use crate::{Body, Filter, Hit, Query, Shape, Target, WALLS};
 /// Invariant: a body sits in a wall.
 pub const IN_WALL: DiagnosticCode = DiagnosticCode::new("knorke.collision.in_wall");
 
-/// Walls on a grid plus bodies, rebuilt by the game each tick (ADR 0026). Cell `[x, y]`
-/// covers `[x, x + 1) × [y, y + 1)` times the cell size; cells outside the grid are walls.
+/// Walls on a grid plus bodies, rebuilt by the game each tick (ADR 0026). The grid lies in the
+/// world as its [`GridFrame`] says (ADR 0032): cell `[x, y]` covers `[x, x + 1) × [y, y + 1)`
+/// in grid units; cells outside the grid are walls. Bodies, shapes and hits are in world units.
 ///
 /// Bodies are checked one by one: fine for the handful of actors of a yard. A broad phase
 /// (Plan 17.1) comes when a game has many.
 #[derive(Clone, Debug)]
 pub struct GridWorld {
     size: [i32; 2],
-    cell: f32,
+    frame: GridFrame,
     walls: BitSet,
     bodies: Vec<(Body, Shape, u32)>,
 }
 
-/// `floor` without `std`.
-fn floor(v: f32) -> i32 {
-    let i = v as i32;
-    if (i as f32) > v { i - 1 } else { i }
-}
-
 impl GridWorld {
-    /// An empty `width` × `height` grid of cells `cell` world units wide.
-    pub fn new(width: i32, height: i32, cell: f32) -> Self {
+    /// An empty `width` × `height` grid placed in the world by `frame`.
+    pub fn new(width: i32, height: i32, frame: GridFrame) -> Self {
         let (w, h) = (width.max(0), height.max(0));
         Self {
             size: [w, h],
-            cell,
+            frame,
             walls: BitSet::with_capacity((w * h) as usize),
             bodies: Vec::new(),
         }
@@ -57,9 +52,20 @@ impl GridWorld {
         self.index(c).is_none_or(|i| self.walls.contains(i))
     }
 
+    /// Where the grid lies in the world.
+    pub fn frame(&self) -> &GridFrame {
+        &self.frame
+    }
+
     /// The cell that contains world point `p`.
     pub fn cell_at(&self, p: Vec2) -> [i32; 2] {
-        [floor(p.x / self.cell), floor(p.y / self.cell)]
+        let c = self.frame.cell_of(At::new(p)).value;
+        [c.x, c.y]
+    }
+
+    /// The world centre of cell `[x, y]`.
+    pub fn cell_center(&self, [x, y]: [i32; 2]) -> Vec2 {
+        self.frame.center(At::new(IVec2::new(x, y))).value
     }
 
     /// Removes all bodies; their capacity is kept.
@@ -90,12 +96,12 @@ impl GridWorld {
         let hi = self.cell_at(b.max);
         let (x0, x1) = (lo[0].clamp(-1, w), hi[0].clamp(-1, w));
         let (y0, y1) = (lo[1].clamp(-1, h), hi[1].clamp(-1, h));
-        let half = Vec2::splat(self.cell * 0.5);
+        let half = self.frame.cell_size * 0.5;
         (y0..=y1)
             .flat_map(move |y| (x0..=x1).map(move |x| [x, y]))
             .filter(|&c| self.is_wall(c))
             .map(move |c| {
-                let centre = Vec2::new(c[0] as f32 + 0.5, c[1] as f32 + 0.5) * self.cell;
+                let centre = self.cell_center(c);
                 (Target::Wall(c), Rounded::sum(centre, (half, 0.0), shape))
             })
     }
@@ -134,9 +140,11 @@ impl GridWorld {
         };
         let mut swept = bounds.union(&end);
         if !max_t.is_finite() {
-            let far = Vec2::new(self.size[0] as f32 + 1.0, self.size[1] as f32 + 1.0) * self.cell;
-            let lo = Vec2::splat(-self.cell);
-            swept = Aabb2 { min: lo, max: far };
+            let corner = |x, y| self.frame.corner(At::new(IVec2::new(x, y))).value;
+            swept = Aabb2 {
+                min: corner(-1, -1),
+                max: corner(self.size[0] + 1, self.size[1] + 1),
+            };
         }
         let walls = (filter.mask & WALLS != 0).then(|| self.walls_near(swept, (half, radius)));
         let mut best: Option<(f32, Target, Rounded)> = None;

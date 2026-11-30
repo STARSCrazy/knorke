@@ -26,7 +26,7 @@ fn three_jobs_with_the_prelude() {
     assert!(d.add_consideration(b, Consideration::new(0, Curve::Linear, 0, 10)));
     let candidates = [Candidate::new(a, 0), Candidate::new(b, 0)];
     let rows = [[2], [8]];
-    let choice = d.choose(&candidates, &rows, Pick::Best, 0).unwrap();
+    let choice = d.choose(&candidates, &rows, Pick::Best, Seed(0)).unwrap();
     assert!(matches!(choice, Some(Choice { candidate: 1, .. })));
 
     // A crew.
@@ -53,17 +53,17 @@ fn three_jobs_with_the_prelude() {
     crew.squad_mut().set_target_kind(1);
     crew.squad_mut().add_tactic(tactics::rush());
     crew.observe(
-        0,
+        Tick(0),
         Fact {
             subject: 11,
             kind: 1,
             pos: [10, 0, 0],
-            seen_at: 0,
+            seen_at: Tick(0),
             ..Fact::default()
         },
     );
     let mut events = Vec::new();
-    crew.tick(0, &[], &[], 7, &mut events).unwrap();
+    crew.tick(Tick(0), &[], &[], Seed(7), &mut events).unwrap();
     assert!(events.iter().any(|e| matches!(e, CrewEvent::Planned(_))));
 }
 
@@ -93,8 +93,8 @@ fn choose_equals_decide() {
     for seed in 0..20 {
         let pick = Pick::Weighted { top: 3 };
         let mut scores = Vec::new();
-        let by_decide = d.decide(&c, &flat, 2, pick, seed, &mut scores);
-        assert_eq!(d.choose(&c, &rows, pick, seed), by_decide);
+        let by_decide = d.decide(&c, &flat, 2, pick, Seed(seed), &mut scores);
+        assert_eq!(d.choose(&c, &rows, pick, Seed(seed)), by_decide);
     }
 }
 
@@ -103,12 +103,12 @@ fn choose_rejects_ragged_rows() {
     let (mut d, c) = decider();
     let ragged: [&[i32]; 3] = [&[1, 2], &[1], &[1, 2]];
     assert_eq!(
-        d.choose(&c, &ragged, Pick::Best, 0),
+        d.choose(&c, &ragged, Pick::Best, Seed(0)),
         Err(DecideError::RowLengths)
     );
     let short = [[1, 2], [3, 4]];
     assert_eq!(
-        d.choose(&c, &short, Pick::Best, 0),
+        d.choose(&c, &short, Pick::Best, Seed(0)),
         Err(DecideError::RowLengths)
     );
 }
@@ -117,7 +117,7 @@ fn choose_rejects_ragged_rows() {
 fn choose_empty_is_none() {
     let (mut d, _) = decider();
     let rows: [[i32; 2]; 0] = [];
-    assert_eq!(d.choose(&[], &rows, Pick::Best, 0), Ok(None));
+    assert_eq!(d.choose(&[], &rows, Pick::Best, Seed(0)), Ok(None));
 }
 
 /// The trial-run recipe of USAGE section 10 with the prelude only.
@@ -152,10 +152,10 @@ fn mission_rules_with_the_prelude() {
     let mut rules = TrialRun {
         plans: vec![(near, 1), (1, 8)],
     };
-    let out = m.tick_with(0, [0, 0, 0], &knowledge, 0, &mut rules);
+    let out = m.tick_with(Tick(0), [0, 0, 0], &knowledge, 0, &mut rules);
     assert_eq!(out.events(), &[MissionEvent::Replanned { option: near }]);
     assert_eq!(out.action, Action::GoTo([1, 0, 0]));
-    let plain = m.tick_with(1, [0, 0, 0], &knowledge, 0, &mut MissionBuiltInRules);
+    let plain = m.tick_with(Tick(1), [0, 0, 0], &knowledge, 0, &mut MissionBuiltInRules);
     assert_eq!(plain.action, Action::GoTo([1, 0, 0]));
 }
 
@@ -182,7 +182,15 @@ fn perception_with_the_prelude() {
     assert!(sight_line(&world, &mut map, eye.point, target.point).clear);
     let mut aware = Awareness::default();
     let mut out: Vec<Percept> = Vec::new();
-    observe(&world, &mut map, 1, &eye, &target, &mut aware, &mut out);
+    observe(
+        &world,
+        &mut map,
+        Tick(1),
+        &eye,
+        &target,
+        &mut aware,
+        &mut out,
+    );
     let mut attention = knorke_integration::perception::Attention::default();
     let budget = knorke_integration::perception::Budget {
         checks: 1,
@@ -192,7 +200,7 @@ fn perception_with_the_prelude() {
     look(
         &world,
         &mut map,
-        2,
+        Tick(2),
         &eye,
         &[target],
         std::slice::from_mut(&mut aware),
@@ -208,9 +216,19 @@ fn perception_with_the_prelude() {
         loudness: 8 * 256,
         channel: 0,
         disguise: 0,
-        at: 2,
+        at: Tick(2),
     };
-    assert!(hear(&world, &mut map, 2, &eye, &s, None, None, &mut out, 0));
+    assert!(hear(
+        &world,
+        &mut map,
+        Tick(2),
+        &eye,
+        &s,
+        None,
+        None,
+        &mut out,
+        Seed(0)
+    ));
     let mut known = Knowledge::new(4, Evict::Oldest).unwrap();
     let mut alert = knorke_integration::decide::memory::Alertness::default();
     let cfg = knorke_integration::decide::memory::AlertConfig::default();
@@ -221,6 +239,14 @@ fn perception_with_the_prelude() {
         disguised_kind: None,
     };
     let amounts = knorke_integration::perception::AlertAmounts::default();
-    learn_percepts(&mut known, &mut alert, &cfg, 2, &out, &kinds, &amounts);
+    learn_percepts(
+        &mut known,
+        &mut alert,
+        &cfg,
+        Tick(2),
+        &out,
+        &kinds,
+        &amounts,
+    );
     assert!(known.get(2, 3).is_some());
 }

@@ -8,11 +8,6 @@ use crate::texture::Texture;
 
 const SUB: i64 = 16; // sub-pixel steps per pixel
 
-/// 4x4 ordered dither for the choice between two texture levels.
-const BAYER: [f32; 16] = [
-    0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0,
-];
-
 /// One vertex in view space with its attributes.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ClipVert {
@@ -404,7 +399,7 @@ fn fill(
                 let l = m.face_lod + m.lod_bias;
                 let frac = l - l.floor();
                 let thr = if m.lod_dither {
-                    (BAYER[(py as usize & 3) * 4 + (px as usize & 3)] + 0.5) / 16.0
+                    (f32::from(knorke_math::BAYER4[py as usize & 3][px as usize & 3]) + 0.5) / 16.0
                 } else {
                     0.5
                 };
@@ -435,7 +430,7 @@ fn fill(
                 // dithered between the two nearest levels (see above): a soft band instead of a seam
                 let l = fx.max(fy).max(1e-6).log2() + m.lod_bias;
                 let thr = if m.lod_dither {
-                    (BAYER[(py as usize & 3) * 4 + (px as usize & 3)] + 0.5) / 16.0
+                    (f32::from(knorke_math::BAYER4[py as usize & 3][px as usize & 3]) + 0.5) / 16.0
                 } else {
                     0.5
                 };

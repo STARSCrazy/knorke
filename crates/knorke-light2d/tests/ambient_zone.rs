@@ -20,7 +20,7 @@ use knorke_light2d::ambient_zone::{
 use knorke_light2d::ambient_zone_culling::{AmbientZoneList, CullScene, collect_ambient_zones};
 use knorke_light2d::ambient_zone_store::AmbientZoneStore;
 use knorke_light2d::projection::Projection;
-use knorke_math::{At, Vec2, Vec3, World2};
+use knorke_math::{At, LinearRgba, Vec2, Vec3, World2};
 
 fn approx_eps(a: f32, b: f32, eps: f32) -> bool {
     (a - b).abs() < eps * (1.0 + a.abs().max(b.abs()))
@@ -47,7 +47,7 @@ fn bx(x: f32, y: f32, w: f32, d: f32) -> AmbientZoneParams {
 
 fn bx_col(x: f32, y: f32, w: f32, d: f32, r: f32, g: f32, b: f32) -> AmbientZoneParams {
     AmbientZoneParams {
-        ambient: [r, g, b],
+        ambient: LinearRgba::rgb(r, g, b),
         ..bx(x, y, w, d)
     }
 }
@@ -76,8 +76,6 @@ fn stored(p: &AmbientZoneParams) -> StoredZone {
 
 /// The L: (0,0)-(4,0)-(4,1)-(1,1)-(1,4)-(0,4); its notch (1..4 x 1..4) is outside.
 const L: [f32; 12] = [0.0, 0.0, 4.0, 0.0, 4.0, 1.0, 1.0, 1.0, 1.0, 4.0, 0.0, 4.0];
-
-const WHITE: [f32; 3] = [1.0, 1.0, 1.0];
 
 fn ortho() -> Projection {
     Projection {
@@ -200,7 +198,7 @@ fn ambient_zone_the_height_span_is_half_open() {
 
 #[test]
 fn ambient_zone_fold_order_relative_and_disabled_zones() {
-    let global = [0.2f32, 0.4, 0.6];
+    let global = LinearRgba::rgb(0.2, 0.4, 0.6);
     let at = Vec3::new(0.0, 0.0, 0.0);
 
     // higher priority wins whatever the creation order
@@ -211,7 +209,7 @@ fn ambient_zone_fold_order_relative_and_disabled_zones() {
         let low = bx_col(0.0, 0.0, 4.0, 4.0, 0.1, 0.1, 0.1);
         store.create(stored(&high)).unwrap();
         store.create(stored(&low)).unwrap();
-        assert!(approx(fold_ambient(&store, global, at, true).x, 0.9));
+        assert!(approx(fold_ambient(&store, global, at, true).r, 0.9));
     }
     // equal priority: the later created wins, Set keeps the order, recreating moves to the back
     {
@@ -222,16 +220,16 @@ fn ambient_zone_fold_order_relative_and_disabled_zones() {
         let second = store
             .create(stored(&bx_col(0.0, 0.0, 4.0, 4.0, 0.3, 0.3, 0.3)))
             .unwrap();
-        assert!(approx(fold_ambient(&store, global, at, true).x, 0.3));
+        assert!(approx(fold_ambient(&store, global, at, true).r, 0.3));
         store
             .set(first, stored(&bx_col(0.0, 0.0, 4.0, 4.0, 0.5, 0.5, 0.5)))
             .unwrap();
-        assert!(approx(fold_ambient(&store, global, at, true).x, 0.3)); // Set does not move it up
+        assert!(approx(fold_ambient(&store, global, at, true).r, 0.3)); // Set does not move it up
         store.destroy(first).unwrap();
         store
             .create(stored(&bx_col(0.0, 0.0, 4.0, 4.0, 0.7, 0.7, 0.7)))
             .unwrap();
-        assert!(approx(fold_ambient(&store, global, at, true).x, 0.7)); // new creation number: last
+        assert!(approx(fold_ambient(&store, global, at, true).r, 0.7)); // new creation number: last
         let _ = second;
     }
     // relative zones multiply the global ambient
@@ -241,9 +239,9 @@ fn ambient_zone_fold_order_relative_and_disabled_zones() {
         p.relative = true;
         store.create(stored(&p)).unwrap();
         let a = fold_ambient(&store, global, at, true);
-        assert!(approx(a.x, 0.1));
-        assert!(approx(a.y, 0.2));
-        assert!(approx(a.z, 0.3));
+        assert!(approx(a.r, 0.1));
+        assert!(approx(a.g, 0.2));
+        assert!(approx(a.b, 0.3));
     }
     // disabled zones and points outside keep the global ambient
     {
@@ -253,15 +251,15 @@ fn ambient_zone_fold_order_relative_and_disabled_zones() {
         let disabled = stored(&p);
         assert_eq!(zone_weight(&disabled, at, true), 0.0);
         store.create(disabled).unwrap();
-        assert!(approx(fold_ambient(&store, global, at, true).y, 0.4));
+        assert!(approx(fold_ambient(&store, global, at, true).g, 0.4));
         store
             .create(stored(&bx_col(0.0, 0.0, 4.0, 4.0, 0.0, 0.0, 0.0)))
             .unwrap();
         assert!(approx(
-            fold_ambient(&store, global, Vec3::new(3.0, 0.0, 0.0), true).y,
+            fold_ambient(&store, global, Vec3::new(3.0, 0.0, 0.0), true).g,
             0.4
         ));
-        assert_eq!(fold_ambient(&store, global, at, true).y, 0.0);
+        assert_eq!(fold_ambient(&store, global, at, true).g, 0.0);
     }
     // the soft edge blends linearly between the colours
     {
@@ -271,8 +269,8 @@ fn ambient_zone_fold_order_relative_and_disabled_zones() {
         store.create(stored(&p)).unwrap();
         // 1 inside the edge of width 2: weight 0.5.
         let a = fold_ambient(&store, global, Vec3::new(3.0, 0.0, 0.0), true);
-        assert!(approx(a.x, 0.2 + 0.5 * (1.0 - 0.2)));
-        assert!(approx(a.z, 0.6 + 0.5 * (1.0 - 0.6)));
+        assert!(approx(a.r, 0.2 + 0.5 * (1.0 - 0.2)));
+        assert!(approx(a.b, 0.6 + 0.5 * (1.0 - 0.6)));
     }
 }
 
@@ -345,7 +343,7 @@ fn ambient_zone_validation_names_field_and_value() {
     assert!(validate_zone(&p).is_ok());
 
     p = bx(0.0, 0.0, 1.0, 1.0);
-    p.ambient = [1.0, -0.5, 1.0];
+    p.ambient = LinearRgba::rgb(1.0, -0.5, 1.0);
     let msg = validate_zone(&p).unwrap_err().to_string();
     assert!(
         msg.contains("ambient must be finite and >= 0 in every channel (got 1, -0.5, 1)"),
@@ -438,14 +436,20 @@ fn ambient_zone_validation_names_field_and_value() {
 fn ambient_zone_fold_with_the_white_default_leaves_everything_at_the_global_ambient() {
     let store = AmbientZoneStore::new();
     assert_eq!(
-        fold_ambient(&store, WHITE, Vec3::new(1.0, 2.0, 3.0), true).x,
+        fold_ambient(&store, LinearRgba::WHITE, Vec3::new(1.0, 2.0, 3.0), true).r,
         1.0
     );
     let p = AmbientZoneParams::default(); // the defaults: box 1 x 1, white
     let mut store = AmbientZoneStore::new();
     store.create(stored(&p)).unwrap();
     assert_eq!(
-        fold_ambient(&store, [0.25, 0.25, 0.25], Vec3::new(0.0, 0.0, 0.0), true).x,
+        fold_ambient(
+            &store,
+            LinearRgba::rgb(0.25, 0.25, 0.25),
+            Vec3::new(0.0, 0.0, 0.0),
+            true
+        )
+        .r,
         1.0
     );
 }
@@ -473,7 +477,13 @@ fn ambient_zone_culling_keeps_visible_enabled_zones_in_fold_order() {
         width: 64,
         height: 64,
     };
-    collect_ambient_zones(&store, [0.2, 0.4, 0.6], &scene, [0.1, 0.0, 0.0], &mut out);
+    collect_ambient_zones(
+        &store,
+        LinearRgba::rgb(0.2, 0.4, 0.6),
+        &scene,
+        LinearRgba::rgb(0.1, 0.0, 0.0),
+        &mut out,
+    );
     assert_eq!(out.zones.len(), 1);
     assert!(approx(out.zones[0].color[0], 0.5 + 0.1));
     assert!(approx(out.zones[0].color[1], 0.5));

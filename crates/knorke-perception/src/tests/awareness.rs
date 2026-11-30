@@ -104,8 +104,8 @@ fn human_preset_timing() {
     let e = eye(&p);
     let t = person(at(3, 0));
     let mut a = Awareness::default();
-    for k in 1..=12u32 {
-        let out = check(k, &e, &t, &mut a);
+    for k in 1..=12u64 {
+        let out = check(Tick(k), &e, &t, &mut a);
         let want = match k {
             ..4 => 0,
             4..12 => 1,
@@ -231,7 +231,7 @@ fn gain_chain_baseline() {
         let line = sight_line(&square(), &mut map, e.point, t.point);
         assert_eq!(line.clarity, if row.fog == 0 { 256 } else { 112 });
         let mut a = Awareness::default();
-        check_on(&mut map, 1, &e, &t, &mut a);
+        check_on(&mut map, Tick(1), &e, &t, &mut a);
         assert_eq!(a.counter(), row.counter, "row {}", i + 1);
     }
 }
@@ -244,14 +244,14 @@ fn outside_cone_and_range_gain_nothing() {
     for point in [at(-3, 0), [range + 1, e.point[1], 0]] {
         let mut a = Awareness::default();
         for now in 1..=20 {
-            assert!(check(now, &e, &person(point), &mut a).is_empty());
+            assert!(check(Tick(now), &e, &person(point), &mut a).is_empty());
         }
         assert_eq!(a.counter(), 0);
         assert!(!a.in_view());
     }
     // Exactly at the range: seen.
     let mut a = Awareness::default();
-    check(1, &e, &person([range, e.point[1], 0]), &mut a);
+    check(Tick(1), &e, &person([range, e.point[1], 0]), &mut a);
     assert!(a.counter() > 0);
 }
 
@@ -269,7 +269,7 @@ fn dark_and_night() {
             inner: OpenAir,
             ambient: 0,
         };
-        check_on(&mut map, 1, &e, &t, &mut a);
+        check_on(&mut map, Tick(1), &e, &t, &mut a);
         a.counter()
     };
     assert_eq!(p.dark_gain, 32);
@@ -291,14 +291,14 @@ fn thermal_through_smoke() {
     let p = SenseProfile::human(S);
     let mut a = Awareness::default();
     for now in 1..=10 {
-        assert!(check_on(&mut Smoke, now, &eye(&p), &warm, &mut a).is_empty());
+        assert!(check_on(&mut Smoke, Tick(now), &eye(&p), &warm, &mut a).is_empty());
     }
     // Thermal: noticed in 4 checks, as sight would in clear air.
     let p = p.with_thermal();
     let mut a = Awareness::default();
     let mut noticed = None;
     for now in 1..=10 {
-        let out = check_on(&mut Smoke, now, &eye(&p), &warm, &mut a);
+        let out = check_on(&mut Smoke, Tick(now), &eye(&p), &warm, &mut a);
         if let Some(n) = out.iter().find(|p| p.event == PerceptKind::Noticed) {
             assert_eq!(n.sense, Sense::Thermal);
             noticed.get_or_insert(now);
@@ -307,7 +307,7 @@ fn thermal_through_smoke() {
     assert_eq!(noticed, Some(4));
     // A cold target stays unseen to thermal sight.
     let mut a = Awareness::default();
-    check_on(&mut Smoke, 1, &eye(&p), &person(at(3, 0)), &mut a);
+    check_on(&mut Smoke, Tick(1), &eye(&p), &person(at(3, 0)), &mut a);
     assert_eq!(a.counter(), 0);
 }
 
@@ -317,7 +317,7 @@ fn scanner_through_wall_only_noticed() {
     let mut wall = Walls(vec![Cell::new(1, 0, 0)]);
     let mut a = Awareness::default();
     for now in 1..=100 {
-        let out = check_on(&mut wall, now, &eye(&p), &person(at(3, 0)), &mut a);
+        let out = check_on(&mut wall, Tick(now), &eye(&p), &person(at(3, 0)), &mut a);
         assert!(!has(&out, PerceptKind::Recognized));
         for pc in &out {
             assert_eq!(pc.sense, Sense::Scanner);
@@ -327,7 +327,7 @@ fn scanner_through_wall_only_noticed() {
     assert_eq!(a.counter(), p.notice_at);
     let mut a = Awareness::default();
     for now in 1..=100 {
-        assert!(check_on(&mut wall, now, &eye(&p), &person(at(6, 0)), &mut a).is_empty());
+        assert!(check_on(&mut wall, Tick(now), &eye(&p), &person(at(6, 0)), &mut a).is_empty());
     }
     assert_eq!(a.counter(), 0);
 }
@@ -352,13 +352,13 @@ fn scanner_holds_noticed_never_recognised() {
     let mut open = Walls(Vec::new());
     let mut a = Awareness::default();
     for now in 1..=12 {
-        check_on(&mut open, now, &e, &t, &mut a);
+        check_on(&mut open, Tick(now), &e, &t, &mut a);
     }
     assert_eq!(a.stage(), 2);
     let doubt = a.doubt;
     let mut wall = Walls(vec![Cell::new(1, 0, 0)]);
     for now in 13..=112 {
-        let out = check_on(&mut wall, now, &e, &t, &mut a);
+        let out = check_on(&mut wall, Tick(now), &e, &t, &mut a);
         for pc in &out {
             assert!(!matches!(pc.event, PerceptKind::Cues { .. }), "{now}");
             assert_eq!(pc.cues, 0, "{now}");
@@ -378,11 +378,11 @@ fn no_lost_before_noticed() {
     let p = SenseProfile::human(S);
     let mut a = Awareness::default();
     for now in 1..=2 {
-        check(now, &eye(&p), &person(at(3, 0)), &mut a);
+        check(Tick(now), &eye(&p), &person(at(3, 0)), &mut a);
     }
     assert!(a.in_view() && a.stage() == 0);
     for now in 3..=20 {
-        let out = check(now, &eye(&p), &person(at(-3, 0)), &mut a);
+        let out = check(Tick(now), &eye(&p), &person(at(-3, 0)), &mut a);
         assert!(out.is_empty(), "{now}: {out:?}");
     }
 }
@@ -396,7 +396,7 @@ fn delayed_rise_out_of_view_is_not_placed() {
         let mut e = eye(&p);
         e.stats.reaction_ticks = 5;
         let t = person(if now <= 4 { at(3, 0) } else { at(-3, 0) });
-        for pc in check(now, &e, &t, &mut a) {
+        for pc in check(Tick(now), &e, &t, &mut a) {
             if pc.event == PerceptKind::Seen {
                 assert!(pc.placed);
             }
@@ -425,12 +425,12 @@ fn instant_cue_recognises() {
         ..person(point)
     };
     let mut a = Awareness::default();
-    let out = check(1, &eye(&p), &armed(at(3, 0)), &mut a);
+    let out = check(Tick(1), &eye(&p), &armed(at(3, 0)), &mut a);
     assert!(has(&out, PerceptKind::Noticed) && has(&out, PerceptKind::Recognized));
     assert_eq!(a.stage(), 2);
     // Periphery: no instant.
     let mut a = Awareness::default();
-    check(1, &eye(&p), &armed(at(0, 3)), &mut a);
+    check(Tick(1), &eye(&p), &armed(at(0, 3)), &mut a);
     assert_eq!(a.stage(), 0);
     // Fog: clarity 100 (depth 368 over half a cell) is below 128.
     let mut fog = CellFog {
@@ -442,7 +442,7 @@ fn instant_cue_recognises() {
         100
     );
     let mut a = Awareness::default();
-    check_on(&mut fog, 1, &eye(&p), &armed(at(3, 0)), &mut a);
+    check_on(&mut fog, Tick(1), &eye(&p), &armed(at(3, 0)), &mut a);
     assert_eq!(a.stage(), 0);
     assert!(a.counter() > 0);
 }
@@ -461,7 +461,7 @@ fn cue_range_limits() {
             ..person(at(x, 0))
         };
         let mut a = Awareness::default();
-        check(1, &eye(&p), &t, &mut a);
+        check(Tick(1), &eye(&p), &t, &mut a);
         assert_eq!(a.stage(), stage, "{x} cells");
     }
 }
@@ -470,16 +470,19 @@ fn cue_range_limits() {
 /// and the target `target(now)`; the ticks with a `Noticed` percept.
 fn noticed_at(
     p: &SenseProfile,
-    last: u32,
-    reaction: impl Fn(u32) -> u16,
-    target: impl Fn(u32) -> Target,
+    last: u64,
+    reaction: impl Fn(u64) -> u16,
+    target: impl Fn(u64) -> Target,
     aware: &mut Awareness,
-) -> Vec<u32> {
+) -> Vec<u64> {
     let mut ticks = Vec::new();
     for now in 1..=last {
         let mut e = eye(p);
         e.stats.reaction_ticks = reaction(now);
-        if has(&check(now, &e, &target(now), aware), PerceptKind::Noticed) {
+        if has(
+            &check(Tick(now), &e, &target(now), aware),
+            PerceptKind::Noticed,
+        ) {
             ticks.push(now);
         }
     }
@@ -493,7 +496,7 @@ fn reaction_delay() {
     // The counter reaches notice_at at tick 4.
     let mut a = Awareness::default();
     assert_eq!(noticed_at(&p, 10, |_| 5, walk, &mut a), [9]);
-    assert_eq!((a.stage(), a.pending, a.pending_since), (1, 1, 4));
+    assert_eq!((a.stage(), a.pending, a.pending_since), (1, 1, Tick(4)));
     // Shortened to 2 at tick 7: 7 - 4 >= 2, due at once.
     let mut a = Awareness::default();
     let shorter = |now| if now >= 7 { 2 } else { 5 };
@@ -517,14 +520,14 @@ fn reaction_delay() {
             cues: u32::from(now >= 6),
             ..person(at(3, 0))
         };
-        let out = check(now, &e, &t, &mut a);
+        let out = check(Tick(now), &e, &t, &mut a);
         for pc in out {
             if matches!(pc.event, PerceptKind::Noticed | PerceptKind::Recognized) {
                 seen.push((now, pc.event));
             }
         }
         if (6..9).contains(&now) {
-            assert_eq!((a.stage(), a.pending, a.pending_since), (0, 2, 4));
+            assert_eq!((a.stage(), a.pending, a.pending_since), (0, 2, Tick(4)));
         }
     }
     assert_eq!(
@@ -548,13 +551,13 @@ fn decay_and_hysteresis() {
     let p = SenseProfile::human(S);
     let mut a = Awareness::default();
     for now in 1..=5 {
-        check(now, &eye(&p), &person(at(3, 0)), &mut a);
+        check(Tick(now), &eye(&p), &person(at(3, 0)), &mut a);
     }
-    assert_eq!((a.counter(), a.stage(), a.last_seen()), (320, 1, 5));
+    assert_eq!((a.counter(), a.stage(), a.last_seen()), (320, 1, Tick(5)));
     let mut lost = Vec::new();
     let mut forgotten = Vec::new();
     for now in 6..=30 {
-        let out = check(now, &eye(&p), &person(at(-3, 0)), &mut a);
+        let out = check(Tick(now), &eye(&p), &person(at(-3, 0)), &mut a);
         if has(&out, PerceptKind::Lost) {
             lost.push(now);
         }
@@ -580,7 +583,7 @@ fn seen_every_check() {
     for now in 1..=9 {
         let x = if now <= 4 { 3 } else { now as i32 - 2 };
         let t = person([at(x, 0)[0], at(x, 0)[1] + 10, 0]);
-        let out = check(now, &eye(&p), &t, &mut a);
+        let out = check(Tick(now), &eye(&p), &t, &mut a);
         if a.stage() >= 1 {
             let last = out.last().unwrap();
             assert_eq!(last.event, PerceptKind::Seen);
@@ -608,7 +611,7 @@ fn seen_every_check() {
         };
         let mut e = eye(&p);
         e.stats.reaction_ticks = rng.below(4) as u16;
-        let out = check(now, &e, &t, &mut a);
+        let out = check(Tick(now), &e, &t, &mut a);
         assert!(out.len() <= MAX_PERCEPTS_PER_CHECK);
         assert!(!(has(&out, PerceptKind::Lost) && has(&out, PerceptKind::Seen)));
         let seen = has(&out, PerceptKind::Seen);
@@ -618,7 +621,7 @@ fn seen_every_check() {
         }
         for pc in &out {
             assert_eq!(pc.stage, a.stage());
-            assert_eq!((pc.observer, pc.subject, pc.at), (1, 7, now));
+            assert_eq!((pc.observer, pc.subject, pc.at), (1, 7, Tick(now)));
             assert_eq!(pc.placed, a.in_view(), "{now}");
             if !pc.placed {
                 assert_eq!((pc.point, pc.cell, pc.clarity), ([0; 3], [0; 3], 0));
@@ -632,7 +635,7 @@ fn cues_reported_once() {
     let p = SenseProfile::human(S);
     let mut a = Awareness::default();
     for now in 1..=12 {
-        let out = check(now, &eye(&p), &person(at(3, 0)), &mut a);
+        let out = check(Tick(now), &eye(&p), &person(at(3, 0)), &mut a);
         assert!(
             !out.iter()
                 .any(|p| matches!(p.event, PerceptKind::Cues { .. }))
@@ -643,10 +646,10 @@ fn cues_reported_once() {
         cues: 2,
         ..person(at(3, 0))
     };
-    let out = check(13, &eye(&p), &armed, &mut a);
+    let out = check(Tick(13), &eye(&p), &armed, &mut a);
     assert!(has(&out, PerceptKind::Cues { new: 2 }));
     assert_eq!(out.last().unwrap().cues, 2);
-    let out = check(14, &eye(&p), &armed, &mut a);
+    let out = check(Tick(14), &eye(&p), &armed, &mut a);
     assert!(
         !out.iter()
             .any(|p| matches!(p.event, PerceptKind::Cues { .. }))
@@ -662,9 +665,9 @@ fn every_4_equals_every_1() {
     let t = person(at(0, 8));
     let (mut a, mut b) = (Awareness::default(), Awareness::default());
     for now in 1..=40 {
-        check(now, &eye(&p), &t, &mut a);
+        check(Tick(now), &eye(&p), &t, &mut a);
         if now % 4 == 0 {
-            check(now, &eye(&p), &t, &mut b);
+            check(Tick(now), &eye(&p), &t, &mut b);
             assert_eq!(a.counter(), b.counter(), "{now}");
         }
     }
@@ -679,21 +682,22 @@ fn skipped_time_not_credited() {
     };
     let t = person(at(3, 0));
     let mut a = Awareness::default();
-    check(0, &eye(&p), &t, &mut a);
+    check(Tick(0), &eye(&p), &t, &mut a);
     assert_eq!(a.counter(), 0, "no time passed yet");
-    check(40, &eye(&p), &t, &mut a);
+    check(Tick(40), &eye(&p), &t, &mut a);
     assert_eq!(a.counter(), 4 * 64);
 }
 
 #[test]
-fn credit_and_reaction_survive_wrap() {
+fn credit_and_reaction_past_u32_ticks() {
     let p = SenseProfile::human(S);
     let t = person(at(3, 0));
     let mut a = Awareness::default();
-    let start = u32::MAX - 2;
+    // Ticks are `u64`: a clock past `u32::MAX` keeps counting, nothing wraps.
+    let start = Tick(u64::from(u32::MAX) - 2);
     let mut noticed = None;
-    for k in 0..8u32 {
-        let now = start.wrapping_add(k);
+    for k in 0..8u64 {
+        let now = start.after(k);
         let mut e = eye(&p);
         e.stats.reaction_ticks = 2;
         if has(&check(now, &e, &t, &mut a), PerceptKind::Noticed) {
@@ -701,7 +705,7 @@ fn credit_and_reaction_survive_wrap() {
         }
         assert_eq!(a.counter(), 64 * (k as u16 + 1));
     }
-    // Reached at k = 3 (now 0), reported two ticks later.
+    // Reached at k = 3, reported two ticks later.
     assert_eq!(noticed, Some(5));
 }
 
@@ -725,9 +729,9 @@ fn gain_saturates_at_max() {
         ..person(at(3, 0))
     };
     let mut a = Awareness::default();
-    check(1, &eye(&p), &t, &mut a);
+    check(Tick(1), &eye(&p), &t, &mut a);
     assert_eq!(a.counter(), 65535);
-    check(2, &eye(&p), &t, &mut a);
+    check(Tick(2), &eye(&p), &t, &mut a);
     assert_eq!(a.counter(), 65535);
 }
 
@@ -736,7 +740,7 @@ fn zero_vector_is_in_view() {
     let p = SenseProfile::human(S);
     let e = eye(&p);
     let mut a = Awareness::default();
-    check(1, &e, &person(e.point), &mut a);
+    check(Tick(1), &e, &person(e.point), &mut a);
     assert!(a.in_view());
     assert_eq!(a.counter(), 64);
     assert!(in_sight(&square(), &mut OpenAir, &e, e.point));
@@ -757,7 +761,7 @@ fn in_sight_matches_observe_geometry() {
         e.facing = rng.below(256) as u8;
         let point: Pos = [rng.range(-4000, 4000), rng.range(-4000, 4000), 0];
         let mut a = Awareness::default();
-        check_on(&mut map, 1, &e, &person(point), &mut a);
+        check_on(&mut map, Tick(1), &e, &person(point), &mut a);
         let sees = in_sight(&square(), &mut map, &e, point);
         assert_eq!(sees, a.counter() > 0, "case {case}");
         hits[usize::from(sees)] += 1;
@@ -781,11 +785,11 @@ fn trace_equals_plain() {
         e.stats.reaction_ticks = rng.below(3) as u16;
         let (mut plain, mut traced) = (Vec::new(), Vec::new());
         let mut wall = Walls(vec![Cell::new(1, 1, 0)]);
-        observe(&world, &mut wall, now, &e, &t, &mut a, &mut plain);
+        observe(&world, &mut wall, Tick(now), &e, &t, &mut a, &mut plain);
         observe_traced(
             &world,
             &mut wall,
-            now,
+            Tick(now),
             &e,
             &t,
             &mut b,
@@ -807,7 +811,16 @@ fn trace_equals_plain() {
     let mut out = Vec::new();
     let mut aware = Awareness::default();
     let mut map = row_map(row);
-    observe_traced(&world, &mut map, 1, &e, &t, &mut aware, &mut out, &mut sink);
+    observe_traced(
+        &world,
+        &mut map,
+        Tick(1),
+        &e,
+        &t,
+        &mut aware,
+        &mut out,
+        &mut sink,
+    );
     let gains: Vec<_> = sink
         .records()
         .filter(|r| matches!(r.event, PerceptionTrace::Gain { .. }))
@@ -835,7 +848,7 @@ fn trace_equals_plain() {
     observe_traced(
         &world,
         &mut row_map(row),
-        1,
+        Tick(1),
         &e,
         &t,
         &mut Awareness::default(),
@@ -862,12 +875,12 @@ fn instant_cue_needs_light() {
     };
     // In the dark with dark gain 0: the chain gives 0, so no instant.
     let mut a = Awareness::default();
-    let out = check_on(&mut dark, 1, &eye(&p), &armed(0), &mut a);
+    let out = check_on(&mut dark, Tick(1), &eye(&p), &armed(0), &mut a);
     assert!(out.is_empty(), "{out:?}");
     assert_eq!((a.stage(), a.counter()), (0, 0));
     // A glowing target is seen: the instant fires.
     let mut a = Awareness::default();
-    let out = check_on(&mut dark, 1, &eye(&p), &armed(255), &mut a);
+    let out = check_on(&mut dark, Tick(1), &eye(&p), &armed(255), &mut a);
     assert!(has(&out, PerceptKind::Recognized));
     assert_eq!(a.stage(), 2);
     // Size 0 (or conspicuity 0) also gives a 0 chain: no instant.
@@ -882,7 +895,7 @@ fn instant_cue_needs_light() {
         },
     ] {
         let mut a = Awareness::default();
-        assert!(check(1, &eye(&p), &t, &mut a).is_empty());
+        assert!(check(Tick(1), &eye(&p), &t, &mut a).is_empty());
         assert_eq!(a.stage(), 0);
     }
 }
@@ -899,7 +912,7 @@ fn sight_labels_a_check_the_scanner_also_made() {
     let mut a = Awareness::default();
     let mut percepts = 0;
     for now in 1..=30 {
-        for pc in check_on(&mut dark, now, &eye(&p), &person(at(3, 0)), &mut a) {
+        for pc in check_on(&mut dark, Tick(now), &eye(&p), &person(at(3, 0)), &mut a) {
             assert_eq!(pc.sense, Sense::Sight, "{now}: {pc:?}");
             assert!(pc.clarity > 0);
             percepts += 1;
@@ -911,7 +924,7 @@ fn sight_labels_a_check_the_scanner_also_made() {
     let mut a = Awareness::default();
     let mut scanned = 0;
     for now in 1..=30 {
-        for pc in check_on(&mut wall, now, &eye(&p), &person(at(3, 0)), &mut a) {
+        for pc in check_on(&mut wall, Tick(now), &eye(&p), &person(at(3, 0)), &mut a) {
             assert_eq!((pc.sense, pc.clarity), (Sense::Scanner, 256));
             scanned += 1;
         }
@@ -932,12 +945,12 @@ fn instant_cue_fires_when_the_chain_only_rounds_to_zero() {
     // Without the cue the chain gives nothing, check after check.
     let mut a = Awareness::default();
     for now in 1..=20 {
-        assert!(check(now, &eye(&p), &faint(0), &mut a).is_empty());
+        assert!(check(Tick(now), &eye(&p), &faint(0), &mut a).is_empty());
     }
     assert_eq!((a.stage(), a.counter()), (0, 0));
     // With it: the instant fires.
     let mut a = Awareness::default();
-    let out = check(1, &eye(&p), &faint(1), &mut a);
+    let out = check(Tick(1), &eye(&p), &faint(1), &mut a);
     assert!(has(&out, PerceptKind::Recognized), "{out:?}");
     assert_eq!(a.stage(), 2);
 }

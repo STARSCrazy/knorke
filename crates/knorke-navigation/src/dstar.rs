@@ -60,8 +60,10 @@ use std::hash::Hash;
 
 use crate::grid::{Cell, GridRules};
 use crate::hex::HexLayout;
-use knorke_observe::{NoopSink, Sink};
-use knorke_types::{Reader, SnapshotError, SnapshotValue, Writer, by_fields, by_tag};
+use knorke_observe::{Inspect, NoopSink, Sink, Violations, Visitor};
+use knorke_types::{
+    DiagnosticCode, Reader, SnapshotError, SnapshotValue, Writer, by_fields, by_tag,
+};
 
 use crate::open_list;
 use crate::search::{Cost, Graph, SearchStatus, SearchTrace};
@@ -589,6 +591,149 @@ impl<N: Copy + Eq + Hash, H: Heuristic<N>> DStarLite<N, H> {
     }
 }
 
+// --- Invariants and inspection (ADR 0007, ADR 0010) --------------------------------------
+
+/// Code of the invariant [`check_dstar`].
+pub const DSTAR: DiagnosticCode = DiagnosticCode::new("knorke.navigation.dstar");
+
+/// Invariant [`DSTAR`]: the bookkeeping of a [`DStarLite`] is consistent, whatever the
+/// graph.
+///
+/// * Start, goal and heuristic are all set (after [`begin`](DStarLite::begin)) or none is,
+///   and the status is `Idle` exactly when none is.
+/// * The goal is the first record and its `rhs` is 0.
+/// * Every record is found under its node in the index; open entries point at records.
+/// * A record waits in the open list exactly when it is inconsistent (`g != rhs`), and no
+///   more records wait than the open list has entries.
+/// * `Found` means the start has a finite cost, `Unreachable` an infinite one.
+///
+/// The `rhs` values themselves depend on the graph and on the game reporting every change
+/// ([`nodes_changed`](DStarLite::nodes_changed)), so they are not checked. Register it with
+/// `Invariants::add(DSTAR, every, ...)`.
+///
+/// O(records), allocates only for the message of a violation.
+pub fn check_dstar<N: Copy + Eq + Hash, H: Heuristic<N>>(
+    dstar: &DStarLite<N, H>,
+    v: &mut Violations<'_>,
+) {
+    let set = [
+        dstar.start.is_some(),
+        dstar.goal.is_some(),
+        dstar.heuristic.is_some(),
+    ];
+    if set != [set[0]; 3] {
+        v.report(
+            format!("start, goal and heuristic are set only in part: {set:?}"),
+            None,
+        );
+    }
+    if (dstar.status == DStarStatus::Idle) == set[0] {
+        v.report(
+            format!(
+                "status {:?} with start set {}: only a planner without start is idle",
+                dstar.status, set[0]
+            ),
+            None,
+        );
+    }
+    if let Some(goal) = dstar.goal {
+        match dstar.records.first() {
+            Some(r) if r.node == goal && r.rhs == 0 => {}
+            Some(r) => v.report(
+                format!(
+                    "first record is not the goal with rhs 0 (goal {}, rhs {})",
+                    r.node == goal,
+                    r.rhs
+                ),
+                None,
+            ),
+            None => v.report("a goal is set but no record exists", None),
+        }
+    }
+    let len = dstar.records.len();
+    let mut queued = 0usize;
+    for (i, r) in dstar.records.iter().enumerate() {
+        if dstar.index.get(&r.node) != Some(i as u32) {
+            v.report(
+                format!("record {i} is not found under its node in the index"),
+                None,
+            );
+        }
+        queued += usize::from(r.queued.is_some());
+        if r.queued.is_some() != (r.g != r.rhs) {
+            v.report(
+                format!(
+                    "record {i} (g {}, rhs {}) is {}queued",
+                    r.g,
+                    r.rhs,
+                    if r.queued.is_some() { "" } else { "not " }
+                ),
+                None,
+            );
+        }
+    }
+    if queued > dstar.open.len() {
+        v.report(
+            format!(
+                "{queued} records wait but the open list has {} entries",
+                dstar.open.len()
+            ),
+            None,
+        );
+    }
+    if let Some(e) = dstar.open.iter().find(|e| e.index as usize >= len) {
+        v.report(
+            format!(
+                "open entry points at record {} past the {len} records",
+                e.index
+            ),
+            None,
+        );
+    }
+    if let Some(start) = dstar.start {
+        let g = dstar.g(start);
+        let bad = match dstar.status {
+            DStarStatus::Found => g == INFINITY,
+            DStarStatus::Unreachable => g != INFINITY,
+            _ => false,
+        };
+        if bad {
+            v.report(
+                format!("status {:?} but the start's cost is {g}", dstar.status),
+                None,
+            );
+        }
+    }
+}
+
+/// The plan's counters: status, known and expanded nodes, `km`, the start's cost (`-1` when
+/// none is known) and the node limit. The nodes are the game's type and are not listed.
+impl<N: Copy + Eq + Hash, H: Heuristic<N>> Inspect for DStarLite<N, H> {
+    fn inspect(&self, v: &mut dyn Visitor) {
+        v.field(
+            "status",
+            match self.status {
+                DStarStatus::Idle => "idle",
+                DStarStatus::Running => "running",
+                DStarStatus::Found => "found",
+                DStarStatus::Unreachable => "unreachable",
+            },
+        );
+        v.field("known", self.records.len());
+        v.field("expanded", self.expanded);
+        v.field("open", self.open.len());
+        v.field("computes", self.computes);
+        v.field("km", self.km);
+        v.field(
+            "cost",
+            self.cost()
+                .map_or(-1, |c| i64::try_from(c).unwrap_or(i64::MAX)),
+        );
+        v.field("max_nodes", self.max_nodes);
+        v.field("node_limit_hit", self.node_limit_hit);
+    }
+}
+
 // --- Snapshot (ADR 0010, ADR 0012) -------------------------------------------------------
 
 // Plain values: tags and field order are pinned by `value_bytes::value_bytes_are_pinned`.
@@ -678,5 +823,7 @@ impl<N: Copy + Eq + Hash + SnapshotValue, H: Heuristic<N> + SnapshotValue> Snaps
     }
 }
 
+#[cfg(test)]
+mod invariants;
 #[cfg(test)]
 mod value_bytes;

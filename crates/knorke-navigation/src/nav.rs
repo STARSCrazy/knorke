@@ -41,12 +41,12 @@
 
 use std::num::NonZeroUsize;
 
-use knorke_observe::{MapSink, NoopSink, Sink};
-use knorke_types::{Reader, Snapshot, SnapshotError, SnapshotValue, Writer};
+use knorke_observe::{Inspect, MapSink, NoopSink, Sink, Violations, Visitor};
+use knorke_types::{DiagnosticCode, Reader, Snapshot, SnapshotError, SnapshotValue, Writer};
 
 use crate::formation::{Formation, FormationTrace};
-use crate::grid::{Cell, CellMap};
-use crate::search::{Cost, Goal, Limits, NoGoal, Search, SearchStatus, SearchTrace};
+use crate::grid::{Cell, CellMap, Moves};
+use crate::search::{Cost, Goal, Limits, NoGoal, Search, SearchStatus, SearchTrace, status_name};
 use crate::smooth::SmoothTrace;
 use crate::topology::Topology;
 
@@ -690,6 +690,140 @@ pub fn write_way_traced<M: CellMap, S: Sink<SmoothTrace<Cell>> + ?Sized>(
     }
 }
 
+// --- Invariants and inspection (ADR 0007, ADR 0010) --------------------------------------
+
+/// Code of the invariant [`check_navigator`].
+pub const NAVIGATOR: DiagnosticCode = DiagnosticCode::new("knorke.navigation.navigator");
+
+/// `true` if `b` is one move from `a` in `topology` (levels aside: stairs and bridges
+/// change them freely).
+fn one_move(topology: Topology, a: Cell, b: Cell) -> bool {
+    match topology {
+        Topology::Square(rules) => {
+            let (dx, dy) = (
+                i64::from(b.x) - i64::from(a.x),
+                i64::from(b.y) - i64::from(a.y),
+            );
+            match rules.moves {
+                Moves::Four => dx.abs() + dy.abs() == 1,
+                Moves::Eight => dx.abs().max(dy.abs()) == 1,
+            }
+        }
+        Topology::Hex { layout, .. } => layout.direction(a.x, a.y, b.x, b.y).is_some(),
+    }
+}
+
+/// Invariant [`NAVIGATOR`]: the state of a [`Navigator`] is consistent, whatever the map.
+///
+/// * The current way ([`Navigator::path`]) is empty or begins at the last search's start,
+///   and each of its cells is one move of the topology from the one before (4 or 8
+///   directions on square grids, the 6 neighbours on hex grids; the level may change).
+/// * The search and the flee search are valid search trees (see
+///   [`check_search`](crate::search::check_search)); messages begin with `search:` and
+///   `flee search:`.
+/// * The search carries the navigator's latest search number.
+///
+/// Whether the cells are still passable is the map's matter: the map may change after a
+/// search, so that is no invariant of the navigator. Register it with
+/// `Invariants::add(NAVIGATOR, every, ...)`.
+///
+/// O(cells known to the searches), allocates only for the message of a violation.
+pub fn check_navigator(nav: &Navigator, v: &mut Violations<'_>) {
+    if let Some(&first) = nav.path.first()
+        && first != nav.start
+    {
+        v.report(
+            format!(
+                "path begins at {first:?}, not at the search's start {:?}",
+                nav.start
+            ),
+            None,
+        );
+    }
+    if let Some(i) = nav
+        .path
+        .windows(2)
+        .position(|w| !one_move(nav.topology, w[0], w[1]))
+    {
+        v.report(
+            format!(
+                "path step {i} from {:?} to {:?} is no move of {:?}",
+                nav.path[i],
+                nav.path[i + 1],
+                nav.topology
+            ),
+            None,
+        );
+    }
+    nav.search.check_tree("search", v);
+    if let Some(flee) = &nav.flee {
+        flee.check_tree("flee search", v);
+    }
+    if nav.search.number() != nav.searches {
+        v.report(
+            format!(
+                "search number {} is not the navigator's latest number {}",
+                nav.search.number(),
+                nav.searches
+            ),
+            None,
+        );
+    }
+}
+
+/// Describes a cell as the current object's fields `x`, `y`, `level`.
+fn inspect_cell(v: &mut dyn Visitor, cell: Cell) {
+    v.field("x", cell.x);
+    v.field("y", cell.y);
+    v.field("level", cell.level);
+}
+
+/// The settings, the last call's start, goals and way, and the searches (`search`, and
+/// `flee` once a flee ran). The way's cells are listed only for a visitor that
+/// [wants detail](Visitor::wants_detail).
+impl Inspect for Navigator {
+    fn inspect(&self, v: &mut dyn Visitor) {
+        v.field(
+            "topology",
+            match self.topology {
+                Topology::Square(_) => "square",
+                Topology::Hex { .. } => "hex",
+            },
+        );
+        v.field("capacity", self.capacity);
+        v.field("searches", self.searches);
+        v.field(
+            "last",
+            match self.last {
+                Last::Nothing => "nothing",
+                Last::Path => "path",
+                Last::Area => "area",
+            },
+        );
+        v.field("status", status_name(self.search.status()));
+        v.field("keep_first", self.keep_first);
+        v.field("smooth_max_extra", self.smooth_max_extra);
+        v.begin_object("start");
+        inspect_cell(v, self.start);
+        v.end();
+        v.field("goals", self.goals.len());
+        v.field("path_len", self.path.len());
+        if v.wants_detail() {
+            v.begin_list("path");
+            for &cell in &self.path {
+                v.begin_object("");
+                inspect_cell(v, cell);
+                v.end();
+            }
+            v.end();
+        }
+        v.object("search", &self.search);
+        if let Some(flee) = &self.flee {
+            v.object("flee", flee);
+        }
+    }
+}
+
 // --- Snapshot (ADR 0010, ADR 0012) -------------------------------------------------------
 
 // Tags are pinned by `tests::last_bytes_are_pinned`.
@@ -1130,6 +1264,114 @@ mod tests {
         }
         assert_eq!(numbers, [1, 2, 3, 4, 5, 6, 9]);
         assert!(numbers.windows(2).all(|w| w[0] < w[1]));
+    }
+
+    fn check(n: &Navigator, v: &mut Violations<'_>) {
+        check_navigator(n, v);
+    }
+
+    #[test]
+    fn navigator_invariant_holds_for_every_call_on_every_topology() {
+        use crate::test_support::{Rng, assert_clean, random_grid};
+
+        let mut rng = Rng(5);
+        let four = GridRules {
+            moves: Moves::Four,
+            ..GridRules::preset(Preset::Octile)
+        };
+        for topology in [
+            Topology::Square(GridRules::preset(Preset::Octile)),
+            Topology::Square(four),
+            Topology::Hex {
+                layout: HexLayout::OddR,
+                step_cost: 10,
+            },
+            Topology::Hex {
+                layout: HexLayout::EvenQ,
+                step_cost: 10,
+            },
+        ] {
+            let mut nav = Navigator::new(topology, 300);
+            assert_clean(&nav, NAVIGATOR, check);
+            for _ in 0..15 {
+                let mut map = random_grid(&mut rng);
+                let (start, goal) = (rng.cell(), rng.cell());
+                let seven = Budget::from(NonZeroUsize::new(7).unwrap());
+                let mut report = nav.find_path(&mut map, start, &[goal], seven);
+                assert_clean(&nav, NAVIGATOR, check);
+                while report.status == Status::Running {
+                    report = nav.continue_search(&mut map, seven);
+                    assert_clean(&nav, NAVIGATOR, check);
+                }
+                nav.reachable(&mut map, start, 80, Budget::UNLIMITED);
+                assert_clean(&nav, NAVIGATOR, check);
+                if let Some((far, _)) = nav.area().last() {
+                    nav.path_to(far);
+                    assert_clean(&nav, NAVIGATOR, check);
+                }
+                nav.flee(&mut map, start, &[goal, rng.cell()], 60);
+                assert_clean(&nav, NAVIGATOR, check);
+            }
+        }
+    }
+
+    #[test]
+    fn navigator_invariant_fires_on_broken_states() {
+        use crate::test_support::{assert_clean, assert_fires};
+
+        let mut map = DenseGrid::new(10, 10);
+        let mut nav = square();
+        nav.find_path(
+            &mut map,
+            Cell::new(1, 1, 0),
+            &[Cell::new(8, 1, 0)],
+            Budget::UNLIMITED,
+        );
+        assert_clean(&nav, NAVIGATOR, check);
+        nav.path[3].y += 2;
+        assert_fires(&nav, NAVIGATOR, check, "no move");
+        nav.path[0] = Cell::new(0, 0, 0);
+        assert_fires(&nav, NAVIGATOR, check, "not at the search's start");
+        nav.searches += 1;
+        assert_fires(&nav, NAVIGATOR, check, "latest number");
+        nav.search.bump_expanded_for_test();
+        assert_fires(&nav, NAVIGATOR, check, "search: ");
+        nav.flee(&mut map, Cell::new(5, 5, 0), &[Cell::new(4, 5, 0)], 40);
+        assert_clean(&nav, NAVIGATOR, check);
+        nav.flee.as_mut().unwrap().bump_expanded_for_test();
+        assert_fires(&nav, NAVIGATOR, check, "flee search: ");
+    }
+
+    #[test]
+    fn inspect_lists_settings_way_and_searches() {
+        use crate::test_support::names;
+
+        let mut map = DenseGrid::new(10, 10);
+        let mut nav = square();
+        nav.find_path(
+            &mut map,
+            Cell::new(1, 1, 0),
+            &[Cell::new(8, 1, 0)],
+            Budget::UNLIMITED,
+        );
+        let mut want = vec![
+            "topology",
+            "capacity",
+            "searches",
+            "last",
+            "status",
+            "keep_first",
+            "smooth_max_extra",
+            "start",
+            "goals",
+            "path_len",
+            "path",
+            "search",
+        ];
+        assert_eq!(names(&nav), want);
+        nav.flee(&mut map, Cell::new(5, 5, 0), &[Cell::new(4, 5, 0)], 40);
+        want.push("flee");
+        assert_eq!(names(&nav), want);
     }
 
     #[test]

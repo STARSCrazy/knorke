@@ -20,7 +20,7 @@ use knorke_gpu::{
     ProgramDesc, RenderTarget, SamplerBinding, Samplers, SecondTarget, ShaderLibrary,
     StageBindings, Texture, TextureDesc, TextureRef, UploadBuffer,
 };
-use knorke_math::Vec3;
+use knorke_math::LinearRgba;
 use knorke_types::{Diagnostic, DiagnosticCode};
 
 use super::{
@@ -229,7 +229,7 @@ impl<'d> AmbientZonePass<'d> {
     }
 
     /// The zone pass into `light` (and the pure ambient target if prepared dual): both start
-    /// at `ambient` (alpha 0), the zones fold over it.
+    /// at `ambient` (alpha 0; the alpha of `ambient` is ignored), the zones fold over it.
     ///
     /// # Errors
     /// Not prepared, or a pass or binding failed.
@@ -238,7 +238,7 @@ impl<'d> AmbientZonePass<'d> {
         cmd: &mut CommandBuffer<'_>,
         samplers: &Samplers<'_>,
         frame: &LightingFrame<'_>,
-        ambient: Vec3,
+        ambient: LinearRgba,
         light: TextureRef<'_>,
     ) -> Result<(), Diagnostic> {
         if self.count == 0 {

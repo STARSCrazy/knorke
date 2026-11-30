@@ -1,6 +1,6 @@
 // Ported from Sagax (https://github.com/STARSCrazy/sagax), revision fab00c0, crates/sagax-decide/src/memory/knowledge.rs.
-use knorke_observe::{NoopSink, Sink};
-use knorke_types::{Reader, SnapshotError, SnapshotValue, Writer};
+use knorke_observe::{Inspect, NoopSink, Sink, Violations, Visitor};
+use knorke_types::{Reader, SnapshotError, SnapshotValue, Tick, Writer};
 
 use super::{Pos, ZeroCapacity};
 
@@ -37,7 +37,7 @@ pub struct Fact {
     /// Where it was observed.
     pub pos: Pos,
     /// When it was observed (not when it was received).
-    pub seen_at: u32,
+    pub seen_at: Tick,
     /// Free for the game (certainty, loudness, ...); used by [`Evict::Weakest`].
     pub strength: u32,
     /// Free for the game (flags, ...).
@@ -75,8 +75,8 @@ pub enum KnowledgeTrace {
 /// order and the new fact goes last. Changing a known key keeps its slot.
 #[derive(Clone, Debug)]
 pub struct Knowledge {
-    items: Vec<Fact>,
-    capacity: usize,
+    pub(super) items: Vec<Fact>,
+    pub(super) capacity: usize,
     evict: Evict,
 }
 
@@ -101,11 +101,11 @@ impl Knowledge {
     }
 
     /// The slot to drop at time `now` (the table is not empty).
-    fn victim(&self, now: u32) -> usize {
+    fn victim(&self, now: Tick) -> usize {
         let mut at = 0;
         for (i, f) in self.items.iter().enumerate().skip(1) {
             let best = &self.items[at];
-            let (age, best_age) = (now.wrapping_sub(f.seen_at), now.wrapping_sub(best.seen_at));
+            let (age, best_age) = (now.age(f.seen_at), now.age(best.seen_at));
             let better = match self.evict {
                 Evict::Oldest => age > best_age,
                 Evict::Weakest => {
@@ -122,7 +122,7 @@ impl Knowledge {
     fn insert<S: Sink<KnowledgeTrace>>(
         &mut self,
         fact: Fact,
-        now: u32,
+        now: Tick,
         sink: &mut S,
     ) -> Option<Fact> {
         let mut evicted = None;
@@ -144,7 +144,7 @@ impl Knowledge {
     /// Stores `fact`. A known key is overwritten in place (all fields); a
     /// new key is added, and if the table is full the fact chosen by the
     /// [`Evict`] rule is dropped and returned.
-    pub fn learn(&mut self, now: u32, fact: Fact) -> Option<Fact> {
+    pub fn learn(&mut self, now: Tick, fact: Fact) -> Option<Fact> {
         self.learn_traced(now, fact, &mut NoopSink)
     }
 
@@ -153,7 +153,7 @@ impl Knowledge {
     /// [`KnowledgeTrace::Added`].
     pub fn learn_traced<S: Sink<KnowledgeTrace>>(
         &mut self,
-        now: u32,
+        now: Tick,
         fact: Fact,
         sink: &mut S,
     ) -> Option<Fact> {
@@ -170,9 +170,9 @@ impl Knowledge {
     }
 
     /// Like [`Knowledge::learn`], but a known key is overwritten only if the
-    /// new `seen_at` is not older than the stored one (ages relative to
-    /// `now`, so a wrapped clock works); otherwise the stored fact stays.
-    pub fn merge(&mut self, now: u32, fact: Fact) -> Option<Fact> {
+    /// new `seen_at` is not older than the stored one (saturating ages
+    /// relative to `now`); otherwise the stored fact stays.
+    pub fn merge(&mut self, now: Tick, fact: Fact) -> Option<Fact> {
         self.merge_traced(now, fact, &mut NoopSink)
     }
 
@@ -180,14 +180,13 @@ impl Knowledge {
     /// and [`KnowledgeTrace::Stale`] with `fact` when the stored one stays.
     pub fn merge_traced<S: Sink<KnowledgeTrace>>(
         &mut self,
-        now: u32,
+        now: Tick,
         fact: Fact,
         sink: &mut S,
     ) -> Option<Fact> {
         match self.find(fact.subject, fact.kind) {
             Some(i) => {
-                let newer =
-                    now.wrapping_sub(fact.seen_at) <= now.wrapping_sub(self.items[i].seen_at);
+                let newer = now.age(fact.seen_at) <= now.age(self.items[i].seen_at);
                 if newer {
                     self.items[i] = fact;
                 }
@@ -216,7 +215,7 @@ impl Knowledge {
     }
 
     /// Renews the time of a fact (`seen_at = now`). False if unknown.
-    pub fn touch(&mut self, subject: u32, kind: u32, now: u32) -> bool {
+    pub fn touch(&mut self, subject: u32, kind: u32, now: Tick) -> bool {
         self.update(subject, kind, |f| f.seen_at = now)
     }
 
@@ -314,9 +313,9 @@ impl Knowledge {
         self.items.clear();
     }
 
-    /// Forgets every fact whose age (`now - seen_at`) is at least `max_age`.
+    /// Forgets every fact whose age (`now.age(seen_at)`) is at least `max_age`.
     /// `removed` is called with each dropped fact, in slot order.
-    pub fn expire(&mut self, now: u32, max_age: u32, removed: impl FnMut(Fact)) {
+    pub fn expire(&mut self, now: Tick, max_age: u32, removed: impl FnMut(Fact)) {
         self.expire_traced(now, max_age, removed, &mut NoopSink);
     }
 
@@ -324,17 +323,17 @@ impl Knowledge {
     /// each dropped fact, in slot order.
     pub fn expire_traced<S: Sink<KnowledgeTrace>>(
         &mut self,
-        now: u32,
+        now: Tick,
         max_age: u32,
         removed: impl FnMut(Fact),
         sink: &mut S,
     ) {
-        self.expire_where(|f| now.wrapping_sub(f.seen_at) >= max_age, removed, sink);
+        self.expire_where(|f| now.age(f.seen_at) >= u64::from(max_age), removed, sink);
     }
 
     /// Like [`expire`](Self::expire) for facts of one `kind` only; other
     /// kinds stay. `removed` gets the facts in slot order.
-    pub fn expire_kind(&mut self, now: u32, kind: u32, max_age: u32, removed: impl FnMut(Fact)) {
+    pub fn expire_kind(&mut self, now: Tick, kind: u32, max_age: u32, removed: impl FnMut(Fact)) {
         self.expire_kind_traced(now, kind, max_age, removed, &mut NoopSink);
     }
 
@@ -342,14 +341,14 @@ impl Knowledge {
     /// for each dropped fact, in slot order.
     pub fn expire_kind_traced<S: Sink<KnowledgeTrace>>(
         &mut self,
-        now: u32,
+        now: Tick,
         kind: u32,
         max_age: u32,
         removed: impl FnMut(Fact),
         sink: &mut S,
     ) {
         self.expire_where(
-            |f| f.kind == kind && now.wrapping_sub(f.seen_at) >= max_age,
+            |f| f.kind == kind && now.age(f.seen_at) >= u64::from(max_age),
             removed,
             sink,
         );
@@ -359,7 +358,7 @@ impl Knowledge {
     /// example per kind).
     pub fn expire_with(
         &mut self,
-        now: u32,
+        now: Tick,
         max_age: impl Fn(&Fact) -> u32,
         removed: impl FnMut(Fact),
     ) {
@@ -370,12 +369,16 @@ impl Knowledge {
     /// for each dropped fact, in slot order.
     pub fn expire_with_traced<S: Sink<KnowledgeTrace>>(
         &mut self,
-        now: u32,
+        now: Tick,
         max_age: impl Fn(&Fact) -> u32,
         removed: impl FnMut(Fact),
         sink: &mut S,
     ) {
-        self.expire_where(|f| now.wrapping_sub(f.seen_at) >= max_age(f), removed, sink);
+        self.expire_where(
+            |f| now.age(f.seen_at) >= u64::from(max_age(f)),
+            removed,
+            sink,
+        );
     }
 
     /// Drops every fact `gone` says yes to, keeping the order of the rest.
@@ -398,7 +401,7 @@ impl Knowledge {
     }
 
     /// [`Knowledge::learn`] for the fact a message tells (`source` as given).
-    pub fn learn_message(&mut self, now: u32, msg: &super::Message, source: u8) -> Option<Fact> {
+    pub fn learn_message(&mut self, now: Tick, msg: &super::Message, source: u8) -> Option<Fact> {
         self.learn(now, msg.to_fact(source))
     }
 
@@ -406,7 +409,7 @@ impl Knowledge {
     /// [`Knowledge::learn_traced`]).
     pub fn learn_message_traced<S: Sink<KnowledgeTrace>>(
         &mut self,
-        now: u32,
+        now: Tick,
         msg: &super::Message,
         source: u8,
         sink: &mut S,
@@ -415,7 +418,7 @@ impl Knowledge {
     }
 
     /// [`Knowledge::merge`] for the fact a message tells (`source` as given).
-    pub fn merge_message(&mut self, now: u32, msg: &super::Message, source: u8) -> Option<Fact> {
+    pub fn merge_message(&mut self, now: Tick, msg: &super::Message, source: u8) -> Option<Fact> {
         self.merge(now, msg.to_fact(source))
     }
 
@@ -423,7 +426,7 @@ impl Knowledge {
     /// [`Knowledge::merge_traced`]).
     pub fn merge_message_traced<S: Sink<KnowledgeTrace>>(
         &mut self,
-        now: u32,
+        now: Tick,
         msg: &super::Message,
         source: u8,
         sink: &mut S,
@@ -437,6 +440,64 @@ impl Knowledge {
 // Field order pinned by `snapshot_tests::value_bytes_are_pinned`.
 knorke_types::by_fields! {
     Fact { subject, kind, pos, seen_at, strength, data, source };
+}
+
+// --- Invariant and inspection (ADR 0010, ADR 0007) -----------------------------------------
+
+/// Reports a knowledge over its capacity or with one (subject, kind) twice
+/// ([`KNOWLEDGE_INVALID`](crate::invariants::KNOWLEDGE_INVALID)); learning and merging update
+/// a present fact and evict one when full. Restore checks only the capacity, so this also
+/// catches a snapshot with a repeated fact. Quadratic in the (bounded) count. Register with
+/// `Invariants::add(KNOWLEDGE_INVALID, every, ...)`.
+pub fn check_knowledge(k: &Knowledge, v: &mut Violations<'_>) {
+    if k.items.len() > k.capacity {
+        v.report(
+            format!("{} facts, capacity {}", k.items.len(), k.capacity),
+            None,
+        );
+    }
+    for (i, a) in k.items.iter().enumerate() {
+        if k.items[..i]
+            .iter()
+            .any(|b| b.subject == a.subject && b.kind == a.kind)
+        {
+            v.report(
+                format!("fact subject {} kind {} twice", a.subject, a.kind),
+                None,
+            );
+        }
+    }
+}
+
+/// Subject, kind, position, time seen, strength, data and source.
+impl Inspect for Fact {
+    fn inspect(&self, v: &mut dyn Visitor) {
+        v.field("subject", self.subject);
+        v.field("kind", self.kind);
+        super::inspect_pos(v, "pos", self.pos);
+        v.field("seen_at", self.seen_at);
+        v.field("strength", self.strength);
+        v.field("data", self.data);
+        v.field("source", self.source);
+    }
+}
+
+/// Count, capacity, eviction rule and (in detail) every fact.
+impl Inspect for Knowledge {
+    fn inspect(&self, v: &mut dyn Visitor) {
+        v.field("len", self.items.len());
+        v.field("capacity", self.capacity);
+        v.field(
+            "evict",
+            match self.evict {
+                Evict::Oldest => "oldest",
+                Evict::Weakest => "weakest",
+            },
+        );
+        if v.wants_detail() {
+            v.list("facts", &self.items);
+        }
+    }
 }
 
 /// One character's memory with its capacity and eviction rule. Restore reuses the fact
@@ -468,6 +529,16 @@ impl SnapshotValue for Knowledge {
         if capacity == 0 || self.items.len() > capacity {
             self.items.clear();
             return Err(BAD);
+        }
+        // Same rule as `Timers`: a repeated key would make `find` hide one of the two.
+        let repeated = self.items.iter().enumerate().any(|(i, a)| {
+            self.items[..i]
+                .iter()
+                .any(|b| b.subject == a.subject && b.kind == a.kind)
+        });
+        if repeated {
+            self.items.clear();
+            return Err(SnapshotError::Invalid("knorke.ai: repeated knowledge fact"));
         }
         self.capacity = capacity;
         self.evict = evict;

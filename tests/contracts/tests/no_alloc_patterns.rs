@@ -15,7 +15,7 @@
 use knorke_contract_tests::counting_alloc::{Counting, allocations};
 
 use knorke_gpu::CommandBuffer;
-use knorke_gpu::test_support::{sampled_rgba8, with_chiaro_pack};
+use knorke_gpu::test_support::{sampled_rgba8, with_shader_packs};
 use knorke_light2d::light::{LightDesc, LightType};
 use knorke_light2d::obstacle::{CellRect, ObstacleCommon, Shape, ShapeDesc, TileGridDesc};
 use knorke_light2d::pass_plan::{PassFrame, PassPlan, SceneStores};
@@ -29,7 +29,7 @@ static GLOBAL: Counting = Counting;
 
 #[test]
 fn steady_state_pattern_obstacles_allocate_nothing() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let (w, h) = (96u32, 48u32);
 
         // Two 4 x 4 patterns: vertical slats and a checker.
@@ -135,7 +135,7 @@ fn steady_state_pattern_obstacles_allocate_nothing() {
                 occlusion: sprite,
                 ..PassFrame::new(scene.texture_ref(), &projection)
             };
-            let mut plan = PassPlan::new(gpu, pack.to_vec()).unwrap();
+            let mut plan = PassPlan::new(gpu, pack.clone()).unwrap();
             let mut lights_drawn = 0;
             let mut frames = |n: u32| -> u64 {
                 let mut counted = 0;

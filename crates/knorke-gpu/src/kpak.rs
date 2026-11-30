@@ -43,6 +43,9 @@
 //! Names are the shader file names without format extension (`composite.frag`). MSL blobs are
 //! followed by at least one zero byte (not counted in the length), so they are C strings.
 
+use std::borrow::Cow;
+use std::path::{Path, PathBuf};
+
 use knorke_types::{Diagnostic, DiagnosticCode};
 
 /// The file does not start with [`MAGIC`].
@@ -496,6 +499,227 @@ impl<'a> ShaderPack<'a> {
     }
 }
 
+/// Two packs in one [`ShaderPacks`] are of different shader formats.
+pub const SHADER_PACK_MIXED_FORMATS: DiagnosticCode =
+    DiagnosticCode::new("knorke.gpu.shader_pack.mixed_formats");
+/// Two packs in one [`ShaderPacks`] hold a program of the same name.
+pub const SHADER_PACK_DUPLICATE_PROGRAM: DiagnosticCode =
+    DiagnosticCode::new("knorke.gpu.shader_pack.duplicate_program");
+
+/// The packs one renderer draws with: each validated, all of one shader format, every program
+/// name unique across them. Each crate with shaders ships its own pack (ADR 0014 §3); a host
+/// adds the packs of the crates it uses, e.g. `knorke-gpu` and `knorke-light2d` for the 2D
+/// light alone. Programs are found by name in whichever pack holds them; a program index
+/// counts through the packs in the order they were added.
+///
+/// Cloning copies owned pack bytes (borrowed `&'static` packs stay borrowed).
+#[derive(Clone, Debug, Default)]
+pub struct ShaderPacks {
+    packs: Vec<Cow<'static, [u8]>>,
+}
+
+impl ShaderPacks {
+    /// No packs yet.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// One pack (owned bytes, or `&'static` bytes from `include_bytes!`).
+    pub fn one(bytes: impl Into<Cow<'static, [u8]>>) -> Result<Self, Diagnostic> {
+        let mut packs = Self::new();
+        packs.add(bytes)?;
+        Ok(packs)
+    }
+
+    /// Validates `bytes` and adds the pack. Fails without adding it when the pack is damaged,
+    /// of another format than the packs before ([`SHADER_PACK_MIXED_FORMATS`]) or holds a
+    /// program one of them already has ([`SHADER_PACK_DUPLICATE_PROGRAM`]).
+    pub fn add(&mut self, bytes: impl Into<Cow<'static, [u8]>>) -> Result<(), Diagnostic> {
+        let bytes = bytes.into();
+        let pack = ShaderPack::parse(&bytes)?;
+        if let Some(format) = self.format()
+            && format != pack.format()
+        {
+            return Err(Diagnostic::error(
+                SHADER_PACK_MIXED_FORMATS,
+                format!(
+                    "a {} pack cannot join {} packs",
+                    pack.format().tag(),
+                    format.tag()
+                ),
+            ));
+        }
+        if let Some(p) = pack.iter().find(|p| self.find(p.name).is_some()) {
+            return Err(Diagnostic::error(
+                SHADER_PACK_DUPLICATE_PROGRAM,
+                format!("program '{}' is in two shader packs", p.name),
+            ));
+        }
+        self.packs.push(bytes);
+        Ok(())
+    }
+
+    /// [`add`](Self::add) for chaining.
+    pub fn with(mut self, bytes: impl Into<Cow<'static, [u8]>>) -> Result<Self, Diagnostic> {
+        self.add(bytes)?;
+        Ok(self)
+    }
+
+    /// The packs in the order added. Never fails: each was validated in [`add`](Self::add).
+    pub fn packs(&self) -> impl Iterator<Item = ShaderPack<'_>> + '_ {
+        self.packs
+            .iter()
+            .filter_map(|b| ShaderPack::parse_validated(b))
+    }
+
+    /// The shader format of the packs; `None` without packs.
+    pub fn format(&self) -> Option<ShaderFormat> {
+        self.packs().next().map(|p| p.format())
+    }
+
+    /// Number of programs over all packs.
+    pub fn len(&self) -> usize {
+        self.packs().map(|p| p.len()).sum()
+    }
+
+    /// `true` if there is no program.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Index of the program called `name` over all packs (no allocation).
+    pub fn find(&self, name: &str) -> Option<usize> {
+        let mut base = 0;
+        for pack in self.packs() {
+            if let Some(i) = pack.find(name) {
+                return Some(base + i);
+            }
+            base += pack.len();
+        }
+        None
+    }
+
+    /// The program at `index` over all packs.
+    pub fn program(&self, mut index: usize) -> Option<Program<'_>> {
+        for pack in self.packs() {
+            if index < pack.len() {
+                return pack.program(index);
+            }
+            index -= pack.len();
+        }
+        None
+    }
+
+    /// The program called `name`, or [`SHADER_PACK_MISSING_PROGRAM`].
+    pub fn get(&self, name: &str) -> Result<Program<'_>, Diagnostic> {
+        self.find(name)
+            .and_then(|i| self.program(i))
+            .ok_or_else(|| {
+                Diagnostic::error(
+                    SHADER_PACK_MISSING_PROGRAM,
+                    format!("no shader pack has program '{name}'"),
+                )
+            })
+    }
+    /// All programs, pack by pack, each pack in name order.
+    pub fn iter(&self) -> impl Iterator<Item = Program<'_>> + '_ {
+        (0..self.len()).filter_map(|i| self.program(i))
+    }
+}
+
+/// The directories whose files make up the source checksum of a crate's pack in this
+/// repository's layout (ADR 0014 §3): `shaders/chiaro/src`, `shaders/src` and
+/// `shaders/shared` of `crates/<crate_name>`, and for every crate but `knorke-gpu` also
+/// `crates/knorke-gpu/shaders/shared`, the includes shared across crates. Directories that do
+/// not exist are left out. `cargo xtask shaders` and hosts checking a pack against a checkout
+/// use the same list.
+pub fn repo_source_dirs(workspace: &Path, crate_name: &str) -> Vec<PathBuf> {
+    let own = workspace.join("crates").join(crate_name).join("shaders");
+    let mut dirs = vec![own.join("chiaro/src"), own.join("src"), own.join("shared")];
+    if crate_name != "knorke-gpu" {
+        dirs.push(workspace.join("crates/knorke-gpu/shaders/shared"));
+    }
+    dirs.retain(|d| d.is_dir());
+    dirs
+}
+
+/// The directories whose files a compiled shader directory was built from, for its
+/// `sources.sum` (`cargo xtask shaders --compile`, checked by the owning crate's tests):
+/// `crates/<crate_name>/shaders/<sub>src` (`sub` is `""` for the crate's own programs or
+/// `"chiaro/"` for Chiaro's) plus the include directories of [`repo_source_dirs`].
+pub fn repo_compiled_source_dirs(workspace: &Path, crate_name: &str, sub: &str) -> Vec<PathBuf> {
+    let own = workspace.join("crates").join(crate_name).join("shaders");
+    let mut dirs = vec![own.join(format!("{sub}src")), own.join("shared")];
+    if crate_name != "knorke-gpu" {
+        dirs.push(workspace.join("crates/knorke-gpu/shaders/shared"));
+    }
+    dirs.retain(|d| d.is_dir());
+    dirs
+}
+
+/// Checks that each compiled shader directory of `crate_name` (`shaders/compiled`,
+/// `shaders/chiaro/compiled`) records in `sources.sum` the checksum of the sources of
+/// [`repo_compiled_source_dirs`], i.e. that the committed blobs were built from the committed
+/// sources. [`SHADER_PACK_SOURCE_MISMATCH`] names the first stale directory.
+pub fn check_compiled_sources(workspace: &Path, crate_name: &str) -> Result<(), Diagnostic> {
+    for sub in ["", "chiaro/"] {
+        let dir = workspace
+            .join("crates")
+            .join(crate_name)
+            .join(format!("shaders/{sub}compiled"));
+        if !dir.is_dir() {
+            continue;
+        }
+        let sum = dir_source_checksum(&repo_compiled_source_dirs(workspace, crate_name, sub))?;
+        let file = dir.join("sources.sum");
+        let recorded = std::fs::read_to_string(&file).map_err(|e| {
+            Diagnostic::error(SHADER_PACK_IO, format!("reading sources.sum failed: {e}"))
+                .at(file.display().to_string())
+        })?;
+        if recorded.trim() != format!("{sum:016x}") {
+            return Err(Diagnostic::error(
+                SHADER_PACK_SOURCE_MISMATCH,
+                format!(
+                    "blobs built from other sources ({} recorded, {sum:016x} now);                      run cargo xtask shaders --compile",
+                    recorded.trim()
+                ),
+            )
+            .at(dir.display().to_string()));
+        }
+    }
+    Ok(())
+}
+
+/// [`source_checksum`] over every file directly in `dirs`, sorted by file name across them.
+/// [`SHADER_PACK_IO`] if a directory or file cannot be read.
+pub fn dir_source_checksum(dirs: &[PathBuf]) -> Result<u64, Diagnostic> {
+    let io = |p: &Path, e: std::io::Error| {
+        Diagnostic::error(
+            SHADER_PACK_IO,
+            format!("reading shader sources failed: {e}"),
+        )
+        .at(p.display().to_string())
+    };
+    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+    for dir in dirs {
+        for entry in std::fs::read_dir(dir).map_err(|e| io(dir, e))? {
+            let path = entry.map_err(|e| io(dir, e))?.path();
+            if path.is_file() {
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let bytes = std::fs::read(&path).map_err(|e| io(&path, e))?;
+                files.push((name, bytes));
+            }
+        }
+    }
+    files.sort();
+    Ok(source_checksum(
+        files.iter().map(|(n, b)| (n.as_str(), b.as_slice())),
+    ))
+}
+
 fn bad_magic() -> Diagnostic {
     Diagnostic::error(SHADER_PACK_BAD_MAGIC, "not a shader pack (bad magic)")
 }
@@ -622,6 +846,47 @@ mod tests {
             ],
         )
         .unwrap()
+    }
+
+    #[test]
+    fn packs_join_by_name_and_refuse_mixed_formats_and_duplicates() {
+        let other = write_pack(
+            ShaderFormat::Spirv,
+            1,
+            &[prog("bloom.frag", Stage::Fragment, 1, &[3; 8])],
+        )
+        .unwrap();
+        let packs = ShaderPacks::one(sample()).unwrap().with(other).unwrap();
+        assert_eq!(packs.len(), 4);
+        // Ids count through the packs: three in the first (sorted), then the second.
+        assert_eq!(packs.find("bloom.frag"), Some(3));
+        assert_eq!(packs.program(3).unwrap().name, "bloom.frag");
+        assert_eq!(packs.get("composite.frag").unwrap().reflection.samplers, 6);
+        assert_eq!(packs.iter().count(), 4);
+        assert_eq!(
+            packs.get("nope.frag").unwrap_err().code,
+            SHADER_PACK_MISSING_PROGRAM
+        );
+
+        let mut mixed = packs.clone();
+        let dxil = write_pack(
+            ShaderFormat::Dxil,
+            1,
+            &[prog("x.frag", Stage::Fragment, 0, &[1])],
+        )
+        .unwrap();
+        assert_eq!(mixed.add(dxil).unwrap_err().code, SHADER_PACK_MIXED_FORMATS);
+        let twice = write_pack(
+            ShaderFormat::Spirv,
+            1,
+            &[prog("tile.frag", Stage::Fragment, 0, &[1])],
+        )
+        .unwrap();
+        assert_eq!(
+            mixed.add(twice).unwrap_err().code,
+            SHADER_PACK_DUPLICATE_PROGRAM
+        );
+        assert_eq!(mixed.len(), 4, "a refused pack is not added");
     }
 
     /// Recomputes the content checksum so that structural checks behind it are reached.

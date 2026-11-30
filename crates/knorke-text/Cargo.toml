@@ -17,7 +17,7 @@ knorke-types = { workspace = true }
 fontdue = { workspace = true, optional = true }
 
 [dev-dependencies]
-# Tests load the yard's bitmap font from knorke-integration/assets.
+# Tests load the yard's bitmap font from knorke-stealth/assets.
 knorke-assets = { workspace = true }
 
 [lints]

@@ -33,7 +33,7 @@ use knorke_gpu::{
     Bindings, BufferRef, ColorTarget, CommandBuffer, Gpu, Load, PipelineRef, RenderPass,
     RenderTarget, SamplerBinding, SamplerRef, Samplers, ShaderLibrary, StageBindings, TextureRef,
 };
-use knorke_math::Vec3;
+use knorke_math::LinearRgba;
 use knorke_types::{Diagnostic, DiagnosticCode};
 
 use super::params::{DetailMode, ShadowDomain, SurfaceParams, ambient_clear, detail_mode_for};
@@ -188,10 +188,10 @@ pub enum PureAmbient {
 /// What [`LightingStage::prepare`] decided for the frame (Chiaro `LightingResult`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LightingResult {
-    /// Ambient plus the directional lights not drawn per pixel.
-    pub ambient: Vec3,
-    /// The flat directional sum in `ambient`.
-    pub zone_directional: Vec3,
+    /// Ambient plus the directional lights not drawn per pixel; alpha is ignored.
+    pub ambient: LinearRgba,
+    /// The flat directional sum in `ambient`; alpha is ignored.
+    pub zone_directional: LinearRgba,
     /// Material mode of the frame.
     pub detail_mode: DetailMode,
     /// A light buffer was drawn; `false`: the composite multiplies by `ambient`.
@@ -257,7 +257,7 @@ pub struct LightingStage<'d> {
     /// The prepared frame draws lights or suns.
     light_pass: bool,
     detail: DetailMode,
-    ambient: Vec3,
+    ambient: LinearRgba,
     prepared: bool,
 }
 
@@ -273,7 +273,7 @@ impl<'d> LightingStage<'d> {
             rows: RowLights::new(gpu),
             light_pass: false,
             detail: DetailMode::None,
-            ambient: Vec3::ZERO,
+            ambient: LinearRgba::BLACK,
             prepared: false,
         }
     }

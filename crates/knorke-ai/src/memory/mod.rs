@@ -25,8 +25,10 @@
 //! [`GoalGuess`] for its updates ([`GoalGuessTrace`]); the rest are plain
 //! values whose results already say everything.
 //!
-//! Time is the game's own count (u32); ages are computed with wrapping
-//! subtraction, so a wrapped clock still works. Everything is integer only
+//! Time is the simulation [`Tick`](knorke_types::Tick); ages are saturating
+//! ([`Tick::age`](knorke_types::Tick::age)), so a time stamp from the future
+//! reads as age 0. Durations and limits the game configures (hold, lifetime,
+//! cooldown, delay, `max_age`) stay `u32` ticks. Everything is integer only
 //! and deterministic.
 
 mod alertness;
@@ -43,25 +45,30 @@ mod timers;
 #[cfg(test)]
 mod goal_guess_tests;
 #[cfg(test)]
+mod invariant_tests;
+#[cfg(test)]
 mod snapshot_tests;
 #[cfg(test)]
 mod tests;
 
-pub use alertness::{AlertConfig, Alertness};
-pub use areas::{Area, Areas, AreasTrace};
+pub use alertness::{AlertConfig, Alertness, check_alertness};
+pub use areas::{Area, Areas, AreasTrace, check_areas};
 pub use geometry::{LOOK_OFFSETS, PointPattern, Sine, points_around, sine, sweep_heading};
 pub use goal_guess::{
     GOAL_COLUMNS, GoalGuess, GoalGuessConfig, GoalGuessTrace, MAX_GOALS, MAX_MOVES, StepError,
+    check_goal_guess,
 };
 pub use interval::Interval;
 pub use knowledge::{
-    Evict, Fact, Knowledge, KnowledgeTrace, SOURCE_HEARD, SOURCE_OWN, SOURCE_TOLD,
+    Evict, Fact, Knowledge, KnowledgeTrace, SOURCE_HEARD, SOURCE_OWN, SOURCE_TOLD, check_knowledge,
 };
-pub use messages::{Inbox, Message, MessageTrace, Outbox, Refused, arrival};
+pub use messages::{
+    Inbox, Message, MessageTrace, Outbox, Refused, arrival, check_inbox, check_outbox,
+};
 pub use progress::Progress;
 pub use route::{Distance, Metric, Route, distance, route};
 pub(crate) use route::{dist_pos, limit};
-pub use timers::{Timers, TimersTrace};
+pub use timers::{Timers, TimersTrace, check_timers};
 
 pub use knorke_grid::Pos;
 
@@ -94,4 +101,16 @@ pub(crate) fn get_bounded<T: knorke_types::SnapshotValue>(
         return Err(bad);
     }
     Ok(capacity)
+}
+
+/// A position as a nested object `name` with fields `x`, `y` and `z` (for [`Inspect`]
+/// impls).
+///
+/// [`Inspect`]: knorke_observe::Inspect
+pub(crate) fn inspect_pos(v: &mut dyn knorke_observe::Visitor, name: &str, p: Pos) {
+    v.begin_object(name);
+    v.field("x", p[0]);
+    v.field("y", p[1]);
+    v.field("z", p[2]);
+    v.end();
 }
