@@ -544,6 +544,7 @@ Details in den ADRs unter `docs/adr/`, Inventuren unter `docs/inventory/`. **Aus
 | `knorke-integration` mit Features je Profil: `ai` (Sagax-Verbindungscode, ADR 0012) und `pixel` (Renderer + Licht, ADR 0013), beide Standard; ein Host zieht nur die Module, die er verbindet. Tests und Beispiele hängen am jeweiligen Feature | `knorke-integration` | 0001, 0012, 0013 |
 | Entscheidungen 2026-11-23: `HashMap`/`HashSet` in Simulationscode verboten (Clippy-Typverbot); `Seed::derive` mit zwei Mischrunden, Fingerprint neu `0x8E13_81FE_2691_7217`; Lizenz `MIT OR Apache-2.0` mit Lizenzdateien; kein Browser-Ziel | `clippy.toml`, `knorke-types` | 0003, 0011 |
 | `knorke-light2d` nach Rolle gegliedert (2026-11-30, Breaking): 39 flache Module in `scene` (Beschreibungen, Stores, Einstellungen), `culling` (Listen je Frame), `stages` (Passes, Layouts, GPU-Stufen) und `support` (Projektion, Triangulierung, Licht-/Materialmathe, Codecs, Debug-Prüfungen); Wurzel-Re-Exporte bleiben, keine Aliase für alte Pfade | `knorke-light2d`, `knorke-integration`, `knorke-post`, `knorke-stealth` | 0014 |
+| Tests von `knorke-light2d` entdoppelt (2026-11-30): gemeinsame Toleranzen und Konstruktoren in `tests/support`, Struct-Offset-Prüfung der Shader in `tests/common` (`check_struct_offsets`, `f!`), doppelte Tests und Zeilen entfernt; zwei leere Snapshot-Byte-Vergleiche (Obstacle, Mask) prüfen jetzt den wiederhergestellten Store. | `knorke-light2d` | – |
 
 Entscheidungen aus Gesprächen:
 - Sagax und Chiaro werden **erst nach den Grundlagen** umgebaut.

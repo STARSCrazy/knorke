@@ -10,16 +10,11 @@
 // Test oracle maths and the `f32::max` of the reference comparison, as in the C++ original.
 #![allow(clippy::disallowed_methods)]
 
+mod support;
+
 use knorke_light2d::scene::profile::{PROFILE_VALUES, sample_profile_table};
 use knorke_light2d::scene::profile_import::{ImportError, import_eulumdat, import_ies};
-
-fn approx_eps(a: f32, b: f32, eps: f32) -> bool {
-    (a - b).abs() < eps * (1.0 + a.abs().max(b.abs()))
-}
-
-fn approx(a: f32, b: f32) -> bool {
-    approx_eps(a, b, 100.0 * f32::EPSILON)
-}
+use support::approx;
 
 fn fixture(name: &str) -> Vec<u8> {
     let path = format!("{}/tests/data/profiles/{name}", env!("CARGO_MANIFEST_DIR"));

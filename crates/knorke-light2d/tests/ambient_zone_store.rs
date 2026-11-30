@@ -53,7 +53,6 @@ fn ambient_zone_store_at_most_4096_zones() {
         "{err}"
     );
     assert_eq!(store.len(), 4096);
-    assert!(store.can_create(1).is_err());
     assert!(
         store
             .can_create(1)

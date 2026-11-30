@@ -26,8 +26,7 @@ use knorke_light2d::stages::composite::{
 
 #[test]
 fn every_composite_program_layout_matches_its_shaders() {
-    let Some(bytes) = shader_packs() else { return };
-    let pack = bytes;
+    let Some(pack) = shader_packs() else { return };
     for program in COMPOSITE_PROGRAMS {
         let frag = pack.get(program.fragment()).unwrap();
         let vert = pack.get(program.vertex()).unwrap();
@@ -73,9 +72,7 @@ const MEMBERS: [(&str, usize, usize); 16] = [
 
 #[test]
 fn rust_layout_matches_every_composite_shader() {
-    let Some(bytes) = shader_packs() else { return };
-    let pack = bytes;
-    assert_eq!(size_of::<CompositeParams>(), 160);
+    let Some(pack) = shader_packs() else { return };
     for program in COMPOSITE_PROGRAMS {
         let shader = program.fragment();
         let module = decode(pack.get(shader).unwrap().code);

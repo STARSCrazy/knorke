@@ -6,20 +6,17 @@
 // independent (ADR 0011).
 #![allow(clippy::disallowed_methods)]
 
+mod support;
+
 use knorke_light2d::scene::animation::*;
 use knorke_light2d::scene::light::{LightDesc, LightRef, LightType};
 use knorke_light2d::{LightStore, MaskStore, StoreResources};
 use knorke_math::{LinearRgba, Vec3};
 use knorke_types::{Reader, Slots, Snapshot, SnapshotBuf, SnapshotError, Writer, restore};
-
-const NAN: f32 = f32::NAN;
+use support::{NAN, near};
 
 fn make(kind: AnimationType) -> AnimationDesc {
     AnimationDesc::new(kind)
-}
-
-fn near(a: f32, b: f32) -> bool {
-    (a - b).abs() <= 1e-5 * b.abs().max(1.0)
 }
 
 fn w(d: &AnimationDesc, u: f64, seed: u32) -> f32 {

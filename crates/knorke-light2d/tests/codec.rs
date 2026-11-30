@@ -8,12 +8,11 @@
 // only library code must be platform independent (ADR 0011).
 #![allow(clippy::disallowed_methods, clippy::neg_cmp_op_on_partial_ord)]
 
+mod support;
+
 use knorke_light2d::support::codec::*;
 use knorke_math::Vec3;
-
-fn v3(x: f32, y: f32, z: f32) -> Vec3 {
-    Vec3::new(x, y, z)
-}
+use support::v3;
 
 /// The header-only C++ code of Chiaro 0.3 (`ReferenceEncodeNormal`).
 fn reference_encode_normal(n: Vec3) -> [u8; 2] {

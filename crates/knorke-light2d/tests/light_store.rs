@@ -6,15 +6,15 @@
 // only library code must be platform independent (ADR 0011).
 #![allow(clippy::disallowed_methods)]
 
+mod support;
+
 use knorke_light2d::scene::light::*;
 use knorke_light2d::{LightStore, NoResources};
 use knorke_math::{At, LinearRgba, Vec2, Vec3};
 use knorke_types::{
     Handle, Reader, Slots, Snapshot, SnapshotBuf, SnapshotError, SnapshotValue, Writer, restore,
 };
-
-const NAN: f32 = f32::NAN;
-const INF: f32 = f32::INFINITY;
+use support::{INF, NAN, near};
 
 fn light(kind: LightType) -> LightDesc {
     LightDesc::new(kind)
@@ -24,10 +24,6 @@ fn rejected(kind: LightType, mutate: impl FnOnce(&mut LightDesc)) -> LightError 
     let mut d = light(kind);
     mutate(&mut d);
     d.validate().expect_err("must be rejected")
-}
-
-fn near(a: f32, b: f32) -> bool {
-    (a - b).abs() <= 1e-5 * b.abs().max(1.0)
 }
 
 #[test]
@@ -386,19 +382,10 @@ fn profiles_animations_and_masks_must_exist_and_fit_the_light() {
             .to_string()
             .contains("mask")
     );
-    // A profile needs an axis, a directional light takes no profile or mask.
+    // A profile needs an axis (a directional light with a mask: `tests/mask.rs`).
     bad = d.clone();
     bad.direction = Vec3::ZERO;
     assert!(store.create(&bad, &res).is_err());
-    let mut dir = light(LightType::Directional);
-    dir.mask = Some(handle(0));
-    assert!(
-        store
-            .create(&dir, &res)
-            .unwrap_err()
-            .to_string()
-            .contains("directional light cannot have a mask")
-    );
     // Without a resource store every non-zero handle is rejected.
     assert!(store.create(&d, &NoResources).is_err());
 }

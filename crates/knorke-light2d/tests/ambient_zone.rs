@@ -12,6 +12,8 @@
 // Test oracle maths (`std` trig and `f32::max`), as in the C++ original.
 #![allow(clippy::disallowed_methods)]
 
+mod support;
+
 use knorke_light2d::culling::ambient_zone_culling::{
     AmbientZoneList, CullScene, collect_ambient_zones,
 };
@@ -23,14 +25,7 @@ use knorke_light2d::scene::ambient_zone::{
 use knorke_light2d::scene::ambient_zone_store::AmbientZoneStore;
 use knorke_light2d::support::projection::Projection;
 use knorke_math::{At, LinearRgba, Vec2, Vec3, World2};
-
-fn approx_eps(a: f32, b: f32, eps: f32) -> bool {
-    (a - b).abs() < eps * (1.0 + a.abs().max(b.abs()))
-}
-
-fn approx(a: f32, b: f32) -> bool {
-    approx_eps(a, b, 100.0 * f32::EPSILON)
-}
+use support::{approx, approx_eps};
 
 fn pts(flat: &[f32]) -> Vec<Vec2> {
     flat.chunks(2).map(|c| Vec2::new(c[0], c[1])).collect()

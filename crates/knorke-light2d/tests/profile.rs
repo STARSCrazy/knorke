@@ -10,20 +10,15 @@
 // The reference oracle uses platform `std` maths for the test inputs, as in the C++ original.
 #![allow(clippy::disallowed_methods)]
 
+mod support;
+
 use knorke_light2d::scene::light_store::LightStore;
 use knorke_light2d::scene::profile::{
     PROFILE_AZIMUTH, PROFILE_POLAR, PROFILE_VALUES, ProfileError, ProfilePreset, ProfileShape,
     build_shape_profile, profile_factor, profile_reference, sample_profile_table,
 };
 use knorke_light2d::scene::profile_store::{MAX_PROFILES, ProfileStore};
-
-fn approx_eps(a: f32, b: f32, eps: f32) -> bool {
-    (a - b).abs() < eps * (1.0 + a.abs().max(b.abs()))
-}
-
-fn approx(a: f32, b: f32) -> bool {
-    approx_eps(a, b, 100.0 * f32::EPSILON)
-}
+use support::{approx, approx_eps};
 
 fn build(s: &ProfileShape) -> Vec<f32> {
     let t = build_shape_profile(s).expect("shape must build");

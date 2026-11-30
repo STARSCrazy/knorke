@@ -4,7 +4,10 @@
 //! tests/gpu/OcclusionTests.cpp that do not need the device (zlib license, see
 //! `src/occluder_raster/`). The pixels are checked in `gpu_occluder_raster.rs`.
 
+mod support;
+
 use std::rc::Rc;
+use support::at;
 
 use knorke_light2d::scene::obstacle::{ObstacleCommon, Shape, ShapeDesc, TileGridDesc};
 use knorke_light2d::stages::occluder_raster::{
@@ -15,10 +18,6 @@ use knorke_light2d::stages::occluder_raster::{
 use knorke_light2d::stages::shadow::{CellRect, MaskAnchor, OcclusionDomain};
 use knorke_light2d::{ObstacleId, ObstacleStore, Projection};
 use knorke_math::{At, Vec2, det};
-
-fn at(x: f32, y: f32) -> At<knorke_math::World2, Vec2> {
-    At::new(Vec2::new(x, y))
-}
 
 fn shape(store: &mut ObstacleStore, shape: Shape<'_>, common: ObstacleCommon) -> ObstacleId {
     store.create_shape(&ShapeDesc { common, shape }).unwrap()

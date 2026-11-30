@@ -4,23 +4,18 @@
 // only library code must be platform independent (ADR 0011).
 #![allow(clippy::disallowed_methods)]
 
+mod support;
+
 use knorke_light2d::Projection;
 use knorke_light2d::support::codec::{Material, MaterialPreset, material_pixel};
 use knorke_light2d::support::material::*;
 use knorke_math::{At, Vec2, Vec3, World2};
+use support::{near_eps as approx, v3};
 
 const PI: f32 = std::f32::consts::PI;
 
 fn iso() -> Projection {
     Projection::iso(At::<World2, Vec2>::new(Vec2::ZERO), 2.0, 0.5, 640, 360)
-}
-
-fn v3(x: f32, y: f32, z: f32) -> Vec3 {
-    Vec3::new(x, y, z)
-}
-
-fn approx(a: f32, b: f32, eps: f32) -> bool {
-    (a - b).abs() <= eps * b.abs().max(1.0)
 }
 
 fn check_vec(v: Vec3, x: f32, y: f32, z: f32) {

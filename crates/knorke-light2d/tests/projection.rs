@@ -6,16 +6,12 @@
 // only library code must be platform independent (ADR 0011).
 #![allow(clippy::disallowed_methods)]
 
+mod support;
+
 use knorke_light2d::{Projection, ProjectionError};
-use knorke_math::{At, Vec2, World2};
-
-fn world(x: f32, y: f32) -> At<World2, Vec2> {
-    At::new(Vec2::new(x, y))
-}
-
-fn approx(a: f32, b: f32) -> bool {
-    (a - b).abs() <= 1e-5 * b.abs().max(1.0)
-}
+use knorke_math::{At, Vec2};
+use support::near as approx;
+use support::world;
 
 #[test]
 fn identity_projection_maps_world_to_scene_pixels_and_ignores_height() {

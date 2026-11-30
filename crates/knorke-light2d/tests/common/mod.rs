@@ -220,3 +220,54 @@ pub(crate) fn scene_mask() -> ObstacleStore {
     scene_mask_into(&mut store);
     store
 }
+
+/// `(HLSL member, Rust offset, Rust size)`; members named `Pad` are padding.
+pub(crate) type Layout = &'static [(&'static str, usize, usize)];
+
+/// One `Layout` entry: `f!(Type, "HlslMember", rust_field, words)`.
+#[allow(unused_macros)]
+macro_rules! f {
+    ($t:ty, $hlsl:literal, $field:ident, $n:literal) => {
+        ($hlsl, core::mem::offset_of!($t, $field), $n * 4)
+    };
+}
+
+/// Every struct of `structs` (`(SPIR-V name, layout, Rust size)`) that a shader of `shaders`
+/// (`(name, SPIR-V)`) declares must have the member offsets the compiler gave it
+/// (`OpMemberDecorate Offset`) at the Rust offsets, and every member must lie inside the Rust
+/// size. Returns how many shaders declare each struct and which `(struct, member)` pairs appeared.
+pub(crate) fn check_struct_offsets<'a>(
+    shaders: impl IntoIterator<Item = (&'a str, &'a [u8])>,
+    structs: &[(&'static str, Layout, usize)],
+) -> (Vec<usize>, Vec<(&'static str, &'static str)>) {
+    let mut seen = vec![0usize; structs.len()];
+    let mut members_seen = Vec::new();
+    for (shader, code) in shaders {
+        for (name, members) in knorke_gpu::test_support::spirv::decode(code).structs {
+            let Some(k) = structs.iter().position(|s| s.0 == name) else {
+                continue;
+            };
+            let (sname, layout, size) = structs[k];
+            seen[k] += 1;
+            for (member, offset) in &members {
+                if member == "Pad" {
+                    continue;
+                }
+                let Some(&(rname, rust, len)) = layout.iter().find(|m| m.0 == member) else {
+                    panic!("{shader}: {name}.{member} has no Rust field");
+                };
+                assert_eq!(
+                    *offset as usize, rust,
+                    "{shader}: {name}.{member} at {offset}, Rust at {rust}"
+                );
+                assert!(
+                    rust + len <= size,
+                    "{shader}: {name}.{member} reaches {} bytes, Rust has {size}",
+                    rust + len
+                );
+                members_seen.push((sname, rname));
+            }
+        }
+    }
+    (seen, members_seen)
+}

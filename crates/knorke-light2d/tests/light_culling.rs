@@ -11,6 +11,8 @@
 // independent (ADR 0011).
 #![allow(clippy::disallowed_methods)]
 
+mod support;
+
 use knorke_light2d::culling::light_culling::*;
 use knorke_light2d::scene::animation::{AnimationDesc, AnimationId, AnimationType};
 use knorke_light2d::scene::light::{
@@ -24,23 +26,13 @@ use knorke_light2d::support::light_math::NEAR_FIELD_SHARE;
 use knorke_light2d::{
     AnimationStore, LightStore, MaskStore, NoResources, Projection, StoreResources,
 };
-use knorke_math::{At, LinearRgba, Vec2, Vec3};
+use knorke_math::LinearRgba;
 use knorke_types::Handle;
+use support::at;
+use support::{near, v3 as v};
 
 const W: u32 = 128;
 const H: u32 = 64;
-
-fn near(a: f32, b: f32) -> bool {
-    (a - b).abs() <= 1e-5 * b.abs().max(1.0)
-}
-
-fn v(x: f32, y: f32, z: f32) -> Vec3 {
-    Vec3::new(x, y, z)
-}
-
-fn at(x: f32, y: f32) -> At<knorke_math::World2, Vec2> {
-    At::new(Vec2::new(x, y))
-}
 
 fn add_point(
     store: &mut LightStore,

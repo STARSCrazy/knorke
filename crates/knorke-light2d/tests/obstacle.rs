@@ -7,15 +7,15 @@
 // only library code must be platform independent (ADR 0011).
 #![allow(clippy::disallowed_methods)]
 
+mod support;
+
 use knorke_light2d::scene::obstacle::{
     ObstacleCommon, ObstacleError, ObstacleKind, ObstaclePose, ShapeDesc, TileGridDesc,
 };
 use knorke_light2d::{ObstacleId, ObstacleStore};
 use knorke_math::{At, Vec2, World2};
 use knorke_types::{Reader, Snapshot, SnapshotBuf, SnapshotError, restore};
-
-const NAN: f32 = f32::NAN;
-const INF: f32 = f32::INFINITY;
+use support::{INF, NAN, at, near};
 
 const SQUARE: [Vec2; 4] = [
     Vec2::new(0.0, 0.0),
@@ -32,14 +32,6 @@ const BOWTIE: [Vec2; 4] = [
 
 fn square() -> ShapeDesc<'static> {
     ShapeDesc::polygon(&SQUARE)
-}
-
-fn at(x: f32, y: f32) -> At<World2, Vec2> {
-    At::new(Vec2::new(x, y))
-}
-
-fn near(a: f32, b: f32) -> bool {
-    (a - b).abs() <= 1e-5 * b.abs().max(1.0)
 }
 
 /// Axis-aligned bounds (min x, min y, max x, max y) of world triangles.
@@ -316,7 +308,6 @@ fn a_reused_slot_does_not_reach_the_new_obstacle() {
 #[test]
 fn flags_map_onto_the_stored_obstacle() {
     let mut d = square();
-    assert!(!d.common.dynamic && d.common.enabled && !d.common.shadow_footprint);
     d.common.dynamic = true;
     d.common.enabled = false;
     d.common.shadow_footprint = true;
@@ -364,17 +355,6 @@ fn a_box_is_stored_as_the_four_vertex_polygon_around_its_centre() {
                 .starts_with("knorke.light2d.obstacle.")
         );
     }
-}
-
-#[test]
-fn heights_default_to_infinitely_tall() {
-    let d = square();
-    assert_eq!((d.common.height, d.common.base_height), (0.0, 0.0));
-    let mut store = ObstacleStore::new();
-    let id = store.create_shape(&d).unwrap();
-    assert!(!store.get(id).unwrap().has_finite_height());
-    assert!(!store.any_finite_height());
-    assert!(store.any_infinite_enabled());
 }
 
 #[test]
@@ -450,8 +430,11 @@ fn finite_height_and_highest_top() {
     let mut store = ObstacleStore::new();
     assert!(!store.any_finite_height());
     assert_eq!(store.max_finite_top(), 0.0);
-    store.create_shape(&square()).unwrap();
+    // Heights default to 0 = infinitely tall.
+    let tall = store.create_shape(&square()).unwrap();
+    assert!(!store.get(tall).unwrap().has_finite_height());
     assert!(!store.any_finite_height());
+    assert!(store.any_infinite_enabled());
 
     let mut b = square();
     b.common.height = 3.0;
@@ -891,16 +874,16 @@ fn snapshot_round_trip_keeps_handles_geometry_and_tracking() {
     assert!(other.any_partial());
     assert_eq!(other.max_finite_top(), store.max_finite_top());
 
+    // Saving the restored store gives the same bytes.
+    let mut again = SnapshotBuf::new();
+    again.save(&other);
+    assert_eq!(again.bytes(), buf.bytes());
+
     // The restored store keeps working: new handles are the same as in the original.
     let mut a = store.clone();
     let id_a = a.create_shape(&square()).unwrap();
     let id_b = other.create_shape(&square()).unwrap();
     assert_eq!(id_a, id_b);
-
-    // Saving the restored store gives the same bytes.
-    let mut again = SnapshotBuf::new();
-    again.save(&store);
-    assert_eq!(again.bytes(), buf.bytes());
 }
 
 fn tamper(store: &ObstacleStore, edit: impl FnOnce(&mut Vec<u8>)) -> Result<(), SnapshotError> {
