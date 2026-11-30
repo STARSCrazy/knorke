@@ -934,6 +934,7 @@ Ziel (Manuel, 2026-11-27): pixelraum (`knorke-render` + `knorke-lighting`) wird 
 | C-Schnittstelle als Ersatz für `pixelraum.h` (ADR 0024): `bindings/knorke-pixel-c`, gleiche `pr_*`-API; ohne Licht/Nebel/Mischung bytegleich zu pixelraum (`tests/parity.rs`), mit Licht anders (lineares Licht, ADR 0013), von Manuel 2026-11-28 angenommen | erledigt 2026-11-28 |
 | Wizardry-Build auf `knorke-pixel-c` umgestellt (wizardry7 `9e1f82c0`, Fackel an lineares Licht angepasst), pixelraum nach `D:\Entwicklung\_Archiv\pixelraum` | erledigt 2026-11-28 |
 | Wünsche von Wizardry (2026-11-28): `pr_emitter_set` wirkt (`Renderer::set_emitter`); Tageszeit-Licht über C (`pr_default_day_cycle`, `pr_set_daylight`); Nah-Ausblendung `NearFade` / `pr_near_fade` | erledigt 2026-11-28 |
+| C-Setter `pr_set_day_min_elevation` (Mindesthöhe von Sonne/Mond, `PR_DayCycle` bleibt eingefroren) | erledigt 2026-11-30 |
 | Einzelne `// SAFETY:`-Kommentare in `knorke-pixel-c` fehlen; `DayCycle` ohne Mindesthöhe der Sonne am Horizont (Wizardry hatte eine) | erledigt 2026-11-30 – jeder `unsafe`-Block mit `// SAFETY:`, Crate-Doku `# Safety`, Lints `unsafe_op_in_unsafe_fn`/`undocumented_unsafe_blocks` auf `deny`; `pr_set_options` liest erst das Größenfeld (vorher `&PR_Options` auf evtl. kleinerer Struct). `DayCycle::min_elevation` (Standard 0, bitgleich). **Offen (Manuel):** `PR_DayCycle` hat das Feld nicht – neue C-Struct-Version oder eigener `pr_*`-Setter? |
 
 ### 17.15 Einschätzung und Arbeitsliste (2026-11-28)

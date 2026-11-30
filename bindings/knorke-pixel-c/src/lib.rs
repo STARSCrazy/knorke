@@ -301,7 +301,9 @@ pub struct PR_GridHit {
 
 /// The renderer, whether a frame is open (between pr_begin and pr_end) and whether a palette is
 /// set (knorke-render keeps that private; pixelraum asked `Renderer::has_palette`).
-pub struct PR_Renderer(Renderer, bool, bool);
+/// The last field is `DayCycle::min_elevation` for `pr_set_daylight`, set by
+/// `pr_set_day_min_elevation`; it lives here because `PR_DayCycle` is frozen (ADR 0024).
+pub struct PR_Renderer(Renderer, bool, bool, f32);
 pub struct PR_Grid(GridMap);
 
 /// The renderer behind `p`, or None for NULL.
@@ -330,7 +332,7 @@ pub extern "C" fn pr_renderer_create(
         return std::ptr::null_mut();
     }
     match Renderer::new(width as usize, height as usize) {
-        Some(x) => Box::into_raw(Box::new(PR_Renderer(x, false, false))),
+        Some(x) => Box::into_raw(Box::new(PR_Renderer(x, false, false, 0.0))),
         None => std::ptr::null_mut(),
     }
 }
@@ -848,12 +850,26 @@ pub unsafe extern "C" fn pr_set_daylight(
 ) -> f32 {
     // SAFETY: `p` is NULL or a live renderer, `c` is NULL or initialised (contract points 1, 2 and
     // 5).
-    let (Some(x), Some(c)) = (unsafe { r(p) }, unsafe { c.as_ref() }) else {
+    let (Some(x), Some(c)) = (unsafe { p.as_mut() }, unsafe { c.as_ref() }) else {
         return -1.0;
     };
-    let light = DayCycle::from(c).at(minute);
-    light.apply(x);
+    let light = DayCycle {
+        min_elevation: x.3,
+        ..DayCycle::from(c)
+    }
+    .at(minute);
+    light.apply(&mut x.0);
     light.day
+}
+
+/// Lowest sun/moon elevation in radians for later `pr_set_daylight` calls (keeps the light off
+/// the horizon); 0 = no limit, the default. Ignored for a NULL renderer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pr_set_day_min_elevation(p: *mut PR_Renderer, radians: f32) {
+    // SAFETY: `p` is NULL or a live renderer (contract points 1 and 5).
+    if let Some(x) = unsafe { p.as_mut() } {
+        x.3 = radians;
+    }
 }
 
 /// Near fade for `pr_near_fade`; see `knorke_render::NearFade`. All zero = nothing hidden.
@@ -2180,6 +2196,12 @@ mod tests {
             assert_eq!(pr_set_daylight(r, &c, 720.0), 1.0);
             assert_eq!(pr_set_daylight(r, &c, 0.0), 0.0);
             assert_eq!(pr_set_daylight(ptr::null_mut(), &c, 0.0), -1.0);
+            // Just after sunrise the sun is low; a minimum elevation does not change the day
+            // factor, and a NULL renderer is ignored.
+            let early = pr_set_daylight(r, &c, 365.0);
+            pr_set_day_min_elevation(r, 0.3);
+            assert_eq!(pr_set_daylight(r, &c, 365.0), early);
+            pr_set_day_min_elevation(ptr::null_mut(), 0.3);
             pr_renderer_destroy(r);
             let f = PR_NearFade {
                 near: 0.5,

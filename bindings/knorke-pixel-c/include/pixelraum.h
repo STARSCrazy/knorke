@@ -334,6 +334,8 @@ PR_API void pr_default_day_cycle(PR_DayCycle *out);
 /* sets sun and ambient for minute after midnight (wraps); returns 0 at night .. 1 by full day for own
  * lights such as a torch, -1 for a bad pointer */
 PR_API float pr_set_daylight(PR_Renderer *r, const PR_DayCycle *c, float minute);
+/* lowest sun/moon elevation in radians for later pr_set_daylight calls; 0 = no limit (default) */
+PR_API void pr_set_day_min_elevation(PR_Renderer *r, float radians);
 
 /* Near fade for upright things (sprites, wall pictures): hidden closer than near (depth ahead, seen from
  * above), fully shown from near + fade on. flank_slope > 0: also hidden closer than flank_depth when further
