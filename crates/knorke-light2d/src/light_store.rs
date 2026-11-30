@@ -326,7 +326,8 @@ fn same_length(what: &'static str, expected: usize, got: usize) -> Result<(), Li
 
 impl Snapshot for LightStore {
     const ID: &'static str = "knorke.light2d.lights";
-    const VERSION: u16 = 1;
+    /// 2: `LightDesc::color` is a `LinearRgba` (four floats).
+    const VERSION: u16 = 2;
 
     fn save(&self, w: &mut Writer<'_>) {
         w.put(&self.lights);

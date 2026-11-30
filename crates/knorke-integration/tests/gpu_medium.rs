@@ -22,8 +22,8 @@ use knorke_gpu::sys::gpu::{
     SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
 };
 use knorke_gpu::test_support::{
-    expected_bytes, golden_bytes, queue_download, read_download, rgba16f_diff, sampled_rgba8,
-    texture, with_shader_packs,
+    byte_diff, expect_parity, expected_bytes, golden_bytes, queue_download, read_download,
+    rgba16f_diff, sampled_rgba8, texture, with_shader_packs,
 };
 use knorke_gpu::{CommandBuffer, Gpu, ShaderLibrary, TextureRef};
 use knorke_integration::layers::{Layer, LayerSet, Layers};
@@ -134,7 +134,7 @@ fn boxed(obstacles: &mut ObstacleStore, (x, y): (f32, f32), (w, d): (f32, f32), 
 /// `Settings()` of the reference.
 fn settings(haze: f32, half: bool) -> Light2dSettings {
     let mut light = LightSettings {
-        ambient: Vec3::new(0.1, 0.1, 0.1),
+        ambient: LinearRgba::rgb(0.1, 0.1, 0.1),
         ..LightSettings::default()
     };
     light.haze.density = haze;
@@ -255,7 +255,7 @@ fn ring() -> Scene {
                 y: 30.0,
                 width: 40.0,
                 depth: 30.0,
-                ambient: [0.4, 0.3, 0.2],
+                ambient: LinearRgba::rgb(0.4, 0.3, 0.2),
                 soft_edge: 4.0,
                 ..Default::default()
             })
@@ -377,13 +377,7 @@ fn diff(got: &[u8], want: &[u8], half: bool) -> (usize, f32) {
         return rgba16f_diff(got, want);
     }
     assert_eq!(got.len(), want.len());
-    let n = got.iter().zip(want).filter(|(a, b)| a != b).count();
-    let max = got
-        .iter()
-        .zip(want)
-        .map(|(a, b)| a.abs_diff(*b))
-        .max()
-        .unwrap_or(0);
+    let (n, max) = byte_diff(got, want);
     (n, f32::from(max))
 }
 
@@ -545,9 +539,10 @@ fn medium_scenes_match_chiaro() {
         assert_eq!(record.medium, Default::default());
         assert!(!m.is_active() && m.scatter().is_none() && m.filtered().is_none());
         assert!(m.polar_atlas().is_none() && m.sun_heights().is_none());
-        assert!(
+        expect_parity(
+            module_path!(),
             failures.is_empty(),
-            "differences from Chiaro: {failures:#?}"
+            format_args!("differences from Chiaro: {failures:#?}"),
         );
     });
 }

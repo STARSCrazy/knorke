@@ -63,10 +63,11 @@ mod profile;
 mod trace;
 mod world;
 
-pub use awareness::{Awareness, in_sight, observe, observe_traced};
+pub use awareness::{AWARENESS, Awareness, check_awareness, in_sight, observe, observe_traced};
 pub use cone::{in_band, view_vector};
 pub use contagion::{
-    Contagion, ContagionConfig, ContagionTrace, DEED_COLUMNS, DeedInputs, DeedRule, MAX_DEEDS,
+    CONTAGION, Contagion, ContagionConfig, ContagionTrace, DEED_COLUMNS, DeedInputs, DeedRule,
+    MAX_DEEDS, check_contagion,
 };
 pub use hear::{Stimulus, hear, hear_traced};
 pub use line::{Line, sight_line};

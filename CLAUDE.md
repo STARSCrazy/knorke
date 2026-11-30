@@ -23,6 +23,7 @@ cargo xtask shaders       # Shader-Pakete nach target/shaders, sonst überspring
 cargo fmt --all
 cargo clippy --workspace --all-targets --all-features   # 0 Warnungen
 KNORKE_REQUIRE_GPU=1 cargo test --workspace --all-features   # zusätzlich einmal mit --release
+                          # Chiaro-Bitgleichheit streng nur auf GPUs aus tests/golden/reference-gpus.txt, sonst Hinweis
 cargo test --workspace --no-default-features
 cargo xtask deps          # Abhängigkeitsregeln
 cargo xtask standalone    # jede Bibliothek einzeln baubar
@@ -40,7 +41,8 @@ Leistungsaussagen nur mit Messung (`cargo bench -p knorke-contract-tests`), Hard
 
 ### Datenaustausch ohne Kopien (ADR 0006)
 - Massendaten als `impl Column<T>` / `impl ColumnMut<T>` **per Wert** annehmen, nie `Vec<T>` verlangen. Felder in Host-Structs über `project`.
-- Werttypen und Geometrie aus `knorke-math` (festes Layout, `Pod`); Koordinatenräume als Typen (`At<World2, Vec2>`), Umrechnung nur über `Transform2<A, B>`.
+- Werttypen und Geometrie aus `knorke-math` (festes Layout, `Pod`); Koordinatenräume als Typen (`At<World2, Vec2>`), Umrechnung nur über `Transform2<A, B>`. `At` ist Pflicht, wo eine API mehr als einen Raum kennt oder ihn wechselt; eine API ganz in einem Raum nennt ihn im Crate-Rustdoc (ADR 0032).
+- Raster in der Welt nur über `knorke_math::GridFrame` (Ursprung + Zellgröße; `Tile` ↔ `World2`), keine eigene Zellgröße und kein `+ 0.5` von Hand (ADR 0032).
 - Ergebnisse in Puffer schreiben, die der Host bereitstellt, oder in eigenen, wiederverwendeten Zustand.
 - **Steady-State-Pfade allozieren nicht** – belegt durch Vertragstests in `tests/contracts`.
 

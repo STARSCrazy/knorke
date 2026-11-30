@@ -29,7 +29,7 @@
 
 use crate::Projection;
 use crate::frame_warnings::DebugChecks;
-use knorke_math::{Vec3, det};
+use knorke_math::{LinearRgba, det};
 
 /// Scene pixels of one ripple cell when [`MaterialSettings::wet_ripple_size`] is `None`.
 pub const DEFAULT_WET_RIPPLE_PIXELS: f32 = 8.0;
@@ -227,8 +227,8 @@ pub struct HazeSettings {
     /// World units of height in which the density falls to 1/e, `> 0`; `None`: 50 scene pixels
     /// of height ([`LightSettings::haze_falloff`]).
     pub height_falloff: Option<f32>,
-    /// Albedo, each channel in `[0, 1]`.
-    pub color: Vec3,
+    /// Albedo, each channel in `[0, 1]`; alpha is ignored.
+    pub color: LinearRgba,
     /// Henyey-Greenstein `g`, `[-0.9, 0.9]`; forward scattering by default.
     pub anisotropy: f32,
     /// Obstacles cast shadows into haze and media (light shafts). Default on.
@@ -240,7 +240,7 @@ impl Default for HazeSettings {
         Self {
             density: 0.0,
             height_falloff: None,
-            color: Vec3::new(0.9, 0.9, 0.9),
+            color: LinearRgba::rgb(0.9, 0.9, 0.9),
             anisotropy: 0.6,
             shafts: true,
         }
@@ -250,8 +250,8 @@ impl Default for HazeSettings {
 /// All settings of the 2D light.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LightSettings {
-    /// Ambient light, linear RGB, each `>= 0`. Default white.
-    pub ambient: Vec3,
+    /// Ambient light, linear RGB, each channel `>= 0`; alpha is ignored. Default white.
+    pub ambient: LinearRgba,
     /// Resolutions and scatter filter.
     pub quality: QualitySettings,
     /// World units per height step of the surface buffer, `> 0`.
@@ -271,7 +271,7 @@ pub struct LightSettings {
 impl Default for LightSettings {
     fn default() -> Self {
         Self {
-            ambient: Vec3::ONE,
+            ambient: LinearRgba::WHITE,
             quality: QualitySettings::default(),
             surface_height_step: 1.0,
             material: MaterialSettings::default(),
@@ -301,7 +301,7 @@ impl LightSettings {
     /// is returned.
     pub fn validate(&self) -> Result<(), SettingsError> {
         let c = self.ambient;
-        for v in [c.x, c.y, c.z] {
+        for v in c.rgb_array() {
             check("ambient", v, v >= 0.0, "components must be >= 0")?;
         }
         if let Quality::Custom(r) = self.quality.quality {
@@ -343,7 +343,7 @@ impl LightSettings {
         if let Some(v) = h.height_falloff {
             positive("haze.height_falloff", v)?;
         }
-        for v in [h.color.x, h.color.y, h.color.z] {
+        for v in h.color.rgb_array() {
             range("haze.color", v, 0.0, 1.0, "components must be in [0, 1]")?;
         }
         range(
@@ -432,7 +432,7 @@ mod tests {
     fn defaults_are_valid_and_match_chiaro() {
         let s = LightSettings::default();
         valid(s);
-        assert_eq!(s.ambient, Vec3::ONE);
+        assert_eq!(s.ambient, LinearRgba::WHITE);
         assert_eq!(s.quality.quality, Quality::Exact);
         assert_eq!(s.quality.medium_filter, Filter::Linear);
         assert_eq!(s.surface_height_step, 1.0);
@@ -442,7 +442,7 @@ mod tests {
         assert_eq!(s.haze.density, 0.0);
         assert_eq!(s.haze.anisotropy, 0.6);
         assert!(s.haze.shafts);
-        assert_eq!(s.haze.color, Vec3::new(0.9, 0.9, 0.9));
+        assert_eq!(s.haze.color, LinearRgba::rgb(0.9, 0.9, 0.9));
         assert_eq!(s.medium_height_step, None);
         assert!(!s.debug_checks.any());
     }
@@ -510,7 +510,7 @@ mod tests {
 
     #[test]
     fn ranges_are_enforced_per_field() {
-        bad(|s| s.ambient = Vec3::new(1.0, -0.1, 1.0), "ambient");
+        bad(|s| s.ambient = LinearRgba::rgb(1.0, -0.1, 1.0), "ambient");
         bad(|s| s.surface_height_step = 0.0, "surface_height_step");
         bad(
             |s| s.material.specular_scale = 16.5,
@@ -536,7 +536,10 @@ mod tests {
         bad(|s| s.glow.scale = 64.1, "glow.scale");
         bad(|s| s.haze.density = -1.0, "haze.density");
         bad(|s| s.haze.height_falloff = Some(0.0), "haze.height_falloff");
-        bad(|s| s.haze.color = Vec3::new(0.0, 1.1, 0.0), "haze.color");
+        bad(
+            |s| s.haze.color = LinearRgba::rgb(0.0, 1.1, 0.0),
+            "haze.color",
+        );
         bad(|s| s.haze.anisotropy = 0.95, "haze.anisotropy");
         bad(|s| s.medium_height_step = Some(-1.0), "medium_height_step");
         // The borders themselves are fine.
@@ -585,7 +588,7 @@ mod tests {
     fn replace_is_atomic() {
         let mut s = LightSettings::default();
         let good = LightSettings {
-            ambient: Vec3::new(0.2, 0.2, 0.3),
+            ambient: LinearRgba::rgb(0.2, 0.2, 0.3),
             ..Default::default()
         };
         assert_eq!(s.replace(good), Ok(()));

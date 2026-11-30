@@ -18,6 +18,7 @@
 mod color;
 pub mod det;
 mod geometry;
+mod grid_frame;
 #[cfg(feature = "mint")]
 mod mint_interop;
 mod pod;
@@ -32,6 +33,7 @@ mod vector;
 pub use bytemuck;
 pub use color::{BAYER4, LUMA_709, LinearRgba, Srgba8, linear_to_srgb, srgb_to_linear, step_alpha};
 pub use geometry::{Aabb2, Capsule2, Circle, Ray2, Segment2};
+pub use grid_frame::GridFrame;
 pub use projection::{Projection, ProjectionError};
 pub use space::{At, Screen, Space, Tile, Transform2, World2};
 pub use transform::{Affine2, Mat4};

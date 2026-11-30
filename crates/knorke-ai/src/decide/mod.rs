@@ -881,6 +881,7 @@ pub fn choose(scores: &[u32], pick: Pick, seed: Seed, order: &mut Vec<usize>) ->
     })
 }
 
+pub(crate) mod observe;
 mod snapshot;
 #[cfg(test)]
 mod tests;

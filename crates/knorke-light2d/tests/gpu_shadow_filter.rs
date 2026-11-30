@@ -21,7 +21,7 @@ use knorke_light2d::obstacle::{ObstacleCommon, ObstacleId, Shape, ShapeDesc};
 use knorke_light2d::pass_plan::{PassFrame, PassPlan, PassRecord, SceneStores};
 use knorke_light2d::settings::LightSettings;
 use knorke_light2d::{LightStore, NoResources, ObstacleStore, Projection};
-use knorke_math::{At, Vec2, Vec3};
+use knorke_math::{At, LinearRgba, Vec2, Vec3};
 
 const W: u32 = 64;
 const H: u32 = 32;
@@ -83,7 +83,7 @@ impl<'d> Fx<'d> {
             obstacles,
             projection: Projection::default(),
             settings: LightSettings {
-                ambient: Vec3::ZERO,
+                ambient: LinearRgba::BLACK,
                 ..LightSettings::default()
             },
         }

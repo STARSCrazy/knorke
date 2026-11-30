@@ -198,8 +198,8 @@ pub fn medium_params(
             if cells < 1.0 { 1.0 } else { cells as f32 },
             0.0,
         ],
-        haze_color: [haze.color.x, haze.color.y, haze.color.z, haze.anisotropy],
-        ambient: [a.x, a.y, a.z, 0.0],
+        haze_color: [haze.color.r, haze.color.g, haze.color.b, haze.anisotropy],
+        ambient: [a.r, a.g, a.b, 0.0],
         media: [[0.0; 4]; MEDIUM_COUNT as usize],
         light_pass: [
             quality.samples as f32,
@@ -210,7 +210,7 @@ pub fn medium_params(
         phase: [[0.0; 4]; 4],
     };
     for (i, d) in media.entries().iter().enumerate() {
-        m.media[i] = [d.color.x, d.color.y, d.color.z, d.extinction];
+        m.media[i] = [d.color.r, d.color.g, d.color.b, d.extinction];
         m.phase[i / 4][i % 4] = d.anisotropy;
     }
     m
@@ -518,7 +518,7 @@ mod tests {
             .set(
                 7,
                 crate::medium_table::MediumDesc::new(
-                    knorke_math::Vec3::new(0.1, 0.2, 0.3),
+                    knorke_math::LinearRgba::rgb(0.1, 0.2, 0.3),
                     4.0,
                     -0.5,
                 ),

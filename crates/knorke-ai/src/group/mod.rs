@@ -39,6 +39,7 @@ mod crew;
 pub mod keeper;
 mod kit;
 mod members;
+mod observe;
 mod orders;
 pub mod rules;
 mod skill;
@@ -49,6 +50,8 @@ mod tactic;
 
 #[cfg(test)]
 mod crew_tests;
+#[cfg(test)]
+mod invariant_tests;
 #[cfg(test)]
 mod layout_tests;
 #[cfg(test)]
@@ -69,6 +72,7 @@ pub use kit::{
     tactics,
 };
 pub use members::{Group, Member, MemberState, Nearby, gather};
+pub use observe::{check_crew, check_group, check_keeper, check_squad};
 pub use orders::{
     Channel, Order, REPORT_ARRIVED, REPORT_ENEMY, REPORT_GAME_FIRST, REPORT_GOAL_BROKEN, Status,
 };

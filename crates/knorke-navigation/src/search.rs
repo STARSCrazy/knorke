@@ -5,8 +5,10 @@ use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 use std::hash::Hash;
 
-use knorke_observe::{NoopSink, Sink};
-use knorke_types::{Reader, SnapshotError, SnapshotValue, Writer, by_fields, by_tag};
+use knorke_observe::{Inspect, NoopSink, Sink, Violations, Visitor};
+use knorke_types::{
+    DiagnosticCode, Reader, SnapshotError, SnapshotValue, Writer, by_fields, by_tag,
+};
 
 use crate::open_list;
 use crate::table::NodeTable;
@@ -703,6 +705,201 @@ impl<N: Copy + Eq + Hash> Search<N> {
             self.records.get(index as usize)
         }
     }
+
+    /// The checks of [`check_search`]; `what` names the search in the messages.
+    pub(crate) fn check_tree(&self, what: &str, v: &mut Violations<'_>) {
+        let len = self.records.len();
+        let mut closed = 0usize;
+        for (i, rec) in self.records.iter().enumerate() {
+            closed += usize::from(rec.closed);
+            if self.index.get(&rec.node) != Some(i as u32) {
+                v.report(
+                    format!("{what}: record {i} is not found under its node in the index"),
+                    None,
+                );
+            }
+            if rec.cost > self.limits.max_cost {
+                v.report(
+                    format!(
+                        "{what}: record {i} costs {} above the cost limit {}",
+                        rec.cost, self.limits.max_cost
+                    ),
+                    None,
+                );
+            }
+            if rec.parent == NONE {
+                if rec.cost != 0 {
+                    v.report(
+                        format!("{what}: root record {i} costs {} instead of 0", rec.cost),
+                        None,
+                    );
+                }
+                continue;
+            }
+            match self.records.get(rec.parent as usize) {
+                Some(p) if rec.parent as usize != i && p.closed && p.cost <= rec.cost => {}
+                Some(p) => v.report(
+                    format!(
+                        "{what}: record {i} (cost {}) has parent {} (cost {}, closed {}): \
+                         a parent is another, expanded record that costs no more",
+                        rec.cost, rec.parent, p.cost, p.closed
+                    ),
+                    None,
+                ),
+                None => v.report(
+                    format!(
+                        "{what}: record {i} has parent {} past the {len} records",
+                        rec.parent
+                    ),
+                    None,
+                ),
+            }
+        }
+        if closed != self.expanded {
+            v.report(
+                format!(
+                    "{what}: {closed} records are expanded but the counter says {}",
+                    self.expanded
+                ),
+                None,
+            );
+        }
+        if let Some(o) = self.open.iter().find(|o| o.index as usize >= len) {
+            v.report(
+                format!(
+                    "{what}: open entry points at record {} past the {len} records",
+                    o.index
+                ),
+                None,
+            );
+        }
+        if (self.best == NONE) != (len == 0) || (self.best != NONE && self.best as usize >= len) {
+            v.report(
+                format!(
+                    "{what}: best record {} does not fit {len} records",
+                    self.best
+                ),
+                None,
+            );
+        }
+        let goal_ok = match self.status {
+            SearchStatus::Found => self.record(self.goal).is_some_and(|g| g.closed),
+            _ => self.goal == NONE,
+        };
+        if !goal_ok {
+            v.report(
+                format!(
+                    "{what}: status {:?} does not match goal record {}",
+                    self.status, self.goal
+                ),
+                None,
+            );
+        }
+        let status_ok = match self.status {
+            SearchStatus::Idle => len == 0 && self.open.is_empty(),
+            SearchStatus::Running => !self.open.is_empty(),
+            SearchStatus::Exhausted => self.open.is_empty(),
+            SearchStatus::Found => true,
+        };
+        if !status_ok {
+            v.report(
+                format!(
+                    "{what}: status {:?} with {len} records and {} open entries",
+                    self.status,
+                    self.open.len()
+                ),
+                None,
+            );
+        }
+        // The way to the best record ends at a root: no cycle in the parent links.
+        let mut index = self.best;
+        let mut steps = 0usize;
+        while let Some(rec) = self.record(index) {
+            if steps > len {
+                v.report(
+                    format!("{what}: the parent links from the best record form a cycle"),
+                    None,
+                );
+                break;
+            }
+            steps += 1;
+            index = rec.parent;
+        }
+    }
+}
+
+/// Corruptions for the invariant tests of the modules built on a search.
+#[cfg(test)]
+impl<N> Search<N> {
+    /// Marks the last record as not expanded (and counts one expansion less).
+    pub(crate) fn reopen_last_for_test(&mut self) {
+        if let Some(r) = self.records.last_mut() {
+            r.closed = false;
+            self.expanded -= 1;
+        }
+    }
+
+    /// Overwrites the status.
+    pub(crate) fn set_status_for_test(&mut self, status: SearchStatus) {
+        self.status = status;
+    }
+
+    /// Counts one expansion more than happened.
+    pub(crate) fn bump_expanded_for_test(&mut self) {
+        self.expanded += 1;
+    }
+}
+
+/// Code of the invariant [`check_search`]: the records of a [`Search`] form a valid search
+/// tree.
+pub const SEARCH_TREE: DiagnosticCode = DiagnosticCode::new("knorke.navigation.search_tree");
+
+/// Invariant [`SEARCH_TREE`]: what a [`Search`] knows is a valid search tree, whatever the
+/// graph. Every record is found under its node in the index and costs at most
+/// [`Limits::max_cost`]; a record without parent (a start) costs 0, every other one has an
+/// expanded parent that costs no more (costs are non-negative); the number of expanded
+/// records equals [`Search::expanded`]; open entries and the best record point at records;
+/// the parent links from the best record end at a start; and the status matches the state
+/// (`Found` with an expanded goal record, `Running` with open entries, `Exhausted` and
+/// `Idle` without). Register it with `Invariants::add(SEARCH_TREE, every, ...)`.
+///
+/// O(records), allocates only for the message of a violation.
+pub fn check_search<N: Copy + Eq + Hash>(search: &Search<N>, v: &mut Violations<'_>) {
+    search.check_tree("search", v);
+}
+
+/// The counters and limits of a search, without its nodes (they are the game's type).
+impl<N> Inspect for Search<N> {
+    fn inspect(&self, v: &mut dyn Visitor) {
+        let cost = |i: u32| {
+            if i == NONE {
+                None
+            } else {
+                self.records.get(i as usize).map(|r| r.cost)
+            }
+        };
+        v.field("status", status_name(self.status));
+        v.field("number", self.search_number);
+        v.field("known", self.records.len());
+        v.field("expanded", self.expanded);
+        v.field("open", self.open.len());
+        v.field("max_nodes", self.limits.max_nodes);
+        v.field("max_cost", self.limits.max_cost);
+        v.field("node_limit_hit", self.node_limit_hit);
+        v.field("cost_overflow", self.cost_overflow);
+        v.field("goal_cost", cost(self.goal).map_or(-1, i64::from));
+        v.field("best_cost", cost(self.best).map_or(-1, i64::from));
+    }
+}
+
+/// The name of a status for inspection.
+pub(crate) fn status_name(status: SearchStatus) -> &'static str {
+    match status {
+        SearchStatus::Idle => "idle",
+        SearchStatus::Running => "running",
+        SearchStatus::Found => "found",
+        SearchStatus::Exhausted => "exhausted",
+    }
 }
 
 /// The outcome of [`find_path`].
@@ -853,5 +1050,7 @@ impl<N: Copy + Eq + Hash + SnapshotValue> SnapshotValue for Search<N> {
     }
 }
 
+#[cfg(test)]
+pub(crate) mod invariants;
 #[cfg(test)]
 mod value_bytes;

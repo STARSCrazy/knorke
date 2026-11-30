@@ -359,6 +359,8 @@ impl<T: SnapshotValue> Slots<T> {
 
     pub(crate) fn snapshot_get_into(&mut self, r: &mut Reader<'_>) -> Result<(), SnapshotError> {
         let n = r.get_len()?;
+        // Every entry starts with a tag byte.
+        r.check_len(n, 1)?;
         // A slot occupied before and in the snapshot reads into its value (`get_into`), so a
         // restore into storage of the same shape allocates nothing (ADR 0010).
         self.entries.truncate(n);

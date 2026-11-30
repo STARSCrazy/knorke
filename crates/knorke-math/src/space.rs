@@ -29,7 +29,9 @@ space!(
     Screen
 );
 space!(
-    /// Integer tile/grid cells of a square map.
+    /// Grid units of a rectangular grid: cell `(x, y)` covers `[x, x+1) × [y, y+1)`, a cell as
+    /// an integer is `At<Tile, IVec2>`. [`GridFrame`](crate::GridFrame) maps it to [`World2`]
+    /// (ADR 0032).
     Tile
 );
 

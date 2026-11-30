@@ -32,7 +32,7 @@ use knorke_gpu::{
     Bindings, Blend, ColorTarget, CommandBuffer, Filter, Gpu, Load, PipelineCache, ProgramDesc,
     RenderTarget, SamplerBinding, SamplerRef, Samplers, ShaderLibrary, StageBindings, TextureRef,
 };
-use knorke_math::Vec3;
+use knorke_math::LinearRgba;
 use knorke_types::{Diagnostic, DiagnosticCode};
 
 use super::params::{
@@ -70,8 +70,8 @@ fn program_descs() -> [ProgramDesc; COMPOSITE_PROGRAM_COUNT] {
 #[derive(Clone, Copy, Debug)]
 pub struct CompositeLight<'a> {
     /// Ambient plus the directional lights not drawn per pixel; in direction mode with ambient
-    /// zones the flat part of the pure ambient.
-    pub ambient: Vec3,
+    /// zones the flat part of the pure ambient. Alpha is ignored.
+    pub ambient: LinearRgba,
     /// The light buffer; `None`: no light pass, the composite multiplies by `ambient`.
     pub light_buffer: Option<TextureRef<'a>>,
     /// The composite adds the specular buffer (exact material mode, specular scale above 0).

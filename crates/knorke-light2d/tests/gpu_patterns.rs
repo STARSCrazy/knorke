@@ -9,8 +9,8 @@ mod common;
 use common::at;
 use common::light_host::{L, L0, Scene};
 use knorke_gpu::test_support::{
-    compare_bytes, expected_bytes, golden_bytes, queue_download, read_download, rgba16f_diff,
-    sampled_rgba8, with_shader_packs,
+    compare_bytes, expect_parity, expected_bytes, golden_bytes, queue_download, read_download,
+    rgba16f_diff, sampled_rgba8, with_shader_packs,
 };
 use knorke_gpu::{CommandBuffer, Gpu};
 use knorke_light2d::light::{Height, LightType};
@@ -18,7 +18,7 @@ use knorke_light2d::obstacle::{ObstacleCommon, Shape, ShapeDesc, TileGridDesc};
 use knorke_light2d::pass_plan::{PassFrame, PassPlan, SceneStores};
 use knorke_light2d::pattern_store::{PatternDesc, Sheet, SheetFormat, raw_id};
 use knorke_light2d::{PatternId, PatternStore};
-use knorke_math::{Vec2, Vec3};
+use knorke_math::{LinearRgba, Vec2, Vec3};
 
 /// iso_night_demo's `PatternSheet`: 20 x 16, slats x 0..3 (left half open), lattice x 4..19.
 fn pattern_sheet() -> Vec<u8> {
@@ -73,7 +73,7 @@ struct PatternScene {
 
 impl PatternScene {
     fn new(name: &'static str) -> Self {
-        let mut scene = Scene::golden(name, Vec3::new(0.03, 0.03, 0.04), 1.0);
+        let mut scene = Scene::golden(name, LinearRgba::rgb(0.03, 0.03, 0.04), 1.0);
         scene.size = (96, 48);
         Self {
             scene,
@@ -337,6 +337,10 @@ fn pattern_obstacles_match_chiaro_bit_for_bit() {
             );
             assert_ne!(plain, light, "{name}: patterns change nothing");
         }
-        assert!(failures.is_empty(), "differences from Chiaro: {failures:?}");
+        expect_parity(
+            module_path!(),
+            failures.is_empty(),
+            format_args!("differences from Chiaro: {failures:?}"),
+        );
     });
 }

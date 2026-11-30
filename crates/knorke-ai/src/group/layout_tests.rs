@@ -5,10 +5,11 @@ use std::fs;
 use std::path::Path;
 
 /// The core files, fixed on purpose: a new core file must be added here.
-const CORE_FILES: [&str; 10] = [
+const CORE_FILES: [&str; 11] = [
     "crew.rs",
     "keeper.rs",
     "members.rs",
+    "observe.rs",
     "orders.rs",
     "rules.rs",
     "skill.rs",

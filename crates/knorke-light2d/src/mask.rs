@@ -15,14 +15,14 @@
 //! Redesign against the C++ version:
 //!
 //! - [`MaskPreset`] is an enum (no "unknown preset"), [`MaskShape`] holds its glass colour as a
-//!   [`Vec3`], and the builders write into a host-owned `Vec<u8>` and return typed errors
+//!   [`LinearRgba`], and the builders write into a host-owned `Vec<u8>` and return typed errors
 //!   ([`MaskError`], stable codes `knorke.light2d.mask.*`) instead of SDL error strings.
 //! - Pixels are a `&[u8]` slice, so "pixels must not be NULL" is replaced by a length check.
 //! - sRGB conversions use the exact tables of [`knorke_math`] (`Srgba8::to_linear`,
 //!   `LinearRgba::to_srgba8`) instead of `powf` per texel; the encoded bytes can differ from the
 //!   C++ rounding by one code in rare cases.
 
-use knorke_math::{LinearRgba, Srgba8, Vec3, det};
+use knorke_math::{LinearRgba, Srgba8, det};
 use knorke_types::{Diagnostic, DiagnosticCode};
 
 /// Texels per side of every mask.
@@ -69,8 +69,9 @@ pub struct MaskShape {
     pub aspect: f32,
     /// Blur of every edge, `[0, 0.5]`; 0 is as sharp as the mask's 256 texels allow.
     pub softness: f32,
-    /// Colour of the panes, linear RGB, each in `[0, 1]`; `(1, 1, 1)` is clear glass.
-    pub glass: Vec3,
+    /// Colour of the panes, linear RGB, each channel in `[0, 1]`; white is clear glass. Alpha is
+    /// ignored.
+    pub glass: LinearRgba,
 }
 
 impl MaskShape {
@@ -88,7 +89,7 @@ impl MaskShape {
             frame_width,
             aspect,
             softness,
-            glass: Vec3::ONE,
+            glass: LinearRgba::WHITE,
         }
     }
 
@@ -114,7 +115,7 @@ impl MaskShape {
             });
         }
         let g = self.glass;
-        for c in [g.x, g.y, g.z] {
+        for c in g.rgb_array() {
             if !c.is_finite() || !(0.0..=1.0).contains(&c) {
                 return Err(MaskError::OutOfRange {
                     field: "glass",
@@ -179,7 +180,7 @@ impl MaskShape {
         {
             for (texel, across) in row.as_chunks_mut::<4>().0.iter_mut().zip(across) {
                 let c = across * up;
-                let rgba = LinearRgba::new(c * glass.x, c * glass.y, c * glass.z, 1.0).to_srgba8();
+                let rgba = LinearRgba::new(c * glass.r, c * glass.g, c * glass.b, 1.0).to_srgba8();
                 texel.copy_from_slice(&[rgba.r, rgba.g, rgba.b, 255]);
             }
         }
@@ -358,13 +359,13 @@ pub fn build_pixel_mask(
 
 /// Bilinear sample of the texels at mask coordinates `(u, v)` in linear light, as the GPU
 /// samples the atlas: 0 outside `[-1, 1]^2`, the texel positions clamped to the outer texel
-/// centres.
+/// centres. The colour factor has alpha 1.
 ///
 /// # Panics
 /// If `texels` is shorter than `MASK_BYTES`.
-pub fn sample_mask_texels(texels: &[u8], u: f32, v: f32) -> Vec3 {
+pub fn sample_mask_texels(texels: &[u8], u: f32, v: f32) -> LinearRgba {
     if !(u.abs() <= 1.0 && v.abs() <= 1.0) {
-        return Vec3::ZERO; // outside the square, or NaN
+        return LinearRgba::BLACK; // outside the square, or NaN
     }
     let texels = &texels[..MASK_BYTES];
     let size = MASK_SIZE as f32;
@@ -381,7 +382,7 @@ pub fn sample_mask_texels(texels: &[u8], u: f32, v: f32) -> Vec3 {
         let bottom = at(x0, y0 + 1, c) + (at(x0 + 1, y0 + 1, c) - at(x0, y0 + 1, c)) * fx;
         *o = top + (bottom - top) * fy;
     }
-    Vec3::new(out[0], out[1], out[2])
+    LinearRgba::rgb(out[0], out[1], out[2])
 }
 
 /// Why a mask or a mask operation was refused.

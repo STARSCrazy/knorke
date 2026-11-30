@@ -26,6 +26,13 @@ knorke_types::by_fields! {
     Attention { cursor };
 }
 
+/// The cursor of the round robin.
+impl knorke_observe::Inspect for Attention {
+    fn inspect(&self, v: &mut dyn knorke_observe::Visitor) {
+        v.field("cursor", self.cursor);
+    }
+}
+
 impl Attention {
     /// The index the next round robin starts from (taken modulo the
     /// number of targets).

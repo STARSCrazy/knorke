@@ -1,13 +1,13 @@
 //! ADR 0026 step 3: the invariant "no body in a wall" (`knorke.collision.in_wall`).
 
 use knorke_collision::{Body, GridWorld, IN_WALL, Shape, check_in_wall};
-use knorke_math::{Circle, Vec2};
+use knorke_math::{Circle, GridFrame, Vec2};
 use knorke_observe::Invariants;
 use knorke_types::{Diagnostic, Tick};
 
 #[test]
 fn reports_bodies_in_walls_of_the_checked_layers() {
-    let mut w = GridWorld::new(4, 4, 1.0);
+    let mut w = GridWorld::new(4, 4, GridFrame::UNIT);
     w.set_wall([1, 1], true);
     w.insert(
         Body(1),

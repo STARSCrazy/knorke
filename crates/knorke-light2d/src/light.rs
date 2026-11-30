@@ -26,7 +26,7 @@
 //!   from [`crate::profile::profile_reference`].
 
 use crate::light_mask::window_axes_span_plane;
-use knorke_math::{At, Vec2, Vec3, World2, det};
+use knorke_math::{At, LinearRgba, Vec2, Vec3, World2, det};
 use knorke_types::{
     Diagnostic, DiagnosticCode, Handle, Reader, SnapshotError, SnapshotValue, Writer,
 };
@@ -190,8 +190,8 @@ pub struct LightDesc {
     pub height: Height,
     /// Direction of spot, directional and rect lights, and the axis of profiles and projector masks.
     pub direction: Vec3,
-    /// Linear RGB, each `>= 0`. Default white.
-    pub color: Vec3,
+    /// Linear RGB, each channel `>= 0`; alpha is ignored. Default white.
+    pub color: LinearRgba,
     /// Multiplier, `>= 0`. Default 1.
     pub intensity: f32,
     /// Factor on this light's highlights in `[0, 4]`. Default 1.
@@ -268,7 +268,7 @@ impl LightDesc {
             } else {
                 Vec3::new(1.0, 0.0, 0.0)
             },
-            color: Vec3::ONE,
+            color: LinearRgba::WHITE,
             intensity: 1.0,
             specular: 1.0,
             haze: 1.0,
@@ -324,7 +324,7 @@ impl LightDesc {
         let arrays: [(&'static str, [f32; 3]); 7] = [
             ("x/y/height", [pos.x, pos.y, height]),
             ("direction", self.direction.to_array()),
-            ("color", self.color.to_array()),
+            ("color", self.color.rgb_array()),
             ("axis", self.axis.to_array()),
             ("mask_center", self.mask_center.to_array()),
             ("mask_u", self.mask_u.to_array()),
@@ -371,7 +371,7 @@ impl LightDesc {
             return Err(range("height", "must be >= 0", h));
         }
         let c = self.color;
-        if let Some(v) = [c.x, c.y, c.z].into_iter().find(|v| *v < 0.0) {
+        if let Some(v) = [c.r, c.g, c.b].into_iter().find(|v| *v < 0.0) {
             return Err(range("color", "must be >= 0", v));
         }
         if self.intensity < 0.0 {

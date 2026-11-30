@@ -19,7 +19,7 @@ use knorke_light2d::light::{LightDesc, LightType};
 use knorke_light2d::obstacle::ShapeDesc;
 use knorke_light2d::pass_plan::{PassPrepared, PassStages, SceneStores};
 use knorke_light2d::{LightStore, NoResources, ObstacleStore, Projection};
-use knorke_math::{At, Vec2};
+use knorke_math::{At, LinearRgba, Vec2};
 
 const W: u32 = 32;
 const H: u32 = 24;
@@ -139,7 +139,7 @@ impl<'d> Fx<'d> {
         d.radius = 20.0;
         lights.create(&d, &NoResources).unwrap();
         let mut settings = Light2dSettings::default();
-        settings.light.ambient = knorke_math::Vec3::new(0.1, 0.1, 0.1);
+        settings.light.ambient = LinearRgba::rgb(0.1, 0.1, 0.1);
         Self {
             gpu,
             renderer: Light2dRenderer::new(gpu, pack.clone()).unwrap(),

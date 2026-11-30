@@ -13,7 +13,7 @@
 //! the stage pushes. The tests pin size and offset of every field against the member offsets in
 //! the compiled SPIR-V (`tests/light_uniform_layouts.rs`).
 
-use knorke_math::Vec3;
+use knorke_math::LinearRgba;
 use knorke_math::uniform_block;
 
 use crate::light_math::scaled_buffer_size;
@@ -201,9 +201,9 @@ impl ShadowDomain {
     }
 }
 
-/// The light buffer clear colour: ambient, alpha 0.
-pub fn ambient_clear(ambient: Vec3) -> [f32; 4] {
-    [ambient.x, ambient.y, ambient.z, 0.0]
+/// The light buffer clear colour: ambient, alpha 0 (the alpha of `ambient` is ignored).
+pub fn ambient_clear(ambient: LinearRgba) -> [f32; 4] {
+    [ambient.r, ambient.g, ambient.b, 0.0]
 }
 
 #[cfg(test)]

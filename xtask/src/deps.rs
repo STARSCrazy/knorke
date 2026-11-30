@@ -99,9 +99,9 @@ const RULES: &[Rule] = &[
     Rule {
         from: &["knorke-grid"],
         to: &["*"],
-        except: &["knorke-types"],
+        except: &["knorke-types", "knorke-math", "bytemuck", "mint", "libm"],
         through: &[],
-        why: "knorke-grid holds the shared space types; closed dependency list (ADR 0012)",
+        why: "knorke-grid holds the shared space types; closed dependency list (ADR 0012, ADR 0032)",
     },
     Rule {
         from: &["knorke-render"],

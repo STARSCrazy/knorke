@@ -15,7 +15,7 @@
 use knorke_ai::group::heading;
 use knorke_ai::state::{StateMachine, Transition};
 use knorke_collision::{Body, Filter, GridWorld, Query, Shape, WALLS};
-use knorke_math::{Circle, Vec2};
+use knorke_math::{Circle, GridFrame, Vec2};
 use knorke_observe::{NoProbe, Probe, Scope};
 use knorke_perception::{Attention, Budget as SightBudget, PerceptKind, World as SenseWorld};
 use knorke_replay::{ReplayHeader, ReplayLog, Simulation};
@@ -516,10 +516,6 @@ fn cell(c: [i32; 2]) -> Cell {
     Cell::new(c[0], c[1], 0)
 }
 
-fn pos(c: Cell) -> Pos {
-    [c.x, c.y, c.level]
-}
-
 /// Perception and collision know a guard by a number: its slot index (ADR 0031).
 fn id_of(guard: GuardId) -> u32 {
     guard.index()
@@ -558,12 +554,12 @@ impl World {
         if to == from {
             return from;
         }
-        let body = Shape::Circle(Circle::new(body_centre(from), BODY_RADIUS));
+        let body = Shape::Circle(Circle::new(world_centre(from), BODY_RADIUS));
         let walls = Filter {
             mask: WALLS,
             ignore: None,
         };
-        let step = body_centre(to) - body_centre(from);
+        let step = world_centre(to) - world_centre(from);
         match self.collide.shape_cast(&body, step, 1.0, &walls) {
             Some(_) => from,
             None => to,
@@ -577,7 +573,7 @@ impl World {
     pub fn collision(&mut self) -> &GridWorld {
         self.collide.clear_bodies();
         let a = &self.actors;
-        let disc = |c: Cell| Shape::Circle(Circle::new(body_centre(c), BODY_RADIUS));
+        let disc = |c: Cell| Shape::Circle(Circle::new(world_centre(c), BODY_RADIUS));
         self.collide
             .insert(Body(INTRUDER_ID), disc(a.intruder), ACTORS);
         for (h, g) in a.guards.iter() {
@@ -587,9 +583,14 @@ impl World {
     }
 }
 
-/// Centre of a cell in collision units (one unit per cell).
-fn body_centre(c: Cell) -> Vec2 {
-    Vec2::new(c.x as f32 + 0.5, c.y as f32 + 0.5)
+/// Where the yard lies in the world (ADR 0032): one world unit per cell, cell `(0, 0)` at the
+/// origin. Collision, light and picture all place cells through it.
+pub const FRAME: GridFrame = GridFrame::UNIT;
+
+/// World centre of a cell (collision, light, picture). Perception has its own integer fine
+/// units ([`knorke_integration::perception::cell_centre`]).
+pub fn world_centre(c: Cell) -> Vec2 {
+    FRAME.center(c.tile()).raw()
 }
 
 fn walk_intruder(world: &mut World, _: Tick) {
@@ -704,7 +705,7 @@ fn walk_guards(world: &mut World, _: Tick) {
         };
         g.cell = to;
         if to != from {
-            g.facing = heading(Metric::Chebyshev, pos(from), pos(to)) * 32;
+            g.facing = heading(Metric::Chebyshev, from.pos(), to.pos()) * 32;
         } else if state == POST {
             g.facing = post_facing;
         }
@@ -781,7 +782,7 @@ pub fn build_with<P>(scene: &Scene, probe: P) -> Result<Sim<P>, Vec<Diagnostic>>
         return Err(found);
     };
     let mut grid = DenseGrid::new(yard.width, yard.height);
-    let mut collide = GridWorld::new(yard.width, yard.height, 1.0);
+    let mut collide = GridWorld::new(yard.width, yard.height, FRAME);
     for wall in &yard.walls {
         grid.set(wall[0], wall[1], DenseGrid::BLOCKED);
         collide.set_wall(*wall, true);

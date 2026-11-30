@@ -24,6 +24,11 @@ pub struct DayCycle {
     pub twilight: f32,
     /// Highest sun and moon, in radians above the horizon.
     pub max_elevation: f32,
+    /// Lowest elevation the light of sun and moon comes from, in radians above the horizon:
+    /// near sunrise and sunset the direction stays at least this steep, so shadows do not grow
+    /// endlessly long. Position along the arc, colour and strength are unchanged. 0 (or less)
+    /// = no limit, the light comes from the horizon.
+    pub min_elevation: f32,
     /// Side the sun passes at noon: +1 south (+z), -1 north (-z).
     pub noon_side: f32,
     /// Sun colour near the horizon; mixed with `sun_high` by height. Colours here ignore alpha.
@@ -51,6 +56,7 @@ impl Default for DayCycle {
             day_length: 720.0,
             twilight: 60.0,
             max_elevation: 1.0,
+            min_elevation: 0.0,
             noon_side: 1.0,
             sun_low: Srgba8::rgb(0xff, 0xa8, 0x68),
             sun_high: Srgba8::rgb(0xff, 0xf4, 0xe0),
@@ -111,7 +117,12 @@ impl DayCycle {
 
         let (rise_sin, rise_cos) = det::sin_cos(core::f32::consts::PI * s);
         let height = rise_sin; // 0 at the horizon, 1 at the top of the arc
-        let (el_sin, el_cos) = det::sin_cos(self.max_elevation * height);
+        let mut elevation = self.max_elevation * height;
+        // Only a positive limit clamps, so the default (0) keeps every direction bit for bit.
+        if self.min_elevation > 0.0 && elevation < self.min_elevation {
+            elevation = self.min_elevation;
+        }
+        let (el_sin, el_cos) = det::sin_cos(elevation);
         let toward = Vec3::new(
             rise_cos * el_cos,
             el_sin,
@@ -187,6 +198,35 @@ mod tests {
             (midnight.ambient_color, midnight.ambient_strength),
             c.ambient_night
         );
+    }
+
+    #[test]
+    fn min_elevation_keeps_the_light_off_the_horizon() {
+        let free = DayCycle::default();
+        let low = DayCycle {
+            min_elevation: 0.2,
+            ..free
+        };
+        let (a, b) = (free.at(free.sunrise + 1.0), low.at(free.sunrise + 1.0));
+        assert!(a.sun.dir.y > -0.01, "unclamped: grazing light");
+        assert!((b.sun.dir.y + det::sin(0.2)).abs() < 1e-6);
+        assert!(b.sun.dir.x < -0.9, "still in the east");
+        assert_eq!(
+            (b.sun.strength, b.sun.color, b.day),
+            (a.sun.strength, a.sun.color, a.day)
+        );
+        // the moon too, and nothing above the limit changes
+        let dusk_moon = low.at(free.sunrise + free.day_length + 1.0);
+        assert!((dusk_moon.sun.dir.y + det::sin(0.2)).abs() < 1e-6);
+        assert_eq!(low.at(720.0), free.at(720.0));
+        // no limit: any value <= 0 gives the default's light
+        let off = DayCycle {
+            min_elevation: -1.0,
+            ..free
+        };
+        for m in (0..1440).step_by(7) {
+            assert_eq!(off.at(m as f32), free.at(m as f32));
+        }
     }
 
     #[test]

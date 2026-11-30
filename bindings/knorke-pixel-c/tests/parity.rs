@@ -14,6 +14,11 @@ const PR_VER: u32 = VERSION;
 use std::io::Write;
 use std::slice;
 
+/// An indexed texture with one mip level, built through every texture entry point.
+///
+/// # Safety
+///
+/// `r` is a live renderer; `pal` holds 256 RGB entries.
 unsafe fn tex(r: *mut PR_Renderer, w: i32, h: i32, seed: u32, pal: &[u8], transp: i32) -> i32 {
     let px: Vec<u8> = (0..w * h)
         .map(|i| {
@@ -61,6 +66,12 @@ unsafe fn tex(r: *mut PR_Renderer, w: i32, h: i32, seed: u32, pal: &[u8], transp
 
 /// Renders the scene with the switches pixelraum and Knorke still share bit for bit.
 fn render() -> Vec<u8> {
+    // SAFETY: `r` and `g` come from the create calls here and are not destroyed before the
+    // end; struct and array arguments are locals that outlive each call and hold the counts
+    // passed with them (`pal` 256 RGB entries); after `pr_end` the RGBA, index and depth
+    // buffers hold `w * h` entries (RGBA: times 4) of the current size, and a palette is set
+    // so `pr_pixels_indexed` is not NULL. `mem::zeroed` only builds `repr(C)` structs of
+    // integers and floats.
     unsafe {
         let (w, h) = (160, 100);
         let r = pr_renderer_create(PR_VER, w, h);

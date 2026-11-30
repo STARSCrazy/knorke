@@ -1,7 +1,7 @@
 // Ported from Sagax (https://github.com/STARSCrazy/sagax), revision fab00c0, crates/sagax-decide/src/memory/areas.rs.
 use super::{Pos, ZeroCapacity};
 use knorke_grid::Cell;
-use knorke_observe::{NoopSink, Sink};
+use knorke_observe::{Inspect, NoopSink, Sink, Violations, Visitor};
 use knorke_types::{Reader, SnapshotError, SnapshotValue, Tick, Writer};
 
 /// A remembered or announced area: a centre and radius, how long it lasts,
@@ -62,8 +62,8 @@ pub enum AreasTrace {
 /// area if `dx*dx + dy*dy < radius*radius`, with the area's own radius.
 #[derive(Clone, Debug)]
 pub struct Areas {
-    items: Vec<Area>,
-    capacity: usize,
+    pub(super) items: Vec<Area>,
+    pub(super) capacity: usize,
 }
 
 /// True if `p` is strictly inside the circle of `centre` and `radius`.
@@ -236,6 +236,55 @@ impl Areas {
 // Field order pinned by `snapshot_tests::value_bytes_are_pinned`.
 knorke_types::by_fields! {
     Area { kind, pos, radius, strength, since, lifetime, data, source, blocking, has_source };
+}
+
+// --- Invariant and inspection (ADR 0010, ADR 0007) -----------------------------------------
+
+/// Reports areas over their capacity
+/// or added after `now` ([`AREAS_INVALID`](crate::invariants::AREAS_INVALID));
+/// [`Areas::add`] evicts the oldest when full and stamps an area with the `now` it is given.
+/// Register with `Invariants::add(AREAS_INVALID, every, ...)`.
+pub fn check_areas(a: &Areas, now: Tick, v: &mut Violations<'_>) {
+    if let Some(x) = a.items.iter().find(|x| x.since > now) {
+        v.report(
+            format!("area of kind {} added at {}, after {now}", x.kind, x.since),
+            None,
+        );
+    }
+    if a.items.len() > a.capacity {
+        v.report(
+            format!("{} areas, capacity {}", a.items.len(), a.capacity),
+            None,
+        );
+    }
+}
+
+/// Kind, centre, radius, strength, start, lifetime, data, blocking and the source if any.
+impl Inspect for Area {
+    fn inspect(&self, v: &mut dyn Visitor) {
+        v.field("kind", self.kind);
+        super::inspect_pos(v, "pos", self.pos);
+        v.field("radius", self.radius);
+        v.field("strength", self.strength);
+        v.field("since", self.since);
+        v.field("lifetime", self.lifetime);
+        v.field("data", self.data);
+        v.field("blocking", self.blocking != 0);
+        if self.has_source != 0 {
+            super::inspect_pos(v, "source", self.source);
+        }
+    }
+}
+
+/// Count, capacity and (in detail) every area.
+impl Inspect for Areas {
+    fn inspect(&self, v: &mut dyn Visitor) {
+        v.field("len", self.items.len());
+        v.field("capacity", self.capacity);
+        if v.wants_detail() {
+            v.list("areas", &self.items);
+        }
+    }
 }
 
 /// One character's areas with their capacity. Restore reuses the buffer and rejects a zero

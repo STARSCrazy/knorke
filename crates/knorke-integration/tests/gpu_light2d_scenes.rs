@@ -21,12 +21,12 @@
 use std::time::Instant;
 
 use knorke_contract_tests::parity::{
-    ParityBudget, compare_rgba8, expected_png_rgba8, save_with_diff, scene_out,
+    ParityBudget, chiaro_golden, compare_rgba8, expected_png_rgba8, save_with_diff, scene_out,
 };
 use knorke_gpu::sys::gpu::{
     SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
 };
-use knorke_gpu::test_support::{sampled_rgba8, texture, with_shader_packs, workspace_root};
+use knorke_gpu::test_support::{expect_parity, sampled_rgba8, texture, with_shader_packs};
 use knorke_gpu::{CommandBuffer, Device, DownloadBuffer, Texture};
 use knorke_integration::light2d::{Light2dFrame, Light2dRenderer, Light2dSettings};
 use knorke_light2d::codec::{AlphaSource, Material, NormalMapOptions, convert_normal_map};
@@ -36,7 +36,7 @@ use knorke_light2d::projection::Projection;
 use knorke_light2d::settings::LightSettings;
 use knorke_light2d::shadow::MaskUpdate;
 use knorke_light2d::{LightStore, NoResources, ObstacleStore};
-use knorke_math::{At, Vec2, Vec3};
+use knorke_math::{At, LinearRgba, Vec2};
 use knorke_post::settings::{Filter as OutputFilter, PostSettings};
 
 /// A scene as RGBA8 inputs plus light and settings.
@@ -136,7 +136,7 @@ fn gate_sprite_shadow() -> Scene {
     let mut d = LightDesc::new(LightType::Point);
     d.position = At::new(Vec2::new(40.0, 64.0));
     d.radius = 170.0;
-    d.color = Vec3::new(1.0, 0.85, 0.6);
+    d.color = LinearRgba::rgb(1.0, 0.85, 0.6);
     d.intensity = 1.3;
     d.source_radius = 4.0;
     d.validate().unwrap();
@@ -215,7 +215,7 @@ fn scenes_match_chiaro_through_pass_plan_and_post() {
             // Chiaro's defaults with the scene's ambient and output filter.
             let mut settings = Light2dSettings {
                 light: LightSettings {
-                    ambient: Vec3::new(scene.ambient, scene.ambient, scene.ambient),
+                    ambient: LinearRgba::rgb(scene.ambient, scene.ambient, scene.ambient),
                     ..LightSettings::default()
                 },
                 post: PostSettings::default(),
@@ -251,7 +251,7 @@ fn scenes_match_chiaro_through_pass_plan_and_post() {
             // The rows differ from Chiaro's light along shadow edges: `gate_sprite_shadow` is
             // re-blessed (tests/golden/rows).
             let reference = expected_png_rgba8(
-                &workspace_root().join(format!("tests/golden/chiaro/{}.png", scene.name)),
+                &chiaro_golden(&format!("{}.png", scene.name)),
                 &pixels,
                 w,
                 h,
@@ -294,6 +294,10 @@ fn scenes_match_chiaro_through_pass_plan_and_post() {
                 );
             }
         }
-        assert!(failures.is_empty(), "STRICT parity missed: {failures:#?}");
+        expect_parity(
+            module_path!(),
+            failures.is_empty(),
+            format_args!("STRICT parity missed: {failures:#?}"),
+        );
     });
 }

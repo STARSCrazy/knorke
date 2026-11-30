@@ -19,7 +19,9 @@
 
 use std::path::{Path, PathBuf};
 
-use knorke_contract_tests::parity::{ParityBudget, compare_rgba8, load_png_rgba8, save_with_diff};
+use knorke_contract_tests::parity::{
+    ParityBudget, chiaro_golden, compare_rgba8, load_png_rgba8, save_with_diff,
+};
 use knorke_gpu::ShaderPacks;
 use knorke_gpu::sys::gpu::{
     SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB,
@@ -31,7 +33,7 @@ use knorke_gpu::{
     Bindings, Blend, ColorTarget, CommandBuffer, DownloadBuffer, Filter, Gpu, Load, PipelineCache,
     ProgramDesc, RenderTarget, SamplerBinding, Samplers, ShaderLibrary, StageBindings, TextureRef,
 };
-use knorke_math::Vec2;
+use knorke_math::{LinearRgba, Vec2};
 use knorke_post::output_rect::ScaleMode;
 use knorke_post::pass::{POST_UNSUPPORTED_TARGET, PostFrame, PostRenderer, REQUIRED_SHADERS};
 use knorke_post::settings::{
@@ -47,10 +49,6 @@ const SH: u32 = 128;
 
 fn data_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data")
-}
-
-fn golden_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/chiaro/post")
 }
 
 /// One scene: target, settings, ambient light and whether it has the wave and an sRGB target.
@@ -86,14 +84,14 @@ fn scenes() -> [Scene; 3] {
     b.output.letterbox = [0.05, 0.05, 0.1];
     b.output.exposure_ev = -0.2;
     b.output.tonemap = Tonemap::Soft { knee: 0.7 };
-    b.output.tint = [1.1, 1.0, 0.9];
+    b.output.tint = LinearRgba::rgb(1.1, 1.0, 0.9);
     b.output.saturation = 1.3;
     b.output.contrast = 1.15;
     b.output.vignette = VignetteSettings {
         strength: 0.5,
         radius: 0.6,
         softness: 1.2,
-        color: [0.2, 0.0, 0.0],
+        color: LinearRgba::rgb(0.2, 0.0, 0.0),
     };
     b.output.dither = true;
     b.bloom = BloomSettings {
@@ -399,7 +397,8 @@ fn post_pass_matches_chiaro() {
                 prepared.bloom_plan().map_or(0, |p| p.levels)
             );
 
-            let reference = load_png_rgba8(&golden_dir().join(format!("{}.png", scene.name)), w, h);
+            let reference =
+                load_png_rgba8(&chiaro_golden(&format!("post/{}.png", scene.name)), w, h);
             let strict =
                 compare_rgba8(&pixels, &reference, w, h, &[], &ParityBudget::STRICT).unwrap();
             strict.print(scene.name, "STRICT");

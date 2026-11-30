@@ -17,7 +17,7 @@
 //! Time is the simulation [`Tick`]; durations (`after`, timeouts) are `u32`
 //! ticks. Everything is deterministic: same ticks, same states.
 
-use knorke_observe::{NoopSink, Sink};
+use knorke_observe::{Inspect, NoopSink, Sink, Violations, Visitor};
 use knorke_types::{Reader, SnapshotError, SnapshotValue, Tick, Writer};
 
 /// `from` of a transition that leaves any state (an abort). It does not
@@ -316,10 +316,85 @@ impl SnapshotValue for StateMachine {
     }
 }
 
+// --- Invariant and inspection (ADR 0010, ADR 0007) -----------------------------------------
+
+/// Reports a machine that stands in, times out to or has a transition from or to a state it
+/// does not have, or that entered its state after `now`
+/// ([`STATE_INVALID`](crate::invariants::STATE_INVALID)). The setters refuse unknown states
+/// and restore rejects them; the entry time is the `now` of the call that changed the state.
+/// Register with `Invariants::add(STATE_INVALID, every, ...)`.
+pub fn check_state_machine(m: &StateMachine, now: Tick, v: &mut Violations<'_>) {
+    if m.entered > now {
+        v.report(
+            format!("state {} entered at {}, after {now}", m.current, m.entered),
+            None,
+        );
+    }
+    let n = m.states.len();
+    let ok = |s: u32| (s as usize) < n;
+    if !ok(m.current) {
+        v.report(format!("current state {} of {n}", m.current), None);
+    }
+    for (i, d) in m.states.iter().enumerate() {
+        if !ok(d.next) {
+            v.report(
+                format!("state {i} times out to state {} of {n}", d.next),
+                None,
+            );
+        }
+    }
+    for (i, t) in m.transitions.iter().enumerate() {
+        if !(t.from == ANY || ok(t.from)) || !ok(t.to) {
+            v.report(
+                format!("transition {i} goes {} -> {} of {n} states", t.from, t.to),
+                None,
+            );
+        }
+    }
+}
+
+/// The current state, when it was entered and how many states and transitions there are.
+impl Inspect for StateMachine {
+    fn inspect(&self, v: &mut dyn Visitor) {
+        v.field("state", self.current);
+        v.field("entered", self.entered);
+        v.field("states", self.states.len());
+        v.field("transitions", self.transitions.len());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::invariants::STATE_INVALID;
+    use crate::test_util::{field_names, run_check_at};
     use knorke_observe::{Collector, Overflow};
+
+    #[test]
+    fn the_states_stay_in_the_machine() {
+        let mut m = guard();
+        m.update(Tick(2), SEEN).unwrap();
+        assert!(run_check_at(&m, Tick(2), STATE_INVALID, check_state_machine).is_empty());
+
+        m.current = 4;
+        m.states[1].next = 9;
+        m.transitions[0].to = 5;
+        let found = run_check_at(&m, Tick(2), STATE_INVALID, check_state_machine);
+        assert_eq!(found.len(), 3, "{found:?}");
+        assert!(found[0].message.contains("current state 4"));
+        // Checked a tick before the change: entered in the future.
+        let found = run_check_at(&m, Tick(1), STATE_INVALID, check_state_machine);
+        assert_eq!(found.len(), 4, "{found:?}");
+        assert!(found[0].message.contains("entered at t2, after t1"));
+    }
+
+    #[test]
+    fn a_machine_shows_its_fields() {
+        assert_eq!(
+            field_names(&guard()),
+            ["state", "entered", "states", "transitions"]
+        );
+    }
 
     const PATROL: u32 = 0;
     const CHASE: u32 = 1;

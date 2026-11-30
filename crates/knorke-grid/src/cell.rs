@@ -1,6 +1,8 @@
 // Ported from Sagax (https://github.com/STARSCrazy/sagax), revision fab00c0, crates/sagax-core/src/cell.rs.
 //! Places: [`Pos`] (three integers) and [`Cell`] (column, row, level).
 
+use knorke_math::{At, IVec2, Tile};
+
 /// A place: three integer coordinates `[x, y, z]` in the game's own units.
 pub type Pos = [i32; 3];
 
@@ -24,6 +26,17 @@ impl Cell {
     /// The cell as a [`Pos`] (`[x, y, level]`).
     pub const fn pos(self) -> Pos {
         [self.x, self.y, self.level]
+    }
+
+    /// Column and row in grid units, the form [`GridFrame`](knorke_math::GridFrame) maps to
+    /// the world (ADR 0032). The level is the game's to place.
+    pub const fn tile(self) -> At<Tile, IVec2> {
+        At::new(IVec2::new(self.x, self.y))
+    }
+
+    /// The cell at `tile` on `level`.
+    pub const fn on_level(tile: At<Tile, IVec2>, level: i32) -> Self {
+        Self::new(tile.value.x, tile.value.y, level)
     }
 }
 

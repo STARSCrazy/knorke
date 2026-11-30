@@ -1,5 +1,5 @@
 // Ported from Sagax (https://github.com/STARSCrazy/sagax), revision fab00c0, crates/sagax-decide/src/memory/messages.rs.
-use knorke_observe::{NoopSink, Sink};
+use knorke_observe::{Inspect, NoopSink, Sink, Violations, Visitor};
 use knorke_types::{Reader, SnapshotError, SnapshotValue, Tick, Writer};
 
 use super::{Fact, Pos, ZeroCapacity};
@@ -94,7 +94,7 @@ pub enum MessageTrace {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Posted {
+pub(super) struct Posted {
     msg: Message,
     at: Tick,
     delay: u32,
@@ -104,8 +104,8 @@ struct Posted {
 /// cooldown between posts. Fixed capacity.
 #[derive(Clone, Debug)]
 pub struct Outbox {
-    items: Vec<Posted>,
-    capacity: usize,
+    pub(super) items: Vec<Posted>,
+    pub(super) capacity: usize,
     last_post: Option<Tick>,
 }
 
@@ -261,8 +261,8 @@ pub fn arrival(now: Tick, base: u32, distance: u32, per_unit: u32) -> Tick {
 /// Fixed capacity.
 #[derive(Clone, Debug)]
 pub struct Inbox {
-    items: Vec<(Message, Tick)>,
-    capacity: usize,
+    pub(super) items: Vec<(Message, Tick)>,
+    pub(super) capacity: usize,
 }
 
 impl Inbox {
@@ -391,6 +391,94 @@ knorke_types::by_fields! {
 // Field order pinned by `value_bytes::value_bytes_are_pinned`.
 knorke_types::by_fields! {
     Posted { msg, at, delay };
+}
+
+// --- Invariant and inspection (ADR 0010, ADR 0007) -----------------------------------------
+
+/// Reports an outbox over its capacity
+/// or with a post after `now` ([`MESSAGES_INVALID`](crate::invariants::MESSAGES_INVALID)); a
+/// full outbox refuses a post and a post is stamped with the `now` it is given (the message's
+/// own `seen_at` is the game's and not checked). Register with
+/// `Invariants::add(MESSAGES_INVALID, every, ...)`.
+pub fn check_outbox(o: &Outbox, now: Tick, v: &mut Violations<'_>) {
+    let late = o
+        .items
+        .iter()
+        .map(|p| p.at)
+        .chain(o.last_post)
+        .find(|&at| at > now);
+    if let Some(at) = late {
+        v.report(format!("outbox posted at {at}, after {now}"), None);
+    }
+    if o.items.len() > o.capacity {
+        v.report(
+            format!("outbox holds {}, capacity {}", o.items.len(), o.capacity),
+            None,
+        );
+    }
+}
+
+/// Reports an inbox over its capacity
+/// ([`MESSAGES_INVALID`](crate::invariants::MESSAGES_INVALID)); a full inbox drops the latest
+/// arrival. Arrival times lie ahead by design and are not checked. Register with
+/// `Invariants::add(MESSAGES_INVALID, every,
+/// ...)`.
+pub fn check_inbox(i: &Inbox, v: &mut Violations<'_>) {
+    if i.items.len() > i.capacity {
+        v.report(
+            format!("inbox holds {}, capacity {}", i.items.len(), i.capacity),
+            None,
+        );
+    }
+}
+
+/// Kind, subject, sender and the time the message was seen.
+fn inspect_message(m: &Message, v: &mut dyn Visitor) {
+    v.field("kind", m.kind);
+    v.field("subject", m.subject);
+    v.field("sender", m.sender);
+    v.field("seen_at", m.seen_at);
+}
+
+/// Messages on their way, capacity, the time of the last post and (in detail) every message
+/// with the time it was posted and its delay.
+impl Inspect for Outbox {
+    fn inspect(&self, v: &mut dyn Visitor) {
+        v.field("pending", self.items.len());
+        v.field("capacity", self.capacity);
+        if let Some(last) = self.last_post {
+            v.field("last_post", last);
+        }
+        if v.wants_detail() {
+            v.begin_list("messages");
+            for p in &self.items {
+                v.begin_object("");
+                inspect_message(&p.msg, v);
+                v.field("posted_at", p.at);
+                v.field("delay", p.delay);
+                v.end();
+            }
+            v.end();
+        }
+    }
+}
+
+/// Messages waiting, capacity and (in detail) every message with its arrival time.
+impl Inspect for Inbox {
+    fn inspect(&self, v: &mut dyn Visitor) {
+        v.field("len", self.items.len());
+        v.field("capacity", self.capacity);
+        if v.wants_detail() {
+            v.begin_list("messages");
+            for (m, at) in &self.items {
+                v.begin_object("");
+                inspect_message(m, v);
+                v.field("arrive_at", *at);
+                v.end();
+            }
+            v.end();
+        }
+    }
 }
 
 /// One sender's pending messages, capacity and cooldown. Restore reuses the buffer and

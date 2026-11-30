@@ -533,11 +533,9 @@ impl<'d> PassPlan<'d> {
         );
         match stores.zones {
             Some(zones) => {
-                let a = settings.ambient;
-                let d = self.lights.directional_ambient;
                 collect_ambient_zones(
                     zones,
-                    [a.x, a.y, a.z],
+                    settings.ambient,
                     &CullScene {
                         projection: *frame.projection,
                         max_height,
@@ -545,7 +543,7 @@ impl<'d> PassPlan<'d> {
                         width: w,
                         height: h,
                     },
-                    [d.x, d.y, d.z],
+                    self.lights.directional_ambient,
                     &mut self.zones,
                 );
             }

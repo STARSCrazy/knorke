@@ -1,5 +1,5 @@
 // Ported from Sagax (https://github.com/STARSCrazy/sagax), revision fab00c0, crates/sagax-decide/src/memory/knowledge.rs.
-use knorke_observe::{NoopSink, Sink};
+use knorke_observe::{Inspect, NoopSink, Sink, Violations, Visitor};
 use knorke_types::{Reader, SnapshotError, SnapshotValue, Tick, Writer};
 
 use super::{Pos, ZeroCapacity};
@@ -75,8 +75,8 @@ pub enum KnowledgeTrace {
 /// order and the new fact goes last. Changing a known key keeps its slot.
 #[derive(Clone, Debug)]
 pub struct Knowledge {
-    items: Vec<Fact>,
-    capacity: usize,
+    pub(super) items: Vec<Fact>,
+    pub(super) capacity: usize,
     evict: Evict,
 }
 
@@ -440,6 +440,64 @@ impl Knowledge {
 // Field order pinned by `snapshot_tests::value_bytes_are_pinned`.
 knorke_types::by_fields! {
     Fact { subject, kind, pos, seen_at, strength, data, source };
+}
+
+// --- Invariant and inspection (ADR 0010, ADR 0007) -----------------------------------------
+
+/// Reports a knowledge over its capacity or with one (subject, kind) twice
+/// ([`KNOWLEDGE_INVALID`](crate::invariants::KNOWLEDGE_INVALID)); learning and merging update
+/// a present fact and evict one when full. Restore checks only the capacity, so this also
+/// catches a snapshot with a repeated fact. Quadratic in the (bounded) count. Register with
+/// `Invariants::add(KNOWLEDGE_INVALID, every, ...)`.
+pub fn check_knowledge(k: &Knowledge, v: &mut Violations<'_>) {
+    if k.items.len() > k.capacity {
+        v.report(
+            format!("{} facts, capacity {}", k.items.len(), k.capacity),
+            None,
+        );
+    }
+    for (i, a) in k.items.iter().enumerate() {
+        if k.items[..i]
+            .iter()
+            .any(|b| b.subject == a.subject && b.kind == a.kind)
+        {
+            v.report(
+                format!("fact subject {} kind {} twice", a.subject, a.kind),
+                None,
+            );
+        }
+    }
+}
+
+/// Subject, kind, position, time seen, strength, data and source.
+impl Inspect for Fact {
+    fn inspect(&self, v: &mut dyn Visitor) {
+        v.field("subject", self.subject);
+        v.field("kind", self.kind);
+        super::inspect_pos(v, "pos", self.pos);
+        v.field("seen_at", self.seen_at);
+        v.field("strength", self.strength);
+        v.field("data", self.data);
+        v.field("source", self.source);
+    }
+}
+
+/// Count, capacity, eviction rule and (in detail) every fact.
+impl Inspect for Knowledge {
+    fn inspect(&self, v: &mut dyn Visitor) {
+        v.field("len", self.items.len());
+        v.field("capacity", self.capacity);
+        v.field(
+            "evict",
+            match self.evict {
+                Evict::Oldest => "oldest",
+                Evict::Weakest => "weakest",
+            },
+        );
+        if v.wants_detail() {
+            v.list("facts", &self.items);
+        }
+    }
 }
 
 /// One character's memory with its capacity and eviction rule. Restore reuses the fact

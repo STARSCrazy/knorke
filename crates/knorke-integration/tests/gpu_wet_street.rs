@@ -23,7 +23,7 @@ use knorke_contract_tests::parity::{self, ParityBudget, compare_rgba8};
 use knorke_gpu::sys::gpu::{
     SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
 };
-use knorke_gpu::test_support::{read_texture, texture, with_shader_packs};
+use knorke_gpu::test_support::{expect_parity, read_texture, texture, with_shader_packs};
 use knorke_gpu::{CommandBuffer, ShaderLibrary, Texture};
 use knorke_integration::layers::{Layer, LayerSet, Layers};
 use knorke_integration::light2d::{Light2dRenderer, Light2dSettings};
@@ -35,7 +35,7 @@ use knorke_light2d::projection::Projection;
 use knorke_light2d::settings::{LightSettings, Quality, QualitySettings, Resolutions};
 use knorke_light2d::surface_geometry::{SurfaceBox, SurfaceGeometry};
 use knorke_light2d::{LightStore, NoResources, ObstacleStore};
-use knorke_math::{At, Vec2, Vec3};
+use knorke_math::{At, LinearRgba, Vec2, Vec3};
 use knorke_post::output_rect::ScaleMode;
 use knorke_post::settings::{Filter, PostSettings, Tonemap};
 
@@ -99,7 +99,7 @@ fn point(
     let mut d = LightDesc::new(LightType::Point);
     d.position = At::new(Vec2::new(x, y));
     d.radius = radius;
-    d.color = color;
+    d.color = LinearRgba::from_vec3(color);
     d.intensity = intensity;
     d.height = Height::At(height);
     d.source_radius = source;
@@ -143,7 +143,7 @@ fn obstacles() -> ObstacleStore {
 fn settings() -> Light2dSettings {
     let mut s = Light2dSettings {
         light: LightSettings {
-            ambient: Vec3::new(0.10, 0.11, 0.15),
+            ambient: LinearRgba::rgb(0.10, 0.11, 0.15),
             quality: QualitySettings {
                 quality: Quality::Custom(Resolutions {
                     light: 1.0,
@@ -235,13 +235,15 @@ fn wet_street_matches_chiaro() {
             parity::save_with_diff(&dir, "wet_street", &pixels, &golden, OUT);
             parity::save_with_diff(&dir, "wet_street.surface", &surface, &surface_ref, (W, H));
         }
-        assert!(
+        expect_parity(
+            "wet_street surface layer",
             surface == surface_ref,
-            "the surface layer differs from Chiaro's: {surface_parity:?}"
+            format_args!("{surface_parity:?}"),
         );
-        assert!(
+        expect_parity(
+            "wet_street",
             strict.within(&ParityBudget::STRICT),
-            "STRICT parity missed: {strict:?}"
+            format_args!("{strict:?}"),
         );
     });
 }

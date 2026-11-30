@@ -172,6 +172,11 @@ impl<W: ?Sized> Invariants<W> {
 /// Feed it a "remaining work" measure per object each tick (distance to goal, steps left).
 /// It reports objects whose best value has not improved by at least `min_progress` for
 /// `patience` ticks.
+///
+/// Not part of any snapshot: after a `seek`, rollback or restore the watch notices that time
+/// went backwards for an object (its remembered tick lies after the observed tick) and starts
+/// watching it afresh at that tick. A host does not need to reset it; [`clear`](Self::clear)
+/// drops everything at once, e.g. when a different scene is loaded.
 pub struct ProgressWatch<K: ?Sized> {
     state: HandleMap<K, (Tick, f32)>,
     patience: u64,
@@ -193,7 +198,9 @@ impl<K: ?Sized> ProgressWatch<K> {
     pub fn observe(&mut self, object: Handle<K>, tick: Tick, remaining: f32) -> Option<u64> {
         match self.state.get_mut(object) {
             Some((last, best)) => {
-                if remaining <= *best - self.min_progress {
+                // `last` after `tick`: the simulation went back in time (seek, rollback,
+                // restore). The remembered best value belongs to a discarded future.
+                if tick < *last || remaining <= *best - self.min_progress {
                     *best = remaining;
                     *last = tick;
                     None
@@ -211,6 +218,11 @@ impl<K: ?Sized> ProgressWatch<K> {
     /// Stops watching `object` (goal reached, despawned, new goal).
     pub fn forget(&mut self, object: Handle<K>) {
         self.state.remove(object);
+    }
+
+    /// Stops watching every object.
+    pub fn clear(&mut self) {
+        self.state.retain_live(|_| false);
     }
 }
 
@@ -315,5 +327,32 @@ mod tests {
         assert_eq!(stuck.first(), Some(&("b", 30)));
         w.forget(b);
         assert_eq!(w.observe(b, Tick(200), 50.0), None);
+        w.clear();
+        assert_eq!(w.observe(b, Tick(300), 50.0), None);
+        assert_eq!(w.observe(b, Tick(330), 50.0), Some(30));
+    }
+
+    #[test]
+    fn progress_watch_survives_going_back_in_time() {
+        struct Npc;
+        let a = Handle::<Npc>::new(0, Generation::MIN);
+        let mut w = ProgressWatch::new(30, 0.5);
+        // Walks well until tick 500, so the remembered improvement lies at tick 500.
+        for t in 0..=500u64 {
+            assert_eq!(w.observe(a, Tick(t), 1000.0 - t as f32), None);
+        }
+        // Restore to tick 100; after that the NPC is stuck at a worse value than the
+        // discarded future best.
+        let mut first = None;
+        for t in 100..200u64 {
+            if let Some(d) = w.observe(a, Tick(t), 900.0) {
+                first.get_or_insert((t, d));
+            }
+        }
+        assert_eq!(
+            first,
+            Some((130, 30)),
+            "reports after the configured patience"
+        );
     }
 }

@@ -5,6 +5,7 @@ mod awareness;
 mod contagion;
 mod disguise;
 mod hear;
+pub(crate) mod invariants;
 mod line;
 mod look;
 mod world;

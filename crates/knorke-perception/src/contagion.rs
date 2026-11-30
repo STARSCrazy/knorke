@@ -7,8 +7,8 @@
 //! disguise) applies unchanged: an ally it could not see never counts.
 
 use knorke_grid::Pos;
-use knorke_observe::{NoopSink, Sink};
-use knorke_types::{Reader, SnapshotError, SnapshotValue, Tick, Writer};
+use knorke_observe::{Inspect, NoopSink, Sink, Violations, Visitor};
+use knorke_types::{DiagnosticCode, Reader, SnapshotError, SnapshotValue, Tick, Writer};
 
 use crate::percept::{Percept, Sense};
 use crate::world::{Grid, fit, grid_distance};
@@ -523,6 +523,113 @@ impl Contagion {
     }
 }
 
+// --- Invariants and inspection (ADR 0007, ADR 0010) --------------------------------------
+
+/// Code of the invariant [`check_contagion`].
+pub const CONTAGION: DiagnosticCode = DiagnosticCode::new("knorke.perception.contagion");
+
+/// Invariant [`CONTAGION`] of one character's memory at `now`, the latest time passed to
+/// [`learn`](Contagion::learn):
+///
+/// * no ally is remembered twice;
+/// * a remembered ally's running deeds are deeds in use whose cue bits its last sighting
+///   showed;
+/// * no sighting lies after `now`, and no running deed started after the sighting.
+///
+/// Register it with `Invariants::add(CONTAGION, every, ...)`, looping over the characters.
+///
+/// O(capacity²) for the duplicate test (the memory holds a few allies), allocates only for
+/// the message of a violation.
+pub fn check_contagion(memory: &Contagion, now: Tick, v: &mut Violations<'_>) {
+    let owner = memory.owner;
+    let mut in_use = 0u8;
+    for (d, _) in memory.config.rules() {
+        in_use |= 1 << d;
+    }
+    for (i, s) in memory.slots.iter().enumerate().filter(|(_, s)| s.used) {
+        if let Some(j) = memory.slots[..i]
+            .iter()
+            .position(|o| o.used && o.ally == s.ally)
+        {
+            v.report(
+                format!(
+                    "owner {owner}: ally {} is remembered in slots {j} and {i}",
+                    s.ally
+                ),
+                None,
+            );
+        }
+        if s.last_seen > now {
+            v.report(
+                format!(
+                    "owner {owner}: ally {} seen at {} after now {now}",
+                    s.ally, s.last_seen
+                ),
+                None,
+            );
+        }
+        if s.live & !in_use != 0 {
+            v.report(
+                format!(
+                    "owner {owner}: ally {} runs deeds {:#010b} not in use ({in_use:#010b})",
+                    s.ally, s.live
+                ),
+                None,
+            );
+        }
+        for (d, r) in memory.config.rules() {
+            if s.live & (1 << d) == 0 {
+                continue;
+            }
+            if s.bits & r.bits == 0 {
+                v.report(
+                    format!(
+                        "owner {owner}: ally {} runs deed {d} but its sighting showed none of its bits",
+                        s.ally
+                    ),
+                    None,
+                );
+            }
+            if s.onset[d] > s.last_seen {
+                v.report(
+                    format!(
+                        "owner {owner}: ally {} started deed {d} at {}, after its sighting at {}",
+                        s.ally, s.onset[d], s.last_seen
+                    ),
+                    None,
+                );
+            }
+        }
+    }
+}
+
+/// The owner, the capacity, the deeds in use, and (for a visitor that
+/// [wants detail](Visitor::wants_detail)) every remembered ally: id, last sighting, its
+/// point, the cue bits it showed and the running deeds as bits.
+impl Inspect for Contagion {
+    fn inspect(&self, v: &mut dyn Visitor) {
+        v.field("owner", self.owner);
+        v.field("capacity", self.capacity());
+        v.field("remembered", self.len());
+        v.field("deeds", self.config.rules().count());
+        if v.wants_detail() {
+            v.begin_list("allies");
+            for s in self.slots.iter().filter(|s| s.used) {
+                v.begin_object("");
+                v.field("ally", s.ally);
+                v.field("last_seen", s.last_seen);
+                v.field("x", s.point[0]);
+                v.field("y", s.point[1]);
+                v.field("level", s.point[2]);
+                v.field("bits", s.bits);
+                v.field("live", s.live);
+                v.end();
+            }
+            v.end();
+        }
+    }
+}
+
 // --- Snapshot (ADR 0010, ADR 0012) -------------------------------------------------------
 
 // Plain values: field order is pinned by `value_bytes::value_bytes_are_pinned`. (`Grid`'s
@@ -563,5 +670,7 @@ impl SnapshotValue for Contagion {
     }
 }
 
+#[cfg(test)]
+mod invariants;
 #[cfg(test)]
 mod value_bytes;

@@ -1,4 +1,5 @@
 // Ported from Sagax (https://github.com/STARSCrazy/sagax), revision fab00c0, crates/sagax-decide/src/memory/alertness.rs.
+use knorke_observe::{Inspect, Violations, Visitor};
 use knorke_types::Tick;
 
 /// Most thresholds an [`AlertConfig`] can hold.
@@ -27,10 +28,10 @@ pub struct AlertConfig {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(C)]
 pub struct Alertness {
-    value: u32,
+    pub(super) value: u32,
     last: Tick,
     last_stimulus: Tick,
-    level: u8,
+    pub(super) level: u8,
 }
 
 impl Alertness {
@@ -103,6 +104,50 @@ impl Alertness {
 // `value_bytes::value_bytes_are_pinned`.
 knorke_types::by_fields! {
     Alertness { value, last, last_stimulus, level };
+}
+
+// --- Invariant and inspection (ADR 0010, ADR 0007) -----------------------------------------
+
+/// Reports an alertness above `cfg.max`, at a level beyond `cfg.count` (at most 8)
+/// thresholds, or updated or stimulated after `now`
+/// ([`ALERTNESS_INVALID`](crate::invariants::ALERTNESS_INVALID)). [`Alertness::stimulus`]
+/// caps the value and [`Alertness::update`] the level, so both hold while the value is driven
+/// with `cfg`; a changed configuration or a hand-made snapshot can break them. Both calls
+/// stamp the `now` they are given. Register with
+/// `Invariants::add(ALERTNESS_INVALID, every, ...)`.
+pub fn check_alertness(a: &Alertness, cfg: &AlertConfig, now: Tick, v: &mut Violations<'_>) {
+    if a.last > now || a.last_stimulus > now {
+        v.report(
+            format!(
+                "alertness updated at {}, stimulated at {}, after {now}",
+                a.last, a.last_stimulus
+            ),
+            None,
+        );
+    }
+    if a.value > cfg.max {
+        v.report(
+            format!("alertness {} above its maximum {}", a.value, cfg.max),
+            None,
+        );
+    }
+    let levels = cfg.count.min(MAX_LEVELS as u32);
+    if u32::from(a.level) > levels {
+        v.report(
+            format!("alertness level {} beyond {levels} thresholds", a.level),
+            None,
+        );
+    }
+}
+
+/// Value, level, the time of the last update and of the last stimulus.
+impl Inspect for Alertness {
+    fn inspect(&self, v: &mut dyn Visitor) {
+        v.field("value", self.value);
+        v.field("level", self.level);
+        v.field("last", self.last);
+        v.field("last_stimulus", self.last_stimulus);
+    }
 }
 
 #[cfg(test)]

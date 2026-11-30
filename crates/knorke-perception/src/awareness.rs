@@ -3,8 +3,8 @@
 //! geometric [`in_sight`].
 
 use knorke_grid::Pos;
-use knorke_observe::{NoopSink, Sink};
-use knorke_types::{Reader, SnapshotError, SnapshotValue, Tick, Writer};
+use knorke_observe::{Inspect, NoopSink, Sink, Violations, Visitor};
+use knorke_types::{DiagnosticCode, Reader, SnapshotError, SnapshotValue, Tick, Writer};
 
 use crate::gain::{band_of, sense, sight_range, within};
 use crate::line::sight_line;
@@ -412,6 +412,98 @@ pub(crate) fn shows_instant(eye: &Eye, target: &Target, aware: &Awareness) -> bo
         .cues
         .iter()
         .any(|r| r.instant > 0 && r.bits & visible != 0)
+}
+
+// --- Invariants and inspection (ADR 0007, ADR 0010) --------------------------------------
+
+/// Code of the invariant [`check_awareness`].
+pub const AWARENESS: DiagnosticCode = DiagnosticCode::new("knorke.perception.awareness");
+
+/// Invariant [`AWARENESS`] for the pair `observer`–`target` (ids only for the message),
+/// checked with `profile`, the observer's [`SenseProfile`] in every [`observe`],
+/// [`look`](crate::look) and [`hear`](crate::hear) of the pair, at `now`, the latest time
+/// passed to them:
+///
+/// * the counter is at most `profile.max`;
+/// * the counted stage is at most the waiting one, and both at most 2 (recognised);
+/// * no flag but in view and seen through is set (`look` clears its own before it returns);
+/// * no time lies after `now`, and the last sighting not after the last check.
+///
+/// Call it with the profile the pair is checked
+/// with; a game that changes `max` of a profile on the fly may see a counter above it until
+/// the next check. Register it with `Invariants::add(AWARENESS, every, ...)`, looping over
+/// the pairs the game stores.
+///
+/// O(1), allocates only for the message of a violation.
+pub fn check_awareness(
+    observer: u32,
+    target: u32,
+    aware: &Awareness,
+    profile: &SenseProfile,
+    now: Tick,
+    v: &mut Violations<'_>,
+) {
+    let pair =
+        |what: core::fmt::Arguments<'_>| format!("observer {observer} target {target}: {what}");
+    if aware.counter > profile.max {
+        v.report(
+            pair(format_args!(
+                "counter {} above the profile's max {}",
+                aware.counter, profile.max
+            )),
+            None,
+        );
+    }
+    if aware.stage > aware.pending || aware.pending > 2 {
+        v.report(
+            pair(format_args!(
+                "stage {} and waiting stage {}: expected stage <= waiting <= 2",
+                aware.stage, aware.pending
+            )),
+            None,
+        );
+    }
+    if aware.flags & !(IN_VIEW | SEEN_THROUGH) != 0 {
+        v.report(
+            pair(format_args!("unknown flags {:#04x}", aware.flags)),
+            None,
+        );
+    }
+    for (name, t) in [
+        ("last check", aware.last),
+        ("last sighting", aware.last_seen),
+        ("waiting since", aware.pending_since),
+    ] {
+        if t > now {
+            v.report(pair(format_args!("{name} {t} lies after now {now}")), None);
+        }
+    }
+    if aware.last_seen > aware.last {
+        v.report(
+            pair(format_args!(
+                "last sighting {} after the last check {}",
+                aware.last_seen, aware.last
+            )),
+            None,
+        );
+    }
+}
+
+/// Every field of the pair: stage, waiting stage and since when, counter, doubt, in view,
+/// seen through, the times of the last check and sighting, and the cue bits reported.
+impl Inspect for Awareness {
+    fn inspect(&self, v: &mut dyn Visitor) {
+        v.field("stage", self.stage);
+        v.field("pending", self.pending);
+        v.field("pending_since", self.pending_since);
+        v.field("counter", self.counter);
+        v.field("doubt", self.doubt);
+        v.field("in_view", self.in_view());
+        v.field("seen_through", self.seen_through());
+        v.field("last", self.last);
+        v.field("last_seen", self.last_seen);
+        v.field("cues", self.cues);
+    }
 }
 
 // --- Snapshot (ADR 0010, ADR 0012) -------------------------------------------------------

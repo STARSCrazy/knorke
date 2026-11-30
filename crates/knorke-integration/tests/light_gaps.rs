@@ -11,6 +11,7 @@
 mod common;
 
 use common::{H, W, check};
+use knorke_contract_tests::parity::{ParityBudget, compare_rgba8};
 use knorke_integration::pixel::prelude::*;
 
 /// Colour of the sun in these scenes (white, so only shadows change the image).
@@ -74,13 +75,10 @@ fn frame(s: &mut common::Scene, o: Options, sun_dir: Option<[f32; 3]>, cam: &Cam
     s.renderer.rgba().to_vec()
 }
 
+/// Pixels of two `W` x `H` frames whose colour differs (alpha ignored).
 fn differing(a: &[u8], b: &[u8]) -> usize {
-    a.as_chunks::<4>()
-        .0
-        .iter()
-        .zip(b.as_chunks::<4>().0)
-        .filter(|(p, q)| p[..3] != q[..3])
-        .count()
+    let report = compare_rgba8(a, b, W as u32, H as u32, &[], &ParityBudget::STRICT).unwrap();
+    report.differing as usize
 }
 
 const SUNS: [[f32; 3]; 5] = [

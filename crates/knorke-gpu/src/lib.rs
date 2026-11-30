@@ -85,7 +85,9 @@ mod shader_library;
 mod upload;
 
 #[cfg(feature = "sdl")]
-pub use handle::{DEVICE_CREATE_FAILED, Device, Gpu, GpuHandle, GpuObject, init_video};
+pub use handle::{
+    AdapterInfo, DEVICE_CREATE_FAILED, Device, Gpu, GpuHandle, GpuObject, init_video,
+};
 #[cfg(feature = "sdl")]
 pub use record::{
     ColorTarget, CommandBuffer, CopyPass, Load, MAX_COLOR_TARGETS, MAX_SAMPLERS,

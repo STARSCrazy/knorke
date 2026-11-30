@@ -1,5 +1,5 @@
-use crate::Vec4;
 use crate::srgb_table::{SRGB_ENCODE_THRESHOLDS, SRGB_TO_LINEAR};
+use crate::{Vec3, Vec4};
 
 /// Linear-light RGBA, premultiplication **not** implied. Layout: `[r, g, b, a]`, 16 bytes.
 ///
@@ -45,6 +45,30 @@ impl LinearRgba {
     #[inline]
     pub const fn new(r: f32, g: f32, b: f32, a: f32) -> Self {
         Self { r, g, b, a }
+    }
+
+    /// Opaque color (alpha 1) from linear components.
+    #[inline]
+    pub const fn rgb(r: f32, g: f32, b: f32) -> Self {
+        Self::new(r, g, b, 1.0)
+    }
+
+    /// Opaque color (alpha 1) from a linear RGB [`Vec3`] (`x = r`, …).
+    #[inline]
+    pub const fn from_vec3(v: Vec3) -> Self {
+        Self::rgb(v.x, v.y, v.z)
+    }
+
+    /// The RGB channels as a [`Vec3`]; alpha is dropped.
+    #[inline]
+    pub const fn rgb_vec3(self) -> Vec3 {
+        Vec3::new(self.r, self.g, self.b)
+    }
+
+    /// The RGB channels as an array; alpha is dropped.
+    #[inline]
+    pub const fn rgb_array(self) -> [f32; 3] {
+        [self.r, self.g, self.b]
     }
 
     /// Same memory as a [`Vec4`] (`x = r`, …).

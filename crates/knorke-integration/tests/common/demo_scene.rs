@@ -38,7 +38,7 @@ use knorke_gpu::sys::gpu::{
     SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
 };
 use knorke_gpu::test_support::{
-    golden_bytes, read_texture, sampled_rgba8, texture, with_shader_packs,
+    byte_diff, expect_parity, golden_bytes, read_texture, sampled_rgba8, texture, with_shader_packs,
 };
 use knorke_gpu::{CommandBuffer, Gpu, Samplers, ShaderLibrary, Texture, TextureRef};
 use knorke_integration::layers::{Layer, LayerSet, Layers};
@@ -63,7 +63,7 @@ use knorke_light2d::{
     AnimationDesc, AnimationStore, LightStore, MaskStore, ObstacleStore, PatternStore,
     StoreResources,
 };
-use knorke_math::{At, Vec2, Vec3};
+use knorke_math::{At, LinearRgba, Vec2, Vec3};
 use knorke_post::shockwave::{
     Shockwave, ShockwaveFrame, ShockwaveList, collect_shockwaves, make_explosion_shockwave,
 };
@@ -184,7 +184,7 @@ impl Scene {
                         start: num(f[1]),
                         period: num(f[2]),
                         minimum: num(f[3]),
-                        low_color: vec3(&f[4..7]),
+                        low_color: LinearRgba::from_vec3(vec3(&f[4..7])),
                         duty: num(f[7]),
                         count: num(f[8]),
                         attack: num(f[9]),
@@ -338,7 +338,7 @@ impl Scene {
                 .animations
                 .sample(d.animation, time, d.animation_offset, *seed as u32);
             let want = [num(f[1]), num(f[2]), num(f[3]), num(f[4]), num::<f32>(f[5])];
-            let got = [a.intensity, a.color.x, a.color.y, a.color.z, a.rotation];
+            let got = [a.intensity, a.color.r, a.color.g, a.color.b, a.rotation];
             assert_eq!(got, want, "animation sample of animated light {}", f[0]);
         }
         s
@@ -395,7 +395,7 @@ fn light(
     } else {
         Height::At(v(4))
     };
-    d.color = vec3(&f[5..8]);
+    d.color = LinearRgba::from_vec3(vec3(&f[5..8]));
     d.intensity = v(8);
     d.specular = v(9);
     d.haze = v(10);
@@ -466,7 +466,7 @@ fn zone(f: &[&str]) -> AmbientZoneParams {
         shape: ZoneShape::Box,
         disabled: flags & 1 != 0,
         relative: flags & 2 != 0,
-        ambient: [v(2), v(3), v(4)],
+        ambient: LinearRgba::rgb(v(2), v(3), v(4)),
         soft_edge: v(5),
         priority: num(f[6]),
         // CHI_HEIGHT_INFINITE is 0: no top.
@@ -553,9 +553,7 @@ impl Demo<'_> {
     ) -> Option<String> {
         let got = read_texture(gpu, layers.texture(layer).unwrap());
         let want = scene_common::fixture(self.dir, name, (W, H));
-        let diff = got.iter().zip(&want).filter(|(a, b)| a != b);
-        let n = diff.clone().count();
-        let max = diff.map(|(a, b)| a.abs_diff(*b)).max().unwrap_or(0);
+        let (n, max) = byte_diff(&got, &want);
         eprintln!(
             "{} {layer:?} layer vs {name}: {n} differing bytes (max {max})",
             self.golden
@@ -726,17 +724,18 @@ impl Demo<'_> {
         if let Some(dir) = parity::scene_out() {
             parity::save_with_diff(&dir, self.golden, &pixels, &golden, OUT);
         }
-        assert!(
+        expect_parity(
+            self.golden,
             parity.is_empty(),
-            "helper-drawn layers differ from Chiaro's: {parity:?}"
-        );
-        assert!(
-            strict.within(&ParityBudget::STRICT),
-            "STRICT parity missed: {strict:?}"
+            format_args!("helper-drawn layers differ from Chiaro's: {parity:?}"),
         );
         // STRICT lets every pixel be off by 2; these scenes are bit-identical, and a slightly
         // wrong haze or a missing dither moves a third of the pixels by 1 and stays within it.
-        assert_eq!(strict.max_diff, 0, "not bit-identical: {strict:?}");
+        expect_parity(
+            self.golden,
+            strict.within(&ParityBudget::STRICT) && strict.max_diff == 0,
+            format_args!("{strict:?}"),
+        );
     }
 }
 

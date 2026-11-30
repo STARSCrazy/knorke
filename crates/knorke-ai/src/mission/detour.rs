@@ -64,6 +64,15 @@ impl DetourState {
     pub(super) fn search_point(&self) -> Option<usize> {
         self.search.map(|s| s.point)
     }
+
+    /// The latest time it was stamped with: when the first detour and the lost-subject
+    /// search began (for the invariant check).
+    pub(super) fn latest_stamp(&self) -> Tick {
+        match self.search {
+            Some(s) if s.begun_at > self.started_at => s.begun_at,
+            _ => self.started_at,
+        }
+    }
 }
 
 impl SnapshotValue for LostSearch {

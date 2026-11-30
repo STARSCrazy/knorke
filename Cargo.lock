@@ -260,6 +260,7 @@ dependencies = [
 name = "knorke-grid"
 version = "0.0.1"
 dependencies = [
+ "knorke-math",
  "knorke-types",
 ]
 

@@ -15,7 +15,7 @@
 use crate::gpu_light::GpuMask;
 use crate::light::{LightDesc, LightType, MaskMode, StoredLight};
 use crate::mask::sample_mask_texels;
-use knorke_math::{Vec3, det};
+use knorke_math::{LinearRgba, Vec3, det};
 
 use crate::light_math::DEG_TO_RAD;
 /// Projector: a point light's default half angle.
@@ -143,11 +143,11 @@ pub fn mask_coordinates(m: &MaskPlacement, to_pixel: Vec3) -> Option<MaskCoords>
 }
 
 /// The colour factor of the mask `texels` toward `to_pixel` (zero where [`mask_coordinates`] is
-/// `None`).
-pub fn mask_factor(m: &MaskPlacement, texels: &[u8], to_pixel: Vec3) -> Vec3 {
+/// `None`), alpha 1.
+pub fn mask_factor(m: &MaskPlacement, texels: &[u8], to_pixel: Vec3) -> LinearRgba {
     match mask_coordinates(m, to_pixel) {
         Some(c) => sample_mask_texels(texels, c.u, c.v),
-        None => Vec3::ZERO,
+        None => LinearRgba::BLACK,
     }
 }
 

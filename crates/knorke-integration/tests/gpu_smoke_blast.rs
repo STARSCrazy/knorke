@@ -31,7 +31,7 @@ use knorke_integration::layers::{Layer, LayerSet};
 use knorke_integration::light2d::Light2dSettings;
 use knorke_light2d::projection::Projection;
 use knorke_light2d::settings::LightSettings;
-use knorke_math::{At, Vec2, Vec3};
+use knorke_math::{At, LinearRgba, Vec2};
 use knorke_post::output_rect::ScaleMode;
 use knorke_post::settings::{Filter, PostSettings, Tonemap};
 
@@ -41,7 +41,7 @@ use knorke_post::settings::{Filter, PostSettings, Tonemap};
 fn settings(_: &Scene) -> Light2dSettings {
     let mut s = Light2dSettings {
         light: LightSettings {
-            ambient: Vec3::new(0.07, 0.08, 0.12),
+            ambient: LinearRgba::rgb(0.07, 0.08, 0.12),
             surface_height_step: HEIGHT_STEP,
             ..LightSettings::default()
         },
@@ -49,7 +49,7 @@ fn settings(_: &Scene) -> Light2dSettings {
     };
     s.light.glow.scale = 2.0;
     s.light.haze.density = 0.015;
-    s.light.haze.color = Vec3::new(0.85, 0.88, 1.0);
+    s.light.haze.color = LinearRgba::rgb(0.85, 0.88, 1.0);
     s.post.output.scale_mode = ScaleMode::Integer;
     s.post.output.filter = Filter::Nearest;
     s.post.output.tonemap = Tonemap::Soft { knee: 0.8 };

@@ -27,7 +27,7 @@ use knorke_light2d::pass_plan::SceneStores;
 use knorke_light2d::projection::Projection;
 use knorke_light2d::settings::LightSettings;
 use knorke_light2d::{LightStore, NoResources, ObstacleStore};
-use knorke_math::{At, Vec2, Vec3};
+use knorke_math::{At, LinearRgba, Vec2, Vec3};
 use knorke_scene::Scene;
 use knorke_types::{Diagnostic, DiagnosticCode};
 
@@ -135,7 +135,7 @@ pub struct Pose {
 }
 
 fn centre(c: Cell) -> Vec2 {
-    Vec2::new(c.x as f32 + 0.5, c.y as f32 + 0.5)
+    crate::world_centre(c)
 }
 
 impl Pose {
@@ -262,7 +262,7 @@ impl<'d> View<'d> {
         for (name, guard) in scene.each::<Guard>() {
             lamps.push(match scene.get::<Lamp>(name) {
                 Some(lamp) => {
-                    let post = Vec2::new(guard.post[0] as f32 + 0.5, guard.post[1] as f32 + 0.5);
+                    let post = centre(Cell::new(guard.post[0], guard.post[1], 0));
                     let desc = Self::lamp(&lamp, post, guard.facing.facing());
                     Some((lights.create(&desc, &NoResources).map_err(invalid)?, lamp))
                 }
@@ -361,7 +361,7 @@ impl<'d> View<'d> {
         d.radius = lamp.radius;
         d.inner_angle = lamp.inner_angle;
         d.outer_angle = lamp.outer_angle;
-        d.color = Vec3::new(lamp.color[0], lamp.color[1], lamp.color[2]);
+        d.color = LinearRgba::rgb(lamp.color[0], lamp.color[1], lamp.color[2]);
         d.intensity = lamp.intensity;
         d.source_radius = 0.15;
         d
@@ -446,7 +446,7 @@ impl<'d> View<'d> {
         };
         let settings = Light2dSettings {
             light: LightSettings {
-                ambient: Vec3::new(0.12, 0.13, 0.18),
+                ambient: LinearRgba::rgb(0.12, 0.13, 0.18),
                 ..LightSettings::default()
             },
             ..Light2dSettings::default()

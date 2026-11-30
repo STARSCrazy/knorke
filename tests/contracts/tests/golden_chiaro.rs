@@ -4,12 +4,8 @@
 //! IHDR and compares the size with `manifest.toml`. Pixel comparison against the Rust
 //! renderer comes with the gate spike, using `knorke_contract_tests::parity`.
 
+use knorke_contract_tests::parity::chiaro_golden;
 use std::fs;
-use std::path::PathBuf;
-
-fn golden_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../golden/chiaro")
-}
 
 fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
     const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
@@ -23,7 +19,7 @@ fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
 
 #[test]
 fn every_png_has_a_manifest_entry_with_matching_resolution() {
-    let dir = golden_dir();
+    let dir = chiaro_golden("");
     let manifest = fs::read_to_string(dir.join("manifest.toml")).expect("manifest.toml");
     let mut scenes = 0;
     let mut total = 0;

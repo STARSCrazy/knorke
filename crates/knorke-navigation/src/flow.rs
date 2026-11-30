@@ -13,12 +13,12 @@
 //! drops, leave costs of zones), the next step still uses the real forward
 //! moves, but the field's estimate of the remaining cost may be off.
 
-use knorke_types::{Reader, SnapshotError, SnapshotValue, Writer};
+use knorke_types::{DiagnosticCode, Reader, SnapshotError, SnapshotValue, Writer};
 use std::hash::Hash;
 
-use knorke_observe::{NoopSink, Sink};
+use knorke_observe::{Inspect, NoopSink, Sink, Violations, Visitor};
 
-use crate::search::{Cost, Graph, Limits, NoGoal, Search, SearchTrace};
+use crate::search::{Cost, Graph, Limits, NoGoal, Search, SearchStatus, SearchTrace};
 
 /// Distances to the nearest goal for every reachable node.
 pub struct FlowField<N> {
@@ -173,6 +173,50 @@ fn next_step<N: Copy + Eq + Hash, G: Graph<Node = N>>(
     best.map(|(_, n)| n)
 }
 
+/// Code of the invariant [`check_flow_field`].
+pub const FLOW_FIELD: DiagnosticCode = DiagnosticCode::new("knorke.navigation.flow_field");
+
+/// Invariant [`FLOW_FIELD`]: the search behind the field is a valid search tree (as
+/// [`check_search`](crate::search::check_search): roots are the goals at cost 0, every
+/// other node is reached from an expanded node that costs no more) and it is complete: the
+/// field was never built (`Idle`) or its search ran out of nodes (`Exhausted`) with every
+/// node it knows expanded, so [`FlowField::cost`] is final for all of them. Register it with
+/// `Invariants::add(FLOW_FIELD, every, ...)`.
+///
+/// O(nodes), allocates only for the message of a violation.
+pub fn check_flow_field<N: Copy + Eq + Hash>(field: &FlowField<N>, v: &mut Violations<'_>) {
+    let s = &field.search;
+    s.check_tree("flow field", v);
+    if !matches!(s.status(), SearchStatus::Idle | SearchStatus::Exhausted) {
+        v.report(
+            format!(
+                "flow field: search status {:?}, but a build runs to the end",
+                s.status()
+            ),
+            None,
+        );
+    }
+    let settled = s.settled().count();
+    if settled != s.known() {
+        v.report(
+            format!(
+                "flow field: {} of {} nodes are not expanded",
+                s.known() - settled,
+                s.known()
+            ),
+            None,
+        );
+    }
+}
+
+/// The size of the field and the search behind it (`search`).
+impl<N: Copy + Eq + Hash> Inspect for FlowField<N> {
+    fn inspect(&self, v: &mut dyn Visitor) {
+        v.field("nodes", self.len());
+        v.object("search", &self.search);
+    }
+}
+
 /// A filled field is the finished search behind it; the scratch buffer is not saved.
 impl<N: Copy + Eq + Hash + SnapshotValue> SnapshotValue for FlowField<N> {
     fn put(&self, w: &mut Writer<'_>) {
@@ -259,6 +303,41 @@ mod tests {
             Some(Cell::new(16, 0, 0))
         );
         assert_eq!(field.next(&mut g, Cell::new(0, 0, 0)), None);
+    }
+
+    fn check(f: &FlowField<Cell>, v: &mut Violations<'_>) {
+        check_flow_field(f, v);
+    }
+
+    #[test]
+    fn flow_field_invariant_holds_after_builds_and_fires_when_incomplete() {
+        use crate::test_support::{Rng, assert_clean, assert_fires, names, random_grid};
+
+        let mut rng = Rng(11);
+        let rules = GridRules::preset(Preset::Octile);
+        let mut field = FlowField::default();
+        assert_clean(&field, FLOW_FIELD, check);
+        for round in 0..20 {
+            let mut g = GridGraph::new(random_grid(&mut rng), rules, None);
+            let limits = Limits {
+                max_cost: if round % 2 == 0 { 100 } else { Cost::MAX },
+                max_nodes: if round % 3 == 0 { 40 } else { usize::MAX },
+            };
+            field.build(&mut g, [rng.cell(), rng.cell()], limits);
+            assert_clean(&field, FLOW_FIELD, check);
+        }
+        assert_eq!(names(&field), ["nodes", "search"]);
+
+        let mut broken = FlowField {
+            search: crate::search::invariants::copy(&field.search),
+            scratch: Vec::new(),
+        };
+        broken.search.reopen_last_for_test();
+        assert_fires(&broken, FLOW_FIELD, check, "not expanded");
+        broken
+            .search
+            .set_status_for_test(crate::search::SearchStatus::Running);
+        assert_fires(&broken, FLOW_FIELD, check, "runs to the end");
     }
 
     #[test]

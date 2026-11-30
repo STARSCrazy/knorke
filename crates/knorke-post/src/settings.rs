@@ -24,6 +24,7 @@
 
 use crate::bloom::{MAX_BLOOM_RADIUS, MIN_BLOOM_RADIUS};
 use crate::output_rect::ScaleMode;
+use knorke_math::LinearRgba;
 
 /// Largest `exposure_ev`; the smallest is its negative.
 pub const MAX_EXPOSURE: f32 = 16.0;
@@ -98,8 +99,9 @@ pub struct VignetteSettings {
     pub radius: f32,
     /// Width of the transition (smoothstep), same units, `[0, 4]`; 0 is a hard edge.
     pub softness: f32,
-    /// Colour, each channel in `[0, 1]`; mixed in display (sRGB) values.
-    pub color: [f32; 3],
+    /// Colour, linear, each channel in `[0, 1]`; encoded to sRGB once and mixed in display
+    /// values. Alpha is ignored.
+    pub color: LinearRgba,
 }
 
 impl Default for VignetteSettings {
@@ -108,7 +110,7 @@ impl Default for VignetteSettings {
             strength: 0.0,
             radius: 0.5,
             softness: 1.5,
-            color: [0.0; 3],
+            color: LinearRgba::BLACK,
         }
     }
 }
@@ -122,7 +124,9 @@ pub struct OutputSettings {
     pub filter: Filter,
     /// Colour space of the scene.
     pub scene_color_space: ColorSpace,
-    /// Colour of the letterbox bars, sRGB-encoded display values in `[0, 1]`.
+    /// Colour of the letterbox bars, sRGB-encoded display values in `[0, 1]`, written to the
+    /// target as given. Not a [`LinearRgba`] (the value is already encoded; a round trip through
+    /// the sRGB curve would change it) and not an `Srgba8` (float targets keep fractions).
     pub letterbox: [f32; 3],
     /// Exposure in stops, `[-16, 16]`.
     pub exposure_ev: f32,
@@ -132,8 +136,8 @@ pub struct OutputSettings {
     pub saturation: f32,
     /// Contrast, `[0, 4]`; 1 unchanged.
     pub contrast: f32,
-    /// Tint multiplied onto the linear colour, each channel in `[0, 16]`.
-    pub tint: [f32; 3],
+    /// Tint multiplied onto the linear colour, each channel in `[0, 16]`; alpha is ignored.
+    pub tint: LinearRgba,
     /// Vignette.
     pub vignette: VignetteSettings,
     /// Ordered 8x8 dither of +-0.5 LSB before the 8-bit quantization (UNORM and sRGB 8-bit
@@ -152,7 +156,7 @@ impl Default for OutputSettings {
             tonemap: Tonemap::None,
             saturation: 1.0,
             contrast: 1.0,
-            tint: [1.0; 3],
+            tint: LinearRgba::WHITE,
             vignette: VignetteSettings::default(),
             dither: false,
         }
@@ -337,7 +341,7 @@ impl OutputSettings {
         ])?;
         color(
             "output.tint",
-            self.tint,
+            self.tint.rgb_array(),
             MAX_TINT,
             "components must be in [0, 16]",
         )?;
@@ -350,7 +354,7 @@ impl OutputSettings {
         ])?;
         color(
             "output.vignette.color",
-            v.color,
+            v.color.rgb_array(),
             1.0,
             "components must be in [0, 1]",
         )
@@ -411,7 +415,7 @@ mod tests {
         assert_eq!(o.scene_color_space, ColorSpace::Srgb);
         assert_eq!(o.tonemap, Tonemap::None);
         assert_eq!((o.exposure_ev, o.saturation, o.contrast), (0.0, 1.0, 1.0));
-        assert_eq!(o.tint, [1.0; 3]);
+        assert_eq!(o.tint, LinearRgba::WHITE);
         assert_eq!(
             (o.vignette.strength, o.vignette.radius, o.vignette.softness),
             (0.0, 0.5, 1.5)
@@ -460,7 +464,10 @@ mod tests {
         );
         bad(|s| s.output.saturation = 4.1, "output.saturation");
         bad(|s| s.output.contrast = -0.1, "output.contrast");
-        bad(|s| s.output.tint = [1.0, 17.0, 1.0], "output.tint");
+        bad(
+            |s| s.output.tint = LinearRgba::rgb(1.0, 17.0, 1.0),
+            "output.tint",
+        );
         bad(
             |s| s.output.vignette.strength = 1.5,
             "output.vignette.strength",
@@ -471,7 +478,7 @@ mod tests {
             "output.vignette.softness",
         );
         bad(
-            |s| s.output.vignette.color = [2.0, 0.0, 0.0],
+            |s| s.output.vignette.color = LinearRgba::rgb(2.0, 0.0, 0.0),
             "output.vignette.color",
         );
         // The knee only counts for the soft curve.

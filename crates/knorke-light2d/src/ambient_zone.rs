@@ -20,7 +20,7 @@ use crate::ambient_zone_store::AmbientZoneStore;
 use crate::light_math::{DEG_TO_RAD, box_bounds};
 use crate::projection::Projection;
 use crate::triangulate::Triangulator;
-use knorke_math::{Vec2, Vec3, det};
+use knorke_math::{LinearRgba, Vec2, Vec3, det};
 use knorke_types::{Diagnostic, DiagnosticCode};
 
 /// Most vertices of a polygon zone (one row of the vertex texture).
@@ -62,8 +62,8 @@ pub struct AmbientZoneParams {
     pub disabled: bool,
     /// The colour is multiplied by the global ambient (`CHI_AMBIENT_ZONE_RELATIVE`).
     pub relative: bool,
-    /// Ambient colour (linear rgb), each channel `>= 0`.
-    pub ambient: [f32; 3],
+    /// Ambient colour (linear rgb), each channel `>= 0`; alpha is ignored.
+    pub ambient: LinearRgba,
     /// Width of the blend inside the outline, `>= 0`; 0 is a step.
     pub soft_edge: f32,
     /// Fold order: lower priorities are folded first, equal priorities by creation.
@@ -95,7 +95,7 @@ impl Default for AmbientZoneParams {
             shape: ZoneShape::Box,
             disabled: false,
             relative: false,
-            ambient: [1.0, 1.0, 1.0],
+            ambient: LinearRgba::WHITE,
             soft_edge: 0.0,
             priority: 0,
             height: None,
@@ -178,11 +178,11 @@ fn invalid(message: String) -> ZoneError {
 /// # Errors
 /// [`ZoneErrorKind::Invalid`] with a message naming the field and the value.
 pub fn validate_zone(p: &AmbientZoneParams) -> Result<(), ZoneError> {
-    for &c in &p.ambient {
+    for c in p.ambient.rgb_array() {
         if !c.is_finite() || c < 0.0 {
             return Err(invalid(format!(
                 "ambient must be finite and >= 0 in every channel (got {}, {}, {})",
-                p.ambient[0], p.ambient[1], p.ambient[2]
+                p.ambient.r, p.ambient.g, p.ambient.b
             )));
         }
     }
@@ -448,38 +448,38 @@ pub fn zone_weight(z: &StoredZone, world: Vec3, check_height: bool) -> f32 {
 }
 
 /// The colour a zone replaces the ambient with: its ambient, times the global one per channel
-/// when relative.
-pub fn zone_color(z: &StoredZone, global: [f32; 3]) -> [f32; 3] {
+/// when relative. Alpha is ignored; the result has alpha 1.
+pub fn zone_color(z: &StoredZone, global: LinearRgba) -> LinearRgba {
     let p = &z.params;
-    let mut out = p.ambient;
+    let mut out = p.ambient.rgb_array();
     if p.relative {
-        for (o, g) in out.iter_mut().zip(global) {
+        for (o, g) in out.iter_mut().zip(global.rgb_array()) {
             *o *= g;
         }
     }
-    out
+    LinearRgba::rgb(out[0], out[1], out[2])
 }
 
 /// The ambient at a world point: the fold `A_i = A_(i-1) + w_i (C_i - A_(i-1))` in store order
-/// from `A_0 = global`.
+/// from `A_0 = global`. Alpha of `global` is ignored; the result has alpha 1.
 pub fn fold_ambient(
     store: &AmbientZoneStore,
-    global: [f32; 3],
+    global: LinearRgba,
     world: Vec3,
     check_height: bool,
-) -> Vec3 {
-    let mut a = global;
+) -> LinearRgba {
+    let mut a = global.rgb_array();
     for (_, z) in store.iter_ordered() {
         let w = zone_weight(z, world, check_height);
         if w <= 0.0 {
             continue;
         }
-        let c = zone_color(z, global);
+        let c = zone_color(z, global).rgb_array();
         for (ai, ci) in a.iter_mut().zip(c) {
             *ai = *ai * (1.0 - w) + ci * w; // GPU blend form, exact at w = 1
         }
     }
-    Vec3::new(a[0], a[1], a[2])
+    LinearRgba::rgb(a[0], a[1], a[2])
 }
 
 /// The scene rectangle `(x0, y0, x1, y1)` in scene pixels that a zone can touch: the hull at the

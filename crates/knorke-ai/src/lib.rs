@@ -28,6 +28,7 @@
 mod decide;
 mod diagnostics;
 pub mod group;
+pub mod invariants;
 pub mod memory;
 pub mod mission;
 pub mod state;

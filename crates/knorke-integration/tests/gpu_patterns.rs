@@ -20,7 +20,7 @@ use knorke_light2d::pattern_store::{PatternDesc, Sheet, SheetFormat, raw_id};
 use knorke_light2d::projection::Projection;
 use knorke_light2d::settings::LightSettings;
 use knorke_light2d::{LightStore, NoResources, ObstacleStore, PatternStore};
-use knorke_math::{At, Vec2, Vec3};
+use knorke_math::{At, LinearRgba, Vec2, Vec3};
 use knorke_post::settings::PostSettings;
 
 const W: u32 = 96;
@@ -139,7 +139,7 @@ fn pattern_scene_matches_chiaro_through_light2d_renderer() {
         let frame = Light2dFrame::new(scene.texture_ref(), target.texture_ref(), &projection);
         let settings = Light2dSettings {
             light: LightSettings {
-                ambient: Vec3::new(0.03, 0.03, 0.04),
+                ambient: LinearRgba::rgb(0.03, 0.03, 0.04),
                 ..LightSettings::default()
             },
             post: PostSettings::default(),
