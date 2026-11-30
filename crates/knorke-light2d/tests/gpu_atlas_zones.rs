@@ -23,7 +23,7 @@ use common::at;
 use common::light_host::{Host, L, L0, Out, Scene, with_host};
 use knorke_gpu::test_support::{
     expected_bytes, golden_bytes, half_to_f32, queue_download, read_download, rgba16f_diff,
-    sampled_rgba8, with_chiaro_pack,
+    sampled_rgba8, with_shader_packs,
 };
 use knorke_gpu::{CommandBuffer, Gpu, Texture};
 use knorke_light2d::ambient_zone::{AmbientZoneParams, ZoneShape, fold_ambient, make_stored_zone};
@@ -1768,7 +1768,7 @@ fn plan_frame(
 
 /// A plan per call of the closure, on the device with the pack, with the leak check.
 fn with_plan(body: impl for<'d> FnOnce(Gpu<'d>, &dyn Fn() -> PassPlan<'d>)) {
-    with_chiaro_pack(|gpu, pack| body(gpu, &|| PassPlan::new(gpu, pack.to_vec()).unwrap()));
+    with_shader_packs(|gpu, pack| body(gpu, &|| PassPlan::new(gpu, pack.clone()).unwrap()));
 }
 
 #[test]

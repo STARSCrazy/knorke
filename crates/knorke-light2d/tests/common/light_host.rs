@@ -3,8 +3,9 @@
 //! zones, light pass), the scene description the dumpers share, and the readback of one frame.
 //! The tests play the host (ADR 0002); the dumpers are `tests/golden/chiaro/{light,atlas}/*.cpp`.
 
+use knorke_gpu::ShaderPacks;
 use knorke_gpu::test_support::{
-    half_to_f32, queue_download, read_download, sampled_rgba8, with_chiaro_pack,
+    half_to_f32, queue_download, read_download, sampled_rgba8, with_shader_packs,
 };
 use knorke_gpu::{
     CommandBuffer, DownloadBuffer, Filter, Gpu, PipelineCache, SamplerRef, Samplers, ShaderLibrary,
@@ -367,8 +368,8 @@ pub(crate) struct Host<'d> {
 }
 
 impl<'d> Host<'d> {
-    pub(crate) fn new(gpu: Gpu<'d>, pack: &[u8]) -> Self {
-        let shaders = ShaderLibrary::new(gpu, pack.to_vec()).unwrap();
+    pub(crate) fn new(gpu: Gpu<'d>, pack: &ShaderPacks) -> Self {
+        let shaders = ShaderLibrary::from_packs(gpu, pack.clone()).unwrap();
         let pipelines = PipelineCache::new(&shaders, &programs()).unwrap();
         Self {
             gpu,
@@ -537,5 +538,5 @@ impl<'d> Host<'d> {
 pub(crate) type Fresh<'a, 'd> = &'a mut dyn FnMut() -> Host<'d>;
 
 pub(crate) fn with_host(body: impl for<'d> FnOnce(Fresh<'_, 'd>)) {
-    with_chiaro_pack(|gpu, pack| body(&mut || Host::new(gpu, pack)));
+    with_shader_packs(|gpu, pack| body(&mut || Host::new(gpu, pack)));
 }

@@ -11,13 +11,14 @@
 mod common;
 
 use common::{H, W, at, dome_material_pixels};
+use knorke_gpu::ShaderPacks;
 use knorke_gpu::sys::gpu::{
     SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB,
     SDL_GPUTextureFormat,
 };
 use knorke_gpu::test_support::{
     expected_bytes, half_to_f32, queue_download, read_download, rgba16f_diff, sampled,
-    sampled_rgba8, with_chiaro_pack,
+    sampled_rgba8, with_shader_packs,
 };
 use knorke_gpu::{CommandBuffer, Gpu, Samplers, ShaderLibrary, Texture};
 use knorke_light2d::codec::surface_pixel;
@@ -311,8 +312,8 @@ struct Host<'d> {
 }
 
 impl<'d> Host<'d> {
-    fn new(gpu: Gpu<'d>, pack: &[u8]) -> Self {
-        let shaders = ShaderLibrary::new(gpu, pack.to_vec()).unwrap();
+    fn new(gpu: Gpu<'d>, pack: &ShaderPacks) -> Self {
+        let shaders = ShaderLibrary::from_packs(gpu, pack.clone()).unwrap();
         Self {
             gpu,
             samplers: Samplers::new(gpu).unwrap(),
@@ -412,7 +413,7 @@ impl<'d> Host<'d> {
 }
 
 fn with_host(body: impl for<'d> FnOnce(&mut dyn FnMut() -> Host<'d>)) {
-    with_chiaro_pack(|gpu, pack| body(&mut || Host::new(gpu, pack)));
+    with_shader_packs(|gpu, pack| body(&mut || Host::new(gpu, pack)));
 }
 
 #[test]

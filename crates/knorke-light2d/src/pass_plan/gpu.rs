@@ -10,10 +10,9 @@
 //! and the scene textures; the plan creates its own targets on the host's device and never
 //! submits, presents or reads back.
 
-use std::borrow::Cow;
-
 use knorke_gpu::{
-    CommandBuffer, Filter, Gpu, PipelineCache, ProgramDesc, Samplers, ShaderLibrary, TextureRef,
+    CommandBuffer, Filter, Gpu, PipelineCache, ProgramDesc, Samplers, ShaderLibrary, ShaderPacks,
+    TextureRef,
 };
 use knorke_observe::{Inspect, Sink, Visitor};
 use knorke_types::{Diagnostic, DiagnosticCode};
@@ -406,13 +405,14 @@ fn debug_check_frame<'a>(
 }
 
 impl<'d> PassPlan<'d> {
-    /// Loads the shader pack (`knorke-chiaro.<format>.kpak`) and creates the stages (without
-    /// targets: the first frame creates them).
+    /// Takes the shader packs (at least `knorke-gpu` and `knorke-light2d`, ADR 0014 §3) and
+    /// creates the stages (without targets: the first frame creates them).
     ///
     /// # Errors
-    /// The pack is invalid or misses a shader of a stage, or a sampler could not be created.
-    pub fn new(gpu: Gpu<'d>, pack: impl Into<Cow<'static, [u8]>>) -> Result<Self, Diagnostic> {
-        let shaders = ShaderLibrary::new(gpu, pack)?;
+    /// The device does not take the packs' format, a shader of a stage is missing, or a
+    /// sampler could not be created.
+    pub fn new(gpu: Gpu<'d>, packs: ShaderPacks) -> Result<Self, Diagnostic> {
+        let shaders = ShaderLibrary::from_packs(gpu, packs)?;
         let pipelines = PipelineCache::new(&shaders, &OCCLUSION_PROGRAMS)?;
         let composite = CompositeStage::new(gpu, &shaders)?;
         let debug_check = DebugCheckStage::new(gpu, &shaders)?;

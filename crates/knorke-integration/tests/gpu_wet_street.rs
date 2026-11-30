@@ -23,7 +23,7 @@ use knorke_contract_tests::parity::{self, ParityBudget, compare_rgba8};
 use knorke_gpu::sys::gpu::{
     SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
 };
-use knorke_gpu::test_support::{read_texture, texture, with_chiaro_pack};
+use knorke_gpu::test_support::{read_texture, texture, with_shader_packs};
 use knorke_gpu::{CommandBuffer, ShaderLibrary, Texture};
 use knorke_integration::layers::{Layer, LayerSet, Layers};
 use knorke_integration::light2d::{Light2dRenderer, Light2dSettings};
@@ -172,9 +172,9 @@ fn fixture(name: &str) -> Vec<u8> {
 
 #[test]
 fn wet_street_matches_chiaro() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let projection = Projection::iso(At::new(Vec2::new(5.0, 1.5)), 24.0, 1.0, W, H);
-        let mut shaders = ShaderLibrary::new(gpu, pack.to_vec()).unwrap();
+        let mut shaders = ShaderLibrary::from_packs(gpu, pack.clone()).unwrap();
         let mut batch = SurfaceBatch::new(gpu, &shaders).unwrap();
         let mut layers = Layers::new(
             gpu,
@@ -183,7 +183,7 @@ fn wet_street_matches_chiaro() {
             LayerSet::of(Layer::Surface).with(Layer::Material),
         )
         .unwrap();
-        let mut renderer = Light2dRenderer::new(gpu, pack.to_vec()).unwrap();
+        let mut renderer = Light2dRenderer::new(gpu, pack.clone()).unwrap();
         let target: Texture<'_> = texture(
             gpu,
             OUT,

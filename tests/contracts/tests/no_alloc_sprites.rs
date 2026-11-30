@@ -11,7 +11,7 @@
 #![cfg(feature = "gpu")]
 
 use knorke_contract_tests::counting_alloc::{Counting, allocations};
-use knorke_gpu::test_support::with_chiaro_pack;
+use knorke_gpu::test_support::with_shader_packs;
 use knorke_gpu::{CommandBuffer, Samplers, ShaderLibrary};
 use knorke_integration::layers::{Layer, LayerSet, Layers};
 use knorke_integration::sprites::{Flip, Sprite, SpriteBatch, SpriteDesc, SpriteDraw};
@@ -22,9 +22,9 @@ static GLOBAL: Counting = Counting;
 
 #[test]
 fn steady_state_sprite_batch_allocates_nothing() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let kinds = LayerSet::of(Layer::Material).with(Layer::Occlusion);
-        let mut shaders = ShaderLibrary::new(gpu, pack.to_vec()).unwrap();
+        let mut shaders = ShaderLibrary::from_packs(gpu, pack.clone()).unwrap();
         let samplers = Samplers::new(gpu).unwrap();
         let mut batch = SpriteBatch::new(gpu, &shaders).unwrap();
         let mut layers = Layers::new(gpu, 64, 48, kinds).unwrap();

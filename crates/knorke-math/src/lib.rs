@@ -21,6 +21,7 @@ mod geometry;
 #[cfg(feature = "mint")]
 mod mint_interop;
 mod pod;
+mod projection;
 mod snapshot;
 mod space;
 mod srgb_table;
@@ -31,6 +32,7 @@ mod vector;
 pub use bytemuck;
 pub use color::{BAYER4, LUMA_709, LinearRgba, Srgba8, linear_to_srgb, srgb_to_linear, step_alpha};
 pub use geometry::{Aabb2, Capsule2, Circle, Ray2, Segment2};
+pub use projection::{Projection, ProjectionError};
 pub use space::{At, Screen, Space, Tile, Transform2, World2};
 pub use transform::{Affine2, Mat4};
 pub use vector::{IVec2, IVec3, Vec2, Vec3, Vec3Ext, Vec4};

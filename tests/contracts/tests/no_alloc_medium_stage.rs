@@ -14,7 +14,7 @@
 use knorke_contract_tests::counting_alloc::{Counting, allocations};
 
 use knorke_gpu::CommandBuffer;
-use knorke_gpu::test_support::{sampled_rgba8, with_chiaro_pack};
+use knorke_gpu::test_support::{sampled_rgba8, with_shader_packs};
 use knorke_light2d::codec::encode_medium_pixel;
 use knorke_light2d::light::{LightDesc, LightType};
 use knorke_light2d::obstacle::{ObstacleCommon, Shape, ShapeDesc};
@@ -28,7 +28,7 @@ static GLOBAL: Counting = Counting;
 
 #[test]
 fn steady_state_medium_stage_allocates_nothing() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let (w, h) = (96u32, 48u32);
 
         let mut lights = LightStore::new();
@@ -102,7 +102,7 @@ fn steady_state_medium_stage_allocates_nothing() {
         };
         let stores = SceneStores::new(&lights, &obstacles);
 
-        let mut plan = PassPlan::new(gpu, pack.to_vec()).unwrap();
+        let mut plan = PassPlan::new(gpu, pack.clone()).unwrap();
         let frames = |n: u32, plan: &mut PassPlan<'_>| -> u64 {
             let mut counted = 0;
             for _ in 0..n {

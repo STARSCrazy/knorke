@@ -10,7 +10,7 @@ use common::at;
 use common::light_host::{L, L0, Scene};
 use knorke_gpu::test_support::{
     compare_bytes, expected_bytes, golden_bytes, queue_download, read_download, rgba16f_diff,
-    sampled_rgba8, with_chiaro_pack,
+    sampled_rgba8, with_shader_packs,
 };
 use knorke_gpu::{CommandBuffer, Gpu};
 use knorke_light2d::light::{Height, LightType};
@@ -305,11 +305,11 @@ fn render(
 
 #[test]
 fn pattern_obstacles_match_chiaro_bit_for_bit() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let mut failures = Vec::new();
         for s in [scene_height(), scene_flat(), scene_rotated()] {
             let name = s.scene.name;
-            let mut plan = PassPlan::new(gpu, pack.to_vec()).unwrap();
+            let mut plan = PassPlan::new(gpu, pack.clone()).unwrap();
             let (mask, light) = render(gpu, &mut plan, &s, true);
             let (n, max) = compare_bytes(
                 name,
@@ -331,7 +331,7 @@ fn pattern_obstacles_match_chiaro_bit_for_bit() {
             // The patterns matter: without them the same scene differs.
             let (_, plain) = render(
                 gpu,
-                &mut PassPlan::new(gpu, pack.to_vec()).unwrap(),
+                &mut PassPlan::new(gpu, pack.clone()).unwrap(),
                 &s,
                 false,
             );

@@ -10,8 +10,7 @@
 
 use core::mem::{offset_of, size_of};
 
-use knorke_gpu::kpak::ShaderPack;
-use knorke_gpu::test_support::chiaro_pack;
+use knorke_gpu::test_support::shader_packs;
 use knorke_gpu::test_support::spirv::decode;
 use knorke_light2d::gpu_light::{GpuLight, GpuMask};
 use knorke_light2d::lighting::{LightSurfacePassParams, SurfaceParams};
@@ -164,8 +163,8 @@ const STRUCTS: [(&str, Layout, usize); 11] = [
 
 #[test]
 fn rust_layouts_match_every_row_shader() {
-    let Some(bytes) = chiaro_pack() else { return };
-    let pack = ShaderPack::parse(&bytes).unwrap();
+    let Some(bytes) = shader_packs() else { return };
+    let pack = bytes;
     let shaders = ROW_SHADERS;
     let mut seen = [0usize; STRUCTS.len()];
     let mut members_seen: Vec<(&str, &str)> = Vec::new();

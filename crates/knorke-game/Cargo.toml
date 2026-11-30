@@ -1,0 +1,19 @@
+[package]
+name = "knorke-game"
+description = "Contract between a Knorke game and the tools that work it without knowing it: the Profile trait (scene rules, build, orders, reports, picture), timed orders and replay heads that name their scene (ADR 0031)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+knorke-types = { workspace = true }
+knorke-replay = { workspace = true }
+knorke-scene = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+schemars = { workspace = true }
+
+[lints]
+workspace = true

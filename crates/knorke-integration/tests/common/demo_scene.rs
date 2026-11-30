@@ -33,15 +33,16 @@
 #![allow(dead_code)]
 
 use knorke_contract_tests::parity::{self, ParityBudget, Rect, compare_rgba8};
+use knorke_gpu::ShaderPacks;
 use knorke_gpu::sys::gpu::{
     SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
 };
 use knorke_gpu::test_support::{
-    golden_bytes, read_texture, sampled_rgba8, texture, with_chiaro_pack,
+    golden_bytes, read_texture, sampled_rgba8, texture, with_shader_packs,
 };
 use knorke_gpu::{CommandBuffer, Gpu, Samplers, ShaderLibrary, Texture, TextureRef};
 use knorke_integration::layers::{Layer, LayerSet, Layers};
-use knorke_integration::light2d::{Light2dRenderer, Light2dSettings, post_projection};
+use knorke_integration::light2d::{Light2dRenderer, Light2dSettings};
 use knorke_integration::medium::{MediumBatch, MediumItem};
 use knorke_integration::sprites::{Sprite, SpriteBatch, SpriteDesc, SpriteDraw};
 use knorke_integration::surface::SurfaceBatch;
@@ -64,8 +65,7 @@ use knorke_light2d::{
 };
 use knorke_math::{At, Vec2, Vec3};
 use knorke_post::shockwave::{
-    Projection as PostProjection, Shockwave, ShockwaveFrame, ShockwaveList, collect_shockwaves,
-    make_explosion_shockwave,
+    Shockwave, ShockwaveFrame, ShockwaveList, collect_shockwaves, make_explosion_shockwave,
 };
 
 use crate::scene_common;
@@ -538,7 +538,7 @@ impl Demo<'_> {
     /// Renders the frame with the settings `settings` gives for the parsed scene and compares
     /// it with the golden under `STRICT`, the helper-drawn layers with Chiaro's exactly.
     pub(crate) fn check(&self, settings: impl Fn(&Scene) -> Light2dSettings) {
-        with_chiaro_pack(|gpu, pack| self.render(gpu, pack, &settings));
+        with_shader_packs(|gpu, pack| self.render(gpu, pack, &settings));
     }
 
     /// Reads `layer` back and compares it byte for byte (alpha included: the medium layer's
@@ -572,7 +572,7 @@ impl Demo<'_> {
     pub(crate) fn with_frames(
         &self,
         gpu: Gpu<'_>,
-        pack: &[u8],
+        pack: &ShaderPacks,
         settings: &dyn Fn(&Scene) -> Light2dSettings,
         body: &mut dyn FnMut(&mut DemoFrames<'_, '_>),
     ) -> Vec<String> {
@@ -589,7 +589,7 @@ impl Demo<'_> {
             kinds
         };
         let mut layers = Layers::new(gpu, W, H, all).unwrap();
-        let mut renderer = Light2dRenderer::new(gpu, pack.to_vec()).unwrap();
+        let mut renderer = Light2dRenderer::new(gpu, pack.clone()).unwrap();
         let target: Texture<'_> = texture(
             gpu,
             OUT,
@@ -610,7 +610,7 @@ impl Demo<'_> {
                 shape: puff.checked_sub(1).map(|k| shapes[k].texture_ref()),
             })
             .collect();
-        let mut shaders = ShaderLibrary::new(gpu, pack.to_vec()).unwrap();
+        let mut shaders = ShaderLibrary::from_packs(gpu, pack.clone()).unwrap();
         let samplers = Samplers::new(gpu).unwrap();
         let mut sprites = SpriteBatch::new(gpu, &shaders).unwrap();
         let mut surface = SurfaceBatch::new(gpu, &shaders).unwrap();
@@ -682,7 +682,7 @@ impl Demo<'_> {
 
         let mut list = ShockwaveList::default();
         list.set(&scene.waves).unwrap();
-        let post = post_projection(projection);
+        let post = *projection;
         let mut waves = ShockwaveFrame::default();
         collect_shockwaves(&list, &post, W, H, &mut waves);
         renderer.note_layers(&mut layers);
@@ -704,7 +704,12 @@ impl Demo<'_> {
         parity.into_iter().flatten().collect()
     }
 
-    fn render(&self, gpu: Gpu<'_>, pack: &[u8], settings: &dyn Fn(&Scene) -> Light2dSettings) {
+    fn render(
+        &self,
+        gpu: Gpu<'_>,
+        pack: &ShaderPacks,
+        settings: &dyn Fn(&Scene) -> Light2dSettings,
+    ) {
         let mut pixels = Vec::new();
         let parity = self.with_frames(gpu, pack, settings, &mut |f| pixels = f.frame().0);
         let golden = scene_common::expected(".", self.golden, &pixels, OUT);
@@ -742,7 +747,7 @@ pub(crate) struct DemoFrames<'a, 'd> {
     pub(crate) layers: &'a mut Layers<'d>,
     target: TextureRef<'a>,
     overlay: Option<TextureRef<'a>>,
-    shockwaves: Option<(&'a PostProjection, &'a ShockwaveFrame)>,
+    shockwaves: Option<(&'a Projection, &'a ShockwaveFrame)>,
     time: f64,
     pub(crate) scene: Scene,
     /// The camera of the light; the layers stay drawn for the demo's.
@@ -810,8 +815,8 @@ impl DemoFrames<'_, '_> {
 
     /// The picture a new renderer (shader pack `pack`) gives for the same frame: nothing kept
     /// from earlier frames.
-    pub(crate) fn fresh_frame(&mut self, pack: &[u8]) -> Vec<u8> {
-        let new = Light2dRenderer::new(self.gpu, pack.to_vec()).unwrap();
+    pub(crate) fn fresh_frame(&mut self, pack: &ShaderPacks) -> Vec<u8> {
+        let new = Light2dRenderer::new(self.gpu, pack.clone()).unwrap();
         let kept = std::mem::replace(&mut self.renderer, new);
         let (pixels, _) = self.frame();
         self.renderer = kept;

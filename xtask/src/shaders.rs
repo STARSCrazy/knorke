@@ -3,23 +3,26 @@
 //!
 //! Input directory layout (what shadercross writes): `<name>.<stage>.json` plus
 //! `<name>.<stage>.spv|msl|dxil` per program, stage `vert` or `frag`. Several `--src`
-//! directories go into one pack; without `--src` they are the repo's two shader dirs
-//! ([`DEFAULT_SRC`]), so plain `cargo xtask shaders` builds the full pack. Output:
+//! directories go into one pack named `--name`. Without `--src`, plain `cargo xtask shaders`
+//! builds one pack per crate with shaders ([`CRATES`], ADR 0014 §3) from
+//! `crates/<crate>/shaders/compiled` and `…/chiaro/compiled`. Output:
 //! `<out>/<pack>.<format>.kpak` for each requested format; a program without a blob of a
 //! format is left out of that format's pack (only Chiaro's shadercross blobs have MSL).
 //!
-//! The source checksum in the pack header is taken over the shader sources (every file of
-//! `--sources`, default `<src>/../src` and `<src>/../shared` of each `--src` that has them,
-//! sorted by name); without sources it is taken over the inputs themselves.
+//! The source checksum in the pack header is taken over the shader sources, every file sorted
+//! by name: for a crate's pack the directories of `knorke_gpu::kpak::repo_source_dirs`; with
+//! `--src`, every file of `--sources`, default `<src>/../src` and `<src>/../shared` of each
+//! `--src` that has them; without sources over the inputs themselves.
 //!
 //! `--compile <dir>` compiles every `<dir>/src/<name>.<vert|frag>.hlsl` into
 //! `<dir>/compiled/<name>.<stage>.spv` and `.dxil` with DXC (`--dxc <exe>`, else the
 //! environment variable `KNORKE_DXC`, else `dxc` on the PATH; it must be a build with SPIR-V
-//! support, the one of the Windows SDK has none), with `<dir>/shared` (the includes shared with
-//! Chiaro's programs in `<dir>/chiaro/src`) on the include path. The reflection JSON (four
+//! support, the one of the Windows SDK has none), with `<dir>/shared` (the crate's includes,
+//! shared with its Chiaro programs in `<dir>/chiaro/src`) and `crates/knorke-gpu/shaders/shared`
+//! (the includes shared across crates) on the include path. The reflection JSON (four
 //! counts) is written by hand next to the blobs and checked by the tests of the crate that owns
 //! the shaders; `compiled/sources.sum` records the checksum of the sources the blobs were built
-//! from (`src` and `shared`); the pack is built afterwards as above. An `.msl` blob of a
+//! from (`knorke_gpu::kpak::repo_compiled_source_dirs`); the packs are built afterwards as above. An `.msl` blob of a
 //! recompiled program is deleted: DXC cannot renew it, and a stale one would go into the MSL
 //! pack.
 
@@ -27,27 +30,32 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use knorke_gpu::kpak::{
-    ProgramSource, Reflection, ShaderFormat, Stage, source_checksum, write_pack,
+    ProgramSource, Reflection, ShaderFormat, Stage, dir_source_checksum, repo_compiled_source_dirs,
+    repo_source_dirs, source_checksum, write_pack,
 };
 
 const USAGE: &str = "usage: cargo xtask shaders --src <compiled dir> [--src <more>] [--name <pack>] [--out <dir>]\n\
      \x20                           [--sources <hlsl dir>] [--only a.frag,b.vert] [--formats spirv,msl,dxil]\n\
      \x20      cargo xtask shaders --compile <dir with src/> [--dxc <dxc.exe>]\n\n\
-     defaults: --src the repo's shader dirs, --name knorke-chiaro,\n\
-     \x20         --out target/shaders, --sources <src>/../src, all programs, all formats";
+     defaults: without --src one pack per crate with shaders, named after the crate;\n\
+     \x20         --name is required with --src; --out target/shaders, --sources <src>/../src,\n\
+     \x20         all programs, all formats";
 
-/// The repo's shader dirs, relative to the workspace root: Chiaro's programs that Knorke still
-/// uses (shadercross blobs of chiaro 9bc5b9b) and Knorke's own (DXC).
-const DEFAULT_SRC: [&str; 2] = [
-    "crates/knorke-integration/shaders/chiaro/compiled",
-    "crates/knorke-integration/shaders/compiled",
+/// The crates with shaders, each with its own pack (ADR 0014 §3). Their compiled blobs lie in
+/// `crates/<crate>/shaders/compiled` (Knorke's own, DXC) and `…/chiaro/compiled` (the Chiaro
+/// programs Knorke still uses, shadercross blobs of chiaro 9bc5b9b).
+const CRATES: [&str; 4] = [
+    "knorke-gpu",
+    "knorke-light2d",
+    "knorke-post",
+    "knorke-integration",
 ];
 
 struct Args {
     src: Vec<PathBuf>,
     compile: Option<PathBuf>,
     dxc: Option<PathBuf>,
-    name: String,
+    name: Option<String>,
     out: PathBuf,
     sources: Option<PathBuf>,
     only: Option<Vec<String>>,
@@ -58,7 +66,7 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
     let mut src = Vec::new();
     let mut compile = None;
     let mut dxc = None;
-    let mut name = "knorke-chiaro".to_owned();
+    let mut name = None;
     let mut out = PathBuf::from("target/shaders");
     let mut sources = None;
     let mut only = None;
@@ -70,7 +78,7 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
             "--src" => src.push(PathBuf::from(value()?)),
             "--compile" => compile = Some(PathBuf::from(value()?)),
             "--dxc" => dxc = Some(PathBuf::from(value()?)),
-            "--name" => name = value()?,
+            "--name" => name = Some(value()?),
             "--out" => out = PathBuf::from(value()?),
             "--sources" => sources = Some(PathBuf::from(value()?)),
             "--only" => only = Some(value()?.split(',').map(str::to_owned).collect()),
@@ -88,8 +96,8 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
             other => return Err(format!("unknown argument '{other}'")),
         }
     }
-    if src.is_empty() {
-        src = DEFAULT_SRC.iter().map(PathBuf::from).collect();
+    if !src.is_empty() && name.is_none() {
+        return Err("--src needs --name".to_owned());
     }
     Ok(Args {
         src,
@@ -152,12 +160,37 @@ fn checksum_of(files: &[PathBuf]) -> Result<u64, String> {
     ))
 }
 
+/// One pack per crate (no `--src`), or the one pack `--name` from `--src`.
 fn build(args: &Args) -> Result<(), String> {
+    let Some(name) = &args.name else {
+        for krate in CRATES {
+            let own = Path::new("crates").join(krate).join("shaders");
+            let src: Vec<PathBuf> = [own.join("compiled"), own.join("chiaro/compiled")]
+                .into_iter()
+                .filter(|d| d.is_dir())
+                .collect();
+            let checksum = dir_source_checksum(&repo_source_dirs(Path::new("."), krate))
+                .map_err(|d| d.message)?;
+            build_pack(args, &src, krate, Some(checksum))?;
+        }
+        return Ok(());
+    };
+    build_pack(args, &args.src, name, None)
+}
+
+/// Writes `<out>/<pack_name>.<format>.kpak` from the blobs in `src`; `checksum` is the source
+/// checksum, else it is taken as the module doc says.
+fn build_pack(
+    args: &Args,
+    src: &[PathBuf],
+    pack_name: &str,
+    checksum: Option<u64>,
+) -> Result<(), String> {
     // Name, stage, reflection and the directory of the blobs.
     let mut programs: Vec<(String, Stage, Reflection, &Path)> = Vec::new();
     let mut inputs = Vec::new();
     let mut files = Vec::new();
-    for dir in &args.src {
+    for dir in src {
         files.extend(sorted_files(dir)?.into_iter().map(|f| (dir.as_path(), f)));
     }
     for (dir, path) in files {
@@ -201,15 +234,16 @@ fn build(args: &Args) -> Result<(), String> {
 
     let sources: Vec<PathBuf> = match &args.sources {
         Some(dir) => vec![dir.clone()],
-        None => args
-            .src
+        None => src
             .iter()
             .filter_map(|d| d.parent())
             .flat_map(|p| [p.join("src"), p.join("shared")])
             .filter(|p| p.is_dir())
             .collect(),
     };
-    let checksum = if sources.is_empty() {
+    let checksum = if let Some(sum) = checksum {
+        sum
+    } else if sources.is_empty() {
         checksum_of(&inputs)?
     } else {
         let mut files = Vec::new();
@@ -241,7 +275,7 @@ fn build(args: &Args) -> Result<(), String> {
             })
             .collect::<Result<Vec<_>, String>>()?;
         let bytes = write_pack(format, checksum, &list).map_err(|d| d.message)?;
-        let path = args.out.join(format.pack_file_name(&args.name));
+        let path = args.out.join(format.pack_file_name(pack_name));
         std::fs::write(&path, &bytes).map_err(|e| format!("{}: {e}", path.display()))?;
         eprintln!(
             "wrote {} ({} of {} programs, {} bytes, sources {checksum:#018x})",
@@ -263,11 +297,7 @@ fn compile(dir: &Path, dxc: Option<&Path>) -> Result<(), String> {
     let out = dir.join("compiled");
     std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
     let shared = dir.join("shared");
-    let mut sources = sorted_files(&dir.join("src"))?;
-    if shared.is_dir() {
-        sources.extend(sorted_files(&shared)?);
-        sources.sort_by_key(|p| file_name(p));
-    }
+    let common = PathBuf::from("crates/knorke-gpu/shaders/shared");
     let mut compiled = 0;
     for path in sorted_files(&dir.join("src"))? {
         let fname = file_name(&path);
@@ -291,6 +321,8 @@ fn compile(dir: &Path, dxc: Option<&Path>) -> Result<(), String> {
                 .args(extra)
                 .arg("-I")
                 .arg(&shared)
+                .arg("-I")
+                .arg(&common)
                 .arg(&path)
                 .arg("-Fo")
                 .arg(&target)
@@ -308,7 +340,16 @@ fn compile(dir: &Path, dxc: Option<&Path>) -> Result<(), String> {
         compiled += 1;
     }
     // What the blobs were built from, for the owning crate's test that they are up to date.
-    let sum = checksum_of(&sources)?;
+    let krate = dir
+        .parent()
+        .and_then(Path::file_name)
+        .map(|n| n.to_string_lossy().into_owned())
+        .ok_or(format!(
+            "{}: expected crates/<crate>/shaders",
+            dir.display()
+        ))?;
+    let sum = dir_source_checksum(&repo_compiled_source_dirs(Path::new("."), &krate, ""))
+        .map_err(|d| d.message)?;
     let sum_file = out.join("sources.sum");
     std::fs::write(&sum_file, format!("{sum:016x}\n"))
         .map_err(|e| format!("{}: {e}", sum_file.display()))?;

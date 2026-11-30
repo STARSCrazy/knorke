@@ -41,12 +41,13 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use knorke_contract_tests::parity::save_png_rgba8;
+use knorke_gpu::ShaderPacks;
 use knorke_gpu::sys::gpu::{
     SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
     SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
     SDL_GPU_TEXTUREUSAGE_SAMPLER, SDL_GPUTextureFormat,
 };
-use knorke_gpu::test_support::{golden_bytes, read_texture, texture, with_chiaro_pack};
+use knorke_gpu::test_support::{golden_bytes, read_texture, texture, with_shader_packs};
 use knorke_gpu::{
     Bindings, Blend, ColorTarget, CommandBuffer, Filter, Gpu, Load, PipelineCache, ProgramDesc,
     SamplerBinding, Samplers, ShaderLibrary, StageBindings, Texture, UploadBuffer,
@@ -348,8 +349,8 @@ struct Truth<'d> {
 }
 
 impl<'d> Truth<'d> {
-    fn new(gpu: Gpu<'d>, pack: &[u8]) -> Result<Self, Diagnostic> {
-        let mut shaders = ShaderLibrary::new(gpu, pack.to_vec())?;
+    fn new(gpu: Gpu<'d>, pack: &ShaderPacks) -> Result<Self, Diagnostic> {
+        let mut shaders = ShaderLibrary::from_packs(gpu, pack.clone())?;
         let mut pipelines = PipelineCache::new(&shaders, &TRUTH)?;
         for program in 0..TRUTH.len() {
             pipelines.get(&mut shaders, program, HALF)?;
@@ -357,7 +358,7 @@ impl<'d> Truth<'d> {
         let target = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
         Ok(Self {
             composite: CompositeStage::new(gpu, &shaders)?,
-            post: PostRenderer::new(gpu, pack.to_vec())?,
+            post: PostRenderer::new(gpu, pack.clone())?,
             samplers: Samplers::new(gpu)?,
             shaders,
             pipelines,
@@ -845,7 +846,7 @@ fn light_rows_against_the_reference() {
     let out: Option<PathBuf> = std::env::var("KNORKE_PROBE_OUT").ok().map(PathBuf::from);
     let frames: usize = env("KNORKE_PROBE_FRAMES", 0);
     let runs: usize = env("KNORKE_PROBE_RUNS", 5);
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let text = String::from_utf8(golden_bytes("iso_night", "hard.txt")).unwrap();
         let plain = String::from_utf8(golden_bytes("iso_night", "plain.txt")).unwrap();
         let projection = Projection::iso(At::new(Vec2::new(18.0, 14.0)), 10.0, 1.0, W, H);
@@ -986,7 +987,7 @@ fn light_rows_against_the_reference() {
             let none = LightStore::new();
             let patterns =
                 (!matches!(fence, Fences::Walls(_) | Fences::Tall(_))).then_some(&patterns);
-            let new = || Light2dRenderer::new(gpu, pack.to_vec()).unwrap();
+            let new = || Light2dRenderer::new(gpu, pack.clone()).unwrap();
             let mut renderers = [new(), new(), new()];
             let all = descs.len() as u32;
             let rows_all = all * supports;
@@ -1224,7 +1225,7 @@ fn sun_map_against_the_reference() {
     let out: Option<PathBuf> = std::env::var("KNORKE_PROBE_OUT").ok().map(PathBuf::from);
     let frames: usize = env("KNORKE_PROBE_FRAMES", 0);
     let runs: usize = env("KNORKE_PROBE_RUNS", 5);
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let text = String::from_utf8(golden_bytes("iso_night", "hard.txt")).unwrap();
         let plain = String::from_utf8(golden_bytes("iso_night", "plain.txt")).unwrap();
         let rows = settings(0.5);
@@ -1277,7 +1278,7 @@ fn sun_map_against_the_reference() {
                 let projection = Projection::iso(At::new(Vec2::new(x, y)), 10.0, 1.0, W, H);
                 let frame =
                     |i: usize| layers.frame(targets[i].texture_ref(), &projection, LayerSet::NONE);
-                let mut r_rows = Light2dRenderer::new(gpu, pack.to_vec()).unwrap();
+                let mut r_rows = Light2dRenderer::new(gpu, pack.clone()).unwrap();
                 let stores = stores_of(&lights, &obstacles, patterns);
                 let now = draw(gpu, &mut r_rows, &frame(0), &stores, &rows, true).lighting;
                 assert_eq!((now.suns, now.suns_built), (suns, suns), "every sun a map");
@@ -1369,7 +1370,7 @@ fn sun_map_against_the_reference() {
                 let mut lights = LightStore::new();
                 lights.create(moon, &NoResources).unwrap();
                 let stores = stores_of(&lights, &obstacles, None);
-                let mut r_rows = Light2dRenderer::new(gpu, pack.to_vec()).unwrap();
+                let mut r_rows = Light2dRenderer::new(gpu, pack.clone()).unwrap();
                 let mut now = Vec::new();
                 for _ in 0..runs {
                     now.push(time(frames, |wait| {

@@ -41,19 +41,8 @@ pub const SHOCKWAVE_FOLD_LIMIT: f32 = 0.28;
 /// Part of the life over which a wave of [`make_shockwave`] fades in.
 pub const SHOCKWAVE_FADE_IN: f32 = 0.05;
 
-/// Scene projection of the world: where the origin and the unit axes land, in scene pixels (the same
-/// layout as `CHI_Projection`).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Projection {
-    /// Scene pixel of the world origin.
-    pub origin: Vec2,
-    /// Scene pixels per world unit along x.
-    pub x_axis: Vec2,
-    /// Scene pixels per world unit along y; must not be collinear with `x_axis`.
-    pub y_axis: Vec2,
-    /// Scene pixels per world unit of height; zero for top-down views.
-    pub z_axis: Vec2,
-}
+/// Scene projection of the world, shared with the 2D light ([`knorke_math::Projection`]).
+pub use knorke_math::Projection;
 
 /// One shockwave (the same fields as `CHI_ShockwaveDesc`, without the flags).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -403,8 +392,8 @@ fn scene_bounds(p: &Projection, x0: f32, y0: f32, x1: f32, y1: f32, top: f32) ->
         let wx = if (i & 1) != 0 { x1 } else { x0 };
         let wy = if (i & 2) != 0 { y1 } else { y0 };
         let wz = if (i & 4) != 0 { top } else { 0.0 };
-        let sx = p.origin.x + wx * p.x_axis.x + wy * p.y_axis.x + wz * p.z_axis.x;
-        let sy = p.origin.y + wx * p.x_axis.y + wy * p.y_axis.y + wz * p.z_axis.y;
+        let sx = p.origin.raw().x + wx * p.x_axis.x + wy * p.y_axis.x + wz * p.z_axis.x;
+        let sy = p.origin.raw().y + wx * p.x_axis.y + wy * p.y_axis.y + wz * p.z_axis.y;
         r[0] = det::min(r[0], sx);
         r[1] = det::min(r[1], sy);
         r[2] = det::max(r[2], sx);
@@ -435,8 +424,8 @@ pub fn ground_inverse(p: &Projection) -> [f32; 4] {
 /// with the ground point found by inverting the projection at height 0.
 pub fn shockwave_scene_offset(waves: &[DistortionWave], p: &Projection, qx: f32, qy: f32) -> Vec2 {
     let inv = ground_inverse(p);
-    let vx = qx - p.origin.x;
-    let vy = qy - p.origin.y;
+    let vx = qx - p.origin.raw().x;
+    let vy = qy - p.origin.raw().y;
     let gx = inv[0] * vx + inv[1] * vy;
     let gy = inv[2] * vx + inv[3] * vy;
     let mut tx = 0.0f32;
@@ -719,7 +708,7 @@ mod tests {
     #[test]
     fn culling_keeps_only_waves_with_an_effect_in_view() {
         let p = Projection {
-            origin: origin(0.0, 0.0),
+            origin: knorke_math::At::new(origin(0.0, 0.0)),
             x_axis: origin(1.0, 0.0),
             y_axis: origin(0.0, 1.0),
             z_axis: origin(0.0, 0.0),
@@ -761,7 +750,7 @@ mod tests {
     fn mirrors_offset_along_the_world_direction_and_ring_light_is_a_torus() {
         // Isometric-like projection: the offset follows the projected world direction.
         let p = Projection {
-            origin: origin(100.0, 50.0),
+            origin: knorke_math::At::new(origin(100.0, 50.0)),
             x_axis: origin(2.0, 1.0),
             y_axis: origin(-2.0, 1.0),
             z_axis: origin(0.0, -2.0),

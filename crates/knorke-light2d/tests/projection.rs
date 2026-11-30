@@ -1,4 +1,5 @@
-//! Origin: chiaro @ 9bc5b9b, tests/unit/ProjectionTests.cpp (zlib license, see `src/projection.rs`).
+//! Origin: chiaro @ 9bc5b9b, tests/unit/ProjectionTests.cpp (zlib license, see
+//! `knorke-math/src/projection.rs`).
 //! Ported to the Rust API: typed coordinate spaces, errors instead of SDL_GetError.
 
 // Tests compare against platform `std` maths as an oracle and use `f32::max` in tolerances;
@@ -46,7 +47,7 @@ fn singular_or_non_finite_projections_are_rejected() {
     p.origin = At::new(Vec2::new(f32::NAN, 0.0));
     assert_eq!(p.validate(), Err(ProjectionError::NotFinite));
     let code = p.validate().unwrap_err().to_diagnostic().code;
-    assert!(code.as_str().starts_with("knorke.light2d.projection."));
+    assert!(code.as_str().starts_with("knorke.math.projection."));
 }
 
 #[test]

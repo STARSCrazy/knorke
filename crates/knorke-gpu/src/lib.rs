@@ -13,17 +13,20 @@
 //! **Shaders (ADR 0014 §3):** shaders are not compiled into any library. Each crate with
 //! shaders ships one pack per backend format (`knorke-light2d.spirv.kpak`, `….msl.kpak`,
 //! `….dxil.kpak`), built by `cargo xtask shaders`. The host picks the pack for its device
-//! ([`preferred_format`]) and hands path or bytes to [`ShaderLibrary`]. A crate's optional
-//! `embed-shaders` feature passes `include_bytes!` of a pack to [`ShaderLibrary::new`]
+//! ([`preferred_format`]) and hands the packs of the crates it uses to [`ShaderLibrary`] as
+//! [`ShaderPacks`] (one format, program names unique across packs). knorke-gpu ships the
+//! programs and includes shared across crates (`fullscreen.vert`, `common.hlsli`), so the 2D
+//! light alone needs the packs `knorke-gpu` and `knorke-light2d`. A crate's optional
+//! `embed-shaders` feature passes `include_bytes!` of a pack to [`ShaderPacks::add`]
 //! (zero copy, `&'static`).
 //!
 //! **Where packs live:** `cargo xtask shaders` writes to `target/shaders/` (not committed;
-//! ~7 MB over three formats) from the blobs committed under `crates/knorke-integration/shaders`.
+//! ~7 MB over three formats) from the blobs each crate commits under its `shaders/` directory.
 //! The crate's GPU tests use tiny committed packs in
 //! `crates/knorke-gpu/tests/data/test.{spirv,msl,dxil}.kpak` (four programs, ~28 KB together),
 //! built with
-//! `cargo xtask shaders --src crates/knorke-integration/shaders/chiaro/compiled --name test --out crates/knorke-gpu/tests/data --only fullscreen.vert,clear_height.frag,bloom_up.frag,bloom_down.frag`.
-//! Tests against the full pack skip when `target/shaders/` has none.
+//! `cargo xtask shaders --src crates/knorke-gpu/shaders/chiaro/compiled --src crates/knorke-light2d/shaders/chiaro/compiled --src crates/knorke-post/shaders/chiaro/compiled --name test --out crates/knorke-gpu/tests/data --only fullscreen.vert,clear_height.frag,bloom_up.frag,bloom_down.frag`.
+//! Tests against the built packs skip when `target/shaders/` has none.
 //!
 //! **Ownership (ADR 0002):** the host owns device, swapchain, command buffers and the frame
 //! clock. Objects here borrow a [`Device`] for a lifetime `'d`, record into command buffers
@@ -41,6 +44,7 @@
 //! `unsafe_code = "forbid"`.
 
 pub mod kpak;
+pub use kpak::ShaderPacks;
 mod live;
 pub mod staging;
 // Test helpers, not library API: only present when a test build asks for them (see the

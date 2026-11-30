@@ -1,11 +1,11 @@
 //! The command line end to end, the way an agent uses it: discover, inspect, break
 //! something and read the diagnostics, mutate, execute, undo.
 
-use knorke_agent::run;
+use knorke_stealth::Stealth;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
-const YARD: &str = include_str!("../../knorke-integration/scenes/guard_yard.json");
+const YARD: &str = include_str!("../../knorke-stealth/scenes/guard_yard.json");
 
 /// A fresh directory for one test, with the yard in it.
 fn workspace(name: &str) -> PathBuf {
@@ -17,7 +17,7 @@ fn workspace(name: &str) -> PathBuf {
 }
 
 fn knorke(args: &[&str]) -> (i32, Value) {
-    run(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>())
+    knorke_agent::run::<Stealth>(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>())
 }
 
 fn path(dir: &Path, file: &str) -> String {
@@ -187,16 +187,13 @@ fn a_wrong_command_line_says_how_and_a_missing_file_where() {
 }
 
 /// A picture of the scene, and a change to the lamp shows in it. Skips without a Vulkan
-/// device or the shader pack unless `KNORKE_REQUIRE_GPU=1`.
+/// device or the shader packs unless `KNORKE_REQUIRE_GPU=1`.
 #[cfg(feature = "gpu")]
 #[test]
 fn render_writes_a_picture_that_follows_the_scene() {
     let dir = workspace("render");
     let yard = path(&dir, "yard.json");
-    let shaders = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../target/shaders/knorke-chiaro.spirv.kpak"
-    );
+    let shaders = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/shaders");
     let picture = |name: &str| -> Option<Vec<u8>> {
         let out = path(&dir, name);
         let (code, answer) = knorke(&["render", &yard, "--out", &out, "--shaders", shaders]);
@@ -205,7 +202,8 @@ fn render_writes_a_picture_that_follows_the_scene() {
                 .as_str()
                 .unwrap()
                 .to_owned();
-            let skippable = reason == "knorke.agent.no_gpu" || reason == "knorke.agent.no_shaders";
+            let skippable = reason == "knorke.stealth.view.no_gpu"
+                || reason == "knorke.stealth.view.no_shaders";
             let required = std::env::var_os("KNORKE_REQUIRE_GPU").is_some_and(|v| v == "1");
             assert!(skippable && !required, "render failed: {answer:#}");
             eprintln!("skipped: {reason}");
@@ -254,10 +252,10 @@ fn render_writes_a_picture_that_follows_the_scene() {
 
 #[cfg(not(feature = "gpu"))]
 #[test]
-fn render_without_gpu_support_says_so() {
+fn render_without_a_picture_says_so() {
     let dir = workspace("render_off");
     let (yard, out) = (path(&dir, "yard.json"), path(&dir, "x.png"));
     let (code, answer) = knorke(&["render", &yard, "--out", &out]);
     assert_eq!(code, 1);
-    assert_eq!(answer["diagnostics"][0]["code"], "knorke.agent.no_gpu");
+    assert_eq!(answer["diagnostics"][0]["code"], "knorke.game.no_picture");
 }

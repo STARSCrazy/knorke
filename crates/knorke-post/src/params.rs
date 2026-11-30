@@ -301,7 +301,7 @@ pub fn output_params(settings: &PostSettings, frame: &OutputFrame<'_>) -> [u8; O
             f |= shockwave_flags(shock_count, o.filter);
             b.fs(&[p.x_axis.x, p.x_axis.y, p.y_axis.x, p.y_axis.y])
                 .fs(&ground_inverse(p))
-                .fs(&[p.origin.x, p.origin.y]);
+                .fs(&[p.origin.raw().x, p.origin.raw().y]);
             for (i, w) in waves.distortion[..shock_count].iter().enumerate() {
                 rings[i] = w.ring;
                 strengths[i] = w.strength;
@@ -532,7 +532,7 @@ mod tests {
     #[test]
     fn shockwaves_fill_the_wave_tables() {
         let p = Projection {
-            origin: Vec2::new(10.0, 20.0),
+            origin: knorke_math::At::new(Vec2::new(10.0, 20.0)),
             x_axis: Vec2::new(2.0, 0.0),
             y_axis: Vec2::new(0.0, 1.0),
             z_axis: Vec2::new(0.0, 0.0),

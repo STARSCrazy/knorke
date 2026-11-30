@@ -20,11 +20,9 @@ use knorke_contract_tests::parity::{
 use knorke_gpu::sys::gpu::{
     SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
 };
-use knorke_gpu::test_support::{sampled_rgba8, texture, with_chiaro_pack, workspace_root};
+use knorke_gpu::test_support::{sampled_rgba8, texture, with_shader_packs, workspace_root};
 use knorke_gpu::{CommandBuffer, DownloadBuffer};
-use knorke_integration::light2d::{
-    Light2dFrame, Light2dRenderer, Light2dSettings, post_projection,
-};
+use knorke_integration::light2d::{Light2dFrame, Light2dRenderer, Light2dSettings};
 use knorke_light2d::light::{LightDesc, LightType};
 use knorke_light2d::pass_plan::{PassStages, SceneStores};
 use knorke_light2d::projection::Projection;
@@ -119,8 +117,8 @@ fn scenes() -> [Scene; 2] {
 
 #[test]
 fn ring_lights_match_chiaro() {
-    with_chiaro_pack(|gpu, pack_bytes| {
-        let mut renderer = Light2dRenderer::new(gpu, pack_bytes.to_vec()).unwrap();
+    with_shader_packs(|gpu, pack_bytes| {
+        let mut renderer = Light2dRenderer::new(gpu, pack_bytes.clone()).unwrap();
         let out = scene_out();
         let color = sampled_rgba8(gpu, W, H, &checker());
         let target = texture(
@@ -144,7 +142,7 @@ fn ring_lights_match_chiaro() {
         for scene in scenes() {
             let mut list = ShockwaveList::default();
             list.set(&scene.waves).unwrap();
-            let post = post_projection(&scene.projection);
+            let post = scene.projection;
             let mut waves = ShockwaveFrame::default();
             collect_shockwaves(&list, &post, W, H, &mut waves);
             let frame = Light2dFrame {

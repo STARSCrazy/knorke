@@ -1,6 +1,6 @@
 [package]
 name = "knorke-agent"
-description = "The agent plane of the Knorke Engine: discover, inspect, validate, mutate and execute a scene, as typed operations and as the command line `knorke` that answers in JSON (ADR 0018)."
+description = "The agent plane of the Knorke Engine: discover, inspect, validate, mutate, execute and render a scene of any game behind knorke-game's Profile, as typed operations and as the command line `knorke` that answers in JSON (ADR 0018, 0031)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -16,18 +16,20 @@ knorke-types = { workspace = true }
 knorke-scene = { workspace = true }
 knorke-runtime = { workspace = true }
 knorke-replay = { workspace = true }
-knorke-integration = { workspace = true, default-features = false, features = ["stealth"] }
+knorke-game = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 schemars = { workspace = true }
-knorke-gpu = { workspace = true, optional = true }
-png = { workspace = true, optional = true }
+png = { workspace = true }
+# The built-in game of the program `knorke` (ADR 0031); the library is generic over `Profile`.
+knorke-stealth = { workspace = true }
 
 [features]
-# `knorke render`: draws on a Vulkan device (needs the shader pack of `cargo xtask shaders`).
-gpu = ["dep:knorke-gpu", "knorke-gpu/sdl", "dep:png", "knorke-integration/stealth-view"]
+# `knorke render` for the built-in game: draws on a Vulkan device (needs the shader packs of
+# `cargo xtask shaders`).
+gpu = ["knorke-stealth/view"]
 # `gpu` with SDL3 built from source and linked statically (needs CMake), as in knorke-gpu.
-sdl-build-static = ["gpu", "knorke-gpu/sdl-build-static"]
+sdl-build-static = ["gpu", "knorke-stealth/sdl-build-static"]
 
 [lints]
 workspace = true

@@ -15,9 +15,10 @@
 mod common;
 
 use common::{at, polygon, rect_xy, scene_mask};
+use knorke_gpu::ShaderPacks;
 use knorke_gpu::sys::gpu::{SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, SDL_GPU_TEXTUREUSAGE_SAMPLER};
 use knorke_gpu::test_support::{
-    assert_same_bytes, golden_bytes, half_to_f32, queue_download, read_download, with_chiaro_pack,
+    assert_same_bytes, golden_bytes, half_to_f32, queue_download, read_download, with_shader_packs,
 };
 use knorke_gpu::{
     ColorTarget, CommandBuffer, Filter, Gpu, Load, PipelineCache, Samplers, ShaderLibrary, Texture,
@@ -74,12 +75,12 @@ struct Host<'d> {
 }
 
 impl<'d> Host<'d> {
-    fn new(gpu: Gpu<'d>, pack: &[u8]) -> Self {
+    fn new(gpu: Gpu<'d>, pack: &ShaderPacks) -> Self {
         Self::with_projection(gpu, pack, Projection::IDENTITY)
     }
 
-    fn with_projection(gpu: Gpu<'d>, pack: &[u8], p: Projection) -> Self {
-        let shaders = ShaderLibrary::new(gpu, pack.to_vec()).unwrap();
+    fn with_projection(gpu: Gpu<'d>, pack: &ShaderPacks, p: Projection) -> Self {
+        let shaders = ShaderLibrary::from_packs(gpu, pack.clone()).unwrap();
         let pipelines = PipelineCache::new(&shaders, &OCCLUDER_PROGRAMS).unwrap();
         let domain = OcclusionDomain::new(128, 64, 1.0);
         let usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
@@ -192,7 +193,7 @@ fn with_tiles(
 
 /// Runs `body` with a host, or skips; checks that nothing leaks afterwards.
 fn with_host(body: impl for<'d> FnOnce(&mut Host<'d>)) {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let mut host = Host::new(gpu, pack);
         body(&mut host);
     });
@@ -408,7 +409,7 @@ fn circles_thinner_than_a_texel_still_cast_a_shadow() {
 
 #[test]
 fn dynamic_geometry_grows_its_buffer_once_and_then_stays_stable() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let counter = gpu.counter();
         let mut host = Host::new(gpu, pack);
         let mut store = ObstacleStore::new();
@@ -440,7 +441,7 @@ fn dynamic_geometry_grows_its_buffer_once_and_then_stays_stable() {
 
 #[test]
 fn a_destroyed_tile_grid_releases_its_texture() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let counter = gpu.counter();
         let mut host = Host::new(gpu, pack);
         let mut store = ObstacleStore::new();
@@ -465,7 +466,7 @@ fn a_destroyed_tile_grid_releases_its_texture() {
 
 #[test]
 fn edited_cells_upload_only_their_bounding_box_and_give_the_same_image() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let mut host = Host::new(gpu, pack);
         let mut store = ObstacleStore::new();
         let id = with_tiles(&mut store, &[1; 16 * 8], 16, 8, 8.0);
@@ -783,7 +784,7 @@ fn reference(
 
 #[test]
 fn a_skewed_projection_agrees_with_a_cpu_rasterizer() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         // An isometric-like view with a fractional origin: exercises the axes, the margin and
         // the anchor remainder of the vertex shader.
         let projection = Projection {

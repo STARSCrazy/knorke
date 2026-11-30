@@ -20,6 +20,7 @@
 use std::path::{Path, PathBuf};
 
 use knorke_contract_tests::parity::{ParityBudget, compare_rgba8, load_png_rgba8, save_with_diff};
+use knorke_gpu::ShaderPacks;
 use knorke_gpu::sys::gpu::{
     SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB,
     SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
@@ -303,7 +304,7 @@ fn pack() -> Vec<u8> {
 #[test]
 fn post_pass_matches_chiaro() {
     with_vulkan(|gpu| {
-        let mut renderer = PostRenderer::new(gpu, pack()).unwrap();
+        let mut renderer = PostRenderer::new(gpu, ShaderPacks::one(pack()).unwrap()).unwrap();
         let mut composer = Composer::new(gpu, pack());
         let out = std::env::var("KNORKE_POST_OUT").ok().map(PathBuf::from);
         let mut failures = Vec::new();
@@ -335,7 +336,7 @@ fn post_pass_matches_chiaro() {
             );
             // The wave of post_ref.c under the identity projection.
             let projection = Projection {
-                origin: Vec2::new(0.0, 0.0),
+                origin: knorke_math::At::new(Vec2::new(0.0, 0.0)),
                 x_axis: Vec2::new(1.0, 0.0),
                 y_axis: Vec2::new(0.0, 1.0),
                 z_axis: Vec2::new(0.0, 0.0),
@@ -420,7 +421,7 @@ fn post_pass_matches_chiaro() {
 fn prepare_refuses_bad_settings_and_unsupported_targets() {
     with_vulkan(|gpu| {
         {
-            let mut renderer = PostRenderer::new(gpu, pack()).unwrap();
+            let mut renderer = PostRenderer::new(gpu, ShaderPacks::one(pack()).unwrap()).unwrap();
             let hdr = texture(
                 gpu,
                 (16, 16),

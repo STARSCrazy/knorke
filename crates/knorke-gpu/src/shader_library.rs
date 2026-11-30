@@ -20,13 +20,13 @@
 //    misrepresented as being the original software.
 // 3. This notice may not be removed or altered from any source distribution.
 //
-// Altered: rewritten in Rust for the Knorke Engine. Shaders come from a `.kpak` pack the
-// host chooses (ADR 0014 §3) instead of tables compiled into the library; the pack holds one
-// format, so the format is no longer picked per device but checked against it. Shaders are
+// Altered: rewritten in Rust for the Knorke Engine. Shaders come from `.kpak` packs the
+// host chooses (ADR 0014 §3, one per crate) instead of tables compiled into the library; the
+// packs hold one format, so the format is no longer picked per device but checked against it. Shaders are
 // addressed by name or by a resolved `ShaderId` instead of a generated enum. Errors are
 // `Diagnostic`s instead of the SDL error string.
 
-//! Shaders of one pack on one device, created on first use.
+//! Shaders of a set of packs on one device, created on first use.
 
 use std::borrow::Cow;
 use std::ffi::CString;
@@ -42,7 +42,7 @@ use sdl3_sys::gpu::{
 use crate::handle::sdl_error;
 use crate::kpak::{
     Program, Reflection, SHADER_PACK_IO, SHADER_PACK_MISSING_PROGRAM,
-    SHADER_PACK_UNSUPPORTED_FORMAT, ShaderFormat, ShaderPack, Stage,
+    SHADER_PACK_UNSUPPORTED_FORMAT, ShaderFormat, ShaderPacks, Stage,
 };
 use crate::{Gpu, GpuHandle};
 
@@ -73,57 +73,61 @@ pub fn device_formats(gpu: Gpu<'_>) -> SDL_GPUShaderFormat {
     unsafe { SDL_GetGPUShaderFormats(gpu.device().as_ptr()) }
 }
 
-/// Index of a program in a [`ShaderLibrary`]'s pack; resolve once with
+/// Index of a program in a [`ShaderLibrary`]'s packs; resolve once with
 /// [`ShaderLibrary::id`], then use it without string lookups.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ShaderId(u32);
 
 impl ShaderId {
-    /// The table position in the pack.
+    /// The position over all packs, in the order they were added ([`ShaderPacks::program`]).
     pub fn index(self) -> usize {
         self.0 as usize
     }
 }
 
-/// The shaders of one validated pack on a device. A shader is created by the first
+/// The shaders of validated packs on a device. A shader is created by the first
 /// [`shader`](Self::shader) call that asks for it and lives as long as the library.
 pub struct ShaderLibrary<'d> {
     gpu: Gpu<'d>,
-    bytes: Cow<'static, [u8]>,
+    packs: ShaderPacks,
     shaders: Vec<Option<GpuHandle<'d, SDL_GPUShader>>>,
 }
 
 impl core::fmt::Debug for ShaderLibrary<'_> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("ShaderLibrary")
-            .field("bytes", &self.bytes.len())
+            .field("programs", &self.packs.len())
             .field("created", &self.created_count())
             .finish()
     }
 }
 
 impl<'d> ShaderLibrary<'d> {
-    /// Validates a pack (owned bytes, or `&'static` bytes from `include_bytes!` for an
-    /// embedded pack) and checks that the device accepts its format. Creates no GPU object.
+    /// One pack (owned bytes, or `&'static` bytes from `include_bytes!` for an embedded
+    /// pack): [`from_packs`](Self::from_packs) with [`ShaderPacks::one`].
     pub fn new(gpu: Gpu<'d>, bytes: impl Into<Cow<'static, [u8]>>) -> Result<Self, Diagnostic> {
-        let bytes = bytes.into();
-        let pack = ShaderPack::parse(&bytes)?;
-        let format = pack.format();
-        let count = pack.len();
-        if device_formats(gpu).0 & sdl_shader_format(format).0 == 0 {
+        Self::from_packs(gpu, ShaderPacks::one(bytes)?)
+    }
+
+    /// Takes validated packs and checks that the device accepts their format. Creates no GPU
+    /// object.
+    pub fn from_packs(gpu: Gpu<'d>, packs: ShaderPacks) -> Result<Self, Diagnostic> {
+        if let Some(format) = packs.format()
+            && device_formats(gpu).0 & sdl_shader_format(format).0 == 0
+        {
             return Err(Diagnostic::error(
                 SHADER_PACK_UNSUPPORTED_FORMAT,
                 format!(
-                    "the device does not accept {} shaders; load the pack for its backend",
+                    "the device does not accept {} shaders; load the packs for its backend",
                     format.tag()
                 ),
             ));
         }
-        let mut shaders = Vec::with_capacity(count);
-        shaders.resize_with(count, || None);
+        let mut shaders = Vec::with_capacity(packs.len());
+        shaders.resize_with(packs.len(), || None);
         Ok(Self {
             gpu,
-            bytes,
+            packs,
             shaders,
         })
     }
@@ -137,29 +141,29 @@ impl<'d> ShaderLibrary<'d> {
         Self::new(gpu, bytes).map_err(|d| d.at(path.display().to_string()))
     }
 
-    /// The pack view. Never fails: the bytes were validated in [`new`](Self::new).
-    pub fn pack(&self) -> ShaderPack<'_> {
-        pack_view(&self.bytes).expect("validated in ShaderLibrary::new")
+    /// The packs.
+    pub fn packs(&self) -> &ShaderPacks {
+        &self.packs
     }
 
     fn program(&self, id: ShaderId) -> Option<Program<'_>> {
-        pack_view(&self.bytes)?.program(id.index())
+        self.packs.program(id.index())
     }
 
-    /// The pack's shader format.
+    /// The packs' shader format (SPIR-V for a library without packs).
     pub fn format(&self) -> ShaderFormat {
-        pack_view(&self.bytes).map_or(ShaderFormat::Spirv, |p| p.format())
+        self.packs.format().unwrap_or(ShaderFormat::Spirv)
     }
 
     /// Resolves a program name, or [`SHADER_PACK_MISSING_PROGRAM`].
     pub fn id(&self, name: &str) -> Result<ShaderId, Diagnostic> {
-        pack_view(&self.bytes)
-            .and_then(|p| p.find(name))
+        self.packs
+            .find(name)
             .map(|i| ShaderId(i as u32))
             .ok_or_else(|| {
                 Diagnostic::error(
                     SHADER_PACK_MISSING_PROGRAM,
-                    format!("shader pack has no program '{name}'"),
+                    format!("no shader pack has program '{name}'"),
                 )
             })
     }
@@ -181,6 +185,7 @@ impl<'d> ShaderLibrary<'d> {
             return Ok(h.as_ptr());
         }
         let gpu = self.gpu;
+        let format = self.format();
         let program = self.program(id).ok_or_else(|| {
             Diagnostic::error(
                 SHADER_PACK_MISSING_PROGRAM,
@@ -201,7 +206,7 @@ impl<'d> ShaderLibrary<'d> {
             code_size: program.code.len(),
             code: program.code.as_ptr(),
             entrypoint: entry.as_ptr(),
-            format: sdl_shader_format(self.format()),
+            format: sdl_shader_format(format),
             stage: match program.stage {
                 Stage::Vertex => SDL_GPU_SHADERSTAGE_VERTEX,
                 Stage::Fragment => SDL_GPU_SHADERSTAGE_FRAGMENT,
@@ -212,7 +217,7 @@ impl<'d> ShaderLibrary<'d> {
             num_uniform_buffers: u32::from(r.uniform_buffers),
             ..Default::default()
         };
-        // SAFETY: the device is live for 'd; `info` points into `self.bytes` and `entry`,
+        // SAFETY: the device is live for 'd; `info` points into `self.packs` and `entry`,
         // both alive for the call; SDL copies what it keeps.
         let raw = unsafe { SDL_CreateGPUShader(gpu.device().as_ptr(), &info) };
         // SAFETY: `raw` was just created on this device and is owned by nobody else.
@@ -237,11 +242,6 @@ impl<'d> ShaderLibrary<'d> {
     pub fn gpu(&self) -> Gpu<'d> {
         self.gpu
     }
-}
-
-/// A view of already validated bytes without repeating the checksum pass.
-fn pack_view(bytes: &[u8]) -> Option<ShaderPack<'_>> {
-    ShaderPack::parse_validated(bytes)
 }
 
 #[cfg(test)]

@@ -69,8 +69,8 @@ pub fn cap_elapsed(last: u64, now: u64, max: u64) -> u64 {
     now.saturating_sub(last).min(max)
 }
 
-/// The shader pack a game needs: file stem (`knorke-chiaro` →
-/// `knorke-chiaro.spirv.kpak`) and the source checksum the game was built against.
+/// One shader pack a game needs: file stem (`knorke-light2d` →
+/// `knorke-light2d.spirv.kpak`) and the source checksum the game was built against.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ShaderPackSpec {
     /// File stem of the pack.

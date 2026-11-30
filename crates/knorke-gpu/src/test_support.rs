@@ -25,9 +25,10 @@ use sdl3_sys::gpu::{
     SDL_GPUTextureUsageFlags,
 };
 
+use crate::kpak::ShaderFormat;
 use crate::{
-    CommandBuffer, Device, DownloadBuffer, Gpu, LiveCounter, Texture, TextureDesc, TextureRef,
-    init_video,
+    CommandBuffer, Device, DownloadBuffer, Gpu, LiveCounter, ShaderPacks, Texture, TextureDesc,
+    TextureRef, init_video,
 };
 
 static SERIAL: Mutex<()> = Mutex::new(());
@@ -101,27 +102,40 @@ pub fn workspace_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// The full Chiaro SPIR-V pack of `cargo xtask shaders` (`target/shaders/`, not committed), or
-/// `None` after a skip note.
-pub fn chiaro_pack() -> Option<Vec<u8>> {
-    let path = workspace_root().join("target/shaders/knorke-chiaro.spirv.kpak");
-    std::fs::read(&path).map_or_else(
-        |_| {
-            skip(format_args!(
+/// The packs of every crate with shaders, in the order the tests load them (ADR 0014 §3).
+pub const PACKS: [&str; 4] = [
+    "knorke-gpu",
+    "knorke-light2d",
+    "knorke-post",
+    "knorke-integration",
+];
+
+/// The SPIR-V packs of [`PACKS`] from `cargo xtask shaders` (`target/shaders/`, not
+/// committed), or `None` after a skip note.
+pub fn shader_packs() -> Option<ShaderPacks> {
+    let dir = workspace_root().join("target/shaders");
+    let mut packs = ShaderPacks::new();
+    for name in PACKS {
+        let path = dir.join(ShaderFormat::Spirv.pack_file_name(name));
+        let Ok(bytes) = std::fs::read(&path) else {
+            return skip(format_args!(
                 "no shader pack at {} (cargo xtask shaders)",
                 path.display()
-            ))
-        },
-        Some,
-    )
+            ));
+        };
+        packs
+            .add(bytes)
+            .unwrap_or_else(|d| panic!("{}: {d:?}", path.display()));
+    }
+    Some(packs)
 }
 
-/// A Vulkan device and the full Chiaro pack. The lock is taken before the pack is looked for,
-/// so a missing pack never lets two tests race for the device.
-pub fn vulkan_device_with_pack() -> Option<(GpuTest, Vec<u8>)> {
+/// A Vulkan device and the packs of [`shader_packs`]. The lock is taken before the packs are
+/// looked for, so missing packs never let two tests race for the device.
+pub fn vulkan_device_with_packs() -> Option<(GpuTest, ShaderPacks)> {
     let guard = serial();
-    let pack = chiaro_pack()?;
-    Some((create(guard, true)?, pack))
+    let packs = shader_packs()?;
+    Some((create(guard, true)?, packs))
 }
 
 /// Runs `body` on a Vulkan device with a fresh [`LiveCounter`] and fails if any GPU object
@@ -133,12 +147,12 @@ pub fn with_vulkan(body: impl for<'d> FnOnce(Gpu<'d>)) {
     run_counted(&device, body);
 }
 
-/// [`with_vulkan`] on the device with the full Chiaro pack, which `body` gets as bytes.
-pub fn with_chiaro_pack(body: impl for<'d> FnOnce(Gpu<'d>, &[u8])) {
-    let Some((device, pack)) = vulkan_device_with_pack() else {
+/// [`with_vulkan`] on the device with the packs of [`shader_packs`].
+pub fn with_shader_packs(body: impl for<'d> FnOnce(Gpu<'d>, &ShaderPacks)) {
+    let Some((device, packs)) = vulkan_device_with_packs() else {
         return;
     };
-    run_counted(&device, |gpu| body(gpu, &pack));
+    run_counted(&device, |gpu| body(gpu, &packs));
 }
 
 fn run_counted(device: &Device, body: impl for<'d> FnOnce(Gpu<'d>)) {

@@ -999,7 +999,7 @@ mod tests {
             ..p
         };
         let (c, _) = code(g.push_floor(&collinear, STEP, &two, 1.0).unwrap_err());
-        assert_eq!(c, "knorke.light2d.projection.collinear_axes");
+        assert_eq!(c, "knorke.math.projection.collinear_axes");
         let (c, _) = code(g.push_boxes(&p, f32::NAN, &[]).unwrap_err());
         assert_eq!(c, "knorke.light2d.surface_geometry.height_step");
         assert!(g.vertices().is_empty());

@@ -7,8 +7,9 @@
 //! failure with `KNORKE_REQUIRE_GPU=1`).
 #![cfg(feature = "gpu")]
 
+use knorke_gpu::ShaderPacks;
 use knorke_gpu::test_support::{
-    queue_download, read_download, sampled_rgba8, upload_pixels, with_chiaro_pack,
+    queue_download, read_download, sampled_rgba8, upload_pixels, with_shader_packs,
 };
 use knorke_gpu::{CommandBuffer, Gpu, Samplers, ShaderLibrary, Texture};
 use knorke_light2d::codec::{Material, material_pixel};
@@ -57,11 +58,11 @@ struct Fx<'d> {
 }
 
 impl<'d> Fx<'d> {
-    fn new(gpu: Gpu<'d>, pack: &[u8], surface: bool) -> Self {
+    fn new(gpu: Gpu<'d>, pack: &ShaderPacks, surface: bool) -> Self {
         let empty = vec![0u8; BYTES];
         Self {
             gpu,
-            plan: PassPlan::new(gpu, pack.to_vec()).unwrap(),
+            plan: PassPlan::new(gpu, pack.clone()).unwrap(),
             scene: sampled_rgba8(gpu, W, H, &vec![153u8; BYTES]),
             material: sampled_rgba8(gpu, W, H, &empty),
             surface: surface.then(|| sampled_rgba8(gpu, W, H, &empty)),
@@ -111,7 +112,7 @@ impl<'d> Fx<'d> {
 
 #[test]
 fn half_alpha_material_texels_warn_a_few_frames_later_and_the_image_is_unchanged() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let mut fx = Fx::new(gpu, pack, false);
         let half = material(0x20, 100);
         assert!(fx.with_material(&half, 1).is_empty());
@@ -145,7 +146,7 @@ fn half_alpha_material_texels_warn_a_few_frames_later_and_the_image_is_unchanged
 
 #[test]
 fn a_highlight_above_the_energy_conserving_maximum_is_blown_out() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let mut fx = Fx::new(gpu, pack, false);
         fx.plan.set_debug_checks(DebugChecks::LAYERS);
         // Specular 7/7, gloss 15: 32.25 times the diffuse light.
@@ -177,7 +178,7 @@ fn a_highlight_above_the_energy_conserving_maximum_is_blown_out() {
 
 #[test]
 fn half_alpha_surface_texels_warn() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let mut fx = Fx::new(gpu, pack, true);
         fx.plan.set_debug_checks(DebugChecks::LAYERS);
         for (alpha, want) in [
@@ -194,8 +195,8 @@ fn half_alpha_surface_texels_warn() {
 /// The medium layer is not part of the pass plan yet (P12), so its check runs on the stage.
 #[test]
 fn medium_pixels_with_density_but_no_height_span_warn() {
-    with_chiaro_pack(|gpu, pack| {
-        let mut shaders = ShaderLibrary::new(gpu, pack.to_vec()).unwrap();
+    with_shader_packs(|gpu, pack| {
+        let mut shaders = ShaderLibrary::from_packs(gpu, pack.clone()).unwrap();
         let samplers = Samplers::new(gpu).unwrap();
         let mut stage = DebugCheckStage::new(gpu, &shaders).unwrap();
         let medium = sampled_rgba8(gpu, W, H, &vec![0u8; BYTES]);
@@ -235,7 +236,7 @@ fn medium_pixels_with_density_but_no_height_span_warn() {
 
 #[test]
 fn a_destroyed_pattern_still_named_and_a_sheet_without_alpha_warn() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let mut fx = Fx::new(gpu, pack, false);
         fx.plan.set_debug_checks(DebugChecks::OBSTACLES);
         let rgba = [0u8, 0, 0, 0, 0, 0, 0, 255];

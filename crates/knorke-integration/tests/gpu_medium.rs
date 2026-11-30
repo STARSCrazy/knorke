@@ -23,13 +23,11 @@ use knorke_gpu::sys::gpu::{
 };
 use knorke_gpu::test_support::{
     expected_bytes, golden_bytes, queue_download, read_download, rgba16f_diff, sampled_rgba8,
-    texture, with_chiaro_pack,
+    texture, with_shader_packs,
 };
 use knorke_gpu::{CommandBuffer, Gpu, ShaderLibrary, TextureRef};
 use knorke_integration::layers::{Layer, LayerSet, Layers};
-use knorke_integration::light2d::{
-    Light2dFrame, Light2dRenderer, Light2dSettings, post_projection,
-};
+use knorke_integration::light2d::{Light2dFrame, Light2dRenderer, Light2dSettings};
 use knorke_integration::medium::{MediumBatch, MediumItem};
 use knorke_light2d::ambient_zone::{AmbientZoneParams, ZoneShape, make_stored_zone};
 use knorke_light2d::ambient_zone_store::AmbientZoneStore;
@@ -391,10 +389,10 @@ fn diff(got: &[u8], want: &[u8], half: bool) -> (usize, f32) {
 
 #[test]
 fn medium_scenes_match_chiaro() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         // One renderer per scene: the reference renders each scene as the first frame of a new
         // context, and the occlusion heights of an earlier frame must not help.
-        let fresh = || Light2dRenderer::new(gpu, pack.to_vec()).unwrap();
+        let fresh = || Light2dRenderer::new(gpu, pack.clone()).unwrap();
         let mut renderer = fresh();
         let out_dir = scene_out();
         let bench = std::env::var("KNORKE_SCENE_BENCH")
@@ -411,7 +409,7 @@ fn medium_scenes_match_chiaro() {
         );
         let mut failures = Vec::new();
         let shape = sampled_rgba8(gpu, 16, 16, &puff());
-        let mut shaders = ShaderLibrary::new(gpu, pack.to_vec()).unwrap();
+        let mut shaders = ShaderLibrary::from_packs(gpu, pack.clone()).unwrap();
         let mut batch = MediumBatch::new(gpu, &shaders).unwrap();
         let kinds = LayerSet::of(Layer::Scene).with(Layer::Medium);
         for s in [shafts(), sun(), ring(), smoke()] {
@@ -442,7 +440,7 @@ fn medium_scenes_match_chiaro() {
                 .or_else(|| layers.as_ref().and_then(|l| l.texture(Layer::Medium)));
             let mut list = ShockwaveList::default();
             list.set(&s.waves).unwrap();
-            let post = post_projection(&s.projection);
+            let post = s.projection;
             let mut waves = ShockwaveFrame::default();
             collect_shockwaves(&list, &post, W, H, &mut waves);
             let frame = Light2dFrame {

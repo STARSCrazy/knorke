@@ -26,7 +26,7 @@ use knorke_contract_tests::parity::{
 use knorke_gpu::sys::gpu::{
     SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
 };
-use knorke_gpu::test_support::{sampled_rgba8, texture, with_chiaro_pack, workspace_root};
+use knorke_gpu::test_support::{sampled_rgba8, texture, with_shader_packs, workspace_root};
 use knorke_gpu::{CommandBuffer, Device, DownloadBuffer, Texture};
 use knorke_integration::light2d::{Light2dFrame, Light2dRenderer, Light2dSettings};
 use knorke_light2d::codec::{AlphaSource, Material, NormalMapOptions, convert_normal_map};
@@ -180,8 +180,8 @@ fn frame_once(
 
 #[test]
 fn scenes_match_chiaro_through_pass_plan_and_post() {
-    with_chiaro_pack(|gpu, pack_bytes| {
-        let mut renderer = Light2dRenderer::new(gpu, pack_bytes.to_vec()).unwrap();
+    with_shader_packs(|gpu, pack_bytes| {
+        let mut renderer = Light2dRenderer::new(gpu, pack_bytes.clone()).unwrap();
         let bench = std::env::var("KNORKE_SCENE_BENCH")
             .ok()
             .and_then(|s| s.parse::<u32>().ok());

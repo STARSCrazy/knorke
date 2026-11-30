@@ -9,7 +9,7 @@ mod common;
 use common::at;
 use common::light_host::{L, L0, Scene};
 use knorke_gpu::test_support::{
-    expected_bytes, queue_download, read_download, rgba16f_diff, sampled_rgba8, with_chiaro_pack,
+    expected_bytes, queue_download, read_download, rgba16f_diff, sampled_rgba8, with_shader_packs,
 };
 use knorke_gpu::{CommandBuffer, Gpu};
 use knorke_light2d::light::{Height, LightType};
@@ -144,11 +144,11 @@ fn render(gpu: Gpu<'_>, plan: &mut PassPlan<'_>, s: &Scene, medium: bool) -> (Ve
 
 #[test]
 fn medium_map_matches_chiaro_bit_for_bit() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let mut failures = Vec::new();
         for s in [scene_top(), scene_iso()] {
             let name = s.name;
-            let mut plan = PassPlan::new(gpu, pack.to_vec()).unwrap();
+            let mut plan = PassPlan::new(gpu, pack.clone()).unwrap();
             let (map, light) = render(gpu, &mut plan, &s, true);
             for (what, got, file) in [("map", &map, "map"), ("light", &light, "light")] {
                 let (n, max) = rgba16f_diff(
@@ -163,7 +163,7 @@ fn medium_map_matches_chiaro_bit_for_bit() {
             // The map matters: without the layer the same lights are brighter.
             let (none, plain) = render(
                 gpu,
-                &mut PassPlan::new(gpu, pack.to_vec()).unwrap(),
+                &mut PassPlan::new(gpu, pack.clone()).unwrap(),
                 &s,
                 false,
             );
@@ -176,9 +176,9 @@ fn medium_map_matches_chiaro_bit_for_bit() {
 
 #[test]
 fn a_frame_without_medium_or_lights_builds_nothing() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let s = scene_top();
-        let mut plan = PassPlan::new(gpu, pack.to_vec()).unwrap();
+        let mut plan = PassPlan::new(gpu, pack.clone()).unwrap();
         render(gpu, &mut plan, &s, true);
         assert_eq!(plan.medium_map().pipeline_count(), 3);
         // The next frame without the layer releases the map.
@@ -208,7 +208,7 @@ fn a_frame_without_medium_or_lights_builds_nothing() {
 
 #[test]
 fn a_medium_layer_of_another_format_is_refused() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let s = scene_top();
         let (w, h) = s.size;
         let scene = sampled_rgba8(gpu, w, h, &vec![255u8; (w * h * 4) as usize]);
@@ -223,7 +223,7 @@ fn a_medium_layer_of_another_format_is_refused() {
             medium: Some(layer.texture_ref()),
             ..PassFrame::new(scene.texture_ref(), &s.projection)
         };
-        let mut plan = PassPlan::new(gpu, pack.to_vec()).unwrap();
+        let mut plan = PassPlan::new(gpu, pack.clone()).unwrap();
         let e = plan
             .prepare(
                 &frame,

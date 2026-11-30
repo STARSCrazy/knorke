@@ -12,7 +12,7 @@
 #![cfg(feature = "gpu")]
 
 use knorke_contract_tests::counting_alloc::{Counting, allocations};
-use knorke_gpu::test_support::with_chiaro_pack;
+use knorke_gpu::test_support::with_shader_packs;
 use knorke_gpu::{CommandBuffer, ShaderLibrary};
 use knorke_integration::layers::{Layer, LayerSet, Layers};
 use knorke_integration::surface::SurfaceBatch;
@@ -25,9 +25,9 @@ static GLOBAL: Counting = Counting;
 
 #[test]
 fn steady_state_surface_geometry_allocates_nothing() {
-    with_chiaro_pack(|gpu, pack| {
+    with_shader_packs(|gpu, pack| {
         let projection = Projection::iso(At::new(Vec2::ZERO), 4.0, 1.0, 64, 48);
-        let mut shaders = ShaderLibrary::new(gpu, pack.to_vec()).unwrap();
+        let mut shaders = ShaderLibrary::from_packs(gpu, pack.clone()).unwrap();
         let mut batch = SurfaceBatch::new(gpu, &shaders).unwrap();
         let mut layers = Layers::new(gpu, 64, 48, Layer::Surface.into()).unwrap();
         let mut geometry = SurfaceGeometry::new();

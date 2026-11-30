@@ -15,8 +15,7 @@ use core::mem::{offset_of, size_of};
 mod common;
 
 use common::check_layout;
-use knorke_gpu::kpak::ShaderPack;
-use knorke_gpu::test_support::chiaro_pack;
+use knorke_gpu::test_support::shader_packs;
 use knorke_gpu::test_support::spirv::decode;
 use knorke_light2d::medium_map::{
     MEDIUM_MAP_PROGRAMS, MediumMapParams, MediumParams, MediumProgram, MediumResolveParams,
@@ -28,8 +27,8 @@ use knorke_light2d::medium_stage::{
 
 #[test]
 fn every_medium_program_layout_matches_its_shaders() {
-    let Some(bytes) = chiaro_pack() else { return };
-    let pack = ShaderPack::parse(&bytes).unwrap();
+    let Some(bytes) = shader_packs() else { return };
+    let pack = bytes;
     for program in MediumProgram::ALL {
         let layout = medium_layout_of(program);
         assert!(layout.sampler_count > 0, "{program:?}");
@@ -49,8 +48,8 @@ fn binding(code: &[u8], name: &str) -> (u32, u32) {
 
 #[test]
 fn the_map_passes_named_slots_match_their_shaders() {
-    let Some(bytes) = chiaro_pack() else { return };
-    let pack = ShaderPack::parse(&bytes).unwrap();
+    let Some(bytes) = shader_packs() else { return };
+    let pack = bytes;
     let [splat, top, resolve] = MEDIUM_MAP_PROGRAMS;
     let v = pack.get(splat.vertex).unwrap();
     assert_eq!(
@@ -180,8 +179,8 @@ const STRUCTS: [(&str, Layout, usize); 8] = [
 
 #[test]
 fn rust_layouts_match_every_medium_shader() {
-    let Some(bytes) = chiaro_pack() else { return };
-    let pack = ShaderPack::parse(&bytes).unwrap();
+    let Some(bytes) = shader_packs() else { return };
+    let pack = bytes;
     // The map passes, the medium programs and the row light programs (which read the map).
     let mut shaders: Vec<&str> = MEDIUM_MAP_PROGRAMS
         .iter()
