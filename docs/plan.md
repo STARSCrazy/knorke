@@ -1,8 +1,8 @@
 # Knorke Engine – Architektur-, Migrations- und Implementierungsplan
 
 **Stand:** 30. November 2026  
-**Version:** 0.8 – Fenster, Eingabe, Assets, Schrift, Kollision und C-Schnittstelle stehen; Stand-Berichte in `docs/stand.md`, abgeschlossene Abschnitte in `docs/archiv/`  
-**Status:** Zielarchitektur und ausführbarer Arbeitsplan; die Phasen 0 bis 3 sind weitgehend umgesetzt (Abschnitt 16): Basis-Crates, KI-Module, Software-Renderer, GPU-2D-Licht (`knorke-light2d`), Audio, Szene als Text und Agenten-Kommandozeile, dazu Fenster und Eingabe (`knorke-host`, `knorke-input`), Assets (`knorke-assets`), Schrift (`knorke-text`), Kollision (`knorke-collision`) und die C-Schnittstelle (`knorke-pixel-c`). Als Nächstes: Konsolidierung (17.17), dann das erste Spiel (A4, 17.15), dann 3D (17.14) 
+**Version:** 0.9 – Fenster, Eingabe, Assets, Schrift, Kollision, Physik und C-Schnittstelle stehen; Stand-Berichte in `docs/stand.md`, abgeschlossene Abschnitte in `docs/archiv/`  
+**Status:** Zielarchitektur und ausführbarer Arbeitsplan; die Phasen 0 bis 3 sind weitgehend umgesetzt (Abschnitt 16): Basis-Crates, KI-Module, Software-Renderer, GPU-2D-Licht (`knorke-light2d`), Audio, Szene als Text und Agenten-Kommandozeile, dazu Fenster und Eingabe (`knorke-host`, `knorke-input`), Assets (`knorke-assets`), Schrift (`knorke-text`), Kollision (`knorke-collision`), Starrkörper-Physik (`knorke-physics`) und die C-Schnittstelle (`knorke-pixel-c`). Als Nächstes: Konsolidierung (17.17), dann das erste Spiel (A4, 17.15), dann 3D (17.14) 
 **Projektname:** **Knorke Engine** ist der gewählte Produktname, **Knorke** das Präfix der Bibliotheksfamilie (`knorke-*`). Vor einer öffentlichen Veröffentlichung sind Marke, Domains und exakte Paketnamen zu überprüfen; diese Prüfung ist noch kein Nachweis der Verfügbarkeit.
 
 > **Leitentscheidung:** Wir bauen eine **Rust-first, agent-native, kompositionelle Game Engine**. Bereits vorhandener Code aus **Sagax** (KI/Navigation) und **Chiaro** (Beleuchtung) ist wertvolle Ausgangsbasis, aber **kein architektonischer Zwang**. APIs, Crate-Grenzen, Datenmodelle, Namen, Repositories und sogar die Implementierungssprache von Chiaro dürfen geändert werden. Maßstab sind die langfristig beste Integration, eigenständige Nutzbarkeit, Performance, Qualität und agentische Steuerbarkeit – nicht die Erhaltung alter Strukturen.
@@ -343,6 +343,7 @@ knorke/
 │   ├── knorke-runtime, knorke-scene                                            # Tick-Schleife, Szene als Text
 │   ├── knorke-grid, knorke-navigation, knorke-perception, knorke-ai            # KI (aus Sagax)
 │   ├── knorke-collision                                                        # Abfragen
+│   ├── knorke-physics                                                          # Starrkörper 2D/3D
 │   ├── knorke-render, knorke-lighting                                          # CPU-Pixel-Renderer (aus pixelraum)
 │   ├── knorke-gpu, knorke-light2d, knorke-post                                 # GPU-2D-Licht (aus Chiaro), je mit eigenem Shader-Paket
 │   ├── knorke-audio, knorke-audio-sdl, knorke-input, knorke-assets, knorke-text
@@ -509,6 +510,8 @@ Details in den ADRs unter `docs/adr/`, Inventuren unter `docs/inventory/`. **Aus
 | Schrift und Oberfläche, ADR 0025 (2026-11-28): `knorke-text` mit Bitmap- und TrueType-Schrift (Feature `ttf`), `layout` ohne Allokation, kleines Menü; Stealth-Hof mit Hilfezeile und Menü. | `knorke-text`, `knorke-assets`, `knorke-integration`, `knorke-host`, `xtask`, `knorke-contract-tests` | 0025 |
 | Meshes als Assets, ADR 0028 Schritte 1–2 (2026-11-29): `Folder::mesh` liest die GLB-Teilmenge `knorke-mesh/1` (eigener GLB- und JSON-Leser) → `Mesh`/`MeshPart`. | `knorke-assets`, `xtask` | 0028 |
 | Kollision und Abfragen, ADR 0026 (2026-11-28): `knorke-collision` mit `raycast`, `shape_cast`, `overlap` und `GridWorld`; Eindringling und Wachen im Hof gehen über dieselbe Abfrage. | `knorke-collision`, `knorke-integration` | 0026 |
+| Starrkörper-Physik, ADR 0033 (2026-12-01): `knorke-physics` mit einem Solver für 2D und 3D (2.5D = 3D), Werfen, Fallenlassen, Stapeln, Explosion, Rückprall, Rollwiderstand, Schlafen, Ereignisse; dazu `Rot2`, `Quat`, `Mat3` in `knorke-math`. | `knorke-physics`, `knorke-math` | 0033 |
+| Physik-Abfragen und Gelenke, ADR 0034 (2026-12-01): Raycast, Shape-Cast, Überlappung (GJK), Sensoren, CCD gegen statische Körper, Figurensteuerung, Greif-/Seil-/Stab-/Feder-Gelenk, `Pose::lerp`, Rasterwände, verdeckte Explosion; `PhysicsQuery` hinter `knorke-collision::Query`. | `knorke-physics`, `knorke-integration`, `knorke-math` | 0034 |
 | Retro-Synthesizer Stufe 1 (2026-11-28): `knorke_audio::chip` rendert Noten im Stil von NES, Game Boy, C64, AdLib und Amiga; echter OPL2-Klang mit Feature `opl`; Alarm und Fangen im Stealth-Hof. | `knorke-audio`, `knorke-host` | 0020 |
 | Shader-Paket ohne Chiaro-Ordner (2026-11-27): Shader-Paket `knorke-chiaro` baut nur noch aus dem Repo, 48 genutzte Chiaro-Programme übernommen. | `knorke-integration`, `knorke-light2d`, `knorke-gpu`, `xtask` | 0019 |
 | Letzte Chiaro-Lücken, Port abgeschlossen (2026-11-27): Port abgeschlossen: Farbtemperatur `kelvin` bitgleich und weitere letzte Chiaro-Lücken. | `knorke-post`, `knorke-light2d` | 0014 |
@@ -762,21 +765,30 @@ Zusatzquelle: Unreal-Doku „Overview of Quartz“ (sample-genaue Planung auf de
 
 ### 17.8 Physik
 
-Plan-Prinzip 9: Knorke erzwingt keine Physik-Engine. Physik ist ein austauschbares Modul (eigene Implementierung oder z. B. `rapier2d`), angebunden über dieselben Verträge wie alle anderen Module.
+Plan-Prinzip 9: Knorke erzwingt keine Physik-Engine. Physik ist ein austauschbares Modul (eigene Implementierung oder z. B. `rapier2d`), angebunden über dieselben Verträge wie alle anderen Module. Eigene Umsetzung seit 2026-12-01: `knorke-physics` (ADR 0033), ein Solver für 2D und 3D, 2.5D als 3D-Welt.
 
 | Thema | Status | Bemerkung |
 |---|---|---|
-| Fester Tick, Sub-Steps, Interpolation für die Darstellung | vorbereitet (fester Tick: `knorke-runtime`) | ADR 0003/0009; Physik läuft in der Simulationsphase, Rendering interpoliert |
-| Positionen/Geschwindigkeiten ohne Kopie austauschen | vorbereitet | `Column`/`project`, `At<World2, Vec2>`; Physik-Engines halten meist eigene gepackte Arrays, die direkt als `&[Vec2]` lesbar sind |
-| Kollisionsereignisse (Beginn/Ende, Trigger) | vorbereitet | `EventQueue`, nie Callbacks während des Physik-Schritts |
-| Kräfte, Impulse, Teleport von außen | vorbereitet | `CommandBuffer`, angewendet vor dem Physik-Schritt |
-| **Gemeinsame Geometrie-Grundformen** (`Aabb2`, Kreis, Kapsel, Segment, Strahl + Schnitt-/Abstandstests) | erledigt (`knorke-math`, ADR 0010) | Nicht nur Physik: Navigation (Sichtlinien), Wahrnehmung (Sichtkegel, Verdeckung), Lighting (Schattenwerfer), Culling, Auswahl per Maus. Sonst definiert jedes Modul eigene AABBs und rechnet an den Grenzen um |
-| **Abfrage-Vertrag „Physik-Welt“** (Raycast, Shape-Cast, Überlappung) | offen | Query-Trait, das KI und Wahrnehmung nutzen, ohne die Physik-Engine zu kennen; Rückgabe über Handles |
-| Gemeinsamer Raum-Index (Broadphase) | offen | 17.1; Physik bringt meist einen eigenen mit – Abfragen über den Vertrag statt doppeltem Index |
-| **Determinismus** | offen | Plattformübergreifend nur mit festgelegter Mathematik (17.2). Rapier bietet dafür ein eigenes Feature (`enhanced-determinism`) – bei der Auswahl prüfen. Parallele Physik nur mit fester Chunk-Aufteilung (ADR 0008) |
-| Snapshot/Restore | vorbereitet | Physik-Modul implementiert `Snapshot` (ADR 0010); bei Fremd-Engines (Rapier) deren Serialisierung als Abschnitt einbetten |
-| Durchtunneln schneller Objekte (CCD), Stabilität von Stapeln | offen | Aufgabe des Physik-Moduls; Invarianten (17.9) erkennen Objekte in Wänden |
-| Integrationsprofil `world.obstacle.navigation` | geplant | Abschnitt 4.2: Änderungen an Hindernissen → inkrementelle Navigation über `EventQueue`/`Revision` |
+| Fester Tick, Sub-Steps, Interpolation für die Darstellung | erledigt (2026-12-01) | Tick: `knorke-runtime`; Sub-Steps: `Settings::substeps` (ADR 0033); `Pose::lerp` mischt zwei Ticks (ADR 0034), die vorige Lage hält der Host |
+| Positionen/Geschwindigkeiten ohne Kopie austauschen | vorbereitet | Körper liegen in `Slots<Body<D>>`, lesbar über `World::bodies()`; eine `Column`-Sicht für Massen-Lesen ist offen |
+| Kollisionsereignisse (Beginn/Ende, Trigger) | erledigt (2026-12-01) | `Event::Began` mit Aufprallgeschwindigkeit und Impuls, `Event::Ended`; Sensoren mit `Event::Entered`/`Left` (ADR 0034) |
+| Kräfte, Impulse, Teleport von außen | erledigt (2026-12-01) | Methoden am Sync-Punkt und `Command<D>` (Insert, Remove, Impulse, SetVelocity, Teleport, Explode, SetGravity) |
+| **Gemeinsame Geometrie-Grundformen** (`Aabb2`, Kreis, Kapsel, Segment, Strahl + Schnitt-/Abstandstests) | erledigt (`knorke-math`, ADR 0010) | Nicht nur Physik: Navigation (Sichtlinien), Wahrnehmung (Sichtkegel, Verdeckung), Lighting (Schattenwerfer), Culling, Auswahl per Maus. Seit ADR 0033 auch `Rot2`, `Quat`, `Mat3` |
+| **Abfrage-Vertrag „Physik-Welt“** (Raycast, Shape-Cast, Überlappung) | erledigt (2026-12-01) | `World::{raycast, shape_cast, overlap, bodies_at}` in 2D und 3D über GJK und Conservative Advancement; `knorke-integration` Feature `physics`: `PhysicsQuery` hinter `knorke-collision::Query` (ADR 0034) |
+| Gemeinsamer Raum-Index (Breitphase) | teilweise | `knorke-physics`: Sweep-and-Prune auf der ersten Achse, jeden Schritt neu sortiert (deterministisch). Bei vielen Körpern mit gleicher x-Lage (hohe Türme) quadratisch; Gitter oder BVH mit 17.1 |
+| **Determinismus** | erledigt (2026-12-01) | Eigene Umsetzung ohne Winkelfunktionen im Schritt; Fingerprint `determinism_physics` (2D und 3D) eingefroren, Debug = Release, Serial = Rayon = ScopedThreads. Paralleler Solver (Inseln oder Graph-Färbung in festen Chunks) offen |
+| Snapshot/Restore | erledigt (2026-12-01) | `World<D>: Snapshot` mit Körpern, Schlafzustand und Kontakt-Cache samt Warm-Start- und Rollimpulsen; Replay-Test 2D/3D (aufnehmen → verify → seek) |
+| Durchtunneln schneller Objekte (CCD), Stabilität von Stapeln | erledigt gegen statische Körper (2026-12-01) | Spekulative Kontakte (ADR 0033) plus Sweep gegen statische Körper für Körper, die weiter als ihre halbe dünnste Breite kommen (ADR 0034): Kugel 0,05 m mit 400 m/s bleibt vor einer 0,02 m Platte. Offen: schnelle bewegte Körper untereinander (Grenze aus ADR 0033 bleibt) |
+| Integrationsprofil `world.obstacle.navigation` | geplant | Abschnitt 4.2: Änderungen an Hindernissen → inkrementelle Navigation über `EventQueue`/`Revision`. Rasterwände als statische Körper: `World2::insert_cells` (ADR 0034) |
+| **Figurensteuerung** (move-and-slide, Stufen, Neigung, Bodenkontakt) | erledigt (2026-12-01) | `World::move_character`/`drive_character` für kinematische Körper, 2D und 3D (ADR 0034). Offen: Mitfahren auf bewegten Plattformen |
+| Rollwiderstand | erledigt (2026-12-01) | `BodyDesc::rolling_resistance`, Winkelreibung nach Box2D v3.1; ohne ihn rollen Kugeln ewig |
+| Explosion nach Angriffsfläche und mit Verdeckung | teilweise | Verdeckung durch statische Körper erledigt (`Explosion::occluded`, ADR 0034); Skalierung nach Angriffsfläche offen |
+| Gelenke (Scharnier, Abstand, Feder), Ragdolls | teilweise | Erledigt (ADR 0034): Greifen (Tragen, Werfen), Abstand als Stab, Seil, Feder. Offen: Scharnier mit Winkelgrenzen und Motor, Ragdolls |
+| Konvexe Hüllen und Dreiecksnetze in 3D | offen | Für Level-Geometrie aus Meshes (ADR 0028); heute nur Kugel, Kapsel, Quader |
+| Prüfweg Rapier | offen | Prototyp gegen dieselben vier Prüfungen (Fingerprint auf zwei Architekturen, Snapshot-Roundtrip mitten im Stapel, Allokationsvertrag, Messung) |
+| Physik im Hof (erstes Spiel) | offen | Geworfener Stein in 2.5D lockt Wachen (Aufprall-Ereignis → Geräusch); Verbraucher in `knorke-stealth` oder einem Beispiel |
+| Klebecode Physik → Audio und Wahrnehmung | offen | Aufprall-Ereignis nach Stärke als Klang und als Lärm für die Wahrnehmung, in `knorke-integration` |
+| Gemeinsamer Raum-Index für Abfragen und Breitphase | offen | Heute ein Bounds-Test je Körper pro Abfrage; BVH oder Raster mit 17.1 |
 
 ### 17.9 Automatische Bug- und Glitch-Erkennung
 

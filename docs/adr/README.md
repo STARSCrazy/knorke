@@ -37,3 +37,5 @@ Bindend für alle Änderungen (`CLAUDE.md`). Neue Grundsatzentscheidung → neue
 | [0030](0030-querschnitts-konventionen.md) | Querschnitts-Konventionen: Fehler, Codes, Snapshot vs. `SnapshotValue`, Features, Farben, Hash, Determinismus in Mischcrates | angenommen 2026-11-30 (Entscheidung an Claude delegiert) |
 | [0031](0031-spielwelt-und-profile.md) | Spielwelt und Profile: Figuren in `Slots`, Spiel als eigene Crate (`knorke-stealth`), Profil-Vertrag `knorke-game` | angenommen 2026-11-30 (Entscheidung an Claude delegiert), Schritte 1–4 umgesetzt |
 | [0032](0032-koordinatenraeume-und-raster.md) | Koordinatenräume und Raster: `GridFrame` als einzige Abbildung Raster ↔ Welt, `At` an Raumgrenzen | angenommen 2026-11-30 |
+| [0033](0033-starrkoerper-physik.md) | Starrkörper-Physik: `knorke-physics`, ein Solver für 2D und 3D (2.5D = 3D), Snapshot mit Warm-Start-Cache, Befehle und Ereignisse | angenommen 2026-12-01 |
+| [0034](0034-physik-abfragen-gelenke-figur.md) | Physik-Abfragen (GJK, Casts), Sensoren, CCD gegen statische Körper, Figurensteuerung, Gelenke (Greifen, Seil, Stab, Feder) | angenommen 2026-12-01 |

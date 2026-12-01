@@ -17,8 +17,8 @@
 #![allow(unsafe_code)]
 
 use crate::{
-    Aabb2, Affine2, At, Capsule2, Circle, GridFrame, IVec2, IVec3, LinearRgba, Mat4, Ray2,
-    Segment2, Space, Srgba8, Transform2, Vec2, Vec3, Vec4,
+    Aabb2, Affine2, At, Capsule2, Circle, GridFrame, IVec2, IVec3, LinearRgba, Mat3, Mat4, Quat,
+    Ray2, Rot2, Segment2, Space, Srgba8, Transform2, Vec2, Vec3, Vec4,
 };
 use bytemuck::{Pod, Zeroable};
 use core::mem::{align_of, offset_of, size_of};
@@ -64,6 +64,9 @@ pod! {
     IVec3 { x: i32, y: i32, z: i32 } => 12, 4;
     Affine2 { x_axis: Vec2, y_axis: Vec2, translation: Vec2 } => 24, 4;
     Mat4 { cols: [Vec4; 4] } => 64, 4;
+    Mat3 { cols: [Vec3; 3] } => 36, 4;
+    Quat { x: f32, y: f32, z: f32, w: f32 } => 16, 4;
+    Rot2 { c: f32, s: f32 } => 8, 4;
     LinearRgba { r: f32, g: f32, b: f32, a: f32 } => 16, 4;
     Srgba8 { r: u8, g: u8, b: u8, a: u8 } => 4, 1;
     Aabb2 { min: Vec2, max: Vec2 } => 16, 4;

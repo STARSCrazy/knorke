@@ -380,6 +380,7 @@ const RULES: &[Rule] = &[
             "knorke-navigation",
             "knorke-perception",
             "knorke-collision",
+            "knorke-physics",
             "knorke-render",
             "knorke-lighting",
             "knorke-light2d",
@@ -438,6 +439,41 @@ const RULES: &[Rule] = &[
         except: &[],
         through: &[],
         why: "domain modules stay independent; knorke-integration joins them to collision (ADR 0001, ADR 0026)",
+    },
+    // ADR 0033: rigid-body physics is a module like collision; integration and games use it.
+    Rule {
+        from: &["knorke-physics"],
+        to: &["*"],
+        except: &[
+            "knorke-physics",
+            "knorke-types",
+            "knorke-math",
+            "knorke-observe",
+            "bytemuck",
+            "mint",
+            "libm",
+        ],
+        through: &[],
+        why: "physics knows only contracts, math and observe: no collision grid, AI, scene or GPU (ADR 0033)",
+    },
+    Rule {
+        from: &[
+            "knorke-types",
+            "knorke-math",
+            "knorke-observe",
+            "knorke-replay",
+            "knorke-runtime",
+            "knorke-exec",
+            "knorke-grid",
+            "knorke-ai",
+            "knorke-navigation",
+            "knorke-perception",
+            "knorke-collision",
+        ],
+        to: &["knorke-physics"],
+        except: &[],
+        through: &[],
+        why: "domain modules stay independent of physics; knorke-integration joins them (ADR 0001, ADR 0033)",
     },
     // Foundation crates: every module depends on them, so their dependency trees are
     // closed lists (ADR 0006). Adding an entry needs an ADR change.
@@ -1067,6 +1103,31 @@ mod tests {
         assert!(
             v.iter()
                 .any(|l| l.starts_with("knorke-collision -> knorke-grid")),
+            "{v:?}"
+        );
+    }
+
+    #[test]
+    fn physics_stays_a_plain_module() {
+        // knorke-collision -> knorke-physics and knorke-physics -> knorke-collision are
+        // forbidden.
+        let m = meta(
+            &["knorke-collision", "knorke-physics"],
+            vec![
+                node("knorke-collision", &[("knorke-physics", "normal")]),
+                node("knorke-physics", &[("knorke-collision", "normal")]),
+            ],
+            &["knorke-collision", "knorke-physics"],
+        );
+        let v = violations(&m);
+        assert!(
+            v.iter()
+                .any(|l| l.starts_with("knorke-collision -> knorke-physics")),
+            "{v:?}"
+        );
+        assert!(
+            v.iter()
+                .any(|l| l.starts_with("knorke-physics -> knorke-collision")),
             "{v:?}"
         );
     }

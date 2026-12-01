@@ -8,6 +8,8 @@
 //!   (`knorke-lighting`), profile `scene.render.lighting` (ADR 0013).
 //! - feature `gpu` (not in `default`): [`light2d`], the pass plan of `knorke-light2d` followed
 //!   by the post pass of `knorke-post` on the host's GPU device (ADR 0014, ADR 0017).
+//! - feature `physics` (not in `default`): [`physics`], a 2D physics world behind the
+//!   collision query contract of `knorke-collision` (ADR 0026, ADR 0034).
 //!
 //! ## AI (feature `ai`)
 //!
@@ -37,6 +39,8 @@ pub mod layers;
 pub mod light2d;
 #[cfg(feature = "gpu")]
 pub mod medium;
+#[cfg(feature = "physics")]
+pub mod physics;
 #[cfg(feature = "pixel")]
 pub mod pixel;
 #[cfg(feature = "gpu")]
