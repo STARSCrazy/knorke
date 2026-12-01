@@ -335,6 +335,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "knorke-nav-c"
+version = "0.0.1"
+dependencies = [
+ "knorke-ai",
+ "knorke-contract-tests",
+ "knorke-navigation",
+ "knorke-observe",
+ "knorke-types",
+]
+
+[[package]]
 name = "knorke-navigation"
 version = "0.0.1"
 dependencies = [

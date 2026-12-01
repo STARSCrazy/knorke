@@ -30,6 +30,7 @@ members = [
     "crates/knorke-game",
     "crates/knorke-stealth",
     "bindings/knorke-pixel-c",
+    "bindings/knorke-nav-c",
     "tests/contracts",
     "xtask",
 ]

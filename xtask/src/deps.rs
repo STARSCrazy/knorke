@@ -323,6 +323,32 @@ const RULES: &[Rule] = &[
         through: &[],
         why: "the C interface is an edge package for C hosts; nothing in the workspace depends on it (ADR 0024)",
     },
+    // ADR 0035: the navigation C interface for Syndicate is an edge package and stays headless.
+    Rule {
+        from: &["*"],
+        to: &["knorke-nav-c"],
+        except: &["knorke-nav-c"],
+        through: &[],
+        why: "the navigation C interface is an edge package for C hosts; nothing in the workspace depends on it (ADR 0035)",
+    },
+    Rule {
+        from: &["knorke-nav-c"],
+        to: &["*"],
+        except: &[
+            "knorke-nav-c",
+            "knorke-navigation",
+            "knorke-ai",
+            "knorke-grid",
+            "knorke-observe",
+            "knorke-types",
+            "knorke-math",
+            "bytemuck",
+            "mint",
+            "libm",
+        ],
+        through: &[],
+        why: "the navigation C interface links path search and decisions only: no SDL, GPU or other modules (ADR 0035)",
+    },
     // ADR 0025: text is presentation; simulation and foundations never show it.
     Rule {
         from: &[

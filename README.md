@@ -41,6 +41,7 @@ Rust-first, agent-native, kompositionelle Game Engine. Fachmodule (Rendering, Be
 | `knorke-replay` | Replays: Aufzeichnung, Verifikation mit abweichendem Tick und Modul, Sprung zu Tick, Flight Recorder, Minimierung fehlerauslösender Commands |
 | `knorke-exec` | Executoren für `Parallel` auf Host-Seite: `Rayon` (Work-Stealing, Standard), `ScopedThreads` (ohne Abhängigkeit, nur für grobe Arbeit) |
 | `knorke-pixel-c` (`bindings/`) | C-Schnittstelle des Pixel-Renderers, Ersatz für `pixelraum.h`; Randpaket, nichts im Workspace hängt davon ab (ADR 0024) |
+| `knorke-nav-c` (`bindings/`) | C-Schnittstelle für Wegsuche und Entscheidungen (`knorke_nav.dll`, `sx_*` wie `sagax.h`), Ersatz für `sagax.dll` in Syndicate; Randpaket (ADR 0035) |
 | `knorke-contract-tests` | crate-übergreifende Vertragstests (kein Kopieren, 0 Allokationen, Layouts), nicht ausgeliefert |
 | `xtask` | Repo-Automatisierung, nicht ausgeliefert |
 

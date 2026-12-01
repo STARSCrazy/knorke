@@ -39,3 +39,4 @@ Bindend für alle Änderungen (`CLAUDE.md`). Neue Grundsatzentscheidung → neue
 | [0032](0032-koordinatenraeume-und-raster.md) | Koordinatenräume und Raster: `GridFrame` als einzige Abbildung Raster ↔ Welt, `At` an Raumgrenzen | angenommen 2026-11-30 |
 | [0033](0033-starrkoerper-physik.md) | Starrkörper-Physik: `knorke-physics`, ein Solver für 2D und 3D (2.5D = 3D), Snapshot mit Warm-Start-Cache, Befehle und Ereignisse | angenommen 2026-12-01 |
 | [0034](0034-physik-abfragen-gelenke-figur.md) | Physik-Abfragen (GJK, Casts), Sensoren, CCD gegen statische Körper, Figurensteuerung, Gelenke (Greifen, Seil, Stab, Feder) | angenommen 2026-12-01 |
+| [0035](0035-c-schnittstelle-navigation-syndicate.md) | C-Schnittstelle für Wegsuche und Entscheidungen (Ersatz für `sagax.dll` in Syndicate): `knorke-nav-c` | angenommen 2026-12-01 (Auftrag an Claude), umgesetzt |
