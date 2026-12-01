@@ -11,6 +11,8 @@ publish = false
 knorke-types = { workspace = true }
 knorke-math = { workspace = true }
 knorke-replay = { workspace = true }
+# Shared physics scenes (`physics_scene`) of the physics contracts and benchmark.
+knorke-physics = { workspace = true }
 # Golden PNGs of the parity tests (`parity::load_png_rgba8`).
 png = { workspace = true }
 
@@ -54,4 +56,8 @@ harness = false
 
 [[bench]]
 name = "audio"
+harness = false
+
+[[bench]]
+name = "physics"
 harness = false

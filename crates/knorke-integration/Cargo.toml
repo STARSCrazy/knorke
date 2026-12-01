@@ -21,6 +21,8 @@ knorke-exec = { workspace = true, optional = true }
 knorke-gpu = { workspace = true, optional = true }
 knorke-light2d = { workspace = true, optional = true }
 knorke-post = { workspace = true, optional = true }
+knorke-collision = { workspace = true, optional = true }
+knorke-physics = { workspace = true, optional = true }
 
 [features]
 default = ["ai", "pixel"]
@@ -28,6 +30,8 @@ ai = ["dep:knorke-ai", "dep:knorke-grid", "dep:knorke-navigation", "dep:knorke-o
 pixel = ["dep:knorke-math", "dep:knorke-render", "dep:knorke-lighting", "dep:knorke-exec"]
 # GPU 2D light: the pass plan of knorke-light2d and the post pass of knorke-post (not in default).
 gpu = ["dep:knorke-gpu", "dep:knorke-math", "dep:knorke-light2d", "dep:knorke-post", "knorke-light2d/gpu", "knorke-post/gpu"]
+# Physics behind the collision query contract (ADR 0026 point 7, ADR 0034); not in default.
+physics = ["dep:knorke-collision", "dep:knorke-physics", "dep:knorke-math"]
 # `gpu` with SDL3 built from source and linked statically (needs CMake), as in knorke-gpu.
 sdl-build-static = ["gpu", "knorke-gpu/sdl-build-static"]
 

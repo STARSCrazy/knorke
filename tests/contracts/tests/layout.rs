@@ -2,7 +2,8 @@
 //! A change here is a breaking change of the data contracts (ADR 0006).
 
 use knorke_math::{
-    Affine2, At, IVec2, IVec3, LinearRgba, Mat4, Screen, Srgba8, Tile, Vec2, Vec3, Vec4, World2,
+    Affine2, At, IVec2, IVec3, LinearRgba, Mat3, Mat4, Quat, Rot2, Screen, Srgba8, Tile, Vec2,
+    Vec3, Vec4, World2,
 };
 use knorke_types::{Handle, Tick};
 use std::mem::{align_of, offset_of, size_of};
@@ -24,6 +25,11 @@ fn math_layouts() {
     assert_eq!(size_of::<Affine2>(), 24);
     assert_eq!(offset_of!(Affine2, translation), 16);
     assert_eq!(size_of::<Mat4>(), 64);
+    assert_eq!(
+        (size_of::<Mat3>(), size_of::<Quat>(), size_of::<Rot2>()),
+        (36, 16, 8)
+    );
+    assert_eq!((offset_of!(Quat, w), offset_of!(Rot2, s)), (12, 4));
     assert_eq!((size_of::<LinearRgba>(), size_of::<Srgba8>()), (16, 4));
     assert_eq!(offset_of!(Srgba8, a), 3);
 }

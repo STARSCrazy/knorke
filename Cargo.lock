@@ -215,6 +215,7 @@ dependencies = [
  "knorke-light2d",
  "knorke-math",
  "knorke-observe",
+ "knorke-physics",
  "knorke-post",
  "knorke-render",
  "knorke-replay",
@@ -287,6 +288,7 @@ name = "knorke-integration"
 version = "0.0.1"
 dependencies = [
  "knorke-ai",
+ "knorke-collision",
  "knorke-contract-tests",
  "knorke-exec",
  "knorke-gpu",
@@ -297,6 +299,7 @@ dependencies = [
  "knorke-navigation",
  "knorke-observe",
  "knorke-perception",
+ "knorke-physics",
  "knorke-post",
  "knorke-render",
  "knorke-types",
@@ -356,6 +359,18 @@ dependencies = [
  "knorke-observe",
  "knorke-replay",
  "knorke-types",
+]
+
+[[package]]
+name = "knorke-physics"
+version = "0.0.1"
+dependencies = [
+ "knorke-exec",
+ "knorke-math",
+ "knorke-observe",
+ "knorke-replay",
+ "knorke-types",
+ "png",
 ]
 
 [[package]]

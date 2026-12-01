@@ -1,0 +1,23 @@
+[package]
+name = "knorke-physics"
+description = "Rigid-body physics for the Knorke Engine in 2D and 3D (2.5D is 3D): throwing, dropping, stacking and explosions, deterministic, with snapshots, commands and contact events (ADR 0033)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+knorke-types = { workspace = true }
+knorke-math = { workspace = true }
+# Probes, inspection and invariants (ADR 0007, 0010); no_std without features.
+knorke-observe = { workspace = true }
+
+[dev-dependencies]
+knorke-observe = { workspace = true, features = ["std"] }
+knorke-replay = { workspace = true }
+knorke-exec = { workspace = true }
+png = { workspace = true }
+
+[lints]
+workspace = true
