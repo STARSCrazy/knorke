@@ -14,6 +14,7 @@
 mod support;
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use knorke_gpu::test_support::{any_device, sampled_rgba8};
 use knorke_gpu::{Device, Gpu, LiveCounter};
@@ -663,6 +664,142 @@ fn syndicate_fill_variants() {
             mean(&c),
             mean(&k) / mean(&c)
         );
+    }
+}
+
+/// The cell of the fill `syndicate_fill_penumbra` looks at (a [`Remap`] captures nothing).
+static OWN_CELL: AtomicUsize = AtomicUsize::new(usize::MAX);
+
+/// The fills' source size (96 as dumped, 0) over the dumped grid and over grids without the
+/// street slab (2/1, 90 % of the cells), for the whole frame and for single fills
+/// (`KNORKE_LIGHT`, default 10).
+#[test]
+fn syndicate_fill_penumbra() {
+    let (Some(dir), Some(chiaro)) = (
+        std::env::var_os("KNORKE_FRAME_DUMP").map(PathBuf::from),
+        support::chiaro_api(),
+    ) else {
+        eprintln!("skipped: KNORKE_FRAME_DUMP or KNORKE_CHIARO_DLL not set");
+        return;
+    };
+    let Some(device) = any_device() else {
+        return;
+    };
+    let dump = Dump::load(&dir);
+    let index = std::env::var("KNORKE_LIGHT").map_or(10, |v| v.parse().expect("KNORKE_LIGHT"));
+    let sized = |lights: &[ChiLightDesc], size: f32| -> Vec<ChiLightDesc> {
+        lights
+            .iter()
+            .map(|d| {
+                let mut d = *d;
+                if is_fill(&d) {
+                    d.source_size = size;
+                }
+                d
+            })
+            .collect()
+    };
+    let remapped = |remap: Remap| Grid {
+        remap: Some(remap),
+        ..FULL_GRID
+    };
+    let grids: [(&str, Grid); 4] = [
+        ("dumped grid", FULL_GRID),
+        (
+            "slab removed",
+            remapped(|_, t, b, o| {
+                if (t, b) == (2, 1) {
+                    (0, 0, o)
+                } else {
+                    (t, b, o)
+                }
+            }),
+        ),
+        (
+            "slab and housings removed",
+            remapped(|_, t, b, o| match (t, b) {
+                (2, 1) | (10, 9) => (0, 0, o),
+                _ => (t, b, o),
+            }),
+        ),
+        (
+            "housings removed",
+            remapped(|_, t, b, o| {
+                if (t, b) == (10, 9) {
+                    (0, 0, o)
+                } else {
+                    (t, b, o)
+                }
+            }),
+        ),
+    ];
+    // Knorke's lamp with a size is upright too (height +- size): at 1144 its upper half lies in
+    // the housings (10/9, from 1152). Lowered by the size, it ends at their base.
+    let lowered: Vec<ChiLightDesc> = dump
+        .lights
+        .iter()
+        .map(|d| {
+            let mut d = *d;
+            if is_fill(&d) {
+                d.height -= d.source_size;
+            }
+            d
+        })
+        .collect();
+    let lowered_k = mean_rgb(&render(support::api(), &device, &dump, &lowered, FULL_GRID));
+    let lowered_c = mean_rgb(&render(chiaro, &device, &dump, &lowered, FULL_GRID));
+    eprintln!(
+        "penumbra frame fills lowered by their size: knorke {:.2} chiaro {:.2} (k/c {:.3})",
+        lowered_k.iter().sum::<f64>() / 3.0,
+        lowered_c.iter().sum::<f64>() / 3.0,
+        ratio(lowered_k, lowered_c)
+    );
+    // The single fill's own cell (no rotation in the dump), for "own housing removed".
+    let fill = dump.lights[index];
+    let g = dump.grid;
+    let cell = ((fill.y - g.y) / g.cell_size[1]) as usize * g.columns as usize
+        + ((fill.x - g.x) / g.cell_size[0]) as usize;
+    OWN_CELL.store(cell, Ordering::Relaxed);
+    let own: (&str, Grid) = (
+        "own housing removed",
+        remapped(|i, t, b, o| {
+            if i == OWN_CELL.load(Ordering::Relaxed) && (t, b) == (10, 9) {
+                (0, 0, o)
+            } else {
+                (t, b, o)
+            }
+        }),
+    );
+    for (scope, lights) in [
+        ("frame", dump.lights.clone()),
+        ("fill", vec![dump.lights[index]]),
+    ] {
+        let mut grids = grids.to_vec();
+        if scope == "fill" {
+            grids.push(own);
+        }
+        for (grid_name, grid) in grids {
+            let mut means = Vec::new();
+            for size in [96.0, 0.0] {
+                let l = sized(&lights, size);
+                let k = mean_rgb(&render(support::api(), &device, &dump, &l, grid));
+                let c = mean_rgb(&render(chiaro, &device, &dump, &l, grid));
+                means.push((k, c));
+            }
+            let sum = |m: [f64; 3]| m.iter().sum::<f64>() / 3.0;
+            let ((k96, c96), (k0, c0)) = (means[0], means[1]);
+            eprintln!(
+                "penumbra {scope} {grid_name}: size 96 knorke {:.2} chiaro {:.2} (k/c {:.3}); size 0 knorke {:.2} chiaro {:.2} (k/c {:.3}); 96/0 knorke {:.3} chiaro {:.3}",
+                sum(k96),
+                sum(c96),
+                ratio(k96, c96),
+                sum(k0),
+                sum(c0),
+                ratio(k0, c0),
+                ratio(k96, k0),
+                ratio(c96, c0)
+            );
+        }
     }
 }
 

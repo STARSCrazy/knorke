@@ -113,3 +113,26 @@ Hardware: AMD Radeon RX 6700 XT, Windows 11, Vulkan. Dump `D:/AIPC/syndicate-kno
 
 Syndicates Bildschirmfotos (Spielfläche 768 × 720): k [31,7; 31,0; 23,6], c [49,7; 47,7; 35,3], k/c 0,651 – das Nachspiel vorher [31,8; 31,1; 23,7] gegen [49,7; 47,8; 35,4]. Zeiten (`gpu_lightrow_probe`, `KNORKE_PROBE_FRAMES=200`, `KNORKE_PROBE_RUNS=5`, Median in µs, vorher → nachher, Fälle mit Neubau in jedem Frame): hart normal 293,0 → 288,1, hart letzte Ebene 716,0 → 724,7, weich normal 690,5 → 696,3, weich letzte Ebene 1086,4 → 1160,6, viele hart 2716,0 → 2694,7, weit hart 1369,9 → 1330,2, weit weich 1643,3 → 1576,0. Die Maschine rauschte an diesem Tag stark (Fälle ohne Zeilenbau, z. B. Sonnenkarten, schwankten um bis zu ±60 %); ein Unterschied ist nicht belegt. SPIR-V von `lightrow_build.frag` 26 → 35 KB, DXIL 15 → 19 KB.
 
+
+### Halbschatten der Fülllichter gegen Chiaro (2026-12-02, Worktree `penumbra`)
+
+Plan 17.17, Befund „Halbschatten der Fülllichter dunkler als Chiaro“. AMD Radeon RX 6700 XT, Windows 11, Vulkan, Release, Stand `main` (`6a3d3dc`, ohne die zweite Zeilenseite aus `rows2`). Dump `frame-dump2/t03652`, `Chiaro.dll` 0.5.3 aus Syndicate, Test `syndicate_fill_penumbra` (`bindings/knorke-light2d-c/tests/frame_dump.rs`; `KNORKE_LIGHT` wählt das einzelne Fülllicht, Vorgabe 10). Mittel nur über RGB; „96/0“ = Bild mit Quellgröße 96 durch Bild mit Größe 0 derselben Bibliothek, nur die Fülllichter (Falloff 1, Größe 96) geändert.
+
+| Umfang, Raster | Knorke 96 | Chiaro 96 | k/c 96 | k/c 0 | 96/0 Knorke | 96/0 Chiaro |
+|---|---|---|---|---|---|---|
+| Frame, wie gespeichert | 33,04 | 43,53 | 0,759 | 0,866 | 0,877 | 1,000 |
+| Frame, Straßenplatte (2/1) entfernt | 35,39 | 41,77 | 0,847 | 0,952 | 0,874 | 0,982 |
+| Frame, Platte und Gehäuse (10/9) entfernt | 41,69 | 40,85 | 1,021 | 0,986 | 1,000 | 0,966 |
+| Frame, Gehäuse entfernt | 40,66 | 43,20 | 0,941 | 0,937 | 1,001 | 0,997 |
+| Licht 10, wie gespeichert | 11,01 | 14,39 | 0,765 | 0,870 | 0,880 | 1,000 |
+| Licht 10, Platte entfernt | 11,73 | 13,88 | 0,845 | 0,966 | 0,871 | 0,996 |
+| Licht 10, Platte und Gehäuse entfernt | 13,64 | 13,59 | 1,004 | 0,982 | 1,001 | 0,979 |
+| Licht 10, Gehäuse entfernt | 13,42 | 14,23 | 0,943 | 0,941 | 1,000 | 0,998 |
+| Licht 10, nur das eigene Gehäuse entfernt | 13,05 | 14,39 | 0,907 | 0,901 | 1,007 | 1,000 |
+| Licht 15, wie gespeichert | 10,22 | 13,81 | 0,740 | 0,827 | 0,895 | 1,000 |
+| Licht 15, Platte entfernt | 11,16 | 13,01 | 0,858 | 0,960 | 0,891 | 0,997 |
+| Licht 15, Platte und Gehäuse entfernt | 12,75 | 12,68 | 1,005 | 0,980 | 1,001 | 0,976 |
+| Licht 15, Gehäuse entfernt | 12,47 | 13,58 | 0,918 | 0,913 | 1,000 | 0,995 |
+| Licht 15, nur das eigene Gehäuse entfernt | 11,88 | 13,80 | 0,861 | 0,854 | 1,008 | 0,999 |
+
+Lesart: Knorkes Verlust durch die Größe verschwindet ganz, sobald das eigene Gehäuse der Lampe fehlt (das aufrechte Lampenquadrat 1048–1240 ragt in 1152–1280). Chiaro bekommt erst ohne die Straßenplatte einen (kleinen) Halbschatten, weil sein Kegelterm nur außerhalb von Hindernistexeln wirkt. Fülllichter um ihre Größe tiefer (Höhe 1048, Größe 96), ganzer Frame: Knorke 37,22, Chiaro 43,04, k/c 0,865. Keine Änderung an Bibliothek oder Shadern, also keine Zeitmessung.
