@@ -35,7 +35,8 @@
 //! reports on their way, a pending plan's `active_at`, a crew seat's start time.
 //!
 //! Plain values whose every bit pattern is valid ([`Progress`](crate::memory::Progress),
-//! [`Interval`](crate::memory::Interval), [`Route`](crate::memory::Route)) have no check.
+//! [`Interval`](crate::memory::Interval), [`Streak`](crate::memory::Streak),
+//! [`Route`](crate::memory::Route)) have no check.
 //!
 //! The codes are part of the public contract: renaming one is a breaking change.
 

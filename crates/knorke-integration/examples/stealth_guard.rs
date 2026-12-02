@@ -102,6 +102,7 @@ const ALERT_CFG: AlertConfig = AlertConfig {
     hysteresis: 5,
     count: 3,
     thresholds: [20, 50, 80, 0, 0, 0, 0, 0],
+    decay_every: 0,
 };
 const AMOUNTS: AlertAmounts = AlertAmounts {
     noticed: 40,

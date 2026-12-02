@@ -245,6 +245,7 @@ fn alert_cfg(decay: u32, hold: u32, hysteresis: u32) -> AlertConfig {
         hysteresis,
         count: 3,
         thresholds,
+        decay_every: 0,
     }
 }
 
@@ -359,9 +360,137 @@ fn alertness_lowered_count_does_not_stick() {
     assert_eq!(a.update(Tick(2), &cfg), Some((1, 0)));
 }
 
+/// `decay_every`: 1 point every 4 ticks after a hold of 204 loses the first
+/// point at `stimulus + 208` and then every 4 ticks; `decay_every` 0 and 1 are
+/// the old per-tick decay.
+#[test]
+fn alertness_decays_one_step_every_n_ticks() {
+    let cfg = AlertConfig {
+        max: 140,
+        decay_per_tick: 1,
+        hold: 204,
+        decay_every: 4,
+        ..AlertConfig::default()
+    };
+    let mut a = Alertness::default();
+    a.stimulus(10, Tick(100), &cfg);
+    let value_at = |t: u64| {
+        let mut b = a;
+        b.update(Tick(t), &cfg);
+        b.value()
+    };
+    assert_eq!(value_at(100 + 207), 10);
+    assert_eq!(value_at(100 + 208), 9);
+    assert_eq!(value_at(100 + 211), 9);
+    assert_eq!(value_at(100 + 212), 8);
+    assert_eq!(value_at(100 + 208 + 4 * 9), 0);
+    // Updating every tick or only now and then gives the same values.
+    let mut each = a;
+    for t in 101..=400 {
+        each.update(Tick(t), &cfg);
+        assert_eq!(each.value(), value_at(t), "tick {t}");
+    }
+    // 0 and 1 are one step per tick.
+    for every in [0, 1] {
+        let cfg = AlertConfig {
+            decay_every: every,
+            ..cfg
+        };
+        let mut b = Alertness::default();
+        b.stimulus(10, Tick(0), &cfg);
+        b.update(Tick(205), &cfg);
+        assert_eq!(b.value(), 9);
+    }
+}
+
+/// The alarm level of Syndicate's police (`unrest.c`, `unrest_alarm_*`, revised
+/// d002042), rebuilt from its rules as the reference: points capped at 140, a
+/// frame tick counts quiet frames up to 204 and then loses 1 point every 4th
+/// frame; levels at 20, 45, 80 without hysteresis. Only the numbers come from
+/// there; `Alertness` with `hold` 204 and `decay_every` 4 gives the same points
+/// and level on every frame when an incident at frame `f` is a stimulus at `f`
+/// and the frame tick an update at its frame.
+#[test]
+fn alertness_with_decay_every_matches_a_quiet_counter() {
+    struct Alarm {
+        points: u32,
+        quiet: u32,
+    }
+    impl Alarm {
+        fn add(&mut self, p: u32) {
+            self.points = (self.points + p).min(140);
+            self.quiet = 0;
+        }
+        fn tick(&mut self) {
+            if self.quiet < 204 {
+                self.quiet += 1;
+            } else if self.points > 0 {
+                self.quiet += 1;
+                if self.quiet >= 208 {
+                    self.points -= 1;
+                    self.quiet = 204;
+                }
+            }
+        }
+        fn level(&self) -> u8 {
+            [20, 45, 80].iter().filter(|&&t| self.points >= t).count() as u8
+        }
+    }
+    let mut thresholds = [0; 8];
+    thresholds[..3].copy_from_slice(&[20, 45, 80]);
+    let cfg = AlertConfig {
+        max: 140,
+        decay_per_tick: 1,
+        hold: 204,
+        hysteresis: 0,
+        count: 3,
+        thresholds,
+        decay_every: 4,
+    };
+    // Incidents (frame, points, before the frame tick?): bursts, one during the
+    // hold, one during the decay between two steps, and long quiet stretches.
+    let incidents = [
+        (3, 6, true),
+        (3, 6, false),
+        (50, 40, false),
+        (51, 20, true),
+        (300, 12, false),
+        (520, 6, true),
+        (523, 6, false),
+        (1800, 140, true),
+        (2100, 6, false),
+    ];
+    let mut alarm = Alarm {
+        points: 0,
+        quiet: 0,
+    };
+    let mut a = Alertness::default();
+    for frame in 1..4000u64 {
+        // Before the frame tick: the incident happened at the frame before.
+        for &(f, p, before) in &incidents {
+            if f == frame && before {
+                alarm.add(p);
+                a.stimulus(p, Tick(frame - 1), &cfg);
+            }
+        }
+        alarm.tick();
+        a.update(Tick(frame), &cfg);
+        for &(f, p, before) in &incidents {
+            if f == frame && !before {
+                alarm.add(p);
+                a.stimulus(p, Tick(frame), &cfg);
+                a.update(Tick(frame), &cfg);
+            }
+        }
+        assert_eq!(a.value(), alarm.points, "frame {frame}");
+        assert_eq!(a.level(), alarm.level(), "frame {frame}");
+    }
+    assert_eq!(alarm.points, 0);
+}
+
 #[test]
 fn alert_layout_is_stable() {
-    assert_eq!(std::mem::size_of::<AlertConfig>(), 52);
+    assert_eq!(std::mem::size_of::<AlertConfig>(), 56);
     assert_eq!(std::mem::size_of::<Alertness>(), 32);
 }
 
@@ -1105,6 +1234,85 @@ fn route_in_range_inclusive() {
     assert_eq!(out, vec![1]);
 }
 
+/// `Closer` is `InRange` with `<`: the rim is out. Syndicate's guard alarm
+/// (`police_guard_hears_alarm`: `dx² + dy² < 0xc00²`, exact map units).
+#[test]
+fn route_closer_excludes_the_rim() {
+    let c = [(1, 3, 4), (2, 5, 0), (3, 4, 2), (4, 0, 0)];
+    let mut out = Vec::new();
+    route(Route::Closer(5), (0, 0), &c, Metric::Euclid, 1, &mut out);
+    assert_eq!(out, vec![3, 4]);
+    route(Route::InRange(5), (0, 0), &c, Metric::Euclid, 1, &mut out);
+    assert_eq!(out, vec![1, 2, 3, 4]);
+    route(Route::Closer(5), (0, 0), &c, Metric::Chebyshev, 1, &mut out);
+    assert_eq!(out, vec![1, 3, 4]);
+    // 0 and below reach nobody, not even the same place.
+    route(Route::Closer(0), (0, 0), &c, Metric::Euclid, 1, &mut out);
+    assert!(out.is_empty());
+    route(Route::Closer(-3), (0, 0), &c, Metric::Euclid, 1, &mut out);
+    assert!(out.is_empty());
+    let r = 0xc00;
+    let guards = [
+        (1, r - 1, 0),
+        (2, 0, r),
+        (3, 0x600, 0x600),
+        (4, -r, 0),
+        (5, 0x87f, 0x87f),
+    ];
+    route(
+        Route::Closer(r.into()),
+        (0, 0),
+        &guards,
+        Metric::Euclid,
+        1,
+        &mut out,
+    );
+    assert_eq!(out, vec![1, 3]);
+}
+
+/// `route_into` gives what `route` gives and stops at the end of `out`.
+#[test]
+fn route_into_matches_route_and_respects_room() {
+    let c = [
+        (1, -40, 3),
+        (2, -31, -31),
+        (3, 20, 0),
+        (4, -100, -17),
+        (5, 20, 0),
+    ];
+    let rules = [
+        Route::Nearest(0),
+        Route::Nearest(2),
+        Route::Nearest(9),
+        Route::InRange(3),
+        Route::Closer(3),
+        Route::All,
+        Route::To(4),
+        Route::To(6),
+    ];
+    let mut want = Vec::new();
+    for rule in rules {
+        for metric in [
+            Metric::Euclid,
+            Metric::Manhattan,
+            Metric::Chebyshev,
+            Metric::Hex,
+        ] {
+            route(rule, (10, 5), &c, metric, 16, &mut want);
+            let mut out = [0u32; 5];
+            let n = route_into(rule, (10, 5), &c, |c| *c, metric, 16, &mut out);
+            assert_eq!(&out[..n], &want[..], "{rule:?} {metric:?}");
+            let mut short = [0u32; 2];
+            let n = route_into(rule, (10, 5), &c, |c| *c, metric, 16, &mut short);
+            assert_eq!(
+                &short[..n],
+                &want[..want.len().min(2)],
+                "{rule:?} {metric:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn route_all_and_to() {
     let c = [(7, 0, 0), (3, 9, 9), (5, -2, 1)];
@@ -1645,4 +1853,109 @@ fn message_traced_calls_match_the_plain_ones() {
     }
     assert!(t.offered() > 0);
     assert_eq!(o.offered(), 0);
+}
+
+/// `Streak` with a window of 255 and "give up at 3" (Syndicate's
+/// `police_lost_rules` in `tests/view_test.c`, revised d002042, as test values).
+#[test]
+fn streak_counts_events_in_a_row_within_the_window() {
+    const WINDOW: u32 = 255;
+    let mut s = Streak::default();
+    // give up = the third in a row; then it starts again.
+    let note = |s: &mut Streak, subject, t| {
+        let gave_up = s.note(subject, Tick(t), WINDOW) >= 3;
+        if gave_up {
+            s.reset();
+        }
+        gave_up
+    };
+    assert!(!s.recent(7, Tick(100), WINDOW));
+    assert!(!note(&mut s, 7, 100));
+    assert!(s.recent(7, Tick(101), WINDOW));
+    assert!(!s.recent(8, Tick(101), WINDOW));
+    assert!(!s.recent(7, Tick(100 + 255), WINDOW));
+    assert!(!note(&mut s, 7, 200));
+    assert!(note(&mut s, 7, 300));
+    assert!(!note(&mut s, 7, 310));
+    assert!(!note(&mut s, 8, 320));
+    assert!(!note(&mut s, 8, 320 + 255));
+    assert!(!note(&mut s, 8, 330 + 255));
+    assert!(note(&mut s, 8, 340 + 255));
+    assert_eq!(s, Streak::default());
+}
+
+/// `supersedes` with a hold of 85 and strength as rank (Syndicate's
+/// `police_suspect_hold`, revised d002042, as test values: ranks 0 < 1 < 2).
+#[test]
+fn supersedes_holds_unless_stronger_or_old() {
+    let f = |subject, seen_at, strength| Fact {
+        subject,
+        seen_at: Tick(seen_at),
+        strength,
+        ..Fact::default()
+    };
+    const HOLD: u32 = 85;
+    assert!(supersedes(None, &f(5, 100, 0), Tick(100), HOLD));
+    assert!(!supersedes(
+        Some(&f(5, 100, 0)),
+        &f(5, 101, 1),
+        Tick(101),
+        HOLD
+    ));
+    assert!(!supersedes(
+        Some(&f(5, 100, 0)),
+        &f(6, 101, 0),
+        Tick(101),
+        HOLD
+    ));
+    assert!(!supersedes(
+        Some(&f(5, 100, 1)),
+        &f(6, 101, 1),
+        Tick(101),
+        HOLD
+    ));
+    assert!(supersedes(
+        Some(&f(5, 100, 1)),
+        &f(6, 101, 2),
+        Tick(101),
+        HOLD
+    ));
+    assert!(!supersedes(
+        Some(&f(5, 100, 2)),
+        &f(6, 101, 1),
+        Tick(101),
+        HOLD
+    ));
+    assert!(!supersedes(
+        Some(&f(5, 100, 2)),
+        &f(6, 184, 0),
+        Tick(184),
+        HOLD
+    ));
+    assert!(supersedes(
+        Some(&f(5, 100, 2)),
+        &f(6, 185, 0),
+        Tick(185),
+        HOLD
+    ));
+    // Another kind about the same subject is another fact.
+    let other_kind = Fact {
+        kind: 1,
+        ..f(5, 101, 0)
+    };
+    assert!(!supersedes(
+        Some(&f(5, 100, 2)),
+        &other_kind,
+        Tick(101),
+        HOLD
+    ));
+    assert!(supersedes(
+        Some(&f(5, 100, 0)),
+        &Fact {
+            strength: 1,
+            ..other_kind
+        },
+        Tick(101),
+        HOLD
+    ));
 }

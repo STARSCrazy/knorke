@@ -18,6 +18,7 @@ fn config() -> AlertConfig {
         hysteresis: 5,
         count: 3,
         thresholds,
+        decay_every: 0,
     }
 }
 

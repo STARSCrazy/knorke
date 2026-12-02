@@ -43,6 +43,9 @@ pub enum Route {
     /// Every candidate within this plain distance (in the metric, after the
     /// divisor), inclusive, in candidate order. Negative reaches nobody.
     InRange(i64),
+    /// Like [`InRange`](Self::InRange), but strictly closer than the
+    /// distance (`<` instead of `<=`); 0 or less reaches nobody.
+    Closer(i64),
     /// Every candidate, in order.
     All,
     /// This one id, if it is among the candidates.
@@ -78,12 +81,14 @@ pub(crate) fn dist_pos(metric: Metric, a: Pos, b: Pos) -> i128 {
 }
 
 /// Picks recipients from `candidates` `(id, x, y)` for a message sent from
-/// `origin`, writing their ids to `out` (cleared first).
+/// `origin`, writing their ids to `out` (cleared first). Reusing `out` keeps
+/// this allocation-free once it has held as many ids as there are candidates;
+/// [`route_into`] never allocates.
 ///
 /// Each axis difference is divided (truncating toward zero) by `divisor`
 /// first; a `divisor` of 0 or less counts as 1. The caller filters the
-/// candidates (team, free, ...). For [`Route::InRange`] with
-/// [`Metric::Euclid`] the squared distance is compared with `r²`.
+/// candidates (team, free, ...). For [`Route::InRange`] and [`Route::Closer`]
+/// with [`Metric::Euclid`] the squared distance is compared with `r²`.
 pub fn route(
     rule: Route,
     origin: (i32, i32),
@@ -93,48 +98,84 @@ pub fn route(
     out: &mut Vec<u32>,
 ) {
     out.clear();
+    out.resize(candidates.len(), 0);
+    let n = route_into(rule, origin, candidates, |c| *c, metric, divisor, out);
+    out.truncate(n);
+}
+
+/// [`route`] without allocating: `place` gives `(id, x, y)` of a candidate,
+/// the ids go to the front of `out` and their count is returned. At most
+/// `out.len()` ids are written, so [`Route::Nearest`] picks at most that many
+/// and the other rules stop when `out` is full; room for `candidates.len()`
+/// ids always suffices.
+pub fn route_into<T>(
+    rule: Route,
+    origin: (i32, i32),
+    candidates: &[T],
+    place: impl Fn(&T) -> (u32, i32, i32),
+    metric: Metric,
+    divisor: i32,
+    out: &mut [u32],
+) -> usize {
     let div = i64::from(divisor.max(1));
-    let dist = |x: i32, y: i32| {
+    let dist = |c: &T| {
+        let (_, x, y) = place(c);
         let dx = (i64::from(x) - i64::from(origin.0)) / div;
         let dy = (i64::from(y) - i64::from(origin.1)) / div;
         distance(metric, dx, dy)
     };
+    let mut n = 0;
+    let mut keep = |id: u32| {
+        if let Some(slot) = out.get_mut(n) {
+            *slot = id;
+            n += 1;
+        }
+    };
     match rule {
         Route::Nearest(k) => {
-            if k == 0 {
-                return;
-            }
-            let mut best: Vec<(i128, u32)> = Vec::with_capacity(k.min(candidates.len()));
-            for &(id, x, y) in candidates {
-                let d = dist(x, y);
-                // First slot with a strictly greater distance: ties stay ahead.
-                let at = best.iter().position(|b| b.0 > d).unwrap_or(best.len());
+            // Insertion into the first `k` slots, holding candidate indices so the
+            // distances need no buffer; a tie stays behind the earlier candidate.
+            let k = k.min(out.len());
+            let mut picked = 0;
+            for (i, c) in candidates.iter().enumerate() {
+                let d = dist(c);
+                let mut at = picked;
+                while at > 0 && dist(&candidates[out[at - 1] as usize]) > d {
+                    at -= 1;
+                }
                 if at < k {
-                    best.insert(at, (d, id));
-                    best.truncate(k);
+                    let end = picked.min(k - 1);
+                    out.copy_within(at..end, at + 1);
+                    out[at] = i as u32;
+                    picked = (picked + 1).min(k);
                 }
             }
-            out.extend(best.iter().map(|b| b.1));
+            for slot in &mut out[..picked] {
+                *slot = place(&candidates[*slot as usize]).0;
+            }
+            return picked;
         }
-        Route::InRange(r) => {
-            if r < 0 {
-                return;
+        Route::InRange(r) | Route::Closer(r) => {
+            let strict = matches!(rule, Route::Closer(_));
+            if r < 0 || (strict && r == 0) {
+                return 0;
             }
             let limit = limit(metric, r);
-            out.extend(
-                candidates
-                    .iter()
-                    .filter(|&&(_, x, y)| dist(x, y) <= limit)
-                    .map(|c| c.0),
-            );
+            for c in candidates {
+                let d = dist(c);
+                if d < limit || (!strict && d == limit) {
+                    keep(place(c).0);
+                }
+            }
         }
-        Route::All => out.extend(candidates.iter().map(|c| c.0)),
+        Route::All => candidates.iter().for_each(|c| keep(place(c).0)),
         Route::To(id) => {
-            if candidates.iter().any(|c| c.0 == id) {
-                out.push(id);
+            if candidates.iter().any(|c| place(c).0 == id) {
+                keep(id);
             }
         }
     }
+    n
 }
 
 /// A routing rule, e.g. inside a host's command or order. `Nearest` saves its count as u64.
@@ -150,6 +191,10 @@ impl knorke_types::SnapshotValue for Route {
                 w.put(&r);
             }
             Route::All => w.put(&2u8),
+            Route::Closer(r) => {
+                w.put(&4u8);
+                w.put(&r);
+            }
             Route::To(id) => {
                 w.put(&3u8);
                 w.put(&id);
@@ -166,6 +211,7 @@ impl knorke_types::SnapshotValue for Route {
             1 => Route::InRange(r.get()?),
             2 => Route::All,
             3 => Route::To(r.get()?),
+            4 => Route::Closer(r.get()?),
             _ => return Err(SnapshotError::Invalid("knorke.ai: route rule")),
         })
     }

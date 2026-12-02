@@ -47,11 +47,15 @@ fn plain_values_round_trip() {
     let mut i = Interval::default();
     i.mark(Tick(17));
     assert_eq!(load::<Interval>(&save(&i)).unwrap(), i);
+    let mut st = Streak::default();
+    st.note(4, Tick(10), 5);
+    assert_eq!(load::<Streak>(&save(&st)).unwrap(), st);
     for rule in [
         Route::Nearest(3),
         Route::InRange(-4),
         Route::All,
         Route::To(8),
+        Route::Closer(5),
     ] {
         assert_eq!(load::<Route>(&save(&rule)).unwrap(), rule);
     }
@@ -63,7 +67,7 @@ fn plain_values_round_trip() {
     ] {
         assert_eq!(load::<Metric>(&save(&m)).unwrap(), m);
     }
-    assert!(load::<Route>(&[4]).is_err());
+    assert!(load::<Route>(&[5]).is_err());
     assert!(load::<Metric>(&[4]).is_err());
 }
 
@@ -376,6 +380,8 @@ fn value_bytes_are_pinned() {
         GoalGuessConfig { beta: 1, unit: 2, forget: 3 } => "010000000200000003000000",
         Interval { last: Tick(4), started: 1 } => "040000000000000001",
         Progress { best: -5, since: Tick(6), started: 1 } => "fbffffff060000000000000001",
+        Streak { subject: 7, count: 2, last: Tick(9) } => "07000000020000000900000000000000",
+        Route::Closer(5) => "040500000000000000",
         Metric::Euclid => "00",
         Metric::Manhattan => "01",
         Metric::Chebyshev => "02",

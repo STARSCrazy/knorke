@@ -12,6 +12,10 @@
 //! - [`Timers`]: ids that count as "on" for a while (ignore a target, no
 //!   alarm again).
 //! - [`Interval`]: "do this every N ticks".
+//! - [`Streak`]: events about one subject in a row, each within a window of
+//!   the last ("lost the same target three times lately").
+//! - [`supersedes`]: whether a new fact takes the place of a held one (kept
+//!   for a minimum time unless the new one is stronger).
 //! - [`Alertness`]: a value with levels that rises and decays.
 //! - [`GoalGuess`]: where the one I watch is heading, from the steps I saw
 //!   (Bayes over candidate goals).
@@ -40,6 +44,7 @@ mod knowledge;
 mod messages;
 mod progress;
 mod route;
+mod streak;
 mod timers;
 
 #[cfg(test)]
@@ -61,13 +66,15 @@ pub use goal_guess::{
 pub use interval::Interval;
 pub use knowledge::{
     Evict, Fact, Knowledge, KnowledgeTrace, SOURCE_HEARD, SOURCE_OWN, SOURCE_TOLD, check_knowledge,
+    supersedes,
 };
 pub use messages::{
     Inbox, Message, MessageTrace, Outbox, Refused, arrival, check_inbox, check_outbox,
 };
 pub use progress::Progress;
-pub use route::{Distance, Metric, Route, distance, route};
+pub use route::{Distance, Metric, Route, distance, route, route_into};
 pub(crate) use route::{dist_pos, limit};
+pub use streak::Streak;
 pub use timers::{Timers, TimersTrace, check_timers};
 
 pub use knorke_grid::Pos;

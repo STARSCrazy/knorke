@@ -206,6 +206,7 @@ dependencies = [
 name = "knorke-contract-tests"
 version = "0.0.1"
 dependencies = [
+ "knorke-ai",
  "knorke-audio",
  "knorke-collision",
  "knorke-exec",

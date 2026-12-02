@@ -86,7 +86,7 @@ fn struct_sizes_match_the_header() {
 
 #[test]
 fn version_and_default_rules_match_sagax() {
-    assert_eq!(sx_api_version(), 16);
+    assert_eq!(sx_api_version(), 17);
     let mut r = SxRules::default();
     // SAFETY: `r` is valid for writing; NULL is allowed and refused.
     unsafe {

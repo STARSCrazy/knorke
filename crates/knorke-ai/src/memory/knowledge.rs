@@ -435,6 +435,22 @@ impl Knowledge {
     }
 }
 
+/// Whether `candidate` takes the place of `held` in a slot that keeps one fact
+/// (a [`Knowledge`] of capacity 1, "my current target"): always if nothing is
+/// held, never for the same `(subject, kind)` (refresh that one instead), and
+/// otherwise only once `held` is at least `hold` old (`now.age(seen_at)`) or the
+/// candidate's `strength` is greater than the held one's. With strength as a rank
+/// a target is kept for `hold` ticks against equal or lesser ones.
+pub fn supersedes(held: Option<&Fact>, candidate: &Fact, now: Tick, hold: u32) -> bool {
+    let Some(held) = held else {
+        return true;
+    };
+    if held.subject == candidate.subject && held.kind == candidate.kind {
+        return false;
+    }
+    now.age(held.seen_at) >= u64::from(hold) || candidate.strength > held.strength
+}
+
 // --- Snapshot (ADR 0010, ADR 0012) -------------------------------------------------------
 
 // Field order pinned by `snapshot_tests::value_bytes_are_pinned`.

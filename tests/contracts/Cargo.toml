@@ -35,6 +35,8 @@ knorke-audio = { workspace = true }
 knorke-input = { workspace = true }
 knorke-text = { workspace = true }
 knorke-collision = { workspace = true }
+# Memory blocks of the AI (`no_alloc_ai_memory`).
+knorke-ai = { workspace = true }
 # The guard scene of the runtime contract (`no_alloc_runtime`).
 knorke-stealth = { workspace = true }
 knorke-gpu = { workspace = true, features = ["test-support"] }

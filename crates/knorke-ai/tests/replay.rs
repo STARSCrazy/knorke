@@ -152,6 +152,7 @@ impl Post {
                 hysteresis: 50,
                 count: 2,
                 thresholds,
+                decay_every: 0,
             },
         }
     }

@@ -1,8 +1,11 @@
-//! C interface of path search and utility decisions: the `sx_*` functions of
-//! `include/knorke_nav.h`, a subset of the old Sagax C API (`sagax.h`, API version 16) with
-//! the same names, structs and numbers, so Syndicate swaps only the DLL and the header
-//! (ADR 0035). The work is done by [`knorke_navigation::nav::Navigator`] and
-//! [`knorke_ai::Decider`]; this crate only translates.
+//! C interface of path search, utility decisions and world memory: the `sx_*` functions
+//! of `include/knorke_nav.h`, a subset of the old Sagax C API (`sagax.h`, API version 16)
+//! with the same names, structs and numbers, so Syndicate swaps only the DLL and the header
+//! (ADR 0035). Version 17 adds the memory blocks (knowledge, outbox, route, timers, the
+//! value structs, geometry) and two Knorke extensions (`SX_ROUTE_CLOSER`,
+//! `sx_alert_config.decay_every`). The work is done by
+//! [`knorke_navigation::nav::Navigator`], [`knorke_ai::Decider`] and
+//! [`knorke_ai::memory`]; this crate only translates.
 //!
 //! Origin of the form: Sagax (<https://github.com/STARSCrazy/sagax>), revision fab00c0,
 //! `crates/sagax-ffi/include/sagax.h`, `src/lib.rs`, `src/decide.rs` and
@@ -14,15 +17,19 @@
 //! Every `unsafe` `sx_*` function relies on the contract of `include/knorke_nav.h`; the
 //! `// SAFETY:` comments below refer to its points:
 //!
-//! 1. a handle is NULL or was returned by `sx_nav_new` / `sx_decider_new` and not yet
-//!    passed to the matching free function;
+//! 1. a handle is NULL or was returned by an `sx_*_new` function and not yet passed to
+//!    the matching free function;
 //! 2. a pointer to an input struct (`sx_rules`, `sx_map`, `sx_consideration`,
-//!    `sx_candidate`) is NULL or points to an initialised value of that type;
-//! 3. an output pointer (`sx_result`, `sx_rules`, `sx_choice`) is NULL or valid for
-//!    writing one value;
+//!    `sx_candidate`, `sx_fact`, `sx_message`, `sx_alert_config`, `sx_point_pattern`) or
+//!    to a value struct the caller keeps (`sx_progress`, `sx_interval`, `sx_alertness`)
+//!    is NULL or points to an initialised value of that type;
+//! 3. an output pointer (`sx_result`, `sx_rules`, `sx_choice`, `sx_fact`) is NULL or
+//!    valid for writing one value;
 //! 4. an array that comes with a count is NULL (only allowed for count 0, or where the
 //!    header says "may be 0") or holds that many elements: `goal_count` goals,
-//!    `max_points` points, `count` candidates and scores, `count * stride` inputs;
+//!    `max_points` points, `count` candidates and scores, `count * stride` inputs, `cap`
+//!    facts or messages, `n` route candidates and ids, `count` sweep offsets, 3 integers of
+//!    a point, 2 levels;
 //! 5. the callbacks of an `sx_map` and a trace callback with its context stay valid for
 //!    the call (trace: while it is set); they run on the calling thread, inside the call;
 //! 6. during the call no other thread uses the same handle, a callback does not call back
@@ -42,14 +49,17 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 mod decide;
+mod memory;
 mod nav;
 
 pub use decide::*;
+pub use memory::*;
 pub use nav::*;
 
-/// `SX_API_VERSION`: the Sagax value, so hosts that check `sx_api_version() >= 10` accept
-/// the library; only the subset in the header is there.
-pub const API_VERSION: u32 = 16;
+/// `SX_API_VERSION`: 16 was Sagax's value when this subset began; 17 adds the memory
+/// blocks (ADR 0035, Nachtrag). Hosts that check `sx_api_version() >= 10` accept both;
+/// only the subset in the header is there.
+pub const API_VERSION: u32 = 17;
 
 /// `SX_ERROR_ARGUMENT`: a pointer is 0 or a number is out of range.
 pub const ERROR_ARGUMENT: i32 = -1;
@@ -100,7 +110,12 @@ unsafe fn slice_mut<'a, T>(ptr: *mut T, count: usize) -> &'a mut [T] {
 
 /// Runs `f`, turning a panic into `SX_ERROR_INTERNAL`.
 fn guarded(f: impl FnOnce() -> i32) -> i32 {
-    catch_unwind(AssertUnwindSafe(f)).unwrap_or(ERROR_INTERNAL)
+    guard(ERROR_INTERNAL, f)
+}
+
+/// Runs `f`, turning a panic into `fallback`.
+fn guard<T>(fallback: T, f: impl FnOnce() -> T) -> T {
+    catch_unwind(AssertUnwindSafe(f)).unwrap_or(fallback)
 }
 
 /// Boxes what `f` makes; NULL if it gives `None` or panics.

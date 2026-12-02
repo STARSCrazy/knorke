@@ -150,3 +150,125 @@ fn lost_by_age_on_sight_ticks_equals_counter() {
         }
     }
 }
+
+/// The second scene: the actor shows himself again at 100..=120, 200..=220,
+/// 300..=320 and 450..=470 (sight ticks of officer 0 are multiples of 4).
+#[test]
+fn officer_gives_up_after_three_losses_in_a_row() {
+    use officer::Event::*;
+    use officer::*;
+    let ev = run_lost_scene(600);
+    let state = |t, from, to| State {
+        t,
+        officer: 0,
+        from,
+        to,
+    };
+    let mine: Vec<_> = ev
+        .iter()
+        .copied()
+        .filter(|e| matches!(e, State { officer: 0, .. } | GaveUp { .. }))
+        .take(10)
+        .collect();
+    assert_eq!(
+        mine,
+        vec![
+            state(1, IDLE, CHASE),
+            // Loss 1 at 76 (as in the first scene), searching.
+            state(76, CHASE, WALK),
+            state(77, WALK, LOOK),
+            // Seen again on the sight tick 100: chased again; last seen at 120,
+            // 156 - 120 = 36 >= 34: loss 2, 80 after the first (< 255).
+            state(100, LOOK, CHASE),
+            state(156, CHASE, WALK),
+            state(157, WALK, LOOK),
+            // Loss 3 at 256 (seen 200..=220): he gives up and ignores the actor
+            // for 170 ticks, until 426.
+            state(200, LOOK, CHASE),
+            state(256, CHASE, WALK),
+            GaveUp { t: 256, officer: 0 },
+            state(257, WALK, LOOK),
+        ]
+    );
+    // 300..=320: ignored, no chase. 452: the ignore is over and the streak was
+    // reset, so he chases and reports again (the report timer, marked at 1, is
+    // due); the next loss at 504 is loss 1 of a new streak.
+    let chases: Vec<u64> = ev
+        .iter()
+        .filter_map(|e| match e {
+            State {
+                t,
+                officer: 0,
+                to: CHASE,
+                ..
+            } => Some(*t),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(chases, vec![1, 100, 200, 452]);
+    assert!(ev.contains(&RadioSent { t: 452, officer: 0 }));
+    assert!(ev.contains(&state(504, CHASE, WALK)));
+    assert_eq!(ev.iter().filter(|e| matches!(e, GaveUp { .. })).count(), 1);
+}
+
+/// A held target is kept 5 s against equal or lesser threats; the same target
+/// is refreshed and keeps its greater threat.
+#[test]
+fn officer_keeps_his_target() {
+    use knorke_ai::memory::{Evict, Fact, Knowledge};
+    use knorke_types::Tick;
+    use officer::*;
+    let f = |subject, t, strength| Fact {
+        subject,
+        kind: 1,
+        seen_at: Tick(t),
+        strength,
+        ..Fact::default()
+    };
+    let mut known = Knowledge::new(1, Evict::Oldest).unwrap();
+    let held = |k: &Knowledge| k.iter().next().map(|f| (f.subject, f.strength));
+    assert!(learn_target(&mut known, Tick(100), f(5, 100, THREAT_SHOT)));
+    assert!(!learn_target(&mut known, Tick(101), f(6, 101, THREAT_SHOT)));
+    assert!(learn_target(&mut known, Tick(102), f(5, 102, THREAT_HIT)));
+    assert_eq!(held(&known), Some((5, THREAT_HIT)));
+    // The same one again with a lesser threat keeps the greater.
+    assert!(learn_target(&mut known, Tick(103), f(5, 103, THREAT_SHOT)));
+    assert_eq!(held(&known), Some((5, THREAT_HIT)));
+    assert!(!learn_target(
+        &mut known,
+        Tick(103 + 84),
+        f(6, 187, THREAT_HIT)
+    ));
+    assert!(learn_target(
+        &mut known,
+        Tick(104),
+        f(6, 104, THREAT_POLICE)
+    ));
+    assert_eq!(held(&known), Some((6, THREAT_POLICE)));
+    assert!(learn_target(
+        &mut known,
+        Tick(104 + SUSPECT_HOLD as u64),
+        f(7, 189, THREAT_SHOT)
+    ));
+    assert_eq!(held(&known), Some((7, THREAT_SHOT)));
+}
+
+/// Guards closer than 0xc00 and less than 0x200 up or down hear an alarm
+/// (`police_guard_hears_alarm` of Syndicate's `tests/view_test.c` as values).
+#[test]
+fn guards_near_and_on_the_level_hear_an_alarm() {
+    use officer::*;
+    let r = GUARD_ALARM_RANGE;
+    let h = GUARD_ALARM_HEIGHT;
+    let at = [10_000, 10_000, 0x400];
+    let guards = [
+        (1, [at[0] + r - 1, at[1], at[2]]),
+        (2, [at[0], at[1] + r, at[2]]),
+        (3, [at[0] + 0x600, at[1] + 0x600, at[2]]),
+        (4, [at[0] + 0x100, at[1], at[2] + h]),
+        (5, [at[0] + 0x100, at[1], at[2] - (h - 1)]),
+    ];
+    let mut out = Vec::new();
+    alarmed_guards(at, &guards, &mut out);
+    assert_eq!(out, vec![1, 3, 5]);
+}

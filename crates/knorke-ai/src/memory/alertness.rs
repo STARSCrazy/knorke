@@ -7,12 +7,19 @@ const MAX_LEVELS: usize = 8;
 
 /// How alertness behaves: a ceiling, linear decay after a hold time, and
 /// the thresholds of the levels.
+///
+/// The decay goes in steps: `decay_per_tick` every `decay_every` ticks after
+/// the hold, so with `hold` H and `decay_every` N the first loss comes N ticks
+/// after the hold is over (`last_stimulus + H + N`), the next N later. The
+/// steps count from the end of the hold, not from the last update, so calling
+/// [`Alertness::update`] more or less often does not change the result.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(C)]
 pub struct AlertConfig {
     /// Highest value.
     pub max: u32,
-    /// Value lost per tick once the hold is over.
+    /// Value lost per step once the hold is over (a step is one tick unless
+    /// `decay_every` says otherwise).
     pub decay_per_tick: u32,
     /// Ticks after a stimulus during which nothing decays.
     pub hold: u32,
@@ -22,6 +29,9 @@ pub struct AlertConfig {
     pub count: u32,
     /// Ascending thresholds; level `n` means the first `n` are reached.
     pub thresholds: [u32; MAX_LEVELS],
+    /// Ticks per decay step; 0 and 1 both mean every tick. Slower decay than
+    /// one per tick, e.g. 1 point every 4 ticks.
+    pub decay_every: u32,
 }
 
 /// A value that rises with stimuli, decays with time, and maps to a level.
@@ -44,14 +54,21 @@ impl Alertness {
         self.last_stimulus = now;
     }
 
-    /// Loses the value owed for the ticks since the last decay that lie after
-    /// the hold (`last_stimulus + hold`), and sets `last = now`.
+    /// Loses the value owed for the decay steps completed between the last
+    /// decay and `now` (steps count from the end of the hold,
+    /// `last_stimulus + hold`), and sets `last = now`.
     fn decay(&mut self, now: Tick, cfg: &AlertConfig) {
-        let since_last = now.age(self.last);
-        let after_hold = now
-            .age(self.last_stimulus)
-            .saturating_sub(u64::from(cfg.hold));
-        let ticks = since_last.min(after_hold);
+        // Ticks after the hold at `t`; the steps done by `t` are that over `every`.
+        let every = u64::from(cfg.decay_every.max(1));
+        let steps = |t: Tick| {
+            t.age(self.last_stimulus)
+                .saturating_sub(u64::from(cfg.hold))
+                / every
+        };
+        // `last` is never before `last_stimulus` (stimulus decays first), so the
+        // difference is the steps completed since the last decay; for `every` 1 it
+        // is `min(now - last, ticks after the hold)`, as before the option.
+        let ticks = steps(now).saturating_sub(steps(self.last));
         let lost = u64::from(cfg.decay_per_tick).saturating_mul(ticks);
         self.value = u64::from(self.value).saturating_sub(lost) as u32;
         self.last = now;
@@ -95,6 +112,23 @@ impl Alertness {
     /// Current level (0 = below every threshold).
     pub fn level(&self) -> u8 {
         self.level
+    }
+
+    /// The raw parts `(value, last, last_stimulus, level)`, for a host that keeps
+    /// the value in its own form (the C interface). [`check_alertness`] tells
+    /// whether parts put back with [`from_parts`](Self::from_parts) are sound.
+    pub fn parts(&self) -> (u32, Tick, Tick, u8) {
+        (self.value, self.last, self.last_stimulus, self.level)
+    }
+
+    /// The value with these raw parts (see [`parts`](Self::parts)).
+    pub fn from_parts(value: u32, last: Tick, last_stimulus: Tick, level: u8) -> Self {
+        Self {
+            value,
+            last,
+            last_stimulus,
+            level,
+        }
     }
 }
 
