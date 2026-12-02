@@ -12,6 +12,8 @@
 //! - [`Timers`]: ids that count as "on" for a while (ignore a target, no
 //!   alarm again).
 //! - [`Interval`]: "do this every N ticks".
+//! - [`Rendezvous`]: a meeting point with a time limit; members wait for
+//!   each other at most a while, then all start together.
 //! - [`Streak`]: events about one subject in a row, each within a window of
 //!   the last ("lost the same target three times lately").
 //! - [`supersedes`]: whether a new fact takes the place of a held one (kept
@@ -19,6 +21,9 @@
 //! - [`Alertness`]: a value with levels that rises and decays.
 //! - [`GoalGuess`]: where the one I watch is heading, from the steps I saw
 //!   (Bayes over candidate goals).
+//! - [`middle`] and [`leash`]: the middle of a group and how far a member
+//!   strays from it (or any anchor), in percent of a leash, as a ready input
+//!   for a decision.
 //! - [`points_around`] and [`sweep_heading`]: spread points around a place
 //!   and turn the view while looking around.
 //!
@@ -41,8 +46,10 @@ mod geometry;
 mod goal_guess;
 mod interval;
 mod knowledge;
+mod leash;
 mod messages;
 mod progress;
+mod rendezvous;
 mod route;
 mod streak;
 mod timers;
@@ -68,10 +75,12 @@ pub use knowledge::{
     Evict, Fact, Knowledge, KnowledgeTrace, SOURCE_HEARD, SOURCE_OWN, SOURCE_TOLD, check_knowledge,
     supersedes,
 };
+pub use leash::{LEASH_END, leash, middle};
 pub use messages::{
     Inbox, Message, MessageTrace, Outbox, Refused, arrival, check_inbox, check_outbox,
 };
 pub use progress::Progress;
+pub use rendezvous::{Go, Rendezvous};
 pub use route::{Distance, Metric, Route, distance, route, route_into};
 pub(crate) use route::{dist_pos, limit};
 pub use streak::Streak;

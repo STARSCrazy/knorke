@@ -1,10 +1,12 @@
-//! `sx_nav_*`: path search on square and hex grids with levels, see `knorke_nav.h`.
+//! `sx_nav_*`: path search on square and hex grids with levels, and (version 18)
+//! `sx_components_*`, the connected parts of a map; see `knorke_nav.h`.
 //! Origin: Sagax fab00c0, `crates/sagax-ffi/src/lib.rs` and `crates/sagax-abi/src/convert.rs`.
 
 use std::ffi::c_void;
 use std::num::NonZeroUsize;
 
 use knorke_navigation::Cost;
+use knorke_navigation::components::Components;
 use knorke_navigation::grid::{Cell, CellMap, GridRules, Moves, Preset};
 use knorke_navigation::hex::HexLayout;
 use knorke_navigation::nav::{Budget, Navigator, Output, Report, Status};
@@ -421,4 +423,74 @@ pub unsafe extern "C" fn sx_nav_find_path(
         }
         to_i32(way.len().min(max_points))
     })
+}
+
+/// `sx_components` (version 18): the connected parts of a bounded map.
+pub type SxComponents = Components;
+
+/// `sx_components_new` (version 18): NULL if a size is below 1 or the box holds more than
+/// 2^32 - 1 cells. Reserves one label per cell.
+#[unsafe(no_mangle)]
+pub extern "C" fn sx_components_new(width: i32, height: i32, levels: i32) -> *mut SxComponents {
+    create(|| Components::new(width, height, levels))
+}
+
+/// `sx_components_free` (version 18).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sx_components_free(components: *mut SxComponents) {
+    // SAFETY: NULL or from `sx_components_new`, not used again (contract point 1).
+    unsafe { destroy(components) }
+}
+
+/// `sx_components_build` (version 18): labels the parts by the moves of `map` under `rules`
+/// (grid, flags, costs; `node_capacity` and `smooth_max_extra` are not used). Returns 0 or
+/// `SX_ERROR_ARGUMENT`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sx_components_build(
+    components: *mut SxComponents,
+    rules: *const SxRules,
+    map: *const SxMap,
+) -> i32 {
+    // SAFETY: NULL or a live handle (points 1, 6); NULL or valid rules and map (point 2).
+    let (Some(c), Some(rules), Some(mut map)) = (
+        unsafe { components.as_mut() },
+        unsafe { rules.as_ref() },
+        unsafe { CallbackMap::new(map) },
+    ) else {
+        return ERROR_ARGUMENT;
+    };
+    let Some(topology) = topology(rules) else {
+        return ERROR_ARGUMENT;
+    };
+    guarded(|| {
+        c.build(topology, &mut map);
+        0
+    })
+}
+
+/// `sx_components_may_reach` (version 18): 0 if `to` surely cannot be reached from `from`,
+/// 1 if it may; `to.level` `SX_ANY_LEVEL` for any level.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sx_components_may_reach(
+    components: *mut SxComponents,
+    from: SxPoint,
+    to: SxPoint,
+) -> i32 {
+    // SAFETY: NULL or a live handle (contract points 1, 6).
+    let Some(c) = (unsafe { components.as_ref() }) else {
+        return ERROR_ARGUMENT;
+    };
+    i32::from(c.may_reach(from.cell(), to.cell()))
+}
+
+/// `sx_components_part` (version 18): the part of `cell` (equal numbers: the same part),
+/// `SX_ERROR_ARGUMENT` for NULL or a cell outside the box.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sx_components_part(components: *mut SxComponents, cell: SxPoint) -> i64 {
+    // SAFETY: NULL or a live handle (contract points 1, 6).
+    let Some(c) = (unsafe { components.as_ref() }) else {
+        return i64::from(ERROR_ARGUMENT);
+    };
+    c.part(cell.cell())
+        .map_or(i64::from(ERROR_ARGUMENT), i64::from)
 }

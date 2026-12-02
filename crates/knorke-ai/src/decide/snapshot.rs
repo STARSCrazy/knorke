@@ -29,12 +29,31 @@ impl SnapshotValue for Combine {
     }
 }
 
+/// Tag 0 combine and 1 multiply as before the groups; 2 max and 3 or, each followed by the
+/// group number, so older snapshots read unchanged.
 impl SnapshotValue for Apply {
     fn put(&self, w: &mut Writer<'_>) {
-        w.put(&(*self as u8));
+        match *self {
+            Apply::Combine => w.put(&0u8),
+            Apply::Multiply => w.put(&1u8),
+            Apply::Max(n) => {
+                w.put(&2u8);
+                w.put(&n);
+            }
+            Apply::Or(n) => {
+                w.put(&3u8);
+                w.put(&n);
+            }
+        }
     }
     fn get(r: &mut Reader<'_>) -> Result<Self, SnapshotError> {
-        Apply::from_u32(u32::from(r.get::<u8>()?)).ok_or(SnapshotError::Invalid("knorke.ai: apply"))
+        Ok(match r.get::<u8>()? {
+            0 => Apply::Combine,
+            1 => Apply::Multiply,
+            2 => Apply::Max(r.get()?),
+            3 => Apply::Or(r.get()?),
+            _ => return Err(SnapshotError::Invalid("knorke.ai: apply")),
+        })
     }
 }
 
@@ -263,6 +282,7 @@ mod tests {
         assert!(Reader::new(&bad).get::<Decider>().is_err());
         assert!(Reader::new(&[7]).get::<Combine>().is_err());
         assert!(Reader::new(&[2]).get::<Apply>().is_err());
+        assert!(Reader::new(&[4, 0]).get::<Apply>().is_err());
         assert!(Reader::new(&[3]).get::<Pick>().is_err());
     }
 
@@ -291,6 +311,8 @@ mod tests {
             Combine::Maximum => "05",
             Apply::Combine => "00",
             Apply::Multiply => "01",
+            Apply::Max(7) => "0207",
+            Apply::Or(255) => "03ff",
             Pick::Best => "00",
             Pick::Weighted { top: 3 } => "0103000000",
             Pick::Uniform { top: 4 } => "0204000000",

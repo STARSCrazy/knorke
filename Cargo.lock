@@ -215,6 +215,7 @@ dependencies = [
  "knorke-integration",
  "knorke-light2d",
  "knorke-math",
+ "knorke-navigation",
  "knorke-observe",
  "knorke-physics",
  "knorke-post",

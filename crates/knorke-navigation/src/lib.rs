@@ -18,6 +18,8 @@
 //! * [`flow`] serves many walkers with one search (flow fields).
 //! * [`smooth`] straightens grid paths; [`formation`] moves groups.
 //! * [`topology`] switches between square and hex at run time.
+//! * [`components`] labels the connected parts of a map once, for a quick
+//!   and sure "unreachable" before a search.
 //! * [`grid`] adapts 2D grids with levels (stairs, bridges) to [`Graph`].
 //!
 //! Costs are non-negative integers ([`Cost`]). Sums that would overflow are
@@ -27,6 +29,7 @@ mod open_list;
 pub mod search;
 mod table;
 
+pub mod components;
 pub mod dstar;
 pub mod flow;
 pub mod formation;

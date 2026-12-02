@@ -16,7 +16,15 @@
  * Versions: 16 = path search and decisions (as Sagax 16). 17 = the memory
  * blocks above, plus two Knorke additions that sagax.h does not have:
  * SX_ROUTE_CLOSER and sx_alert_config.decay_every (appended, so the struct is
- * 4 bytes longer than Sagax's).
+ * 4 bytes longer than Sagax's). 18 = decisions in more detail:
+ * sx_decider_add_weighted and sx_decider_set_combine (as Sagax 5, plus the
+ * Knorke groups SX_APPLY_MAX(n) and SX_APPLY_OR(n)), the end of an action and
+ * the runner-up (sx_decider_last, sx_decider_set_trace_changes and the CHANGED
+ * trace record; sx_decide_trace grew from 36 to 52 bytes, the new fields are
+ * appended), the leash (sx_middle, sx_leash), the meeting point
+ * (sx_rendezvous_*) and connected parts of a map (sx_components_*, a quick
+ * "surely unreachable"). Nothing of version 17
+ * changed; a host built against 17 keeps working.
  *
  * The game keeps its map; the library asks it through callbacks (sx_map). All
  * numbers are integers.
@@ -53,9 +61,10 @@
 extern "C" {
 #endif
 
-/* 17: version 16 of Sagax (path search, decisions) plus the memory blocks
- * below; only the functions in this header are there. */
-#define SX_API_VERSION 17
+/* 18: version 16 of Sagax (path search, decisions) plus the memory blocks
+ * (17) and the decision details and leash (18) below; only the functions in
+ * this header are there. */
+#define SX_API_VERSION 18
 
 typedef struct sx_point {
 	int32_t x, y, level;
@@ -178,6 +187,37 @@ int32_t sx_nav_find_path(sx_nav *nav, const sx_map *map, sx_point start,
 	const sx_point *goals, int32_t goal_count,
 	int32_t budget, uint32_t output, sx_point *points, int32_t max_points, sx_result *result);
 
+/* ---- sx_components: a quick, sure "unreachable" (since version 18) ------- */
+
+/* The connected parts of a box of width x height cells on levels levels
+ * (x 0..width-1, y 0..height-1, level 0..levels-1), labelled once by every
+ * move of the map, in either direction (union-find). Two cells in different
+ * parts: no way joins them, without a search. The same part only means
+ * "maybe": one-way moves can still block the way, the search tells. Build at
+ * load and after the map changed for good (door opened, wall blown away);
+ * passing figures and danger costs belong out of the map given to build. A
+ * move that leaves the box is ignored, so the box must hold every cell a
+ * walker can enter. Not part of any snapshot: it is derived from the map. */
+typedef struct sx_components sx_components;
+
+/* 0 if a size is below 1 or the box has more than 2^32 - 1 cells. Reserves
+ * 4 bytes per cell; nothing else allocates. */
+sx_components *sx_components_new(int32_t width, int32_t height, int32_t levels);
+void sx_components_free(sx_components *c);
+/* Label the parts by the moves of map under rules (grid, flags and costs;
+ * node_capacity and smooth_max_extra are not used). A move that move_cost
+ * forbids counts as missing. Moves out of a cell nobody can enter (a wall
+ * cell) are left out, so a wall really splits. Asks every cell's moves twice.
+ * Returns 0 or SX_ERROR_ARGUMENT. */
+int32_t sx_components_build(sx_components *c, const sx_rules *rules, const sx_map *map);
+/* 0 if to surely cannot be reached from from (different parts, to cannot be
+ * entered, or a cell outside the box), 1 if it may (also from a cell nobody
+ * can enter). to.level SX_ANY_LEVEL: any level. */
+int32_t sx_components_may_reach(sx_components *c, sx_point from, sx_point to);
+/* The part of cell (cells of one part have the same number), or
+ * SX_ERROR_ARGUMENT for a cell outside the box. */
+int64_t sx_components_part(sx_components *c, sx_point cell);
+
 /* ---- decisions ------------------------------------------------------------ */
 
 /* Utility AI: score every pair of option and target, choose one. All
@@ -247,6 +287,12 @@ int32_t sx_decider_decide(sx_decider *decider, const sx_candidate *candidates,
                                     * cooled 1 if a cooldown forced the score to 0 */
 #define SX_DECIDE_TRACE_CHOSEN 3   /* candidate won with score */
 #define SX_DECIDE_TRACE_RANKED 4   /* mixed ranks: only candidates of rank take part */
+#define SX_DECIDE_TRACE_CHANGED 5  /* version 18, only after sx_decider_set_trace_changes:
+                                    * the action before (previous) ends; last record of
+                                    * the decision. candidate is the winner (-1 for none),
+                                    * rank its rank, change SX_CHANGE_*, second and
+                                    * second_score the runner-up of that rank (-1, 0 for
+                                    * none). Also when only the target changes. */
 
 typedef struct sx_decide_trace {
 	uint32_t kind;              /* SX_DECIDE_TRACE_* */
@@ -258,7 +304,13 @@ typedef struct sx_decide_trace {
 	uint32_t product;           /* SCORED */
 	uint32_t rank;              /* RANKED */
 	uint8_t cooled;             /* SCORED */
-} sx_decide_trace;
+	/* version 18, appended (offsets 33, 34, 36, 40, 44): */
+	uint8_t change;             /* CHANGED: SX_CHANGE_* */
+	uint8_t has_previous;       /* CHANGED: 1 */
+	int32_t second;             /* CHANGED: runner-up, -1 for none */
+	uint32_t second_score;      /* CHANGED */
+	sx_candidate previous;      /* CHANGED: the action that ends */
+} sx_decide_trace;              /* 52 bytes (36 up to version 17) */
 
 /* Only candidates of the highest rank that still scores above 0 are chosen
  * from (e.g. 2 emergency, 1 combat, 0 idle). Default 0. */
@@ -272,6 +324,79 @@ int32_t sx_decider_set_current(sx_decider *decider, const sx_candidate *current,
  * any function on the same decider. Returns 0. */
 typedef void (*sx_decide_trace_fn)(void *context, const sx_decide_trace *trace);
 int32_t sx_decider_set_trace(sx_decider *decider, sx_decide_trace_fn trace, void *context);
+
+/* ---- decisions in more detail (since version 18) ------------------------- */
+
+/* How the factors of an option are put together (as Sagax 5). */
+#define SX_COMBINE_PRODUCT        0   /* default: multiply, compensated for their number */
+#define SX_COMBINE_GEOMETRIC_MEAN 1   /* 3 x 0.95 stays 0.95; a 0 still rules out */
+#define SX_COMBINE_MINIMUM        2   /* the weakest factor decides */
+#define SX_COMBINE_AVERAGE        3   /* factors make up for each other; 0 does not rule out */
+#define SX_COMBINE_MEDIAN         4   /* single outliers do not count */
+#define SX_COMBINE_MAXIMUM        5   /* the strongest factor decides: an "or" of the option */
+
+/* Where a factor goes. The groups (Knorke) are an "or" inside an option:
+ * "near the squad and (has a gun or can pick one up)" is one COMBINE factor
+ * and two factors in one group. The members of a group are put together
+ * first; the group then counts as one factor of the option's combine. n is
+ * 0..255; MAX(1) and OR(1) are two different groups. */
+#define SX_APPLY_COMBINE  0   /* goes into the combine */
+#define SX_APPLY_MULTIPLY 1   /* multiplied onto the result afterwards: a true factor */
+#define SX_APPLY_MAX(n)   (0x100u + (uint32_t)(n))  /* group n: its strongest member */
+#define SX_APPLY_OR(n)    (0x200u + (uint32_t)(n))  /* group n: 1 - (1 - a)(1 - b)...: each
+                                                     * further reason adds a little */
+
+/* pull: how much the factor counts; v becomes 1 - pull * (1 - v), at least 0.
+ * SX_ONE as it is, less gentle, more strict, 0 off. apply: SX_APPLY_*.
+ * Returns 0, or SX_ERROR_ARGUMENT (also for an unknown curve or apply or an
+ * option that does not exist). */
+int32_t sx_decider_add_weighted(sx_decider *decider, uint32_t option,
+                                const sx_consideration *consideration,
+                                uint32_t pull, uint32_t apply);
+/* option SX_ALL_OPTIONS: for every option (default SX_COMBINE_PRODUCT);
+ * otherwise that option only, combine SX_COMBINE_FOLLOW to follow the decider
+ * again. Returns 0 or SX_ERROR_ARGUMENT. */
+#define SX_ALL_OPTIONS 0xFFFFFFFFu
+#define SX_COMBINE_FOLLOW 0xFFFFFFFFu
+int32_t sx_decider_set_combine(sx_decider *decider, uint32_t option, uint32_t combine);
+
+/* How a decision relates to the action before it: the candidate given to
+ * sx_decider_set_current (with or without a bonus). ENDED = OTHER_OPTION,
+ * OTHER_TARGET or STOPPED: the game cleans up after the action before (stops
+ * a walk it started, frees a reserved item). Give the action going on to
+ * sx_decider_set_current before every decision (bonus 0 is fine), also when
+ * it is no longer among the candidates; with null its end reads as STARTED.
+ * Targets are compared by number: they must stay the same from one call to
+ * the next (an id, not a list index) for OTHER_TARGET to mean anything. */
+#define SX_CHANGE_IDLE         0   /* nothing before, nothing chosen */
+#define SX_CHANGE_KEPT         1   /* the action before was chosen again */
+#define SX_CHANGE_STARTED      2   /* nothing before, something chosen */
+#define SX_CHANGE_OTHER_OPTION 3   /* another option: the action before ends */
+#define SX_CHANGE_OTHER_TARGET 4   /* same option, other target: it ends */
+#define SX_CHANGE_STOPPED      5   /* every score 0: it ends, nothing follows */
+
+typedef struct sx_decision {
+	uint32_t change;            /* SX_CHANGE_* */
+	int32_t candidate;          /* index of the winner, -1 for none */
+	uint32_t score;
+	int32_t second;             /* runner-up among the winner's rank (the
+	                             * candidates that took part), -1 for none;
+	                             * equal scores: the smaller index */
+	uint32_t second_score;
+	uint32_t rank;              /* rank of the winner (0 for none) */
+	sx_candidate previous;      /* the action before, if has_previous */
+	uint8_t has_previous;
+} sx_decision;                  /* 36 bytes */
+
+/* What the last successful sx_decider_decide on this handle found; before the
+ * first one change is SX_CHANGE_IDLE and candidate -1. A decider shared by
+ * several characters (set_current per call) answers for the last call.
+ * Returns 0, or SX_ERROR_ARGUMENT for a null pointer. */
+int32_t sx_decider_last(sx_decider *decider, sx_decision *out);
+/* on 1: the trace also gets SX_DECIDE_TRACE_CHANGED records; 0 (the default):
+ * not, so a trace written for version 17 sees only the kinds it knows.
+ * Returns 0. */
+int32_t sx_decider_set_trace_changes(sx_decider *decider, uint32_t on);
 
 /* ---- world memory (since version 17) ------------------------------------- */
 
@@ -625,6 +750,52 @@ int32_t sx_points_around(uint32_t agent, uint32_t step, int32_t cx, int32_t cy, 
  * 0 counts as 1. */
 int32_t sx_sweep_heading(int32_t base, uint32_t elapsed, uint32_t step_ticks,
                          const int32_t *offsets, uint32_t count);
+
+/* -- leash: how far a member strays from its group (since version 18) -- */
+
+/* The middle of n places (3 integers each, x y z): the mean of each axis,
+ * rounded down. Pass the others without the member itself. out: 3 integers.
+ * Returns 1, or 0 for n == 0 (out untouched; places may then be null). */
+int32_t sx_middle(const int32_t *places, uint32_t n, int32_t *out);
+/* How far x, y is from the anchor ax, ay (the middle, or any place) in
+ * percent of a leash of length: 0 at the anchor, 100 at the end of the leash,
+ * more beyond, at most INT32_MAX; rounded down. length is in the units of the
+ * positions, measured by metric (SX_METRIC_*; SX_METRIC_EUCLID gives the true
+ * distance here, not its square). length 0: 0 at the anchor, INT32_MAX
+ * elsewhere. Feed it to a consideration: one curve (e.g. SX_CURVE_INVERSE over
+ * 50..100) then fits every leash length, and the game sets the length per
+ * situation. Returns SX_ERROR_ARGUMENT for an unknown metric. */
+int32_t sx_leash(int32_t ax, int32_t ay, int32_t x, int32_t y, uint32_t length, uint32_t metric);
+
+/* -- rendezvous: meet, then start together (since version 18) -- */
+
+/* Members (bit n = member n, at most 64) walk to their places and report
+ * their arrival; sx_rendezvous_check says "go" once every member still
+ * expected has arrived, or max_wait ticks after the FIRST arrival, whichever
+ * comes first. Then it keeps that answer until sx_rendezvous_begin, so every
+ * member reads it on the same tick. A limit on the whole walk is the game's
+ * (a timer). A value struct the game keeps: start zeroed or with begin. */
+typedef struct sx_rendezvous {
+	uint64_t expected;          /* members still expected */
+	uint64_t arrived;           /* expected members that have arrived */
+	uint32_t first;             /* time of the first arrival, if has_first */
+	uint32_t max_wait;
+	uint8_t has_first;
+	uint8_t went;               /* 0 waiting, else SX_GO_* */
+} sx_rendezvous;                /* 32 bytes */
+
+#define SX_GO_ALL_ARRIVED 1
+#define SX_GO_TIMED_OUT   2
+
+/* members are expected, none has arrived. Returns 0. */
+int32_t sx_rendezvous_begin(sx_rendezvous *r, uint64_t members, uint32_t max_wait);
+/* member is at its place. Returns 1, or 0 if it is not expected (also 64 and
+ * above; nothing changes). */
+int32_t sx_rendezvous_arrive(sx_rendezvous *r, uint32_t member, uint32_t now);
+/* member drops out (gone, busy elsewhere): nobody waits for it. Returns 0. */
+int32_t sx_rendezvous_leave(sx_rendezvous *r, uint32_t member);
+/* 0 while waiting (always with no member expected), else SX_GO_*. */
+int32_t sx_rendezvous_check(sx_rendezvous *r, uint32_t now);
 
 #ifdef __cplusplus
 }

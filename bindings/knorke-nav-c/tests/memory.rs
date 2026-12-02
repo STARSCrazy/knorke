@@ -667,3 +667,30 @@ fn header_declares_exactly_the_exports() {
         .collect();
     assert_eq!(declared, exported);
 }
+
+/// The meeting point (version 18): all arrive, or the wait after the first arrival runs out.
+#[test]
+fn rendezvous_goes_when_all_arrived_or_the_wait_ran_out() {
+    assert_eq!(size_of::<SxRendezvous>(), 32);
+    assert_eq!(std::mem::offset_of!(SxRendezvous, went), 25);
+    let mut r = SxRendezvous::default();
+    // SAFETY: `r` is a live value struct; NULL is refused.
+    unsafe {
+        assert_eq!(sx_rendezvous_check(&mut r, 0), 0, "nobody expected");
+        assert_eq!(sx_rendezvous_begin(&mut r, 0b111, 10), 0);
+        assert_eq!(sx_rendezvous_arrive(&mut r, 0, 5), 1);
+        assert_eq!(sx_rendezvous_arrive(&mut r, 9, 5), 0);
+        assert_eq!(sx_rendezvous_check(&mut r, 14), 0);
+        assert_eq!(sx_rendezvous_check(&mut r, 15), GO_TIMED_OUT);
+        sx_rendezvous_begin(&mut r, 0b11, 10);
+        sx_rendezvous_arrive(&mut r, 1, 3);
+        sx_rendezvous_leave(&mut r, 0);
+        assert_eq!(sx_rendezvous_check(&mut r, 3), GO_ALL_ARRIVED);
+        assert_eq!(
+            sx_rendezvous_check(&mut r, 99),
+            GO_ALL_ARRIVED,
+            "keeps the answer"
+        );
+        assert_eq!(sx_rendezvous_check(std::ptr::null_mut(), 0), ERROR_ARGUMENT);
+    }
+}

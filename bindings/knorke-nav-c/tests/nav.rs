@@ -80,13 +80,22 @@ fn struct_sizes_match_the_header() {
     assert_eq!(size_of::<SxConsideration>(), 16);
     assert_eq!(size_of::<SxCandidate>(), 8);
     assert_eq!(size_of::<SxChoice>(), 8);
-    // 8 four-byte fields and `cooled`, padded to 4.
-    assert_eq!(size_of::<SxDecideTrace>(), 36);
+    // 8 four-byte fields and `cooled` (36 up to version 17), then the version 18 fields.
+    assert_eq!(size_of::<SxDecideTrace>(), 52);
+    assert_eq!(std::mem::offset_of!(SxDecideTrace, cooled), 32);
+    assert_eq!(std::mem::offset_of!(SxDecideTrace, change), 33);
+    assert_eq!(std::mem::offset_of!(SxDecideTrace, has_previous), 34);
+    assert_eq!(std::mem::offset_of!(SxDecideTrace, second), 36);
+    assert_eq!(std::mem::offset_of!(SxDecideTrace, second_score), 40);
+    assert_eq!(std::mem::offset_of!(SxDecideTrace, previous), 44);
+    assert_eq!(size_of::<SxDecision>(), 36);
+    assert_eq!(std::mem::offset_of!(SxDecision, previous), 24);
+    assert_eq!(std::mem::offset_of!(SxDecision, has_previous), 32);
 }
 
 #[test]
 fn version_and_default_rules_match_sagax() {
-    assert_eq!(sx_api_version(), 17);
+    assert_eq!(sx_api_version(), 18);
     let mut r = SxRules::default();
     // SAFETY: `r` is valid for writing; NULL is allowed and refused.
     unsafe {
@@ -270,5 +279,62 @@ fn same_way_and_cost_as_the_core() {
                 .collect();
             assert_eq!(way, core, "{goal:?}");
         }
+    }
+}
+
+#[test]
+fn components_say_unreachable_without_a_search() {
+    // A full wall on level 0, a stair from the left part up to level 1.
+    let mut grid = walled();
+    grid.block(5, 5, 0);
+    let (left, right) = (SxPoint::new(0, 0, 0), SxPoint::new(9, 0, 0));
+    // SAFETY: valid sizes, rules and map; the handle is freed once; NULL is refused.
+    unsafe {
+        let c = sx_components_new(10, 6, 2);
+        assert!(!c.is_null());
+        let map = grid.map(true);
+        assert_eq!(sx_components_build(c, &rules(), &map), 0);
+        assert_eq!(sx_components_may_reach(c, left, right), 0);
+        assert_eq!(
+            find(&mut grid, left, right, 0, OUT_CELLS, MAX as i32)
+                .2
+                .status,
+            PARTIAL
+        );
+        assert_eq!(sx_components_may_reach(c, left, SxPoint::new(4, 5, 0)), 1);
+        assert_eq!(sx_components_may_reach(c, left, SxPoint::new(10, 0, 0)), 0);
+        assert_eq!(sx_components_part(c, left), 0);
+        assert_eq!(
+            sx_components_part(c, SxPoint::new(0, 0, 2)),
+            i64::from(ERROR_ARGUMENT)
+        );
+        // A stair joins both sides over level 1.
+        grid.stair(SxPoint::new(3, 3, 0), SxPoint::new(4, 3, 1));
+        grid.stair(SxPoint::new(7, 3, 1), SxPoint::new(8, 3, 0));
+        let map = grid.map(true);
+        assert_eq!(sx_components_build(c, &rules(), &map), 0);
+        assert_eq!(sx_components_may_reach(c, left, right), 1);
+        assert_eq!(
+            sx_components_may_reach(c, left, SxPoint::new(9, 5, ANY_LEVEL)),
+            1
+        );
+        assert_eq!(
+            find(&mut grid, left, right, 0, OUT_CELLS, MAX as i32)
+                .2
+                .status,
+            FOUND
+        );
+        assert_eq!(sx_components_build(c, null(), &map), ERROR_ARGUMENT);
+        assert_eq!(
+            sx_components_build(null_mut(), &rules(), &map),
+            ERROR_ARGUMENT
+        );
+        assert_eq!(
+            sx_components_may_reach(null_mut(), left, right),
+            ERROR_ARGUMENT
+        );
+        sx_components_free(c);
+        assert!(sx_components_new(0, 6, 1).is_null());
+        assert!(sx_components_new(65536, 65536, 2).is_null());
     }
 }

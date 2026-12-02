@@ -204,26 +204,61 @@ impl Combine {
 }
 
 /// Where a factor goes.
+///
+/// The group forms make an "or" inside an option: "near the squad and
+/// (has a gun or can pick one up)" is one [`Combine`] factor for the squad
+/// and one group [`Apply::Max`] or [`Apply::Or`] for the two reasons. The
+/// members of a group are put together first; the group then counts as one
+/// factor of the option's combine (also in the compensation of
+/// [`Combine::Product`]). A group is the pair of form and number: `Max(1)`
+/// and `Or(1)` are two groups.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-#[repr(u8)]
 pub enum Apply {
     /// Into the option's [`Combine`] with the other factors.
     #[default]
-    Combine = 0,
+    Combine,
     /// Multiplied onto the result afterwards, whatever the combine is: a
     /// true factor. For hard rules ("no ammunition": a step to 0) or one
     /// thing that must always count fully.
-    Multiply = 1,
+    Multiply,
+    /// Into group `n`, whose strongest member counts: one good reason is
+    /// enough.
+    Max(u8),
+    /// Into group `n`, put together as `1 - (1 - a)(1 - b)...`: every
+    /// further reason adds a little, none takes away; all 0 gives 0.
+    Or(u8),
 }
 
 impl Apply {
-    /// The apply for its number (0 combine, 1 multiply), or `None`.
+    /// The apply for its number (as in C): 0 combine, 1 multiply,
+    /// `0x100 + n` [`Apply::Max`] and `0x200 + n` [`Apply::Or`] of group
+    /// `n` (0..=255), or `None`.
     pub const fn from_u32(n: u32) -> Option<Self> {
         Some(match n {
             0 => Self::Combine,
             1 => Self::Multiply,
+            0x100..=0x1FF => Self::Max((n & 0xFF) as u8),
+            0x200..=0x2FF => Self::Or((n & 0xFF) as u8),
             _ => return None,
         })
+    }
+
+    /// The number of [`Apply::from_u32`].
+    pub const fn to_u32(self) -> u32 {
+        match self {
+            Self::Combine => 0,
+            Self::Multiply => 1,
+            Self::Max(n) => 0x100 + n as u32,
+            Self::Or(n) => 0x200 + n as u32,
+        }
+    }
+
+    /// Puts `value` into the running result `acc` of its group.
+    fn join(self, acc: u32, value: u32) -> u32 {
+        match self {
+            Self::Or(_) => ONE - mul(ONE - acc, ONE - value),
+            _ => acc.max(value),
+        }
     }
 }
 
@@ -347,6 +382,60 @@ pub struct Choice {
     pub score: u32,
 }
 
+/// How a decision relates to the action going on before it (the one given
+/// to [`Decider::set_current`], with or without a bonus).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Change {
+    /// No action before, none chosen.
+    #[default]
+    Idle,
+    /// The action before was chosen again.
+    Kept,
+    /// No action before; one was chosen.
+    Started,
+    /// Another option was chosen: the action before ends.
+    OtherOption,
+    /// The same option on another target: the action before ends.
+    OtherTarget,
+    /// Every score was 0: the action before ends and none follows.
+    Stopped,
+}
+
+impl Change {
+    /// The action before ends ([`OtherOption`](Self::OtherOption),
+    /// [`OtherTarget`](Self::OtherTarget), [`Stopped`](Self::Stopped)): the
+    /// game cleans up after it (stops a walk it started, frees a reserved
+    /// item).
+    pub const fn ended(self) -> bool {
+        matches!(self, Self::OtherOption | Self::OtherTarget | Self::Stopped)
+    }
+
+    /// Its number in C (`SX_CHANGE_*`): 0 idle, 1 kept, 2 started, 3 other
+    /// option, 4 other target, 5 stopped.
+    pub const fn to_u32(self) -> u32 {
+        self as u32
+    }
+}
+
+/// What [`Decider::decide_detailed`] found: the choice, the runner-up and
+/// how it relates to the action before.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Decision {
+    /// The chosen candidate, `None` if every score is 0.
+    pub choice: Option<Choice>,
+    /// The best other candidate among those that took part in the choice
+    /// (only the winner's rank takes part, see [`Decider::set_rank`]);
+    /// equal scores: the smaller index. `None` without a choice or when no
+    /// other candidate scored above 0.
+    pub runner_up: Option<Choice>,
+    /// Rank of the chosen option (0 without a choice).
+    pub rank: u32,
+    /// The action before ([`Decider::set_current`]), `None` if none was set.
+    pub previous: Option<Candidate>,
+    /// How the choice relates to `previous`.
+    pub change: Change,
+}
+
 /// Why [`Decider::decide`] refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DecideError {
@@ -428,6 +517,23 @@ pub enum DecideTrace {
         /// Its score.
         score: u32,
     },
+    /// The action before ([`Decider::set_current`]) ends
+    /// ([`Change::ended`]): another option or target was chosen, or none.
+    /// Last record of a decision, after `Chosen`; also when the option
+    /// stays and only the target changes.
+    Changed {
+        /// How it changed.
+        change: Change,
+        /// The action that ends.
+        previous: Candidate,
+        /// Index of the chosen candidate, `None` for [`Change::Stopped`].
+        chosen: Option<usize>,
+        /// The best other candidate of the winner's rank (see
+        /// [`Decision::runner_up`]).
+        runner_up: Option<Choice>,
+        /// Rank of the chosen option (0 without a choice).
+        rank: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -457,6 +563,7 @@ pub struct Decider {
     memory: std::collections::VecDeque<(Candidate, Tick)>,
     order: Vec<usize>,
     values: RefCell<Vec<u32>>,
+    groups: RefCell<Vec<(Apply, u32)>>,
     ranked: Vec<u32>,
     flat: Vec<i32>,
     scored: Vec<u32>,
@@ -650,7 +757,9 @@ impl Decider {
             .get(candidate.option as usize)
             .ok_or(DecideError::UnknownOption { candidate: index })?;
         let mut values = self.values.borrow_mut();
+        let mut groups = self.groups.borrow_mut();
         values.clear();
+        groups.clear();
         let mut multiply = ONE;
         for (i, f) in option.factors.iter().enumerate() {
             let c = &f.consideration;
@@ -672,8 +781,13 @@ impl Decider {
             match f.apply {
                 Apply::Combine => values.push(value),
                 Apply::Multiply => multiply = mul(multiply, value),
+                group => match groups.iter_mut().find(|(g, _)| *g == group) {
+                    Some((_, acc)) => *acc = group.join(*acc, value),
+                    None => groups.push((group, value)),
+                },
             }
         }
+        values.extend(groups.iter().map(|&(_, v)| v));
         let cooled = option.cooldown > 0
             && self
                 .since(candidate.option, None)
@@ -758,8 +872,9 @@ impl Decider {
     }
 
     /// [`Decider::decide`] with a trace: per candidate its factors and
-    /// score, then [`DecideTrace::Ranked`] when the ranks are mixed and
-    /// [`DecideTrace::Chosen`] for the winner.
+    /// score, then [`DecideTrace::Ranked`] when the ranks are mixed,
+    /// [`DecideTrace::Chosen`] for the winner and [`DecideTrace::Changed`]
+    /// when the action before ends.
     #[allow(clippy::too_many_arguments)]
     pub fn decide_traced<S: Sink<DecideTrace>>(
         &mut self,
@@ -771,6 +886,30 @@ impl Decider {
         scores: &mut Vec<u32>,
         sink: &mut S,
     ) -> Result<Option<Choice>, DecideError> {
+        self.decide_detailed(candidates, inputs, stride, pick, seed, scores, sink)
+            .map(|d| d.choice)
+    }
+
+    /// [`Decider::decide_traced`] that also says how the choice relates to
+    /// the action before ([`Decider::set_current`]) and which candidate came
+    /// second: [`Decision::change`] tells the game when an action ends, so
+    /// it can clean up after it. Pass the action going on with
+    /// [`Decider::set_current`] on every call (bonus 0 is fine), also when
+    /// it is no longer among the candidates; otherwise its end reads as
+    /// [`Change::Started`]. Targets are compared by number, so they need to
+    /// stay the same from call to call for [`Change::OtherTarget`] to mean
+    /// anything. Allocates nothing beyond [`Decider::decide`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn decide_detailed<S: Sink<DecideTrace>>(
+        &mut self,
+        candidates: &[Candidate],
+        inputs: &[i32],
+        stride: usize,
+        pick: Pick,
+        seed: Seed,
+        scores: &mut Vec<u32>,
+        sink: &mut S,
+    ) -> Result<Decision, DecideError> {
         if candidates
             .len()
             .checked_mul(stride)
@@ -791,8 +930,8 @@ impl Decider {
             .filter(|&(_, &s)| s > 0)
             .map(|(c, _)| rank_of(c))
             .max();
-        let mixed = top_rank.is_some_and(|r| candidates.iter().any(|c| rank_of(c) != r));
-        let choice = if let (true, Some(rank)) = (mixed, top_rank) {
+        let mixed = top_rank.filter(|&r| candidates.iter().any(|c| rank_of(c) != r));
+        if let Some(rank) = mixed {
             if sink.enabled() {
                 sink.emit(DecideTrace::Ranked { rank });
             }
@@ -803,19 +942,61 @@ impl Decider {
                     .zip(scores.iter())
                     .map(|(c, &s)| if rank_of(c) == rank { s } else { 0 }),
             );
-            choose(&self.ranked, pick, seed, &mut self.order)
-        } else {
-            choose(scores, pick, seed, &mut self.order)
-        };
-        if let Some(c) = choice
-            && sink.enabled()
-        {
-            sink.emit(DecideTrace::Chosen {
-                candidate: c.candidate,
-                score: c.score,
-            });
         }
-        Ok(choice)
+        let pool: &[u32] = if mixed.is_some() {
+            &self.ranked
+        } else {
+            scores
+        };
+        let choice = choose(pool, pick, seed, &mut self.order);
+        // The best other of those that took part; reversed so equal scores keep the
+        // smaller index (max_by_key keeps the last maximum).
+        let runner_up = choice.and_then(|c| {
+            pool.iter()
+                .enumerate()
+                .filter(|&(i, &s)| i != c.candidate && s > 0)
+                .rev()
+                .max_by_key(|&(_, &s)| s)
+                .map(|(i, &s)| Choice {
+                    candidate: i,
+                    score: s,
+                })
+        });
+        let chosen = choice.map(|c| candidates[c.candidate]);
+        let rank = chosen.map_or(0, |c| rank_of(&c));
+        let previous = self.current.map(|(c, _)| c);
+        let change = match (previous, chosen) {
+            (None, None) => Change::Idle,
+            (None, Some(_)) => Change::Started,
+            (Some(_), None) => Change::Stopped,
+            (Some(p), Some(c)) if p == c => Change::Kept,
+            (Some(p), Some(c)) if p.option == c.option => Change::OtherTarget,
+            _ => Change::OtherOption,
+        };
+        if sink.enabled() {
+            if let Some(c) = choice {
+                sink.emit(DecideTrace::Chosen {
+                    candidate: c.candidate,
+                    score: c.score,
+                });
+            }
+            if let (true, Some(previous)) = (change.ended(), previous) {
+                sink.emit(DecideTrace::Changed {
+                    change,
+                    previous,
+                    chosen: choice.map(|c| c.candidate),
+                    runner_up,
+                    rank,
+                });
+            }
+        }
+        Ok(Decision {
+            choice,
+            runner_up,
+            rank,
+            previous,
+            change,
+        })
     }
 }
 

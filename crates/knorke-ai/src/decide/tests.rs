@@ -569,3 +569,196 @@ fn memory_cooldown_and_dislike() {
     d.set_now(Tick(300));
     assert_eq!(d.count(other, None), MEMORY_LIMIT as u32);
 }
+
+/// "Near the squad and (has a gun or can pick one up)": input 0 the squad, inputs 1 and 2
+/// the two reasons, each a step at 1.
+fn grouped(apply: Apply) -> Decider {
+    let mut d = Decider::new();
+    let o = d.add_option(ONE);
+    assert!(d.add_consideration(o, Consideration::new(0, Curve::Inverse, 0, 8)));
+    for input in [1, 2] {
+        assert!(d.add_weighted(o, Consideration::new(input, Curve::Step, 1, 1), ONE, apply));
+    }
+    d
+}
+
+#[test]
+fn a_group_is_an_or_inside_an_option() {
+    let c = Candidate::new(0, 0);
+    for apply in [Apply::Max(0), Apply::Or(3)] {
+        let d = grouped(apply);
+        // The squad factor is 1; the group stands for one factor.
+        assert_eq!(
+            d.score(c, &[0, 1, 0]).unwrap(),
+            ONE,
+            "{apply:?}: one reason"
+        );
+        assert_eq!(d.score(c, &[0, 0, 1]).unwrap(), ONE, "{apply:?}: the other");
+        assert_eq!(d.score(c, &[0, 0, 0]).unwrap(), 0, "{apply:?}: no reason");
+        // Far from the squad: the squad factor rules out, whatever the reasons.
+        assert_eq!(d.score(c, &[8, 1, 1]).unwrap(), 0, "{apply:?}");
+    }
+    // Two half reasons: max keeps 0.5, or adds up to 0.75. With the squad factor 1 and
+    // the product's compensation for two factors: 0.5 -> 0.625, 0.75 -> 0.84375.
+    let mut d = Decider::new();
+    let o = d.add_option(ONE);
+    let half = Consideration::new(0, Curve::Linear, 0, 2);
+    assert!(d.add_consideration(o, Consideration::new(1, Curve::Step, 0, 0)));
+    assert!(d.add_weighted(o, half, ONE, Apply::Max(1)));
+    assert!(d.add_weighted(o, half, ONE, Apply::Max(1)));
+    assert!(d.add_weighted(o, half, ONE, Apply::Or(1)));
+    assert!(d.add_weighted(o, half, ONE, Apply::Or(1)));
+    let mut values = vec![ONE, ONE / 2, ONE - mul(ONE - ONE / 2, ONE - ONE / 2)];
+    let want = combine(Combine::Product, &mut values);
+    assert_eq!(
+        d.score(c, &[1, 0]).unwrap(),
+        want,
+        "three factors: squad, max, or"
+    );
+}
+
+#[test]
+fn apply_numbers_round_trip() {
+    for a in [
+        Apply::Combine,
+        Apply::Multiply,
+        Apply::Max(0),
+        Apply::Max(255),
+        Apply::Or(7),
+    ] {
+        assert_eq!(Apply::from_u32(a.to_u32()), Some(a));
+    }
+    assert_eq!(Apply::from_u32(2), None);
+    assert_eq!(Apply::from_u32(0x300), None);
+    assert_eq!(Apply::from_u32(0x105), Some(Apply::Max(5)));
+}
+
+#[test]
+fn a_decision_says_when_the_action_before_ends() {
+    // Option 0 on target 1 or 2 by input 0; option 1 by input 1.
+    let mut d = Decider::new();
+    for (option, input) in [(0u32, 0u32), (1, 1)] {
+        assert_eq!(d.add_option(ONE), option);
+        assert!(d.add_consideration(option, Consideration::new(input, Curve::Linear, 0, 100)));
+    }
+    let cands = [
+        Candidate::new(0, 1),
+        Candidate::new(0, 2),
+        Candidate::new(1, 0),
+    ];
+    let mut scores = Vec::new();
+    let mut run = |d: &mut Decider, rows: [i32; 6]| {
+        let mut log = knorke_observe::Collector::new(64, knorke_observe::Overflow::DropNewest);
+        let r = d
+            .decide_detailed(&cands, &rows, 2, Pick::Best, Seed(0), &mut scores, &mut log)
+            .unwrap();
+        let changed: Vec<_> = log
+            .records()
+            .map(|r| r.event)
+            .filter(|e| matches!(e, DecideTrace::Changed { .. }))
+            .collect();
+        (r, changed)
+    };
+    // Nothing before: started, no Changed record.
+    let (r, changed) = run(&mut d, [60, 10, 50, 10, 0, 30]);
+    assert_eq!(r.change, Change::Started);
+    assert_eq!(r.choice.map(|c| c.candidate), Some(0));
+    assert_eq!(
+        r.runner_up,
+        Some(Choice {
+            candidate: 1,
+            score: Curve::Linear.apply(50, 0, 100)
+        })
+    );
+    assert!(changed.is_empty());
+    // Same again: kept.
+    d.set_current(Some(cands[0]), 0);
+    assert_eq!(run(&mut d, [60, 10, 50, 10, 0, 30]).0.change, Change::Kept);
+    // The same option on the other target: the action before ends, also in the trace.
+    let (r, changed) = run(&mut d, [40, 10, 70, 10, 0, 30]);
+    assert_eq!(r.change, Change::OtherTarget);
+    assert!(r.change.ended());
+    assert_eq!(r.previous, Some(cands[0]));
+    assert_eq!(
+        changed,
+        [DecideTrace::Changed {
+            change: Change::OtherTarget,
+            previous: cands[0],
+            chosen: Some(1),
+            runner_up: r.runner_up,
+            rank: 0,
+        }]
+    );
+    // Another option.
+    assert_eq!(
+        run(&mut d, [10, 10, 10, 10, 0, 90]).0.change,
+        Change::OtherOption
+    );
+    // Every score 0: stopped.
+    let (r, changed) = run(&mut d, [0, 0, 0, 0, 0, 0]);
+    assert_eq!(
+        (r.change, r.choice, r.runner_up),
+        (Change::Stopped, None, None)
+    );
+    assert_eq!(changed.len(), 1);
+    // The action before need not be a candidate any more: its end is still seen.
+    d.set_current(Some(Candidate::new(0, 9)), 0);
+    assert_eq!(
+        run(&mut d, [60, 10, 50, 10, 0, 30]).0.change,
+        Change::OtherTarget
+    );
+    d.set_current(None, 0);
+    assert_eq!(run(&mut d, [0; 6]).0.change, Change::Idle);
+    for (n, c) in [
+        Change::Idle,
+        Change::Kept,
+        Change::Started,
+        Change::OtherOption,
+        Change::OtherTarget,
+        Change::Stopped,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(c.to_u32(), n as u32);
+    }
+}
+
+#[test]
+fn the_runner_up_comes_from_the_winners_rank() {
+    let mut d = Decider::new();
+    let low = d.add_option(ONE);
+    let high = d.add_option(ONE / 2);
+    assert!(d.set_rank(high, 1));
+    let cands = [
+        Candidate::new(low, 0),
+        Candidate::new(high, 1),
+        Candidate::new(high, 2),
+    ];
+    let mut scores = Vec::new();
+    let r = d
+        .decide_detailed(
+            &cands,
+            &[],
+            0,
+            Pick::Best,
+            Seed(0),
+            &mut scores,
+            &mut knorke_observe::NoopSink,
+        )
+        .unwrap();
+    assert_eq!(r.rank, 1);
+    assert_eq!(
+        r.choice.map(|c| c.candidate),
+        Some(1),
+        "equal: smaller index"
+    );
+    assert_eq!(
+        r.runner_up,
+        Some(Choice {
+            candidate: 2,
+            score: ONE / 2
+        }),
+        "the low rank scores more but did not take part"
+    );
+}

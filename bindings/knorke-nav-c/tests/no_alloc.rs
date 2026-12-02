@@ -106,12 +106,33 @@ fn steady_state_calls_do_not_allocate() {
                 &mut choice,
             )
         };
+        // A group, the action before and the CHANGED records take part too.
+        let grouped = SxConsideration {
+            input: 0,
+            curve: 0,
+            min: 0,
+            max: 100,
+        };
+        sx_decider_add_weighted(d, 0, &grouped, ONE, 0x100);
+        sx_decider_add_weighted(d, 0, &grouped, ONE, 0x100);
+        sx_decider_set_current(d, &candidates[1], 0);
+        let mut seen = 0u32;
+        sx_decider_set_trace(d, Some(count_decide), (&raw mut seen).cast());
+        sx_decider_set_trace_changes(d, 1);
         decide(10);
         let before = thread_allocations();
+        let mut out = SxDecision::default();
         for a in [20, 60, 90] {
             assert_eq!(decide(a), 1);
+            sx_decider_last(d, &mut out);
         }
         assert_eq!(thread_allocations() - before, 0, "decide allocated");
+        assert!(seen > 0);
+        let places = [0, 0, 0, 4, 2, 1];
+        let mut m = [0; 3];
+        assert_eq!(sx_middle(places.as_ptr(), 2, m.as_mut_ptr()), 1);
+        assert!(sx_leash(m[0], m[1], 9, 9, 8, 0) > 100);
+        assert_eq!(thread_allocations() - before, 0, "leash allocated");
         sx_decider_free(d);
     }
 }
@@ -208,4 +229,10 @@ fn memory_calls_do_not_allocate() {
         sx_outbox_free(o);
         sx_timers_free(t);
     }
+}
+
+/// Counts decision trace records into the `u32` behind `context`.
+unsafe extern "C" fn count_decide(context: *mut std::ffi::c_void, _: *const SxDecideTrace) {
+    // SAFETY: the test passes a `u32` that outlives the calls.
+    unsafe { *context.cast::<u32>() += 1 };
 }

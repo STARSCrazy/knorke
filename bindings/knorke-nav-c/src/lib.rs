@@ -3,7 +3,10 @@
 //! with the same names, structs and numbers, so Syndicate swaps only the DLL and the header
 //! (ADR 0035). Version 17 adds the memory blocks (knowledge, outbox, route, timers, the
 //! value structs, geometry) and two Knorke extensions (`SX_ROUTE_CLOSER`,
-//! `sx_alert_config.decay_every`). The work is done by
+//! `sx_alert_config.decay_every`). Version 18 adds the end of an action and the runner-up of a
+//! decision (`sx_decider_last`, the `CHANGED` trace record), groups of considerations as an
+//! "or" (`sx_decider_add_weighted`, `sx_decider_set_combine`) and the leash (`sx_middle`,
+//! `sx_leash`). The work is done by
 //! [`knorke_navigation::nav::Navigator`], [`knorke_ai::Decider`] and
 //! [`knorke_ai::memory`]; this crate only translates.
 //!
@@ -23,13 +26,13 @@
 //!    `sx_candidate`, `sx_fact`, `sx_message`, `sx_alert_config`, `sx_point_pattern`) or
 //!    to a value struct the caller keeps (`sx_progress`, `sx_interval`, `sx_alertness`)
 //!    is NULL or points to an initialised value of that type;
-//! 3. an output pointer (`sx_result`, `sx_rules`, `sx_choice`, `sx_fact`) is NULL or
+//! 3. an output pointer (`sx_result`, `sx_rules`, `sx_choice`, `sx_decision`, `sx_fact`) is NULL or
 //!    valid for writing one value;
 //! 4. an array that comes with a count is NULL (only allowed for count 0, or where the
 //!    header says "may be 0") or holds that many elements: `goal_count` goals,
 //!    `max_points` points, `count` candidates and scores, `count * stride` inputs, `cap`
 //!    facts or messages, `n` route candidates and ids, `count` sweep offsets, 3 integers of
-//!    a point, 2 levels;
+//!    a point, `3 * n` integers of `sx_middle`'s places, 2 levels;
 //! 5. the callbacks of an `sx_map` and a trace callback with its context stay valid for
 //!    the call (trace: while it is set); they run on the calling thread, inside the call;
 //! 6. during the call no other thread uses the same handle, a callback does not call back
@@ -57,9 +60,10 @@ pub use memory::*;
 pub use nav::*;
 
 /// `SX_API_VERSION`: 16 was Sagax's value when this subset began; 17 adds the memory
-/// blocks (ADR 0035, Nachtrag). Hosts that check `sx_api_version() >= 10` accept both;
-/// only the subset in the header is there.
-pub const API_VERSION: u32 = 17;
+/// blocks, 18 the decision details (ended action, runner-up, groups) and the leash (ADR
+/// 0035, Nachträge). Hosts that check `sx_api_version() >= 10` accept all; only the subset
+/// in the header is there.
+pub const API_VERSION: u32 = 18;
 
 /// `SX_ERROR_ARGUMENT`: a pointer is 0 or a number is out of range.
 pub const ERROR_ARGUMENT: i32 = -1;

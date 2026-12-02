@@ -1,7 +1,8 @@
 //! `sx_knowledge_*`, `sx_outbox_*`, `sx_route`, `sx_timers_*`, the value structs
 //! (`sx_progress_*`, `sx_interval_*`, `sx_alertness_*`) and the geometry helpers
 //! (`sx_sine`, `sx_points_around`, `sx_sweep_heading`): world memory of `knorke_ai::memory`,
-//! see `knorke_nav.h` (since version 17).
+//! see `knorke_nav.h` (since version 17); `sx_middle`, `sx_leash` and `sx_rendezvous_*` since
+//! version 18.
 //! Origin of the form: Sagax fab00c0, `crates/sagax-ffi/src/memory.rs`,
 //! `crates/sagax-ffi/include/sagax.h` and `crates/sagax-abi/src/convert.rs`.
 //!
@@ -13,9 +14,9 @@
 use std::ffi::c_void;
 
 use knorke_ai::memory::{
-    AlertConfig, Alertness, Evict, Fact, Interval, Knowledge, KnowledgeTrace, LOOK_OFFSETS,
-    Message, MessageTrace, Metric, Outbox, PointPattern, Progress, Refused, Route, Sine, Timers,
-    TimersTrace, points_around, route_into, sine, sweep_heading,
+    AlertConfig, Alertness, Evict, Fact, Go, Interval, Knowledge, KnowledgeTrace, LOOK_OFFSETS,
+    Message, MessageTrace, Metric, Outbox, PointPattern, Progress, Refused, Rendezvous, Route,
+    Sine, Timers, TimersTrace, leash, middle, points_around, route_into, sine, sweep_heading,
 };
 use knorke_observe::{CallbackSink, NoopSink};
 use knorke_types::Tick;
@@ -1302,4 +1303,132 @@ pub unsafe extern "C" fn sx_sweep_heading(
         unsafe { slice_of(offsets, count as usize) }
     };
     sweep_heading(base, u64::from(elapsed), step_ticks, offsets)
+}
+
+/// `sx_middle` (version 18): the mean of `n` places (3 integers each) into `out`; 1, or 0
+/// for `n == 0` (`out` untouched).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sx_middle(places: *const i32, n: u32, out: *mut i32) -> i32 {
+    let Some(count) = (n as usize).checked_mul(3) else {
+        return ERROR_ARGUMENT;
+    };
+    if out.is_null() || (count > 0 && places.is_null()) {
+        return ERROR_ARGUMENT;
+    }
+    // SAFETY: `n` places of 3 integers (contract point 4).
+    let places = unsafe { slice_of(places, count) };
+    match middle(places.as_chunks::<3>().0.iter().copied()) {
+        Some(m) => {
+            // SAFETY: room for 3 integers (contract point 4).
+            unsafe { slice_mut(out, 3) }.copy_from_slice(&m);
+            1
+        }
+        None => 0,
+    }
+}
+
+/// `sx_leash` (version 18): how far `x, y` is from the anchor in percent of a leash of
+/// `length`; `SX_ERROR_ARGUMENT` for an unknown metric.
+#[unsafe(no_mangle)]
+pub extern "C" fn sx_leash(ax: i32, ay: i32, x: i32, y: i32, length: u32, metric_code: u32) -> i32 {
+    match metric(metric_code) {
+        Some(m) => leash(m, [ax, ay, 0], [x, y, 0], length),
+        None => ERROR_ARGUMENT,
+    }
+}
+
+/// `sx_rendezvous` (version 18): a meeting point with a time limit. Start zeroed or with
+/// `sx_rendezvous_begin`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SxRendezvous {
+    /// Members still expected (bit n = member n).
+    pub expected: u64,
+    /// Expected members that have arrived.
+    pub arrived: u64,
+    /// Time of the first arrival, valid if `has_first` is 1.
+    pub first: u32,
+    /// Longest wait after the first arrival.
+    pub max_wait: u32,
+    /// 1 once someone arrived.
+    pub has_first: u8,
+    /// 0 waiting, else `SX_GO_*`.
+    pub went: u8,
+}
+
+impl SxRendezvous {
+    fn core(&self) -> Rendezvous {
+        Rendezvous {
+            expected: self.expected,
+            arrived: self.arrived,
+            first: tick(self.first),
+            max_wait: self.max_wait,
+            has_first: self.has_first,
+            went: self.went,
+        }
+    }
+
+    fn set(&mut self, r: &Rendezvous) {
+        *self = Self {
+            expected: r.expected,
+            arrived: r.arrived,
+            first: stamp(r.first),
+            max_wait: r.max_wait,
+            has_first: r.has_first,
+            went: r.went,
+        };
+    }
+}
+
+/// `SX_GO_ALL_ARRIVED`: every member still expected has arrived.
+pub const GO_ALL_ARRIVED: i32 = 1;
+/// `SX_GO_TIMED_OUT`: the wait after the first arrival ran out.
+pub const GO_TIMED_OUT: i32 = 2;
+
+/// `sx_rendezvous_begin` (version 18): `members` are expected, none has arrived.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sx_rendezvous_begin(
+    r: *mut SxRendezvous,
+    members: u64,
+    max_wait: u32,
+) -> i32 {
+    let r = get!(r);
+    let mut core = Rendezvous::default();
+    core.begin(members, max_wait);
+    r.set(&core);
+    0
+}
+
+/// `sx_rendezvous_arrive` (version 18): 1 if `member` was expected, else 0.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sx_rendezvous_arrive(r: *mut SxRendezvous, member: u32, now: u32) -> i32 {
+    let r = get!(r);
+    let mut core = r.core();
+    let counted = core.arrive(member, tick(now));
+    r.set(&core);
+    i32::from(counted)
+}
+
+/// `sx_rendezvous_leave` (version 18): nobody waits for `member` any more.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sx_rendezvous_leave(r: *mut SxRendezvous, member: u32) -> i32 {
+    let r = get!(r);
+    let mut core = r.core();
+    core.leave(member);
+    r.set(&core);
+    0
+}
+
+/// `sx_rendezvous_check` (version 18): 0 while waiting, else `SX_GO_*`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sx_rendezvous_check(r: *mut SxRendezvous, now: u32) -> i32 {
+    let r = get!(r);
+    let mut core = r.core();
+    let go = core.check(tick(now));
+    r.set(&core);
+    match go {
+        None => 0,
+        Some(Go::AllArrived) => GO_ALL_ARRIVED,
+        Some(Go::TimedOut) => GO_TIMED_OUT,
+    }
 }
