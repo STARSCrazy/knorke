@@ -317,6 +317,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "knorke-light2d-c"
+version = "0.0.1"
+dependencies = [
+ "knorke-gpu",
+ "knorke-integration",
+ "knorke-light2d",
+ "knorke-math",
+ "knorke-post",
+ "knorke-types",
+ "sdl3-sys",
+]
+
+[[package]]
 name = "knorke-lighting"
 version = "0.0.1"
 dependencies = [

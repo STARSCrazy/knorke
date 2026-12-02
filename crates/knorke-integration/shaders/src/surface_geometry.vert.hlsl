@@ -2,6 +2,8 @@
 // without vertex or index buffers, drawn as one draw from vertex 0 (so SV_VertexID needs no
 // offset; it would include the first vertex on Vulkan but not on D3D12).
 
+#include "storage.hlsli"
+
 struct Vertex
 {
     float2 position; // layer pixels
@@ -9,7 +11,7 @@ struct Vertex
     uint unused;     // 16 bytes: the same stride in std430 (Vulkan) and D3D structured buffers
 };
 
-StructuredBuffer<Vertex> Vertices : register(t0, space0);
+STORAGE_BUFFER(Vertex, Vertices, t0, space0);
 
 cbuffer SurfaceParams : register(b0, space1)
 {
@@ -24,7 +26,7 @@ struct VSOutput
 
 VSOutput main(uint id : SV_VertexID)
 {
-    Vertex v = Vertices[id];
+    Vertex v = STORAGE_LOAD(Vertex, Vertices, id);
     uint p = v.pixel;
     VSOutput o;
     o.color = float4(p & 0xFFu, (p >> 8u) & 0xFFu, (p >> 16u) & 0xFFu, p >> 24u) / 255.0;

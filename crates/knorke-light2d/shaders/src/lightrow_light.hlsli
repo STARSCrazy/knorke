@@ -40,6 +40,7 @@
 #endif
 #define CHI_MEDIUM_MAP_PARAMS_SLOT 3
 #include "lightrow_surface.hlsli"
+#include "storage.hlsli"
 
 Texture2D<float4> RowFirst : register(t3, space2);
 Texture2D<float4> RowSecond : register(t4, space2);
@@ -53,7 +54,7 @@ SamplerState EdgeSecondSampler : register(s6, space2); // nearest
 // After the profile atlas, read only on angles with a partly transparent run in a frame with pattern obstacles: the
 // crossings of the pattern pass, Chiaro's pattern atlas, the records and the polygon corners (`Through`).
 #include "lightrow_pattern.hlsli"
-#define ROW_PATTERN_RESOURCES(cross, atlas, obstacles, patterns, data)                                         Texture2D<float4> RowCross : register(t##cross, space2);                                               SamplerState RowCrossSampler : register(s##cross, space2);                                             Texture2D<float4> PatternAtlas : register(t##atlas, space2);                                           SamplerState PatternAtlasSampler : register(s##atlas, space2);                                         StructuredBuffer<GpuPatternObstacle> PatternObstacles : register(t##obstacles, space2);                StructuredBuffer<GpuPattern> Patterns : register(t##patterns, space2); StructuredBuffer<uint> PatternData : register(t##data, space2);
+#define ROW_PATTERN_RESOURCES(cross, atlas, obstacles, patterns, data)                                         Texture2D<float4> RowCross : register(t##cross, space2);                                               SamplerState RowCrossSampler : register(s##cross, space2);                                             Texture2D<float4> PatternAtlas : register(t##atlas, space2);                                           SamplerState PatternAtlasSampler : register(s##atlas, space2);                                         STORAGE_BUFFER(GpuPatternObstacle, PatternObstacles, t##obstacles, space2);                STORAGE_BUFFER(GpuPattern, Patterns, t##patterns, space2); STORAGE_BUFFER(uint, PatternData, t##data, space2);
 // The storage buffers follow all samplers, the mask atlas and the medium map too.
 #if defined(CHI_MEDIUM) && defined(CHI_LIGHT_MASK) && defined(CHI_MATERIAL_EXACT)
 ROW_PATTERN_RESOURCES(9, 10, 13, 14, 15)
@@ -164,7 +165,7 @@ float Through(float4 runs[kRuns], float4 pass, float4 crossings, float2 ground, 
                         float leave = (zl - (h >= top ? top : runs[k].z)) / slope;
                         q = (ceil(leave * 4.0) - 1.0) * 0.25;
                     }
-                    if (hard || PatternObstacles[id - 1u].kind.x == kPatternTileGrid) {
+                    if (hard || STORAGE_LOAD(GpuPatternObstacle, PatternObstacles, id - 1u).kind.x == kPatternTileGrid) {
                         exit = PatternExit(id, PatternWorld(ground), PatternWorldStep(dir), q - 1.0, q + 1.0);
                     }
                     open = PatternPass(id, exit.y, uint(exit.z), zl - slope * exit.x, open, size * (r - exit.x) / r);

@@ -21,6 +21,7 @@
 #define KNORKE_LIGHTROW_PATTERN_HLSLI
 
 #include "light_common.hlsli"
+#include "storage.hlsli"
 
 static const uint kPatternBox = 0u;
 static const uint kPatternPolygon = 1u;
@@ -79,7 +80,7 @@ float2 PatternToLocal(GpuPatternObstacle o, float2 world)
 
 float2 PatternCorner(uint first, uint i)
 {
-    return asfloat(uint2(PatternData[first + 2u * i], PatternData[first + 2u * i + 1u]));
+    return asfloat(uint2(STORAGE_LOAD(uint, PatternData, first + 2u * i), STORAGE_LOAD(uint, PatternData, first + 2u * i + 1u)));
 }
 
 float PatternCross(float2 p, float2 q)
@@ -166,7 +167,7 @@ void PatternCellPiece(bool whole, int k, float2 lo, float2 hi, float2 w, out flo
 // as a box does, an x strip u = y and a y strip u = x, in grid coordinates.
 float3 PatternExit(uint id, float2 lamp, float2 step, float qNear, float qFar)
 {
-    GpuPatternObstacle o = PatternObstacles[id - 1u];
+    GpuPatternObstacle o = STORAGE_LOAD(GpuPatternObstacle, PatternObstacles, id - 1u);
     float2 a = PatternToLocal(o, lamp + step * qFar);
     float2 b = PatternToLocal(o, lamp + step * qNear);
     float2 d = b - a;
@@ -238,7 +239,7 @@ float3 PatternExit(uint id, float2 lamp, float2 step, float qNear, float qFar)
                     continue;
                 }
                 uint index = uint(c.y) * o.data.x + uint(c.x);
-                uint word = PatternData[o.data.z + index];
+                uint word = STORAGE_LOAD(uint, PatternData, o.data.z + index);
                 if ((word & 0xFFu) == 0u || float((word >> 16u) & 0xFFu) * o.heights.w < 0.5) {
                     continue; // empty, or a cell opacity that rounds to 0 (tile.frag discards both)
                 }
@@ -350,17 +351,17 @@ float SamplePatternAtlas(GpuPattern p, float u, float v, bool hasHeight, float2 
 // along the outline and upright alike.
 float PatternPass(uint id, float u, uint cell, float z, float pass, float blur)
 {
-    GpuPatternObstacle o = PatternObstacles[id - 1u];
+    GpuPatternObstacle o = STORAGE_LOAD(GpuPatternObstacle, PatternObstacles, id - 1u);
     uint pattern = o.kind.z;
     float opacity = o.heights.w;
     float base = o.heights.x;
     float top = o.heights.y;
     bool finite = (o.kind.y & kPatternFiniteHeight) != 0u;
     if (o.kind.x == kPatternTileGrid) {
-        uint word = PatternData[o.data.z + cell];
+        uint word = STORAGE_LOAD(uint, PatternData, o.data.z + cell);
         uint index = o.data.w == kPatternNoIndices ? 0u
-                                                   : (PatternData[o.data.w + cell / 4u] >> (8u * (cell & 3u))) & 0xFFu;
-        pattern = index == 0u ? pattern : (index <= o.table.y ? PatternData[o.table.x + index - 1u] : 0u);
+                                                   : (STORAGE_LOAD(uint, PatternData, o.data.w + cell / 4u) >> (8u * (cell & 3u))) & 0xFFu;
+        pattern = index == 0u ? pattern : (index <= o.table.y ? STORAGE_LOAD(uint, PatternData, o.table.x + index - 1u) : 0u);
         opacity *= float((word >> 16u) & 0xFFu) / 255.0;
         if (o.heights.z > 0.0) {
             base = float((word >> 8u) & 0xFFu) * o.heights.z;
@@ -371,7 +372,7 @@ float PatternPass(uint id, float u, uint cell, float z, float pass, float blur)
     if (pattern == 0u) {
         return pass;
     }
-    GpuPattern p = Patterns[pattern - 1u];
+    GpuPattern p = STORAGE_LOAD(GpuPattern, Patterns, pattern - 1u);
     bool hasHeight = finite && top > base;
     float v = 0.0;
     float span = p.repeat.y > 0.0 ? p.repeat.y : top - base; // world height of one repeat

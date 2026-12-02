@@ -16,6 +16,7 @@
 #define CHI_MEDIUM_MAP_PARAMS_SLOT 3
 #endif
 #include "lightrow_surface.hlsli"
+#include "storage.hlsli"
 #include "lightrow_pattern.hlsli"
 
 Texture2D<float4> PatternIds : register(t3, space2); // read only with pattern obstacles (PatternAtlasSize.z > 0)
@@ -23,13 +24,13 @@ Texture2D<float4> PatternAtlas : register(t4, space2);
 SamplerState PatternIdSampler : register(s3, space2);    // nearest
 SamplerState PatternAtlasSampler : register(s4, space2); // nearest
 #ifdef CHI_MEDIUM
-StructuredBuffer<GpuPatternObstacle> PatternObstacles : register(t6, space2);
-StructuredBuffer<GpuPattern> Patterns : register(t7, space2);
-StructuredBuffer<uint> PatternData : register(t8, space2);
+STORAGE_BUFFER(GpuPatternObstacle, PatternObstacles, t6, space2);
+STORAGE_BUFFER(GpuPattern, Patterns, t7, space2);
+STORAGE_BUFFER(uint, PatternData, t8, space2);
 #else
-StructuredBuffer<GpuPatternObstacle> PatternObstacles : register(t5, space2);
-StructuredBuffer<GpuPattern> Patterns : register(t6, space2);
-StructuredBuffer<uint> PatternData : register(t7, space2);
+STORAGE_BUFFER(GpuPatternObstacle, PatternObstacles, t5, space2);
+STORAGE_BUFFER(GpuPattern, Patterns, t6, space2);
+STORAGE_BUFFER(uint, PatternData, t7, space2);
 #endif
 
 cbuffer PatternParams : register(b2, space3)

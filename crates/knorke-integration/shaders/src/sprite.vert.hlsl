@@ -2,13 +2,15 @@
 // the quads come from a storage buffer. The first quad of a draw is a parameter, not the
 // draw's first vertex: SV_VertexID includes the first vertex on Vulkan but not on D3D12.
 
+#include "storage.hlsli"
+
 struct Quad
 {
     float4 dst; // xy top-left corner, zw size, in scene pixels
     float4 uv;  // xy the texture coordinate of the top-left corner, zw of the bottom-right one
 };
 
-StructuredBuffer<Quad> Quads : register(t0, space0);
+STORAGE_BUFFER(Quad, Quads, t0, space0);
 
 cbuffer SpriteParams : register(b0, space1)
 {
@@ -23,7 +25,7 @@ struct VSOutput
 
 VSOutput main(uint id : SV_VertexID)
 {
-    Quad q = Quads[uint(SceneSize.z) + id / 6u];
+    Quad q = STORAGE_LOAD(Quad, Quads, uint(SceneSize.z) + id / 6u);
     uint corner = id % 6u; // corners 0 1 2, then 3 2 1
     uint c = corner < 3u ? corner : 6u - corner;
     float2 t = float2(c & 1u, c >> 1u);

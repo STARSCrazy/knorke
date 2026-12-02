@@ -10,8 +10,9 @@
 // (this file is altered: row lamps, the atlas mode) and this notice may not be removed or altered from any source
 // distribution. Full text: LICENSE-CHIARO-ZLIB.txt.
 #include "lightrow.hlsli"
+#include "storage.hlsli"
 
-StructuredBuffer<RowLamp> Lamps : register(t0, space0);
+STORAGE_BUFFER(RowLamp, Lamps, t0, space0);
 
 // `LightSurfacePassParams` of knorke-light2d; the row programs read its `mask_base` as AtlasRows.
 cbuffer LightRowPass : register(b0, space1)
@@ -37,7 +38,7 @@ static const float2 kCorners[6] = {
 
 VSOutput main(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
 {
-    RowLamp lamp = Lamps[instanceId + InstanceOffset];
+    RowLamp lamp = STORAGE_LOAD(RowLamp, Lamps, instanceId + InstanceOffset);
     GpuLight light = lamp.light;
     float2 corner = kCorners[vertexId];
     VSOutput o;

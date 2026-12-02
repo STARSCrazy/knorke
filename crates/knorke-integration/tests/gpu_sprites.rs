@@ -11,7 +11,7 @@
 use std::path::PathBuf;
 
 use knorke_gpu::ShaderPacks;
-use knorke_gpu::test_support::{read_texture, spirv, with_shader_packs};
+use knorke_gpu::test_support::{on_each_backend, read_texture, spirv, with_shader_packs};
 use knorke_gpu::{CommandBuffer, Gpu, Samplers, ShaderLibrary};
 use knorke_integration::layers::{Layer, LayerSet, Layers};
 use knorke_integration::sprites::{
@@ -329,35 +329,51 @@ fn a_standing_sprite_writes_the_entries_of_encode_surface_sprite() {
     });
 }
 
+/// Scene, material and occlusion layer of three sprites drawn as one batch, then as single draws.
+fn batch_and_single(gpu: Gpu<'_>, pack: &ShaderPacks) -> [[Vec<u8>; 3]; 2] {
+    let mut rig = Rig::new(gpu, pack);
+    let (color, normal) = (color(), normal());
+    let a = rig.sprite(&SpriteDesc {
+        normal_map: Some(&normal),
+        casts_shadow: true,
+        ..SpriteDesc::new(S, S, &color)
+    });
+    let b = rig.sprite(&SpriteDesc {
+        material: Material::METAL_POLISHED,
+        ..SpriteDesc::new(S, S, &color)
+    });
+    let draws = [
+        SpriteDraw::new(&a, [1.0, 1.0, 16.0, 16.0]),
+        SpriteDraw {
+            flip: Flip { x: true, y: true },
+            ..SpriteDraw::new(&b, [9.0, 5.0, 8.0, 8.0])
+        },
+        SpriteDraw::new(&a, [20.0, 12.0, 8.0, 8.0]),
+    ];
+    let all = [Layer::Scene, Layer::Material, Layer::Occlusion];
+    rig.draw(&[&draws]);
+    let batched = all.map(|l| rig.read(l));
+    rig.draw(&[&draws[..1], &draws[1..2], &draws[2..]]);
+    [batched, all.map(|l| rig.read(l))]
+}
+
 #[test]
 fn a_batch_equals_single_draws() {
     with_shader_packs(|gpu, pack| {
-        let mut rig = Rig::new(gpu, pack);
-        let (color, normal) = (color(), normal());
-        let a = rig.sprite(&SpriteDesc {
-            normal_map: Some(&normal),
-            casts_shadow: true,
-            ..SpriteDesc::new(S, S, &color)
-        });
-        let b = rig.sprite(&SpriteDesc {
-            material: Material::METAL_POLISHED,
-            ..SpriteDesc::new(S, S, &color)
-        });
-        let draws = [
-            SpriteDraw::new(&a, [1.0, 1.0, 16.0, 16.0]),
-            SpriteDraw {
-                flip: Flip { x: true, y: true },
-                ..SpriteDraw::new(&b, [9.0, 5.0, 8.0, 8.0])
-            },
-            SpriteDraw::new(&a, [20.0, 12.0, 8.0, 8.0]),
-        ];
-        let all = [Layer::Scene, Layer::Material, Layer::Occlusion];
-        rig.draw(&[&draws]);
-        let batched = all.map(|l| rig.read(l));
-        rig.draw(&[&draws[..1], &draws[1..2], &draws[2..]]);
-        assert!(all.map(|l| rig.read(l)) == batched);
+        let [batched, single] = batch_and_single(gpu, pack);
+        assert!(single == batched);
         assert!(batched[1] != empty());
     });
+}
+
+/// SDL3 binds the quad buffer on D3D12 as a raw view (`storage.hlsli`): every sprite of a batch
+/// read the first quad. The batch draws the same on Vulkan and D3D12.
+#[test]
+fn a_batch_draws_the_same_on_every_backend() {
+    let pictures = on_each_backend(batch_and_single);
+    for other in pictures.iter().skip(1) {
+        assert!(*other == pictures[0], "D3D12 differs from Vulkan");
+    }
 }
 
 #[test]

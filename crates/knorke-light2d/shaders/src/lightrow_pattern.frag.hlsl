@@ -8,6 +8,7 @@
 // end a run one texel late, past a texel they stepped over. The entry is sought from one texel beyond the run's end
 // to two before it: a thin obstacle's outline may lie just outside the texels the mask gave it.
 #include "lightrow.hlsli"
+#include "storage.hlsli"
 #include "lightrow_pattern.hlsli"
 
 Texture2D<float4> RowFirst : register(t0, space2);
@@ -16,8 +17,8 @@ Texture2D<float4> PatternIds : register(t2, space2); // R16_UNORM: 1 + index int
 SamplerState RowFirstSampler : register(s0, space2);  // nearest
 SamplerState RowSecondSampler : register(s1, space2); // nearest
 SamplerState PatternIdSampler : register(s2, space2); // nearest
-StructuredBuffer<GpuPatternObstacle> PatternObstacles : register(t3, space2);
-StructuredBuffer<uint> PatternData : register(t4, space2);
+STORAGE_BUFFER(GpuPatternObstacle, PatternObstacles, t3, space2);
+STORAGE_BUFFER(uint, PatternData, t4, space2);
 
 // `RowLookupParams` of knorke-light2d.
 cbuffer LookupParams : register(b0, space3)

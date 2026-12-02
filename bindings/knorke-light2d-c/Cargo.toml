@@ -1,0 +1,69 @@
+[package]
+name = "knorke-light2d-c"
+description = "C interface of the 2D GPU light (knorke-integration::light2d) in the CHI_* form of Chiaro 0.5.3, for Syndicate: same header, same function table, knorke_light2d.dll instead of Chiaro.dll (ADR 0036). Edge package: nothing in the workspace depends on it."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+# `knorke_light2d.dll` / `libknorke_light2d.so`: CHI_LIBRARY_NAME of include/Chiaro/Chiaro_dynload.h.
+# No staticlib: Syndicate loads the library at run time, and a static archive would carry the
+# embedded shader packs into every program that links it.
+name = "knorke_light2d"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = []
+# The CHI_* functions on knorke-gpu. Links the SDL3 import library the host provides
+# (`SDL3.lib` on the linker search path), as knorke-gpu does. Without it the library is empty,
+# so `cargo build --workspace` needs no SDL3.
+sdl = [
+    "dep:knorke-integration",
+    "dep:knorke-gpu",
+    "dep:light2d",
+    "dep:knorke-post",
+    "dep:knorke-math",
+    "dep:knorke-types",
+    "dep:sdl3-sys",
+]
+# The release DLL: SDL3 3.4.20 is built from the bundled source as a shared library only to get
+# its import library; the DLL then imports the host's SDL3.dll and carries no SDL of its own.
+# Needs CMake. `cargo build -p knorke-light2d-c --release --features sdl-build-shared`.
+sdl-build-shared = ["sdl", "sdl3-sys/build-from-source"]
+# Tests only: SDL3 built from source and linked statically (needs CMake), as in knorke-gpu.
+sdl-build-static = ["sdl", "knorke-gpu/sdl-build-static"]
+
+[dependencies]
+# Path instead of `workspace = true`: the workspace entry keeps the default features (ai,
+# pixel), which this crate does not need.
+knorke-integration = { path = "../../crates/knorke-integration", version = "0.0.1", default-features = false, features = ["gpu"], optional = true }
+knorke-gpu = { workspace = true, features = ["sdl"], optional = true }
+# Renamed: the library itself is `knorke_light2d` (the DLL name Syndicate loads).
+light2d = { package = "knorke-light2d", path = "../../crates/knorke-light2d", version = "0.0.1", features = ["gpu"], optional = true }
+knorke-post = { workspace = true, optional = true }
+knorke-math = { workspace = true, optional = true }
+knorke-types = { workspace = true, optional = true }
+# Direct, so that `sdl-build-shared` can switch on its source build.
+sdl3-sys = { workspace = true, optional = true }
+
+[build-dependencies]
+# The shader pack writer (`kpak`), which needs no SDL.
+knorke-gpu = { workspace = true }
+
+[dev-dependencies]
+knorke-gpu = { workspace = true, features = ["test-support"] }
+
+# Own lint table instead of `workspace = true`: identical, except that `unsafe_code` is
+# `deny` (FFI boundary, ADR 0005/0036); the FFI modules allow it locally. Every unsafe
+# operation needs its own `unsafe` block with a `// SAFETY:` comment.
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "warn"
+unreachable_pub = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "deny"

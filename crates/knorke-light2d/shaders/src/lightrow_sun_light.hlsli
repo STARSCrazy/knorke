@@ -22,6 +22,7 @@
 #endif
 #define CHI_MEDIUM_MAP_PARAMS_SLOT 3
 #include "lightrow_sun_surface.hlsli"
+#include "storage.hlsli"
 #include "lightrow_pattern.hlsli"
 
 Texture2D<float4> Map : register(t3, space2);   // RGBA32F, two intervals (lo, hi)
@@ -36,17 +37,17 @@ Texture2D<float4> PatternAtlas : register(t7, space2); // read for pattern runs 
 SamplerState PatternAtlasSampler : register(s7, space2); // nearest
 // The storage buffers follow all samplers (the material buffer's and the medium map's too).
 #if defined(CHI_MATERIAL_EXACT) && defined(CHI_MEDIUM)
-StructuredBuffer<GpuPatternObstacle> PatternObstacles : register(t10, space2);
-StructuredBuffer<GpuPattern> Patterns : register(t11, space2);
-StructuredBuffer<uint> PatternData : register(t12, space2);
+STORAGE_BUFFER(GpuPatternObstacle, PatternObstacles, t10, space2);
+STORAGE_BUFFER(GpuPattern, Patterns, t11, space2);
+STORAGE_BUFFER(uint, PatternData, t12, space2);
 #elif defined(CHI_MATERIAL_EXACT) || defined(CHI_MEDIUM)
-StructuredBuffer<GpuPatternObstacle> PatternObstacles : register(t9, space2);
-StructuredBuffer<GpuPattern> Patterns : register(t10, space2);
-StructuredBuffer<uint> PatternData : register(t11, space2);
+STORAGE_BUFFER(GpuPatternObstacle, PatternObstacles, t9, space2);
+STORAGE_BUFFER(GpuPattern, Patterns, t10, space2);
+STORAGE_BUFFER(uint, PatternData, t11, space2);
 #else
-StructuredBuffer<GpuPatternObstacle> PatternObstacles : register(t8, space2);
-StructuredBuffer<GpuPattern> Patterns : register(t9, space2);
-StructuredBuffer<uint> PatternData : register(t10, space2);
+STORAGE_BUFFER(GpuPatternObstacle, PatternObstacles, t8, space2);
+STORAGE_BUFFER(GpuPattern, Patterns, t9, space2);
+STORAGE_BUFFER(uint, PatternData, t10, space2);
 #endif
 
 // `PatternParams` of knorke-light2d; all 0 in a frame without pattern obstacles.

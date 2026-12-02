@@ -123,10 +123,14 @@ pub const PACKS: [&str; 4] = [
 /// The SPIR-V packs of [`PACKS`] from `cargo xtask shaders` (`target/shaders/`, not
 /// committed), or `None` after a skip note.
 pub fn shader_packs() -> Option<ShaderPacks> {
+    packs_of(ShaderFormat::Spirv)
+}
+
+fn packs_of(format: ShaderFormat) -> Option<ShaderPacks> {
     let dir = workspace_root().join("target/shaders");
     let mut packs = ShaderPacks::new();
     for name in PACKS {
-        let path = dir.join(ShaderFormat::Spirv.pack_file_name(name));
+        let path = dir.join(format.pack_file_name(name));
         let Ok(bytes) = std::fs::read(&path) else {
             return skip(format_args!(
                 "no shader pack at {} (cargo xtask shaders)",
@@ -163,6 +167,45 @@ pub fn with_shader_packs(body: impl for<'d> FnOnce(Gpu<'d>, &ShaderPacks)) {
         return;
     };
     run_counted(&device, |gpu| body(gpu, &packs));
+}
+
+/// Runs `body` on Vulkan (SPIR-V packs) and on D3D12 (DXIL packs), each with a fresh
+/// [`LiveCounter`], and returns the results in that order: for tests that a picture is the same on
+/// every backend (SDL binds some resources differently per backend, e.g. storage buffers as raw
+/// views on D3D12, `shaders/shared/storage.hlsli`). Empty after a skip like
+/// [`with_shader_packs`] or when `SDL_GPU_DRIVER` pins a backend; without D3D12 only the Vulkan
+/// result, except on Windows with `KNORKE_REQUIRE_GPU=1`, where that fails.
+pub fn on_each_backend<T>(body: impl for<'d> Fn(Gpu<'d>, &ShaderPacks) -> T) -> Vec<T> {
+    if std::env::var_os("SDL_GPU_DRIVER").is_some() {
+        eprintln!("skipped: SDL_GPU_DRIVER pins the backend, nothing to compare");
+        return Vec::new();
+    }
+    let Some((vulkan, spirv)) = vulkan_device_with_packs() else {
+        return Vec::new();
+    };
+    let counter = LiveCounter::new();
+    let mut out = vec![body(Gpu::new(&vulkan, &counter), &spirv)];
+    assert_eq!(counter.live(), 0, "GPU objects leaked");
+    init_video(Some(c"direct3d12"));
+    match Device::create(SDL_GPU_SHADERFORMAT_DXIL, false) {
+        Ok(device) => {
+            // Without the DXIL packs `packs_of` has failed the test or noted the skip.
+            if let Some(dxil) = packs_of(ShaderFormat::Dxil) {
+                run_counted(&device, |gpu| out.push(body(gpu, &dxil)));
+            }
+        }
+        Err(e) => {
+            assert!(
+                !(cfg!(windows) && gpu_required()),
+                "KNORKE_REQUIRE_GPU=1 but: no D3D12 device ({})",
+                e.message
+            );
+            eprintln!("D3D12 skipped: {}", e.message);
+        }
+    }
+    // The hint outlives this call: back to the backend `vulkan_device` leaves set.
+    init_video(Some(c"vulkan"));
+    out
 }
 
 fn run_counted(device: &Device, body: impl for<'d> FnOnce(Gpu<'d>)) {

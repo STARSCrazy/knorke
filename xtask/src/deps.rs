@@ -349,6 +349,39 @@ const RULES: &[Rule] = &[
         through: &[],
         why: "the navigation C interface links path search and decisions only: no SDL, GPU or other modules (ADR 0035)",
     },
+    // ADR 0036: the light C interface for Syndicate is an edge package on the GPU light.
+    Rule {
+        from: &["*"],
+        to: &["knorke-light2d-c"],
+        except: &["knorke-light2d-c"],
+        through: &[],
+        why: "the light C interface is an edge package for C hosts; nothing in the workspace depends on it (ADR 0036)",
+    },
+    Rule {
+        from: &["knorke-light2d-c"],
+        to: &["*"],
+        except: &[
+            "knorke-light2d-c",
+            "knorke-integration",
+            "knorke-gpu",
+            "knorke-light2d",
+            "knorke-post",
+            "knorke-math",
+            "knorke-types",
+            "sdl3-sys",
+        ],
+        // What these bring along is their business (and checked by their own rules).
+        through: &[
+            "knorke-integration",
+            "knorke-gpu",
+            "knorke-light2d",
+            "knorke-post",
+            "knorke-math",
+            "knorke-types",
+            "sdl3-sys",
+        ],
+        why: "the light C interface links the GPU light and SDL3 only: no AI, host, audio or other modules (ADR 0036)",
+    },
     // ADR 0025: text is presentation; simulation and foundations never show it.
     Rule {
         from: &[

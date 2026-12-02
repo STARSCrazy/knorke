@@ -11,7 +11,7 @@
 use std::path::PathBuf;
 
 use knorke_gpu::ShaderPacks;
-use knorke_gpu::test_support::{read_texture, spirv, with_shader_packs};
+use knorke_gpu::test_support::{on_each_backend, read_texture, spirv, with_shader_packs};
 use knorke_gpu::{CommandBuffer, Gpu, ShaderLibrary};
 use knorke_integration::layers::{LAYER_TARGETS, Layer, LayerSet, Layers};
 use knorke_integration::surface::{SURFACE_NOT_PREPARED, SurfaceBatch};
@@ -154,6 +154,24 @@ fn a_box_equals_the_demo_gradient_building_bytes_exact() {
     });
 }
 
+/// SDL3 binds the vertex buffer on D3D12 as a raw view (`storage.hlsli`): every vertex read the
+/// first one. Two boxes draw the same surface layer on Vulkan and D3D12.
+#[test]
+fn boxes_draw_the_same_on_every_backend() {
+    let pictures = on_each_backend(|gpu, pack| {
+        let mut geometry = SurfaceGeometry::new();
+        let boxes = [
+            boxed(0.0, 0.0, 6.0, 4.0, 5.0),
+            boxed(8.0, -3.0, 3.0, 3.0, 2.5),
+        ];
+        geometry.push_boxes(&ISO, STEP, &boxes).unwrap();
+        Rig::new(gpu, pack).draw(&[&geometry])
+    });
+    assert!(pictures.first().is_none_or(|p| entries(p) > 100));
+    for other in pictures.iter().skip(1) {
+        assert!(*other == pictures[0], "D3D12 differs from Vulkan");
+    }
+}
 #[test]
 fn a_wall_faces_the_viewer_and_every_pixel_holds_its_height() {
     with_shader_packs(|gpu, pack| {

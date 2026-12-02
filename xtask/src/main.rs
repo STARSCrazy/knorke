@@ -36,7 +36,10 @@ fn standalone() -> ExitCode {
     };
     // Feature sets checked on top of "none", for crates whose optional layers must each build
     // alone (ADR 0022). Entries for crates not in the workspace yet are skipped.
-    const EXTRA: &[(&str, &[&str])] = &[("knorke-host", &["sdl", "sdl,audio"])];
+    const EXTRA: &[(&str, &[&str])] = &[
+        ("knorke-host", &["sdl", "sdl,audio"]),
+        ("knorke-light2d-c", &["sdl"]),
+    ];
     let mut failed = Vec::new();
     for name in deps::workspace_libraries(&meta) {
         let extra = EXTRA
