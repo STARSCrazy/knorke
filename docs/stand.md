@@ -136,3 +136,31 @@ Plan 17.17, Befund „Halbschatten der Fülllichter dunkler als Chiaro“. AMD R
 | Licht 15, nur das eigene Gehäuse entfernt | 11,88 | 13,80 | 0,861 | 0,854 | 1,008 | 0,999 |
 
 Lesart: Knorkes Verlust durch die Größe verschwindet ganz, sobald das eigene Gehäuse der Lampe fehlt (das aufrechte Lampenquadrat 1048–1240 ragt in 1152–1280). Chiaro bekommt erst ohne die Straßenplatte einen (kleinen) Halbschatten, weil sein Kegelterm nur außerhalb von Hindernistexeln wirkt. Fülllichter um ihre Größe tiefer (Höhe 1048, Größe 96), ganzer Frame: Knorke 37,22, Chiaro 43,04, k/c 0,865. Keine Änderung an Bibliothek oder Shadern, also keine Zeitmessung.
+
+### Restflecken m1 mit harten Fülllichtern: Decke und gleiche Oberkante (2026-12-02, Worktree `rest`)
+
+Plan 17.17, Zeilenüberlauf, Nachtrag 2. AMD Radeon RX 6700 XT, Windows 11, Vulkan, Release. Dump `frame-dump2/t03652` mit allem (Himmelslicht, Akteure, Animationen), Fülllichter mit `source_size` 0, `Chiaro.dll` 0.5.3 im selben Prozess. Test `syndicate_spots` (`bindings/knorke-light2d-c/tests/frame_dump.rs`; Varianten als Textdatei in `KNORKE_SPOTS`, Bereiche in `KNORKE_REGIONS`). Mittel nur über RGB; Bereiche in Pixeln des 512 × 480-Bilds: Treppe (170, 175)–(300, 255), Straße darunter (250, 230)–(400, 330), Gebäude rechts oben (288, 0)–(352, 32), Plattform (0, 0)–(160, 170). `rows2` = verworfene acht Läufe in zwei Seiten (eigener Build).
+
+| Variante | Frame k/c | Treppe | Straße | Gebäude | Plattform |
+|---|---|---|---|---|---|
+| `main` | 0,869 | 0,445 | 0,792 | 0,240 | 0,928 |
+| nur gleiche Oberkante unter der Lampe | 0,879 | 0,664 | 0,840 | 0,240 | 0,929 |
+| gleiche Oberkante + Decke (neu) | **0,927** | 0,749 | 0,899 | 0,846 | 0,949 |
+| `rows2` | 0,935 | 0,799 | 0,930 | 0,882 | 0,950 |
+| verworfen: Läufe einer Seite mit beliebiger Oberkante | 0,854 | 0,664 | 0,840 | 0,225 | 0,906 |
+| ohne Schatten | 1,000 | 0,999 | 1,000 | 1,000 | 1,000 |
+
+Absolute Mittel: Knorke 38,50 → 41,09, Chiaro 44,32.
+
+Zuordnung der Flecken (`main`, einzelne Lichter): Größter Fehlbetrag pro Bereich bei den Fülllichtern 17, 35, 27, 10 (Treppe), 13, 19, 10, 15 (Gebäude), 103, 97, 71, 27 (Plattform); Lampen mit Profil kommen nicht vor. Licht 17 allein, nur seine Nachbarzellen auf leerer Platte (Treppe 2/0, Geländer 3/2 mit 77, Pfosten 6/1 mit 179, eigenes Gehäuse 10/9): Treppe 0,562 (`rows2` 0,866); Platte + Geländer 0,980, Platte + Pfosten 0,953, + Geländer 0,871 (gleich in `main` und `rows2`, also kein Überlauf). Licht 13, nur sein eigenes Gehäuse entfernt: Gebäude 0,426 → 1,001; mit Decke ohne Änderung am Raster 1,001.
+
+Chiaros Horizont (Platte 2/1, Treppe 2/0, Gehäuse 10/9 jeweils entfernt):
+
+| Raster | Knorke `main` | Knorke `rows2` | Knorke neu | Chiaro |
+|---|---|---|---|---|
+| wie gespeichert | 38,50 | 41,45 | 41,09 | 44,32 |
+| ohne Platte | 41,27 | 41,71 | – | 43,30 |
+| ohne Platte und Gehäuse | 42,47 | 42,50 | – | 43,06 |
+| ohne Platte, Gehäuse und Treppe | 42,61 | 42,61 | – | 42,88 |
+
+Zeiten (`gpu_lightrow_probe`, `KNORKE_PROBE_FRAMES=200`, `KNORKE_PROBE_RUNS=5`, Median in µs, je zwei Läufe abwechselnd `main` / neu; die Maschine rauschte wieder stark, Fälle mit weichen Lampen um bis zu ±50 %): hart normal ruhend 184,2 / 179,2 → 183,2 / 188,4, alle neu gebaut 299,5 / 298,8 → 301,4 / 303,8; hart letzte Ebene alle gebaut 786,2 / 764,6 → 776,7 / 769,7; viele hart alle gebaut 3063,9 / 3129,6 → 3172,3 / 3120,7; weit hart alle gebaut 1508,0 / 1543,7 → 1561,1 / 1646,7; weit weich alle gebaut 1851,7 / 1816,1 → 1815,8 / 1792,1. Genauigkeit gegen die Wahrheit in allen 62 Zeilen der Probe unverändert (gitter hart 0,763, weich 0,882). SPIR-V `lightrow_build.frag` 35 → 40 KB, DXIL 19 → 25 KB; `lightrow_light*.frag` +0,9 KB (Decke lesen).

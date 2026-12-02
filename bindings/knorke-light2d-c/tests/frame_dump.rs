@@ -928,6 +928,190 @@ fn ratio(k: [f64; 3], c: [f64; 3]) -> f64 {
     k.iter().sum::<f64>() / c.iter().sum::<f64>()
 }
 
+/// One variant per line of the file `KNORKE_SPOTS` (`name: op; op; ...`), each over the whole
+/// second dump (sky, actors, animations) with the fills at source size 0 (Syndicate's setting
+/// since 2026-12-02; `fills96` keeps the dumped 96). Ops: `only i,j`, `drop i,j`,
+/// `unshadow i,j|all`, `set i field value` (height, x, y, radius, size, flags),
+/// `cell x y top base opacity`, `box x0 y0 x1 y1 top base opacity` (inclusive),
+/// `replace t/b/o t/b/o`, `noopacity`, `nobase`, `noedges`, `plain`, `knorke` (Knorke only).
+/// Prints mean RGB and k/c for the frame and for the regions in `KNORKE_REGIONS`
+/// (`x0,y0,x1,y1;...`); pictures go to `KNORKE_FRAME_OUT`. A measurement tool, no verdict.
+#[test]
+fn syndicate_spots() {
+    let (Some(dir), Some(spec), Some(chiaro)) = (
+        std::env::var_os("KNORKE_FRAME_DUMP").map(PathBuf::from),
+        std::env::var_os("KNORKE_SPOTS").map(PathBuf::from),
+        support::chiaro_api(),
+    ) else {
+        eprintln!("skipped: KNORKE_FRAME_DUMP, KNORKE_SPOTS or KNORKE_CHIARO_DLL not set");
+        return;
+    };
+    let Some(device) = any_device() else {
+        return;
+    };
+    let regions: Vec<[u32; 4]> = std::env::var("KNORKE_REGIONS")
+        .unwrap_or_default()
+        .split(';')
+        .filter(|r| !r.trim().is_empty())
+        .map(|r| {
+            let v: Vec<u32> = r
+                .split(',')
+                .map(|n| n.trim().parse().expect("region"))
+                .collect();
+            [v[0], v[1], v[2], v[3]]
+        })
+        .collect();
+    let region_mean = |px: &[u8], [x0, y0, x1, y1]: [u32; 4]| {
+        let mut sum = 0.0;
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let i = ((y * SIZE.0 + x) * 4) as usize;
+                sum += (0..3).map(|c| f64::from(px[i + c])).sum::<f64>();
+            }
+        }
+        sum / f64::from(3 * (x1 - x0) * (y1 - y0))
+    };
+    let text = std::fs::read_to_string(&spec).expect("KNORKE_SPOTS");
+    for line in text
+        .lines()
+        .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
+    {
+        let (name, ops) = line.split_once(':').unwrap_or((line, ""));
+        let mut dump = Dump::load(&dir);
+        let mut lights: Vec<Option<ChiLightDesc>> = dump.lights.iter().map(|d| Some(*d)).collect();
+        let mut grid = FULL_GRID;
+        let mut extras = ALL;
+        let mut fills0 = true;
+        let mut knorke_only = false;
+        let list = |s: &str, n: usize| -> Vec<usize> {
+            if s == "all" {
+                (0..n).collect()
+            } else {
+                s.split(',')
+                    .map(|i| i.trim().parse().expect("index"))
+                    .collect()
+            }
+        };
+        let tbo = |s: &str| -> (u8, u8, u8) {
+            let v: Vec<u8> = s.split('/').map(|n| n.parse().expect("t/b/o")).collect();
+            (v[0], v[1], v[2])
+        };
+        for op in ops.split(';').map(str::trim).filter(|o| !o.is_empty()) {
+            let w: Vec<&str> = op.split_whitespace().collect();
+            let n = lights.len();
+            let cols = dump.grid.columns as usize;
+            match w[0] {
+                "fills96" => fills0 = false,
+                "only" => {
+                    let keep = list(w[1], n);
+                    for (i, l) in lights.iter_mut().enumerate() {
+                        if !keep.contains(&i) {
+                            *l = None;
+                        }
+                    }
+                }
+                "drop" => {
+                    for i in list(w[1], n) {
+                        lights[i] = None;
+                    }
+                }
+                "unshadow" => {
+                    for i in list(w[1], n) {
+                        if let Some(d) = &mut lights[i] {
+                            unshadow(d);
+                        }
+                    }
+                }
+                "set" => {
+                    let v: f32 = w[3].parse().expect("value");
+                    for i in list(w[1], n) {
+                        if let Some(d) = &mut lights[i] {
+                            match w[2] {
+                                "height" => d.height = v,
+                                "x" => d.x = v,
+                                "y" => d.y = v,
+                                "radius" => d.radius = v,
+                                "size" => d.source_size = v,
+                                "flags" => d.flags = v as u32,
+                                f => panic!("field {f}"),
+                            }
+                        }
+                    }
+                }
+                "cell" | "box" => {
+                    let v: Vec<usize> = w[1..].iter().map(|n| n.parse().expect("n")).collect();
+                    let (x0, y0, x1, y1, rest) = if w[0] == "cell" {
+                        (v[0], v[1], v[0], v[1], &v[2..])
+                    } else {
+                        (v[0], v[1], v[2], v[3], &v[4..])
+                    };
+                    for y in y0..=y1 {
+                        for x in x0..=x1 {
+                            let i = y * cols + x;
+                            dump.solid[i] = rest[0] as u8;
+                            dump.base_levels[i] = rest[1] as u8;
+                            dump.cell_opacity[i] = rest[2] as u8;
+                        }
+                    }
+                }
+                "replace" => {
+                    let (from, to) = (tbo(w[1]), tbo(w[2]));
+                    for i in 0..dump.solid.len() {
+                        if (dump.solid[i], dump.base_levels[i], dump.cell_opacity[i]) == from {
+                            (dump.solid[i], dump.base_levels[i], dump.cell_opacity[i]) = to;
+                        }
+                    }
+                }
+                "noopacity" => grid.cell_opacity = false,
+                "nobase" => grid.base_levels = false,
+                "noedges" => grid.edges = false,
+                "plain" => extras = PLAIN,
+                "knorke" => knorke_only = true,
+                o => panic!("op {o}"),
+            }
+        }
+        let lights: Vec<ChiLightDesc> = lights
+            .into_iter()
+            .flatten()
+            .map(|mut d| {
+                if fills0 && is_fill(&d) {
+                    d.source_size = 0.0;
+                }
+                d
+            })
+            .collect();
+        let k = render_full(support::api(), &device, &dump, &lights, grid, extras);
+        save(&format!("k_{name}"), &k);
+        let c = if knorke_only {
+            None
+        } else {
+            let c = render_full(chiaro, &device, &dump, &lights, grid, extras);
+            save(&format!("c_{name}"), &c);
+            Some(c)
+        };
+        let mut out = format!(
+            "spot {name}: frame k {:.2}",
+            mean_rgb(&k).iter().sum::<f64>() / 3.0
+        );
+        if let Some(c) = &c {
+            out += &format!(
+                " c {:.2} (k/c {:.3})",
+                mean_rgb(c).iter().sum::<f64>() / 3.0,
+                ratio(mean_rgb(&k), mean_rgb(c))
+            );
+        }
+        for r in &regions {
+            let km = region_mean(&k, *r);
+            out += &format!("; {r:?} k {km:.2}");
+            if let Some(c) = &c {
+                let cm = region_mean(c, *r);
+                out += &format!(" c {cm:.2} ({:.3})", km / cm);
+            }
+        }
+        eprintln!("{out}");
+    }
+}
+
 /// The second dump (sky light, actors, profiles, animations) replayed in full through both
 /// libraries, compared with each other and with Syndicate's screenshots (in the dump's parent
 /// directory), then one ingredient changed at a time. A measurement, no verdict.

@@ -2,12 +2,13 @@
 // Marches once outward from the lamp's ground point over the height texture of the occlusion mask, to the lamp's
 // radius. Consecutive texels with the same height interval are one run (rn, rf, base, top). A run is dropped if a
 // nearer run standing on the ground already blocks every slope it would block; of more than four, two pieces of one
-// split obstacle become one (`Squeeze`), else the last slot takes the hull of the rest, which can only hide too
-// much. The run the lamp stands in is skipped; a window lamp's march begins at its window (`WindowStart`).
+// split obstacle become one (`Squeeze`), else two opaque runs with one interval or one top below the lamp (`Twin`,
+// `Twins`), else the last slot takes the hull of the rest; each can only hide too much. The run the lamp stands in is
+// skipped; a window lamp's march begins at its window (`WindowStart`).
 // A partly transparent run (E25: mask opacity below kOpaqueOpacity) carries the transmittance 1 - o of its first texel,
 // as Chiaro reads o where a crossing enters (the mask's rim texels of an obstacle may hold less); it never ends the
-// march and never hides a farther run. An angle with one keeps three runs (squeezed or hulled as above), the fourth
-// slot holds the transmittances (lightrow_runs.hlsli).
+// march and never hides a farther run. An angle with one keeps three runs (squeezed or hulled as above) and, in the
+// fourth slot, the transmittances and a ceiling (an opaque run above the lamp, PackCeiling; lightrow_runs.hlsli).
 // An edge lies where the ray enters
 // the texel of the first sample with another interval, not on the sample.
 #include "lightrow.hlsli"
@@ -147,44 +148,57 @@ bool Squeeze(inout float4 runs[kRuns], inout float pass[kRuns], int n)
     return true;
 }
 
+// Whether two opaque runs may become one when the slots overflow: the same interval, or (`loose`) the same top at or
+// below the lamp's height `zl` with any bases. A ray that reaches a place at or above that top from the lamp stays above
+// it all the way, so their hull hides nothing more there than they do; the stairs (0..256) beside the street slab
+// (128..256) under a fill at 1144 (Syndicate m1, plan 17.17).
+bool Joinable(float4 a, float4 b, float zl, bool loose)
+{
+    return all(a.zw == b.zw) || (loose && a.w == b.w && a.w <= zl);
+}
+
 // Frees a slot when they overflow and nothing could be squeezed: `run` (opaque, the farthest so far) joins a kept opaque
-// run with the same interval, spanning both and the stretch between. That hides too much only where the stretch between
-// is free at that interval; the last slot's hull instead takes the highest top and lowest base of everything farther
-// (Syndicate m1: lamp housings floating just above the lamps, hulled with the street slab of 128..256 below, spanned the
-// lamp's height and hid nearly every ray; the slab is cut into pieces by kerbs, gaps and housings; plan 17.17). Partly
-// transparent runs keep their slots: their crossings are found per slot (lightrow_pattern.frag). False if `run` has no
-// such twin.
-bool Twin(inout float4 runs[kRuns], float pass[kRuns], int n, float4 run, float through)
+// run with the same interval, else one with the same top below the lamp (`Joinable`), spanning both and the stretch
+// between. That hides too much only where the stretch between is free below that top; the last slot's hull instead takes
+// the highest top and lowest base of everything farther (Syndicate m1: lamp housings floating just above the lamps,
+// hulled with the street slab of 128..256 below, spanned the lamp's height and hid nearly every ray; the slab is cut into
+// pieces by kerbs, gaps, stairs and housings; plan 17.17). Partly transparent runs keep their slots: their crossings are
+// found per slot (lightrow_pattern.frag). False if `run` has no such twin.
+bool Twin(inout float4 runs[kRuns], float pass[kRuns], int n, float4 run, float through, float zl)
 {
     if (through > 0.0) {
         return false;
     }
-    for (int k = 0; k < n; ++k) {
-        if (pass[k] <= 0.0 && runs[k].y > 0.0 && all(runs[k].zw == run.zw)) {
-            runs[k] = Hull(runs[k], run);
-            return true;
+    for (int loose = 0; loose < 2; ++loose) {
+        for (int k = 0; k < n; ++k) {
+            if (pass[k] <= 0.0 && runs[k].y > 0.0 && Joinable(runs[k], run, zl, loose == 1)) {
+                runs[k] = Hull(runs[k], run);
+                return true;
+            }
         }
     }
     return false;
 }
 
-// Frees one of the first n slots by joining two kept opaque runs with the same interval (as `Twin`): when `run` has no
-// twin (Syndicate m1: the housings of the lamps around, floating just above the lamp, took two slots), and for the slots
-// of an angle with a partly transparent run. False if there are no two such runs.
-bool Twins(inout float4 runs[kRuns], inout float pass[kRuns], int n)
+// Frees one of the first n slots by joining two kept opaque runs as `Twin` does: when `run` has no twin (Syndicate m1:
+// the housings of the lamps around, floating just above the lamp, took two slots), and for the slots of an angle with a
+// partly transparent run. False if there are no two such runs.
+bool Twins(inout float4 runs[kRuns], inout float pass[kRuns], int n, float zl)
 {
-    for (int j = 1; j < n; ++j) {
-        if (pass[j] <= 0.0 && runs[j].y > 0.0) {
-            for (int i = 0; i < j; ++i) {
-                if (pass[i] <= 0.0 && runs[i].y > 0.0 && all(runs[i].zw == runs[j].zw)) {
-                    runs[i] = float4(runs[i].x, max(runs[i].y, runs[j].y), runs[i].zw);
-                    for (int m = j; m + 1 < n; ++m) {
-                        runs[m] = runs[m + 1];
-                        pass[m] = pass[m + 1];
+    for (int loose = 0; loose < 2; ++loose) {
+        for (int j = 1; j < n; ++j) {
+            if (pass[j] <= 0.0 && runs[j].y > 0.0) {
+                for (int i = 0; i < j; ++i) {
+                    if (pass[i] <= 0.0 && runs[i].y > 0.0 && Joinable(runs[i], runs[j], zl, loose == 1)) {
+                        runs[i] = float4(runs[i].x, max(runs[i].y, runs[j].y), min(runs[i].z, runs[j].z), runs[i].w);
+                        for (int m = j; m + 1 < n; ++m) {
+                            runs[m] = runs[m + 1];
+                            pass[m] = pass[m + 1];
+                        }
+                        runs[n - 1] = float4(0.0, 0.0, 0.0, 0.0);
+                        pass[n - 1] = 0.0;
+                        return true;
                     }
-                    runs[n - 1] = float4(0.0, 0.0, 0.0, 0.0);
-                    pass[n - 1] = 0.0;
-                    return true;
                 }
             }
         }
@@ -211,10 +225,10 @@ bool Keep(inout float4 runs[kRuns], inout float pass[kRuns], inout int count, fl
     if (count == kRuns && Squeeze(runs, pass, kRuns)) {
         --count;
     }
-    if (count >= kRuns && Twin(runs, pass, kRuns, run, through)) {
+    if (count >= kRuns && Twin(runs, pass, kRuns, run, through, zl)) {
         return !(run.z <= 0.0 && run.w >= kInfiniteTop && run.x >= whole);
     }
-    if (count >= kRuns && Twins(runs, pass, kRuns)) {
+    if (count >= kRuns && Twins(runs, pass, kRuns, zl)) {
         count = kRuns - 1;
     }
     if (count < kRuns) {
@@ -277,15 +291,33 @@ RowOutput main(SurfaceLightVaryings i)
         Keep(runs, pass, count, float4(begin, t, current.xy), current.z, zl, window.y);
     }
     bool partial = pass[0] > 0.0 || pass[1] > 0.0 || pass[2] > 0.0 || pass[3] > 0.0;
-    if (partial && count > 3 && !Squeeze(runs, pass, kRuns) && !Twins(runs, pass, kRuns)) {
-        runs[2] = Hull(runs[2], runs[3]);
-        pass[2] *= pass[3];
+    float scale = RowScale(ROW_SLOT(i));
+    float ceiling = 0.0;
+    if (partial && count > 3 && !Squeeze(runs, pass, kRuns) && !Twins(runs, pass, kRuns, zl)) {
+        // The fourth slot holds the transmittances; an opaque run wholly above the lamp goes into the free float there
+        // as a ceiling (PackCeiling), else the last two runs become their hull (Syndicate m1: a fill's own housing at
+        // 1152 over the lamp at 1144 left three slots, and the hull made the partly transparent fence a place stands in
+        // opaque; plan 17.17).
+        int up = -1;
+        for (int k = kRuns - 1; k >= 0; --k) {
+            up = pass[k] <= 0.0 && runs[k].y > 0.0 && runs[k].z >= zl ? k : up;
+        }
+        if (up >= 0) {
+            ceiling = PackCeiling(runs[up], HeightCode, scale);
+            for (int m = up; m + 1 < kRuns; ++m) {
+                runs[m] = runs[m + 1];
+                pass[m] = pass[m + 1];
+            }
+        } else {
+            runs[2] = Hull(runs[2], runs[3]);
+            pass[2] *= pass[3];
+        }
     }
     RowOutput o;
-    float scale = RowScale(ROW_SLOT(i));
     o.first = float4(PackRun(runs[0], HeightCode, scale), PackRun(runs[1], HeightCode, scale));
     o.second = float4(PackRun(runs[2], HeightCode, scale),
-                      partial ? PackPasses(pass[0], pass[1], pass[2]) : PackRun(runs[3], HeightCode, scale));
+                      partial ? float2(PackPasses(pass[0], pass[1], pass[2]).x, ceiling)
+                              : PackRun(runs[3], HeightCode, scale));
     o.first.x = partial ? -1.0 - o.first.x : o.first.x;
     return o;
 }

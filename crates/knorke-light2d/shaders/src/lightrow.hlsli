@@ -92,4 +92,19 @@ float2 PackPasses(float a, float b, float c)
     return float2(t.x + 256.0 * t.y + 65536.0 * t.z, 0.0);
 }
 
+// An angle with a partly transparent run keeps a fourth, opaque run wholly above the lamp in the float after the
+// transmittances: its far end and base as in PackRun (0: none). It is read as beginning at the lamp and infinitely tall,
+// which can only hide more: only rays rising above its base meet it.
+float PackCeiling(float4 run, float4 code, float scale)
+{
+    float d = round(clamp(run.y, 0.25, 4095.0 / scale) * scale);
+    return d + 4096.0 * round(clamp(run.z, 0.0, code.z) * code.x);
+}
+
+float4 UnpackCeiling(float packed, float4 code, float scale)
+{
+    float b = floor(packed / 4096.0);
+    return packed > 0.0 ? float4(0.25, (packed - b * 4096.0) / scale, b * code.y, 65504.0) : float4(0.0, 0.0, 0.0, 0.0);
+}
+
 #endif

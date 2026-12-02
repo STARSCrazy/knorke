@@ -16,7 +16,7 @@ void Runs(float a, float row, out float4 runs[kRuns], out float4 pass)
     runs[0] = UnpackRun(first.xy, HeightCode, scale);
     runs[1] = UnpackRun(first.zw, HeightCode, scale);
     runs[2] = UnpackRun(second.xy, HeightCode, scale);
-    runs[3] = partial ? float4(0.0, 0.0, 0.0, 0.0) : UnpackRun(second.zw, HeightCode, scale);
+    runs[3] = partial ? UnpackCeiling(second.w, HeightCode, scale) : UnpackRun(second.zw, HeightCode, scale);
     float b = second.z;
     pass = partial ? float4(fmod(b, 256.0), fmod(floor(b / 256.0), 256.0), floor(b / 65536.0), 0.0) / 255.0
                    : float4(0.0, 0.0, 0.0, 0.0);
