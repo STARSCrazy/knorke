@@ -147,6 +147,51 @@ bool Squeeze(inout float4 runs[kRuns], inout float pass[kRuns], int n)
     return true;
 }
 
+// Frees a slot when they overflow and nothing could be squeezed: `run` (opaque, the farthest so far) joins a kept opaque
+// run with the same interval, spanning both and the stretch between. That hides too much only where the stretch between
+// is free at that interval; the last slot's hull instead takes the highest top and lowest base of everything farther
+// (Syndicate m1: lamp housings floating just above the lamps, hulled with the street slab of 128..256 below, spanned the
+// lamp's height and hid nearly every ray; the slab is cut into pieces by kerbs, gaps and housings; plan 17.17). Partly
+// transparent runs keep their slots: their crossings are found per slot (lightrow_pattern.frag). False if `run` has no
+// such twin.
+bool Twin(inout float4 runs[kRuns], float pass[kRuns], int n, float4 run, float through)
+{
+    if (through > 0.0) {
+        return false;
+    }
+    for (int k = 0; k < n; ++k) {
+        if (pass[k] <= 0.0 && runs[k].y > 0.0 && all(runs[k].zw == run.zw)) {
+            runs[k] = Hull(runs[k], run);
+            return true;
+        }
+    }
+    return false;
+}
+
+// Frees one of the first n slots by joining two kept opaque runs with the same interval (as `Twin`): when `run` has no
+// twin (Syndicate m1: the housings of the lamps around, floating just above the lamp, took two slots), and for the slots
+// of an angle with a partly transparent run. False if there are no two such runs.
+bool Twins(inout float4 runs[kRuns], inout float pass[kRuns], int n)
+{
+    for (int j = 1; j < n; ++j) {
+        if (pass[j] <= 0.0 && runs[j].y > 0.0) {
+            for (int i = 0; i < j; ++i) {
+                if (pass[i] <= 0.0 && runs[i].y > 0.0 && all(runs[i].zw == runs[j].zw)) {
+                    runs[i] = float4(runs[i].x, max(runs[i].y, runs[j].y), runs[i].zw);
+                    for (int m = j; m + 1 < n; ++m) {
+                        runs[m] = runs[m + 1];
+                        pass[m] = pass[m + 1];
+                    }
+                    runs[n - 1] = float4(0.0, 0.0, 0.0, 0.0);
+                    pass[n - 1] = 0.0;
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
 // Adds a closed run that lets `through` of the light pass to the kept ones; false once nothing behind it can matter.
 // The hull lets through the product of what it took: opaque if any of it is. A run beginning before `whole` (the far
 // end of a tilted window's stretch) may be cut short by the light, so it hides nothing.
@@ -165,6 +210,12 @@ bool Keep(inout float4 runs[kRuns], inout float pass[kRuns], inout int count, fl
     }
     if (count == kRuns && Squeeze(runs, pass, kRuns)) {
         --count;
+    }
+    if (count >= kRuns && Twin(runs, pass, kRuns, run, through)) {
+        return !(run.z <= 0.0 && run.w >= kInfiniteTop && run.x >= whole);
+    }
+    if (count >= kRuns && Twins(runs, pass, kRuns)) {
+        count = kRuns - 1;
     }
     if (count < kRuns) {
         runs[count] = run;
@@ -226,7 +277,7 @@ RowOutput main(SurfaceLightVaryings i)
         Keep(runs, pass, count, float4(begin, t, current.xy), current.z, zl, window.y);
     }
     bool partial = pass[0] > 0.0 || pass[1] > 0.0 || pass[2] > 0.0 || pass[3] > 0.0;
-    if (partial && count > 3 && !Squeeze(runs, pass, kRuns)) {
+    if (partial && count > 3 && !Squeeze(runs, pass, kRuns) && !Twins(runs, pass, kRuns)) {
         runs[2] = Hull(runs[2], runs[3]);
         pass[2] *= pass[3];
     }

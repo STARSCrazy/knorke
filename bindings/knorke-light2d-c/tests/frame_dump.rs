@@ -2,8 +2,11 @@
 //! whole gap from the tile grid's static shadows) through Knorke's table and through Chiaro.dll in
 //! the same process, and prints how far they differ, per variant. A measurement, no verdict.
 //! Needs `--features sdl-build-shared`, `KNORKE_FRAME_DUMP` (the dump directory: lights.bin,
-//! grid_*.bin, settings.bin, projection.bin, scene/surface/glow/material.rgba) and
-//! `KNORKE_CHIARO_DLL`; skipped otherwise.
+//! grid_*.bin, settings.bin, projection.bin, scene/surface/glow/material.rgba; a second dump adds
+//! sky.bin, shapes.bin, profile_<id>.bin and the time in info.txt, all optional) and
+//! `KNORKE_CHIARO_DLL`; skipped otherwise. Ratios of means count RGB only where they say so: the
+//! alpha byte (255) pulls a ratio towards 1. `KNORKE_FRAME_OUT` (a directory) receives the
+//! pictures as PPM, `KNORKE_LIGHT` picks the light of `syndicate_fill_variants` (default 9).
 #![cfg(feature = "sdl-build-shared")]
 // The tests call the C table like a host does.
 #![allow(unsafe_code, unreachable_pub)]
@@ -16,11 +19,45 @@ use knorke_gpu::test_support::{any_device, sampled_rgba8};
 use knorke_gpu::{Device, Gpu, LiveCounter};
 use knorke_light2d::ChiApi;
 use knorke_light2d::ffi::{
-    ChiId, ChiLightDesc, ChiProfileShape, ChiProjection, ChiSettings, ChiTileGridDesc, light_flags,
+    ChiAnimationDesc, ChiId, ChiLightDesc, ChiProfileShape, ChiProjection, ChiSettings,
+    ChiShapeDesc, ChiTileGridDesc, light_flags,
 };
 use support::{chi_texture, render_with, sdl_error};
 
 const SIZE: (u32, u32) = (512, 480);
+
+/// Syndicate's animations in its creation order (`chiaro_open`): fire, the three blast
+/// envelopes, neon. The dumped ids are slot + 1 of that order.
+fn animation_descs(api: &ChiApi) -> Vec<ChiAnimationDesc> {
+    let init = |kind: u32| {
+        let mut d = ChiAnimationDesc::default();
+        // SAFETY: writable struct.
+        unsafe { (api.InitAnimationDesc)(&mut d, kind) };
+        d
+    };
+    let mut fire = init(3);
+    fire.period = 7.0 / 72.0;
+    fire.minimum = 0.75;
+    fire.low_color = [1.0, 0.8, 0.6];
+    let mut list = vec![fire];
+    // lightlook_blast: attack, hold, decay in milliseconds.
+    for (attack, hold, decay) in [(20.0, 0.0, 160.0), (25.0, 30.0, 220.0), (30.0, 60.0, 300.0)] {
+        let mut d = init(4);
+        d.period = 0.0;
+        d.minimum = 0.0;
+        d.attack = attack / 1000.0;
+        d.hold = hold / 1000.0;
+        d.decay = decay / 1000.0;
+        list.push(d);
+    }
+    let mut neon = init(1);
+    neon.period = 1.6;
+    neon.duty = 0.5;
+    neon.count = 1;
+    neon.minimum = 0.15;
+    list.push(neon);
+    list
+}
 
 /// The dump, read once.
 struct Dump {
@@ -36,6 +73,14 @@ struct Dump {
     surface: Vec<u8>,
     glow: Vec<u8>,
     material: Vec<u8>,
+    /// The persistent sky light (`sky.bin`), if dumped.
+    sky: Option<ChiLightDesc>,
+    /// The actors (`shapes.bin`), if dumped.
+    shapes: Vec<ChiShapeDesc>,
+    /// The profile shapes (`profile_<id>.bin`) in id order; empty: the presets.
+    profiles: Vec<ChiProfileShape>,
+    /// `info.time` of the frame (`info.txt`), 0 if not given.
+    time: f64,
 }
 
 /// `T` from the start of `bytes`, which must be exactly its size.
@@ -77,9 +122,77 @@ impl Dump {
             surface: read(dir, "surface.rgba"),
             glow: read(dir, "glow.rgba"),
             material: read(dir, "material.rgba"),
+            sky: std::fs::read(dir.join("sky.bin")).ok().map(|b| pod(&b)),
+            shapes: std::fs::read(dir.join("shapes.bin"))
+                .map(|b| {
+                    b.chunks(size_of::<ChiShapeDesc>())
+                        .map(|c| {
+                            let mut d: ChiShapeDesc = pod(c);
+                            assert_ne!(d.kind, 0, "polygon actors are not replayed");
+                            d.vertices = core::ptr::null();
+                            d
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+            profiles: {
+                let mut files: Vec<(u32, PathBuf)> = std::fs::read_dir(dir)
+                    .map(|r| {
+                        r.filter_map(|e| {
+                            let p = e.ok()?.path();
+                            let id = p
+                                .file_name()?
+                                .to_str()?
+                                .strip_prefix("profile_")?
+                                .strip_suffix(".bin")?
+                                .parse()
+                                .ok()?;
+                            Some((id, p))
+                        })
+                        .collect()
+                    })
+                    .unwrap_or_default();
+                files.sort();
+                files
+                    .iter()
+                    .map(|(_, p)| pod(&std::fs::read(p).expect("profile")))
+                    .collect()
+            },
+            time: std::fs::read_to_string(dir.join("info.txt"))
+                .ok()
+                .and_then(|t| {
+                    let rest = t.split(" time ").nth(1)?;
+                    rest.split_whitespace().next()?.parse().ok()
+                })
+                .unwrap_or(0.0),
         }
     }
 }
+
+/// What a variant replays besides the lights and the grid.
+#[derive(Clone, Copy)]
+struct Extras {
+    /// The dumped sky light.
+    sky: bool,
+    /// The dumped actors.
+    shapes: bool,
+    /// Syndicate's animations and the dumped time.
+    animations: bool,
+}
+
+/// Lights and grid only, as the first dump had them.
+const PLAIN: Extras = Extras {
+    sky: false,
+    shapes: false,
+    animations: false,
+};
+
+/// Everything the dump has.
+const ALL: Extras = Extras {
+    sky: true,
+    shapes: true,
+    animations: true,
+};
 
 /// Changes a cell (index, top, base, opacity) to new (top, base, opacity), for both libraries.
 type Remap = fn(usize, u8, u8, u8) -> (u8, u8, u8);
@@ -131,6 +244,18 @@ fn render(
     lights: &[ChiLightDesc],
     grid: Grid,
 ) -> Vec<u8> {
+    render_full(api, device, dump, lights, grid, PLAIN)
+}
+
+/// [`render`] with `extras`.
+fn render_full(
+    api: &ChiApi,
+    device: &Device,
+    dump: &Dump,
+    lights: &[ChiLightDesc],
+    grid: Grid,
+    extras: Extras,
+) -> Vec<u8> {
     let live = LiveCounter::default();
     let gpu = Gpu::new(device, &live);
     let (w, h) = SIZE;
@@ -168,13 +293,39 @@ fn render(
                 assert_ne!((api.CreateTileGrid)(ctx, &g).id, 0, "{}", sdl_error());
                 // Syndicate's profiles in its order (`create_profiles`): the dumped ids are
                 // slot + 1 of that order. Animations are left out (same for both libraries).
-                let profiles: Vec<ChiId> = [0, 1, 2]
-                    .map(|preset| {
-                        let mut shape: ChiProfileShape = core::mem::zeroed();
-                        (api.InitProfileShape)(&mut shape, preset);
-                        (api.CreateProfile)(ctx, &shape)
-                    })
-                    .to_vec();
+                let shapes: Vec<ChiProfileShape> = if dump.profiles.is_empty() {
+                    [0, 1, 2]
+                        .map(|preset| {
+                            let mut shape: ChiProfileShape = core::mem::zeroed();
+                            (api.InitProfileShape)(&mut shape, preset);
+                            shape
+                        })
+                        .to_vec()
+                } else {
+                    dump.profiles.clone()
+                };
+                let profiles: Vec<ChiId> =
+                    shapes.iter().map(|s| (api.CreateProfile)(ctx, s)).collect();
+                let animations: Vec<ChiId> = if extras.animations {
+                    animation_descs(api)
+                        .iter()
+                        .map(|d| {
+                            let id = (api.CreateAnimation)(ctx, d);
+                            assert_ne!(id.id, 0, "{}", sdl_error());
+                            id
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                if let (true, Some(sky)) = (extras.sky, dump.sky) {
+                    assert_ne!((api.CreateLight)(ctx, &sky).id, 0, "{}", sdl_error());
+                }
+                if extras.shapes {
+                    for d in &dump.shapes {
+                        assert_ne!((api.CreateShape)(ctx, d).id, 0, "{}", sdl_error());
+                    }
+                }
                 let lights: Vec<ChiLightDesc> = lights
                     .iter()
                     .map(|d| {
@@ -185,7 +336,12 @@ fn render(
                         } else {
                             profiles[slot - 1]
                         };
-                        d.animation = ChiId { id: 0 };
+                        let slot = (d.animation.id & 0xF_FFFF) as usize;
+                        d.animation = if slot == 0 || animations.is_empty() {
+                            ChiId { id: 0 }
+                        } else {
+                            animations[slot - 1]
+                        };
                         d
                     })
                     .collect();
@@ -199,6 +355,9 @@ fn render(
         },
         |api, _, _, f| {
             f.projection = &dump.projection;
+            if extras.animations {
+                f.time = dump.time;
+            }
             f.scene = chi_texture(api, &scene);
             f.buffers.surface = chi_texture(api, &surface);
             f.buffers.glow = chi_texture(api, &glow);
@@ -436,7 +595,8 @@ fn syndicate_fill_variants() {
         return;
     };
     let dump = Dump::load(&dir);
-    let base = dump.lights[9];
+    let index = std::env::var("KNORKE_LIGHT").map_or(9, |v| v.parse().expect("KNORKE_LIGHT"));
+    let base = dump.lights[index];
     let with = |f: &dyn Fn(&mut ChiLightDesc)| {
         let mut d = base;
         f(&mut d);
@@ -492,9 +652,13 @@ fn syndicate_fill_variants() {
     ] {
         let k = render(support::api(), &device, &dump, &[d], grid);
         let c = render(chiaro, &device, &dump, &[d], grid);
+        let tag = name;
+        save(&format!("fill{index}_k_{tag}"), &k);
+        save(&format!("fill{index}_c_{tag}"), &c);
         let (at, diff, kp, cp) = worst_pixel(&k, &c);
         eprintln!(
-            "fill {name}: mean knorke {:.2} chiaro {:.2} (k/c {:.3}); worst {at:?} {diff} knorke {kp:?} chiaro {cp:?}",
+            "fill {name}: rgb k/c {:.3}; mean knorke {:.2} chiaro {:.2} (k/c {:.3}); worst {at:?} {diff} knorke {kp:?} chiaro {cp:?}",
+            ratio(mean_rgb(&k), mean_rgb(&c)),
             mean(&k),
             mean(&c),
             mean(&k) / mean(&c)
@@ -566,6 +730,206 @@ fn syndicate_fill_rings() {
             "rings {name}: mean knorke {:.2} chiaro {:.2} (k/c {:.3}); worst {at:?} {diff} knorke {kp:?} chiaro {cp:?}",
             mean(&k),
             mean(&c),
+            mean(&k) / mean(&c)
+        );
+    }
+}
+
+/// Mean of the RGB bytes only (alpha left out: it is 255 in both pictures and pulls a ratio
+/// towards 1).
+fn mean_rgb(bytes: &[u8]) -> [f64; 3] {
+    let mut sum = [0.0; 3];
+    for p in bytes.as_chunks::<4>().0 {
+        for c in 0..3 {
+            sum[c] += f64::from(p[c]);
+        }
+    }
+    let n = (bytes.len() / 4) as f64;
+    sum.map(|s| s / n)
+}
+
+/// Mean RGB of the play area (x 192..960) of a 24-bit bottom-up BMP screenshot, `None` if
+/// the file is missing.
+fn screenshot_mean(path: &Path) -> Option<[f64; 3]> {
+    let b = std::fs::read(path).ok()?;
+    let off = u32::from_le_bytes(b[10..14].try_into().ok()?) as usize;
+    let w = i32::from_le_bytes(b[18..22].try_into().ok()?) as usize;
+    let h = i32::from_le_bytes(b[22..26].try_into().ok()?).unsigned_abs() as usize;
+    assert_eq!(u16::from_le_bytes([b[28], b[29]]), 24, "24-bit BMP");
+    let stride = (w * 3).div_ceil(4) * 4;
+    let mut sum = [0.0; 3];
+    for y in 0..h {
+        for x in 192..w {
+            let p = off + y * stride + x * 3;
+            // BGR
+            for c in 0..3 {
+                sum[c] += f64::from(b[p + 2 - c]);
+            }
+        }
+    }
+    let n = ((w - 192) * h) as f64;
+    Some(sum.map(|s| s / n))
+}
+
+/// Writes RGBA8 `bytes` as a binary PPM into `KNORKE_FRAME_OUT`, if set.
+fn save(name: &str, bytes: &[u8]) {
+    let Some(dir) = std::env::var_os("KNORKE_FRAME_OUT").map(PathBuf::from) else {
+        return;
+    };
+    let mut out = format!("P6\n{} {}\n255\n", SIZE.0, SIZE.1).into_bytes();
+    for p in bytes.as_chunks::<4>().0 {
+        out.extend_from_slice(&p[..3]);
+    }
+    let name: String = name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    std::fs::write(dir.join(format!("{name}.ppm")), out).expect("write ppm");
+}
+
+fn ratio(k: [f64; 3], c: [f64; 3]) -> f64 {
+    k.iter().sum::<f64>() / c.iter().sum::<f64>()
+}
+
+/// The second dump (sky light, actors, profiles, animations) replayed in full through both
+/// libraries, compared with each other and with Syndicate's screenshots (in the dump's parent
+/// directory), then one ingredient changed at a time. A measurement, no verdict.
+#[test]
+fn syndicate_full_frame_against_chiaro() {
+    let (Some(dir), Some(chiaro)) = (
+        std::env::var_os("KNORKE_FRAME_DUMP").map(PathBuf::from),
+        support::chiaro_api(),
+    ) else {
+        eprintln!("skipped: KNORKE_FRAME_DUMP or KNORKE_CHIARO_DLL not set");
+        return;
+    };
+    let Some(device) = any_device() else {
+        return;
+    };
+    let dump = Dump::load(&dir);
+    eprintln!(
+        "{} lights, sky {}, {} shapes, {} profiles, time {}",
+        dump.lights.len(),
+        dump.sky.is_some(),
+        dump.shapes.len(),
+        dump.profiles.len(),
+        dump.time
+    );
+    for (name, api) in [("knorke", support::api()), ("chiaro", chiaro)] {
+        for (i, p) in dump.profiles.iter().enumerate() {
+            let mut own = ChiProfileShape::default();
+            // SAFETY: writable struct.
+            unsafe { (api.InitProfileShape)(&mut own, i as u32) };
+            if own != *p {
+                eprintln!("{name}: preset {i} differs from the dump: {own:?} vs {p:?}");
+            }
+        }
+    }
+    if let Some(parent) = dir.parent() {
+        let k = screenshot_mean(&parent.join("screenshot_knorke_vulkan.bmp"));
+        let c = screenshot_mean(&parent.join("screenshot_chiaro_vulkan.bmp"));
+        if let (Some(k), Some(c)) = (k, c) {
+            eprintln!(
+                "screenshots: knorke {k:.1?} chiaro {c:.1?} (k/c {:.3})",
+                ratio(k, c)
+            );
+        }
+    }
+    let all = dump.lights.clone();
+    let map = |f: &dyn Fn(&mut ChiLightDesc)| -> Vec<ChiLightDesc> {
+        all.iter()
+            .map(|d| {
+                let mut d = *d;
+                f(&mut d);
+                d
+            })
+            .collect()
+    };
+    let unshadowed = map(&|d| unshadow(d));
+    let fills_unshadowed = map(&|d| {
+        if is_fill(d) {
+            unshadow(d);
+        }
+    });
+    let lamps_unshadowed = map(&|d| {
+        if !is_fill(d) {
+            unshadow(d);
+        }
+    });
+    let no_fills: Vec<ChiLightDesc> = all.iter().filter(|d| !is_fill(d)).copied().collect();
+    let only = |sky, shapes, animations| Extras {
+        sky,
+        shapes,
+        animations,
+    };
+    let remapped = |remap: Remap| Grid {
+        remap: Some(remap),
+        ..FULL_GRID
+    };
+    let variants: [(&str, &Vec<ChiLightDesc>, Grid, Extras); 14] = [
+        ("full", &all, FULL_GRID, ALL),
+        (
+            "street slab (2/1) on the ground",
+            &all,
+            remapped(|_, t, b, o| {
+                if (t, b) == (2, 1) {
+                    (t, 0, o)
+                } else {
+                    (t, b, o)
+                }
+            }),
+            ALL,
+        ),
+        (
+            "lamp housings (10/9) removed",
+            &all,
+            remapped(|_, t, b, o| {
+                if (t, b) == (10, 9) {
+                    (0, 0, o)
+                } else {
+                    (t, b, o)
+                }
+            }),
+            ALL,
+        ),
+        (
+            "slab on the ground, housings removed",
+            &all,
+            remapped(|_, t, b, o| match (t, b) {
+                (2, 1) => (t, 0, o),
+                (10, 9) => (0, 0, o),
+                _ => (t, b, o),
+            }),
+            ALL,
+        ),
+        ("no shadows", &unshadowed, FULL_GRID, ALL),
+        ("no sky", &all, FULL_GRID, only(false, true, true)),
+        ("no shapes", &all, FULL_GRID, only(true, false, true)),
+        ("no animations", &all, FULL_GRID, only(true, true, false)),
+        ("plain (as the first dump)", &all, FULL_GRID, PLAIN),
+        (
+            "no cell_opacity",
+            &all,
+            grid_without(true, false, true),
+            ALL,
+        ),
+        ("no edges", &all, grid_without(true, true, false), ALL),
+        ("fills unshadowed", &fills_unshadowed, FULL_GRID, ALL),
+        ("lamps unshadowed", &lamps_unshadowed, FULL_GRID, ALL),
+        ("no fills", &no_fills, FULL_GRID, ALL),
+    ];
+    for (name, lights, grid, extras) in variants {
+        eprintln!("{name}:");
+        let k = render_full(support::api(), &device, &dump, lights, grid, extras);
+        let c = render_full(chiaro, &device, &dump, lights, grid, extras);
+        let tag = name;
+        save(&format!("k_{tag}"), &k);
+        save(&format!("c_{tag}"), &c);
+        let (km, cm) = (mean_rgb(&k), mean_rgb(&c));
+        let (at, d, kp, cp) = worst_pixel(&k, &c);
+        eprintln!(
+            "{name}: rgb knorke {km:.1?} chiaro {cm:.1?} (k/c {:.3}; with alpha {:.3}); worst {at:?} diff {d} knorke {kp:?} chiaro {cp:?}",
+            ratio(km, cm),
             mean(&k) / mean(&c)
         );
     }
