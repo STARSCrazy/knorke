@@ -107,6 +107,17 @@ Ein optionales Argument nach `--` wählt das Ausgabeverzeichnis. Die Galerie fun
 
 ### Prüfungen
 
+Für einen schnellen lokalen Check den Workspace bauen und die Unit-Tests der Bibliotheken ausführen:
+
+```sh
+cargo build --workspace
+cargo test --workspace --lib
+```
+
+Integrationstests gezielt mit `cargo test -p <crate> --test <ziel>` ausführen. Die Aufrufe für die Beispiele stehen bei den jeweiligen Demos.
+
+Für die vollständige Abnahme gelten die [Projektregeln](CLAUDE.md#fertig-heißt).
+
 ```sh
 cargo test --workspace --all-features
 cargo clippy --workspace --all-targets --all-features

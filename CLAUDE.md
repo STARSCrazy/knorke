@@ -16,7 +16,9 @@ Gilt für Menschen und Agenten (Claude Code, Codex, andere). `AGENTS.md` verweis
 
 ## Fertig heißt
 
-Vor jedem Abschluss alle grün, Ergebnis ehrlich berichten (auch Fehlschläge und Messwerte):
+Für einen lokalen Schnellcheck `cargo build --workspace` und `cargo test --workspace --lib` ausführen. Integrationstests und Beispiele bei Bedarf gezielt anwählen. Bei Änderungen die Auswahl an den betroffenen Komponenten ausrichten.
+
+Für die vollständige Abnahme vor Merge oder Release und bei ausdrücklich angeforderter Vollprüfung alle folgenden Checks ausführen. Ergebnisse ehrlich berichten, einschließlich Fehlschlägen und Messwerten:
 
 ```sh
 cargo xtask shaders       # Shader-Pakete nach target/shaders, sonst überspringen die Bildtests still
