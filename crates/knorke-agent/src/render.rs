@@ -28,7 +28,7 @@ pub fn render<P: Profile>(
     // The simulation first: an invalid scene is reported without touching the GPU.
     let mut rt = crate::start::<P>(scene)?;
     for _ in 0..ticks.min(crate::MAX_TICKS) {
-        crate::tick::<P>(&mut rt, orders);
+        crate::tick::<P, _>(&mut rt, orders);
     }
     let from_env = std::env::var("KNORKE_SHADERS").ok();
     let dir = std::path::Path::new(shaders.or(from_env.as_deref()).unwrap_or(DEFAULT_SHADERS));
@@ -44,5 +44,6 @@ pub fn render<P: Profile>(
     writer.finish().map_err(|e| io(&e))?;
     Ok(serde_json::json!({
         "picture": out, "width": width, "height": height, "tick": rt.next_tick().0,
+        "checksum": crate::state_checksum(&rt.sim),
     }))
 }

@@ -29,6 +29,12 @@ cargo xtask deps          # Abhängigkeitsregeln
 cargo xtask standalone    # jede Bibliothek einzeln baubar
 ```
 
+Die Pflicht-CI auf generischen Runnern baut auch alle SDL-/GPU-Features, führt
+aber mit `KNORKE_SKIP_GPU=1` keine Geräte-Tests aus. Der manuelle CI-Job
+„GPU smoke“ prüft den C-API-Nebelpfad und den Stealth-Screenshot unter
+Mesa-Software-Vulkan mit Zeitlimit. Beides ersetzt die Abnahme auf einem echten Gerät mit
+`KNORKE_REQUIRE_GPU=1` und erzeugten Shader-Paketen nicht.
+
 Leistungsaussagen nur mit Messung (`cargo bench -p knorke-contract-tests`), Hardware und Datum. Nicht-deterministische Testergebnisse untersuchen, nicht wegwiederholen.
 
 ## Architektur-Regeln

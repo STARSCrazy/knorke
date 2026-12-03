@@ -3,6 +3,10 @@ name: ci
 on:
   push:
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -10,31 +14,81 @@ env:
 
 jobs:
   check:
+    name: check (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
         # x86_64 Windows/Linux and ARM macOS: the determinism fingerprint must match on all.
-        os: [windows-latest, ubuntu-latest, macos-14]
+        os: [windows-2025, ubuntu-24.04, macos-15]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      # Still build all SDL/GPU features, but don't open devices on generic runners.
+      KNORKE_SKIP_GPU: '1'
     steps:
       - uses: actions/checkout@v5
+      - name: Install SDL3 X11 build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev libxkbcommon-dev
       # Installs the toolchain pinned in rust-toolchain.toml (with rustfmt and clippy).
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --all-features --locked
-      - run: cargo test --workspace --all-features --locked
+      - name: Debug tests (headless; GPU execution not covered)
+        run: cargo test --workspace --all-features --locked
       # Release: other float code generation, same fingerprint (ADR 0011).
-      - run: cargo test --workspace --all-features --release --locked
+      - name: Release tests (headless; GPU execution not covered)
+        run: cargo test --workspace --all-features --release --locked
       - run: cargo test --workspace --no-default-features --locked
       - name: dependency rules (ADR 0001)
         run: cargo xtask deps
       - name: standalone builds (ADR 0001)
         run: cargo xtask standalone
 
+  # Separately runnable, bounded test of the previously hanging haze case.
+  # Hosted runners use software Vulkan. This does not replace reference-GPU tests.
+  gpu-smoke:
+    name: GPU smoke (Mesa software Vulkan)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      KNORKE_REQUIRE_GPU: '1'
+      SDL_GPU_DRIVER: vulkan
+      SDL_VIDEO_DRIVER: offscreen
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install SDL3 X11 build dependencies and Mesa Vulkan
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev libxkbcommon-dev mesa-vulkan-drivers
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo xtask shaders
+      - name: Build C-API haze test
+        run: cargo test -p knorke-light2d-c --all-features --locked --test haze --no-run
+      - name: Test C-API haze with a bounded software Vulkan device
+        timeout-minutes: 5
+        run: |
+          icd=$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)
+          test -n "$icd"
+          VK_DRIVER_FILES="$icd" cargo test -p knorke-light2d-c --all-features --locked --test haze -- --nocapture
+      - name: Build the Stealth screenshot acceptance test
+        run: cargo test -p knorke-agent --locked --features sdl-build-static --test stealth_acceptance --no-run
+      - name: Verify the Stealth screenshot against the replayed state
+        timeout-minutes: 5
+        run: |
+          icd=$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)
+          test -n "$icd"
+          VK_DRIVER_FILES="$icd" cargo test -p knorke-agent --locked --features sdl-build-static --test stealth_acceptance edited_stealth_yard_produces_a_screenshot_of_the_verified_run -- --ignored --exact
+
   wasm-determinism:
     # Same fingerprint on WebAssembly (ADR 0011). No threads on wasip1: serial executor only.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
       - run: rustup toolchain install
@@ -45,7 +99,8 @@ jobs:
           CARGO_TARGET_WASM32_WASIP1_RUNNER: wasmtime
 
   msrv:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@1.100

@@ -10,6 +10,8 @@
 //! - **Skip or fail.** A test without a device or without the shader pack passes with a note on
 //!   stderr, unless `KNORKE_REQUIRE_GPU=1` is set: then the skip is a failure. Acceptance runs
 //!   on a machine with a GPU set it, so a silent skip cannot hide a broken test.
+//!   Generic CI uses `KNORKE_SKIP_GPU=1` to skip device creation entirely. Requiring and
+//!   skipping GPU tests in the same process is an error.
 //! - **Golden files and readbacks** (`tests/golden/chiaro/<dir>/<name>`, RGBA16F decoding,
 //!   texture upload and download) so no test carries its own copy.
 //! - **Reference GPUs.** The Chiaro dumps are bit-identical only on the GPU they were made on;
@@ -74,6 +76,9 @@ fn serial() -> MutexGuard<'static, ()> {
 }
 
 fn create(guard: MutexGuard<'static, ()>, vulkan: bool) -> Option<GpuTest> {
+    if std::env::var("KNORKE_SKIP_GPU").is_ok_and(|v| v == "1") {
+        return skip("GPU device creation explicitly disabled by KNORKE_SKIP_GPU=1");
+    }
     // The SPIR-V-only path pins the driver, so a test never runs on a different backend than
     // the pack it loads; the any-device path takes whatever SDL offers.
     let (driver, formats): (Option<&CStr>, _) = if vulkan {

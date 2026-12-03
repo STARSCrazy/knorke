@@ -562,6 +562,7 @@ Details in den ADRs unter `docs/adr/`, Inventuren unter `docs/inventory/`. **Aus
 | `knorke-light2d` nach Rolle gegliedert (2026-11-30, Breaking): 39 flache Module in `scene` (Beschreibungen, Stores, Einstellungen), `culling` (Listen je Frame), `stages` (Passes, Layouts, GPU-Stufen) und `support` (Projektion, Triangulierung, Licht-/Materialmathe, Codecs, Debug-Prüfungen); Wurzel-Re-Exporte bleiben, keine Aliase für alte Pfade | `knorke-light2d`, `knorke-integration`, `knorke-post`, `knorke-stealth` | 0014 |
 | Tests von `knorke-light2d` entdoppelt (2026-11-30): gemeinsame Toleranzen und Konstruktoren in `tests/support`, Struct-Offset-Prüfung der Shader in `tests/common` (`check_struct_offsets`, `f!`), doppelte Tests und Zeilen entfernt; zwei leere Snapshot-Byte-Vergleiche (Obstacle, Mask) prüfen jetzt den wiederhergestellten Store. | `knorke-light2d` | – |
 | `TileGridDesc` auf `GridFrame` (2026-11-30, Breaking, ADR 0032): Feld `frame` (Ursprung und Zellgröße im lokalen Raum des Hindernisses) statt `cell_size`; Zellecken über `GridFrame::corner`, GPU-Blöcke erhalten an der Upload-Grenze dieselben Werte (Platzierung = gedrehter Ursprung + Position); Snapshot `knorke.light2d.obstacles` Version 4 | `knorke-light2d`, Tests | 0032 |
+| Reproduzierbare Agenten-Abnahme für den Stealth-Hof: Änderung und Validierung über das echte CLI, aufgezeichneter Lauf mit Prüfsummen je Tick, erklärte KI-Zustandswechsel und strikt getrennte Bildabnahme | `knorke-agent`, `knorke-stealth` | 0018, 0031 |
 
 Entscheidungen aus Gesprächen:
 - Sagax und Chiaro werden **erst nach den Grundlagen** umgebaut.
@@ -1002,6 +1003,7 @@ Offene Punkte der Einschätzung (übernommen beim Archivieren, 2026-11-30):
 | Punkt | Status |
 |---|---|
 | A4 erstes Spiel (Stealth-Hof als Schleich- und Schießspiel) | geplant – als Nächstes, auf ADR 0031 |
+| Agenten-Durchlauf für den vorhandenen Stealth-Hof | umgesetzt: CLI-Änderung → Validierung → Ausführung → Replay-Prüfung mit Entscheidungsgründen; PNG-Abnahme eigener Vulkan-Test. Kein Ersatz für die noch geplanten Spielmechaniken aus A4. |
 | B2 Sprite-Animation (`knorke-animation`, Ereignisse als Events) | offen – 17.4 |
 | B3 Spielstände als Datei (Version, Szenen-Kennung) | offen – Grundlage in ADR 0031 (Welt-Snapshot aus Komponenten) |
 | B4 Agenten-Ebene Stufe 3 (`query`, `observe`, `verify`, MCP); Profile ohne Änderung an `knorke-agent` | teils – Profil-Vertrag in ADR 0031; Operationen offen |

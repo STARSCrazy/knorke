@@ -67,6 +67,16 @@ const F_LOST: u64 = 2;
 const F_HOME: u64 = 4;
 const F_REACH: u64 = 8;
 
+// Catching comes first: a caught intruder is still seen. The trace names the
+// exact rule that fired; it needs no extra simulation state or snapshot fields.
+const GUARD_RULES: [(u32, u32, u64, &str); 5] = [
+    (CHASE, CAUGHT, F_REACH, "within_reach"),
+    (POST, CHASE, F_SEES, "intruder_seen"),
+    (RETURN, CHASE, F_SEES, "intruder_seen"),
+    (CHASE, RETURN, F_LOST, "intruder_lost"),
+    (RETURN, POST, F_HOME, "back_at_post"),
+];
+
 /// Fine units per cell.
 const CELL: i32 = 256;
 /// Ticks an event stays readable.
@@ -791,14 +801,7 @@ pub fn build_with<P>(scene: &Scene, probe: P) -> Result<Sim<P>, Vec<Diagnostic>>
     let mut guards = Slots::new();
     for (name, guard) in scene.each::<Guard>() {
         let mut sm = StateMachine::new(4, POST).expect("four states");
-        // Catching comes first: a caught intruder is still seen.
-        for (from, to, when) in [
-            (CHASE, CAUGHT, F_REACH),
-            (POST, CHASE, F_SEES),
-            (RETURN, CHASE, F_SEES),
-            (CHASE, RETURN, F_LOST),
-            (RETURN, POST, F_HOME),
-        ] {
+        for (from, to, when, _) in GUARD_RULES {
             sm.add_transition(Transition::new(from, to, when))
                 .expect("states exist");
         }
@@ -945,6 +948,7 @@ impl Profile for Stealth {
                 Event::State { guard, from, to } => json!({
                     "tick": tick, "kind": "state", "guard": name(guard),
                     "from": state_name(from), "to": state_name(to),
+                    "reason": GUARD_RULES.iter().find(|r| (r.0, r.1) == (from, to)).map(|r| r.3),
                 }),
             });
         }

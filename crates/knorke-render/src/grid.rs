@@ -1880,7 +1880,12 @@ mod snapshot_tests {
                 0.3 + (i % 5) as f32 * 0.2,
                 0.5 + (i % 8) as f32,
             );
-            let d = Vec3::new(a.cos(), (i as f32 * 0.31).sin() * 0.7, a.sin());
+            // The input bits, as well as the raycast output, must match across platforms.
+            let d = Vec3::new(
+                knorke_math::det::cos(a),
+                knorke_math::det::sin(i as f32 * 0.31) * 0.7,
+                knorke_math::det::sin(a),
+            );
             let r = g.raycast(o, d, 30.0);
             let v = r.map_or(0u64, |h| {
                 (h.cell_x as u64)

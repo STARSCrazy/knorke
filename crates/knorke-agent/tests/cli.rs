@@ -79,8 +79,8 @@ fn execute_reproduces_the_scripted_scene() {
         first["events"],
         json!([
             { "tick": 18, "kind": "spotted", "guard": "guard", "at": [7, 4] },
-            { "tick": 18, "kind": "state", "guard": "guard", "from": "post", "to": "chase" },
-            { "tick": 21, "kind": "state", "guard": "guard", "from": "chase", "to": "caught" },
+            { "tick": 18, "kind": "state", "guard": "guard", "from": "post", "to": "chase", "reason": "intruder_seen" },
+            { "tick": 21, "kind": "state", "guard": "guard", "from": "chase", "to": "caught", "reason": "within_reach" },
         ])
     );
     assert_eq!(first["intruder"], json!([7, 1]));
@@ -156,8 +156,8 @@ fn a_second_guard_changes_the_outcome_and_undo_restores_it() {
         after["events"].as_array().unwrap()[3..],
         [
             json!({ "tick": 22, "kind": "spotted", "guard": "gatekeeper", "at": [7, 1] }),
-            json!({ "tick": 22, "kind": "state", "guard": "gatekeeper", "from": "post", "to": "chase" }),
-            json!({ "tick": 23, "kind": "state", "guard": "gatekeeper", "from": "chase", "to": "caught" }),
+            json!({ "tick": 22, "kind": "state", "guard": "gatekeeper", "from": "post", "to": "chase", "reason": "intruder_seen" }),
+            json!({ "tick": 23, "kind": "state", "guard": "gatekeeper", "from": "chase", "to": "caught", "reason": "within_reach" }),
         ]
     );
 
@@ -191,6 +191,12 @@ fn a_wrong_command_line_says_how_and_a_missing_file_where() {
 #[cfg(feature = "gpu")]
 #[test]
 fn render_writes_a_picture_that_follows_the_scene() {
+    let required = std::env::var_os("KNORKE_REQUIRE_GPU").is_some_and(|v| v == "1");
+    if std::env::var_os("KNORKE_SKIP_GPU").is_some_and(|v| v == "1") {
+        assert!(!required, "GPU tests cannot be both disabled and required");
+        eprintln!("skipped: KNORKE_SKIP_GPU=1");
+        return;
+    }
     let dir = workspace("render");
     let yard = path(&dir, "yard.json");
     let shaders = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/shaders");
@@ -204,7 +210,6 @@ fn render_writes_a_picture_that_follows_the_scene() {
                 .to_owned();
             let skippable = reason == "knorke.stealth.view.no_gpu"
                 || reason == "knorke.stealth.view.no_shaders";
-            let required = std::env::var_os("KNORKE_REQUIRE_GPU").is_some_and(|v| v == "1");
             assert!(skippable && !required, "render failed: {answer:#}");
             eprintln!("skipped: {reason}");
             return None;

@@ -55,6 +55,39 @@ Weitere Crates entstehen erst mit Code und Verbraucher (ADR 0001 §8).
 
 ## Entwickeln
 
+### Stealth-Hof: Agenten-Durchlauf abnehmen
+
+Der Test verwendet das echte Programm `knorke` und eine frische Kopie von
+`guard_yard.json`. Er setzt eine zweite Wache an den Durchgang, validiert die
+Szene und spielt 40 Ticks mit zwei festen Aufträgen. Der JSON-Bericht nennt pro
+Zustandswechsel den Auslöser (`reason`); im Test sieht die zweite Wache den
+Eindringling und holt ihn danach ein.
+
+```sh
+cargo test -p knorke-agent --locked --test stealth_acceptance
+```
+
+`knorke execute <szene> --ticks 40 --orders <aufträge> --record <neue-datei>`
+speichert den ausgeführten Lauf. `knorke verify-replay <szene> <datei>`
+prüft ihn ab der Anfangsaufnahme gegen die gebundene Szene und gibt die Zahl
+der geprüften Ticks sowie die Prüfsumme des Endzustands aus. Die Aufzeichnung
+überschreibt keine vorhandene Datei. Der Test legt Szene, Aufträge, Änderung,
+Replay und JSON-Berichte unter `target/tmp/stealth-acceptance/` ab (bei einem
+eigenen Cargo-Target-Verzeichnis entsprechend darunter).
+
+Für die Bildabnahme auf einem Rechner mit Vulkan (SDL3 und CMake für den
+statischen Build):
+
+```sh
+cargo xtask shaders
+cargo test -p knorke-agent --locked --features sdl-build-static --test stealth_acceptance edited_stealth_yard_produces_a_screenshot_of_the_verified_run -- --ignored --exact
+```
+
+Der zweite Test verlangt ein lesbares PNG und prüft, dass `render` dieselbe
+Endzustands-Prüfsumme wie das Replay meldet. Ohne Vulkan oder Shader-Pakete
+schlägt er fehl, statt die Bildabnahme still zu überspringen. Das PNG und die
+JSON-Berichte liegen unter `target/tmp/stealth-acceptance-gpu/`.
+
 ### 3D-Flüssigkeitsdemo
 
 ```sh
