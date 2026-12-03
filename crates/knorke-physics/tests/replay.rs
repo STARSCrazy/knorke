@@ -12,7 +12,7 @@ use knorke_physics::invariants::{
 };
 use knorke_physics::{
     Axis3, BodyDesc, BodyHandle, Command, D2, D3, Dim, Event, Explosion, JointDesc, JointHandle,
-    Settings, Shape2, Shape3, World, World2, World3,
+    PressureWave, Settings, Shape2, Shape3, Wind, World, World2, World3,
 };
 use knorke_replay::{RecordOptions, Recorder, ReplayHeader, Simulation, seek, verify};
 use knorke_types::Handle;
@@ -191,6 +191,17 @@ impl Scenario for D3 {
                 Explosion::new(Vec3::new(0.0, 0.0, 0.2), 4.0, 1.0),
             ));
         }
+        if (335..350).contains(&t) {
+            out.push(Command::ApplyWind {
+                wind: Wind::uniform(Vec3::new(2.0, 0.0, 0.0)),
+                seconds: Settings::<D3>::new(Vec3::ZERO).dt,
+            });
+        }
+        if t == 355 {
+            out.push(Command::ExplodePressure(
+                Explosion::new(Vec3::new(0.0, 0.0, 0.2), 4.0, 0.5).occluded(),
+            ));
+        }
     }
 }
 
@@ -258,6 +269,50 @@ fn bytes<D: Scenario, P: Parallel>(s: &Sim<D, P>) -> Vec<u8> {
     let mut b = SnapshotBuf::new();
     s.save(&mut b);
     b.bytes().to_vec()
+}
+
+#[test]
+fn pressure_wave_replay_verifies_and_seeks() {
+    let mut sim = Sim::<D3, Serial>::new(Serial);
+    let mut recorder = Recorder::start(
+        &sim,
+        Tick(0),
+        ReplayHeader {
+            app: "pressure wave".into(),
+            seed: Seed(7),
+        },
+        RecordOptions {
+            checksum_every: 1,
+            keyframe_every: 2,
+            window: None,
+        },
+    );
+    recorder.step(
+        &mut sim,
+        Tick(0),
+        &[Command::Insert(
+            BodyDesc::dynamic(Shape3::sphere(0.5)).at(Vec3::new(2.0, 0.0, 3.0)),
+        )],
+    );
+    let command = Command::ApplyPressureWave {
+        wave: PressureWave {
+            pulse: Explosion::new(Vec3::new(0.0, 0.0, 3.0), 4.0, 1.0).occluded(),
+            speed: 120.0,
+        },
+        previous_age: 0.0,
+        age: Settings::<D3>::new(Vec3::ZERO).dt,
+    };
+    recorder.step(&mut sim, Tick(1), &[command]);
+    let log = recorder.into_log();
+    assert_eq!(
+        verify(&mut Sim::<D3, Serial>::new(Serial), &log)
+            .unwrap()
+            .ticks,
+        2
+    );
+    let mut restored = Sim::<D3, Serial>::new(Serial);
+    seek(&mut restored, &log, Tick(2)).unwrap();
+    assert_eq!(bytes(&sim), bytes(&restored));
 }
 
 const TICKS: u64 = 360;

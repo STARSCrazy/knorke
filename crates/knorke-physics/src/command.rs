@@ -3,6 +3,7 @@
 
 use crate::body::{BodyDesc, BodyHandle};
 use crate::dim::Dim;
+use crate::environment::Wind;
 use crate::joint::{JointDesc, JointHandle};
 use knorke_types::{Reader, SnapshotError, SnapshotValue, Writer};
 
@@ -37,6 +38,15 @@ impl<D: Dim> Explosion<D> {
         self.occlusion = true;
         self
     }
+}
+
+/// An expanding radial pressure front with finite speed and reach.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PressureWave<D: Dim> {
+    /// Origin, maximum reach, peak impulse per projected area or width, and shielding.
+    pub pulse: Explosion<D>,
+    /// Propagation speed in world units per second.
+    pub speed: f32,
 }
 
 /// A change to a world from outside the simulation (player, agent, script, network). All
@@ -77,6 +87,24 @@ pub enum Command<D: Dim> {
     },
     /// An explosion.
     Explode(Explosion<D>),
+    /// A blast scaled by projected area (3D) or width (2D).
+    ExplodePressure(Explosion<D>),
+    /// Applies the part of a pressure wave swept during a tick.
+    ApplyPressureWave {
+        /// Wave description.
+        wave: PressureWave<D>,
+        /// Age at the start of the tick, in seconds since emission.
+        previous_age: f32,
+        /// Age at the end of the tick, in seconds since emission.
+        age: f32,
+    },
+    /// Applies a wind field for a tick.
+    ApplyWind {
+        /// Airflow to sample.
+        wind: Wind<D>,
+        /// Exposure duration.
+        seconds: f32,
+    },
     /// Changes gravity.
     SetGravity(D::Vector),
     /// Adds a joint (grab, rope, rod, spring).
@@ -135,6 +163,7 @@ pub enum Event<D: Dim> {
 }
 
 knorke_types::by_fields! { [D: Dim] Explosion<D> { center, radius, impulse, occlusion } }
+knorke_types::by_fields! { [D: Dim] PressureWave<D> { pulse, speed } }
 
 impl<D: Dim> SnapshotValue for Command<D> {
     const MIN_ENCODED_LEN: usize = 1;
@@ -195,6 +224,25 @@ impl<D: Dim> SnapshotValue for Command<D> {
                 w.put(joint);
                 w.put(target);
             }
+            Command::ExplodePressure(e) => {
+                w.put(&10u8);
+                w.put(e);
+            }
+            Command::ApplyWind { wind, seconds } => {
+                w.put(&11u8);
+                w.put(wind);
+                w.put(seconds);
+            }
+            Command::ApplyPressureWave {
+                wave,
+                previous_age,
+                age,
+            } => {
+                w.put(&12u8);
+                w.put(wave);
+                w.put(previous_age);
+                w.put(age);
+            }
         }
     }
     fn get(r: &mut Reader<'_>) -> Result<Self, SnapshotError> {
@@ -223,6 +271,16 @@ impl<D: Dim> SnapshotValue for Command<D> {
             9 => Command::SetGrabTarget {
                 joint: r.get()?,
                 target: r.get()?,
+            },
+            10 => Command::ExplodePressure(r.get()?),
+            11 => Command::ApplyWind {
+                wind: r.get()?,
+                seconds: r.get()?,
+            },
+            12 => Command::ApplyPressureWave {
+                wave: r.get()?,
+                previous_age: r.get()?,
+                age: r.get()?,
             },
             _ => return Err(SnapshotError::Invalid("knorke.physics: command tag")),
         })

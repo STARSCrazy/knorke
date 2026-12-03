@@ -2,8 +2,9 @@
 //! advances one tick per [`World::step`].
 
 use crate::body::{Body, BodyDesc, BodyHandle, BodyKind, Settings};
-use crate::command::{Command, Event, Explosion};
+use crate::command::{Command, Event, Explosion, PressureWave};
 use crate::dim::{Bounds, Dim, Vector};
+use crate::environment::{Wind, projected_measure};
 use crate::joint::{Joint, JointDesc, JointHandle};
 use crate::shape::{Manifold, ShapeOps};
 use crate::solver::{self, Contact, Pass, Soft, SolverBody};
@@ -57,7 +58,6 @@ struct Scratch<D: Dim> {
     merged: Vec<Contact<D>>,
     ended: Vec<(u32, u32, bool)>,
     statics: Vec<u32>,
-    blast: Vec<(u32, D::Vector, D::Vector)>,
     joint_kill: Vec<JointHandle<D>>,
     solver: Vec<SolverBody<D>>,
     map: Vec<u32>,
@@ -77,7 +77,6 @@ impl<D: Dim> Default for Scratch<D> {
             merged: Vec::new(),
             ended: Vec::new(),
             statics: Vec::new(),
-            blast: Vec::new(),
             joint_kill: Vec::new(),
             solver: Vec::new(),
             map: Vec::new(),
@@ -293,17 +292,60 @@ impl<D: Dim> World<D> {
     /// hit. Cost: one closest-point test per body, plus one ray against static bodies per
     /// hit body with `occlusion`.
     pub fn explode(&mut self, e: &Explosion<D>) -> usize {
-        // Also rejects NaN.
-        if e.radius.partial_cmp(&0.0) != Some(core::cmp::Ordering::Greater) {
+        self.blast(e, false, None)
+    }
+
+    /// Applies a pressure pulse, interpreting the explosion's strength as impulse
+    /// per projected area in 3D or per projected width in 2D.
+    pub fn explode_pressure(&mut self, e: &Explosion<D>) -> usize {
+        self.blast(e, true, None)
+    }
+
+    /// Applies the radial front swept between two ages in seconds. Call once per tick with
+    /// consecutive age intervals, starting at zero. Targets are sampled at their current
+    /// pose: a body that moves ahead of the front can encounter it again.
+    pub fn apply_pressure_wave(
+        &mut self,
+        wave: &PressureWave<D>,
+        previous_age: f32,
+        age: f32,
+    ) -> usize {
+        if !(wave.speed.is_finite()
+            && wave.speed > 0.0
+            && previous_age >= 0.0
+            && age.is_finite()
+            && age > previous_age)
+        {
             return 0;
         }
-        let mut blast = core::mem::take(&mut self.scratch.blast);
-        blast.clear();
+        let inner = wave.speed * previous_age;
+        let outer = wave.speed * age;
+        if inner >= wave.pulse.radius || outer <= inner {
+            return 0;
+        }
+        self.blast(&wave.pulse, true, Some((inner, outer)))
+    }
+
+    fn blast(&mut self, e: &Explosion<D>, pressure: bool, front: Option<(f32, f32)>) -> usize {
+        if !(e.center.is_finite()
+            && e.radius.is_finite()
+            && e.radius > 0.0
+            && e.impulse.is_finite())
+        {
+            return 0;
+        }
+        let mut hits = 0;
         let walls = crate::QueryFilter {
             static_only: true,
             ..crate::QueryFilter::all()
         };
-        for (h, b) in self.bodies.iter() {
+        for index in 0..self.bodies.index_bound() {
+            let Some(h) = self.bodies.handle_at(index) else {
+                continue;
+            };
+            let Some(b) = self.bodies.get(h) else {
+                continue;
+            };
             if b.kind != BodyKind::Dynamic || b.sensor {
                 continue;
             }
@@ -311,6 +353,11 @@ impl<D: Dim> World<D> {
             let d = cp - e.center;
             let dist = d.length();
             if dist >= e.radius {
+                continue;
+            }
+            if let Some((inner, outer)) = front
+                && (dist > outer || (inner > 0.0 && dist <= inner))
+            {
                 continue;
             }
             let dir = if dist > 1e-6 {
@@ -329,19 +376,61 @@ impl<D: Dim> World<D> {
             if e.occlusion && reach > 0.0 && self.raycast(e.center, d, reach, &walls).is_some() {
                 continue;
             }
-            let strength = e.impulse * (1.0 - dist / e.radius);
-            blast.push((h.index(), dir * strength, cp));
-        }
-        for &(i, impulse, cp) in &blast {
-            if let Some(h) = self.bodies.handle_at(i)
+            let mut strength = e.impulse * (1.0 - dist / e.radius);
+            if pressure {
+                strength *= projected_measure(b, dir);
+            }
+            if !strength.is_finite() {
+                continue;
+            }
+            let impulse = dir * strength;
+            if impulse.is_finite()
                 && let Some(b) = self.bodies.get_mut(h)
             {
                 impulse_at(b, impulse, Some(cp));
+                hits += 1;
             }
         }
-        let hit = blast.len();
-        self.scratch.blast = blast;
-        hit
+        hits
+    }
+
+    /// Applies drag at the centre of mass for one tick. With metre units the
+    /// effective drag factor is 0.6 (half the reference density times drag coefficient).
+    /// Call at the sync point before stepping.
+    pub fn apply_wind(&mut self, wind: &Wind<D>, seconds: f32) -> usize {
+        if !(seconds.is_finite() && seconds > 0.0) {
+            return 0;
+        }
+        let mut affected = 0;
+        for (_, body) in self.bodies.iter_mut() {
+            if body.kind != BodyKind::Dynamic || body.sensor {
+                continue;
+            }
+            let air = wind.velocity_at(body.position);
+            if air == D::Vector::ZERO {
+                continue;
+            }
+            let relative = air - body.linear_velocity;
+            let speed = relative.length();
+            if !(speed > 0.0 && speed.is_finite()) {
+                continue;
+            }
+            let area = projected_measure(body, relative * (1.0 / speed));
+            let drag = f64::from(0.6 * body.inv_mass)
+                * f64::from(area)
+                * f64::from(speed)
+                * f64::from(seconds);
+            if !(drag > 0.0 && drag.is_finite()) {
+                continue;
+            }
+            let velocity = body.linear_velocity + relative * ((drag / (1.0 + drag)) as f32);
+            if velocity.is_finite() && velocity != body.linear_velocity {
+                body.linear_velocity = velocity;
+                body.wake();
+                affected += 1;
+            }
+        }
+        affected
     }
 
     /// Applies one command. Returns what [`Command::Insert`] and [`Command::InsertJoint`]
@@ -374,6 +463,19 @@ impl<D: Dim> World<D> {
             } => self.teleport(*body, *position, *rotation)?,
             Command::Explode(e) => {
                 self.explode(e);
+            }
+            Command::ExplodePressure(e) => {
+                self.explode_pressure(e);
+            }
+            Command::ApplyPressureWave {
+                wave,
+                previous_age,
+                age,
+            } => {
+                self.apply_pressure_wave(wave, *previous_age, *age);
+            }
+            Command::ApplyWind { wind, seconds } => {
+                self.apply_wind(wind, *seconds);
             }
             Command::SetGravity(g) => self.set_gravity(*g),
         }
