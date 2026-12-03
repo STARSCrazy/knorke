@@ -1,8 +1,8 @@
-//! Contract for the preallocated liquid grid, drop pool and snapshot restore.
+//! Contract for the preallocated liquid grids, parcel pools and snapshot restore.
 
 use knorke_contract_tests::counting_alloc::{Counting, allocations};
-use knorke_math::{At, GridFrame, IVec2, Vec3};
-use knorke_physics::liquid::{Drop, JetPulse, Liquid, Liquid3, Material, Options};
+use knorke_math::{At, GridFrame, GridFrame3, IVec2, Vec3};
+use knorke_physics::liquid::{JetPulse, Liquid, LiquidHeightfield, Material, Options, Parcel};
 use knorke_types::{Reader, SnapshotBuf, Tick, restore};
 
 #[global_allocator]
@@ -10,19 +10,19 @@ static GLOBAL: Counting = Counting;
 
 #[test]
 fn liquid_tick_and_restore_do_not_allocate() {
-    let mut liquid = Liquid::new(
+    let mut liquid = LiquidHeightfield::new(
         GridFrame::UNIT,
         3,
         &[0.0; 9],
-        16,
         Material::WATER,
         Options::default(),
     )
-    .unwrap();
+    .unwrap()
+    .with_parcel_capacity(16);
     let centre = At::new(IVec2::new(1, 1));
     liquid.pour(centre, 0.5).unwrap();
     liquid
-        .emit(Drop {
+        .emit(Parcel {
             position: Vec3::new(1.5, 1.5, 0.4),
             velocity: Vec3::ZERO,
             volume: 0.005,
@@ -30,14 +30,13 @@ fn liquid_tick_and_restore_do_not_allocate() {
         .unwrap();
     let mut initial = SnapshotBuf::new();
     initial.save(&liquid);
-    let drop = Drop {
+    let drop = Parcel {
         position: Vec3::new(1.5, 1.5, 0.8),
         velocity: Vec3::ZERO,
         volume: 0.01,
     };
-    let mut volume = Liquid3::new(
-        GridFrame::UNIT,
-        0.0,
+    let mut volume = Liquid::new(
+        GridFrame3::UNIT,
         [1, 1, 3],
         [true, false, false],
         Material::WATER,
@@ -47,10 +46,10 @@ fn liquid_tick_and_restore_do_not_allocate() {
     .with_inertial_flow()
     .with_drying(0.002)
     .unwrap()
-    .with_drop_capacity(4);
+    .with_parcel_capacity(4);
     let mut initial_volume = SnapshotBuf::new();
     initial_volume.save(&volume);
-    let airborne = Drop {
+    let airborne = Parcel {
         position: Vec3::new(0.5, 0.5, 1.05),
         ..drop
     };
@@ -72,7 +71,7 @@ fn liquid_tick_and_restore_do_not_allocate() {
                     spread: 0.2,
                     parcels: 2,
                 },
-                Vec3::new(0.5, 0.5, 1.8),
+                At::new(Vec3::new(0.5, 0.5, 1.8)),
                 Vec3::new(0.0, 0.0, -1.0),
                 Tick(2),
             )

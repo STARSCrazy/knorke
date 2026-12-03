@@ -29,4 +29,14 @@ Die Engine soll allgemein sein (mehrere Spiele, Teile einzeln nutzbar). Ein Host
 - Breaking Change (erlaubt, Plan 17.17): `GridWorld::new` nimmt ein `GridFrame`. Ergebnisse des Stealth-Hofs unverändert (`stealth::FRAME = GridFrame::UNIT`, `stealth::world_centre` ersetzt die zwei Kopien von `+ 0.5`).
 - Abhängigkeitsregel `knorke-grid` in `xtask/src/deps.rs`: zusätzlich `knorke-math` (und dessen geschlossene Liste).
 - `TileGridDesc` (2D-Licht) legt sein Raster über die Lage des Hindernisses und `cell_size`; Umstellung auf `GridFrame` mit dem nächsten Eingriff in `obstacle` (Plan 17.17, light2d durchsehen), weil das Snapshot- und GPU-Format betrifft.
-- Ein 3D-Raum (`World3`) kommt mit ADR 0021 Schritt 3D-1, nach demselben Muster.
+- Ein 3D-Raum (`World3`) kommt mit ADR 0021 Schritt 3D-1, nach demselben Muster. *Vorgezogen 2026-12-03, siehe Nachtrag.*
+
+## Nachtrag 2026-12-03: 3D-Raster
+
+Das Flüssigkeitsvolumen in `knorke-physics` kennt Voxel und Weltpunkte, also zwei Räume, und baute sein Raster aus einem 2D-`GridFrame` plus eigener Höhe `origin_z`. Das verletzte Punkt 2 und 4. Deshalb kommt der 3D-Teil vor Schritt 3D-1 (entschieden: Manuel):
+
+- **Räume** `World3` (3D-Welt, +Z oben, ADR 0038) und `Voxel` (Rasterkoordinaten eines Quaderrasters; Voxel `(x, y, z)` deckt `[x, x+1) × [y, y+1) × [z, z+1)`, als Ganzzahl `At<Voxel, IVec3>`).
+- **`knorke_math::GridFrame3`** ist die einzige Abbildung Quaderraster ↔ 3D-Welt, gebaut wie `GridFrame`: Ursprung und Zellgröße je Achse, `Pod`, `SnapshotValue`, `world`/`voxel`, `center`, `corner`, `cell_of` (abrunden), dazu `is_cubic` und `plane()` (das XY-Raster derselben Bodenebene als `GridFrame`).
+- Punkt 4 gilt unverändert: Nur APIs, die neben der Welt einen zweiten Raum kennen, tragen `At<World3, Vec3>`. Der Starrkörperteil von `knorke-physics` bleibt bei rohen `Vec3`; `knorke_physics::liquid` typisiert Weltpunkte, Voxel und Bodenzellen.
+- Eine `Transform3` gibt es noch nicht; sie kommt mit dem ersten Verbraucher, der Räume wechselt, ohne ein Raster zu haben (z. B. Kamera in 3D-1).
+

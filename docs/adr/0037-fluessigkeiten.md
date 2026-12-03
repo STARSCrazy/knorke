@@ -12,7 +12,7 @@ deterministisch und der Starrkörpersolver bleibt ohne Flüssigkeitsdomäne nutz
 
 ## Entscheidung
 
-`knorke_physics::liquid::Liquid` besitzt in Weltkoordinaten mit +Z nach oben
+`knorke_physics::LiquidHeightfield` (bis 2026-12-03 `liquid::Liquid`) besitzt in Weltkoordinaten mit +Z nach oben
 ein über `GridFrame` definiertes Höhenfeld und einen begrenzten Tropfenpool. Jede
 Domäne hat ein konstantes Material. Die Zellen geben paarweise Volumen anhand der
 Differenz der freien Oberflächen ab. Die paarweisen Flüsse werden aus dem
@@ -25,8 +25,8 @@ Der Host übersetzt Quellen und Senken in `pour`, `drain`, `emit` oder `pump` am
 Tickrand. Ein Hahn emittiert an seiner Düse, ein Brunnen kann Volumen aus einer
 Reservoirzelle entnehmen, ein Becher verwaltet den Inhalt über `Reservoir` und
 liefert die Position seiner Lippe und die Freigabemenge aus seinem Spielzustand.
-`step_with_liquid` koppelt eine
-Domäne an `World3`. Der Solver schätzt Auftrieb aus der Überlappung der
+`World::step_with_liquid` koppelt eine
+Domäne an die 3D-Welt. Der Solver schätzt Auftrieb aus der Überlappung der
 vertikalen Körpergrenzen mit der Wassersäule. Die Strömungsrichtung folgt dem
 Gefälle. Körper bekommen Auftrieb und Strömungswiderstand. Kontaktpunkte am
 benetzten Gelände verwenden den Reibungsfaktor des Materials.
@@ -62,17 +62,17 @@ Körper auf das Wasser und ein Szenenpass im GPU-Renderer bleiben offen.
 
 ## Räumliche Domäne
 
-`Liquid3` ergänzt das Höhenfeld für Bereiche mit Böden übereinander,
+`Liquid` (bis 2026-12-03 `Liquid3`) ergänzt das Höhenfeld für Bereiche mit Böden übereinander,
 Überhängen, seitlichen Wänden und Wasserfällen. Kubische Zellen speichern
 Füllgrad und feste Zellen sperren den Fluss. Fall und seitlicher Ausgleich
 transportieren Wasser konservativ bis zur Gleitkommarundung. Die Domäne
 begrenzt Quellen an der freien Zellkapazität. Bewegte Auslässe nutzen
-`Reservoir::release_into_volume` oder geben frei fliegende Tropfen mit
-`Reservoir::release_drop_into_volume` ab. Tropfen deponieren ihr Volumen
+`Reservoir::pour_into` oder geben frei fliegende Tropfen mit
+`Reservoir::release` ab. Tropfen deponieren ihr Volumen
 beim Kontakt und liegen ebenfalls im Snapshot. Regen trifft von oben ein und Wasser
 sammelt sich auf Dächern oder fließt über deren Ränder ab.
 
-`World3::step_with_liquid_volume` verwendet dieselben Materialwerte für
+`World::step_with_liquid` verwendet auch hier dieselben Materialwerte für
 Auftrieb, Dämpfung und Schmierung. Die räumliche Optik nutzt Strahlproben,
 reflektierte und gebrochene Richtungen sowie die Weglänge in Wasser und
 Nebel. Der Kaustikschätzer akzeptiert eine beliebig orientierte Empfängerebene.
@@ -102,7 +102,7 @@ anregen.
 
 ## Trägheit, Sprühquellen und Trocknung
 
-`Liquid3::with_inertial_flow` ergänzt horizontale Flüsse mit
+`Liquid::with_inertial_flow` ergänzt horizontale Flüsse mit
 Flächengeschwindigkeiten und hydrostatischer Druckhöhe. Vertikale Bewegung
 nutzt fallende Flüsse. Überdeckte, gefüllte Passagen geben die Druckhöhe
 benachbarter Wassersäulen weiter. Körper reduzieren den freien Zellraum
@@ -112,7 +112,7 @@ In der Becherwand folgt die gezeichnete Oberfläche dem simulierten
 Füllgrad. Die Rechenmethode bleibt eine begrenzte Voxel-Näherung ohne
 globalen Druckprojektionssolver.
 
-`Drop` bildet die gemeinsame Flugphase. `Nozzle` leitet Geschwindigkeit
+`Parcel` (bis 2026-12-03 `Drop`) bildet die gemeinsame Flugphase. `Nozzle` leitet Geschwindigkeit
 und Durchsatz aus Druck und viskoser Drosselung ab. `JetPulse` beschreibt
 eine beliebige zeitliche Quelle über Menge, Geschwindigkeit und Streuung
 pro Ereignis. Einschläge übertragen Impuls und lösen je nach Viskosität und
@@ -126,7 +126,7 @@ Wasser aufnehmen, wieder abtropfen und auf Wunsch trocknen.
 Tropfen anzulegen. Die Adhäsion begrenzt die Schichtdicke. Der Host kann
 überschüssige Flüssigkeit abführen und den aus der Filmdicke berechneten
 Reibungsfaktor für Kontakte an dieser Oberfläche verwenden.
-`Liquid3::with_drying` bilanziert verdunstetes Volumen an freien
+`Liquid::with_drying` bilanziert verdunstetes Volumen an freien
 Oberflächen. Die Schwerkraft kommt aus den Welteinstellungen oder aus dem
 expliziten Schrittparameter. In der Flüssigkeitsdomäne bedeutet Gravitation
 derzeit Beschleunigung entlang −Z, einschließlich null.
@@ -134,14 +134,28 @@ derzeit Beschleunigung entlang −Z, einschließlich null.
 Die Zustände der Flächengeschwindigkeiten und der verdunsteten Menge
 liegen im Snapshot. Version 1 bleibt lesbar. Die Fachlogik bleibt in
 `knorke-physics::liquid`, intern getrennt nach Transport, Aufprall, Quellen,
-Filmen und Optik. Der Renderadapter bleibt in `knorke-integration`.
+Filmen und Kopplung. Die Optik liegt seit 2026-12-03 in `knorke_lighting::optics`
+(siehe unten). Der Renderadapter bleibt in `knorke-integration`.
 
-Kostenschalter liegen in `Options` und `Optics`. Ein Host kann eine ruhende
+Kostenschalter liegen in `Options` und `knorke_lighting::optics::Optics`. Ein Host kann eine ruhende
 Fläche ohne Fluss und ohne Tropfenpool betreiben oder die Liquid-Domäne für
 eine trockene Szene weglassen.
 
 ```powershell
-cargo run --release -p knorke-physics --example liquid -- target/liquid3.png
-cargo run -p knorke-physics --example liquid_heightfield -- target/liquid.png
-cargo run -p knorke-physics --example liquid_heightfield -- target/liquid-weather.png --weather
+cargo run --release -p knorke-integration --example liquid -- target/liquid3.png
+cargo run -p knorke-integration --example liquid_heightfield -- target/liquid.png
+cargo run -p knorke-integration --example liquid_heightfield -- target/liquid-weather.png --weather
 ```
+
+## Nachtrag 2026-12-03: Namen, gemeinsame Schnittstelle, Optik
+
+Entschieden mit Manuel nach einer Durchsicht von `knorke-physics/src`:
+
+- **Namen.** `Liquid` ist das Voxelvolumen (wie in ADR 0038 als Standard vorgesehen), `LiquidHeightfield` das Höhenfeld; der frühere Alias `Liquid = Liquid3` neben einem zweiten Typ `liquid::Liquid` entfällt. `Drop` heißt `Parcel`, weil der Name das Prelude-Trait `Drop` verdeckte; entsprechend `parcels()`, `with_parcel_capacity`, `Options::parcel_substeps`.
+- **Gemeinsame Schnittstelle** `LiquidDomain` (versiegelt) für beide Domänen: `material`, `parcels`, `volume`, `emit`, `pour_at`, `friction_ratio_at`, `step`, `check_state`. Darauf bauen `Reservoir::{release, pour_into}`, `BodyFilm::drip` und das eine `World::step_with_liquid` (vorher zwei Methoden). Beide Domänen haben jetzt Invarianten (`check_state`, Code `knorke.physics.liquid.invalid_state`) und `Inspect`; dem Volumen fehlten beide. Der Tropfenpool wird bei beiden mit `with_parcel_capacity` angelegt. `pour` liefert bei beiden die angenommene Menge, `rain` die eingetragene.
+- **Räume** (ADR 0032 Nachtrag): Das Volumen liegt auf einem `GridFrame3` mit Würfelzellen; Voxel sind `At<Voxel, IVec3>`, Weltpunkte `At<World3, Vec3>`. Das Höhenfeld behält `At<Tile, IVec2>` auf einem `GridFrame`.
+- **Fehlercodes** `knorke.physics.liquid.{invalid_domain, invalid_input, pool_full, invalid_state, unsupported_gravity}` und `knorke.physics.cup.invalid_load` statt `knorke.physics.invalid_liquid(_state)`. `step_with_liquid` meldet Schwerkraft nach oben als `unsupported_gravity`, statt sie still auf null zu setzen. Ein seitlicher Anteil bleibt erlaubt (Szenen in geneigtem Bezugssystem, z. B. die Rampen im Physiklabor): Er wirkt auf die Körper, die Flüssigkeit setzt sich weiter nur entlang −Z ab.
+- **Optik** (Snell/Fresnel, Beer-Dämpfung, Nebel, Kaustikschätzer) wandert nach `knorke_lighting::optics`; `Material` ist rein physikalisch, `OpticalMaterial` wählt der Renderer (`knorke_integration::liquid3::Options::optical`). Das Höhenfeld liefert für Kaustiken nur noch Oberflächenproben (`surface_patch`). Die PNG-Beispiele `liquid` und `liquid_heightfield` liegen deshalb in `knorke-integration`.
+- **Becher** in einem Modul `knorke_physics::cup`: `CupShape`, `CupWater` (vorher `liquid::CupWater`) und `World::set_cup_load`.
+- Snapshot-Abschnitte heißen `knorke.physics.liquid` (Volumen, Version 1, ohne Lesepfad für das alte Format) und `knorke.physics.liquid_heightfield`; ein Snapshot mit anderem Trägheitsschalter als die Szene wird abgelehnt.
+

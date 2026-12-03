@@ -2,7 +2,7 @@
 //!
 //! The 2D adapter implements the collision query contract (ADR 0026 point 7, ADR 0034):
 //! AI, perception and game code that ask `knorke_collision::Query` see the bodies of a
-//! `knorke_physics::World2` without knowing the physics.
+//! `knorke_physics::World::<knorke_physics::D2>` without knowing the physics.
 //!
 //! Every physics body (static ones included) is a `Target::Body` with its slot index; there
 //! are no `Target::Wall`s – walls are static bodies. `Filter::mask` is matched against the
@@ -11,18 +11,18 @@
 use core::cell::RefCell;
 use knorke_collision::{Body, Filter, Hit, Query, Shape, Target};
 use knorke_math::{Ray2, Rot2, Vec2};
-use knorke_physics::{BodyHandle, D2, QueryFilter, Shape2, World2};
-pub use knorke_physics::{Liquid, World3 as World};
+use knorke_physics::{BodyHandle, D2, QueryFilter, Shape2};
+pub use knorke_physics::{Liquid, World};
 
-/// Read-only view of a [`World2`] as a [`Query`].
+/// Read-only view of a [`World<D2>`] as a [`Query`].
 pub struct PhysicsQuery<'w> {
-    world: &'w World2,
+    world: &'w World<D2>,
     scratch: RefCell<Vec<BodyHandle<D2>>>,
 }
 
 impl<'w> PhysicsQuery<'w> {
     /// A view of `world`. Keep it across queries: its overlap buffer is reused.
-    pub fn new(world: &'w World2) -> Self {
+    pub fn new(world: &'w World<D2>) -> Self {
         Self {
             world,
             scratch: RefCell::new(Vec::new()),
@@ -98,7 +98,7 @@ mod tests {
 
     #[test]
     fn guards_see_physics_bodies_through_the_query_contract() {
-        let mut w = World2::new(Settings::new(Vec2::ZERO));
+        let mut w = World::<D2>::new(Settings::new(Vec2::ZERO));
         let wall = w
             .insert(&BodyDesc::fixed(Shape2::cuboid(Vec2::new(0.5, 2.0))).at(Vec2::new(4.0, 0.0)))
             .unwrap();

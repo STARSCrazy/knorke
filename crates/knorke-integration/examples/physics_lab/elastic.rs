@@ -2,8 +2,8 @@
 //! toward its rest radius. The hose also shares radial forces between adjacent rings.
 //! Unilateral contact keeps the bore outside the moving tool.
 
+use super::friction::SlidingFriction;
 use knorke_math::det;
-use knorke_physics::SlidingFriction;
 use knorke_physics::liquid::{BodyFilm, Material};
 
 pub(super) const TAPER_LENGTH: f32 = 3.35;

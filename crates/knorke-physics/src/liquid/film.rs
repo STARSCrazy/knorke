@@ -1,7 +1,7 @@
 //! Host-owned surface films attached to moving objects.
 
-use super::{Drop, Liquid3, Material, amount, invalid};
-use knorke_math::{Vec3, det};
+use super::{Liquid, LiquidDomain, Material, Parcel, amount, invalid_input};
+use knorke_math::{At, Vec3, World3, det};
 use knorke_types::{Diagnostic, Reader, SnapshotError, SnapshotValue, Writer};
 
 /// Liquid carried on a patch of a moving body. The host chooses the area,
@@ -40,7 +40,9 @@ impl BodyFilm {
         dt: f32,
     ) -> Result<f32, Diagnostic> {
         if !amount(depth_per_second) || !amount(material.adhesion) || !(0.0..=1.0).contains(&dt) {
-            return Err(invalid("knorke.physics: invalid film moisture source"));
+            return Err(invalid_input(
+                "knorke.physics.liquid: invalid film moisture source",
+            ));
         }
         let next = self.volume
             + det::min(
@@ -66,9 +68,13 @@ impl BodyFilm {
         1.0 + wetness * (material.friction_ratio - 1.0)
     }
 
-    /// Lifts liquid from the contact cell up to its material's adhesion
+    /// Lifts liquid from the contact voxel up to its material's adhesion
     /// depth times the patch area. A dry contact has no effect.
-    pub fn wet_on(&mut self, liquid: &mut Liquid3, contact: Vec3) -> Result<f32, Diagnostic> {
+    pub fn wet_on(
+        &mut self,
+        liquid: &mut Liquid,
+        contact: At<World3, Vec3>,
+    ) -> Result<f32, Diagnostic> {
         if !liquid.contains(contact) {
             return Ok(0.0);
         }
@@ -83,19 +89,21 @@ impl BodyFilm {
     /// A rejected parcel leaves the film unchanged.
     pub fn drip(
         &mut self,
-        liquid: &mut Liquid3,
-        at: Vec3,
+        liquid: &mut impl LiquidDomain,
+        at: At<World3, Vec3>,
         velocity: Vec3,
         requested: f32,
     ) -> Result<f32, Diagnostic> {
         if !amount(requested) {
-            return Err(invalid("knorke.physics: invalid film drip volume"));
+            return Err(invalid_input(
+                "knorke.physics.liquid: invalid film drip volume",
+            ));
         }
         let next = det::max(self.volume - requested, 0.0);
         let removed = self.volume - next;
         if removed > 0.0 {
-            liquid.emit(Drop {
-                position: at,
+            liquid.emit(Parcel {
+                position: at.value,
                 velocity,
                 volume: removed,
             })?;
@@ -108,7 +116,9 @@ impl BodyFilm {
     /// A zero rate keeps the film unchanged.
     pub fn dry(&mut self, depth_per_second: f32, dt: f32) -> Result<f32, Diagnostic> {
         if !amount(depth_per_second) || !(0.0..=1.0).contains(&dt) {
-            return Err(invalid("knorke.physics: invalid film drying parameters"));
+            return Err(invalid_input(
+                "knorke.physics.liquid: invalid film drying parameters",
+            ));
         }
         let next = det::max(self.volume - depth_per_second * self.area * dt, 0.0);
         let removed = self.volume - next;
@@ -128,7 +138,9 @@ impl SnapshotValue for BodyFilm {
         let volume = reader.get()?;
         match Self::new(area) {
             Some(patch) if amount(volume) => Ok(Self { volume, ..patch }),
-            _ => Err(SnapshotError::Invalid("knorke.physics: invalid body film")),
+            _ => Err(SnapshotError::Invalid(
+                "knorke.physics.liquid: invalid body film",
+            )),
         }
     }
 }

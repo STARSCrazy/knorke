@@ -1,4 +1,12 @@
-//! Geometry of a square, open-top vessel centred on its dry mass.
+//! Open square cups: the geometry ([`CupShape`], also a [`Shape3`](crate::Shape3) variant),
+//! the liquid they carry ([`CupWater`]) and its effect on the rigid body
+//! ([`World::set_cup_load`](crate::World::set_cup_load)).
+
+mod load;
+mod water;
+
+pub use load::INVALID_CUP_LOAD;
+pub use water::CupWater;
 
 use knorke_math::{Quat, Vec3, det};
 use knorke_types::{Reader, SnapshotError, SnapshotValue, Writer};

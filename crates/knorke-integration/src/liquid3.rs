@@ -2,8 +2,9 @@
 //! Pixel renderer coordinates (X east, Y up, Z south) map to liquid coordinates
 //! as (X, -Z, Y). The host supplies the same view as it rendered with.
 
-use knorke_math::{LinearRgba, Srgba8, Vec3, det};
-use knorke_physics::liquid::{Liquid3, Optics, Transport};
+use knorke_lighting::optics::{OpticalMaterial, Optics, Transport};
+use knorke_math::{At, IVec3, LinearRgba, Srgba8, Vec3, det};
+use knorke_physics::liquid::Liquid;
 use knorke_render::{Renderer, camera::View};
 use knorke_types::{Diagnostic, DiagnosticCode};
 
@@ -26,6 +27,8 @@ pub struct Options {
     pub scatter: LinearRgba,
     /// Liquid optical switches.
     pub optics: Optics,
+    /// Refraction, absorption and scattering of the liquid (`knorke_lighting::optics`).
+    pub optical: OpticalMaterial,
 }
 
 impl Default for Options {
@@ -39,6 +42,7 @@ impl Default for Options {
             reflection: LinearRgba::rgb(0.32, 0.47, 0.64),
             scatter: LinearRgba::rgb(0.10, 0.33, 0.42),
             optics: Optics::default(),
+            optical: OpticalMaterial::WATER,
         }
     }
 }
@@ -52,10 +56,12 @@ fn render_space(v: Vec3) -> Vec3 {
     Vec3::new(v.x, v.z, -v.y)
 }
 
-fn span(liquid: &Liquid3, origin: Vec3, dir: Vec3, start: f32, end: f32) -> Option<(f32, f32)> {
-    let (lo, step) = liquid.cell_geometry([0, 0, 0])?;
+fn span(liquid: &Liquid, origin: Vec3, dir: Vec3, start: f32, end: f32) -> Option<(f32, f32)> {
+    let frame = liquid.frame();
+    let lo = frame.corner(At::new(IVec3::ZERO)).value;
+    let step = frame.cell_size;
     let [x, y, z] = liquid.size();
-    let hi = lo + Vec3::new(x as f32, y as f32, z as f32) * step;
+    let hi = lo + Vec3::new(x as f32 * step.x, y as f32 * step.y, z as f32 * step.z);
     let (mut enter, mut exit) = (start, end);
     for (p, d, min, max) in [
         (origin.x, dir.x, lo.x, hi.x),
@@ -112,7 +118,7 @@ pub fn compose(
     renderer: &Renderer,
     view: &View,
     size: [usize; 2],
-    liquid: Option<&Liquid3>,
+    liquid: Option<&Liquid>,
     options: Options,
     output: &mut [u8],
 ) -> Result<(), Diagnostic> {
@@ -155,7 +161,7 @@ pub fn compose(
             .and_then(|liquid| {
                 let radius = options.drop_radius;
                 liquid
-                    .drops()
+                    .parcels()
                     .iter()
                     .filter_map(|drop| {
                         let offset = drop.position - eye;
@@ -188,15 +194,15 @@ pub fn compose(
             for sample in 0..options.samples {
                 let distance = start + (f32::from(sample) + 0.5) * stride;
                 let point = eye + ray * distance;
-                if let Some(normal) = liquid.surface_normal(point) {
-                    let optical = liquid.material().optical;
+                if let Some(normal) = liquid.surface_normal(At::new(point)) {
+                    let optical = options.optical;
                     let interface = optical.interface(ray, normal, options.optics);
                     let mut path = stride;
                     if let Some(transmission) = interface.transmission {
                         let limit = opaque_distance - distance;
                         for sample in 1..options.samples {
                             let t = f32::from(sample) * stride;
-                            if t >= limit || !liquid.contains(point + transmission * t) {
+                            if t >= limit || !liquid.contains(At::new(point + transmission * t)) {
                                 break;
                             }
                             path += stride;
@@ -219,9 +225,9 @@ pub fn compose(
             }
         }
         if stop == opaque_distance
-            && let (Some(liquid), Some((distance, normal, path))) = (liquid, drop)
+            && let (Some(_), Some((distance, normal, path))) = (liquid, drop)
         {
-            let optical = liquid.material().optical;
+            let optical = options.optical;
             let interface = optical.interface(ray, normal, options.optics);
             let point = eye + ray * distance;
             if let Some(transmission) = interface.transmission
@@ -252,8 +258,12 @@ pub fn compose(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use knorke_math::{GridFrame, Vec2};
-    use knorke_physics::liquid::{Drop, Material, Options as LiquidOptions};
+    use knorke_math::{GridFrame3, Voxel};
+
+    fn voxel(x: i32, y: i32, z: i32) -> At<Voxel, IVec3> {
+        At::new(IVec3::new(x, y, z))
+    }
+    use knorke_physics::liquid::{Material, Options as LiquidOptions, Parcel};
     use knorke_render::{Camera, Texture, Vertex};
 
     #[test]
@@ -266,16 +276,15 @@ mod tests {
         renderer.begin(&camera);
         renderer.end();
         let view = View::new(&camera, 1, 1, 0.0);
-        let mut liquid = Liquid3::new(
-            GridFrame::square(Vec2::ZERO, 1.0),
-            0.0,
+        let mut liquid = Liquid::new(
+            GridFrame3::cube(Vec3::ZERO, 1.0),
             [1, 1, 1],
             [false],
             Material::WATER,
             LiquidOptions::default(),
         )
         .unwrap();
-        liquid.pour([0, 0, 0], 1.0).unwrap();
+        liquid.pour(voxel(0, 0, 0), 1.0).unwrap();
         let mut out = [0; 4];
         compose(
             &renderer,
@@ -326,18 +335,17 @@ mod tests {
             ..Camera::default()
         };
         let view = View::new(&camera, 1, 1, 0.0);
-        let mut liquid = Liquid3::new(
-            GridFrame::UNIT,
-            0.0,
+        let mut liquid = Liquid::new(
+            GridFrame3::cube(Vec3::new(0.0, 0.0, 0.0), 1.0),
             [1, 1, 1],
             [false],
             Material::WATER,
             LiquidOptions::default(),
         )
         .unwrap()
-        .with_drop_capacity(1);
+        .with_parcel_capacity(1);
         liquid
-            .emit(Drop {
+            .emit(Parcel {
                 position: Vec3::new(0.5, 0.65, 0.5),
                 velocity: Vec3::ZERO,
                 volume: 0.01,

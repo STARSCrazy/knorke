@@ -1,5 +1,7 @@
-//! CPU reference for liquid shading. The host samples scene radiance along
-//! the returned directions and composites in linear space.
+//! CPU reference optics for transparent media such as water (ADR 0037): Snell refraction,
+//! Fresnel reflectance, Beer attenuation with approximate ambient in-scattering, fog and a
+//! caustic estimate. The host samples scene radiance along the returned directions and
+//! composites in linear space. All positions and directions are in one world space with +Z up.
 
 use knorke_math::{Vec3, det};
 
@@ -22,11 +24,14 @@ impl OpticalMaterial {
         scattering: Vec3::new(0.015, 0.025, 0.03),
     };
 
-    pub(super) fn valid(self) -> bool {
+    /// `true` for an index of refraction in `0.01..=100` and finite, non-negative
+    /// absorption and scattering coefficients.
+    pub fn is_valid(self) -> bool {
+        let amount = |v: f32| (0.0..=1.0e12).contains(&v);
         (0.01..=100.0).contains(&self.index_of_refraction)
             && [self.absorption, self.scattering]
                 .into_iter()
-                .all(|v| [v.x, v.y, v.z].into_iter().all(super::amount))
+                .all(|v| [v.x, v.y, v.z].into_iter().all(amount))
     }
 
     /// Estimates caustic gain on an arbitrarily oriented receiver plane.
@@ -157,7 +162,7 @@ pub struct Optics {
     pub absorption: bool,
     /// Apply out-scattering and approximate ambient in-scattering.
     pub scattering: bool,
-    /// Estimate focusing of refracted light onto a horizontal surface.
+    /// Estimate focusing of refracted light onto a receiver plane.
     pub caustics: bool,
 }
 

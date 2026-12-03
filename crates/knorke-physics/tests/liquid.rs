@@ -1,9 +1,9 @@
-//! Liquid volume, coupling, optics and replay contracts.
+//! Liquid heightfield volume, coupling and replay contracts.
 
 use knorke_math::{At, GridFrame, IVec2, Vec3};
 use knorke_observe::NoProbe;
-use knorke_physics::liquid::{Drop, Liquid, Material, Optics, Options, Reservoir, Transport};
-use knorke_physics::{BodyDesc, Settings, Shape3, World3};
+use knorke_physics::liquid::{LiquidHeightfield, Material, Options, Parcel, Reservoir};
+use knorke_physics::{BodyDesc, D3, Settings, Shape3, World};
 use knorke_replay::{RecordOptions, Recorder, ReplayHeader, Simulation, seek, verify};
 use knorke_types::{EventQueue, Reader, Seed, Serial, SnapshotBuf, SnapshotError, Tick, restore};
 
@@ -16,18 +16,18 @@ fn closed_domain_conserves_volume_and_viscosity_slows_flow() {
             viscosity,
             ..Material::WATER
         };
-        let mut liquid = Liquid::new(
+        let mut liquid = LiquidHeightfield::new(
             GridFrame::UNIT,
             2,
             &[0.0, 0.0],
-            1,
             material,
             Options::default(),
         )
-        .unwrap();
+        .unwrap()
+        .with_parcel_capacity(1);
         liquid.pour(left, 1.0).unwrap();
         liquid
-            .emit(Drop {
+            .emit(Parcel {
                 position: Vec3::new(0.5, 0.5, 0.2),
                 velocity: Vec3::ZERO,
                 volume: 0.25,
@@ -36,7 +36,7 @@ fn closed_domain_conserves_volume_and_viscosity_slows_flow() {
         for _ in 0..30 {
             liquid.step(1.0 / 60.0, 9.81).unwrap();
         }
-        assert!(liquid.drops().is_empty());
+        assert!(liquid.parcels().is_empty());
         assert!((liquid.volume() - 1.25).abs() < 0.00001);
         liquid.depth(right).unwrap()
     };
@@ -49,12 +49,13 @@ fn wetting_lubricates_and_buoyancy_lifts_a_light_body() {
         flow: false,
         ..Options::default()
     };
-    let mut liquid = Liquid::new(GridFrame::UNIT, 1, &[0.0], 0, Material::WATER, options).unwrap();
-    let centre = GridFrame::UNIT.center(At::new(IVec2::ZERO));
-    assert_eq!(liquid.friction_at(centre, 0.8), 0.8);
+    let mut liquid =
+        LiquidHeightfield::new(GridFrame::UNIT, 1, &[0.0], Material::WATER, options).unwrap();
+    let ground = At::new(Vec3::new(0.5, 0.5, 0.0));
+    assert_eq!(0.8 * liquid.friction_ratio_at(ground), 0.8);
     liquid.pour(At::new(IVec2::ZERO), 1.0).unwrap();
-    assert!((liquid.friction_at(centre, 0.8) - 0.52).abs() < 1e-6);
-    let mut world = World3::new(Settings::new(Vec3::new(0.0, 0.0, -9.81)));
+    assert!((0.8 * liquid.friction_ratio_at(ground) - 0.52).abs() < 1e-6);
+    let mut world = World::<D3>::new(Settings::new(Vec3::new(0.0, 0.0, -9.81)));
     let body = world
         .insert(
             &BodyDesc::dynamic(Shape3::Sphere { radius: 0.2 })
@@ -75,74 +76,18 @@ fn wetting_lubricates_and_buoyancy_lifts_a_light_body() {
 }
 
 #[test]
-fn optics_handles_total_reflection_attenuation_and_flat_caustics() {
-    let optics = Optics {
-        caustics: true,
-        ..Optics::default()
-    };
-    let water = Material::WATER.optical;
-    let normal = Vec3::new(0.0, 0.0, 1.0);
-    let down = water.interface(-normal, normal, optics);
-    assert!((down.reflectance - 0.0204).abs() < 0.0001);
-    let grazing = water.interface(Vec3::new(0.96, 0.0, 0.28), normal, optics);
-    assert_eq!(grazing.reflectance, 1.0);
-    assert!(grazing.transmission.is_none());
-    let transport = water.transport(1.0, optics);
-    assert!(transport.transmittance.x < transport.transmittance.z);
-    assert!(transport.in_scatter.z > 0.0);
-    let mut liquid = Liquid::new(
-        GridFrame::UNIT,
-        2,
-        &[0.0; 4],
-        0,
-        Material::WATER,
-        Options::default(),
-    )
-    .unwrap();
-    for (x, y) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-        liquid.pour(At::new(IVec2::new(x, y)), 1.0).unwrap();
-    }
-    assert_eq!(
-        liquid.caustic_gain(At::new(IVec2::ZERO), -normal, 0.0, optics),
-        1.0
-    );
-
-    let mut lens = Liquid::new(
-        GridFrame::UNIT,
-        3,
-        &[0.0; 9],
-        0,
-        Material::WATER,
-        Options::default(),
-    )
-    .unwrap();
-    for y in 0i32..3 {
-        for x in 0i32..3 {
-            let depth = 2.0 - 0.3 * ((x - 1).pow(2) + (y - 1).pow(2)) as f32;
-            lens.pour(At::new(IVec2::new(x, y)), depth).unwrap();
-        }
-    }
-    let centre = At::new(IVec2::new(1, 1));
-    assert!(lens.caustic_gain(centre, -normal, 0.0, optics) > 1.0);
-    assert_eq!(
-        lens.caustic_gain(centre, -normal, 0.0, Optics::default()),
-        1.0
-    );
-}
-
-#[test]
 fn rejected_drop_keeps_water_in_the_container() {
-    let mut liquid = Liquid::new(
+    let mut liquid = LiquidHeightfield::new(
         GridFrame::UNIT,
         1,
         &[0.0],
-        1,
         Material::WATER,
         Options::default(),
     )
-    .unwrap();
+    .unwrap()
+    .with_parcel_capacity(1);
     let mut cup = Reservoir::new(1.0, 0.75).unwrap();
-    let drip = Drop {
+    let drip = Parcel {
         position: Vec3::new(0.5, 0.5, 0.1),
         velocity: Vec3::ZERO,
         volume: 0.25,
@@ -162,11 +107,12 @@ fn wet_terrain_changes_rigid_body_contact_friction() {
             adhesion: 0.02,
             ..Material::WATER
         };
-        let mut liquid = Liquid::new(frame, 1, &[0.0], 0, material, Options::default()).unwrap();
+        let mut liquid =
+            LiquidHeightfield::new(frame, 1, &[0.0], material, Options::default()).unwrap();
         if wet {
             liquid.pour(At::new(IVec2::ZERO), 2.0).unwrap();
         }
-        let mut world = World3::new(Settings::new(Vec3::new(0.0, 0.0, -9.81)));
+        let mut world = World::<D3>::new(Settings::new(Vec3::new(0.0, 0.0, -9.81)));
         world
             .insert(
                 &BodyDesc::fixed(Shape3::cuboid(Vec3::new(5.0, 5.0, 0.5)))
@@ -194,15 +140,14 @@ fn wet_terrain_changes_rigid_body_contact_friction() {
     assert!(slide(true) > slide(false) + 0.5);
 }
 
-struct Sim(Liquid);
+struct Sim(LiquidHeightfield);
 
 #[test]
 fn rain_respects_cover_and_invalid_input_is_atomic() {
-    let mut liquid = Liquid::new(
+    let mut liquid = LiquidHeightfield::new(
         GridFrame::UNIT,
         2,
         &[0.0; 2],
-        0,
         Material::WATER,
         Options::default(),
     )
@@ -212,32 +157,21 @@ fn rain_respects_cover_and_invalid_input_is_atomic() {
     liquid.rain(0.5, [0.002, 0.0]).unwrap();
     assert_eq!(liquid.depth(At::new(IVec2::ZERO)), Some(0.001));
     assert_eq!(liquid.wetness(At::new(IVec2::new(1, 0))), Some(0.0));
-    assert!(liquid.drops().is_empty());
-}
-
-#[test]
-fn fog_accumulates_along_the_ray() {
-    let ground = Vec3::new(0.2, 0.3, 0.4);
-    let sky = Vec3::new(0.6, 0.7, 0.8);
-    assert_eq!(Transport::fog(0.0).through(ground, sky), ground);
-    assert_eq!(Transport::fog(f32::INFINITY).through(ground, sky), sky);
-    let near = Transport::fog(0.5).through(ground, sky);
-    let far = Transport::fog(1.0).through(ground, sky);
-    assert!(ground.x < near.x && near.x < far.x && far.x < sky.x);
+    assert!(liquid.parcels().is_empty());
 }
 
 impl Sim {
     fn new() -> Self {
         Self(
-            Liquid::new(
+            LiquidHeightfield::new(
                 GridFrame::UNIT,
                 2,
                 &[0.0, -0.5],
-                16,
                 Material::WATER,
                 Options::default(),
             )
-            .unwrap(),
+            .unwrap()
+            .with_parcel_capacity(16),
         )
     }
 
@@ -264,7 +198,7 @@ impl Simulation for Sim {
     fn step(&mut self, _: Tick, volumes: &[f32]) {
         for &volume in volumes {
             self.0
-                .emit(Drop {
+                .emit(Parcel {
                     position: Vec3::new(0.5, 0.5, 0.1),
                     velocity: Vec3::ZERO,
                     volume,
@@ -300,4 +234,26 @@ fn airborne_and_settled_liquid_replay_and_seek() {
     let mut sought = Sim::new();
     seek(&mut sought, &log, Tick(24)).unwrap();
     assert_eq!(sought.bytes().bytes(), sim.bytes().bytes());
+}
+
+#[test]
+fn coupling_rejects_upward_gravity_and_accepts_a_tilted_frame() {
+    let mut liquid = LiquidHeightfield::new(
+        GridFrame::UNIT,
+        1,
+        &[0.0],
+        Material::WATER,
+        Options::default(),
+    )
+    .unwrap();
+    let mut events = EventQueue::new();
+    let mut up = World::<D3>::new(Settings::new(Vec3::new(0.0, 0.0, 9.81)));
+    let error = up
+        .step_with_liquid(&mut liquid, Tick(0), &Serial, &mut NoProbe, &mut events)
+        .unwrap_err();
+    assert_eq!(error.code, knorke_physics::liquid::UNSUPPORTED_GRAVITY);
+    let mut tilted = World::<D3>::new(Settings::new(Vec3::new(3.2, 0.0, -9.27)));
+    tilted
+        .step_with_liquid(&mut liquid, Tick(0), &Serial, &mut NoProbe, &mut events)
+        .unwrap();
 }

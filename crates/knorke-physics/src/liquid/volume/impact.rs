@@ -1,15 +1,19 @@
 //! Impact emission, wall rebound and airborne parcel integration.
 
-use super::Liquid3;
-use crate::liquid::{Drop, amount, bounded};
-use knorke_math::{Vec3, det};
+use super::Liquid;
+use crate::liquid::{Parcel, amount, bounded};
+use knorke_math::{At, Vec3, World3, det};
 
-impl Liquid3 {
-    /// Converts liquid near a surface impact into airborne spray. Volume is
-    /// removed only for emitted parcels. Viscosity and capillary head reduce
-    /// breakup. Also feeds momentum into the optional flow field.
-    pub fn splash(&mut self, surface: Vec3, incoming: Vec3, volume_budget: f32) -> f32 {
-        let edge = self.frame.cell_size.x;
+impl Liquid {
+    /// Converts liquid near a surface impact into airborne spray and returns the emitted
+    /// volume. Volume is removed only for emitted parcels. Viscosity and capillary head
+    /// reduce breakup. Also feeds momentum into the optional flow field.
+    pub fn splash(&mut self, surface: At<World3, Vec3>, incoming: Vec3, volume_budget: f32) -> f32 {
+        self.impact(surface.value, incoming, volume_budget)
+    }
+
+    pub(super) fn impact(&mut self, surface: Vec3, incoming: Vec3, volume_budget: f32) -> f32 {
+        let edge = self.cell_edge();
         let below = surface - Vec3::new(0.0, 0.0, edge * 0.08);
         let Some((cell, index)) = [below, surface].into_iter().find_map(|point| {
             let (cell, _) = self.point(point)?;
@@ -30,7 +34,7 @@ impl Liquid3 {
             momentum.kick(index, cell, self.size, incoming, self.fill[index]);
         }
         let count = if self.impact_spray {
-            self.free_drop_slots().min(6)
+            self.free_parcel_slots().min(6)
         } else {
             0
         };
@@ -58,13 +62,13 @@ impl Liquid3 {
         for i in 0..count {
             let angle = core::f32::consts::TAU * i as f32 / 6.0;
             let radial = Vec3::new(det::cos(angle), det::sin(angle), 0.0);
-            let drop = Drop {
+            let parcel = Parcel {
                 position: surface + radial * (0.12 * edge),
                 velocity: incoming * 0.18
                     + (radial * 0.52 + Vec3::new(0.0, 0.0, 0.80)) * (fall_speed * breakup.sqrt()),
                 volume: each,
             };
-            if self.emit(drop).is_ok() {
+            if self.emit(parcel).is_ok() {
                 emitted += each;
             }
         }
@@ -72,51 +76,51 @@ impl Liquid3 {
         emitted
     }
 
-    pub(super) fn step_drops(&mut self, dt: f32, gravity: f32) {
-        let limit = 0.45 * self.frame.cell_size.x;
+    pub(super) fn step_parcels(&mut self, dt: f32, gravity: f32) {
+        let limit = 0.45 * self.cell_edge();
         let volume = self.cell_volume();
         let mut kept = 0;
         let mut splash = None;
         let mut strongest = 0.0;
-        for i in 0..self.drops.len() {
-            let mut drop = self.drops[i];
+        for i in 0..self.parcels.len() {
+            let mut parcel = self.parcels[i];
             // Clamp displacement so a parcel cannot skip a whole solid voxel.
-            let d = drop.drift(Vec3::new(0.0, 0.0, -gravity), dt);
+            let d = parcel.drift(Vec3::new(0.0, 0.0, -gravity), dt);
             let delta = Vec3::new(
                 d.x.clamp(-limit, limit),
                 d.y.clamp(-limit, limit),
                 d.z.clamp(-limit, limit),
             );
-            let next = drop.position + delta;
+            let next = parcel.position + delta;
             let target = self
                 .point(next)
                 .and_then(|(cell, _)| self.index(cell).map(|i| (cell, i)));
             let cell = target.map(|(_, i)| i).filter(|&i| !self.solid[i]);
-            if cell.is_some() && !self.contains(next) {
-                drop.position = next;
+            if cell.is_some() && !self.contains_raw(next) {
+                parcel.position = next;
             } else {
                 let previous = self
-                    .point(drop.position)
+                    .point(parcel.position)
                     .and_then(|(cell, _)| self.index(cell))
-                    .expect("drop starts in the liquid domain");
+                    .expect("parcel starts in the liquid domain");
                 let index = cell.unwrap_or(previous);
                 if self.momentum.is_some()
                     && let Some((coords, j)) = target
                 {
-                    if cell.is_some() && self.fill[j] > 0.04 && drop.velocity.z < -2.0 {
-                        let strength = drop.volume * -drop.velocity.z;
+                    if cell.is_some() && self.fill[j] > 0.04 && parcel.velocity.z < -2.0 {
+                        let strength = parcel.volume * -parcel.velocity.z;
                         if strength > strongest {
-                            let (corner, edge) = self.cell_geometry(coords).unwrap();
+                            let (corner, edge) = (self.corner(coords), self.cell_edge());
                             let point =
                                 Vec3::new(next.x, next.y, corner.z + (self.fill[j] + 0.03) * edge);
                             strongest = strength;
-                            splash = Some((point, drop.velocity, drop.volume * 0.5));
+                            splash = Some((point, parcel.velocity, parcel.volume * 0.5));
                         }
                     } else if self.impact_spray
                         && self.solid[j]
-                        && drop.velocity.length_squared() > 16.0
+                        && parcel.velocity.length_squared() > 16.0
                     {
-                        let (from, _) = self.point(drop.position).unwrap();
+                        let (from, _) = self.point(parcel.position).unwrap();
                         // Keep the outside part airborne after a hard strike;
                         // the rest wets the neighbouring voxel.
                         let mut normal = Vec3::ZERO;
@@ -135,38 +139,38 @@ impl Liquid3 {
                         } else {
                             0.0
                         };
-                        let adhesion = self.adhesion_depth() / self.frame.cell_size.x;
-                        let rebound = drop.volume * (0.28 / (1.0 + viscosity + 20.0 * adhesion));
-                        let deposited = drop.volume - rebound;
-                        drop.volume = rebound + self.deposit_drop(previous, deposited, volume);
-                        let impact = drop.velocity.dot(normal);
-                        drop.velocity = (drop.velocity - normal * (1.25 * impact)) * 0.48;
-                        self.drops[kept] = drop;
+                        let adhesion = self.adhesion_depth() / self.cell_edge();
+                        let rebound = parcel.volume * (0.28 / (1.0 + viscosity + 20.0 * adhesion));
+                        let deposited = parcel.volume - rebound;
+                        parcel.volume = rebound + self.deposit_parcel(previous, deposited, volume);
+                        let impact = parcel.velocity.dot(normal);
+                        parcel.velocity = (parcel.velocity - normal * (1.25 * impact)) * 0.48;
+                        self.parcels[kept] = parcel;
                         kept += 1;
                         continue;
                     }
                 }
-                drop.volume = self.deposit_drop(index, drop.volume, volume);
-                if drop.volume > 0.0 && previous != index {
+                parcel.volume = self.deposit_parcel(index, parcel.volume, volume);
+                if parcel.volume > 0.0 && previous != index {
                     // A saturated impact cell displaces the remainder into the
                     // free cell the approaching parcel just passed through.
-                    drop.volume = self.deposit_drop(previous, drop.volume, volume);
+                    parcel.volume = self.deposit_parcel(previous, parcel.volume, volume);
                 }
-                if drop.volume == 0.0 {
+                if parcel.volume == 0.0 {
                     continue;
                 }
-                drop.velocity = Vec3::ZERO;
+                parcel.velocity = Vec3::ZERO;
             }
-            self.drops[kept] = drop;
+            self.parcels[kept] = parcel;
             kept += 1;
         }
-        self.drops.truncate(kept);
+        self.parcels.truncate(kept);
         if let Some((position, velocity, budget)) = splash {
-            self.splash(position, velocity, budget);
+            self.impact(position, velocity, budget);
         }
     }
 
-    fn deposit_drop(&mut self, index: usize, volume: f32, cell_volume: f64) -> f32 {
+    fn deposit_parcel(&mut self, index: usize, volume: f32, cell_volume: f64) -> f32 {
         let old = self.fill[index];
         let free = f64::from(1.0 - old) * cell_volume;
         let next = (old + (f64::from(volume) / cell_volume) as f32).clamp(0.0, 1.0);

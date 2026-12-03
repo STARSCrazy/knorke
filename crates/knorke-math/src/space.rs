@@ -25,6 +25,17 @@ space!(
     World2
 );
 space!(
+    /// 3D world units of the game, +Z up (ADR 0038). Positions carry this space only where an
+    /// API also knows another one, e.g. a voxel grid (ADR 0032).
+    World3
+);
+space!(
+    /// Grid units of a box grid: voxel `(x, y, z)` covers `[x, x+1) × [y, y+1) × [z, z+1)`, a
+    /// voxel as integers is `At<Voxel, IVec3>`. [`GridFrame3`](crate::GridFrame3) maps it to
+    /// [`World3`] (ADR 0032).
+    Voxel
+);
+space!(
     /// Render-target pixels, origin top-left, y down.
     Screen
 );

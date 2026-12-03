@@ -42,7 +42,7 @@ Leistungsaussagen nur mit Messung (`cargo bench -p knorke-contract-tests`), Hard
 ### Datenaustausch ohne Kopien (ADR 0006)
 - Massendaten als `impl Column<T>` / `impl ColumnMut<T>` **per Wert** annehmen, nie `Vec<T>` verlangen. Felder in Host-Structs über `project`.
 - Werttypen und Geometrie aus `knorke-math` (festes Layout, `Pod`); Koordinatenräume als Typen (`At<World2, Vec2>`), Umrechnung nur über `Transform2<A, B>`. `At` ist Pflicht, wo eine API mehr als einen Raum kennt oder ihn wechselt; eine API ganz in einem Raum nennt ihn im Crate-Rustdoc (ADR 0032).
-- Raster in der Welt nur über `knorke_math::GridFrame` (Ursprung + Zellgröße; `Tile` ↔ `World2`), keine eigene Zellgröße und kein `+ 0.5` von Hand (ADR 0032).
+- Raster in der Welt nur über `knorke_math::GridFrame` (Ursprung + Zellgröße; `Tile` ↔ `World2`) bzw. `GridFrame3` (`Voxel` ↔ `World3`), keine eigene Zellgröße und kein `+ 0.5` von Hand (ADR 0032).
 - Ergebnisse in Puffer schreiben, die der Host bereitstellt, oder in eigenen, wiederverwendeten Zustand.
 - **Steady-State-Pfade allozieren nicht** – belegt durch Vertragstests in `tests/contracts`.
 

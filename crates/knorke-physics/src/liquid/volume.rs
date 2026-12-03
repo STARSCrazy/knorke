@@ -1,8 +1,11 @@
 //! Bounded three-dimensional liquid volumes in a +Z-up world.
 
-use super::{CoupledLiquid, Drop, Material, Options, amount, invalid};
+use super::{
+    LiquidDomain, Material, Options, Parcel, amount, invalid_domain, invalid_input, pool_full,
+};
 use alloc::{vec, vec::Vec};
-use knorke_math::{At, GridFrame, Vec2, Vec3, det};
+use knorke_math::{At, GridFrame3, IVec3, Vec3, Voxel, World3, det};
+use knorke_observe::{Inspect, Violations, Visitor};
 use knorke_types::{Column, Diagnostic, Reader, Snapshot, SnapshotError, Writer};
 
 mod impact;
@@ -15,15 +18,20 @@ use transport::Momentum;
 /// downwards and horizontal exchange approximates pressure equalization.
 /// The optional momentum mode stores face velocities and approximates
 /// hydrostatic pressure, inertial flow and displacement by moving bodies.
-pub struct Liquid3 {
-    frame: GridFrame,
-    origin_z: f32,
+///
+/// Scene configuration (frame, size, solid cells, material, options, parcel capacity and the
+/// `with_*` switches) is fixed for the lifetime of a domain and supplied again on replay. The
+/// snapshot holds fill fractions, airborne parcels, the evaporated volume and, in inertial
+/// mode, face velocities and moving-body occupancy.
+pub struct Liquid {
+    frame: GridFrame3,
     size: [usize; 3],
     solid: Vec<bool>,
     fill: Vec<f32>,
     delta: Vec<f32>,
-    drops: Vec<Drop>,
-    drop_scratch: Vec<Drop>,
+    parcels: Vec<Parcel>,
+    parcel_scratch: Vec<Parcel>,
+    parcel_capacity: usize,
     material: Material,
     options: Options,
     momentum: Option<Momentum>,
@@ -32,18 +40,18 @@ pub struct Liquid3 {
     impact_spray: bool,
 }
 
-impl Liquid3 {
-    /// Constructs a volume. The XY frame must have square cells. Their width
-    /// is also the vertical cell spacing. All state buffers are allocated here.
+impl Liquid {
+    /// Constructs a volume of `size` voxels (X, Y, Z) on a frame with cubic voxels. `solid`
+    /// lists X first, then Y, then Z. All state buffers are allocated here; no parcel pool
+    /// until [`with_parcel_capacity`](Self::with_parcel_capacity).
     pub fn new(
-        frame: GridFrame,
-        origin_z: f32,
+        frame: GridFrame3,
         size: [usize; 3],
         solid: impl Column<bool>,
         material: Material,
         options: Options,
     ) -> Result<Self, Diagnostic> {
-        let error = || invalid("knorke.physics: invalid 3D liquid volume");
+        let error = || invalid_domain("knorke.physics.liquid: invalid volume");
         let count = size[0]
             .checked_mul(size[1])
             .and_then(|n| n.checked_mul(size[2]))
@@ -52,9 +60,8 @@ impl Liquid3 {
             || count != solid.len()
             || count > i32::MAX as usize
             || !frame.is_valid()
-            || frame.cell_size.x != frame.cell_size.y
+            || !frame.is_cubic()
             || !(1.0e-6..=1.0e6).contains(&frame.cell_size.x)
-            || !origin_z.is_finite()
             || !material.valid()
         {
             return Err(error());
@@ -65,13 +72,13 @@ impl Liquid3 {
         }
         Ok(Self {
             frame,
-            origin_z,
             size,
             solid: walls,
             fill: vec![0.0; count],
             delta: vec![0.0; count],
-            drops: Vec::new(),
-            drop_scratch: Vec::new(),
+            parcels: Vec::new(),
+            parcel_scratch: Vec::new(),
+            parcel_capacity: 0,
             material,
             options,
             momentum: None,
@@ -99,19 +106,19 @@ impl Liquid3 {
     /// Zero disables drying. Evaporated volume is tracked separately.
     pub fn with_drying(mut self, rate: f32) -> Result<Self, Diagnostic> {
         if !amount(rate) {
-            return Err(invalid("knorke.physics: invalid 3D drying rate"));
+            return Err(invalid_domain("knorke.physics.liquid: invalid drying rate"));
         }
         self.drying_rate = rate;
         Ok(self)
     }
 
-    /// Cumulative water removed by drying, in cubic world units.
-    pub fn evaporated_volume(&self) -> f64 {
-        self.evaporated
+    /// Approximate velocity from adjacent grid faces at a world point. Zero without
+    /// [`with_inertial_flow`](Self::with_inertial_flow).
+    pub fn velocity_at(&self, position: At<World3, Vec3>) -> Vec3 {
+        self.velocity_raw(position.value)
     }
 
-    /// Approximate velocity from adjacent grid faces at a world point.
-    pub fn velocity_at(&self, position: Vec3) -> Vec3 {
+    pub(super) fn velocity_raw(&self, position: Vec3) -> Vec3 {
         let Some(momentum) = &self.momentum else {
             return Vec3::ZERO;
         };
@@ -122,6 +129,16 @@ impl Liquid3 {
             return Vec3::ZERO;
         };
         momentum.sample(index, cell, self.size)
+    }
+
+    /// Starts collecting moving-body occupancy for this tick; `false` without inertial flow.
+    pub(super) fn begin_displacement(&mut self) -> bool {
+        if let Some(momentum) = &mut self.momentum {
+            momentum.begin();
+            true
+        } else {
+            false
+        }
     }
 
     pub(super) fn viscosity_enabled(&self) -> bool {
@@ -135,45 +152,43 @@ impl Liquid3 {
             0.0
         }
     }
-    pub(super) fn free_drop_slots(&self) -> usize {
-        self.drops.capacity() - self.drops.len()
+    pub(super) fn free_parcel_slots(&self) -> usize {
+        self.parcel_capacity - self.parcels.len()
     }
 
-    /// Reserves an airborne parcel pool at scene setup. Zero keeps voxel-only
-    /// transport. `Options::drop_substeps == 0` disables emission.
-    pub fn with_drop_capacity(mut self, capacity: usize) -> Self {
-        if self.options.drop_substeps != 0 {
-            self.drops.reserve_exact(capacity);
-            self.drop_scratch.reserve_exact(capacity);
+    /// Reserves the airborne parcel pool at scene setup. Zero keeps voxel-only transport.
+    /// `Options::parcel_substeps == 0` disables emission and keeps the pool empty.
+    pub fn with_parcel_capacity(mut self, capacity: usize) -> Self {
+        if self.options.parcel_substeps != 0 {
+            self.parcel_capacity = capacity;
+            self.parcels.reserve_exact(capacity);
+            self.parcel_scratch.reserve_exact(capacity);
         }
         self
     }
 
     /// Parcels currently airborne, in emission order.
-    pub fn drops(&self) -> &[Drop] {
-        &self.drops
+    pub fn parcels(&self) -> &[Parcel] {
+        &self.parcels
     }
 
-    fn valid_drop(&self, drop: Drop) -> bool {
-        let p = drop.position;
-        let v = drop.velocity;
-        [p.x, p.y, p.z, v.x, v.y, v.z]
-            .into_iter()
-            .all(super::bounded)
-            && amount(drop.volume)
-            && drop.volume > 0.0
+    fn valid_parcel(&self, parcel: Parcel) -> bool {
+        parcel.finite()
             && self
-                .point(p)
-                .and_then(|(cell, _)| self.fill(cell))
+                .point(parcel.position)
+                .and_then(|(cell, _)| self.fill_index(cell))
                 .is_some()
     }
 
-    /// Emits a 3D parcel from a free cell. On failure the source keeps its water.
-    pub fn emit(&mut self, drop: Drop) -> Result<(), Diagnostic> {
-        if self.drops.len() == self.drops.capacity() || !self.valid_drop(drop) {
-            return Err(invalid("knorke.physics: invalid 3D parcel or pool full"));
+    /// Emits a parcel from a free cell. On failure the source keeps its water.
+    pub fn emit(&mut self, parcel: Parcel) -> Result<(), Diagnostic> {
+        if self.parcels.len() == self.parcel_capacity {
+            return Err(pool_full());
         }
-        self.drops.push(drop);
+        if !self.valid_parcel(parcel) {
+            return Err(invalid_input("knorke.physics.liquid: invalid parcel"));
+        }
+        self.parcels.push(parcel);
         Ok(())
     }
 
@@ -182,46 +197,62 @@ impl Liquid3 {
         (x < w && y < h && z < d).then(|| (z * h + y) * w + x)
     }
 
-    fn point(&self, p: Vec3) -> Option<([usize; 3], f32)> {
-        let xy = self.frame.cell_of(At::new(Vec2::new(p.x, p.y))).value;
-        let z = (p.z - self.origin_z) / self.frame.cell_size.x;
-        if !p.x.is_finite() || !p.y.is_finite() || !(0.0..self.size[2] as f32).contains(&z) {
+    fn voxel(&self, cell: At<Voxel, IVec3>) -> Option<[usize; 3]> {
+        let c = cell.value;
+        let cell = [
+            usize::try_from(c.x).ok()?,
+            usize::try_from(c.y).ok()?,
+            usize::try_from(c.z).ok()?,
+        ];
+        self.index(cell).map(|_| cell)
+    }
+
+    /// The voxel of a world point and the point's height within it (0 at the bottom face,
+    /// 1 at the top face).
+    pub(super) fn point(&self, p: Vec3) -> Option<([usize; 3], f32)> {
+        let t = self.frame.voxel(At::new(p)).value;
+        if !p.x.is_finite() || !p.y.is_finite() || !(0.0..self.size[2] as f32).contains(&t.z) {
             return None;
         }
-        let layer = z as usize;
+        let xy = self.frame.cell_of(At::new(p)).value;
+        let layer = t.z as usize;
         Some((
             [
                 usize::try_from(xy.x).ok()?,
                 usize::try_from(xy.y).ok()?,
                 layer,
             ],
-            z - layer as f32,
+            t.z - layer as f32,
         ))
     }
 
-    /// Width, height and depth in cells.
+    /// Width, height and depth in voxels.
     pub fn size(&self) -> [usize; 3] {
         self.size
     }
 
-    /// World-space origin and edge length of a voxel.
-    pub fn cell_geometry(&self, [x, y, z]: [usize; 3]) -> Option<(Vec3, f32)> {
-        self.index([x, y, z])?;
-        let xy = self
-            .frame
-            .corner(At::new(knorke_math::IVec2::new(x as i32, y as i32)))
-            .value;
-        let edge = self.frame.cell_size.x;
-        Some((Vec3::new(xy.x, xy.y, self.origin_z + z as f32 * edge), edge))
+    /// Where the voxels lie in the world.
+    pub fn frame(&self) -> GridFrame3 {
+        self.frame
     }
 
-    /// Shared liquid material, including optical coefficients.
+    pub(super) fn cell_edge(&self) -> f32 {
+        self.frame.cell_size.x
+    }
+
+    pub(super) fn corner(&self, [x, y, z]: [usize; 3]) -> Vec3 {
+        self.frame
+            .corner(At::new(IVec3::new(x as i32, y as i32, z as i32)))
+            .value
+    }
+
+    /// Shared liquid material.
     pub fn material(&self) -> Material {
         self.material
     }
 
-    fn cell_volume(&self) -> f64 {
-        let edge = f64::from(self.frame.cell_size.x);
+    pub(super) fn cell_volume(&self) -> f64 {
+        let edge = f64::from(self.cell_edge());
         edge * edge * edge
     }
 
@@ -229,48 +260,62 @@ impl Liquid3 {
     pub fn volume(&self) -> f64 {
         self.fill.iter().map(|&f| f64::from(f)).sum::<f64>() * self.cell_volume()
             + self
-                .drops
+                .parcels
                 .iter()
-                .map(|drop| f64::from(drop.volume))
+                .map(|parcel| f64::from(parcel.volume))
                 .sum::<f64>()
     }
 
+    /// Cumulative volume in cubic world units removed by drying.
+    pub fn evaporated(&self) -> f64 {
+        self.evaporated
+    }
+
     /// Liquid fraction in an open voxel. Solid and out-of-volume cells return `None`.
-    pub fn fill(&self, cell: [usize; 3]) -> Option<f32> {
+    pub fn fill(&self, cell: At<Voxel, IVec3>) -> Option<f32> {
+        self.fill_index(self.voxel(cell)?)
+    }
+
+    pub(super) fn fill_index(&self, cell: [usize; 3]) -> Option<f32> {
         let index = self.index(cell)?;
         (!self.solid[index]).then_some(self.fill[index])
     }
 
     /// Fraction in the voxel at this world position. Solid and exterior return zero.
-    pub fn fill_at(&self, position: Vec3) -> f32 {
-        self.point(position)
-            .and_then(|(cell, _)| self.fill(cell))
+    pub fn fill_at(&self, position: At<World3, Vec3>) -> f32 {
+        self.point(position.value)
+            .and_then(|(cell, _)| self.fill_index(cell))
             .unwrap_or(0.0)
     }
 
     /// Whether a position lies within the occupied bottom fraction of its voxel.
-    pub fn contains(&self, position: Vec3) -> bool {
+    pub fn contains(&self, position: At<World3, Vec3>) -> bool {
+        self.contains_raw(position.value)
+    }
+
+    pub(super) fn contains_raw(&self, position: Vec3) -> bool {
         self.point(position)
-            .is_some_and(|(cell, height)| self.fill(cell).is_some_and(|f| f > height))
+            .is_some_and(|(cell, height)| self.fill_index(cell).is_some_and(|f| f > height))
     }
 
     /// True for a solid cell at this world position. The domain exterior is open
     /// to queries and closed to the fluid solver.
-    pub fn solid_at(&self, position: Vec3) -> bool {
-        self.point(position)
+    pub fn solid_at(&self, position: At<World3, Vec3>) -> bool {
+        self.point(position.value)
             .and_then(|(cell, _)| self.index(cell))
             .is_some_and(|index| self.solid[index])
     }
 
     /// Outward normal of the nearest face of an occupied voxel fraction.
     /// Useful at a ray-entry point for approximate 3D reflection and refraction.
-    pub fn surface_normal(&self, position: Vec3) -> Option<Vec3> {
+    pub fn surface_normal(&self, position: At<World3, Vec3>) -> Option<Vec3> {
+        let position = position.value;
         let (cell, height) = self.point(position)?;
-        let fill = self.fill(cell)?;
+        let fill = self.fill_index(cell)?;
         if height >= fill {
             return None;
         }
-        let (origin, edge) = self.cell_geometry(cell)?;
+        let (origin, edge) = (self.corner(cell), self.cell_edge());
         let x = (position.x - origin.x) / edge;
         let y = (position.y - origin.y) / edge;
         [
@@ -286,43 +331,44 @@ impl Liquid3 {
         .map(|(_, normal)| normal)
     }
 
-    /// Adds water up to the cell's free capacity. Returns the volume accepted,
+    /// Adds water up to the voxel's free capacity. Returns the volume accepted,
     /// allowing taps or moving reservoirs to keep any rejected water.
-    pub fn pour(&mut self, cell: [usize; 3], volume: f32) -> Result<f32, Diagnostic> {
+    pub fn pour(&mut self, cell: At<Voxel, IVec3>, volume: f32) -> Result<f32, Diagnostic> {
+        self.change(self.voxel(cell), volume, true)
+    }
+
+    /// Adds water at a world position, for example a moving outlet.
+    pub fn pour_at(&mut self, position: At<World3, Vec3>, volume: f32) -> Result<f32, Diagnostic> {
+        let cell = self.point(position.value).map(|(cell, _)| cell);
         self.change(cell, volume, true)
     }
 
-    /// Adds water at a moving outlet in world space.
-    pub fn pour_at(&mut self, position: Vec3, volume: f32) -> Result<f32, Diagnostic> {
-        let (cell, _) = self
-            .point(position)
-            .ok_or_else(|| invalid("knorke.physics: outlet outside liquid volume"))?;
-        self.pour(cell, volume)
-    }
-
-    /// Removes up to the requested volume from a cell.
-    pub fn drain(&mut self, cell: [usize; 3], volume: f32) -> Result<f32, Diagnostic> {
-        self.change(cell, volume, false)
+    /// Removes up to the requested volume from a voxel. Returns the volume removed.
+    pub fn drain(&mut self, cell: At<Voxel, IVec3>, volume: f32) -> Result<f32, Diagnostic> {
+        self.change(self.voxel(cell), volume, false)
     }
 
     /// Removes up to the requested volume from the open voxel at a world point.
-    pub fn drain_at(&mut self, position: Vec3, volume: f32) -> Result<f32, Diagnostic> {
-        let (cell, _) = self
-            .point(position)
-            .ok_or_else(|| invalid("knorke.physics: drain outside liquid volume"))?;
-        self.drain(cell, volume)
+    pub fn drain_at(&mut self, position: At<World3, Vec3>, volume: f32) -> Result<f32, Diagnostic> {
+        let cell = self.point(position.value).map(|(cell, _)| cell);
+        self.change(cell, volume, false)
     }
 
-    fn change(&mut self, cell: [usize; 3], volume: f32, add: bool) -> Result<f32, Diagnostic> {
-        let index = self
-            .index(cell)
+    fn change(
+        &mut self,
+        cell: Option<[usize; 3]>,
+        volume: f32,
+        add: bool,
+    ) -> Result<f32, Diagnostic> {
+        let index = cell
+            .and_then(|cell| self.index(cell))
             .filter(|&i| !self.solid[i])
             .ok_or_else(|| {
-                invalid("knorke.physics: source or drain is outside open liquid cells")
+                invalid_input("knorke.physics.liquid: source or drain outside open voxels")
             })?;
         if !amount(volume) {
-            return Err(invalid(
-                "knorke.physics: invalid 3D liquid source or drain volume",
+            return Err(invalid_input(
+                "knorke.physics.liquid: invalid source or drain volume",
             ));
         }
         let old = self.fill[index];
@@ -339,7 +385,7 @@ impl Liquid3 {
     /// Rates are world length per second, in row-major XY order.
     pub fn rain(&mut self, dt: f32, rates: impl Column<f32>) -> Result<f64, Diagnostic> {
         let plane = self.size[0] * self.size[1];
-        let error = || invalid("knorke.physics: invalid 3D rain rates or timestep");
+        let error = || invalid_input("knorke.physics.liquid: invalid rain rates or timestep");
         if !(0.0..=1.0).contains(&dt) || rates.len() != plane {
             return Err(error());
         }
@@ -355,7 +401,7 @@ impl Liquid3 {
             let next = if self.solid[index] {
                 old
             } else {
-                (old + dt * rate / self.frame.cell_size.x).clamp(0.0, 1.0)
+                (old + dt * rate / self.cell_edge()).clamp(0.0, 1.0)
             };
             self.delta[index] = next;
             accepted += f64::from(next - old);
@@ -364,21 +410,22 @@ impl Liquid3 {
         Ok(accepted * self.cell_volume())
     }
 
-    /// Advances one tick. Gravity transfers water into lower empty capacity,
-    /// followed by simultaneous level exchange between supported neighbours.
+    /// Advances one tick; `gravity` is the acceleration along −Z. Gravity transfers water
+    /// into lower empty capacity, followed by simultaneous level exchange between supported
+    /// neighbours.
     pub fn step(&mut self, dt: f32, gravity: f32) -> Result<(), Diagnostic> {
         if !(0.0..=1.0).contains(&dt) || !amount(gravity) {
-            return Err(invalid(
-                "knorke.physics: invalid 3D liquid timestep or gravity",
+            return Err(invalid_input(
+                "knorke.physics.liquid: invalid timestep or gravity",
             ));
         }
         if dt == 0.0 {
             return Ok(());
         }
-        if !self.drops.is_empty() {
-            let substeps = self.options.drop_substeps;
+        if !self.parcels.is_empty() {
+            let substeps = self.options.parcel_substeps;
             for _ in 0..substeps {
-                self.step_drops(dt / f32::from(substeps), gravity);
+                self.step_parcels(dt / f32::from(substeps), gravity);
             }
         }
         if self.drying_rate > 0.0 {
@@ -389,9 +436,8 @@ impl Liquid3 {
         }
         let [w, h, _] = self.size;
         let plane = w * h;
-        let rate = (gravity * dt * dt / self.frame.cell_size.x)
-            .clamp(0.0, 1.0)
-            .sqrt();
+        let edge = self.cell_edge();
+        let rate = (gravity * dt * dt / edge).clamp(0.0, 1.0).sqrt();
         let mobility = if self.options.viscosity {
             1.0 / (1.0 + 1000.0 * self.material.viscosity / self.material.density)
         } else {
@@ -407,15 +453,7 @@ impl Liquid3 {
                 let occupied = self.momentum.as_ref().map_or(0.0, |m| m.occupied(lower));
                 let room = det::max(1.0 - self.fill[lower] - occupied, 0.0);
                 let transfer = if let Some(momentum) = &mut self.momentum {
-                    momentum.fall(
-                        lower,
-                        self.fill[upper],
-                        room,
-                        self.frame.cell_size.x,
-                        dt,
-                        gravity,
-                        mobility,
-                    )
+                    momentum.fall(lower, self.fill[upper], room, edge, dt, gravity, mobility)
                 } else {
                     det::min(self.fill[upper] * rate, room)
                 };
@@ -429,7 +467,7 @@ impl Liquid3 {
                 self.size,
                 &self.solid,
                 &mut self.fill,
-                self.frame.cell_size.x,
+                edge,
                 dt,
                 gravity,
                 mobility,
@@ -445,10 +483,10 @@ impl Liquid3 {
         self.delta.fill(0.0);
         for i in 0..self.fill.len() {
             if i % w + 1 < w {
-                self.edge(i, i + 1, plane, rate);
+                self.exchange(i, i + 1, plane, rate);
             }
             if (i / w) % h + 1 < h {
-                self.edge(i, i + w, plane, rate);
+                self.exchange(i, i + w, plane, rate);
             }
         }
         for (f, &delta) in self.fill.iter_mut().zip(&self.delta) {
@@ -459,7 +497,7 @@ impl Liquid3 {
 
     fn dry(&mut self, dt: f32) {
         let plane = self.size[0] * self.size[1];
-        let fraction = self.drying_rate * dt / self.frame.cell_size.x;
+        let fraction = self.drying_rate * dt / self.cell_edge();
         let mut removed = 0.0;
         for i in 0..self.fill.len() {
             if i + plane < self.fill.len() && (self.solid[i + plane] || self.fill[i + plane] > 0.0)
@@ -477,7 +515,7 @@ impl Liquid3 {
         index < plane || self.solid[index - plane] || self.fill[index - plane] >= 0.99
     }
 
-    fn edge(&mut self, a: usize, b: usize, plane: usize, rate: f32) {
+    fn exchange(&mut self, a: usize, b: usize, plane: usize, rate: f32) {
         if self.solid[a] || self.solid[b] {
             return;
         }
@@ -486,7 +524,7 @@ impl Liquid3 {
         if !self.supported(source, plane) {
             return;
         }
-        let edge = self.frame.cell_size.x;
+        let edge = self.cell_edge();
         let film = if self.options.wetting {
             (self.material.adhesion / edge).clamp(0.0, 1.0)
         } else {
@@ -512,16 +550,20 @@ impl Liquid3 {
         self.delta[target] += transfer;
     }
 
-    /// Friction multiplier at an immersed or wetted point in the volume.
-    pub fn friction_ratio_at(&self, position: Vec3) -> f32 {
+    /// Factor for a dry Coulomb coefficient at an immersed or wetted point in the volume.
+    pub fn friction_ratio_at(&self, position: At<World3, Vec3>) -> f32 {
+        self.friction_ratio_raw(position.value)
+    }
+
+    pub(super) fn friction_ratio_raw(&self, position: Vec3) -> f32 {
         if !self.options.wetting || self.material.adhesion == 0.0 {
             return 1.0;
         }
         let Some((cell, height)) = self.point(position) else {
             return 1.0;
         };
-        let fraction = self.fill(cell).unwrap_or(0.0);
-        let film = self.material.adhesion / self.frame.cell_size.x;
+        let fraction = self.fill_index(cell).unwrap_or(0.0);
+        let film = self.material.adhesion / self.cell_edge();
         let wetness = if height <= fraction + film {
             (fraction / film).clamp(0.0, 1.0)
         } else {
@@ -529,89 +571,91 @@ impl Liquid3 {
         };
         1.0 + wetness * (self.material.friction_ratio - 1.0)
     }
-}
 
-impl CoupledLiquid for Liquid3 {
-    fn prepare_bodies(&mut self) -> bool {
-        if let Some(momentum) = &mut self.momentum {
-            momentum.begin();
-            true
-        } else {
-            false
-        }
-    }
-    fn displace(&mut self, body: &crate::Body<crate::D3>, dt: f32) {
-        self.displace_body(body, dt);
-    }
-    fn advance(&mut self, dt: f32, gravity: f32) -> Result<(), Diagnostic> {
-        self.step(dt, gravity)
-    }
-
-    fn impulse(&self, body: &crate::Body<crate::D3>, gravity: f32, dt: f32) -> Vec3 {
-        use crate::ShapeOps;
-        let bounds = body.shape().bounds(body.position(), body.rotation());
-        let centre = (bounds.min + bounds.max) * 0.5;
-        let offset = (bounds.max - bounds.min) * 0.25;
-        let mut wet = 0;
-        for x in [-offset.x, offset.x] {
-            for y in [-offset.y, offset.y] {
-                for z in [-offset.z, offset.z] {
-                    wet += u8::from(self.contains(centre + Vec3::new(x, y, z)));
-                }
+    /// Validates fill fractions (within `0..=1`, zero in solid voxels), airborne parcels and,
+    /// in inertial mode, face velocities. Register with the host's invariant set under
+    /// [`INVALID_STATE`](super::INVALID_STATE).
+    pub fn check_state(&self, violations: &mut Violations<'_>) {
+        for (index, (&fill, &solid)) in self.fill.iter().zip(&self.solid).enumerate() {
+            if !(0.0..=1.0).contains(&fill) || (solid && fill != 0.0) {
+                violations.report(
+                    alloc::format!("liquid voxel {index} has invalid fill {fill}"),
+                    None,
+                );
             }
         }
-        let immersed = f32::from(wet) * 0.125;
-        let volume = body.shape().mass(1.0).0 * immersed;
-        let drag = if self.options.viscosity && wet != 0 {
-            let viscosity = self.material.viscosity / self.material.density;
-            let strength = body.mass() * (dt * immersed * (1.0 + viscosity)).clamp(0.0, 1.0);
-            (self.velocity_at(body.position()) - body.linear_velocity()) * strength
-        } else {
-            Vec3::ZERO
-        };
-        drag + Vec3::new(0.0, 0.0, gravity * dt * self.material.density * volume)
-    }
-
-    fn wetting(&self) -> bool {
-        self.options.wetting && self.material.adhesion > 0.0
-    }
-
-    fn contact_ratio(&self, point: Vec3) -> f32 {
-        // The narrowphase may put the contact just inside one of the walls.
-        // Probe the immediately adjacent free voxels as well as the contact.
-        let epsilon = 0.02 * self.frame.cell_size.x;
-        [
-            Vec3::ZERO,
-            Vec3::new(epsilon, 0.0, 0.0),
-            Vec3::new(-epsilon, 0.0, 0.0),
-            Vec3::new(0.0, epsilon, 0.0),
-            Vec3::new(0.0, -epsilon, 0.0),
-            Vec3::new(0.0, 0.0, epsilon),
-            Vec3::new(0.0, 0.0, -epsilon),
-        ]
-        .into_iter()
-        .map(|offset| self.friction_ratio_at(point + offset))
-        .fold(1.0, |a, b| {
-            if (b - 1.0).abs() > (a - 1.0).abs() {
-                b
-            } else {
-                a
+        for (index, &parcel) in self.parcels.iter().enumerate() {
+            if !self.valid_parcel(parcel) {
+                violations.report(
+                    alloc::format!("liquid parcel {index} is out of range"),
+                    None,
+                );
             }
-        })
+        }
+        if let Some(momentum) = &self.momentum
+            && let Some(index) = momentum.first_invalid()
+        {
+            violations.report(
+                alloc::format!("liquid face velocity {index} is out of range"),
+                None,
+            );
+        }
+        if !self.evaporated.is_finite() || self.evaporated < 0.0 {
+            violations.report(
+                alloc::format!("evaporated volume {} is invalid", self.evaporated),
+                None,
+            );
+        }
     }
 }
 
-impl Snapshot for Liquid3 {
-    const ID: &'static str = "knorke.physics.liquid3";
-    const VERSION: u16 = 2;
+impl LiquidDomain for Liquid {
+    fn material(&self) -> Material {
+        Liquid::material(self)
+    }
+    fn parcels(&self) -> &[Parcel] {
+        Liquid::parcels(self)
+    }
+    fn volume(&self) -> f64 {
+        Liquid::volume(self)
+    }
+    fn emit(&mut self, parcel: Parcel) -> Result<(), Diagnostic> {
+        Liquid::emit(self, parcel)
+    }
+    fn pour_at(&mut self, position: At<World3, Vec3>, volume: f32) -> Result<f32, Diagnostic> {
+        Liquid::pour_at(self, position, volume)
+    }
+    fn friction_ratio_at(&self, position: At<World3, Vec3>) -> f32 {
+        Liquid::friction_ratio_at(self, position)
+    }
+    fn step(&mut self, dt: f32, gravity: f32) -> Result<(), Diagnostic> {
+        Liquid::step(self, dt, gravity)
+    }
+    fn check_state(&self, violations: &mut Violations<'_>) {
+        Liquid::check_state(self, violations);
+    }
+}
+
+impl Inspect for Liquid {
+    fn inspect(&self, visitor: &mut dyn Visitor) {
+        visitor.field("voxels", self.fill.len() as u64);
+        visitor.field("parcels", self.parcels.len() as u64);
+        visitor.field("parcel_capacity", self.parcel_capacity as u64);
+        visitor.field("volume", self.volume());
+        visitor.field("evaporated", self.evaporated);
+        visitor.field("inertial", self.momentum.is_some());
+    }
+}
+
+impl Snapshot for Liquid {
+    const ID: &'static str = "knorke.physics.liquid";
+    const VERSION: u16 = 1;
 
     fn save(&self, writer: &mut Writer<'_>) {
         writer.put_slice(&self.fill);
-        writer.put_len(self.drops.len());
-        for drop in &self.drops {
-            writer.put(&drop.position);
-            writer.put(&drop.velocity);
-            writer.put(&drop.volume);
+        writer.put_len(self.parcels.len());
+        for parcel in &self.parcels {
+            writer.put(parcel);
         }
         writer.put(&self.evaporated);
         writer.put(&self.momentum.is_some());
@@ -620,8 +664,8 @@ impl Snapshot for Liquid3 {
         }
     }
 
-    fn restore(&mut self, version: u16, reader: &mut Reader<'_>) -> Result<(), SnapshotError> {
-        let error = SnapshotError::Invalid("knorke.physics: invalid 3D liquid snapshot");
+    fn restore(&mut self, _version: u16, reader: &mut Reader<'_>) -> Result<(), SnapshotError> {
+        let error = SnapshotError::Invalid("knorke.physics.liquid: invalid volume snapshot");
         if reader.get_len()? != self.fill.len() {
             return Err(error);
         }
@@ -632,47 +676,33 @@ impl Snapshot for Liquid3 {
             }
         }
         let count = reader.get_len()?;
-        if count > self.drop_scratch.capacity() || count > self.drops.capacity() {
+        if count > self.parcel_capacity {
             return Err(error);
         }
-        self.drop_scratch.clear();
+        self.parcel_scratch.clear();
         for _ in 0..count {
-            let drop = Drop {
-                position: reader.get()?,
-                velocity: reader.get()?,
-                volume: reader.get()?,
-            };
-            if !self.valid_drop(drop) {
+            let parcel: Parcel = reader.get()?;
+            if !self.valid_parcel(parcel) {
                 return Err(error);
             }
-            self.drop_scratch.push(drop);
+            self.parcel_scratch.push(parcel);
         }
-        if !(1..=2).contains(&version) {
-            return Err(error);
-        }
-        let evaporated = if version >= 2 {
-            reader.get::<f64>()?
-        } else {
-            0.0
-        };
+        let evaporated = reader.get::<f64>()?;
         if !evaporated.is_finite() || evaporated < 0.0 {
             return Err(error);
         }
-        if version >= 2 && reader.get::<bool>()? {
-            let Some(momentum) = &mut self.momentum else {
-                return Err(error);
-            };
+        // The inertial switch is scene configuration: the snapshot must match it.
+        if reader.get::<bool>()? != self.momentum.is_some() {
+            return Err(error);
+        }
+        if let Some(momentum) = &mut self.momentum {
             momentum.read(reader)?;
-        } else if reader.remaining() == 0
-            && let Some(momentum) = &mut self.momentum
-        {
-            momentum.clear();
         }
         if reader.remaining() != 0 {
             return Err(error);
         }
         core::mem::swap(&mut self.fill, &mut self.delta);
-        core::mem::swap(&mut self.drops, &mut self.drop_scratch);
+        core::mem::swap(&mut self.parcels, &mut self.parcel_scratch);
         self.evaporated = evaporated;
         Ok(())
     }

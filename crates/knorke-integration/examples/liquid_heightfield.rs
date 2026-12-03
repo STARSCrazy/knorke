@@ -1,8 +1,9 @@
 //! Renders the optional 2.5D heightfield with a fountain, lake and outflow.
 //! Run with an optional PNG output path, followed by `--weather` for rain and fog.
 
+use knorke_lighting::optics::{OpticalMaterial, Optics, Transport};
 use knorke_math::{At, GridFrame, IVec2, LinearRgba, Tile, Vec3, det};
-use knorke_physics::liquid::{Drop, Liquid, Material, Optics, Options, Transport};
+use knorke_physics::liquid::{LiquidHeightfield, Material, Options, Parcel};
 use std::fs::File;
 
 const WIDTH: usize = 96;
@@ -27,20 +28,15 @@ fn basin(x: usize, y: usize) -> f32 {
     }
 }
 
-fn simulate(weather: bool) -> Liquid {
+fn simulate(weather: bool) -> LiquidHeightfield {
     let heights: Vec<_> = (0..HEIGHT)
         .flat_map(|y| (0..WIDTH).map(move |x| basin(x, y)))
         .collect();
     let frame = GridFrame::square(knorke_math::Vec2::ZERO, 0.1);
-    let mut liquid = Liquid::new(
-        frame,
-        WIDTH,
-        &heights,
-        128,
-        Material::WATER,
-        Options::default(),
-    )
-    .unwrap();
+    let mut liquid =
+        LiquidHeightfield::new(frame, WIDTH, &heights, Material::WATER, Options::default())
+            .unwrap()
+            .with_parcel_capacity(128);
     for (i, &height) in heights.iter().enumerate() {
         if i % WIDTH < 36 && height < 0.0 {
             liquid
@@ -69,7 +65,7 @@ fn simulate(weather: bool) -> Liquid {
         if tick % 3 == 0 {
             let angle = tick as f32 * 0.17;
             liquid
-                .emit(Drop {
+                .emit(Parcel {
                     position: Vec3::new(nozzle.x, nozzle.y, 0.24),
                     velocity: Vec3::new(det::cos(angle), det::sin(angle), 2.6),
                     volume: 0.0007,
@@ -84,7 +80,7 @@ fn simulate(weather: bool) -> Liquid {
     liquid
 }
 
-fn colour(liquid: &Liquid, x: usize, y: usize) -> Vec3 {
+fn colour(liquid: &LiquidHeightfield, x: usize, y: usize) -> Vec3 {
     let tile = cell(x, y);
     let depth = liquid.depth(tile).unwrap();
     let sand = Vec3::new(0.31, 0.21, 0.10);
@@ -95,8 +91,8 @@ fn colour(liquid: &Liquid, x: usize, y: usize) -> Vec3 {
         caustics: true,
         ..Optics::default()
     };
-    let normal = liquid.normal(tile).unwrap();
-    let material = liquid.material().optical;
+    let normal = liquid.surface_normal(tile).unwrap();
+    let material = OpticalMaterial::WATER;
     let rays = material.interface(Vec3::new(0.0, 0.0, -1.0), normal, optics);
     let sky = Vec3::new(0.24, 0.55, 0.85) * (0.65 + 0.35 * rays.reflection.z);
     let ray = rays.transmission.unwrap();
@@ -108,7 +104,19 @@ fn colour(liquid: &Liquid, x: usize, y: usize) -> Vec3 {
     } else {
         1.0
     };
-    let caustic = liquid.caustic_gain(tile, Vec3::new(0.0, 0.0, -1.0), basin(x, y), optics);
+    // Caustic on the lake floor below: the three surface samples must lie above it.
+    let receiver = basin(x, y);
+    let caustic = liquid
+        .surface_patch(tile)
+        .filter(|patch| patch.iter().all(|(p, _)| p.value.z > receiver))
+        .map_or(1.0, |patch| {
+            material.projected_caustic_gain(
+                patch.map(|(p, n)| (p.value, n)),
+                Vec3::new(0.0, 0.0, -1.0),
+                (Vec3::new(0.0, 0.0, receiver), Vec3::new(0.0, 0.0, 1.0)),
+                optics,
+            )
+        });
     let floor = Vec3::new(0.045, 0.19, 0.24) * (checker * (0.6 + 0.4 * caustic));
     material
         .transport(path, optics)
@@ -140,7 +148,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
-    for drop in liquid.drops() {
+    for drop in liquid.parcels() {
         let tile = liquid
             .frame()
             .tile(At::new(knorke_math::Vec2::new(

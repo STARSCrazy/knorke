@@ -1,7 +1,7 @@
 //! Timed and pressure-fed sources sharing the same liquid parcel pool.
 
-use super::{Drop, Liquid3, amount, invalid};
-use knorke_math::{Vec3, det};
+use super::{Liquid, Parcel, amount, invalid_input};
+use knorke_math::{At, Vec3, World3, det};
 use knorke_types::{Diagnostic, Tick, splitmix64, unit_f32};
 
 /// Round nozzle delivering liquid from an upstream pressure difference.
@@ -32,20 +32,20 @@ pub struct JetPulse {
     pub parcels: u8,
 }
 
-impl Liquid3 {
+impl Liquid {
     /// Emits one tick of a pressure-fed jet. Viscous bore losses reduce speed
     /// and flow. A Reynolds-number heuristic varies cone spread and subdivision.
     /// The volume budget remains with the source when slots are exhausted.
     pub fn spray(
         &mut self,
         nozzle: Nozzle,
-        origin: Vec3,
+        origin: At<World3, Vec3>,
         direction: Vec3,
         dt: f32,
         volume_budget: f32,
         tick: Tick,
     ) -> Result<f32, Diagnostic> {
-        let error = || invalid("knorke.physics: invalid liquid nozzle");
+        let error = || invalid_input("knorke.physics.liquid: invalid nozzle");
         let direction_length = direction.length();
         if !(1e-6..=1e3).contains(&nozzle.diameter)
             || !amount(nozzle.length)
@@ -103,7 +103,7 @@ impl Liquid3 {
     pub fn emit_jet(
         &mut self,
         pulse: JetPulse,
-        origin: Vec3,
+        origin: At<World3, Vec3>,
         direction: Vec3,
         tick: Tick,
     ) -> Result<f32, Diagnostic> {
@@ -115,9 +115,9 @@ impl Liquid3 {
             || !length.is_finite()
             || length <= 1e-6
         {
-            return Err(invalid("knorke.physics: invalid liquid jet"));
+            return Err(invalid_input("knorke.physics.liquid: invalid jet"));
         }
-        let count = self.free_drop_slots().min(usize::from(pulse.parcels));
+        let count = self.free_parcel_slots().min(usize::from(pulse.parcels));
         let fraction = pulse.volume / f32::from(pulse.parcels);
         if count == 0 || fraction == 0.0 {
             return Ok(0.0);
@@ -136,8 +136,8 @@ impl Liquid3 {
             let angle = core::f32::consts::TAU * unit_f32(splitmix64(key));
             let spread = pulse.spread * unit_f32(splitmix64(key ^ 0x048a_0113));
             let ray = axis + (right * det::cos(angle) + up * det::sin(angle)) * spread;
-            self.emit(Drop {
-                position: origin,
+            self.emit(Parcel {
+                position: origin.value,
                 velocity: ray * (pulse.speed / ray.length()),
                 volume: fraction,
             })?;

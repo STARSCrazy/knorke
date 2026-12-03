@@ -1,7 +1,8 @@
 //! Water inside moving square vessels.
 
-use super::{Drop, Reservoir, amount};
-use crate::{Body, CupShape, D3, Shape3};
+use super::CupShape;
+use crate::liquid::{Parcel, Reservoir, amount, bounded};
+use crate::{Body, D3, Shape3};
 use knorke_math::{Vec3, det};
 use knorke_types::{Reader, SnapshotError, SnapshotValue, Writer};
 
@@ -49,7 +50,7 @@ impl CupWater {
         gravity: Vec3,
         dt: f32,
         parcel_budget: f32,
-    ) -> Option<Drop> {
+    ) -> Option<Parcel> {
         let Shape3::Cup(cup) = *body.shape() else {
             return None;
         };
@@ -92,7 +93,7 @@ impl CupWater {
         let shell = cup.outer_half() - cup.inner_half();
         let radius = rotation.rotate(lip + Vec3::new(0.0, 0.0, 0.002)) + exit * (shell * 1.6);
         self.reservoir.volume = remaining;
-        Some(Drop {
+        Some(Parcel {
             position: body.position() + radius,
             velocity: velocity + body.angular_velocity().cross(radius) + exit * 0.12,
             volume,
@@ -141,10 +142,10 @@ impl SnapshotValue for CupWater {
             previous_velocity: reader.get()?,
             acceleration: reader.get()?,
         };
-        let valid = |v: Vec3| [v.x, v.y, v.z].into_iter().all(super::bounded);
+        let valid = |v: Vec3| [v.x, v.y, v.z].into_iter().all(bounded);
         if !state.previous_velocity.is_none_or(valid) || !valid(state.acceleration) {
             return Err(SnapshotError::Invalid(
-                "knorke.physics: invalid cup water state",
+                "knorke.physics.cup: invalid cup water state",
             ));
         }
         Ok(state)

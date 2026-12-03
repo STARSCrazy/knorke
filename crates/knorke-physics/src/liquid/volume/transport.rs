@@ -1,6 +1,6 @@
 //! Optional conservative face fluxes and moving solid occupancy.
 
-use super::Liquid3;
+use super::Liquid;
 use alloc::{vec, vec::Vec};
 use knorke_math::{At, Vec2, Vec3, det};
 use knorke_types::{Reader, SnapshotError, Writer};
@@ -275,7 +275,7 @@ impl Momentum {
     }
 
     pub(super) fn read(&mut self, reader: &mut Reader<'_>) -> Result<(), SnapshotError> {
-        let error = SnapshotError::Invalid("knorke.physics: invalid 3D momentum state");
+        let error = SnapshotError::Invalid("knorke.physics.liquid: invalid momentum state");
         if reader.get_len()? != self.velocity.len() {
             return Err(error);
         }
@@ -306,37 +306,37 @@ impl Momentum {
         Ok(())
     }
 
-    pub(super) fn clear(&mut self) {
-        self.velocity.fill(Vec3::ZERO);
-        self.occupied.fill(0.0);
-        self.prepared = false;
+    /// Index of the first face velocity or occupancy out of range, for the invariants.
+    pub(super) fn first_invalid(&self) -> Option<usize> {
+        self.velocity.iter().zip(&self.occupied).position(|(v, o)| {
+            ![v.x, v.y, v.z].into_iter().all(super::super::bounded) || !(0.0..=1.0).contains(o)
+        })
     }
 }
 
-impl Liquid3 {
-    pub(super) fn displace_body(&mut self, body: &crate::Body<crate::D3>, dt: f32) {
+impl Liquid {
+    pub(in crate::liquid) fn displace_body(&mut self, body: &crate::Body<crate::D3>, dt: f32) {
         use crate::ShapeOps;
         let bounds = body.shape().bounds(body.position(), body.rotation());
-        let edge = self.frame.cell_size.x;
+        let edge = self.cell_edge();
+        let plane = self.frame.plane();
+        let origin_z = self.frame.origin.z;
         let [width, height, depth] = self.size;
-        let xy_start = self
-            .frame
+        let xy_start = plane
             .cell_of(At::new(Vec2::new(bounds.min.x, bounds.min.y)))
             .value;
-        let xy_end = self
-            .frame
+        let xy_end = plane
             .cell_of(At::new(Vec2::new(bounds.max.x, bounds.max.y)))
             .value;
         let start = [
             xy_start.x.clamp(0, width as i32),
             xy_start.y.clamp(0, height as i32),
-            (((bounds.min.z - self.origin_z) / edge) as i32).clamp(0, depth as i32),
+            (((bounds.min.z - origin_z) / edge) as i32).clamp(0, depth as i32),
         ];
         let end = [
             xy_end.x.saturating_add(1).clamp(0, width as i32),
             xy_end.y.saturating_add(1).clamp(0, height as i32),
-            ((((bounds.max.z - self.origin_z) / edge) as i32).saturating_add(1))
-                .clamp(0, depth as i32),
+            ((((bounds.max.z - origin_z) / edge) as i32).saturating_add(1)).clamp(0, depth as i32),
         ];
         let mut impact = None;
         let mut strongest = 0.0;
@@ -348,7 +348,7 @@ impl Liquid3 {
                     if self.solid[index] {
                         continue;
                     }
-                    let (origin, _) = self.cell_geometry(cell).unwrap();
+                    let origin = self.corner(cell);
                     let mut hits = 0;
                     for a in [0.25, 0.75] {
                         for b in [0.25, 0.75] {
@@ -402,7 +402,7 @@ impl Liquid3 {
         if let Some(position) = impact
             && speed.z < -0.75
         {
-            self.splash(
+            self.impact(
                 position,
                 speed,
                 strongest * (self.cell_volume() as f32) * dt * 3.0,

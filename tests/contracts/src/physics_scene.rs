@@ -5,12 +5,12 @@
 
 use knorke_math::{Quat, Rot2, Vec2, Vec3};
 use knorke_physics::{
-    BodyDesc, D2, Explosion, JointDesc, JointHandle, Settings, Shape2, Shape3, World2, World3,
+    BodyDesc, D2, D3, Explosion, JointDesc, JointHandle, Settings, Shape2, Shape3, World,
 };
 
 /// 2D: ground, two walls, `n` mixed bodies in a grid above.
-pub fn pile_2d(n: usize) -> World2 {
-    let mut w = World2::new(Settings::new(Vec2::new(0.0, -10.0)));
+pub fn pile_2d(n: usize) -> World<D2> {
+    let mut w = World::<D2>::new(Settings::new(Vec2::new(0.0, -10.0)));
     w.insert(&BodyDesc::fixed(Shape2::cuboid(Vec2::new(40.0, 0.5))).at(Vec2::new(0.0, -0.5)))
         .unwrap();
     for x in [-20.5, 20.5] {
@@ -63,8 +63,8 @@ pub fn pile_2d(n: usize) -> World2 {
 }
 
 /// 3D: ground and `n` crates and balls in a 3D grid above.
-pub fn yard_3d(n: usize) -> World3 {
-    let mut w = World3::new(Settings::new(Vec3::new(0.0, 0.0, -10.0)));
+pub fn yard_3d(n: usize) -> World {
+    let mut w = World::<D3>::new(Settings::new(Vec3::new(0.0, 0.0, -10.0)));
     w.insert(
         &BodyDesc::fixed(Shape3::cuboid(Vec3::new(30.0, 30.0, 0.5))).at(Vec3::new(0.0, 0.0, -0.5)),
     )
@@ -91,7 +91,7 @@ pub fn yard_3d(n: usize) -> World3 {
 }
 
 /// The grab joint of [`pile_2d`].
-pub fn hand_2d(w: &World2) -> JointHandle<D2> {
+pub fn hand_2d(w: &World<D2>) -> JointHandle<D2> {
     w.joints()
         .nth(1)
         .map(|(h, _)| h)
@@ -99,7 +99,7 @@ pub fn hand_2d(w: &World2) -> JointHandle<D2> {
 }
 
 /// The 2D disturbance at `tick` (none on most ticks); the hand circles every tick.
-pub fn shake_2d(w: &mut World2, tick: u64) {
+pub fn shake_2d(w: &mut World<D2>, tick: u64) {
     let a = tick as f32 * 0.05;
     let target = Vec2::new(
         12.0 + 2.0 * knorke_math::det::cos(a),
@@ -125,7 +125,7 @@ pub fn shake_2d(w: &mut World2, tick: u64) {
 }
 
 /// The 3D disturbance at `tick`.
-pub fn shake_3d(w: &mut World3, tick: u64) {
+pub fn shake_3d(w: &mut World, tick: u64) {
     if tick == 200 {
         w.explode(&Explosion::new(Vec3::new(0.0, 0.0, 0.2), 5.0, 3.0));
     }

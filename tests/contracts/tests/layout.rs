@@ -2,8 +2,8 @@
 //! A change here is a breaking change of the data contracts (ADR 0006).
 
 use knorke_math::{
-    Affine2, At, IVec2, IVec3, LinearRgba, Mat3, Mat4, Quat, Rot2, Screen, Srgba8, Tile, Vec2,
-    Vec3, Vec4, World2,
+    Affine2, At, GridFrame, GridFrame3, IVec2, IVec3, LinearRgba, Mat3, Mat4, Quat, Rot2, Screen,
+    Srgba8, Tile, Vec2, Vec3, Vec4, Voxel, World2, World3,
 };
 use knorke_types::{Handle, Tick};
 use std::mem::{align_of, offset_of, size_of};
@@ -40,6 +40,20 @@ fn space_tags_are_free() {
     assert_eq!(size_of::<At<Screen, Vec2>>(), size_of::<Vec2>());
     assert_eq!(size_of::<At<Tile, IVec2>>(), size_of::<IVec2>());
     assert_eq!(align_of::<At<World2, Vec3>>(), align_of::<Vec3>());
+    assert_eq!(size_of::<At<World3, Vec3>>(), size_of::<Vec3>());
+    assert_eq!(size_of::<At<Voxel, IVec3>>(), size_of::<IVec3>());
+}
+
+#[test]
+fn grid_frame_layouts() {
+    assert_eq!(
+        (size_of::<GridFrame>(), offset_of!(GridFrame, cell_size)),
+        (16, 8)
+    );
+    assert_eq!(
+        (size_of::<GridFrame3>(), offset_of!(GridFrame3, cell_size)),
+        (24, 12)
+    );
 }
 
 #[test]

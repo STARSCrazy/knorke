@@ -2,7 +2,7 @@
 
 use core::ops::Range;
 
-use knorke_math::{Quat, Srgba8, Vec3, Vec3Ext, det};
+use knorke_math::{At, IVec3, Quat, Srgba8, Vec3, Vec3Ext, det};
 use knorke_physics::{Axis3, BodyHandle, BodyKind, D3, Shape3};
 use knorke_render::{Camera, Renderer, Texture, Vertex};
 
@@ -153,14 +153,17 @@ impl View {
             }
             for y in 0..h {
                 for x in 0..w {
-                    let cell = [x, y, 1];
+                    let cell = At::new(IVec3::new(x as i32, y as i32, 1));
                     let Some(fill) = lane.liquid.fill(cell) else {
                         continue;
                     };
                     if fill <= 0.0015 {
                         continue;
                     }
-                    let (origin, edge) = lane.liquid.cell_geometry(cell).unwrap();
+                    let (origin, edge) = (
+                        lane.liquid.frame().corner(cell).value,
+                        lane.liquid.frame().cell_size.x,
+                    );
                     let z = det::max(0.0015, fill * edge * 0.75);
                     mesh(
                         &mut self.vertices,
@@ -171,7 +174,7 @@ impl View {
                 }
             }
             self.flush(color);
-            for drop in lane.liquid.drops() {
+            for drop in lane.liquid.parcels() {
                 let min_radius = if scene.mode == spray_lab::Mode::Impact {
                     0.022
                 } else {
@@ -217,12 +220,15 @@ impl View {
         );
         for y in 0..cup_wall::SIZE[1] {
             for x in 0..cup_wall::SIZE[0] {
-                let cell = [x, y, 1];
+                let cell = At::new(IVec3::new(x as i32, y as i32, 1));
                 let fill = scene.pool.fill(cell).unwrap();
                 if fill <= 0.0015 {
                     continue;
                 }
-                let (corner, edge) = scene.pool.cell_geometry(cell).unwrap();
+                let (corner, edge) = (
+                    scene.pool.frame().corner(cell).value,
+                    scene.pool.frame().cell_size.x,
+                );
                 let surface = det::max(0.001, fill * edge);
                 mesh(
                     &mut self.vertices,
@@ -268,7 +274,7 @@ impl View {
         if let Some(position) = scene.ball() {
             self.ball(position, cup_wall::BALL_RADIUS, ORANGE);
         }
-        for drop in scene.drops() {
+        for drop in scene.parcels() {
             let radius = (0.023 + 0.5 * drop.volume.sqrt()).clamp(0.025, 0.048);
             mesh(
                 &mut self.vertices,
@@ -321,12 +327,15 @@ impl View {
             }
             for y in 0..ny {
                 for x in 0..nx {
-                    let cell = [x, y, 1];
+                    let cell = At::new(IVec3::new(x as i32, y as i32, 1));
                     let fill = lane.liquid.fill(cell).unwrap();
                     if fill <= 0.0007 {
                         continue;
                     }
-                    let (origin, edge) = lane.liquid.cell_geometry(cell).unwrap();
+                    let (origin, edge) = (
+                        lane.liquid.frame().corner(cell).value,
+                        lane.liquid.frame().cell_size.x,
+                    );
                     let height = det::min(fill * edge, 0.022);
                     mesh(
                         &mut self.vertices,
@@ -343,7 +352,7 @@ impl View {
                 rotation,
                 ORANGE,
             );
-            for drop in lane.liquid.drops() {
+            for drop in lane.liquid.parcels() {
                 mesh(
                     &mut self.vertices,
                     Shape3::sphere(0.047),

@@ -8,6 +8,7 @@ use crate::body::{BodyHandle, BodyKind};
 use crate::dim::{Dim, Vector};
 use crate::query::QueryFilter;
 use crate::world::World;
+use knorke_math::det;
 use knorke_types::Diagnostic;
 
 /// How a character moves.
@@ -182,7 +183,7 @@ impl<D: Dim> World<D> {
             return None;
         }
         let len = down.length();
-        let back = (settings.skin / len).min_or(hit.t);
+        let back = det::min(settings.skin / len, hit.t);
         Some(over + down * (hit.t - back))
     }
 
@@ -207,16 +208,5 @@ impl<D: Dim> World<D> {
         let v = (m.position - b.position()) * (1.0 / self.settings().dt);
         self.set_velocity(body, v, D::Angular::ZERO)?;
         Ok(m)
-    }
-}
-
-trait MinOr {
-    fn min_or(self, o: Self) -> Self;
-}
-
-impl MinOr for f32 {
-    #[inline]
-    fn min_or(self, o: f32) -> f32 {
-        if o < self { o } else { self }
     }
 }

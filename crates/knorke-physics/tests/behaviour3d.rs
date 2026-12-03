@@ -2,7 +2,7 @@
 
 use knorke_math::{Quat, Vec3};
 use knorke_observe::NoProbe;
-use knorke_physics::{Axis3, BodyDesc, BodyHandle, D3, Event, Explosion, Settings, Shape3, World3};
+use knorke_physics::{Axis3, BodyDesc, BodyHandle, D3, Event, Explosion, Settings, Shape3, World};
 use knorke_types::{EventQueue, Serial, Tick};
 
 /// 2.5D and the shooter use z as height here; the solver does not care.
@@ -14,14 +14,14 @@ struct Out {
     tick: u64,
 }
 
-fn run(w: &mut World3, ticks: u64, out: &mut Out) {
+fn run(w: &mut World, ticks: u64, out: &mut Out) {
     for _ in 0..ticks {
         w.step(Tick(out.tick), &Serial, &mut NoProbe, &mut out.queue);
         out.tick += 1;
     }
 }
 
-fn ground(w: &mut World3) -> BodyHandle<D3> {
+fn ground(w: &mut World) -> BodyHandle<D3> {
     w.insert(
         &BodyDesc::fixed(Shape3::cuboid(Vec3::new(50.0, 50.0, 0.5))).at(Vec3::new(0.0, 0.0, -0.5)),
     )
@@ -30,7 +30,7 @@ fn ground(w: &mut World3) -> BodyHandle<D3> {
 
 #[test]
 fn dropped_crate_lands_flat_and_sleeps() {
-    let mut w = World3::new(Settings::new(G));
+    let mut w = World::<D3>::new(Settings::new(G));
     ground(&mut w);
     let tilt = Quat::from_axis_angle(Vec3::new(1.0, 1.0, 0.0) * (1.0 / 2f32.sqrt()), 0.3);
     let b = w
@@ -57,7 +57,7 @@ fn dropped_crate_lands_flat_and_sleeps() {
 
 #[test]
 fn stack_of_five_cubes_stands() {
-    let mut w = World3::new(Settings::new(G));
+    let mut w = World::<D3>::new(Settings::new(G));
     ground(&mut w);
     let mut cubes = Vec::new();
     for i in 0..5 {
@@ -82,7 +82,7 @@ fn stack_of_five_cubes_stands() {
 
 #[test]
 fn ball_rolls_down_and_on() {
-    let mut w = World3::new(Settings::new(G));
+    let mut w = World::<D3>::new(Settings::new(G));
     ground(&mut w);
     let ball = w
         .insert(
@@ -107,7 +107,7 @@ fn ball_rolls_down_and_on() {
 fn stone_thrown_in_an_arc_lands_at_the_ballistic_range() {
     // 2.5D: the yard from above, z is height. Thrown at 45° with 10 m/s, the stone's
     // bottom 0.4 m above the ground.
-    let mut w = World3::new(Settings::new(G));
+    let mut w = World::<D3>::new(Settings::new(G));
     ground(&mut w);
     let v0 = 10.0 / 2f32.sqrt();
     let stone = w
@@ -150,7 +150,7 @@ fn stone_thrown_in_an_arc_lands_at_the_ballistic_range() {
 
 #[test]
 fn grenade_blows_crates_apart() {
-    let mut w = World3::new(Settings::new(G));
+    let mut w = World::<D3>::new(Settings::new(G));
     ground(&mut w);
     let mut crates = Vec::new();
     for (x, y) in [(1.5, 0.0), (-1.5, 0.0), (0.0, 1.5), (0.0, -1.5)] {
@@ -173,7 +173,7 @@ fn grenade_blows_crates_apart() {
 
 #[test]
 fn capsule_lies_down_and_rests() {
-    let mut w = World3::new(Settings::new(G));
+    let mut w = World::<D3>::new(Settings::new(G));
     ground(&mut w);
     let cap = w
         .insert(

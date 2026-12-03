@@ -58,10 +58,10 @@ Weitere Crates entstehen erst mit Code und Verbraucher (ADR 0001 §8).
 ### 3D-Flüssigkeitsdemo
 
 ```sh
-cargo run --release -p knorke-physics --example liquid -- target/liquid3.png
+cargo run --release -p knorke-integration --example liquid -- target/liquid3.png
 ```
 
-Das Beispiel rendert zwei übereinanderliegende Wasserbecken, Tropfen, Regen und Nebel. Das Höhenfeld ist über das Beispiel `liquid_heightfield` erreichbar.
+Das Beispiel rendert zwei übereinanderliegende Wasserbecken, Tropfen, Regen und Nebel. Das Höhenfeld ist über das Beispiel `liquid_heightfield` erreichbar. Die Optik dafür liefert `knorke_lighting::optics`.
 
 ### Eimer und Nassreibung
 

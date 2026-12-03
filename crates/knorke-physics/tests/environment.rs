@@ -2,12 +2,12 @@
 
 use knorke_math::Vec3;
 use knorke_physics::{
-    BodyDesc, Explosion, Laser, QueryFilter, Settings, Shape3, ThermalBody, Wind, World3,
+    BodyDesc, D3, Explosion, Laser, QueryFilter, Settings, Shape3, ThermalBody, Wind, World,
 };
 
 #[test]
 fn directional_wind_pushes_only_inside_its_stream() {
-    let mut world = World3::new(Settings::new(Vec3::ZERO));
+    let mut world = World::<D3>::new(Settings::new(Vec3::ZERO));
     let inside = world
         .insert(&BodyDesc::dynamic(Shape3::Sphere { radius: 0.5 }).at(Vec3::new(2.0, 0.0, 0.0)))
         .unwrap();
@@ -22,7 +22,7 @@ fn directional_wind_pushes_only_inside_its_stream() {
 
 #[test]
 fn laser_stops_at_first_body_and_deposits_heat() {
-    let mut world = World3::new(Settings::new(Vec3::ZERO));
+    let mut world = World::<D3>::new(Settings::new(Vec3::ZERO));
     let front = world
         .insert(&BodyDesc::dynamic(Shape3::Sphere { radius: 0.5 }).at(Vec3::new(2.0, 0.0, 0.0)))
         .unwrap();
@@ -49,7 +49,7 @@ fn laser_stops_at_first_body_and_deposits_heat() {
 #[test]
 fn pressure_blast_pushes_a_wider_surface_harder() {
     let speed = |radius| {
-        let mut world = World3::new(Settings::new(Vec3::ZERO));
+        let mut world = World::<D3>::new(Settings::new(Vec3::ZERO));
         let mut desc =
             BodyDesc::dynamic(Shape3::Sphere { radius }).at(Vec3::new(3.0 + radius, 0.0, 0.0));
         desc.density = 1.0 / (radius * radius * radius);
@@ -65,7 +65,7 @@ fn pressure_blast_pushes_a_wider_surface_harder() {
 
 #[test]
 fn pressure_front_arrives_later_at_distant_bodies_and_respects_cover() {
-    let mut world = World3::new(Settings::new(Vec3::ZERO));
+    let mut world = World::<D3>::new(Settings::new(Vec3::ZERO));
     let near = world
         .insert(&BodyDesc::dynamic(Shape3::sphere(0.5)).at(Vec3::new(1.5, 0.0, 0.0)))
         .unwrap();

@@ -1,13 +1,13 @@
 //! Open cup collisions and pose-driven water transfer.
 
 use knorke_math::{Quat, Vec3};
-use knorke_physics::liquid::CupWater;
-use knorke_physics::{BodyDesc, CupShape, QueryFilter, Shape3, World3};
+use knorke_physics::CupWater;
+use knorke_physics::{BodyDesc, CupShape, D3, QueryFilter, Shape3, World};
 
 #[test]
 fn ray_enters_the_open_cup_and_hits_its_inside_bottom() {
     let geometry = CupShape::new(0.25, 0.4, 0.04).unwrap();
-    let mut world = World3::default();
+    let mut world = World::<D3>::default();
     world
         .insert(&BodyDesc::fixed(Shape3::Cup(geometry)))
         .unwrap();
@@ -25,7 +25,7 @@ fn ray_enters_the_open_cup_and_hits_its_inside_bottom() {
 #[test]
 fn pose_drives_spill_and_an_open_receiver_conserves_the_parcel() {
     let geometry = CupShape::new(0.25, 0.4, 0.04).unwrap();
-    let mut world = World3::default();
+    let mut world = World::<D3>::default();
     let source = world
         .insert(&BodyDesc::dynamic(Shape3::Cup(geometry)).at(Vec3::new(0.0, 0.0, 1.0)))
         .unwrap();

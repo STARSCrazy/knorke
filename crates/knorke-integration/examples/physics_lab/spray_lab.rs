@@ -1,9 +1,9 @@
 //! Identical fluid parcels driven by pressure or rigid-body impact.
 
-use knorke_math::{GridFrame, Vec2, Vec3};
+use knorke_math::{At, GridFrame3, IVec3, Vec3};
 use knorke_observe::NoProbe;
-use knorke_physics::liquid::{JetPulse, Liquid3, Material, Nozzle, Options};
-use knorke_physics::{Body, BodyDesc, BodyHandle, D3, Settings, Shape3, World3};
+use knorke_physics::liquid::{JetPulse, Liquid, Material, Nozzle, Options};
+use knorke_physics::{Body, BodyDesc, BodyHandle, D3, Settings, Shape3, World};
 use knorke_types::{EventQueue, Serial, Tick};
 
 pub(super) const CELL: f32 = 0.18;
@@ -29,8 +29,8 @@ impl Mode {
 }
 
 pub(super) struct Lane {
-    pub(super) liquid: Liquid3,
-    world: World3,
+    pub(super) liquid: Liquid,
+    world: World,
     events: EventQueue<knorke_physics::Event<D3>>,
     nozzle: Option<Nozzle>,
     ball: Option<BodyHandle<D3>>,
@@ -62,28 +62,32 @@ impl Lane {
         } else {
             Material::WATER
         };
-        let mut liquid = Liquid3::new(
-            GridFrame::square(Vec2::new(0.0, -CELL * h as f32 * 0.5), CELL),
-            -CELL,
+        let mut liquid = Liquid::new(
+            GridFrame3::cube(Vec3::new(0.0, -CELL * h as f32 * 0.5, -CELL), CELL),
             SIZE,
             &walls,
             material,
             Options {
-                drop_substeps: 10,
+                parcel_substeps: 10,
                 ..Options::default()
             },
         )
         .unwrap()
         .with_inertial_flow()
-        .with_drop_capacity(256);
+        .with_parcel_capacity(256);
         if mode == Mode::Impact {
             for x in 0..w {
                 for y in 0..h {
-                    liquid.pour([x, y, 1], 0.55 * CELL * CELL * CELL).unwrap();
+                    liquid
+                        .pour(
+                            At::new(IVec3::new(x as i32, y as i32, 1)),
+                            0.55 * CELL * CELL * CELL,
+                        )
+                        .unwrap();
                 }
             }
         }
-        let mut world = World3::new(Settings::new(Vec3::new(0.0, 0.0, -gravity)));
+        let mut world = World::<D3>::new(Settings::new(Vec3::new(0.0, 0.0, -gravity)));
         world
             .insert(
                 &BodyDesc::fixed(Shape3::cuboid(Vec3::new(2.25, 0.54, 0.07)))
@@ -121,7 +125,7 @@ impl Lane {
                 self.liquid
                     .spray(
                         nozzle,
-                        NOZZLE,
+                        At::new(NOZZLE),
                         Vec3::new(1.0, 0.0, 0.10),
                         DT,
                         0.01,
@@ -164,12 +168,17 @@ impl Lane {
             };
             if let Some(pulse) = pulse {
                 self.liquid
-                    .emit_jet(pulse, NOZZLE, Vec3::new(1.0, 0.0, -0.035), Tick(tick))
+                    .emit_jet(
+                        pulse,
+                        At::new(NOZZLE),
+                        Vec3::new(1.0, 0.0, -0.035),
+                        Tick(tick),
+                    )
                     .unwrap();
             }
         }
         self.world
-            .step_with_liquid_volume(
+            .step_with_liquid(
                 &mut self.liquid,
                 Tick(tick),
                 &Serial,

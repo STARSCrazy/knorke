@@ -11,7 +11,7 @@ Fremd-Engines (Rapier) passen schlecht zu den Verträgen: `enhanced-determinism`
 ## Entscheidung
 
 1. **Eine Crate `knorke-physics`** (`no_std` + `alloc`; Abhängigkeiten nur `knorke-types`, `knorke-math`, `knorke-observe`). Kennt weder KI, Navigation, Kollisionsraster, Szene noch GPU.
-2. **Ein Solver, zwei Räume.** Der Solver, die Breitphase, Schlafen, Snapshot und Befehle sind generisch über ein Trait `Dim` mit zwei Umsetzungen `D2` und `D3` (Vektor, Rotation, Winkelgeschwindigkeit, Trägheit). Nur die Formen und die Kontakterzeugung sind je Raum eigen. Öffentlich: `World2 = World<D2>`, `World3 = World<D3>`.
+2. **Ein Solver, zwei Räume.** Der Solver, die Breitphase, Schlafen, Snapshot und Befehle sind generisch über ein Trait `Dim` mit zwei Umsetzungen `D2` und `D3` (Vektor, Rotation, Winkelgeschwindigkeit, Trägheit). Nur die Formen und die Kontakterzeugung sind je Raum eigen. Öffentlich: `World<D2>` und `World<D3>` (Standard, kurz `World`). *Geändert 2026-12-03:* Die Aliase `World2`/`World3` entfallen, weil sie mit den Räumen `knorke_math::World2`/`World3` kollidierten (ADR 0032 Nachtrag).
 3. **2.5D ist 3D.** Draufsicht mit Höhe ist eine 3D-Welt mit Schwerkraft entlang −z; die Darstellung projiziert. Kein dritter Solver. Eine Draufsicht ohne Höhe ist 2D mit Schwerkraft 0 und Dämpfung.
 4. **Formen:** 2D Kreis und konvexes Polygon mit Rundungsradius (Box und Kapsel sind Sonderfälle); 3D Kugel, Kapsel, Quader. Körperarten: dynamisch, kinematisch, statisch. Boden und Wände sind statische Körper.
 5. **Solver:** Soft-Step nach Box2D v3 (Erin Catto, „Solver2D“, 2024): Sub-Steps, weiche Kontakte, Warm-Start, Relax-Durchgang, Rückprall am Ende, Coulomb-Reibung. Spekulative Kontakte, deren Rand mit der Relativgeschwindigkeit wächst, verhindern das Durchtunneln geworfener Gegenstände ohne eigenes CCD.
@@ -24,9 +24,9 @@ Fremd-Engines (Rapier) passen schlecht zu den Verträgen: `enhanced-determinism`
 ## Konsequenzen
 
 Seit [ADR 0038](0038-3d-standard.md) ist `World` ohne Dimensionsparameter
-eine 3D-Welt. Planare Anwendungen wählen weiterhin explizit `World2`.
+eine 3D-Welt. Planare Anwendungen wählen weiterhin explizit `World<D2>`.
 
-- Würfe, Stapel und Explosionen in allen drei Räumen über eine API; Spiele wählen `World2` oder `World3`.
+- Würfe, Stapel und Explosionen in allen drei Räumen über eine API; Spiele wählen `World<D2>` oder `World` (3D).
 - Generischer Code kostet Lesbarkeit; dafür gibt es einen Solver statt zwei, die auseinanderlaufen.
 - Ohne echtes CCD können sehr schnelle, kleine Körper an Kanten „Geisterkontakte“ bekommen (spekulativer Rand). Für Würfe ausreichend; Geschosse bleiben Hitscan (ADR 0026).
 - Die Kollisionsabfrage (`knorke-collision::Query`) und die Physik-Welt sind getrennt; ein Adapter in `knorke-integration` folgt mit dem ersten Spiel, das beide braucht.

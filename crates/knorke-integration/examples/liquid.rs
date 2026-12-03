@@ -1,8 +1,9 @@
 //! CPU reference image of a 3D waterfall, two levels of water, rain and fog.
 
-use knorke_math::{GridFrame, LinearRgba, Vec3, det};
+use knorke_lighting::optics::{OpticalMaterial, Optics, Transport};
+use knorke_math::{At, GridFrame3, IVec3, LinearRgba, Vec3, Voxel, det};
 use knorke_physics::Liquid;
-use knorke_physics::liquid::{Drop, Material, OpticalMaterial, Optics, Options, Transport};
+use knorke_physics::liquid::{Material, Options, Parcel};
 use std::fs::File;
 
 const SIZE: [usize; 3] = [16, 13, 11];
@@ -11,6 +12,15 @@ const HEIGHT: usize = 248;
 const SKY: Vec3 = Vec3::new(0.29, 0.41, 0.56);
 const FOG: Vec3 = Vec3::new(0.33, 0.43, 0.51);
 const STRIDE: f32 = 0.09;
+const OPTICAL: OpticalMaterial = OpticalMaterial {
+    absorption: Vec3::new(0.9, 0.27, 0.075),
+    scattering: Vec3::new(0.03, 0.15, 0.30),
+    ..OpticalMaterial::WATER
+};
+
+fn voxel(x: usize, y: usize, z: usize) -> At<Voxel, IVec3> {
+    At::new(IVec3::new(x as i32, y as i32, z as i32))
+}
 
 fn scene() -> Liquid {
     let [width, height, depth] = SIZE;
@@ -27,33 +37,25 @@ fn scene() -> Liquid {
         }
     }
     let mut liquid = Liquid::new(
-        GridFrame::UNIT,
-        0.0,
+        GridFrame3::UNIT,
         SIZE,
         &terrain,
-        Material {
-            optical: OpticalMaterial {
-                absorption: Vec3::new(0.9, 0.27, 0.075),
-                scattering: Vec3::new(0.03, 0.15, 0.30),
-                ..OpticalMaterial::WATER
-            },
-            ..Material::WATER
-        },
+        Material::WATER,
         Options::default(),
     )
     .unwrap()
-    .with_drop_capacity(64);
+    .with_parcel_capacity(64);
     for y in 1..height - 1 {
         for x in 1..width - 1 {
-            liquid.pour([x, y, 1], 0.25).unwrap();
+            liquid.pour(voxel(x, y, 1), 0.25).unwrap();
         }
     }
     let rainfall = vec![0.00006; width * height];
     for tick in 0..420 {
-        liquid.pour([3, 6, 8], 0.11).unwrap();
+        liquid.pour(voxel(3, 6, 8), 0.11).unwrap();
         if tick % 5 == 0 {
             liquid
-                .emit(Drop {
+                .emit(Parcel {
                     position: Vec3::new(4.0, 6.5, 9.0),
                     velocity: Vec3::new(2.0, 0.0, 0.2),
                     volume: 0.04,
@@ -61,7 +63,7 @@ fn scene() -> Liquid {
                 .unwrap();
         }
         liquid.rain(1.0 / 60.0, &rainfall).unwrap();
-        liquid.drain([14, 6, 1], 0.04).unwrap();
+        liquid.drain(voxel(14, 6, 1), 0.04).unwrap();
         liquid.step(1.0 / 60.0, 9.81).unwrap();
     }
     liquid
@@ -80,10 +82,10 @@ fn transmitted_sample(liquid: &Liquid, start: Vec3, direction: Vec3) -> (Vec3, f
     let mut path = 0.0;
     for step in 1..220 {
         let point = start + direction * (STRIDE * step as f32);
-        if liquid.solid_at(point) {
+        if liquid.solid_at(At::new(point)) {
             return (ground(point), path);
         }
-        if liquid.contains(point) {
+        if liquid.contains(At::new(point)) {
             path += STRIDE;
         }
     }
@@ -93,7 +95,7 @@ fn transmitted_sample(liquid: &Liquid, start: Vec3, direction: Vec3) -> (Vec3, f
 fn pixel(liquid: &Liquid, origin: Vec3, direction: Vec3) -> Vec3 {
     let options = Optics::default();
     let droplet = liquid
-        .drops()
+        .parcels()
         .iter()
         .filter_map(|drop| {
             let offset = drop.position - origin;
@@ -110,7 +112,7 @@ fn pixel(liquid: &Liquid, origin: Vec3, direction: Vec3) -> Vec3 {
             && hit <= distance
         {
             let normal = unit(origin + direction * hit - centre);
-            let material = liquid.material().optical;
+            let material = OPTICAL;
             let interface = material.interface(direction, normal, options);
             let reflected = SKY * (0.7 + 0.3 * det::max(interface.reflection.z, 0.0));
             let colour = material
@@ -118,17 +120,17 @@ fn pixel(liquid: &Liquid, origin: Vec3, direction: Vec3) -> Vec3 {
                 .shade(interface, reflected, SKY, FOG);
             return Transport::fog(0.021 * det::max(hit - 16.0, 0.0)).through(colour, FOG);
         }
-        let colour = if liquid.solid_at(point) {
+        let colour = if liquid.solid_at(At::new(point)) {
             ground(point)
-        } else if liquid.fill_at(point) > 0.008
-            && let Some(normal) = liquid.surface_normal(point)
+        } else if liquid.fill_at(At::new(point)) > 0.008
+            && let Some(normal) = liquid.surface_normal(At::new(point))
         {
             let normal = if normal.dot(direction) > 0.0 {
                 -normal
             } else {
                 normal
             };
-            let optical = liquid.material().optical;
+            let optical = OPTICAL;
             let rays = optical.interface(direction, normal, options);
             let (background, path) = rays.transmission.map_or((Vec3::ZERO, 0.0), |ray| {
                 transmitted_sample(liquid, point, ray)

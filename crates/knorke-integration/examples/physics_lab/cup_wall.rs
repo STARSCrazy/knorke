@@ -1,10 +1,11 @@
 //! Pose-driven pouring, splash and recapture in moving open cups.
 
-use knorke_math::{GridFrame, Vec2, Vec3, det};
+use knorke_math::{At, GridFrame3, Vec3, det};
 use knorke_observe::NoProbe;
-use knorke_physics::liquid::{BodyFilm, CupWater, Drop, Liquid3, Material, Options};
+use knorke_physics::liquid::{BodyFilm, Liquid, Material, Options, Parcel};
 use knorke_physics::{
-    Body, BodyDesc, BodyHandle, BodyKind, CupShape, D3, QueryFilter, Settings, Shape3, World3,
+    Body, BodyDesc, BodyHandle, BodyKind, CupShape, CupWater, D3, QueryFilter, Settings, Shape3,
+    World,
 };
 use knorke_types::{EventQueue, Serial, Tick};
 
@@ -25,18 +26,18 @@ struct Cup {
 }
 
 #[derive(Clone, Copy)]
-struct Parcel {
-    drop: Drop,
+struct Airborne {
+    drop: Parcel,
     source: Option<BodyHandle<D3>>,
     first_step: bool,
 }
 
 pub(super) struct Scene {
-    world: World3,
+    world: World,
     cups: Vec<Cup>,
-    airborne: Vec<Parcel>,
-    scratch: Vec<Parcel>,
-    pub(super) pool: Liquid3,
+    airborne: Vec<Airborne>,
+    scratch: Vec<Airborne>,
+    pub(super) pool: Liquid,
     ball: Option<BodyHandle<D3>>,
     events: EventQueue<knorke_physics::Event<D3>>,
     wall: bool,
@@ -48,8 +49,8 @@ pub(super) struct Scene {
     ball_contacts: usize,
 }
 
-fn floor_frame() -> GridFrame {
-    GridFrame::square(Vec2::new(-4.2, -4.2), CELL)
+fn pool_frame() -> GridFrame3 {
+    GridFrame3::cube(Vec3::new(-4.2, -4.2, -CELL), CELL)
 }
 
 impl Scene {
@@ -61,9 +62,8 @@ impl Scene {
         let [nx, ny, nz] = SIZE;
         let mut walls = vec![false; nx * ny * nz];
         walls[..nx * ny].fill(true);
-        let pool = Liquid3::new(
-            floor_frame(),
-            -CELL,
+        let pool = Liquid::new(
+            pool_frame(),
             SIZE,
             &walls,
             Material::WATER,
@@ -71,11 +71,11 @@ impl Scene {
         )
         .unwrap()
         .with_inertial_flow()
-        .with_drop_capacity(384);
+        .with_parcel_capacity(384);
         let mut settings = Settings::new(GRAVITY);
         settings.substeps = 8;
         let mut scene = Self {
-            world: World3::new(settings),
+            world: World::<D3>::new(settings),
             cups: Vec::new(),
             pool,
             ball: None,
@@ -183,11 +183,11 @@ impl Scene {
             .map(Body::position)
     }
 
-    pub(super) fn drops(&self) -> impl Iterator<Item = Drop> + '_ {
+    pub(super) fn parcels(&self) -> impl Iterator<Item = Parcel> + '_ {
         self.airborne
             .iter()
             .map(|p| p.drop)
-            .chain(self.pool.drops().iter().copied())
+            .chain(self.pool.parcels().iter().copied())
     }
 
     pub(super) fn advance(&mut self, ticks: u64) {
@@ -218,7 +218,7 @@ impl Scene {
                 }
             }
             self.world
-                .step_with_liquid_volume(
+                .step_with_liquid(
                     &mut self.pool,
                     Tick(self.tick),
                     &Serial,
@@ -245,17 +245,20 @@ impl Scene {
                         + body
                             .rotation()
                             .rotate(Vec3::new(0.0, 0.0, shape.bottom_z() + 0.015));
-                    cup.film.wet_on(&mut self.pool, foot).unwrap();
+                    cup.film.wet_on(&mut self.pool, At::new(foot)).unwrap();
                     if body.linear_velocity().z > 0.35 {
-                        let _ =
-                            cup.film
-                                .drip(&mut self.pool, foot, body.linear_velocity(), 0.00006);
+                        let _ = cup.film.drip(
+                            &mut self.pool,
+                            At::new(foot),
+                            body.linear_velocity(),
+                            0.00006,
+                        );
                     }
                 }
                 if self.airborne.len() < CAPACITY
                     && let Some(drop) = cup.water.spill(body, GRAVITY, DT, 0.0018)
                 {
-                    self.airborne.push(Parcel {
+                    self.airborne.push(Airborne {
                         drop,
                         source: Some(cup.body),
                         first_step: true,
@@ -353,15 +356,18 @@ impl Scene {
                     contact.y.clamp(-4.19, 4.19),
                     0.001,
                 );
-                let accepted = self.pool.pour_at(floor, drop.volume).unwrap();
+                let accepted = self.pool.pour_at(At::new(floor), drop.volume).unwrap();
                 let surface = Vec3::new(
                     floor.x,
                     floor.y,
-                    self.pool.fill_at(floor) * CELL + 0.03 * CELL,
+                    self.pool.fill_at(At::new(floor)) * CELL + 0.03 * CELL,
                 );
                 if drop.velocity.z < -1.65 {
-                    self.splashed +=
-                        f64::from(self.pool.splash(surface, drop.velocity, accepted * 0.24));
+                    self.splashed += f64::from(self.pool.splash(
+                        At::new(surface),
+                        drop.velocity,
+                        accepted * 0.24,
+                    ));
                 }
                 drop.volume = det::max(drop.volume - accepted, 0.0);
                 if drop.volume <= 1e-8 {

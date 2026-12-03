@@ -7,7 +7,7 @@
 
 use knorke_math::{Rot2, Vec2};
 use knorke_observe::NoProbe;
-use knorke_physics::{BodyDesc, BodyKind, Explosion, Settings, Shape2, World2};
+use knorke_physics::{BodyDesc, BodyKind, D2, Explosion, Settings, Shape2, World};
 use knorke_types::{EventQueue, Serial, Tick, splitmix64};
 
 const W: usize = 480;
@@ -16,9 +16,9 @@ const H: usize = 240;
 const PX: f32 = 16.0;
 const FRAMES: [u64; 4] = [60, 150, 230, 420];
 
-fn scene() -> World2 {
-    let mut w = World2::new(Settings::new(Vec2::new(0.0, -10.0)));
-    let fixed = |w: &mut World2, half: Vec2, at: Vec2| {
+fn scene() -> World<D2> {
+    let mut w = World::<D2>::new(Settings::new(Vec2::new(0.0, -10.0)));
+    let fixed = |w: &mut World<D2>, half: Vec2, at: Vec2| {
         w.insert(&BodyDesc::fixed(Shape2::cuboid(half)).at(at))
             .unwrap();
     };
@@ -111,7 +111,7 @@ fn main() {
     println!("wrote {out}");
 }
 
-fn draw(w: &World2, img: &mut [[u8; 3]], frame: usize) {
+fn draw(w: &World<D2>, img: &mut [[u8; 3]], frame: usize) {
     let stride = W * FRAMES.len();
     let to_world = |x: usize, y: usize| {
         Vec2::new(

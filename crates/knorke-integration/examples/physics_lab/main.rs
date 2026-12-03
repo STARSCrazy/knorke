@@ -3,6 +3,7 @@
 
 mod cup_wall;
 mod elastic;
+mod friction;
 mod liquid_ramps;
 mod scene;
 mod spray_lab;
@@ -16,7 +17,7 @@ use std::{
 };
 
 use elastic::{Lubrication, LubricationSettings};
-use knorke_physics::SlidingFriction;
+use friction::SlidingFriction;
 use scene::{Demo, Lab};
 use view::Perspective;
 
@@ -492,7 +493,7 @@ fn render_spray_scene(
             let visible = scene
                 .lanes
                 .iter()
-                .flat_map(|lane| lane.liquid.drops())
+                .flat_map(|lane| lane.liquid.parcels())
                 .filter(|drop| drop.position.z > 0.12)
                 .count();
             if visible > peak_spray || impact_poster.is_empty() {

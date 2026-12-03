@@ -3,12 +3,12 @@
 
 use knorke_math::{Rot2, Vec2};
 use knorke_observe::NoProbe;
-use knorke_physics::{BodyDesc, BodyHandle, D2, Event, Explosion, Settings, Shape2, World2};
+use knorke_physics::{BodyDesc, BodyHandle, D2, Event, Explosion, Settings, Shape2, World};
 use knorke_types::{EventQueue, Serial, Tick};
 
 const G: Vec2 = Vec2::new(0.0, -10.0);
 
-fn ground(w: &mut World2) -> BodyHandle<D2> {
+fn ground(w: &mut World<D2>) -> BodyHandle<D2> {
     w.insert(&BodyDesc::fixed(Shape2::cuboid(Vec2::new(50.0, 0.5))).at(Vec2::new(0.0, -0.5)))
         .unwrap()
 }
@@ -20,7 +20,7 @@ struct Out {
     tick: u64,
 }
 
-fn run(w: &mut World2, ticks: u64, out: &mut Out) {
+fn run(w: &mut World<D2>, ticks: u64, out: &mut Out) {
     for _ in 0..ticks {
         w.step(Tick(out.tick), &Serial, &mut NoProbe, &mut out.queue);
         out.tick += 1;
@@ -29,7 +29,7 @@ fn run(w: &mut World2, ticks: u64, out: &mut Out) {
 
 #[test]
 fn dropped_box_lands_rests_and_sleeps() {
-    let mut w = World2::new(Settings::new(G));
+    let mut w = World::<D2>::new(Settings::new(G));
     ground(&mut w);
     let b = w
         .insert(&BodyDesc::dynamic(Shape2::cuboid(Vec2::splat(0.5))).at(Vec2::new(0.0, 4.0)))
@@ -63,7 +63,7 @@ fn dropped_box_lands_rests_and_sleeps() {
 
 #[test]
 fn stack_of_ten_boxes_stands() {
-    let mut w = World2::new(Settings::new(G));
+    let mut w = World::<D2>::new(Settings::new(G));
     ground(&mut w);
     let mut boxes = Vec::new();
     for i in 0..10 {
@@ -89,7 +89,7 @@ fn stack_of_ten_boxes_stands() {
 
 #[test]
 fn fast_throw_does_not_tunnel_through_a_thin_wall() {
-    let mut w = World2::new(Settings::new(Vec2::ZERO));
+    let mut w = World::<D2>::new(Settings::new(Vec2::ZERO));
     w.insert(&BodyDesc::fixed(Shape2::cuboid(Vec2::new(0.05, 5.0))).at(Vec2::new(5.0, 0.0)))
         .unwrap();
     // 120 m/s: 2 m per tick, the wall is 0.1 m thick.
@@ -108,7 +108,7 @@ fn fast_throw_does_not_tunnel_through_a_thin_wall() {
 
 #[test]
 fn explosion_scatters_a_stack_and_spins_boxes() {
-    let mut w = World2::new(Settings::new(G));
+    let mut w = World::<D2>::new(Settings::new(G));
     ground(&mut w);
     let mut boxes = Vec::new();
     for i in 0..6 {
@@ -139,7 +139,7 @@ fn explosion_scatters_a_stack_and_spins_boxes() {
 
 #[test]
 fn bouncy_ball_bounces_back_up() {
-    let mut w = World2::new(Settings::new(G));
+    let mut w = World::<D2>::new(Settings::new(G));
     ground(&mut w);
     let b = w
         .insert(
@@ -171,7 +171,7 @@ fn bouncy_ball_bounces_back_up() {
 
 #[test]
 fn top_down_slide_stops_by_damping() {
-    let mut w = World2::new(Settings::new(Vec2::ZERO));
+    let mut w = World::<D2>::new(Settings::new(Vec2::ZERO));
     let b = w
         .insert(
             &BodyDesc::dynamic(Shape2::circle(0.3))
@@ -193,7 +193,7 @@ fn top_down_slide_stops_by_damping() {
 
 #[test]
 fn kinematic_pusher_moves_a_box_and_removed_support_wakes_the_rest() {
-    let mut w = World2::new(Settings::new(G));
+    let mut w = World::<D2>::new(Settings::new(G));
     let floor = ground(&mut w);
     let base = w
         .insert(&BodyDesc::fixed(Shape2::cuboid(Vec2::splat(0.5))).at(Vec2::new(10.0, 0.5)))

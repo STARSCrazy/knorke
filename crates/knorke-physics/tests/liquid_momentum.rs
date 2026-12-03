@@ -1,13 +1,11 @@
 //! Momentum transport, liquid jets and rigid-body displacement.
 
-use knorke_math::{GridFrame, Vec3};
+use knorke_math::{At, GridFrame3, IVec3, Vec3, Voxel};
 use knorke_observe::NoProbe;
-use knorke_physics::liquid::{BodyFilm, JetPulse, Liquid3, Material, Nozzle, Options};
-use knorke_physics::{BodyDesc, Shape3, World3};
+use knorke_physics::liquid::{BodyFilm, JetPulse, Liquid, Material, Nozzle, Options};
+use knorke_physics::{BodyDesc, D3, Shape3, World};
 use knorke_replay::{RecordOptions, Recorder, ReplayHeader, Simulation, seek, verify};
-use knorke_types::{
-    EventQueue, Reader, Seed, Serial, Snapshot, SnapshotBuf, SnapshotError, Tick, restore,
-};
+use knorke_types::{EventQueue, Reader, Seed, Serial, SnapshotBuf, SnapshotError, Tick, restore};
 
 #[test]
 fn steady_moisture_feeds_the_surface_before_any_drop_is_emitted() {
@@ -33,20 +31,24 @@ fn steady_moisture_feeds_the_surface_before_any_drop_is_emitted() {
     let lost = film.dry(0.002, 0.5).unwrap();
     assert!((film.seep(material, 0.002, 0.5).unwrap() - lost).abs() < 1e-8);
     let mut water = basin(material);
-    assert!(water.drops().is_empty());
+    assert!(water.parcels().is_empty());
     let dripped = film
-        .drip(&mut water, Vec3::new(2.5, 0.5, 1.4), Vec3::ZERO, 0.0002)
+        .drip(
+            &mut water,
+            At::new(Vec3::new(2.5, 0.5, 1.4)),
+            Vec3::ZERO,
+            0.0002,
+        )
         .unwrap();
-    assert_eq!(water.drops().len(), 1);
+    assert_eq!(water.parcels().len(), 1);
     assert!((film.volume() + dripped - full).abs() < 1e-8);
 }
 
-fn basin(material: Material) -> Liquid3 {
+fn basin(material: Material) -> Liquid {
     let mut solid = [false; 48];
     solid[..16].fill(true);
-    Liquid3::new(
-        GridFrame::UNIT,
-        -1.0,
+    Liquid::new(
+        GridFrame3::cube(Vec3::new(0.0, 0.0, -1.0), 1.0),
         [8, 2, 3],
         solid,
         material,
@@ -54,21 +56,21 @@ fn basin(material: Material) -> Liquid3 {
     )
     .unwrap()
     .with_inertial_flow()
-    .with_drop_capacity(128)
+    .with_parcel_capacity(128)
 }
 
 #[test]
 fn pressure_head_drives_flow_and_inertia_carries_it_across_the_basin() {
     let mut water = basin(Material::WATER);
     for x in 0..8 {
-        water.pour([x, 0, 1], 0.45).unwrap();
+        water.pour(voxel(x, 0, 1), 0.45).unwrap();
     }
-    water.pour([1, 0, 1], 0.4).unwrap();
+    water.pour(voxel(1, 0, 1), 0.4).unwrap();
     let initial = water.volume();
     for _ in 0..90 {
         water.step(1.0 / 60.0, 9.81).unwrap();
     }
-    assert!(water.velocity_at(Vec3::new(4.5, 0.5, 0.2)).x.abs() > 0.001);
+    assert!(water.velocity_at(At::new(Vec3::new(4.5, 0.5, 0.2))).x.abs() > 0.001);
     assert!((water.volume() - initial).abs() < 1e-5);
 }
 
@@ -77,9 +79,8 @@ fn connected_tanks_equalize_through_a_submerged_covered_passage() {
     let solid = [
         true, true, true, false, false, false, false, true, false, false, true, false,
     ];
-    let mut water = Liquid3::new(
-        GridFrame::UNIT,
-        -1.0,
+    let mut water = Liquid::new(
+        GridFrame3::cube(Vec3::new(0.0, 0.0, -1.0), 1.0),
         [3, 1, 4],
         solid,
         Material::WATER,
@@ -88,15 +89,15 @@ fn connected_tanks_equalize_through_a_submerged_covered_passage() {
     .unwrap()
     .with_inertial_flow();
     for x in 0..3 {
-        water.pour([x, 0, 1], 1.0).unwrap();
+        water.pour(voxel(x, 0, 1), 1.0).unwrap();
     }
-    water.pour([0, 0, 2], 0.8).unwrap();
+    water.pour(voxel(0, 0, 2), 0.8).unwrap();
     let initial = water.volume();
     for _ in 0..420 {
         water.step(1.0 / 60.0, 9.81).unwrap();
     }
-    let left = water.fill([0, 0, 2]).unwrap();
-    let right = water.fill([2, 0, 2]).unwrap();
+    let left = water.fill(voxel(0, 0, 2)).unwrap();
+    let right = water.fill(voxel(2, 0, 2)).unwrap();
     assert!(
         right > 0.35 && (left - right).abs() < 0.06,
         "{left} {right}"
@@ -112,20 +113,23 @@ fn raised_body_keeps_a_film_and_optional_drying_accounts_for_the_water() {
         ..Material::WATER
     };
     let mut wet = basin(material).with_drying(0.01).unwrap();
-    wet.pour([0, 0, 1], 0.02).unwrap();
+    wet.pour(voxel(0, 0, 1), 0.02).unwrap();
     let mut film = BodyFilm::new(1.0).unwrap();
-    film.wet_on(&mut wet, point).unwrap();
+    film.wet_on(&mut wet, At::new(point)).unwrap();
     assert!(film.volume() > 0.0 && (wet.volume() + f64::from(film.volume()) - 0.02).abs() < 1e-6);
-    film.drip(&mut wet, Vec3::new(2.5, 0.5, 1.4), Vec3::ZERO, 0.002)
-        .unwrap();
-    assert!(wet.drops()[0].position.z > 1.0 && film.volume() > 0.0);
+    film.drip(
+        &mut wet,
+        At::new(Vec3::new(2.5, 0.5, 1.4)),
+        Vec3::ZERO,
+        0.002,
+    )
+    .unwrap();
+    assert!(wet.parcels()[0].position.z > 1.0 && film.volume() > 0.0);
     for _ in 0..60 {
         wet.step(1.0 / 60.0, 0.0).unwrap();
     }
-    assert!(wet.evaporated_volume() > 0.0);
-    assert!(
-        (wet.volume() + wet.evaporated_volume() + f64::from(film.volume()) - 0.02).abs() < 1e-6
-    );
+    assert!(wet.evaporated() > 0.0);
+    assert!((wet.volume() + wet.evaporated() + f64::from(film.volume()) - 0.02).abs() < 1e-6);
 }
 
 #[test]
@@ -136,10 +140,10 @@ fn impact_breakup_obeys_viscosity_and_is_conservative_at_full_capacity() {
             ..Material::WATER
         };
         let mut water = basin(material);
-        water.pour([3, 0, 1], 0.6).unwrap();
+        water.pour(voxel(3, 0, 1), 0.6).unwrap();
         for _ in 0..capacity {
             water
-                .emit(knorke_physics::liquid::Drop {
+                .emit(knorke_physics::liquid::Parcel {
                     position: Vec3::new(0.5, 0.5, 1.4),
                     velocity: Vec3::ZERO,
                     volume: 0.001,
@@ -147,7 +151,11 @@ fn impact_breakup_obeys_viscosity_and_is_conservative_at_full_capacity() {
                 .unwrap();
         }
         let before = water.volume();
-        let spray = water.splash(Vec3::new(3.5, 0.5, 0.63), Vec3::new(0.0, 0.0, -4.0), 0.05);
+        let spray = water.splash(
+            At::new(Vec3::new(3.5, 0.5, 0.63)),
+            Vec3::new(0.0, 0.0, -4.0),
+            0.05,
+        );
         assert!((water.volume() - before).abs() < 1e-6);
         spray
     };
@@ -160,14 +168,14 @@ fn gravity_is_a_scene_parameter_for_both_water_flow_and_falling_drops() {
     let run = |gravity| {
         let mut water = basin(Material::WATER);
         water
-            .emit(knorke_physics::liquid::Drop {
+            .emit(knorke_physics::liquid::Parcel {
                 position: Vec3::new(0.5, 0.5, 1.4),
                 velocity: Vec3::ZERO,
                 volume: 0.01,
             })
             .unwrap();
         water.step(0.2, gravity).unwrap();
-        water.drops()[0].position.z
+        water.parcels()[0].position.z
     };
     assert_eq!(run(0.0), 1.4);
     assert!(run(9.81) < run(1.62));
@@ -186,16 +194,16 @@ fn narrow_jet_is_slower_and_breaks_up_less_in_viscous_liquid() {
         let amount = liquid
             .spray(
                 nozzle,
-                Vec3::new(0.5, 0.5, 1.0),
+                At::new(Vec3::new(0.5, 0.5, 1.0)),
                 Vec3::new(0.0, 1.0, 0.0),
                 0.1,
                 0.05,
                 Tick(0),
             )
             .unwrap();
-        let speed = liquid.drops()[0].velocity.length();
+        let speed = liquid.parcels()[0].velocity.length();
         assert!((liquid.volume() - f64::from(amount)).abs() < 1e-7);
-        (amount, speed, liquid.drops().len())
+        (amount, speed, liquid.parcels().len())
     };
     let water = launch(Material::WATER);
     let oil = launch(Material {
@@ -207,16 +215,15 @@ fn narrow_jet_is_slower_and_breaks_up_less_in_viscous_liquid() {
 
 #[test]
 fn prescribed_pulse_keeps_the_unemitted_part_with_its_source() {
-    let mut liquid = Liquid3::new(
-        GridFrame::UNIT,
-        0.0,
+    let mut liquid = Liquid::new(
+        GridFrame3::cube(Vec3::new(0.0, 0.0, 0.0), 1.0),
         [1, 1, 2],
         [false; 2],
         Material::WATER,
         Options::default(),
     )
     .unwrap()
-    .with_drop_capacity(2);
+    .with_parcel_capacity(2);
     let pulse = JetPulse {
         volume: 0.025,
         speed: 2.5,
@@ -226,13 +233,13 @@ fn prescribed_pulse_keeps_the_unemitted_part_with_its_source() {
     let amount = liquid
         .emit_jet(
             pulse,
-            Vec3::new(0.5, 0.5, 0.8),
+            At::new(Vec3::new(0.5, 0.5, 0.8)),
             Vec3::new(1.0, 0.0, 0.0),
             Tick(2),
         )
         .unwrap();
     assert!((amount - 0.01).abs() < 1e-7);
-    assert_eq!(liquid.drops().len(), 2);
+    assert_eq!(liquid.parcels().len(), 2);
     assert!((liquid.volume() - f64::from(amount)).abs() < 1e-7);
 }
 
@@ -241,11 +248,11 @@ fn falling_body_displaces_water_and_sheds_airborne_spray() {
     let mut water = basin(Material::WATER);
     for x in 0..8 {
         for y in 0..2 {
-            water.pour([x, y, 1], 0.68).unwrap();
+            water.pour(voxel(x, y, 1), 0.68).unwrap();
         }
     }
     let before = water.volume();
-    let mut world = World3::default();
+    let mut world = World::<D3>::default();
     world
         .insert(
             &BodyDesc::dynamic(Shape3::sphere(0.48))
@@ -257,11 +264,16 @@ fn falling_body_displaces_water_and_sheds_airborne_spray() {
     let mut events = EventQueue::new();
     for tick in 0..28 {
         world
-            .step_with_liquid_volume(&mut water, Tick(tick), &Serial, &mut NoProbe, &mut events)
+            .step_with_liquid(&mut water, Tick(tick), &Serial, &mut NoProbe, &mut events)
             .unwrap();
     }
-    assert!(water.velocity_at(Vec3::new(4.5, 0.5, 0.2)).length() > 0.001);
-    assert!(!water.drops().is_empty());
+    assert!(
+        water
+            .velocity_at(At::new(Vec3::new(4.5, 0.5, 0.2)))
+            .length()
+            > 0.001
+    );
+    assert!(!water.parcels().is_empty());
     assert!((water.volume() - before).abs() < 1e-5);
 }
 
@@ -270,17 +282,17 @@ fn sub_voxel_cup_walls_still_displace_water() {
     let mut water = basin(Material::WATER);
     for x in 0..8 {
         for y in 0..2 {
-            water.pour([x, y, 1], 1.0).unwrap();
+            water.pour(voxel(x, y, 1), 1.0).unwrap();
         }
     }
     let before = water.volume();
-    let mut world = World3::default();
+    let mut world = World::<D3>::default();
     let shape = knorke_physics::CupShape::new(0.15, 0.18, 0.02).unwrap();
     world
         .insert(&BodyDesc::kinematic(Shape3::Cup(shape)).at(Vec3::new(3.5, 0.5, 0.52)))
         .unwrap();
     world
-        .step_with_liquid_volume(
+        .step_with_liquid(
             &mut water,
             Tick(0),
             &Serial,
@@ -288,11 +300,11 @@ fn sub_voxel_cup_walls_still_displace_water() {
             &mut EventQueue::new(),
         )
         .unwrap();
-    assert!(water.fill([3, 0, 2]).unwrap() > 0.001);
+    assert!(water.fill(voxel(3, 0, 2)).unwrap() > 0.001);
     assert!((water.volume() - before).abs() < 1e-5);
 }
 
-struct PressureScene(Liquid3);
+struct PressureScene(Liquid);
 
 impl PressureScene {
     fn new() -> Self {
@@ -321,23 +333,16 @@ impl Simulation for PressureScene {
 
     fn step(&mut self, _: Tick, volumes: &[f32]) {
         for &volume in volumes {
-            self.0.pour([1, 0, 1], volume).unwrap();
+            self.0.pour(voxel(1, 0, 1), volume).unwrap();
         }
         self.0.step(1.0 / 60.0, 9.81).unwrap();
     }
 }
 
 #[test]
-fn inertial_and_drying_state_replays_and_loads_v1_snapshots() {
+fn inertial_and_drying_state_replays() {
     let mut scene = PressureScene::new();
-    let mut old = SnapshotBuf::new();
-    let mut fills = [0.0f32; 48];
-    fills[17] = 0.3;
-    old.write_section(Liquid3::ID, 1, |writer| {
-        writer.put_slice(&fills);
-        writer.put_len(0);
-    });
-    scene.restore(old.bytes()).unwrap();
+    scene.0.pour(voxel(1, 0, 1), 0.3).unwrap();
     let mut recorder = Recorder::start(
         &scene,
         Tick(0),
@@ -355,10 +360,14 @@ fn inertial_and_drying_state_replays_and_loads_v1_snapshots() {
         let commands = if tick == 16 { &[0.2][..] } else { &[][..] };
         recorder.step(&mut scene, Tick(tick), commands);
     }
-    assert!(scene.0.evaporated_volume() > 0.0);
+    assert!(scene.0.evaporated() > 0.0);
     let log = recorder.into_log();
     let mut restored = PressureScene::new();
     assert_eq!(verify(&mut restored, &log).unwrap().ticks, 65);
     seek(&mut restored, &log, Tick(65)).unwrap();
     assert_eq!(scene.bytes().bytes(), restored.bytes().bytes());
+}
+
+fn voxel(x: i32, y: i32, z: i32) -> At<Voxel, IVec3> {
+    At::new(IVec3::new(x, y, z))
 }

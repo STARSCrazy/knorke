@@ -1,10 +1,12 @@
-//! One-dimensional Coulomb friction for driven contact, for example along a slide.
+//! One-dimensional Coulomb friction for driven contact along a slide, used by the elastic
+//! demos. Moved here from `knorke-physics` (2026-12-03): the rigid-body solver has its own
+//! contact friction; this model only drives the lab's one-axis insertion scenes.
 
 use knorke_math::det;
 
 /// Static and kinetic Coulomb coefficients for one sliding contact pair.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SlidingFriction {
+pub(super) struct SlidingFriction {
     static_coefficient: f32,
     kinetic_coefficient: f32,
 }
@@ -12,7 +14,7 @@ pub struct SlidingFriction {
 impl SlidingFriction {
     /// Returns `None` unless both coefficients are finite and
     /// `0 <= kinetic_coefficient <= static_coefficient`.
-    pub fn new(static_coefficient: f32, kinetic_coefficient: f32) -> Option<Self> {
+    pub(super) fn new(static_coefficient: f32, kinetic_coefficient: f32) -> Option<Self> {
         (static_coefficient.is_finite()
             && kinetic_coefficient.is_finite()
             && kinetic_coefficient >= 0.0
@@ -28,7 +30,7 @@ impl SlidingFriction {
     /// impulse divided by the sliding mass, in the same units as velocity.
     /// At rest, static friction can cancel the drive. In motion, kinetic
     /// friction opposes the resulting motion and can bring it to rest.
-    pub fn step(self, velocity: f32, drive_delta: f32, normal_delta: f32) -> f32 {
+    pub(super) fn step(self, velocity: f32, drive_delta: f32, normal_delta: f32) -> f32 {
         let driven = velocity + drive_delta;
         if velocity == 0.0 && driven.abs() <= self.static_coefficient * normal_delta {
             return 0.0;

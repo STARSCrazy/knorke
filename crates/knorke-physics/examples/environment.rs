@@ -2,8 +2,8 @@
 
 use knorke_math::Vec3;
 use knorke_physics::{
-    BodyDesc, Explosion, Laser, PressureWave, QueryFilter, Settings, Shape3, ThermalBody,
-    ThermalZone, Wind, World3,
+    BodyDesc, D3, Explosion, Laser, PressureWave, QueryFilter, Settings, Shape3, ThermalBody,
+    ThermalZone, Wind, World,
 };
 
 fn main() {
@@ -18,7 +18,7 @@ fn main() {
         ("Ventilator", Wind::jet(origin, aim * 14.0, 7.0, 0.55, 1.75)),
         ("Jetstream", Wind::jet(origin, aim * 45.0, 40.0, 0.5, 0.5)),
     ] {
-        let mut world = World3::new(settings);
+        let mut world = World::<D3>::new(settings);
         let marker = world
             .insert(&BodyDesc::dynamic(Shape3::sphere(0.25)).at(sample))
             .unwrap();
@@ -43,7 +43,7 @@ fn main() {
     zone.exchange_at(sample, &mut target, 1.0);
     println!("Kältezone    {:.2} K", target.kelvin());
 
-    let mut world = World3::new(settings);
+    let mut world = World::<D3>::new(settings);
     let shield = world
         .insert(&BodyDesc::fixed(Shape3::cuboid(Vec3::splat(0.4))).at(aim * 2.0))
         .unwrap();

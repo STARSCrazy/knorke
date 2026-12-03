@@ -5,7 +5,7 @@ use knorke_math::{Quat, Vec3};
 use knorke_observe::NoProbe;
 use knorke_physics::{
     Axis3, BodyDesc, BodyHandle, CharacterSettings, D3, Event, Explosion, JointDesc, JointHandle,
-    QueryFilter, Settings, Shape3, Spring, World3,
+    QueryFilter, Settings, Shape3, Spring, World,
 };
 use knorke_types::{EventCursor, EventQueue, Serial, Tick};
 
@@ -160,7 +160,7 @@ impl Demo {
 
 pub(super) struct Lab {
     pub(super) demo: Demo,
-    pub(super) world: World3,
+    pub(super) world: World,
     pub(super) tick: u64,
     pub(super) elastic: Option<Elastic>,
     pub(super) links: Vec<(Body, Vec3, usize)>,
@@ -195,7 +195,7 @@ impl Lab {
         let events = EventQueue::default();
         let mut lab = Self {
             demo,
-            world: World3::new(Settings::new(gravity)),
+            world: World::<D3>::new(Settings::new(gravity)),
             tick: 0,
             elastic: match demo {
                 Demo::RubberBand => Some(Elastic::new(false, Tool::Point)),

@@ -12,7 +12,7 @@ use knorke_physics::invariants::{
 };
 use knorke_physics::{
     Axis3, BodyDesc, BodyHandle, Command, D2, D3, Dim, Event, Explosion, JointDesc, JointHandle,
-    PressureWave, Settings, Shape2, Shape3, Wind, World, World2, World3,
+    PressureWave, Settings, Shape2, Shape3, Wind, World,
 };
 use knorke_replay::{RecordOptions, Recorder, ReplayHeader, Simulation, seek, verify};
 use knorke_types::Handle;
@@ -72,7 +72,7 @@ fn rnd(t: u64, k: u64) -> f32 {
 }
 
 impl Scenario for D2 {
-    fn ground(w: &mut World2) {
+    fn ground(w: &mut World<D2>) {
         w.insert(&BodyDesc::fixed(Shape2::cuboid(Vec2::new(20.0, 0.5))).at(Vec2::new(0.0, -0.5)))
             .unwrap();
         for x in [-8.0, 8.0] {
@@ -126,7 +126,7 @@ impl Scenario for D2 {
 }
 
 impl Scenario for D3 {
-    fn ground(w: &mut World3) {
+    fn ground(w: &mut World) {
         w.insert(
             &BodyDesc::fixed(Shape3::cuboid(Vec3::new(20.0, 20.0, 0.5)))
                 .at(Vec3::new(0.0, 0.0, -0.5)),
@@ -460,11 +460,11 @@ fn restore_rejects_broken_contacts() {
     );
     broken[a_at..a_at + 4].copy_from_slice(&b);
     broken[a_at + 4..a_at + 8].copy_from_slice(&a);
-    let mut w = World2::new(Settings::new(Vec2::ZERO));
+    let mut w = World::<D2>::new(Settings::new(Vec2::ZERO));
     let err = w.restore(1, &mut Reader::new(&broken)).unwrap_err();
     assert!(matches!(err, SnapshotError::Invalid(m) if m.starts_with("knorke.physics")));
     // The intact copy restores.
-    let mut w = World2::new(Settings::new(Vec2::ZERO));
+    let mut w = World::<D2>::new(Settings::new(Vec2::ZERO));
     w.restore(1, &mut Reader::new(&bytes)).unwrap();
     assert_eq!(w.len(), sim.world.len());
 }

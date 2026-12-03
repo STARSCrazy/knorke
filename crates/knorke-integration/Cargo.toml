@@ -70,6 +70,16 @@ required-features = ["ai"]
 [[example]]
 name = "physics_lab"
 required-features = ["physics", "pixel"]
+# Runs the example's unit tests (sliding friction) with `cargo test`.
+test = true
+
+[[example]]
+name = "liquid"
+required-features = ["physics", "pixel"]
+
+[[example]]
+name = "liquid_heightfield"
+required-features = ["physics", "pixel"]
 
 [dev-dependencies]
 knorke-observe = { workspace = true }

@@ -5,7 +5,7 @@ use knorke_math::{GridFrame, Quat, Rot2, Vec2, Vec3, det};
 use knorke_observe::NoProbe;
 use knorke_physics::{
     Axis3, BodyDesc, BodyHandle, CharacterSettings, D2, D3, Event, Explosion, JointDesc, Pose,
-    QueryFilter, Settings, Shape2, Shape3, World, World2, World3,
+    QueryFilter, Settings, Shape2, Shape3, World,
 };
 use knorke_types::{EventQueue, Serial, Tick};
 
@@ -33,12 +33,12 @@ impl<D: knorke_physics::Dim> Run<D> {
     }
 }
 
-fn floor2(w: &mut World2) -> BodyHandle<D2> {
+fn floor2(w: &mut World<D2>) -> BodyHandle<D2> {
     w.insert(&BodyDesc::fixed(Shape2::cuboid(Vec2::new(20.0, 0.5))).at(Vec2::new(0.0, -0.5)))
         .unwrap()
 }
 
-fn floor3(w: &mut World3) -> BodyHandle<D3> {
+fn floor3(w: &mut World) -> BodyHandle<D3> {
     w.insert(
         &BodyDesc::fixed(Shape3::cuboid(Vec3::new(20.0, 20.0, 0.5))).at(Vec3::new(0.0, 0.0, -0.5)),
     )
@@ -47,7 +47,7 @@ fn floor3(w: &mut World3) -> BodyHandle<D3> {
 
 #[test]
 fn raycast_finds_the_nearest_body_and_its_normal() {
-    let mut w = World2::new(Settings::new(G2));
+    let mut w = World::<D2>::new(Settings::new(G2));
     let near = w
         .insert(&BodyDesc::fixed(Shape2::cuboid(Vec2::splat(0.5))).at(Vec2::new(3.0, 0.0)))
         .unwrap();
@@ -79,7 +79,7 @@ fn raycast_finds_the_nearest_body_and_its_normal() {
         .unwrap();
     assert_eq!((inside.body, inside.t), (near, 0.0));
 
-    let mut w3 = World3::new(Settings::new(G3));
+    let mut w3 = World::<D3>::new(Settings::new(G3));
     let q = Quat::from_axis_angle(UP3, core::f32::consts::FRAC_PI_4);
     let cube = w3
         .insert(
@@ -119,7 +119,7 @@ fn raycast_finds_the_nearest_body_and_its_normal() {
 
 #[test]
 fn shape_cast_and_overlap() {
-    let mut w = World2::new(Settings::new(G2));
+    let mut w = World::<D2>::new(Settings::new(G2));
     let wall = w
         .insert(&BodyDesc::fixed(Shape2::cuboid(Vec2::new(0.5, 3.0))).at(Vec2::new(5.0, 0.0)))
         .unwrap();
@@ -138,7 +138,7 @@ fn shape_cast_and_overlap() {
     assert!((hit.t - 4.0).abs() < 1e-3, "{hit:?}");
     assert!(hit.point.abs_diff_eq(Vec2::new(4.5, 0.0), 1e-3), "{hit:?}");
 
-    let mut w3 = World3::new(Settings::new(G3));
+    let mut w3 = World::<D3>::new(Settings::new(G3));
     let mut boxes = Vec::new();
     for x in [0.0, 1.5, 3.0] {
         boxes.push(
@@ -170,7 +170,7 @@ fn shape_cast_and_overlap() {
 
 #[test]
 fn sensor_reports_entering_and_leaving_without_stopping() {
-    let mut w = World2::new(Settings::new(G2));
+    let mut w = World::<D2>::new(Settings::new(G2));
     floor2(&mut w);
     let zone = w
         .insert(
@@ -230,7 +230,7 @@ fn sensor_reports_entering_and_leaving_without_stopping() {
 
 #[test]
 fn bullet_fast_ball_stops_at_a_thin_plate_in_3d() {
-    let mut w = World3::new(Settings::new(Vec3::ZERO));
+    let mut w = World::<D3>::new(Settings::new(Vec3::ZERO));
     w.insert(
         &BodyDesc::fixed(Shape3::cuboid(Vec3::new(0.01, 3.0, 3.0))).at(Vec3::new(10.0, 0.0, 0.0)),
     )
@@ -250,7 +250,7 @@ fn bullet_fast_ball_stops_at_a_thin_plate_in_3d() {
 
 #[test]
 fn character_walks_slides_and_steps() {
-    let mut w = World2::new(Settings::new(G2));
+    let mut w = World::<D2>::new(Settings::new(G2));
     floor2(&mut w);
     // A wall at x = 5 and a low step at x = -3 (0.2 high).
     w.insert(&BodyDesc::fixed(Shape2::cuboid(Vec2::new(0.5, 2.0))).at(Vec2::new(5.5, 2.0)))
@@ -307,7 +307,7 @@ fn character_walks_slides_and_steps() {
 
 #[test]
 fn character_slides_along_a_wall_in_3d() {
-    let mut w = World3::new(Settings::new(G3));
+    let mut w = World::<D3>::new(Settings::new(G3));
     floor3(&mut w);
     w.insert(
         &BodyDesc::fixed(Shape3::cuboid(Vec3::new(0.5, 10.0, 2.0))).at(Vec3::new(2.5, 0.0, 2.0)),
@@ -335,7 +335,7 @@ fn character_slides_along_a_wall_in_3d() {
 
 #[test]
 fn grab_carries_and_throws_a_crate() {
-    let mut w = World3::new(Settings::new(G3));
+    let mut w = World::<D3>::new(Settings::new(G3));
     floor3(&mut w);
     let crate_ = w
         .insert(&BodyDesc::dynamic(Shape3::cuboid(Vec3::splat(0.25))).at(Vec3::new(0.0, 0.0, 0.25)))
@@ -382,7 +382,7 @@ fn grab_carries_and_throws_a_crate() {
 
 #[test]
 fn rope_rod_and_spring() {
-    let mut w = World2::new(Settings::new(G2));
+    let mut w = World::<D2>::new(Settings::new(G2));
     let anchor = Vec2::new(0.0, 5.0);
     let bob = w
         .insert(&BodyDesc::dynamic(Shape2::circle(0.2)).at(Vec2::new(2.0, 5.0)))
@@ -440,7 +440,7 @@ fn pose_interpolation_and_grid_walls() {
     assert!((m.rotation.angle() - 0.5).abs() < 1e-5);
 
     // An L of walls: 6 cells wide bottom row, 3 cells high left column.
-    let mut w = World2::new(Settings::new(G2));
+    let mut w = World::<D2>::new(Settings::new(G2));
     let solid = |[x, y]: [i32; 2]| y == 0 || (x == 0 && y < 3);
     let mut out = Vec::new();
     w.insert_cells(
@@ -462,7 +462,7 @@ fn pose_interpolation_and_grid_walls() {
 
 #[test]
 fn wall_shields_from_a_blast_when_occlusion_is_on() {
-    let mut w = World2::new(Settings::new(Vec2::ZERO));
+    let mut w = World::<D2>::new(Settings::new(Vec2::ZERO));
     w.insert(&BodyDesc::fixed(Shape2::cuboid(Vec2::new(0.2, 2.0))).at(Vec2::new(2.0, 0.0)))
         .unwrap();
     let behind = w

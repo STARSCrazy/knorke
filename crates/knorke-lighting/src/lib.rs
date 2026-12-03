@@ -13,6 +13,9 @@
 //! length; the result is bit-identical for every executor and thread count. No threads, no
 //! clocks: time comes in as seconds from the host ([`LightScene::set_time`]).
 //!
+//! [`optics`] holds the CPU reference for transparent media (refraction, Fresnel, Beer
+//! attenuation, fog, caustics); liquid simulation in `knorke-physics` stays free of it.
+//!
 //! The GPU path (Rust rewrite of Chiaro, plan section 5) is planned to join this crate later and
 //! take the same kind of inputs as textures instead of slices (ADR 0002).
 //!
@@ -25,6 +28,7 @@
 
 mod math;
 mod model;
+pub mod optics;
 mod scene;
 mod shadow;
 mod textures;

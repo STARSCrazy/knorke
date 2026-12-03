@@ -8,7 +8,7 @@ use knorke_contract_tests::counting_alloc::{Counting, allocations};
 use knorke_contract_tests::physics_scene::{pile_2d, shake_2d, shake_3d, yard_3d};
 use knorke_math::{Rot2, Vec2, Vec3};
 use knorke_observe::NoProbe;
-use knorke_physics::{BodyDesc, CharacterSettings, Explosion, QueryFilter, Shape2};
+use knorke_physics::{BodyDesc, CharacterSettings, D2, Explosion, QueryFilter, Shape2, World};
 use knorke_types::{EventQueue, Reader, Serial, SnapshotBuf, Tick, restore};
 
 #[global_allocator]
@@ -28,10 +28,7 @@ fn physics_steady_state_allocates_nothing() {
     let mut buf = SnapshotBuf::new();
     let blast = Explosion::new(Vec2::new(0.0, 0.5), 6.0, 3.0);
     let mut tick = 0u64;
-    let mut run = |w2: &mut knorke_physics::World2,
-                   w3: &mut knorke_physics::World3,
-                   buf: &mut SnapshotBuf,
-                   ticks: u64| {
+    let mut run = |w2: &mut World<D2>, w3: &mut World, buf: &mut SnapshotBuf, ticks: u64| {
         for _ in 0..ticks {
             if tick % 120 == 60 {
                 w2.explode(&blast);

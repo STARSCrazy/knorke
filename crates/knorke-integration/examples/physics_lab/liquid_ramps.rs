@@ -1,9 +1,9 @@
 //! Three independent 3D ramp lanes driven by the same repeatable push sequence.
 
-use knorke_math::{GridFrame, Quat, Vec2, Vec3, det};
+use knorke_math::{GridFrame3, Quat, Vec3, det};
 use knorke_observe::NoProbe;
-use knorke_physics::liquid::{Drop, Liquid3, Material, Options, Reservoir};
-use knorke_physics::{BodyDesc, BodyHandle, D3, Settings, Shape3, World3};
+use knorke_physics::liquid::{Liquid, Material, Options, Parcel, Reservoir};
+use knorke_physics::{BodyDesc, BodyHandle, D3, Settings, Shape3, World};
 use knorke_types::{EventQueue, Serial, Tick};
 
 pub(super) const NAMES: [[&str; 3]; 2] = [
@@ -46,9 +46,9 @@ fn materials(group: usize) -> [Material; 3] {
 }
 
 pub(super) struct Lane {
-    pub(super) liquid: Liquid3,
+    pub(super) liquid: Liquid,
     reservoir: Reservoir,
-    world: World3,
+    world: World,
     cube: BodyHandle<D3>,
     events: EventQueue<knorke_physics::Event<D3>>,
     pending: f32,
@@ -56,7 +56,7 @@ pub(super) struct Lane {
     wet_travel: f32,
 }
 
-fn fresh_cube(world: &mut World3) -> BodyHandle<D3> {
+fn fresh_cube(world: &mut World) -> BodyHandle<D3> {
     world
         .insert(
             &BodyDesc::dynamic(Shape3::cuboid(Vec3::new(CUBE, CUBE, CUBE)))
@@ -72,17 +72,16 @@ impl Lane {
         let [nx, ny, nz] = SIZE;
         let mut walls = vec![false; nx * ny * nz];
         walls[..nx * ny].fill(true);
-        let liquid = Liquid3::new(
-            GridFrame::square(Vec2::new(0.0, -CELL * ny as f32 * 0.5), CELL),
-            -CELL,
+        let liquid = Liquid::new(
+            GridFrame3::cube(Vec3::new(0.0, -CELL * ny as f32 * 0.5, -CELL), CELL),
             SIZE,
             &walls,
             material,
             Options::default(),
         )
         .unwrap()
-        .with_drop_capacity((INITIAL / DROP) as usize + 2);
-        let mut world = World3::new(Settings::new(GRAVITY));
+        .with_parcel_capacity((INITIAL / DROP) as usize + 2);
+        let mut world = World::<D3>::new(Settings::new(GRAVITY));
         let half = Vec3::new(nx as f32 * CELL * 0.5, ny as f32 * CELL * 0.5, 0.07);
         world
             .insert(
@@ -125,9 +124,9 @@ impl Lane {
             if self.pending >= DROP {
                 let emitted = self
                     .reservoir
-                    .release_drop_into_volume(
+                    .release(
                         &mut self.liquid,
-                        Drop {
+                        Parcel {
                             position: OUTLET,
                             velocity: Vec3::new(0.13, 0.0, -0.15),
                             volume: DROP,
@@ -138,7 +137,7 @@ impl Lane {
             }
         }
         self.world
-            .step_with_liquid_volume(
+            .step_with_liquid(
                 &mut self.liquid,
                 Tick(tick),
                 &Serial,
