@@ -5,11 +5,16 @@ use alloc::{vec, vec::Vec};
 use knorke_math::{At, GridFrame, Vec2, Vec3, det};
 use knorke_types::{Column, Diagnostic, Reader, Snapshot, SnapshotError, Writer};
 
+mod impact;
+mod transport;
+use transport::Momentum;
+
 /// A rectangular volume of equal cubic cells, indexed X first, then Y, then Z.
 /// Static solid cells can form shelves, pipes and overhangs. Each fluid cell
 /// stores a fill fraction at constant density. Gravity settles fractions
 /// downwards and horizontal exchange approximates pressure equalization.
-/// There is no velocity field, so free fall and waves are approximated.
+/// The optional momentum mode stores face velocities and approximates
+/// hydrostatic pressure, inertial flow and displacement by moving bodies.
 pub struct Liquid3 {
     frame: GridFrame,
     origin_z: f32,
@@ -21,6 +26,10 @@ pub struct Liquid3 {
     drop_scratch: Vec<Drop>,
     material: Material,
     options: Options,
+    momentum: Option<Momentum>,
+    drying_rate: f32,
+    evaporated: f64,
+    impact_spray: bool,
 }
 
 impl Liquid3 {
@@ -65,7 +74,69 @@ impl Liquid3 {
             drop_scratch: Vec::new(),
             material,
             options,
+            momentum: None,
+            drying_rate: 0.0,
+            evaporated: 0.0,
+            impact_spray: true,
         })
+    }
+
+    /// Enables inertial transport and rigid-body displacement. Allocates the
+    /// face velocities and pressure scratch once, at scene setup.
+    pub fn with_inertial_flow(mut self) -> Self {
+        self.momentum = Some(Momentum::new(self.fill.len()));
+        self
+    }
+
+    /// Controls automatic dressing of impacts with airborne spray in
+    /// inertial domains. Pressure impulses still propagate when disabled.
+    pub fn with_impact_spray(mut self, enabled: bool) -> Self {
+        self.impact_spray = enabled;
+        self
+    }
+
+    /// Enables evaporation at a depth per second on exposed liquid surfaces.
+    /// Zero disables drying. Evaporated volume is tracked separately.
+    pub fn with_drying(mut self, rate: f32) -> Result<Self, Diagnostic> {
+        if !amount(rate) {
+            return Err(invalid("knorke.physics: invalid 3D drying rate"));
+        }
+        self.drying_rate = rate;
+        Ok(self)
+    }
+
+    /// Cumulative water removed by drying, in cubic world units.
+    pub fn evaporated_volume(&self) -> f64 {
+        self.evaporated
+    }
+
+    /// Approximate velocity from adjacent grid faces at a world point.
+    pub fn velocity_at(&self, position: Vec3) -> Vec3 {
+        let Some(momentum) = &self.momentum else {
+            return Vec3::ZERO;
+        };
+        let Some((cell, _)) = self.point(position) else {
+            return Vec3::ZERO;
+        };
+        let Some(index) = self.index(cell) else {
+            return Vec3::ZERO;
+        };
+        momentum.sample(index, cell, self.size)
+    }
+
+    pub(super) fn viscosity_enabled(&self) -> bool {
+        self.options.viscosity
+    }
+
+    pub(super) fn adhesion_depth(&self) -> f32 {
+        if self.options.wetting {
+            self.material.adhesion
+        } else {
+            0.0
+        }
+    }
+    pub(super) fn free_drop_slots(&self) -> usize {
+        self.drops.capacity() - self.drops.len()
     }
 
     /// Reserves an airborne parcel pool at scene setup. Zero keeps voxel-only
@@ -234,6 +305,14 @@ impl Liquid3 {
         self.change(cell, volume, false)
     }
 
+    /// Removes up to the requested volume from the open voxel at a world point.
+    pub fn drain_at(&mut self, position: Vec3, volume: f32) -> Result<f32, Diagnostic> {
+        let (cell, _) = self
+            .point(position)
+            .ok_or_else(|| invalid("knorke.physics: drain outside liquid volume"))?;
+        self.drain(cell, volume)
+    }
+
     fn change(&mut self, cell: [usize; 3], volume: f32, add: bool) -> Result<f32, Diagnostic> {
         let index = self
             .index(cell)
@@ -302,7 +381,10 @@ impl Liquid3 {
                 self.step_drops(dt / f32::from(substeps), gravity);
             }
         }
-        if gravity == 0.0 || !self.options.flow {
+        if self.drying_rate > 0.0 {
+            self.dry(dt);
+        }
+        if !self.options.flow || (gravity == 0.0 && self.momentum.is_none()) {
             return Ok(());
         }
         let [w, h, _] = self.size;
@@ -316,13 +398,49 @@ impl Liquid3 {
             1.0
         };
         let rate = rate * mobility;
+        if let Some(momentum) = &mut self.momentum {
+            momentum.commit_occupancy();
+        }
         for upper in plane..self.fill.len() {
             let lower = upper - plane;
             if !self.solid[lower] {
-                let transfer = det::min(self.fill[upper] * rate, 1.0 - self.fill[lower]);
+                let occupied = self.momentum.as_ref().map_or(0.0, |m| m.occupied(lower));
+                let room = det::max(1.0 - self.fill[lower] - occupied, 0.0);
+                let transfer = if let Some(momentum) = &mut self.momentum {
+                    momentum.fall(
+                        lower,
+                        self.fill[upper],
+                        room,
+                        self.frame.cell_size.x,
+                        dt,
+                        gravity,
+                        mobility,
+                    )
+                } else {
+                    det::min(self.fill[upper] * rate, room)
+                };
                 self.fill[upper] -= transfer;
                 self.fill[lower] += transfer;
             }
+        }
+        let adhesion = self.adhesion_depth();
+        if let Some(momentum) = &mut self.momentum {
+            momentum.advance(
+                self.size,
+                &self.solid,
+                &mut self.fill,
+                self.frame.cell_size.x,
+                dt,
+                gravity,
+                mobility,
+                adhesion,
+                if self.options.capillarity {
+                    self.material.surface_tension
+                } else {
+                    0.0
+                },
+            );
+            return Ok(());
         }
         self.delta.fill(0.0);
         for i in 0..self.fill.len() {
@@ -339,60 +457,20 @@ impl Liquid3 {
         Ok(())
     }
 
-    fn step_drops(&mut self, dt: f32, gravity: f32) {
-        let limit = 0.45 * self.frame.cell_size.x;
-        let volume = self.cell_volume();
-        let mut kept = 0;
-        for i in 0..self.drops.len() {
-            let mut drop = self.drops[i];
-            drop.velocity.z = (drop.velocity.z - gravity * dt).clamp(-super::LIMIT, super::LIMIT);
-            // Clamp displacement so a parcel cannot skip a whole solid voxel.
-            let d = drop.velocity * dt;
-            let delta = Vec3::new(
-                d.x.clamp(-limit, limit),
-                d.y.clamp(-limit, limit),
-                d.z.clamp(-limit, limit),
-            );
-            let next = drop.position + delta;
-            let cell = self
-                .point(next)
-                .and_then(|(cell, _)| self.index(cell))
-                .filter(|&i| !self.solid[i]);
-            if cell.is_some() && !self.contains(next) {
-                drop.position = next;
-            } else {
-                let previous = self
-                    .point(drop.position)
-                    .and_then(|(cell, _)| self.index(cell))
-                    .expect("drop starts in the liquid domain");
-                let index = cell.unwrap_or(previous);
-                drop.volume = self.deposit_drop(index, drop.volume, volume);
-                if drop.volume > 0.0 && previous != index {
-                    // A saturated impact cell displaces the remainder into the
-                    // free cell the approaching parcel just passed through.
-                    drop.volume = self.deposit_drop(previous, drop.volume, volume);
-                }
-                if drop.volume == 0.0 {
-                    continue;
-                }
-                drop.velocity = Vec3::ZERO;
+    fn dry(&mut self, dt: f32) {
+        let plane = self.size[0] * self.size[1];
+        let fraction = self.drying_rate * dt / self.frame.cell_size.x;
+        let mut removed = 0.0;
+        for i in 0..self.fill.len() {
+            if i + plane < self.fill.len() && (self.solid[i + plane] || self.fill[i + plane] > 0.0)
+            {
+                continue;
             }
-            self.drops[kept] = drop;
-            kept += 1;
+            let old = self.fill[i];
+            self.fill[i] = det::max(old - fraction, 0.0);
+            removed += f64::from(old - self.fill[i]);
         }
-        self.drops.truncate(kept);
-    }
-
-    fn deposit_drop(&mut self, index: usize, volume: f32, cell_volume: f64) -> f32 {
-        let old = self.fill[index];
-        let free = f64::from(1.0 - old) * cell_volume;
-        let next = (old + (f64::from(volume) / cell_volume) as f32).clamp(0.0, 1.0);
-        self.fill[index] = next;
-        if f64::from(volume) <= free {
-            0.0
-        } else {
-            det::max(volume - (f64::from(next - old) * cell_volume) as f32, 0.0)
-        }
+        self.evaporated += removed * self.cell_volume();
     }
 
     fn supported(&self, index: usize, plane: usize) -> bool {
@@ -454,6 +532,17 @@ impl Liquid3 {
 }
 
 impl CoupledLiquid for Liquid3 {
+    fn prepare_bodies(&mut self) -> bool {
+        if let Some(momentum) = &mut self.momentum {
+            momentum.begin();
+            true
+        } else {
+            false
+        }
+    }
+    fn displace(&mut self, body: &crate::Body<crate::D3>, dt: f32) {
+        self.displace_body(body, dt);
+    }
     fn advance(&mut self, dt: f32, gravity: f32) -> Result<(), Diagnostic> {
         self.step(dt, gravity)
     }
@@ -476,7 +565,7 @@ impl CoupledLiquid for Liquid3 {
         let drag = if self.options.viscosity && wet != 0 {
             let viscosity = self.material.viscosity / self.material.density;
             let strength = body.mass() * (dt * immersed * (1.0 + viscosity)).clamp(0.0, 1.0);
-            body.linear_velocity() * -strength
+            (self.velocity_at(body.position()) - body.linear_velocity()) * strength
         } else {
             Vec3::ZERO
         };
@@ -514,7 +603,7 @@ impl CoupledLiquid for Liquid3 {
 
 impl Snapshot for Liquid3 {
     const ID: &'static str = "knorke.physics.liquid3";
-    const VERSION: u16 = 1;
+    const VERSION: u16 = 2;
 
     fn save(&self, writer: &mut Writer<'_>) {
         writer.put_slice(&self.fill);
@@ -524,9 +613,14 @@ impl Snapshot for Liquid3 {
             writer.put(&drop.velocity);
             writer.put(&drop.volume);
         }
+        writer.put(&self.evaporated);
+        writer.put(&self.momentum.is_some());
+        if let Some(momentum) = &self.momentum {
+            momentum.save(writer);
+        }
     }
 
-    fn restore(&mut self, _version: u16, reader: &mut Reader<'_>) -> Result<(), SnapshotError> {
+    fn restore(&mut self, version: u16, reader: &mut Reader<'_>) -> Result<(), SnapshotError> {
         let error = SnapshotError::Invalid("knorke.physics: invalid 3D liquid snapshot");
         if reader.get_len()? != self.fill.len() {
             return Err(error);
@@ -553,11 +647,33 @@ impl Snapshot for Liquid3 {
             }
             self.drop_scratch.push(drop);
         }
+        if !(1..=2).contains(&version) {
+            return Err(error);
+        }
+        let evaporated = if version >= 2 {
+            reader.get::<f64>()?
+        } else {
+            0.0
+        };
+        if !evaporated.is_finite() || evaporated < 0.0 {
+            return Err(error);
+        }
+        if version >= 2 && reader.get::<bool>()? {
+            let Some(momentum) = &mut self.momentum else {
+                return Err(error);
+            };
+            momentum.read(reader)?;
+        } else if reader.remaining() == 0
+            && let Some(momentum) = &mut self.momentum
+        {
+            momentum.clear();
+        }
         if reader.remaining() != 0 {
             return Err(error);
         }
         core::mem::swap(&mut self.fill, &mut self.delta);
         core::mem::swap(&mut self.drops, &mut self.drop_scratch);
+        self.evaporated = evaporated;
         Ok(())
     }
 }

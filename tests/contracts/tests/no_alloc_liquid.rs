@@ -2,8 +2,8 @@
 
 use knorke_contract_tests::counting_alloc::{Counting, allocations};
 use knorke_math::{At, GridFrame, IVec2, Vec3};
-use knorke_physics::liquid::{Drop, Liquid, Liquid3, Material, Options};
-use knorke_types::{Reader, SnapshotBuf, restore};
+use knorke_physics::liquid::{Drop, JetPulse, Liquid, Liquid3, Material, Options};
+use knorke_types::{Reader, SnapshotBuf, Tick, restore};
 
 #[global_allocator]
 static GLOBAL: Counting = Counting;
@@ -44,6 +44,9 @@ fn liquid_tick_and_restore_do_not_allocate() {
         Options::default(),
     )
     .unwrap()
+    .with_inertial_flow()
+    .with_drying(0.002)
+    .unwrap()
     .with_drop_capacity(4);
     let mut initial_volume = SnapshotBuf::new();
     initial_volume.save(&volume);
@@ -61,6 +64,19 @@ fn liquid_tick_and_restore_do_not_allocate() {
         }
         restore(&mut Reader::new(initial_volume.bytes()), &mut volume).unwrap();
         volume.emit(airborne).unwrap();
+        volume
+            .emit_jet(
+                JetPulse {
+                    volume: 0.001,
+                    speed: 0.8,
+                    spread: 0.2,
+                    parcels: 2,
+                },
+                Vec3::new(0.5, 0.5, 1.8),
+                Vec3::new(0.0, 0.0, -1.0),
+                Tick(2),
+            )
+            .unwrap();
         volume.rain(1.0 / 60.0, [0.002]).unwrap();
         for _ in 0..12 {
             volume.step(1.0 / 60.0, 9.81).unwrap();

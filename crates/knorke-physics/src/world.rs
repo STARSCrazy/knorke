@@ -1277,6 +1277,13 @@ impl World<crate::D3> {
         let mut p = probe.scope(scope!("knorke.physics", "step"));
         {
             let _p = p.scope(scope!("knorke.physics", "liquid"));
+            if liquid.prepare_bodies() {
+                for (_, body) in self.bodies.iter() {
+                    if body.kind != BodyKind::Static && !body.sensor {
+                        liquid.displace(body, dt);
+                    }
+                }
+            }
             liquid.advance(dt, gravity)?;
             for (_, body) in self.bodies.iter_mut() {
                 if body.kind == BodyKind::Dynamic && !body.sensor {

@@ -4,6 +4,7 @@
 
 use knorke_math::det;
 use knorke_physics::SlidingFriction;
+use knorke_physics::liquid::{BodyFilm, Material};
 
 pub(super) const TAPER_LENGTH: f32 = 3.35;
 pub(super) const TAPER_RADIUS: f32 = 0.88;
@@ -132,6 +133,61 @@ pub(super) struct Elastic {
 struct SlideDrive {
     material: SlidingFriction,
     speed: f32,
+    film: Option<ContactFilm>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Lubrication {
+    Dry,
+    SelfWet,
+    ExternalGel,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct LubricationSettings {
+    pub(super) wall: f32,
+    pub(super) tip: f32,
+    pub(super) gel: f32,
+}
+
+const WALL_FILM: Material = Material {
+    adhesion: 0.001,
+    friction_ratio: 0.28,
+    ..Material::WATER
+};
+const TIP_FILM: Material = Material {
+    friction_ratio: 0.24,
+    ..WALL_FILM
+};
+const GEL_FILM: Material = Material {
+    friction_ratio: 0.14,
+    ..WALL_FILM
+};
+
+struct ContactFilm {
+    rings: [BodyFilm; 9],
+    tip: BodyFilm,
+    gel: BodyFilm,
+    secretion_rate: f32,
+    tip_rate: f32,
+}
+
+impl ContactFilm {
+    fn factor(&self, ring: usize, tool: Tool, axial_offset: f32) -> f32 {
+        let tip_weight = if tool == Tool::Rounded && axial_offset >= 0.0 {
+            smoothstep(((ROUNDED_TIP * 0.92 - axial_offset) / (ROUNDED_TIP * 0.55)).clamp(0.0, 1.0))
+        } else {
+            0.0
+        };
+        let tip_factor = 1.0 + tip_weight * (self.tip.friction_ratio(TIP_FILM) - 1.0);
+        det::min(
+            det::min(
+                self.rings[ring].friction_ratio(WALL_FILM),
+                self.gel.friction_ratio(GEL_FILM),
+            ),
+            tip_factor,
+        )
+    }
 }
 
 impl Elastic {
@@ -169,6 +225,35 @@ impl Elastic {
         self.slide = Some(SlideDrive {
             material,
             speed: 0.0,
+            film: None,
+        });
+    }
+
+    pub(super) fn set_lubrication(&mut self, lubrication: Lubrication) {
+        let mut settings = LubricationSettings::default();
+        match lubrication {
+            Lubrication::Dry => {}
+            Lubrication::SelfWet => settings.wall = 1.0,
+            Lubrication::ExternalGel => settings.gel = 1.0,
+        }
+        self.set_lubrication_settings(settings);
+    }
+
+    pub(super) fn set_lubrication_settings(&mut self, settings: LubricationSettings) {
+        self.set_friction(SlidingFriction::new(0.95, 0.68).unwrap());
+        if settings.wall == 0.0 && settings.tip == 0.0 && settings.gel == 0.0 {
+            return;
+        }
+        let bare = BodyFilm::new(1.0).unwrap();
+        let mut gel = bare;
+        gel.seep(GEL_FILM, settings.gel * GEL_FILM.adhesion, 1.0)
+            .unwrap();
+        self.slide.as_mut().unwrap().film = Some(ContactFilm {
+            rings: [bare; 9],
+            tip: bare,
+            gel,
+            secretion_rate: settings.wall * 0.00072,
+            tip_rate: settings.tip * 0.00125,
         });
     }
 
@@ -176,9 +261,21 @@ impl Elastic {
     /// fraction of the push load available to excite bending at contact.
     fn advance_driven_tool(&mut self, tick: u64, start: f32, end: f32, rest: f32) -> f32 {
         let contact_scale = if self.count == 1 { 190.0 } else { 25.0 };
+        if tick >= 24
+            && let Some(film) = self.slide.as_mut().and_then(|slide| slide.film.as_mut())
+        {
+            if film.secretion_rate > 0.0 {
+                for ring in &mut film.rings[..self.count] {
+                    ring.seep(WALL_FILM, film.secretion_rate, DT).unwrap();
+                }
+            }
+            film.tip.seep(TIP_FILM, film.tip_rate, DT).unwrap();
+        }
+        let film = self.slide.as_ref().and_then(|slide| slide.film.as_ref());
         let mut normal = 0.0;
+        let mut friction_load = 0.0;
         let mut wedge = 0.0;
-        for ring in self.rings() {
+        for (i, ring) in self.rings().iter().enumerate() {
             let radius = self.contact_radius(ring.height);
             let squeeze = det::max(radius - rest, 0.0) * contact_scale;
             if squeeze > 0.0 {
@@ -186,6 +283,8 @@ impl Elastic {
                 let above = self.tool.radius_at(self.tip, ring.height + 0.02);
                 let slope = ((above - below) / 0.04).clamp(-1.5, 1.5);
                 normal += squeeze;
+                let factor = film.map_or(1.0, |f| f.factor(i, self.tool, ring.height - self.tip));
+                friction_load += squeeze * factor;
                 wedge += squeeze * slope;
             }
         }
@@ -202,7 +301,7 @@ impl Elastic {
         };
         let slide = self.slide.as_mut().expect("driven tool");
         let driven = (force - 8.0 * slide.speed + wedge) * DT;
-        let delta = slide.material.step(slide.speed, driven, normal * DT) * DT;
+        let delta = slide.material.step(slide.speed, driven, friction_load * DT) * DT;
         let next = (self.tip + delta).clamp(end, start);
         slide.speed = (next - self.tip) / DT;
         self.tip = next;
@@ -570,5 +669,60 @@ mod tests {
                 assert!((ring.radius - REST).abs() < 0.025);
             }
         }
+    }
+    #[test]
+    fn surface_films_change_motion_under_the_same_force() {
+        for tool in [Tool::Ball, Tool::Rounded] {
+            let mut runs = [
+                Lubrication::Dry,
+                Lubrication::SelfWet,
+                Lubrication::ExternalGel,
+            ]
+            .map(|lubrication| {
+                let mut lab = Elastic::new(true, tool);
+                lab.set_lubrication(lubrication);
+                lab
+            });
+            let ratio = |lab: &Elastic| {
+                lab.slide
+                    .as_ref()
+                    .unwrap()
+                    .film
+                    .as_ref()
+                    .map_or(1.0, |f| f.factor(4, lab.tool, 1.85))
+            };
+            assert_eq!(ratio(&runs[1]), 1.0);
+            assert!(ratio(&runs[2]) < 0.25);
+            let mut self_gain = 0.0;
+            let mut gel_gain = 0.0;
+            for tick in 1..=164 {
+                for lab in &mut runs {
+                    lab.step(tick);
+                }
+                self_gain = det::max(self_gain, runs[0].tip - runs[1].tip);
+                gel_gain = det::max(gel_gain, runs[1].tip - runs[2].tip);
+            }
+            assert!(ratio(&runs[1]) < 0.85 && ratio(&runs[1]) > ratio(&runs[2]));
+            assert!(
+                self_gain > 0.08 && gel_gain > 0.08,
+                "{self_gain} {gel_gain}"
+            );
+        }
+    }
+
+    #[test]
+    fn tip_moisture_reduces_friction_only_on_the_tip() {
+        let mut lab = Elastic::new(true, Tool::Rounded);
+        lab.set_lubrication_settings(LubricationSettings {
+            tip: 1.0,
+            ..LubricationSettings::default()
+        });
+        for tick in 1..=100 {
+            lab.step(tick);
+        }
+        let film = lab.slide.as_ref().unwrap().film.as_ref().unwrap();
+        assert!(film.factor(4, Tool::Rounded, ROUNDED_TIP * 0.30) < 0.5);
+        assert_eq!(film.factor(4, Tool::Rounded, ROUNDED_TIP + 0.10), 1.0);
+        assert_eq!(film.rings[4].volume(), 0.0);
     }
 }

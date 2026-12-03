@@ -80,6 +80,21 @@ Dieselbe Galerie enthält den Kippbecher und die Becherwand. Eine geworfene
 Kugel löst den Einsturz aus. Tropfen werden in tieferen Bechern aufgefangen
 oder verteilen sich als Pfütze auf dem Boden.
 
+Die Spritzversuche vergleichen Wasserpistole, Schlauch und einen zähen Strahl
+sowie Einschläge bei unterschiedlicher Viskosität und Schwerkraft. Der
+3D-Transport mit Trägheit, Aufprallspritzer und Trocknung sind konfigurierbar.
+
+Der Dreifachvergleich zur Benetzung zeigt Gummischlauch und anatomischen
+Beckenschnitt jeweils trocken, mit aufbauendem Eigenfilm und mit aufgetragenem
+Gleitmittel. Die Messwerte zeigen den Vorschub bei gleicher Antriebskraft.
+Im interaktiven Beckenschnitt lassen sich Wandfeuchte, Feuchte an der Spitze
+und aufgetragenes Gleitmittel separat einstellen. Jede Stellung wählt einen
+von 27 vorab berechneten Läufen.
+
+```sh
+cargo run --release -p knorke-integration --example physics_lab -- target/physics-lubrication-lab --lubrication-only
+```
+
 ### 3D-Physiklabor
 
 Das Beispiel erzeugt 15 einzeln abspielbare Szenen mit Knorkes 3D-Physik und Software-Renderer. Die elastischen Versuche zeigen Spitzstab, Kugelkopf sowie eine anatomische Skizze mit Penis, Vulva und Vaginalkanal. **Kontakt → Direktvergleich** zeigt trockene und gleitfähige Kontakte bei derselben begrenzten Antriebskraft im selben Simulationsschritt nebeneinander. In der anatomischen Szene zeigt **Beckenschnitt · Direktvergleich** den Kanal und seine Lage zu den Nachbarorganen. Danach `target/physics-lab/index.html` im Browser öffnen. **Vergrößern** öffnet die aktive Szene in einer Großansicht, **Escape** schließt sie.

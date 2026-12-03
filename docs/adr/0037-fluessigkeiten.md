@@ -78,10 +78,10 @@ reflektierte und gebrochene Richtungen sowie die Weglänge in Wasser und
 Nebel. Der Kaustikschätzer akzeptiert eine beliebig orientierte Empfängerebene.
 Die PNG-Referenz demonstriert einen oberen und einen unteren Wasserspiegel.
 
-Die 3D-Domäne nutzt ein festes Voxelraster. Die Schwerkraft überträgt
-Füllgrad zwischen Zellen ohne Geschwindigkeits- oder Druckfeld. Wandbewegung,
-verdrängtes Volumen und ein GPU-Szenenpass bleiben offen. Für große
-offene Gewässer bleibt das Höhenfeld die günstigere Darstellung.
+Im einfachen Modus überträgt das feste 3D-Voxelraster Füllgrad entlang
+der Schwerkraft und gleicht Nachbarzellen an. Für große offene Gewässer
+bleibt das Höhenfeld die günstigere Darstellung. Ein GPU-Szenenpass
+bleibt offen.
 
 Mit den Features `pixel` und `physics` kann der Host den fertigen
 3D-Software-Frame über `knorke_integration::liquid3::compose` ergänzen.
@@ -97,9 +97,44 @@ angenähertem Zusatzgewicht und Zusatzträgheit. Eine freie Ebene unter
 gefilterter effektiver Schwerkraft bestimmt, wie viel bei der aktuellen
 Pose im Becher bleibt. Ein Tropfen kann die Öffnung eines anderen Bechers
 kreuzen und dort aufgenommen werden. Der Laborversuch leitet verbleibendes
-Wasser in das Bodenraster und zeichnet gedämpfte Oberflächenwellen, die
-durch den Aufprall angeregt werden. Die Wellen ändern den Volumentransport
-im Raster nicht.
+Wasser in das Bodenraster, in dem Aufprall und Verdrängung die Strömung
+anregen.
+
+## Trägheit, Sprühquellen und Trocknung
+
+`Liquid3::with_inertial_flow` ergänzt horizontale Flüsse mit
+Flächengeschwindigkeiten und hydrostatischer Druckhöhe. Vertikale Bewegung
+nutzt fallende Flüsse. Überdeckte, gefüllte Passagen geben die Druckhöhe
+benachbarter Wassersäulen weiter. Körper reduzieren den freien Zellraum
+über Stichproben ihrer Kollisionsform und verdrängen Wasser in verfügbare
+Nachbarzellen. Der Solver verwendet lokale Strömung für die Gegenkraft.
+In der Becherwand folgt die gezeichnete Oberfläche dem simulierten
+Füllgrad. Die Rechenmethode bleibt eine begrenzte Voxel-Näherung ohne
+globalen Druckprojektionssolver.
+
+`Drop` bildet die gemeinsame Flugphase. `Nozzle` leitet Geschwindigkeit
+und Durchsatz aus Druck und viskoser Drosselung ab. `JetPulse` beschreibt
+eine beliebige zeitliche Quelle über Menge, Geschwindigkeit und Streuung
+pro Ereignis. Einschläge übertragen Impuls und lösen je nach Viskosität und
+Kapillarität Wasserpakete aus. Feste Rasterflächen benetzen sich beim
+Treffer und geben einen Teil schneller Treffer als Abpraller zurück.
+Die Zahl der Tropfen bleibt durch den vorab reservierten Pool begrenzt.
+
+`BodyFilm` hält einen Flüssigkeitsfilm an einem bewegten Körper. Er kann
+Wasser aufnehmen, wieder abtropfen und auf Wunsch trocknen.
+`BodyFilm::seep` speist eine lokal begrenzte Oberfläche stetig, ohne dafür
+Tropfen anzulegen. Die Adhäsion begrenzt die Schichtdicke. Der Host kann
+überschüssige Flüssigkeit abführen und den aus der Filmdicke berechneten
+Reibungsfaktor für Kontakte an dieser Oberfläche verwenden.
+`Liquid3::with_drying` bilanziert verdunstetes Volumen an freien
+Oberflächen. Die Schwerkraft kommt aus den Welteinstellungen oder aus dem
+expliziten Schrittparameter. In der Flüssigkeitsdomäne bedeutet Gravitation
+derzeit Beschleunigung entlang −Z, einschließlich null.
+
+Die Zustände der Flächengeschwindigkeiten und der verdunsteten Menge
+liegen im Snapshot. Version 1 bleibt lesbar. Die Fachlogik bleibt in
+`knorke-physics::liquid`, intern getrennt nach Transport, Aufprall, Quellen,
+Filmen und Optik. Der Renderadapter bleibt in `knorke-integration`.
 
 Kostenschalter liegen in `Options` und `Optics`. Ein Host kann eine ruhende
 Fläche ohne Fluss und ohne Tropfenpool betreiben oder die Liquid-Domäne für

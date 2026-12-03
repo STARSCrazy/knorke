@@ -14,6 +14,7 @@ use crate::elastic::{
 };
 use crate::liquid_ramps::{self, CELL, CUBE, OUTLET, SIZE};
 use crate::scene::{BLAST, CCD_START, Demo, Lab, QUERY_RADIUS, QUERY_START, UP};
+use crate::spray_lab;
 
 pub(super) const W: usize = 360;
 pub(super) const H: usize = 240;
@@ -45,8 +46,9 @@ const PELVIC_BONE: usize = 23;
 
 const CRUDE: usize = 24;
 const PITCH: usize = 25;
+const SPRAY_HIGHLIGHT: usize = 26;
 
-const COLORS: [[u8; 4]; 26] = [
+const COLORS: [[u8; 4]; 27] = [
     [62, 79, 94, 255],
     [112, 137, 155, 255],
     [255, 205, 87, 255],
@@ -73,6 +75,7 @@ const COLORS: [[u8; 4]; 26] = [
     [185, 162, 143, 255],
     [112, 67, 45, 255],
     [53, 38, 48, 255],
+    [153, 222, 255, 255],
 ];
 
 pub(super) struct View {
@@ -92,6 +95,105 @@ pub(super) enum Perspective {
 }
 
 impl View {
+    pub(super) fn draw_spray_scene(&mut self, scene: &spray_lab::Scene) -> &[u8] {
+        self.sagittal = false;
+        let position = Vec3::new(-3.7, 4.5, 0.0);
+        let aim = Vec3::new(2.2, 0.50, 0.0) - position;
+        self.render.begin(&Camera {
+            position,
+            yaw: det::atan2(aim.x, -aim.z),
+            pitch: det::atan2(aim.y, (aim.x * aim.x + aim.z * aim.z).sqrt()),
+            fov_y: 35.0,
+            ..Camera::default()
+        });
+        let [w, h, _] = spray_lab::SIZE;
+        let half_x = w as f32 * spray_lab::CELL * 0.5;
+        let half_y = h as f32 * spray_lab::CELL * 0.5;
+        for (index, lane) in scene.lanes.iter().enumerate() {
+            let shift = Vec3::new(0.0, (1.0 - index as f32) * 1.23, 0.0);
+            let viscous = scene.mode.viscous(index);
+            let color = if viscous { GOLD } else { BLUE };
+            self.ramp_box(
+                shift + Vec3::new(half_x, 0.0, -0.06),
+                Vec3::new(half_x, half_y, 0.06),
+                Quat::IDENTITY,
+                FLOOR,
+            );
+            for side in [-1.0, 1.0] {
+                self.ramp_box(
+                    shift + Vec3::new(half_x, side * half_y, 0.01),
+                    Vec3::new(half_x, 0.025, 0.045),
+                    Quat::IDENTITY,
+                    STEEL,
+                );
+            }
+            if scene.mode == spray_lab::Mode::Pressure {
+                let wall = (w as f32 - 1.5) * spray_lab::CELL;
+                self.ramp_box(
+                    shift + Vec3::new(wall, 0.0, 0.63),
+                    Vec3::new(0.09, half_y, 0.63),
+                    Quat::IDENTITY,
+                    STEEL,
+                );
+            }
+            if scene.mode.has_outlet() {
+                let radius = if index == 0 { 0.058 } else { 0.11 };
+                self.ramp_box(
+                    shift + spray_lab::NOZZLE - Vec3::new(0.1, 0.0, 0.0),
+                    Vec3::new(0.12, radius, radius),
+                    Quat::IDENTITY,
+                    ORANGE,
+                );
+                self.ramp_box(
+                    shift + spray_lab::NOZZLE - Vec3::new(0.16, 0.0, 0.38),
+                    Vec3::new(0.028, 0.028, 0.38),
+                    Quat::IDENTITY,
+                    STEEL,
+                );
+            }
+            for y in 0..h {
+                for x in 0..w {
+                    let cell = [x, y, 1];
+                    let Some(fill) = lane.liquid.fill(cell) else {
+                        continue;
+                    };
+                    if fill <= 0.0015 {
+                        continue;
+                    }
+                    let (origin, edge) = lane.liquid.cell_geometry(cell).unwrap();
+                    let z = det::max(0.0015, fill * edge * 0.75);
+                    mesh(
+                        &mut self.vertices,
+                        Shape3::cuboid(Vec3::new(edge * 0.499, edge * 0.499, z * 0.5)),
+                        shift + origin + Vec3::new(edge * 0.5, edge * 0.5, z * 0.5),
+                        Quat::IDENTITY,
+                    );
+                }
+            }
+            self.flush(color);
+            for drop in lane.liquid.drops() {
+                let min_radius = if scene.mode == spray_lab::Mode::Impact {
+                    0.022
+                } else {
+                    0.011
+                };
+                let radius = (0.008 + 1.1 * drop.volume.sqrt()).clamp(min_radius, 0.039);
+                mesh(
+                    &mut self.vertices,
+                    Shape3::sphere(radius),
+                    shift + drop.position,
+                    Quat::IDENTITY,
+                );
+            }
+            self.flush(if viscous { GOLD } else { SPRAY_HIGHLIGHT });
+            if let Some(ball) = lane.ball() {
+                self.ball(shift + ball, spray_lab::BALL_RADIUS, ORANGE);
+            }
+        }
+        self.render.end();
+        self.render.rgba()
+    }
+
     pub(super) fn draw_cup_scene(&mut self, scene: &cup_wall::Scene, wall: bool) -> &[u8] {
         self.sagittal = false;
         let (position, center) = if wall {
@@ -121,7 +223,7 @@ impl View {
                     continue;
                 }
                 let (corner, edge) = scene.pool.cell_geometry(cell).unwrap();
-                let surface = det::max(0.001, fill * edge * 0.65 + scene.ripple(x, y));
+                let surface = det::max(0.001, fill * edge);
                 mesh(
                     &mut self.vertices,
                     Shape3::cuboid(Vec3::new(edge * 0.497, edge * 0.497, surface * 0.5)),

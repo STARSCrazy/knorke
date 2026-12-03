@@ -1,8 +1,8 @@
 //! Pose-driven pouring, splash and recapture in moving open cups.
 
-use knorke_math::{At, GridFrame, Vec2, Vec3, det};
+use knorke_math::{GridFrame, Vec2, Vec3, det};
 use knorke_observe::NoProbe;
-use knorke_physics::liquid::{CupWater, Drop, Liquid3, Material, Options};
+use knorke_physics::liquid::{BodyFilm, CupWater, Drop, Liquid3, Material, Options};
 use knorke_physics::{
     Body, BodyDesc, BodyHandle, BodyKind, CupShape, D3, QueryFilter, Settings, Shape3, World3,
 };
@@ -14,12 +14,13 @@ const DENSITY: f32 = 740.0;
 const CAPACITY: usize = 2048;
 const THROW: u64 = 65;
 pub(super) const CELL: f32 = 0.20;
-pub(super) const SIZE: [usize; 3] = [50, 42, 2];
+pub(super) const SIZE: [usize; 3] = [50, 42, 8];
 pub(super) const BALL_RADIUS: f32 = 0.19;
 
 struct Cup {
     body: BodyHandle<D3>,
     water: CupWater,
+    film: BodyFilm,
     lower: bool,
 }
 
@@ -28,7 +29,6 @@ struct Parcel {
     drop: Drop,
     source: Option<BodyHandle<D3>>,
     first_step: bool,
-    splash: bool,
 }
 
 pub(super) struct Scene {
@@ -37,7 +37,6 @@ pub(super) struct Scene {
     airborne: Vec<Parcel>,
     scratch: Vec<Parcel>,
     pub(super) pool: Liquid3,
-    ripples: Ripples,
     ball: Option<BodyHandle<D3>>,
     events: EventQueue<knorke_physics::Event<D3>>,
     wall: bool,
@@ -53,56 +52,12 @@ fn floor_frame() -> GridFrame {
     GridFrame::square(Vec2::new(-4.2, -4.2), CELL)
 }
 
-struct Ripples {
-    height: Vec<f32>,
-    previous: Vec<f32>,
-}
-
-impl Ripples {
-    fn new() -> Self {
-        Self {
-            height: vec![0.0; SIZE[0] * SIZE[1]],
-            previous: vec![0.0; SIZE[0] * SIZE[1]],
-        }
-    }
-
-    fn impact(&mut self, point: Vec3, impulse: f32) {
-        let tile = floor_frame()
-            .cell_of(At::new(Vec2::new(point.x, point.y)))
-            .value;
-        if tile.x < 1 || tile.y < 1 || tile.x >= SIZE[0] as i32 - 1 || tile.y >= SIZE[1] as i32 - 1
-        {
-            return;
-        }
-        let width = SIZE[0];
-        let index = tile.y as usize * width + tile.x as usize;
-        let lift = (impulse * 0.9).clamp(0.0, 0.018);
-        self.height[index] += lift;
-        for neighbour in [index - 1, index + 1, index - width, index + width] {
-            self.height[neighbour] -= lift * 0.25;
-        }
-    }
-
-    fn advance(&mut self) {
-        let width = SIZE[0];
-        for y in 1..SIZE[1] - 1 {
-            for x in 1..width - 1 {
-                let i = y * width + x;
-                let height = self.height[i];
-                let laplacian = self.height[i - 1]
-                    + self.height[i + 1]
-                    + self.height[i - width]
-                    + self.height[i + width]
-                    - 4.0 * height;
-                self.previous[i] = height + 0.95 * (height - self.previous[i]) + 0.12 * laplacian;
-            }
-        }
-        core::mem::swap(&mut self.height, &mut self.previous);
-    }
-}
-
 impl Scene {
     pub(super) fn new(wall: bool) -> Self {
+        Self::with_fill(wall, 1.0)
+    }
+
+    fn with_fill(wall: bool, fill_scale: f32) -> Self {
         let [nx, ny, nz] = SIZE;
         let mut walls = vec![false; nx * ny * nz];
         walls[..nx * ny].fill(true);
@@ -114,14 +69,15 @@ impl Scene {
             Material::WATER,
             Options::default(),
         )
-        .unwrap();
+        .unwrap()
+        .with_inertial_flow()
+        .with_drop_capacity(384);
         let mut settings = Settings::new(GRAVITY);
         settings.substeps = 8;
         let mut scene = Self {
             world: World3::new(settings),
             cups: Vec::new(),
             pool,
-            ripples: Ripples::new(),
             ball: None,
             airborne: Vec::with_capacity(CAPACITY),
             scratch: Vec::with_capacity(CAPACITY),
@@ -152,7 +108,7 @@ impl Scene {
                     scene.add_cup(
                         shape,
                         Vec3::new(0.0, y, z),
-                        if row == 0 { 0.32 } else { 0.72 },
+                        (if row == 0 { 0.32 } else { 0.72 }) * fill_scale,
                         false,
                         row == 0,
                     );
@@ -163,18 +119,24 @@ impl Scene {
                 scene.add_cup(
                     shape,
                     Vec3::new(0.61, i as f32 * 0.478, -shape.bottom_z() + 0.001),
-                    0.18,
+                    0.18 * fill_scale,
                     false,
                     true,
                 );
             }
         } else {
-            scene.add_cup(shape, Vec3::new(-0.49, 0.0, 1.28), 0.76, true, false);
+            scene.add_cup(
+                shape,
+                Vec3::new(-0.49, 0.0, 1.28),
+                0.76 * fill_scale,
+                true,
+                false,
+            );
             let catcher = CupShape::new(0.37, 0.24, 0.035).unwrap();
             scene.add_cup(
                 catcher,
                 Vec3::new(0.13, 0.0, -catcher.bottom_z() + 0.001),
-                0.05,
+                0.05 * fill_scale,
                 false,
                 true,
             );
@@ -204,6 +166,7 @@ impl Scene {
         self.cups.push(Cup {
             body: handle,
             water,
+            film: BodyFilm::new(0.6).unwrap(),
             lower,
         });
     }
@@ -221,11 +184,10 @@ impl Scene {
     }
 
     pub(super) fn drops(&self) -> impl Iterator<Item = Drop> + '_ {
-        self.airborne.iter().map(|p| p.drop)
-    }
-
-    pub(super) fn ripple(&self, x: usize, y: usize) -> f32 {
-        self.ripples.height[y * SIZE[0] + x]
+        self.airborne
+            .iter()
+            .map(|p| p.drop)
+            .chain(self.pool.drops().iter().copied())
     }
 
     pub(super) fn advance(&mut self, ticks: u64) {
@@ -278,6 +240,18 @@ impl Scene {
             self.events.keep_ticks(Tick(self.tick), 2);
             for cup in &mut self.cups {
                 let body = self.world.body(cup.body).unwrap();
+                if let Shape3::Cup(shape) = *body.shape() {
+                    let foot = body.position()
+                        + body
+                            .rotation()
+                            .rotate(Vec3::new(0.0, 0.0, shape.bottom_z() + 0.015));
+                    cup.film.wet_on(&mut self.pool, foot).unwrap();
+                    if body.linear_velocity().z > 0.35 {
+                        let _ =
+                            cup.film
+                                .drip(&mut self.pool, foot, body.linear_velocity(), 0.00006);
+                    }
+                }
                 if self.airborne.len() < CAPACITY
                     && let Some(drop) = cup.water.spill(body, GRAVITY, DT, 0.0018)
                 {
@@ -285,12 +259,10 @@ impl Scene {
                         drop,
                         source: Some(cup.body),
                         first_step: true,
-                        splash: false,
                     });
                 }
             }
             self.advance_water();
-            self.ripples.advance();
             self.tick += 1;
         }
     }
@@ -302,9 +274,8 @@ impl Scene {
         for i in 0..pending {
             let mut parcel = self.scratch[i];
             let drop = &mut parcel.drop;
-            drop.velocity += GRAVITY * DT;
             let origin = drop.position;
-            let delta = drop.velocity * DT;
+            let delta = drop.drift(GRAVITY, DT);
             let target = origin + delta;
             let hit = self.world.raycast(
                 origin,
@@ -382,45 +353,22 @@ impl Scene {
                     contact.y.clamp(-4.19, 4.19),
                     0.001,
                 );
-                let mut landed = drop.volume;
-                if !parcel.splash
-                    && drop.velocity.z < -1.65
-                    && self.airborne.len() + pending - i + 2 < CAPACITY
-                {
-                    let spray = drop.volume * 0.09;
-                    let offset = if (self.tick + i as u64).is_multiple_of(2) {
-                        -1.0
-                    } else {
-                        1.0
-                    };
-                    for side in [-1.0, 1.0] {
-                        self.airborne.push(Parcel {
-                            drop: Drop {
-                                position: floor + Vec3::new(0.0, 0.0, 0.018),
-                                velocity: Vec3::new(
-                                    offset * 0.90 + drop.velocity.x * 0.19,
-                                    side * 0.85,
-                                    -drop.velocity.z * 0.29,
-                                ),
-                                volume: spray,
-                            },
-                            source: parcel.source,
-                            first_step: false,
-                            splash: true,
-                        });
-                    }
-                    landed -= 2.0 * spray;
-                    self.splashed += f64::from(2.0 * spray);
+                let accepted = self.pool.pour_at(floor, drop.volume).unwrap();
+                let surface = Vec3::new(
+                    floor.x,
+                    floor.y,
+                    self.pool.fill_at(floor) * CELL + 0.03 * CELL,
+                );
+                if drop.velocity.z < -1.65 {
+                    self.splashed +=
+                        f64::from(self.pool.splash(surface, drop.velocity, accepted * 0.24));
                 }
-                let accepted = self.pool.pour_at(floor, landed).unwrap();
-                self.ripples.impact(floor, accepted * (-drop.velocity.z));
-                drop.volume = det::max(landed - accepted, 0.0);
+                drop.volume = det::max(drop.volume - accepted, 0.0);
                 if drop.volume <= 1e-8 {
                     continue;
                 }
                 drop.position = floor + Vec3::new(0.0, 0.0, 0.015);
                 drop.velocity = Vec3::new(0.7, drop.velocity.y * 0.27, 0.35);
-                parcel.splash = true;
             } else if let Some(hit) = hit {
                 if self.world.body(hit.body).unwrap().kind() == BodyKind::Static {
                     drop.position = origin + delta * hit.t + Vec3::new(0.0, 0.0, 0.004);
@@ -465,7 +413,7 @@ impl Scene {
     fn total(&self) -> f64 {
         self.cups
             .iter()
-            .map(|cup| f64::from(cup.water.volume()))
+            .map(|cup| f64::from(cup.water.volume()) + f64::from(cup.film.volume()))
             .sum::<f64>()
             + self
                 .airborne
@@ -493,6 +441,7 @@ mod tests {
     #[test]
     fn ball_disturbs_the_stack_and_water_reaches_both_receivers() {
         let mut scene = Scene::new(true);
+        let mut empty = Scene::with_fill(true, 0.0);
         let stacked: Vec<_> = scene.cups().map(|(body, _)| body.position()).collect();
         scene.advance(64);
         assert_eq!(scene.ball_contacts, 0);
@@ -504,7 +453,37 @@ mod tests {
                 .all(|(&settled, initial)| (settled - initial).length() < 0.075)
         );
         assert!(scene.pool.volume() < 0.0001, "{:?}", scene.summary());
-        scene.advance(260);
+        empty.advance(64);
+        let empty_before: Vec<_> = empty.cups().map(|(body, _)| body.position()).collect();
+        let mut peak_motion_delta = 0.0;
+        for _ in 0..26 {
+            scene.advance(10);
+            empty.advance(10);
+            let mean_delta = scene
+                .cups()
+                .zip(empty.cups())
+                .zip(before.iter().zip(&empty_before))
+                .map(|(((wet, _), (dry, _)), (&wet_start, &dry_start))| {
+                    ((wet.position() - wet_start) - (dry.position() - dry_start)).length()
+                })
+                .sum::<f32>()
+                / before.len() as f32;
+            peak_motion_delta = det::max(peak_motion_delta, mean_delta);
+        }
+        let held = scene
+            .cups()
+            .map(|(_, water)| f64::from(water.volume()))
+            .sum::<f64>();
+        let floor = scene.pool.volume();
+        let initial = scene.initial_volume;
+        let balance_error = (scene.total() - initial).abs();
+        println!(
+            "cup wall: initial={initial:.6}, held={held:.6}, floor={floor:.6}, other={:.6}, lower recapture={:.6}, balance error={balance_error:.8}, peak mean displacement delta={peak_motion_delta:.4}",
+            scene.total() - held - floor,
+            scene.lower_caught
+        );
+        assert!(held > 0.05 * initial && floor > 0.05 * initial);
+        assert!(peak_motion_delta > 0.05, "{peak_motion_delta}");
         let moved = scene
             .cups()
             .zip(before)
@@ -521,11 +500,6 @@ mod tests {
             scene.summary()
         );
         assert!(scene.splashed > 0.001, "{:?}", scene.summary());
-        assert!(
-            (scene.total() - scene.initial_volume).abs() < 0.0001,
-            "{} {}",
-            scene.total(),
-            scene.initial_volume
-        );
+        assert!(balance_error < 0.0001, "{balance_error}");
     }
 }

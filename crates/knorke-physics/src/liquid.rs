@@ -1,7 +1,8 @@
-//! Deterministic 2.5D liquids, with +Z up and a closed rectangular domain in World2.
-//! Each domain has one material and one terrain height per cell. Airborne drops
-//! exchange volume with the surface on impact. Hosts drive sources and drains at
-//! tick boundaries and may omit the domain entirely when liquids are disabled.
+//! Deterministic 3D liquid volumes ([`Liquid3`]) and optional 2.5D heightfields
+//! ([`Liquid`]), with +Z up. [`Drop`] is shared by jets, impacts and containers.
+//! [`Nozzle`] drives pressure-fed flow and [`JetPulse`] supports prescribed
+//! sources. [`CupWater`] and [`BodyFilm`] are host-owned components for moving
+//! vessels and surface patches. The renderer consumes separate optical samples.
 
 use alloc::{vec, vec::Vec};
 use knorke_math::{At, GridFrame, IVec2, Tile, Vec2, Vec3, World2, det};
@@ -11,10 +12,14 @@ use knorke_types::{
 };
 
 mod cup_water;
+mod film;
 mod optics;
+mod spray;
 mod volume;
 pub use cup_water::CupWater;
+pub use film::BodyFilm;
 pub use optics::{Interface, OpticalMaterial, Optics, Transport};
+pub use spray::{JetPulse, Nozzle};
 pub use volume::Liquid3;
 
 /// Liquid input is outside the supported numeric range or domain capacity.
@@ -119,6 +124,20 @@ pub struct Drop {
     pub volume: f32,
 }
 
+impl Drop {
+    /// Integrates the supplied scene acceleration and returns the attempted
+    /// displacement. The caller resolves contact along that segment.
+    pub fn drift(&mut self, acceleration: Vec3, dt: f32) -> Vec3 {
+        let next = self.velocity + acceleration * dt;
+        self.velocity = Vec3::new(
+            next.x.clamp(-LIMIT, LIMIT),
+            next.y.clamp(-LIMIT, LIMIT),
+            next.z.clamp(-LIMIT, LIMIT),
+        );
+        self.velocity * dt
+    }
+}
+
 /// Liquid carried by a moving container. The host owns the pose and determines
 /// the world-space outlet using the container geometry.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -218,6 +237,10 @@ impl Reservoir {
 }
 
 pub(crate) trait CoupledLiquid {
+    fn prepare_bodies(&mut self) -> bool {
+        false
+    }
+    fn displace(&mut self, _body: &crate::Body<crate::D3>, _dt: f32) {}
     fn advance(&mut self, dt: f32, gravity: f32) -> Result<(), Diagnostic>;
     fn impulse(&self, body: &crate::Body<crate::D3>, gravity: f32, dt: f32) -> Vec3;
     fn wetting(&self) -> bool;
