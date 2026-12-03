@@ -399,7 +399,7 @@ fn render_lubrication(
     let row = view::W * 4;
     let width = 3 * view::W;
     let mut combined = vec![0; 3 * row * view::H];
-    let mut clip = animation(&dir.join(format!("{slug}.apng")), width)?;
+    let mut clip = animation(dir, slug, width)?;
     for frame in 0..FRAMES {
         for (index, run) in runs.iter_mut().enumerate() {
             let rgba = view.draw(run, perspective);
@@ -415,9 +415,7 @@ fn render_lubrication(
             run.advance(demo.ticks_per_frame());
         }
         if frame == still {
-            let mut poster = encoder(&dir.join(format!("{slug}.png")), width)?.write_header()?;
-            poster.write_image_data(&combined)?;
-            poster.finish()?;
+            write_poster(dir, slug, width, &combined)?;
         }
         clip.write_image_data(&combined)?;
     }
@@ -448,19 +446,13 @@ fn render_lubrication_controls(
                 let elastic = lab.elastic.as_mut().unwrap();
                 elastic.set_lubrication_settings(settings);
                 let initial = elastic.tip;
-                let mut enc = encoder(&dir.join(format!("{slug}.apng")), view::W)?;
-                enc.set_animated(CONTROL_FRAMES, 0)?;
-                enc.set_frame_delay(1, 12)?;
-                let mut clip = enc.write_header()?;
+                let mut clip = animation_with_timing(dir, &slug, view::W, CONTROL_FRAMES, 12)?;
                 for frame in 0..CONTROL_FRAMES {
                     let rgba = view.draw(&lab, Perspective::Section);
                     if frame == CONTROL_STILL {
                         let travel = initial - lab.elastic.as_ref().unwrap().tip;
                         measurements.push(format!("{travel:.4}"));
-                        let mut poster =
-                            encoder(&dir.join(format!("{slug}.png")), view::W)?.write_header()?;
-                        poster.write_image_data(rgba)?;
-                        poster.finish()?;
+                        write_poster(dir, &slug, view::W, rgba)?;
                     }
                     clip.write_image_data(rgba)?;
                     lab.advance(STRIDE);
@@ -484,7 +476,7 @@ fn render_spray_scene(
         spray_lab::Mode::Impact => 33,
         spray_lab::Mode::Timed => 29,
     };
-    let mut clip = animation(&dir.join(format!("{slug}.apng")), view::W)?;
+    let mut clip = animation(dir, slug, view::W)?;
     let mut impact_poster = Vec::new();
     let mut peak_spray = 0;
     for frame in 0..FRAMES {
@@ -502,18 +494,14 @@ fn render_spray_scene(
                 peak_spray = visible;
             }
         } else if frame == still {
-            let mut poster = encoder(&dir.join(format!("{slug}.png")), view::W)?.write_header()?;
-            poster.write_image_data(rgba)?;
-            poster.finish()?;
+            write_poster(dir, slug, view::W, rgba)?;
         }
         clip.write_image_data(rgba)?;
         scene.advance(2);
     }
     clip.finish()?;
     if mode == spray_lab::Mode::Impact {
-        let mut poster = encoder(&dir.join(format!("{slug}.png")), view::W)?.write_header()?;
-        poster.write_image_data(&impact_poster)?;
-        poster.finish()?;
+        write_poster(dir, slug, view::W, &impact_poster)?;
     }
     Ok(())
 }
@@ -525,13 +513,11 @@ fn render_cup_scene(
     view: &mut view::View,
 ) -> Result<(), Box<dyn Error>> {
     let mut scene = cup_wall::Scene::new(wall);
-    let mut clip = animation(&dir.join(format!("{slug}.apng")), view::W)?;
+    let mut clip = animation(dir, slug, view::W)?;
     for frame in 0..FRAMES {
         let rgba = view.draw_cup_scene(&scene, wall);
         if frame == if wall { 43 } else { 23 } {
-            let mut poster = encoder(&dir.join(format!("{slug}.png")), view::W)?.write_header()?;
-            poster.write_image_data(rgba)?;
-            poster.finish()?;
+            write_poster(dir, slug, view::W, rgba)?;
         }
         clip.write_image_data(rgba)?;
         scene.advance(3);
@@ -551,13 +537,11 @@ fn render_liquid_ramps(
     view: &mut view::View,
 ) -> Result<(), Box<dyn Error>> {
     let mut scene = liquid_ramps::Scene::new(group);
-    let mut clip = animation(&dir.join(format!("{slug}.apng")), view::W)?;
+    let mut clip = animation(dir, slug, view::W)?;
     for frame in 0..FRAMES {
         let rgba = view.draw_liquid_ramps(&scene, group);
         if frame == 56 {
-            let mut poster = encoder(&dir.join(format!("{slug}.png")), view::W)?.write_header()?;
-            poster.write_image_data(rgba)?;
-            poster.finish()?;
+            write_poster(dir, slug, view::W, rgba)?;
         }
         clip.write_image_data(rgba)?;
         scene.advance(7);
@@ -586,13 +570,11 @@ fn render_demo(
             .set_friction(material);
     }
     let stride = demo.ticks_per_frame();
-    let mut animation = animation(&dir.join(format!("{slug}.apng")), view::W)?;
+    let mut animation = animation(dir, slug, view::W)?;
     for frame in 0..FRAMES {
         let rgba = view.draw(&lab, perspective);
         if frame == demo.poster_frame() {
-            let mut poster = encoder(&dir.join(format!("{slug}.png")), view::W)?.write_header()?;
-            poster.write_image_data(rgba)?;
-            poster.finish()?;
+            write_poster(dir, slug, view::W, rgba)?;
         }
         animation.write_image_data(rgba)?;
         lab.advance(stride);
@@ -620,7 +602,7 @@ fn render_comparison(
     let mut right = vec![0; left.len()];
     let mut paired = vec![0; 2 * left.len()];
     let width = 2 * view::W;
-    let mut clip = animation(&dir.join(format!("{out}.apng")), width)?;
+    let mut clip = animation(dir, out, width)?;
     for frame in 0..FRAMES {
         dry.next_frame(&mut left)?;
         moist.next_frame(&mut right)?;
@@ -633,9 +615,7 @@ fn render_comparison(
             target[row..].copy_from_slice(r);
         }
         if frame == poster_frame {
-            let mut poster = encoder(&dir.join(format!("{out}.png")), width)?.write_header()?;
-            poster.write_image_data(&paired)?;
-            poster.finish()?;
+            write_poster(dir, out, width, &paired)?;
         }
         clip.write_image_data(&paired)?;
     }
@@ -644,13 +624,31 @@ fn render_comparison(
 }
 
 fn animation(
-    path: &Path,
+    dir: &Path,
+    slug: &str,
     width: usize,
 ) -> Result<png::Writer<BufWriter<fs::File>>, Box<dyn Error>> {
-    let mut enc = encoder(path, width)?;
-    enc.set_animated(FRAMES, 0)?;
-    enc.set_frame_delay(1, 24)?;
+    animation_with_timing(dir, slug, width, FRAMES, 24)
+}
+
+fn animation_with_timing(
+    dir: &Path,
+    slug: &str,
+    width: usize,
+    frames: u32,
+    fps: u16,
+) -> Result<png::Writer<BufWriter<fs::File>>, Box<dyn Error>> {
+    let mut enc = encoder(&dir.join(format!("{slug}.apng")), width)?;
+    enc.set_animated(frames, 0)?;
+    enc.set_frame_delay(1, fps)?;
     Ok(enc.write_header()?)
+}
+
+fn write_poster(dir: &Path, slug: &str, width: usize, rgba: &[u8]) -> Result<(), Box<dyn Error>> {
+    let mut poster = encoder(&dir.join(format!("{slug}.png")), width)?.write_header()?;
+    poster.write_image_data(rgba)?;
+    poster.finish()?;
+    Ok(())
 }
 
 fn encoder(
