@@ -41,3 +41,5 @@ Bindend für alle Änderungen (`CLAUDE.md`). Neue Grundsatzentscheidung → neue
 | [0034](0034-physik-abfragen-gelenke-figur.md) | Physik-Abfragen (GJK, Casts), Sensoren, CCD gegen statische Körper, Figurensteuerung, Gelenke (Greifen, Seil, Stab, Feder) | angenommen 2026-12-01 |
 | [0035](0035-c-schnittstelle-navigation-syndicate.md) | C-Schnittstelle für Wegsuche und Entscheidungen (Ersatz für `sagax.dll` in Syndicate): `knorke-nav-c` | angenommen 2026-12-01 (Auftrag an Claude), umgesetzt |
 | [0036](0036-c-schnittstelle-licht-syndicate.md) | C-Schnittstelle für das 2D-Licht (Ersatz für `Chiaro.dll` in Syndicate): `knorke-light2d-c`, `CHI_*` und `CHI_Api` wie Chiaro 0.5.3 | angenommen 2026-12-01 (Auftrag an Claude), umgesetzt |
+| [0037](0037-fluessigkeiten.md) | 2,5D-Flüssigkeit als Höhenfeld mit Tropfen, Benetzung und optischer Referenz | angenommen 2026-12-03 |
+| [0038](0038-3d-standard.md) | 3D als Standard für räumliche Hosts, Physik und Flüssigkeitsbeispiel | angenommen 2026-12-03 |

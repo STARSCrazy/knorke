@@ -23,6 +23,9 @@ Fremd-Engines (Rapier) passen schlecht zu den Verträgen: `enhanced-determinism`
 
 ## Konsequenzen
 
+Seit [ADR 0038](0038-3d-standard.md) ist `World` ohne Dimensionsparameter
+eine 3D-Welt. Planare Anwendungen wählen weiterhin explizit `World2`.
+
 - Würfe, Stapel und Explosionen in allen drei Räumen über eine API; Spiele wählen `World2` oder `World3`.
 - Generischer Code kostet Lesbarkeit; dafür gibt es einen Solver statt zwei, die auseinanderlaufen.
 - Ohne echtes CCD können sehr schnelle, kleine Körper an Kanten „Geisterkontakte“ bekommen (spekulativer Rand). Für Würfe ausreichend; Geschosse bleiben Hitscan (ADR 0026).

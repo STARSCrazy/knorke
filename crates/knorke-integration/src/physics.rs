@@ -1,4 +1,6 @@
-//! A 2D physics world behind the collision query contract (ADR 0026 point 7, ADR 0034):
+//! Standard 3D physics types and the explicit 2D collision query adapter.
+//!
+//! The 2D adapter implements the collision query contract (ADR 0026 point 7, ADR 0034):
 //! AI, perception and game code that ask `knorke_collision::Query` see the bodies of a
 //! `knorke_physics::World2` without knowing the physics.
 //!
@@ -10,6 +12,7 @@ use core::cell::RefCell;
 use knorke_collision::{Body, Filter, Hit, Query, Shape, Target};
 use knorke_math::{Ray2, Rot2, Vec2};
 use knorke_physics::{BodyHandle, D2, QueryFilter, Shape2, World2};
+pub use knorke_physics::{Liquid, World3 as World};
 
 /// Read-only view of a [`World2`] as a [`Query`].
 pub struct PhysicsQuery<'w> {
@@ -83,6 +86,15 @@ mod tests {
     use super::*;
     use knorke_math::{Circle, Vec2};
     use knorke_physics::{BodyDesc, Settings};
+
+    #[test]
+    fn default_world_has_three_axes_and_z_up_gravity() {
+        let world: World = World::default();
+        assert_eq!(
+            world.settings().gravity,
+            knorke_math::Vec3::new(0.0, 0.0, -9.81)
+        );
+    }
 
     #[test]
     fn guards_see_physics_bodies_through_the_query_contract() {

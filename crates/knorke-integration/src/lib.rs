@@ -8,8 +8,9 @@
 //!   (`knorke-lighting`), profile `scene.render.lighting` (ADR 0013).
 //! - feature `gpu` (not in `default`): [`light2d`], the pass plan of `knorke-light2d` followed
 //!   by the post pass of `knorke-post` on the host's GPU device (ADR 0014, ADR 0017).
-//! - feature `physics` (not in `default`): [`physics`], a 2D physics world behind the
-//!   collision query contract of `knorke-collision` (ADR 0026, ADR 0034).
+//! - feature `physics`: [`physics`] exposes the standard 3D world and liquid volume,
+//!   plus the explicit 2D query adapter (ADR 0038). Together with `pixel`, it enables
+//!   the depth-aware 3D liquid and fog pass.
 //!
 //! ## AI (feature `ai`)
 //!
@@ -37,6 +38,8 @@ pub mod daylight;
 pub mod layers;
 #[cfg(feature = "gpu")]
 pub mod light2d;
+#[cfg(all(feature = "physics", feature = "pixel"))]
+pub mod liquid3;
 #[cfg(feature = "gpu")]
 pub mod medium;
 #[cfg(feature = "physics")]

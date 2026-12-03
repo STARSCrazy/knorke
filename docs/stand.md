@@ -192,3 +192,17 @@ Regel (Manuel): nur allgemeine Mechanismen mit frei wählbaren Parametern; Syndi
 ABI: nichts aus 17 geändert; `sx_decide_trace` 36 → 52 Byte (Felder hinten, Offsets im Test). 79 Exporte (64 + 15), Header = Exporte per Test. Snapshot: `Apply` Tags 0/1 unverändert, 2/3 + Gruppe; `Rendezvous` Snapshot-Wert (Bytes festgenagelt); `Components` ohne Snapshot (aus der Karte). Determinismus-Fingerprint unverändert. Allokation: `tests/contracts/tests/no_alloc_ai_decide.rs` (2000 Ticks, 0) und `bindings/knorke-nav-c/tests/no_alloc.rs`.
 
 Checks 2026-12-02 (RX 6700 XT / Windows 11): `xtask shaders`, `fmt --check`, `clippy --all-features` 0 Warnungen, `KNORKE_REQUIRE_GPU=1 cargo test --workspace --all-features` debug (27 min) und release (23 min) grün, `--no-default-features` grün, `xtask deps`, `xtask standalone` grün. `sagax_compare.rs` lief ohne `KNORKE_SAGAX_DLL` (übersprungen); die neuen Funktionen haben kein Sagax-Gegenstück außer `add_weighted`/`set_combine` (Tests gegen den Kern).
+
+## 16. Übergabe 2026-12-03: 3D-Physiklabor
+
+Die lokale Galerie `target/physics-lab/index.html` zeigt 15 Versuche mit Knorkes 3D-Software-Renderer. Rust rendert PNG-Standbilder und APNG-Clips. Der Browser spielt die Clips ab und bietet eine vergrößerte Ansicht. Quellcode: `crates/knorke-integration/examples/physics_lab/`. Die Galerie neu erzeugen:
+
+```powershell
+cargo run -p knorke-integration --no-default-features --features physics,pixel --example physics_lab --release
+```
+
+Der letzte besprochene Stand ist **Vulva von außen · Trocken mit Widerstand**, vorausgewählt in der anatomischen Kontaktskizze. Die leicht seitlich versetzte Kamera zeigt Schaft und Kontaktbereich. Der Vorschub folgt einer Kraft, trockene Reibung bremst ihn und die Belastung biegt den Schaft leicht. Die innere Wand folgt der Biegung am Kontakt, das Gewebe kann sich zusammendrücken und die Labien reagieren auf die Belastung. Beckenschnitt und Außenansicht mit ausgeblendetem Schaft sind im selben Menü als Trocken-Feucht-Vergleich verfügbar. Modellmaße und Quellen stehen im Plan unter 17.11, Versuch und weitere Physikthemen unter 17.8.
+
+Stoff, Flüssigkeiten und allgemeinere Weichkörpermodelle bleiben als Forschungs- und Entwicklungsarbeit offen. Die vorhandenen Versuche mit Gummiring, elastischem Schlauch, Konus und Kugelkopf liefern Vergleichsfälle. Der Versuch demonstriert ein vereinfachtes Kontaktmodell mit Ringfedern und `knorke_physics::SlidingFriction`.
+
+Letzter Nachweis für das Labor: 12 Beispieltests, gezieltes Release-Clippy und Formatprüfung erfolgreich. Die 96 Bilder der trockenen Außenansicht wurden auf Bildausschnitt geprüft. Die vollständigen Workspace-Tests waren beim Sessionabschluss noch ohne bestätigtes Endergebnis. Änderungen am Labor liegen im Arbeitsbaum auf `main` und sind noch nicht committet.

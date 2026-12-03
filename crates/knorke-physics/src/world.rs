@@ -36,12 +36,12 @@ struct Proxy<V> {
     index: u32,
 }
 
-/// A physics world in space `D`: [`World2`](crate::World2) or [`World3`](crate::World3).
+/// A physics world, 3D by default. Choose [`World2`](crate::World2) explicitly for 2D.
 ///
 /// State (saved by [`Snapshot`]): settings, bodies (with sleep state) and the contact
 /// cache with its warm-start impulses. Everything else is scratch, rebuilt every step and
 /// kept only for its capacity.
-pub struct World<D: Dim> {
+pub struct World<D: Dim = crate::D3> {
     settings: Settings<D>,
     bodies: Slots<Body<D>>,
     joints: Slots<Joint<D>>,
@@ -487,8 +487,17 @@ impl<D: Dim> World<D> {
         let mut p = probe.scope(scope!("knorke.physics", "step"));
         self.broadphase(&mut *p);
         self.narrowphase(par, &mut *p, tick, events);
+        self.solve_tick(tick, &mut *p, events);
+    }
+
+    fn solve_tick(
+        &mut self,
+        tick: Tick,
+        probe: &mut impl Probe,
+        events: &mut EventQueue<Event<D>>,
+    ) {
         self.islands_wake();
-        self.solve(&mut *p);
+        self.solve(probe);
         self.finish(tick, events);
         self.sleep();
     }
@@ -1135,7 +1144,6 @@ fn sweep_static<D: Dim>(
         min: start.min.cmin(start.min + dp),
         max: start.max.cmax(start.max + dp),
     };
-    let sa = |d: D::Vector| b.shape.core_support(b.position, rot, d);
     let mut best: Option<f32> = None;
     for &k in statics {
         let Some(w) = body_at(bodies, k) else {
@@ -1147,24 +1155,168 @@ fn sweep_static<D: Dim>(
         {
             continue;
         }
-        let sb = |d: D::Vector| w.shape.core_support(w.position, w.rotation, d);
-        if let Some(touch) = crate::gjk::cast::<D>(
-            &sa,
-            b.shape.core_radius(),
+        if let Some(touch) = crate::query::cast_pieces::<D>(
+            (&b.shape, b.position, rot),
+            (&w.shape, w.position, w.rotation),
             dp,
             1.0,
-            &sb,
-            w.shape.core_radius(),
-            w.position - b.position,
             skin,
-        ) {
-            // Already touching at the start: the contact solver handles it.
-            if touch.t > 0.0 && best.is_none_or(|x| touch.t < x) {
-                best = Some(touch.t);
-            }
+            false,
+        ) && best.is_none_or(|x| touch.t < x)
+        {
+            best = Some(touch.t);
         }
     }
     best
+}
+
+impl Default for World<crate::D3> {
+    fn default() -> Self {
+        Self::new(Settings::new(knorke_math::Vec3::new(0.0, 0.0, -9.81)))
+    }
+}
+
+impl World<crate::D3> {
+    /// Updates a dynamic cup's mass and inertia for its carried liquid.
+    /// The load is approximated as a level cuboid about the dry centre of mass.
+    /// Call at the sync point after transfer and apply any impact impulse separately.
+    pub fn set_cup_load(
+        &mut self,
+        handle: BodyHandle<crate::D3>,
+        dry_density: f32,
+        liquid_density: f32,
+        volume: f32,
+    ) -> Result<(), Diagnostic> {
+        use knorke_math::Vec3;
+        let body = self.get_mut(handle)?;
+        let error = || {
+            Diagnostic::error(
+                crate::liquid::INVALID_LIQUID,
+                "knorke.physics: invalid cup load",
+            )
+        };
+        let crate::Shape3::Cup(cup) = body.shape else {
+            return Err(error());
+        };
+        if body.kind != BodyKind::Dynamic
+            || !dry_density.is_finite()
+            || dry_density <= 0.0
+            || !liquid_density.is_finite()
+            || liquid_density < 0.0
+            || !(0.0..=cup.capacity()).contains(&volume)
+        {
+            return Err(error());
+        }
+        let (dry_mass, dry_inertia) = body.shape.mass(dry_density);
+        let mass = liquid_density * volume;
+        let reciprocal = (dry_mass + mass).recip();
+        let h = cup.inner_half();
+        let half_z = volume / (8.0 * h * h);
+        let z = cup.floor_z() + half_z;
+        let square = h * h;
+        let wet_inertia = Vec3::new(
+            square + half_z * half_z,
+            square + half_z * half_z,
+            2.0 * square,
+        ) * (mass / 3.0)
+            + Vec3::new(z * z, z * z, 0.0) * mass;
+        let inverse_inertia = (dry_inertia + wet_inertia).recip_or_zero();
+        if !reciprocal.is_finite() || reciprocal <= 0.0 || !inverse_inertia.is_finite() {
+            return Err(error());
+        }
+        if body.inv_mass != reciprocal
+            || (body.inv_inertia != Vec3::ZERO && body.inv_inertia != inverse_inertia)
+        {
+            body.inv_mass = reciprocal;
+            if body.inv_inertia != Vec3::ZERO {
+                body.inv_inertia = inverse_inertia;
+            }
+            body.wake();
+        }
+        Ok(())
+    }
+
+    /// Advances a +Z-up liquid domain and the rigid world together. Buoyancy
+    /// estimates immersion from the body's vertical bounds at its centre cell.
+    /// Contact friction uses the wetness at terrain contact points.
+    pub fn step_with_liquid(
+        &mut self,
+        liquid: &mut crate::liquid::Liquid,
+        tick: Tick,
+        par: &impl Parallel,
+        probe: &mut impl Probe,
+        events: &mut EventQueue<Event<crate::D3>>,
+    ) -> Result<(), Diagnostic> {
+        self.step_coupled_liquid(liquid, tick, par, probe, events)
+    }
+
+    /// Advances a volumetric +Z-up liquid and the 3D rigid world together.
+    /// Samples immersion in the volume and lubricates contacts near wet voxels.
+    pub fn step_with_liquid_volume(
+        &mut self,
+        liquid: &mut crate::liquid::Liquid3,
+        tick: Tick,
+        par: &impl Parallel,
+        probe: &mut impl Probe,
+        events: &mut EventQueue<Event<crate::D3>>,
+    ) -> Result<(), Diagnostic> {
+        self.step_coupled_liquid(liquid, tick, par, probe, events)
+    }
+
+    fn step_coupled_liquid(
+        &mut self,
+        liquid: &mut impl crate::liquid::CoupledLiquid,
+        tick: Tick,
+        par: &impl Parallel,
+        probe: &mut impl Probe,
+        events: &mut EventQueue<Event<crate::D3>>,
+    ) -> Result<(), Diagnostic> {
+        use knorke_math::{Vec3, det};
+        let dt = self.settings.dt;
+        let gravity = det::max(-self.settings.gravity.z, 0.0);
+        let mut p = probe.scope(scope!("knorke.physics", "step"));
+        {
+            let _p = p.scope(scope!("knorke.physics", "liquid"));
+            liquid.advance(dt, gravity)?;
+            for (_, body) in self.bodies.iter_mut() {
+                if body.kind == BodyKind::Dynamic && !body.sensor {
+                    let impulse = liquid.impulse(body, gravity, dt);
+                    if impulse != Vec3::ZERO && impulse.is_finite() {
+                        impulse_at(body, impulse, None);
+                    }
+                }
+            }
+        }
+        self.broadphase(&mut *p);
+        self.narrowphase(par, &mut *p, tick, events);
+        if liquid.wetting() {
+            for contact in &mut self.contacts {
+                if contact.sensor {
+                    continue;
+                }
+                let (Some(a), Some(b)) = (
+                    body_at(&self.bodies, contact.a),
+                    body_at(&self.bodies, contact.b),
+                ) else {
+                    continue;
+                };
+                let dry = (a.friction * b.friction).sqrt();
+                let mut factor = 0.0;
+                for point in contact.points() {
+                    factor += liquid.contact_ratio(point.point);
+                }
+                let friction = dry * (factor / f32::from(contact.count));
+                if contact.friction != friction {
+                    contact.friction = friction;
+                    for point in &mut contact.points[..usize::from(contact.count)] {
+                        point.tangent_impulse = [0.0; 2];
+                    }
+                }
+            }
+        }
+        self.solve_tick(tick, &mut *p, events);
+        Ok(())
+    }
 }
 
 impl<D: Dim> Snapshot for World<D> {

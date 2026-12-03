@@ -55,6 +55,8 @@ pub enum Shape3 {
         /// Half extents (> 0).
         half: Vec3,
     },
+    /// A rigid open cup with five convex wall and floor pieces.
+    Cup(crate::CupShape),
 }
 
 impl Shape3 {
@@ -80,6 +82,7 @@ impl Shape3 {
             Shape3::Sphere { .. } => 0,
             Shape3::Capsule { .. } => 1,
             Shape3::Cuboid { .. } => 2,
+            Shape3::Cup(_) => 3,
         }
     }
 }
@@ -163,9 +166,39 @@ fn segment_closest(p1: Vec3, q1: Vec3, p2: Vec3, q2: Vec3) -> (Vec3, Vec3) {
 }
 
 impl ShapeOps<D3> for Shape3 {
+    fn piece_count(&self) -> usize {
+        if matches!(self, Self::Cup(_)) { 5 } else { 1 }
+    }
+
+    fn piece(&self, index: usize) -> (Self, Vec3) {
+        if let Self::Cup(cup) = *self {
+            let (offset, half) = cup.parts()[index];
+            (Self::cuboid(half), offset)
+        } else {
+            (*self, Vec3::ZERO)
+        }
+    }
+
     fn mass(&self, density: f32) -> (f32, Vec3) {
         use core::f32::consts::PI;
         match *self {
+            Shape3::Cup(cup) => {
+                let mut mass = 0.0;
+                let mut inertia = Vec3::ZERO;
+                for (offset, half) in cup.parts() {
+                    let (m, i) = Self::cuboid(half).mass(density);
+                    mass += m;
+                    inertia += i
+                        + (Vec3::splat(offset.dot(offset))
+                            - Vec3::new(
+                                offset.x * offset.x,
+                                offset.y * offset.y,
+                                offset.z * offset.z,
+                            ))
+                            * m;
+                }
+                (mass, inertia)
+            }
             Shape3::Sphere { radius } => {
                 let m = density * 4.0 / 3.0 * PI * radius * radius * radius;
                 (m, Vec3::splat(0.4 * m * radius * radius))
@@ -196,6 +229,18 @@ impl ShapeOps<D3> for Shape3 {
 
     fn bounds(&self, p: Vec3, q: Quat) -> Bounds<Vec3> {
         match *self {
+            Shape3::Cup(cup) => {
+                let mut bounds = Bounds {
+                    min: Vec3::splat(f32::INFINITY),
+                    max: Vec3::splat(f32::NEG_INFINITY),
+                };
+                for (offset, half) in cup.parts() {
+                    let part = Self::cuboid(half).bounds(p + q.rotate(offset), q);
+                    bounds.min = bounds.min.min(part.min);
+                    bounds.max = bounds.max.max(part.max);
+                }
+                bounds
+            }
             Shape3::Sphere { radius } => Bounds {
                 min: p - Vec3::splat(radius),
                 max: p + Vec3::splat(radius),
@@ -228,6 +273,13 @@ impl ShapeOps<D3> for Shape3 {
 
     fn extent(&self) -> f32 {
         match *self {
+            Shape3::Cup(cup) => cup
+                .parts()
+                .into_iter()
+                .map(|(offset, half)| {
+                    (Vec3::new(offset.x.abs(), offset.y.abs(), offset.z.abs()) + half).length()
+                })
+                .fold(0.0, knorke_math::det::max),
             Shape3::Sphere { radius } => radius,
             Shape3::Capsule {
                 half_height,
@@ -240,6 +292,20 @@ impl ShapeOps<D3> for Shape3 {
 
     fn closest_point(&self, p: Vec3, q: Quat, x: Vec3) -> Vec3 {
         let (core, radius) = match *self {
+            Shape3::Cup(cup) => {
+                return cup
+                    .parts()
+                    .into_iter()
+                    .map(|(offset, half)| {
+                        Self::cuboid(half).closest_point(p + q.rotate(offset), q, x)
+                    })
+                    .min_by(|a, b| {
+                        (*a - x)
+                            .length_squared()
+                            .total_cmp(&(*b - x).length_squared())
+                    })
+                    .unwrap();
+            }
             Shape3::Sphere { radius } => (p, radius),
             Shape3::Capsule {
                 axis,
@@ -275,6 +341,10 @@ impl ShapeOps<D3> for Shape3 {
         out: &mut Manifold<D3>,
     ) {
         out.clear();
+        if a.piece_count() > 1 || b.piece_count() > 1 {
+            collide_pieces(a, pa, qa, b, pb, qb, margin, out);
+            return;
+        }
         if a.kind() > b.kind() {
             collide_ordered(b, pb, qb, a, pa, qa, margin, out);
             out.flip();
@@ -285,6 +355,12 @@ impl ShapeOps<D3> for Shape3 {
 
     fn core_support(&self, p: Vec3, q: Quat, dir: Vec3) -> Vec3 {
         match *self {
+            Shape3::Cup(cup) => cup
+                .parts()
+                .into_iter()
+                .map(|(offset, half)| Self::cuboid(half).core_support(p + q.rotate(offset), q, dir))
+                .max_by(|a, b| a.dot(dir).total_cmp(&b.dot(dir)))
+                .unwrap(),
             Shape3::Sphere { .. } => p,
             Shape3::Capsule {
                 axis, half_height, ..
@@ -310,12 +386,17 @@ impl ShapeOps<D3> for Shape3 {
     fn core_radius(&self) -> f32 {
         match *self {
             Shape3::Sphere { radius } | Shape3::Capsule { radius, .. } => radius,
-            Shape3::Cuboid { .. } => 0.0,
+            Shape3::Cuboid { .. } | Shape3::Cup(_) => 0.0,
         }
     }
 
     fn inner_extent(&self) -> f32 {
         match *self {
+            Shape3::Cup(cup) => cup
+                .parts()
+                .into_iter()
+                .map(|(_, half)| Self::cuboid(half).inner_extent())
+                .fold(f32::INFINITY, knorke_math::det::min),
             Shape3::Sphere { radius } | Shape3::Capsule { radius, .. } => radius,
             Shape3::Cuboid { half } => {
                 let m = if half.y < half.x { half.y } else { half.x };
@@ -327,6 +408,7 @@ impl ShapeOps<D3> for Shape3 {
     fn validate(&self) -> Result<(), &'static str> {
         let ok = |v: f32| v.is_finite() && v > 0.0;
         match *self {
+            Shape3::Cup(_) => Ok(()),
             Shape3::Sphere { radius } if ok(radius) => Ok(()),
             Shape3::Capsule {
                 half_height,
@@ -337,6 +419,88 @@ impl ShapeOps<D3> for Shape3 {
             _ => Err("knorke.physics: shape size must be finite and > 0"),
         }
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collide_pieces(
+    a: &Shape3,
+    pa: Vec3,
+    qa: Quat,
+    b: &Shape3,
+    pb: Vec3,
+    qb: Quat,
+    margin: f32,
+    out: &mut Manifold<D3>,
+) {
+    let mut candidates = [Manifold::default(); 25];
+    let mut deepest = f32::MAX;
+    for i in 0..a.piece_count() {
+        let (part_a, offset_a) = a.piece(i);
+        for j in 0..b.piece_count() {
+            let (part_b, offset_b) = b.piece(j);
+            let child = i * 5 + j;
+            let candidate = &mut candidates[child];
+            Shape3::collide(
+                &part_a,
+                pa + qa.rotate(offset_a),
+                qa,
+                &part_b,
+                pb + qb.rotate(offset_b),
+                qb,
+                margin,
+                candidate,
+            );
+            for point in &mut candidate.points[..candidate.count] {
+                point.id = point.id.rotate_left(5) ^ child as u32;
+            }
+            if candidate.min_separation() < deepest {
+                deepest = candidate.min_separation();
+                *out = *candidate;
+            }
+        }
+    }
+    if out.count == 0 {
+        return;
+    }
+    let points = || {
+        candidates
+            .iter()
+            .filter(|m| m.normal.dot(out.normal) > 0.98)
+            .flat_map(Manifold::points)
+            .filter(|p| p.separation <= deepest + margin * 0.5)
+    };
+    // Keep an evenly spaced support footprint across the four rim pieces.
+    let normal = out.normal;
+    let mut combined: Manifold<D3> = Manifold {
+        normal,
+        ..Manifold::default()
+    };
+    for _ in 0..crate::MAX_POINTS {
+        let mut best = None;
+        let mut score = -f32::INFINITY;
+        for point in points() {
+            let distance = combined
+                .points()
+                .iter()
+                .map(|p| (p.point - point.point).length_squared())
+                .fold(f32::INFINITY, knorke_math::det::min);
+            if distance <= 1e-10 {
+                continue;
+            }
+            let priority = if combined.count == 0 {
+                -point.separation
+            } else {
+                distance
+            };
+            if priority > score {
+                score = priority;
+                best = Some(point);
+            }
+        }
+        let Some(p) = best else { break };
+        combined.push(p.point, p.separation, p.id);
+    }
+    *out = combined;
 }
 
 /// `a.kind() <= b.kind()`.
@@ -884,6 +1048,10 @@ impl SnapshotValue for Shape3 {
                 w.put(&2u8);
                 w.put(half);
             }
+            Shape3::Cup(cup) => {
+                w.put(&3u8);
+                w.put(cup);
+            }
         }
     }
     fn get(r: &mut Reader<'_>) -> Result<Self, SnapshotError> {
@@ -895,6 +1063,7 @@ impl SnapshotValue for Shape3 {
                 radius: r.get()?,
             },
             2 => Shape3::Cuboid { half: r.get()? },
+            3 => Shape3::Cup(r.get()?),
             _ => return Err(SnapshotError::Invalid("knorke.physics: shape tag")),
         };
         s.validate().map_err(SnapshotError::Invalid)?;

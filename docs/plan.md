@@ -473,6 +473,11 @@ Details in den ADRs unter `docs/adr/`, Inventuren unter `docs/inventory/`. **Aus
 
 | Baustein | Crate | ADR |
 |---|---|---|
+| 2,5D-Flüssigkeit mit Volumentransport, Tropfen, Auftrieb, Nassreibung und optischer CPU-Referenz | `knorke-physics` | 0037 |
+| Regen als flächiger Wassereintrag, Nebel als streuendes Medium in der CPU-Demo | `knorke-physics` | 0037 |
+| 3D-Flüssigkeitsvolumen mit festen Voxeln, Regen, mehreren Wasserständen und räumlicher CPU-Optik | `knorke-physics` | 0037 |
+| Tiefenabhängiger Pass für Flüssigkeit, Tropfen und Nebel im 3D-Software-Renderer | `knorke-integration` | 0037 |
+| 3D-Standardprofil für neue Hosts mit 3D-Physik, Flüssigkeit und Software-Renderer | `knorke-integration`, `knorke-physics` | 0038 |
 | Handles, `Slots`, `HandleMap`, `BitSet` | `knorke-types` | 0001, 0006, 0008 |
 | Geliehene Massendaten: `Column`/`ColumnMut`, `project` | `knorke-types` | 0006 |
 | `EventQueue`, `CommandBuffer`, `Revision` – Kommunikation ohne Broker | `knorke-types` | 0008 |
@@ -517,6 +522,8 @@ Details in den ADRs unter `docs/adr/`, Inventuren unter `docs/inventory/`. **Aus
 | Gedächtnis-Bausteine in `knorke-nav-c`, ADR 0035 Nachtrag (2026-12-02): `sx_knowledge/outbox/timers/route/progress/interval/alertness/sine/points_around/sweep_heading`, API-Version 17, bitgleich zu `sagax.dll`; im Kern `Route::Closer`, `route_into`, `AlertConfig::decay_every`, `Streak`, `supersedes`; Beispielrezept `officer` auf Syndicate-Stand. | `knorke-nav-c`, `knorke-ai`, `knorke-contract-tests` | 0035 |
 | C-Schnittstelle für das 2D-Licht, ADR 0036 (2026-12-01): `bindings/knorke-light2d-c` → `knorke_light2d.dll` mit Chiaros Headern und der vollen `CHI_Api`-Tabelle (161 Einträge, 45 umgesetzt, Rest Stubs); Ersatz für `Chiaro.dll` in Syndicate, Details in `docs/stand.md`. | `knorke-light2d-c` | 0036 |
 | Physik-Abfragen und Gelenke, ADR 0034 (2026-12-01): Raycast, Shape-Cast, Überlappung (GJK), Sensoren, CCD gegen statische Körper, Figurensteuerung, Greif-/Seil-/Stab-/Feder-Gelenk, `Pose::lerp`, Rasterwände, verdeckte Explosion; `PhysicsQuery` hinter `knorke-collision::Query`. | `knorke-physics`, `knorke-integration`, `knorke-math` | 0034 |
+| 3D-Physiklabor (2026-12-02): 15 animierte Versuche mit Starrkörpern und elastischen Querschnitten als lokale Galerie, Beispiel `physics_lab`. Die anatomische Kontaktskizze lässt sich im Beckenschnitt und in der Außenansicht betrachten. | `knorke-integration` | 0033, 0034 |
+| Eindimensionale Haft- und Gleitreibung über `SlidingFriction`, mit trockenen und gleitfähigen Vergleichsläufen im Physiklabor. | `knorke-physics`, `knorke-integration` | 0033 |
 | Retro-Synthesizer Stufe 1 (2026-11-28): `knorke_audio::chip` rendert Noten im Stil von NES, Game Boy, C64, AdLib und Amiga; echter OPL2-Klang mit Feature `opl`; Alarm und Fangen im Stealth-Hof. | `knorke-audio`, `knorke-host` | 0020 |
 | Shader-Paket ohne Chiaro-Ordner (2026-11-27): Shader-Paket `knorke-chiaro` baut nur noch aus dem Repo, 48 genutzte Chiaro-Programme übernommen. | `knorke-integration`, `knorke-light2d`, `knorke-gpu`, `xtask` | 0019 |
 | Letzte Chiaro-Lücken, Port abgeschlossen (2026-11-27): Port abgeschlossen: Farbtemperatur `kelvin` bitgleich und weitere letzte Chiaro-Lücken. | `knorke-post`, `knorke-light2d` | 0014 |
@@ -775,6 +782,8 @@ Zusatzquelle: Unreal-Doku „Overview of Quartz“ (sample-genaue Planung auf de
 
 ### 17.8 Physik
 
+**Erledigt (2026-12-02):** Das 3D-Physiklabor zeigt Stapeln und Zusammenstoß, Einschlag in eine Wand aus 140 Starrkörpern, Sensoren, CCD, Seil/Stab/Feder, Greifen und Werfen, Figurenbewegung über eine Stufe und entlang einer Wand, abgeschirmte Explosion sowie eigene Szenen für Raycast, Shape-Cast und Überlappung.
+
 Plan-Prinzip 9: Knorke erzwingt keine Physik-Engine. Physik ist ein austauschbares Modul (eigene Implementierung oder z. B. `rapier2d`), angebunden über dieselben Verträge wie alle anderen Module. Eigene Umsetzung seit 2026-12-01: `knorke-physics` (ADR 0033), ein Solver für 2D und 3D, 2.5D als 3D-Welt.
 
 | Thema | Status | Bemerkung |
@@ -799,6 +808,16 @@ Plan-Prinzip 9: Knorke erzwingt keine Physik-Engine. Physik ist ein austauschbar
 | Physik im Hof (erstes Spiel) | offen | Geworfener Stein in 2.5D lockt Wachen (Aufprall-Ereignis → Geräusch); Verbraucher in `knorke-stealth` oder einem Beispiel |
 | Klebecode Physik → Audio und Wahrnehmung | offen | Aufprall-Ereignis nach Stärke als Klang und als Lärm für die Wahrnehmung, in `knorke-integration` |
 | Gemeinsamer Raum-Index für Abfragen und Breitphase | offen | Heute ein Bounds-Test je Körper pro Abfrage; BVH oder Raster mit 17.1 |
+| Physikmaterialien und lokale Eindrückung | offen | Dichte, Reibung, Rückprall und Rollwiderstand gibt es bereits. Für Polster und ähnliche Oberflächen zuerst eine reversible, lokale Mesh-Verformung mit Steifigkeit, Dämpfung und maximaler Eindrücktiefe erproben. Erst bei Spielbedarf eine nachgiebige Kollision ergänzen. |
+| Schwingende Aufhängung und Weichkörper | offen | Boxsack als Referenz: zuerst aufgehängter Starrkörper mit vorhandener Gelenkfeder und lokaler Eindrückung. Für sichtbare Verformung des ganzen Körpers danach Shape Matching oder XPBD mit Volumenerhalt vergleichen (17.11). |
+| Gummiring und dickwandiger Schlauch | erledigt als Laborversuch | Ein elastischer Kreis beziehungsweise neun radial gekoppelte Kreise auf festen Höhen. Spitzstab und Kugelkopf drücken die Öffnung nach außen. Der Wandquerschnitt behält seine Fläche und wird beim Dehnen dünner. Allgemeine Kollision und Verformung bleiben offen. |
+| Reibung bei axialem Vorschub | erledigt für eindimensionale Kontakte | `SlidingFriction` nimmt Haft- und Gleitkoeffizient und Normalkontaktimpuls pro Masse. Das Labor schätzt die Normallast aus radialer Kompression und berücksichtigt die Neigung der Körperoberfläche. Eine begrenzte Antriebskraft kann den trockenen Kugelkopf am Schlaucheingang zum Stocken bringen. Trocken/feucht sind zwei illustrative Koeffizientenpaare. Eine dynamische Flüssigkeitsschicht und materialabhängige Messwerte bleiben offen. |
+| Anatomische Kontaktskizze | erledigt als Laborversuch | Äußere und innere Labien, Scheidenvorhof, Klitoris und markierte Harnröhrenöffnung. Die Außenansicht zeigt die Wirkung der Kontaktkraft mit ausgeblendetem Schaft im Trocken-Feucht-Vergleich. Der Vaginalkanal beginnt mit nahezu anliegenden Wänden und ist im synchronen Beckenschnitt mit Uterus, Zervix, Blase, Harnröhre, Rektum, Schambein und Kreuzbein sichtbar. Die innere Wand folgt der Schaftbiegung am Kontakt, während die äußere Wand nur einen Teil der radialen Aufweitung übernimmt. Tests prüfen Ruheform, Kontakt, Modellmaße, Wandkompression, Faltenbewegung und Rückstellung. |
+| Stoff | offen | Erster Versuch: fixierte Fahne oder Umhang mit Dehn-, Scher- und Biegebedingungen, Wind als Tick-Eingabe und Kollision gegen einfache starre Formen. Selbstkollision und zweiseitige Kopplung erst mit einem Verbraucher angehen. |
+| Flüssigkeit | 2,5D-Höhenfeld und 3D-Voxelmodell umgesetzt ([ADR 0037](adr/0037-fluessigkeiten.md)) | Offen bleiben bewegte Behälterwände, impulsbasierte Wellen, mehrphasige Flüssigkeit, Rückwirkung auf die Wasseroberfläche und der GPU-Szenenpass. |
+| Eimer und Nassreibung | im 3D-Physiklabor umgesetzt | Zwei Durchläufe mit je drei Eimern, gleichen Auslässen und periodisch angeschobenen Würfeln. Vergleichstests prüfen Viskosität und Nassreibung unabhängig voneinander und messen den Unterschied zwischen trockener und benetzter Rampe. |
+| Kippbecher und Becherwand | im 3D-Physiklabor umgesetzt | Offene Becher sind Starrkörper mit fünf konvexen Teilen. Neigung und Beschleunigung bestimmen den Überlauf, Kugelaufprall wirft den Stapel um, tiefere Becher fangen einen Teil der Tropfen. Der Rest erzeugt Spritzer und eine Pfütze. |
+| Zerstörung mit Verbindungen | offen | Die Laborwand besteht bereits aus losen Klötzen. Für Wände, die bis zum Treffer zusammenhalten, zuerst vorgefertigte Fragmente mit brechbaren Verbindungen testen. |
 
 ### 17.9 Automatische Bug- und Glitch-Erkennung
 
@@ -891,6 +910,18 @@ Web-Recherche durch einen Subagenten, Quellen 2025–2026. **Nicht von mir einze
 6. **Orakel nach Kosten:** Invarianten → Navigations-/Erreichbarkeitsorakel → Bilddiff gegen Referenz → Bildmodell nur zur Einordnung (22–25).
 
 **Recherchelücken:** Kein Spiele-Werkzeug gefunden, das Replay-Logs mit Delta-Debugging kombiniert, und kein Zustands-Ringpuffer-Recorder als Produkt; Prozentzahlen der Glitch-Benchmarks teils nur aus Sekundärquellen. Außerdem nicht belegt: Stand von wgpu 2026, spielespezifische Praxis visueller Regressionstests und Details zu SMART/CA2/GBQA sind nicht belegt. Bei Bedarf gezielt nachrecherchieren.
+
+**Verformung und Flüssigkeit (Recherche 2026-12-02, Primärquellen, offen):**
+
+| Verfahren | Reifegrad und Befund |
+|---|---|
+| [XPBD, Macklin, Müller und Chentanez (2016)](https://matthias-research.github.io/pages/publications/XPBD.pdf) | Publiziertes Verfahren mit Beispielen für Stoff, elastische Körper und Volumenerhalt. Nachgiebigkeit ist invers zur Steifigkeit und wird explizit mit dem Zeitschritt skaliert. Für Knorke vorgeschlagen, noch ohne Prototyp oder Messung. |
+| [Meshless Deformations Based on Shape Matching, Müller et al. (2005)](https://cgl.ethz.ch/Downloads/Publications/Papers/2005/Mue05/Mue05.pdf) | Publiziertes Verfahren, das Punktgruppen zur passenden Ruhelage zurückzieht. Kandidat für einen grob diskretisierten Boxsack mit Rückstellung. Eignung für örtlich begrenzte Eindrückung separat prüfen. |
+| [Position Based Fluids, Macklin und Müller (2013)](https://matthias-research.github.io/pages/publications/pbf_sig_preprint.pdf) | Publizierte Partikelmethode mit iterativen Dichtebedingungen. Kandidat für kleine Mengen frei fließender Flüssigkeit. Kosten, deterministische Nachbarsuche und Kopplung an Starrkörper sind in Knorke offen. |
+
+**Maße der anatomischen Kontaktskizze (2026-12-03, publizierte Messdaten, im Labor umgesetzt):** Ein gemeinsamer Maßstab orientiert sich an [Veale et al.](https://pubmed.ncbi.nlm.nih.gov/25487360/) mit 13,12 cm erigierter Länge und 11,66 cm erigiertem Umfang. Die Kanalachse im Modell misst 8,1 cm und liegt zwischen den von [Luo et al.](https://pmc.ncbi.nlm.nih.gov/articles/PMC4916004/) per MRT gemessenen mittleren Ruhelängen der vorderen und hinteren Vaginalwand (6,3 bzw. 9,8 cm). Für die Eichel dienen 3,04 cm im gestreckten Zustand aus [Mehraban et al.](https://www.nature.com/articles/3901532) als Längenreferenz. Die modellierten rund 4 cm am Eichelrand sind vom Verhältnis zwischen Ruhedurchmesser und Schaftumfang bei [Nguyen Hoai et al.](https://pubmed.ncbi.nlm.nih.gov/33484108/) abgeleitet. Anatomie, Belastung und Materialparameter bleiben vereinfacht.
+
+**Außenansicht der Kontaktskizze (2026-12-03, Lehrmaterial des NCI, im Labor umgesetzt):** Der Blick folgt der anatomischen Orientierung aus [SEER External Genitalia](https://training.seer.cancer.gov/anatomy/reproductive/female/genitalia.html). Die Klitoris liegt über der Harnröhrenöffnung und dem Vaginaleingang. Die leicht seitlich versetzte Außenansicht zeigt den trockenen Kontakt mit sichtbarem Schaft und nutzt denselben Kraftantrieb und dieselben Reibwerte wie der Beckenschnitt.
 
 ### 17.12 Chiaro-Port nach Rust und Integration (vorgesehen 2026-11-23)
 

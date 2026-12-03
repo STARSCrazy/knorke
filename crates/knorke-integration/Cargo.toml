@@ -8,7 +8,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-knorke-types = { workspace = true }
+knorke-types = { workspace = true, optional = true }
 knorke-ai = { workspace = true, optional = true }
 knorke-grid = { workspace = true, optional = true }
 knorke-navigation = { workspace = true, optional = true }
@@ -25,12 +25,12 @@ knorke-collision = { workspace = true, optional = true }
 knorke-physics = { workspace = true, optional = true }
 
 [features]
-default = ["ai", "pixel"]
-ai = ["dep:knorke-ai", "dep:knorke-grid", "dep:knorke-navigation", "dep:knorke-observe", "dep:knorke-perception"]
-pixel = ["dep:knorke-math", "dep:knorke-render", "dep:knorke-lighting", "dep:knorke-exec"]
+default = ["ai", "pixel", "physics"]
+ai = ["dep:knorke-ai", "dep:knorke-grid", "dep:knorke-navigation", "dep:knorke-observe", "dep:knorke-perception", "dep:knorke-types"]
+pixel = ["dep:knorke-math", "dep:knorke-render", "dep:knorke-lighting", "dep:knorke-exec", "dep:knorke-types"]
 # GPU 2D light: the pass plan of knorke-light2d and the post pass of knorke-post (not in default).
-gpu = ["dep:knorke-gpu", "dep:knorke-math", "dep:knorke-light2d", "dep:knorke-post", "knorke-light2d/gpu", "knorke-post/gpu"]
-# Physics behind the collision query contract (ADR 0026 point 7, ADR 0034); not in default.
+gpu = ["dep:knorke-gpu", "dep:knorke-math", "dep:knorke-light2d", "dep:knorke-post", "dep:knorke-types", "knorke-light2d/gpu", "knorke-post/gpu"]
+# Standard 3D world and the explicit 2D collision query adapter (ADR 0038).
 physics = ["dep:knorke-collision", "dep:knorke-physics", "dep:knorke-math"]
 # `gpu` with SDL3 built from source and linked statically (needs CMake), as in knorke-gpu.
 sdl-build-static = ["gpu", "knorke-gpu/sdl-build-static"]
@@ -67,7 +67,12 @@ required-features = ["ai"]
 name = "walk_distance_scene"
 required-features = ["ai"]
 
+[[example]]
+name = "physics_lab"
+required-features = ["physics", "pixel"]
+
 [dev-dependencies]
+knorke-observe = { workspace = true }
 # GPU scene test (feature `gpu`): golden PNGs and the parity metric of the Chiaro port (P3).
 png = { workspace = true }
 # The shared GPU test helpers; only the tests get them (see the feature in knorke-gpu).

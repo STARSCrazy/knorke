@@ -2,7 +2,9 @@
 
 Rust-first, agent-native, kompositionelle Game Engine. Fachmodule (Rendering, Beleuchtung, Navigation, KI, Wahrnehmung) sind einzeln nutzbar und werden über explizite Integrationsprofile verbunden. Herkunft: [Sagax](https://github.com/STARSCrazy/sagax) (KI/Navigation) und [Chiaro](https://github.com/STARSCrazy/chiaro) (Beleuchtung).
 
-**Stand (2026-11-30):** Grundlagen, KI-Module, Software-Renderer, GPU-2D-Licht (Chiaro-Port abgeschlossen), Nachbearbeitung, Audio, Szene als Text, Agenten-Kommandozeile, Fenster mit Echtzeit-Schleife und Eingabe, Asset-System (Bilder, Klänge, Meshes), Schrift und einfache Oberfläche, Kollision sowie eine C-Schnittstelle für den Pixel-Renderer stehen. Als Nächstes: Konsolidierung (Plan 17.17), dann das erste Spiel (Stealth-Hof), danach 3D.
+**3D ist der Standard für neue räumliche Hosts.** Das Standardprofil enthält den 3D-Software-Renderer, Starrkörperphysik und den Flüssigkeits- und Nebelpass. Planare Spiele können ihre 2D-Module gezielt wählen. [ADR 0038](docs/adr/0038-3d-standard.md)
+
+**Stand (2026-11-30):** Grundlagen, KI-Module, Software-Renderer, GPU-2D-Licht (Chiaro-Port abgeschlossen), Nachbearbeitung, Audio, Szene als Text, Agenten-Kommandozeile, Fenster mit Echtzeit-Schleife und Eingabe, Asset-System (Bilder, Klänge, Meshes), Schrift und einfache Oberfläche, Kollision sowie eine C-Schnittstelle für den Pixel-Renderer stehen.
 
 - Plan: [`docs/plan.md`](docs/plan.md)
 - Entscheidungen: [`docs/adr/`](docs/adr/README.md) (Index mit Status)
@@ -52,6 +54,43 @@ Regeln für die Arbeit am Projekt: [`CLAUDE.md`](CLAUDE.md). Plan, Stand und Ide
 Weitere Crates entstehen erst mit Code und Verbraucher (ADR 0001 §8).
 
 ## Entwickeln
+
+### 3D-Flüssigkeitsdemo
+
+```sh
+cargo run --release -p knorke-physics --example liquid -- target/liquid3.png
+```
+
+Das Beispiel rendert zwei übereinanderliegende Wasserbecken, Tropfen, Regen und Nebel. Das Höhenfeld ist über das Beispiel `liquid_heightfield` erreichbar.
+
+### Eimer und Nassreibung
+
+Zwei abspielbare 3D-Versuche vergleichen je drei Eimer mit gleicher Öffnung
+über parallelen Rampenspuren. Die erste Szene zeigt Wasser, Erdöl und
+Pflanzenöl, die zweite Wasser, Pech und Gleitgel. Die Anschübe sind für alle
+Würfel gleich. Ausfluss und Nassreibung verwenden separate illustrative
+Materialparameter. Die Clips liegen nach dem Lauf in
+`target/physics-liquid-lab/index.html`.
+
+```sh
+cargo run --release -p knorke-integration --example physics_lab -- target/physics-liquid-lab --liquids-only
+```
+
+Dieselbe Galerie enthält den Kippbecher und die Becherwand. Eine geworfene
+Kugel löst den Einsturz aus. Tropfen werden in tieferen Bechern aufgefangen
+oder verteilen sich als Pfütze auf dem Boden.
+
+### 3D-Physiklabor
+
+Das Beispiel erzeugt 15 einzeln abspielbare Szenen mit Knorkes 3D-Physik und Software-Renderer. Die elastischen Versuche zeigen Spitzstab, Kugelkopf sowie eine anatomische Skizze mit Penis, Vulva und Vaginalkanal. **Kontakt → Direktvergleich** zeigt trockene und gleitfähige Kontakte bei derselben begrenzten Antriebskraft im selben Simulationsschritt nebeneinander. In der anatomischen Szene zeigt **Beckenschnitt · Direktvergleich** den Kanal und seine Lage zu den Nachbarorganen. Danach `target/physics-lab/index.html` im Browser öffnen. **Vergrößern** öffnet die aktive Szene in einer Großansicht, **Escape** schließt sie.
+
+```sh
+cargo run -p knorke-integration --example physics_lab --release
+```
+
+Ein optionales Argument nach `--` wählt das Ausgabeverzeichnis. Die Galerie funktioniert lokal ohne Server, SDL oder Shader-Pakete.
+
+### Prüfungen
 
 ```sh
 cargo test --workspace --all-features

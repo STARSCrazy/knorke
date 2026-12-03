@@ -1,9 +1,8 @@
-//! Rigid-body physics (ADR 0033): throwing, dropping, stacking and explosions in 2D and 3D.
+//! Rigid-body physics (ADR 0033): throwing, dropping, stacking and explosions.
 //!
-//! - [`World2`]: positions in the 2D world space (`World2` of `knorke-math`; side view with
-//!   gravity, or top-down with gravity 0 and damping as ground friction).
-//! - [`World3`]: positions in a 3D world space. 2.5D – top-down with height, a stone flying
-//!   in an arc over the yard – is a `World3` with gravity along the height axis.
+//! - [`World`] and [`Liquid`] default to a +Z-up 3D world (ADR 0038).
+//!   A top-down camera can project the same world into 2.5D.
+//! - [`World2`] is available for explicitly planar simulations.
 //!
 //! One solver serves both spaces ([`Dim`]); only shapes and contact generation differ
 //! ([`Shape2`], [`Shape3`]). Units are free; the defaults of [`Settings`] are for metres,
@@ -38,11 +37,14 @@ extern crate alloc;
 mod body;
 mod character;
 mod command;
+mod cup;
 mod dim;
+mod friction;
 mod gjk;
 mod grid;
 pub mod invariants;
 mod joint;
+pub mod liquid;
 mod pose;
 mod query;
 mod shape;
@@ -54,8 +56,11 @@ mod world;
 pub use body::{Body, BodyDesc, BodyHandle, BodyKind, Settings};
 pub use character::{CharacterMove, CharacterSettings};
 pub use command::{Command, Event, Explosion};
+pub use cup::CupShape;
 pub use dim::{Bounds, D2, D3, Dim, Vector};
+pub use friction::SlidingFriction;
 pub use joint::{Joint, JointDesc, JointHandle, Spring};
+pub use liquid::Liquid3 as Liquid;
 pub use pose::Pose;
 pub use query::{CastHit, QueryFilter};
 pub use shape::{MAX_POINTS, Manifold, ManifoldPoint, ShapeOps};

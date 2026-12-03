@@ -90,6 +90,16 @@ impl<D: Dim> Manifold<D> {
 
 /// Everything the world needs from a shape of space `D`.
 pub trait ShapeOps<D: Dim>: Clone + Debug + PartialEq + Send + Sync + SnapshotValue {
+    /// Number of convex pieces used by casts and overlap queries.
+    fn piece_count(&self) -> usize {
+        1
+    }
+
+    /// A convex piece and its offset in body space. Index must be below `piece_count`.
+    fn piece(&self, _index: usize) -> (Self, D::Vector) {
+        (self.clone(), D::Vector::ZERO)
+    }
+
     /// Mass and body-frame inertia at `density` (mass per area in 2D, per volume in 3D).
     /// The body origin is the centre of mass.
     fn mass(&self, density: f32) -> (f32, D::Inertia);
