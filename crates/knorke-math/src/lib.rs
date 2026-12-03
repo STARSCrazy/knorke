@@ -17,6 +17,8 @@
 
 mod color;
 pub mod det;
+pub mod det64;
+pub mod dynamics;
 mod geometry;
 mod grid_frame;
 #[cfg(feature = "mint")]

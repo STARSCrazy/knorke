@@ -541,6 +541,7 @@ Details in den ADRs unter `docs/adr/`, Inventuren unter `docs/inventory/`. **Aus
 | Abschaltbare Zusatzfeatures ohne Kosten: `TickDriver`/`NoRecord`, nullgroße No-op-Typen, Messung „aus vs. nicht vorhanden“ | `knorke-replay`, `knorke-contract-tests` | 0011 |
 | Review der Grundlagen (2026-11-23): Review der Grundlagen mit je einem Test: `EventQueue`, `Slots`, `HandleMap`, Snapshot-Prüfungen, `Parallel::for_each_range*`. | `knorke-types` | 0006, 0008, 0010 |
 | Review: `det::min`/`det::max` (std-Varianten sind nicht deterministisch, gemessen Debug ≠ Release), `det::powi` für alle Exponenten, Schnitt-Tests unabhängig vom Maßstab der Welt, definierte Antworten für entartete Formen, `Pod`-Impls aus Feldlisten geprüft, Clippy-Regeln erweitert | `knorke-math`, `clippy.toml` | 0006, 0011 |
+| Zeitabhängiger Zustand (2026-12-03): `det64` (deterministische `f64`-Funktionen), `dynamics::{approach, noisy_or, Dwell}` – Angleichen mit Zeitkonstante, begrenzte Vereinigung, Phase mit Haltezeit; erster Nutzer TouchLab-Port (17.18) | `knorke-math` | 0011 |
 | Review: `ReplayLog::read` prüft Tick-Folge und Keyframes, Index-Überlauf als Panic statt Umbruch, `seek` sucht binär; Tests für Fensterränder des Flight Recorders und 1-Minimalität | `knorke-replay` | 0010 |
 | Fingerprint auf `wasm32-wasip1` lokal belegt (Node/V8, `xtask/wasi-run.mjs`) | `knorke-contract-tests`, `xtask` | 0011 |
 | Sagax-Umbau: Sagax-Umbau (`fab00c0`): Raumtypen, Wegsuche, Wahrnehmung und KI-Entscheidungen auf `knorke-grid`, `-navigation`, `-perception`, `-ai`, `-integration` verteilt. | `knorke-grid`, `-navigation`, `-perception`, `-ai`, `-integration`, `knorke-observe`, `xtask` | 0001, 0010, 0012 |
@@ -1041,3 +1042,30 @@ Durchsicht des ganzen Repos vor dem ersten Spiel (A4): Doku-Stand, Doppelungen z
 | Farben an Rust-APIs von render, lighting, integration (`pixel`, `daylight`) als `Srgba8` statt `u32 0xRRGGBB` | erledigt 2026-11-30 – `u32` nur noch in `knorke-pixel-c`; Bilder bitgleich. Offen: `Vec3`/`[f32; 3]` als Farbe in light2d und post (lineares Licht, eigene Entscheidung) |
 | Koordinatenräume und Raster (ADR 0032): `knorke_math::GridFrame` als einzige Abbildung Raster ↔ Welt, `Cell::tile`, `GridWorld` nimmt ein `GridFrame`, Stealth-Hof ohne `+ 0.5` von Hand | erledigt 2026-11-30 – `TileGridDesc` (light2d) ebenfalls erledigt 2026-11-30 (`TileGridDesc::frame`, Snapshot Version 4) |
 | **Befund:** `gpu_composite_stage` (`direction`, `iso`) auf der Intel UHD von Prozess zu Prozess um ±1 ULP (half) an 40–190 Texeln verschieden, im selben Prozess bitgleich | erledigt 2026-11-30 – auf der RX 6700 XT in 5 Prozessen bitgleich zur Referenz; das Schwanken gehört zur Intel UHD (Treiber), kein Code-Fehler. Eingegrenzt: hängt an halber Lichtauflösung (`plain` mit 0,5 schwankt, `direction` mit 1,0 nicht); Vorbelegung des GPU-Speichers mit 0 bzw. 1000 ändert die Texel nur um 1 ULP, liest also keinen Müll – vermutlich Treiber (Fast-Clear/Kompression des mit Umgebungslicht geleerten Lichtpuffers). Prüfen: auf der RX 6700 XT dieselben zwei Läufe; Lichtpuffer testweise ohne `cycled` oder per Draw statt Clear füllen |
+
+### 17.18 Allgemeine Simulationsbausteine und TouchLab-Port (2026-12-03)
+
+Frage Manuel: Soll Knorke einen allgemeinen Simulationskern bekommen, ohne konkreten Bezug? Anlass: TouchLab (`D:\Entwicklung\TouchLab`, JS, qualitatives Berührungsmodell). Ergebnis: Der Kern (fester Tick, Seed, Snapshot, Replay, Commands, `Parallel`) steht schon in Knorke; TouchLab hat keinen allgemeinen Kern, nur ein Modell mit fester Systemreihenfolge. Es fehlten nur kleine Bausteine für zeitabhängigen Zustand.
+
+| Punkt | Status |
+|---|---|
+| `knorke_math::det64` und `dynamics::{approach, noisy_or, Dwell, Real}` (für `f32` und `f64`) | erledigt 2026-12-03 (16) |
+| TouchLab-Modell (`src/model`) nach Rust: Crate `touchlab-sim` im TouchLab-Repo (`TouchLab/rust/`), nutzt Knorke per Pfad; Daten und Modell bleiben dort, nicht in Knorke. Prüfung gegen 15 JS-Referenzläufe: 319 085 Werte bitgleich, Experimente 9/9 gleich (JS selbst 8/9), Snapshot-Test grün | erledigt 2026-12-03 (nicht committet). Offen: Gleichstand beim Kontakt-Sortieren ungetestet; Restore alloziert; Vorschläge `SnapshotValue` für `String`/`BTreeMap<String,_>`, `det64::clamp` |
+| Ereignisse zu beliebigen Zeitpunkten (Drake-Witness, FMI-Event-Mode) statt nur fester Tick | offen – erst mit Nutzer |
+| Co-Simulation mit FMI 3.0 (FMU importieren/exportieren) | offen – erst mit Nutzer |
+| Instanz-Batching (viele Welten parallel, MuJoCo `mjBatch`, Brax `vmap`) | offen – mit `Parallel` heute schon von außen möglich |
+| Allgemeines Rauschen über der Zeit (wie TouchLabs `signal`, aber auf `splitmix64`) | offen – TouchLab behält seine JS-kompatible Variante |
+
+Recherche (Stand 2026-12-03; P = Primärdoku gelesen, S = nur Sekundärquelle):
+
+| Engine | Bauprinzip | Beleg |
+|---|---|---|
+| MuJoCo | `mjModel` (fest, geteilt) / `mjData` (Zustand je Instanz); Zustand per Bitfeld wählbar (`mj_getState`), gleicher Integrationszustand → gleiche Ausgabe; `mjBatch` = serielles Ergebnis | P, mujoco.readthedocs.io/en/stable/programming/simulation.html |
+| Drake | `System` const, Zustand im `Context` (kontinuierlich/diskret/abstrakt); Schritt: Updates → Integration bis Ereignis → Publish; Witness-Funktionen | P, drake.mit.edu/doxygen_cxx/classdrake_1_1systems_1_1_simulator.html |
+| Gazebo gz-sim | ECS, Systeme als Plugins mit PreUpdate/Update/PostUpdate (PostUpdate nur lesen) | P, gazebosim.org/api/sim/9/createsystemplugins.html |
+| FMI 3.0 | Model Exchange / Co-Simulation / Scheduled Execution; `fmi3Get/SetFMUState` für Rollback; Clocks | P, fmi-standard.org/docs/3.0.2/ |
+| Newton (NVIDIA/DeepMind/Disney) | Warp-GPU, OpenUSD, austauschbare Solver, differenzierbar | P (Herstellerblog), developer.nvidia.com/blog/announcing-newton-an-open-source-physics-engine-for-robotics-simulation/ |
+| Bevy / Flecs | Schedules/Phasen, Commands an Sync-Punkten; Bevy ohne Ordnung nicht deterministisch | P/S, bevy-cheatbook.github.io/programming/schedules.html |
+| Brax | JAX, `vmap` über Tausende Umgebungen; heute MJX/MuJoCo Warp empfohlen | P/S, arxiv.org/abs/2106.13281 |
+
+Nicht belegt: Isaac Sim/Omniverse-Interna, Modelica, DEVS, Genesis.
