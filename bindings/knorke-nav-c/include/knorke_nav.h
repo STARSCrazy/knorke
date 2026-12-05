@@ -64,7 +64,7 @@ extern "C" {
 /* 18: version 16 of Sagax (path search, decisions) plus the memory blocks
  * (17) and the decision details and leash (18) below; only the functions in
  * this header are there. */
-#define SX_API_VERSION 19
+#define SX_API_VERSION 20
 
 typedef struct sx_point {
 	int32_t x, y, level;
@@ -784,6 +784,23 @@ int32_t sx_line_of_fire(int32_t fx, int32_t fy, int32_t tx, int32_t ty, const in
  * Returns the id, or 0 for no candidate or an unknown metric. */
 uint32_t sx_focus(int32_t ax, int32_t ay, const uint32_t *ids, const int32_t *places, uint32_t n,
                   uint32_t current, uint32_t metric);
+
+/* -- moving as a group (since version 20) -- */
+
+#define SX_PACE_ADVANCE  0 /* go on toward the goal */
+#define SX_PACE_WAIT     1 /* ahead of the last member by more than spread: stay */
+#define SX_PACE_CATCH_UP 2 /* farther than spread from the middle: go there first */
+
+/* The pace of each of n members (places, 3 integers each, x y z; at most 64)
+ * on the way to gx, gy, written to out[0 .. n-1] as SX_PACE_*. A member
+ * farther than spread from the group's middle catches up; of the others, one
+ * nearer to the goal than the rearmost (stragglers left out) by more than
+ * spread waits; the rest advance. Lengths by metric (SX_METRIC_*, true
+ * lengths also for SX_METRIC_EUCLID) over x and y. Returns how many do not
+ * advance, SX_ERROR_ARGUMENT for null pointers with n > 0, n > 64 or an
+ * unknown metric. */
+int32_t sx_pace(int32_t gx, int32_t gy, const int32_t *places, uint32_t n, uint32_t spread,
+                uint32_t metric, uint8_t *out);
 
 /* -- rendezvous: meet, then start together (since version 18) -- */
 

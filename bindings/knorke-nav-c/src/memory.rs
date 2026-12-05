@@ -15,9 +15,9 @@ use std::ffi::c_void;
 
 use knorke_ai::memory::{
     AlertConfig, Alertness, Evict, Fact, Go, Interval, Knowledge, KnowledgeTrace, LOOK_OFFSETS,
-    Message, MessageTrace, Metric, Outbox, PointPattern, Progress, Refused, Rendezvous, Route,
-    Sine, Timers, TimersTrace, focus_target, in_line_of_fire, leash, middle, points_around,
-    route_into, sine, sweep_heading,
+    Message, MessageTrace, Metric, Outbox, Pace, PointPattern, Progress, Refused, Rendezvous,
+    Route, Sine, Timers, TimersTrace, focus_target, in_line_of_fire, leash, middle, pace,
+    points_around, route_into, sine, sweep_heading,
 };
 use knorke_observe::{CallbackSink, NoopSink};
 use knorke_types::Tick;
@@ -1402,6 +1402,38 @@ pub unsafe extern "C" fn sx_focus(
         m,
     )
     .unwrap_or(0)
+}
+
+/// `sx_pace` (version 20): the pace of each of `n` members (places of 3 integers) toward
+/// `gx, gy`, written to `out` (`SX_PACE_*`); returns how many do not advance, or
+/// `SX_ERROR_ARGUMENT`. At most 64 members.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sx_pace(
+    gx: i32,
+    gy: i32,
+    places: *const i32,
+    n: u32,
+    spread: u32,
+    metric_code: u32,
+    out: *mut u8,
+) -> i32 {
+    const MAX: usize = 64;
+    let Some(m) = metric(metric_code) else {
+        return ERROR_ARGUMENT;
+    };
+    let n = n as usize;
+    if n > MAX || (n > 0 && (places.is_null() || out.is_null())) {
+        return ERROR_ARGUMENT;
+    }
+    // SAFETY: `n` places of 3 integers and room for `n` bytes (contract point 4).
+    let (places, out) = unsafe { (slice_of(places, n * 3), slice_mut(out, n)) };
+    let members = places.as_chunks::<3>().0;
+    let mut paces = [Pace::Advance; MAX];
+    let held = pace(m, [gx, gy, 0], members, spread, &mut paces[..n]);
+    for (o, p) in out.iter_mut().zip(paces) {
+        *o = p as u8;
+    }
+    to_i32(held)
 }
 
 /// `sx_rendezvous` (version 18): a meeting point with a time limit. Start zeroed or with
