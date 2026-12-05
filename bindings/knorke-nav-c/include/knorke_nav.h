@@ -64,7 +64,7 @@ extern "C" {
 /* 18: version 16 of Sagax (path search, decisions) plus the memory blocks
  * (17) and the decision details and leash (18) below; only the functions in
  * this header are there. */
-#define SX_API_VERSION 18
+#define SX_API_VERSION 19
 
 typedef struct sx_point {
 	int32_t x, y, level;
@@ -766,6 +766,24 @@ int32_t sx_middle(const int32_t *places, uint32_t n, int32_t *out);
  * 50..100) then fits every leash length, and the game sets the length per
  * situation. Returns SX_ERROR_ARGUMENT for an unknown metric. */
 int32_t sx_leash(int32_t ax, int32_t ay, int32_t x, int32_t y, uint32_t length, uint32_t metric);
+
+/* -- shooting with a group (since version 19) -- */
+
+/* The index of the first of n places (3 integers each, x y z) that stands
+ * within margin of the line of fire from fx, fy to tx, ty (x and y only).
+ * The line runs on past the target by beyond_percent of its length (a miss
+ * flies on); behind the shooter is safe. Pass the places to protect, not the
+ * target. Returns -1 if nobody stands in it or the two ends are the same,
+ * SX_ERROR_ARGUMENT for places null with n > 0. */
+int32_t sx_line_of_fire(int32_t fx, int32_t fy, int32_t tx, int32_t ty, const int32_t *places,
+                        uint32_t n, uint32_t margin, uint32_t beyond_percent);
+/* The group's common target among n candidates (ids[k] stands at
+ * places[3k .. 3k+2]): current while it is still a candidate, so the target
+ * does not change while the group moves; else the one nearest to ax, ay by
+ * metric (SX_METRIC_*), the first on a tie. Id 0 means none and is skipped.
+ * Returns the id, or 0 for no candidate or an unknown metric. */
+uint32_t sx_focus(int32_t ax, int32_t ay, const uint32_t *ids, const int32_t *places, uint32_t n,
+                  uint32_t current, uint32_t metric);
 
 /* -- rendezvous: meet, then start together (since version 18) -- */
 

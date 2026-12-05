@@ -16,7 +16,8 @@ use std::ffi::c_void;
 use knorke_ai::memory::{
     AlertConfig, Alertness, Evict, Fact, Go, Interval, Knowledge, KnowledgeTrace, LOOK_OFFSETS,
     Message, MessageTrace, Metric, Outbox, PointPattern, Progress, Refused, Rendezvous, Route,
-    Sine, Timers, TimersTrace, leash, middle, points_around, route_into, sine, sweep_heading,
+    Sine, Timers, TimersTrace, focus_target, in_line_of_fire, leash, middle, points_around,
+    route_into, sine, sweep_heading,
 };
 use knorke_observe::{CallbackSink, NoopSink};
 use knorke_types::Tick;
@@ -1335,6 +1336,72 @@ pub extern "C" fn sx_leash(ax: i32, ay: i32, x: i32, y: i32, length: u32, metric
         Some(m) => leash(m, [ax, ay, 0], [x, y, 0], length),
         None => ERROR_ARGUMENT,
     }
+}
+
+/// `sx_line_of_fire` (version 19): the index of the first of `n` places (3 integers each)
+/// within `margin` of the line from `fx, fy` to `tx, ty` (extended by `beyond_percent`),
+/// or -1 if none.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sx_line_of_fire(
+    fx: i32,
+    fy: i32,
+    tx: i32,
+    ty: i32,
+    places: *const i32,
+    n: u32,
+    margin: u32,
+    beyond_percent: u32,
+) -> i32 {
+    let Some(count) = (n as usize).checked_mul(3) else {
+        return ERROR_ARGUMENT;
+    };
+    if count > 0 && places.is_null() {
+        return ERROR_ARGUMENT;
+    }
+    // SAFETY: `n` places of 3 integers (contract point 4).
+    let places = unsafe { slice_of(places, count) };
+    let others = places.as_chunks::<3>().0.iter().copied();
+    match in_line_of_fire([fx, fy, 0], [tx, ty, 0], others, margin, beyond_percent) {
+        Some(i) => to_i32(i),
+        None => -1,
+    }
+}
+
+/// `sx_focus` (version 19): the common target among `n` candidates (`ids[k]` at
+/// `places[3k..]`): `current` while it is one, else the nearest to `ax, ay`. 0 for none.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sx_focus(
+    ax: i32,
+    ay: i32,
+    ids: *const u32,
+    places: *const i32,
+    n: u32,
+    current: u32,
+    metric_code: u32,
+) -> u32 {
+    let Some(m) = metric(metric_code) else {
+        return 0;
+    };
+    let Some(count) = (n as usize).checked_mul(3) else {
+        return 0;
+    };
+    if n > 0 && (ids.is_null() || places.is_null()) {
+        return 0;
+    }
+    // SAFETY: `n` ids and `n` places of 3 integers (contract point 4).
+    let (ids, places) = unsafe { (slice_of(ids, n as usize), slice_of(places, count)) };
+    let candidates = ids
+        .iter()
+        .copied()
+        .zip(places.as_chunks::<3>().0.iter().copied());
+    let current = (current != 0).then_some(current);
+    focus_target(
+        [ax, ay, 0],
+        candidates.filter(|(id, _)| *id != 0),
+        current,
+        m,
+    )
+    .unwrap_or(0)
 }
 
 /// `sx_rendezvous` (version 18): a meeting point with a time limit. Start zeroed or with

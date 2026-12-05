@@ -21,6 +21,8 @@
 //! - [`Alertness`]: a value with levels that rises and decays.
 //! - [`GoalGuess`]: where the one I watch is heading, from the steps I saw
 //!   (Bayes over candidate goals).
+//! - [`in_line_of_fire`] and [`focus_target`]: who must not be shot at past a
+//!   target, and one common target a group keeps while it moves.
 //! - [`middle`] and [`leash`]: the middle of a group and how far a member
 //!   strays from it (or any anchor), in percent of a leash, as a ready input
 //!   for a decision.
@@ -42,6 +44,7 @@
 
 mod alertness;
 mod areas;
+mod fire;
 mod geometry;
 mod goal_guess;
 mod interval;
@@ -65,6 +68,7 @@ mod tests;
 
 pub use alertness::{AlertConfig, Alertness, check_alertness};
 pub use areas::{Area, Areas, AreasTrace, check_areas};
+pub use fire::{focus_target, in_line_of_fire};
 pub use geometry::{LOOK_OFFSETS, PointPattern, Sine, points_around, sine, sweep_heading};
 pub use goal_guess::{
     GOAL_COLUMNS, GoalGuess, GoalGuessConfig, GoalGuessTrace, MAX_GOALS, MAX_MOVES, StepError,

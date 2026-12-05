@@ -422,3 +422,33 @@ fn leash_and_middle() {
     assert_eq!(sx_leash(0, 0, 8, 1, 8, 2), 100);
     assert_eq!(sx_leash(0, 0, 8, 1, 8, 9), ERROR_ARGUMENT);
 }
+
+#[test]
+fn line_of_fire_and_focus() {
+    let places = [0, 900, 0, 300, -10, 0, 600, 0, 0];
+    // SAFETY: 3 places of 3 integers and 3 ids; the bad calls are refused.
+    unsafe {
+        assert_eq!(
+            sx_line_of_fire(0, 0, 1000, 0, places.as_ptr(), 3, 100, 0),
+            1
+        );
+        assert_eq!(
+            sx_line_of_fire(0, 0, 0, 1000, places.as_ptr(), 1, 100, 0),
+            0
+        );
+        assert_eq!(
+            sx_line_of_fire(0, 0, 1000, 0, places.as_ptr(), 1, 100, 0),
+            -1
+        );
+        assert_eq!(
+            sx_line_of_fire(0, 0, 1000, 0, null(), 1, 100, 0),
+            ERROR_ARGUMENT
+        );
+        let ids = [7u32, 3, 0];
+        assert_eq!(sx_focus(0, 0, ids.as_ptr(), places.as_ptr(), 3, 0, 2), 3);
+        assert_eq!(sx_focus(0, 0, ids.as_ptr(), places.as_ptr(), 3, 7, 2), 7);
+        assert_eq!(sx_focus(0, 0, ids.as_ptr(), places.as_ptr(), 3, 5, 2), 3);
+        assert_eq!(sx_focus(0, 0, ids.as_ptr(), places.as_ptr(), 3, 0, 9), 0);
+        assert_eq!(sx_focus(0, 0, null(), null(), 0, 7, 2), 0);
+    }
+}
