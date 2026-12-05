@@ -323,6 +323,21 @@ const RULES: &[Rule] = &[
         through: &[],
         why: "the C interface is an edge package for C hosts; nothing in the workspace depends on it (ADR 0024)",
     },
+    // ADR 0039: problem reports; the C interface is an edge package.
+    Rule {
+        from: &["knorke-report"],
+        to: &["*"],
+        except: &["knorke-report", "knorke-types", "png"],
+        through: &["png"],
+        why: "a report is data and files: knorke-types and png only, no window or GPU (ADR 0039)",
+    },
+    Rule {
+        from: &["*"],
+        to: &["knorke-report-c"],
+        except: &["knorke-report-c"],
+        through: &[],
+        why: "the report C interface is an edge package for C hosts; nothing in the workspace depends on it (ADR 0039)",
+    },
     // ADR 0035: the navigation C interface for Syndicate is an edge package and stays headless.
     Rule {
         from: &["*"],

@@ -432,6 +432,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "knorke-report"
+version = "0.0.1"
+dependencies = [
+ "knorke-types",
+ "png",
+]
+
+[[package]]
+name = "knorke-report-c"
+version = "0.0.1"
+dependencies = [
+ "knorke-report",
+]
+
+[[package]]
 name = "knorke-runtime"
 version = "0.0.1"
 dependencies = [

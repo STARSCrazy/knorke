@@ -1,0 +1,27 @@
+[package]
+name = "knorke-report-c"
+description = "C interface of knorke-report for Syndicate (ADR 0039). Edge package: nothing in the workspace depends on it."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+# `knorke_report_c.dll` / `libknorke_report_c.so` (the core crate is `knorke_report`).
+name = "knorke_report_c"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+knorke-report = { workspace = true }
+
+# Own lint table as in knorke-nav-c: unsafe only at the FFI boundary, each block with // SAFETY:.
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "warn"
+unreachable_pub = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "deny"
