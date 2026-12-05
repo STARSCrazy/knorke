@@ -452,3 +452,30 @@ fn line_of_fire_and_focus() {
         assert_eq!(sx_focus(0, 0, null(), null(), 0, 7, 2), 0);
     }
 }
+
+#[test]
+fn pace_of_a_group() {
+    let places = [8, 0, 0, 5, 0, 0, 1, 0, 0];
+    let mut out = [9u8; 3];
+    // SAFETY: 3 places of 3 integers, room for 3; the bad calls are refused.
+    unsafe {
+        assert_eq!(
+            sx_pace(100, 0, places.as_ptr(), 3, 5, 2, out.as_mut_ptr()),
+            1
+        );
+        assert_eq!(out, [1, 0, 0]);
+        assert_eq!(
+            sx_pace(100, 0, places.as_ptr(), 3, 5, 9, out.as_mut_ptr()),
+            ERROR_ARGUMENT
+        );
+        assert_eq!(
+            sx_pace(100, 0, null(), 3, 5, 2, out.as_mut_ptr()),
+            ERROR_ARGUMENT
+        );
+        assert_eq!(
+            sx_pace(100, 0, places.as_ptr(), 65, 5, 2, out.as_mut_ptr()),
+            ERROR_ARGUMENT
+        );
+        assert_eq!(sx_pace(100, 0, null(), 0, 5, 2, null_mut()), 0);
+    }
+}

@@ -61,9 +61,9 @@ pub use nav::*;
 
 /// `SX_API_VERSION`: 16 was Sagax's value when this subset began; 17 adds the memory
 /// blocks, 18 the decision details (ended action, runner-up, groups) and the leash, 19 the line of fire and the
-/// common target (ADR 0035, Nachträge). Hosts that check `sx_api_version() >= 10` accept all; only the subset
+/// common target (ADR 0035, Nachträge), 20 the pace of a moving group (`sx_pace`). Hosts that check `sx_api_version() >= 10` accept all; only the subset
 /// in the header is there.
-pub const API_VERSION: u32 = 19;
+pub const API_VERSION: u32 = 20;
 
 /// `SX_ERROR_ARGUMENT`: a pointer is 0 or a number is out of range.
 pub const ERROR_ARGUMENT: i32 = -1;
