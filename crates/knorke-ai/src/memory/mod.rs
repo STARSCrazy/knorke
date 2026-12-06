@@ -51,6 +51,7 @@ mod interval;
 mod knowledge;
 mod leash;
 mod messages;
+mod pace;
 mod progress;
 mod rendezvous;
 mod route;
@@ -83,6 +84,7 @@ pub use leash::{LEASH_END, leash, middle};
 pub use messages::{
     Inbox, Message, MessageTrace, Outbox, Refused, arrival, check_inbox, check_outbox,
 };
+pub use pace::{Pace, pace};
 pub use progress::Progress;
 pub use rendezvous::{Go, Rendezvous};
 pub use route::{Distance, Metric, Route, distance, route, route_into};
