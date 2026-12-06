@@ -1024,7 +1024,7 @@ Offene Punkte der Einschätzung (übernommen beim Archivieren, 2026-11-30):
 
 ### 17.16 Zusammenarbeit mit RelicForge (Vorschlag 2026-11-29)
 
-RelicForge (`D:\Entwicklung\RelicForge`, eigenes Repo, entschieden von Manuel 2026-11-29) ist das Werkzeug für 3D-Assets (KI-Pipeline Bild → GLB, Bauteile, Farben, abgetrennte Teile wie Wasser, später Animation). Es nutzt Knorke von außen (`knorke-render` als Vorschau, seit 2026-11-29); Knorke kennt RelicForge nicht (ADR 0001).
+RelicForge (`D:\Entwicklung\Foundry-DSA\RelicForge`, eigenes Repo, entschieden von Manuel 2026-11-29) ist das Werkzeug für 3D-Assets (KI-Pipeline Bild → GLB, Bauteile, Farben, abgetrennte Teile wie Wasser, später Animation). Es nutzt Knorke von außen (`knorke-render` als Vorschau, seit 2026-11-29); Knorke kennt RelicForge nicht (ADR 0001).
 
 | Punkt | Status |
 |---|---|

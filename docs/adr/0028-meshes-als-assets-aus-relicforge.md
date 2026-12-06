@@ -6,7 +6,7 @@ Status: angenommen, Schritte 1–2 umgesetzt (2026-11-29) · Datum: 2026-11-29 �
 
 Schritt 3D-1 (Plan 17.14) macht Meshes in der Szene gleichberechtigt. Woher die Meshes kommen, ist offen. `knorke-assets` (ADR 0023) lädt bisher nur PNG und WAV.
 
-RelicForge (`D:\Entwicklung\RelicForge`, eigenes Repo) ist ein Werkzeug, das 3D-Assets baut: aus Pixelvorlagen über eine lokale KI-Pipeline (Konzeptbild → TRELLIS.2/trellis.cpp → GLB), mit Bauteilen, Flächenfarben oder Textur und abgetrennten Teilen wie `Wasser`. RelicForge rendert seine Vorschau seit 2026-11-29 mit `knorke-render` (statt pixelraum) und hängt von außen an Knorke. Knorke kennt RelicForge nicht und soll es auch nicht kennen (ADR 0001).
+RelicForge (`D:\Entwicklung\Foundry-DSA\RelicForge`, eigenes Repo) ist ein Werkzeug, das 3D-Assets baut: aus Pixelvorlagen über eine lokale KI-Pipeline (Konzeptbild → TRELLIS.2/trellis.cpp → GLB), mit Bauteilen, Flächenfarben oder Textur und abgetrennten Teilen wie `Wasser`. RelicForge rendert seine Vorschau seit 2026-11-29 mit `knorke-render` (statt pixelraum) und hängt von außen an Knorke. Knorke kennt RelicForge nicht und soll es auch nicht kennen (ADR 0001).
 
 Damit beide zusammenarbeiten, braucht es ein festes Austauschformat und einen Leser in Knorke. Animationsangaben (z. B. fließendes Wasser) sollen am Asset hängen, abgespielt werden sie erst mit Plan 17.4.
 
