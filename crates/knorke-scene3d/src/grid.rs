@@ -6,7 +6,7 @@
 //! also drawn facing the neighbour cell (two-sided), unless the neighbour has its own wall on that edge.
 //! Doors: a wall can carry a leaf (a sub-rectangle) that slides up, sideways, or swings on a hinge.
 
-use crate::math::{Vec3, Vec3Ext};
+use knorke_math::{Vec3, Vec3Ext};
 
 /// Wall side facing north (-z).
 pub const NORTH: usize = 0;

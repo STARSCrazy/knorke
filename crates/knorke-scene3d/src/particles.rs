@@ -4,8 +4,8 @@
 //! at any frame rate.
 
 use crate::grid::GridMap;
-use crate::math::Vec3;
 use knorke_math::Srgba8;
+use knorke_math::Vec3;
 
 /// Ignores light (sparks, glows).
 pub const PARTICLE_EMISSIVE: u32 = 1;

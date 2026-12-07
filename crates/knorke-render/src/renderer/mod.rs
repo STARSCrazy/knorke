@@ -16,6 +16,10 @@ mod shade;
 mod textures;
 
 pub use casters::{SOLID_CASTER, ShadowBillboard, ShadowCaster};
+pub use knorke_scene3d::anim::{anim_frame, quantize_time};
+pub use knorke_scene3d::sprite::{
+    SPRITE_BILLBOARD, SPRITE_FLIP_X, SPRITE_NO_SHADOW, Sprite, Vertex,
+};
 pub use owners::ParticleLight;
 use shade::{Shade, shade_rows};
 
@@ -139,55 +143,6 @@ impl Default for Options {
             shadow_stipple: true,
         }
     }
-}
-
-/// [`Sprite::flags`]: turn towards the camera.
-pub const SPRITE_BILLBOARD: u32 = 1;
-/// [`Sprite::flags`]: mirror horizontally.
-pub const SPRITE_FLIP_X: u32 = 2;
-/// [`Sprite::flags`]: the sprite casts no shadow.
-pub const SPRITE_NO_SHADOW: u32 = 4;
-
-/// A flat image standing in the world (Doom-style). Position is the bottom centre.
-#[derive(Clone, Copy, Debug)]
-pub struct Sprite {
-    /// Bottom centre in world space.
-    pub position: Vec3,
-    /// Width in world units.
-    pub width: f32,
-    /// Height in world units.
-    pub height: f32,
-    /// Texture id.
-    pub texture: i32,
-    /// `SPRITE_*` flags.
-    pub flags: u32,
-    /// Facing for non-billboard sprites (same convention as the camera yaw: 0 faces south, towards +z viewers).
-    pub yaw: f32,
-    /// Light level 0..1 (multiplies the light).
-    pub light: f32,
-    /// Reported by `Renderer::pick`.
-    pub tag: u32,
-    /// Opacity 0..1, used with `blend` BLEND_ALPHA or BLEND_ADD; ignored with BLEND_NONE.
-    pub alpha: f32,
-    /// BLEND_NONE (opaque, default), BLEND_ALPHA or BLEND_ADD. Transparent sprites cast no shadow
-    /// and are not pickable.
-    pub blend: i32,
-}
-
-/// Mesh vertex.
-#[derive(Clone, Copy, Debug, Default)]
-#[repr(C)]
-pub struct Vertex {
-    /// Position x.
-    pub x: f32,
-    /// Position y.
-    pub y: f32,
-    /// Position z.
-    pub z: f32,
-    /// Texture coordinate u.
-    pub u: f32,
-    /// Texture coordinate v.
-    pub v: f32,
 }
 
 /// [`LightSamples::kind`] values (the same numbers as `knorke_lighting::sample`).
@@ -786,22 +741,6 @@ struct Band<'a> {
 
 /// Rows per band of the shading pass.
 const SHADE_BAND: usize = 2;
-
-/// Animation frame for a fixed frame rate ("choppy" on purpose): which of `count` frames shows at `time`.
-pub fn anim_frame(time: f64, fps: f32, count: u32) -> u32 {
-    if count == 0 || fps <= 0.0 || !time.is_finite() {
-        return 0;
-    }
-    ((time * fps as f64).floor() as i64).rem_euclid(count as i64) as u32
-}
-
-/// Round a time down to the frame grid of `fps`.
-pub fn quantize_time(time: f64, fps: f32) -> f64 {
-    if fps <= 0.0 {
-        return time;
-    }
-    (time * fps as f64).floor() / fps as f64
-}
 
 #[cfg(test)]
 mod tests {
