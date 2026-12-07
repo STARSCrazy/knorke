@@ -75,7 +75,7 @@ impl Renderer {
             .chain(order.iter().map(|(_, id)| &self.backdrops[id]))
         {
             let (frame, off) = self.resolve_texture(b.texture);
-            let Some(t) = self.textures.get(frame as usize) else {
+            let Some(t) = self.textures.as_slice().get(frame as usize) else {
                 continue;
             };
             if let Some(l) = Layer::new(b, frame as usize, t, off, view) {

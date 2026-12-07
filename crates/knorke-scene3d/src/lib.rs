@@ -22,6 +22,7 @@ pub mod grid;
 pub mod particles;
 pub mod sprite;
 pub mod texture;
+pub mod textures;
 
 pub use anim::{anim_frame, quantize_time};
 pub use backdrop::Backdrop;
@@ -30,3 +31,4 @@ pub use grid::{Cell, DoorMode, GridHit, GridMap, Part, Quad, Span, Wall};
 pub use particles::{Emitter, Particle, emit_one};
 pub use sprite::{Sprite, Vertex};
 pub use texture::Texture;
+pub use textures::Textures;

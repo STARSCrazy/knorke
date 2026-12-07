@@ -26,7 +26,6 @@ use shade::{Shade, shade_rows};
 use knorke_math::Srgba8;
 use knorke_types::{Column, Parallel, Serial};
 
-use crate::anim::TexEffects;
 use crate::blend::{BLEND_ADD, BLEND_ALPHA, Blend};
 use crate::blend::{Frag, NO_FRAG, step_alpha};
 use crate::camera::{Camera, View};
@@ -40,6 +39,7 @@ use crate::particles::{
 use crate::pick::{PICK_GRID, PICK_MESH, PICK_SPRITE, Pick, PickEntry};
 use crate::raster::{ClipVert, GBuffer, Material, NO_OWNER, Proj, draw_triangle};
 use crate::texture::Texture;
+use knorke_scene3d::textures::Textures;
 
 /// Look switches. Every effect can be switched off on its own.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -205,7 +205,7 @@ pub struct Renderer {
     pub height: usize,
     /// Look switches.
     pub options: Options,
-    textures: Vec<Texture>,
+    textures: Textures,
     palette: Option<Palette>,
     sky: Option<(usize, f32)>,
     gbuf: GBuffer,
@@ -218,12 +218,6 @@ pub struct Renderer {
     time: f64,
     casters: Vec<ShadowCaster>,
     billboards: Vec<ShadowBillboard>,
-    /// Bumped on every texture change; part of the shadow cache keys (alpha test).
-    tex_gen: u64,
-    /// Per texture: no base-level texel is transparent (shadow rasterizing skips the alpha test).
-    tex_opaque: Vec<bool>,
-    /// Animations and scroll speeds per texture id.
-    effects: TexEffects,
     /// What each pick id (index + 1) stands for, this frame.
     picks: Vec<PickEntry>,
     /// Transparent draw calls so far this frame (Blend::order).
@@ -318,7 +312,7 @@ impl Renderer {
             width,
             height,
             options: Options::default(),
-            textures: Vec::new(),
+            textures: Textures::default(),
             palette: None,
             sky: None,
             gbuf: GBuffer::new(width, height),
@@ -330,9 +324,6 @@ impl Renderer {
             time: 0.0,
             casters: Vec::new(),
             billboards: Vec::new(),
-            tex_gen: 0,
-            tex_opaque: Vec::new(),
-            effects: TexEffects::default(),
             picks: Vec::new(),
             blend_order: 0,
             particle_count: 0,
@@ -403,12 +394,8 @@ impl Renderer {
         self.view = Some(View::new(cam, self.width, self.height, self.options.snap));
         self.frame_open = true;
         if self.options.texture_lod {
-            let f = self.options.contour_falloff;
-            for (i, t) in self.textures.iter_mut().enumerate() {
-                if t.contour_falloff != f && t.contour.is_some() && !self.effects.is_anim(i) {
-                    t.set_contour_falloff(f);
-                }
-            }
+            self.textures
+                .set_contour_falloff(self.options.contour_falloff);
         }
     }
 
@@ -593,7 +580,7 @@ impl Renderer {
             lit,
             width: w,
             g: &self.gbuf,
-            textures: &self.textures,
+            textures: self.textures.as_slice(),
             backdrops: &layers,
             backdrop_look: crate::backdrop::Look {
                 tint: o.lighting.then_some(light.sky_tint),

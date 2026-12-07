@@ -60,7 +60,7 @@ impl Renderer {
             self.record_resolved(q);
         }
         let Some(view) = self.view else { return };
-        let Some(tex) = self.textures.get(q.texture.max(0) as usize) else {
+        let Some(tex) = self.textures.as_slice().get(q.texture.max(0) as usize) else {
             return;
         };
         if q.texture < 0 {
@@ -293,7 +293,7 @@ impl Renderer {
         let (texture, off) = self.resolve_texture(texture);
         let [du, dv] = off.unwrap_or([0.0, 0.0]);
         let scrolled = off.is_some();
-        let Some(tex) = self.textures.get(texture as usize) else {
+        let Some(tex) = self.textures.as_slice().get(texture as usize) else {
             return;
         };
         let p = Self::proj(&view);

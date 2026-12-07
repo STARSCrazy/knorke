@@ -149,7 +149,7 @@ impl Renderer {
             color: crate::srgb::lin_of(p.color).map(|v| v / 255.0),
             lit: self.options.lighting && p.flags & PARTICLE_EMISSIVE == 0,
         });
-        let tex = tex_id.map(|t| &self.textures[t]);
+        let tex = tex_id.map(|t| &self.textures.as_slice()[t]);
         let normal = -view.forward;
         let g = &mut self.gbuf;
         let (px0, px1) = (x0.max(0.0) as usize, x1.min(w) as usize);

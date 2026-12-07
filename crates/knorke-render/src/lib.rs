@@ -17,7 +17,6 @@
 // their state as plain arguments in the hot loop.
 #![allow(clippy::neg_cmp_op_on_partial_ord, clippy::too_many_arguments)]
 
-mod anim;
 pub mod backdrop;
 pub mod blend;
 pub mod camera;
