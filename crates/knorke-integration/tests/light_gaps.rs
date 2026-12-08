@@ -191,7 +191,7 @@ fn open_door_into_rock_stays_dark() {
 fn block_yard(tall: f32) -> (usize, Vec<u8>) {
     let mut s = common::scene(W, H);
     let mut g = GridMap::new(9, 9, 1.0);
-    for c in g.cells.iter_mut() {
+    for c in g.cells_mut().iter_mut() {
         c.floor_texture = 0;
         c.ceiling_height = 1.0;
     }
@@ -241,7 +241,7 @@ fn taller_solid_cell_longer_shadow() {
 fn yard(wall: i32) -> common::Scene {
     let mut s = common::scene(W, H);
     let mut g = GridMap::new(9, 9, 1.0);
-    for c in g.cells.iter_mut() {
+    for c in g.cells_mut().iter_mut() {
         c.floor_texture = 0;
         c.ceiling_height = 2.0;
     }

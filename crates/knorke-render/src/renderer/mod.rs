@@ -39,6 +39,7 @@ use crate::particles::{
 use crate::pick::{PICK_GRID, PICK_MESH, PICK_SPRITE, Pick, PickEntry};
 use crate::raster::{ClipVert, GBuffer, Material, NO_OWNER, Proj, draw_triangle};
 use crate::texture::Texture;
+use knorke_scene3d::grid_mesh::GridMesh;
 use knorke_scene3d::textures::Textures;
 
 /// Look switches. Every effect can be switched off on its own.
@@ -214,6 +215,8 @@ pub struct Renderer {
     indexed: Vec<u8>,
     normals_out: Vec<f32>,
     quads: Vec<Quad>,
+    /// Per-level quad ends of the grid column being drawn (reused).
+    level_ends: Vec<u32>,
     /// Renderer time in seconds (texture animation, scrolling, particles).
     time: f64,
     casters: Vec<ShadowCaster>,
@@ -321,6 +324,7 @@ impl Renderer {
             indexed: vec![0; n],
             normals_out: vec![0.0; n * 3],
             quads: Vec::new(),
+            level_ends: Vec::new(),
             time: 0.0,
             casters: Vec::new(),
             billboards: Vec::new(),

@@ -105,12 +105,27 @@ impl Renderer {
     }
 
     /// Draws the cells of a grid map (walls, floors, ceilings, doors) within `Options::draw_distance`.
+    /// Builds every visible column's quads anew; [`Renderer::draw_grid_mesh`] reads them from a
+    /// cache instead (same image).
     pub fn draw_grid(&mut self, grid: &GridMap) {
+        self.grid_columns(grid, None);
+    }
+
+    /// As [`Renderer::draw_grid`], with the quads from `mesh` (refreshed from `grid`). A mesh that
+    /// is not current for `grid` is ignored: the quads are built anew, so the image is always right.
+    pub fn draw_grid_mesh(&mut self, grid: &GridMap, mesh: &GridMesh) {
+        self.grid_columns(grid, Some(mesh).filter(|m| m.is_current(grid)));
+    }
+
+    /// The grid draw loop: columns z, then x, then level (this order fixes depth ties, blend order
+    /// and pick ids).
+    fn grid_columns(&mut self, grid: &GridMap, mesh: Option<&GridMesh>) {
         if !self.frame_open {
             return;
         }
         let Some(view) = self.view else { return };
         let mut quads = std::mem::take(&mut self.quads);
+        let mut ends = std::mem::take(&mut self.level_ends);
         let s = grid.cell_size;
         let limit = self.options.draw_distance;
         let lighting = self.options.lighting;
@@ -125,42 +140,20 @@ impl Renderer {
                 if !visible && !shadowing {
                     continue;
                 }
-                for level in 0..grid.levels {
-                    quads.clear();
-                    grid.cell_quads(x, z, level, &mut quads);
-                    for q in &quads {
-                        if q.alpha < 1.0 {
-                            // see-through wall: stippled shadow, not pickable
-                            let b = Blend::new(BLEND_ALPHA, q.alpha, 0);
-                            self.record_see_through(q, b);
-                            if visible {
-                                let b = self.next_blend(BLEND_ALPHA, q.alpha);
-                                self.draw_quad(q, true, false, 0, b);
-                            }
-                        } else if visible {
-                            let id = self.pick_id(PickEntry {
-                                kind: PICK_GRID,
-                                tag: 0,
-                                cell_x: x as i32,
-                                cell_z: z as i32,
-                                level: level as i32,
-                                side: q.side,
-                                part: q.part,
-                            });
-                            // a back face repeats its front's geometry: one shadow caster is enough
-                            self.draw_quad(
-                                q,
-                                true,
-                                lighting && !q.part.contains(Part::BACK),
-                                id,
-                                None,
-                            );
-                        } else if !q.part.contains(Part::BACK) {
-                            self.record_quad(q);
+                match mesh.and_then(|m| m.column(x, z)) {
+                    Some((q, e)) => self.draw_grid_column(x, z, q, e, visible),
+                    None => {
+                        quads.clear();
+                        ends.clear();
+                        for level in 0..grid.levels {
+                            grid.cell_quads(x, z, level, &mut quads);
+                            ends.push(quads.len() as u32);
                         }
+                        self.draw_grid_column(x, z, &quads, &ends, visible);
                     }
                 }
                 if shadowing {
+                    // reads opacity at the current animation frame: not cached
                     quads.clear();
                     grid.shadow_quads(x, z, &|t| self.texture_opaque(t), &mut quads);
                     quads.iter().for_each(|q| self.record_shadow_only(q));
@@ -168,6 +161,49 @@ impl Renderer {
             }
         }
         self.quads = quads;
+        self.level_ends = ends;
+    }
+
+    /// Draws (or only records as casters, when not `visible`) the quads of one grid column;
+    /// `level_end[level]` is the end of that level's quads.
+    fn draw_grid_column(
+        &mut self,
+        x: usize,
+        z: usize,
+        quads: &[Quad],
+        level_end: &[u32],
+        visible: bool,
+    ) {
+        let lighting = self.options.lighting;
+        let mut start = 0;
+        for (level, &end) in level_end.iter().enumerate() {
+            for q in &quads[start..end as usize] {
+                if q.alpha < 1.0 {
+                    // see-through wall: stippled shadow, not pickable
+                    let b = Blend::new(BLEND_ALPHA, q.alpha, 0);
+                    self.record_see_through(q, b);
+                    if visible {
+                        let b = self.next_blend(BLEND_ALPHA, q.alpha);
+                        self.draw_quad(q, true, false, 0, b);
+                    }
+                } else if visible {
+                    let id = self.pick_id(PickEntry {
+                        kind: PICK_GRID,
+                        tag: 0,
+                        cell_x: x as i32,
+                        cell_z: z as i32,
+                        level: level as i32,
+                        side: q.side,
+                        part: q.part,
+                    });
+                    // a back face repeats its front's geometry: one shadow caster is enough
+                    self.draw_quad(q, true, lighting && !q.part.contains(Part::BACK), id, None);
+                } else if !q.part.contains(Part::BACK) {
+                    self.record_quad(q);
+                }
+            }
+            start = end as usize;
+        }
     }
 
     pub(super) fn draw_sprite_body(&mut self, s: &Sprite) {
@@ -338,5 +374,68 @@ impl Renderer {
             let m = Material { normal, ..m_base };
             draw_triangle(&mut self.gbuf, &p, &cv, &m);
         }
+    }
+}
+
+#[cfg(test)]
+mod grid_mesh_tests {
+    use super::*;
+
+    fn scene() -> (Renderer, GridMap) {
+        let mut r = Renderer::new(96, 64).unwrap();
+        let px: Vec<u8> = (0..16u32)
+            .flat_map(|i| [(i * 16) as u8, 90, (255 - i * 16) as u8, 255])
+            .collect();
+        let t = r.add_texture(Texture::from_rgba(4, 4, &px).unwrap());
+        let mut g = GridMap::with_levels(8, 8, 2, 1.0);
+        for (i, c) in g.cells_mut().iter_mut().enumerate() {
+            c.floor_texture = t;
+            c.side_texture = t;
+            c.floor_height = (i % 3) as f32 * 0.25;
+            if i % 11 == 0 {
+                c.walls[i % 4].texture = t;
+                c.walls[i % 4].alpha = if i % 2 == 0 { 0.5 } else { 1.0 };
+            }
+        }
+        (r, g)
+    }
+
+    type Frame = (Vec<u8>, Vec<Option<(i32, i32, i32, i32)>>);
+
+    fn frame(r: &mut Renderer, g: &GridMap, mesh: Option<&GridMesh>) -> Frame {
+        let cam = Camera {
+            position: Vec3::new(4.0, 1.2, 7.5),
+            ..Camera::default()
+        };
+        r.begin(&cam);
+        match mesh {
+            Some(m) => r.draw_grid_mesh(g, m),
+            None => r.draw_grid(g),
+        }
+        r.end();
+        let picks = (0..64)
+            .map(|i| {
+                r.pick(i * 3 % 96, i)
+                    .map(|p| (p.cell_x, p.cell_z, p.level, p.side))
+            })
+            .collect();
+        (r.rgba().to_vec(), picks)
+    }
+
+    #[test]
+    fn cached_grid_draws_the_same_image_and_picks() {
+        let (mut r, mut g) = scene();
+        r.options.pick = true;
+        let mut mesh = GridMesh::new();
+        mesh.refresh(&mut g);
+        let fresh = frame(&mut r, &g, None);
+        assert!(fresh.1.iter().any(Option::is_some));
+        assert_eq!(frame(&mut r, &g, Some(&mesh)), fresh);
+        // a stale mesh is ignored rather than drawn
+        g.cell_mut(4, 5).unwrap().walls[0].texture = 0;
+        let fresh = frame(&mut r, &g, None);
+        assert_eq!(frame(&mut r, &g, Some(&mesh)), fresh);
+        mesh.refresh(&mut g);
+        assert_eq!(frame(&mut r, &g, Some(&mesh)), fresh);
     }
 }

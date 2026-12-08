@@ -7,6 +7,7 @@
 //! Doors: a wall can carry a leaf (a sub-rectangle) that slides up, sideways, or swings on a hinge.
 
 use knorke_math::{Vec3, Vec3Ext};
+use knorke_types::{BitSet, Revision};
 
 /// Wall side facing north (-z).
 pub const NORTH: usize = 0;
@@ -384,8 +385,13 @@ pub struct GridMap {
     pub levels: usize,
     /// Edge length of a cell in world units.
     pub cell_size: f32,
-    /// Cells, level by level, row by row.
-    pub cells: Vec<Cell>,
+    /// Cells, level by level, row by row (private: every change goes through an accessor that
+    /// marks its column, so a [`GridMesh`](crate::grid_mesh::GridMesh) rebuilds only that).
+    cells: Vec<Cell>,
+    /// Bumped on every mutable access to a cell.
+    revision: Revision,
+    /// Columns (`z * width + x`) changed since the last `GridMesh::refresh` or `clear_dirty`.
+    dirty: BitSet,
 }
 
 /// One open span of a column: the cell's level and its effective corner heights (world units,
@@ -497,13 +503,49 @@ impl GridMap {
         };
         let mut cells = vec![Cell::default(); width * depth];
         cells.resize(width * depth * levels, solid);
+        let mut dirty = BitSet::with_capacity(width * depth);
+        (0..width * depth).for_each(|i| {
+            dirty.insert(i);
+        });
         GridMap {
             width,
             depth,
             levels,
             cell_size,
             cells,
+            revision: Revision::ZERO,
+            dirty,
         }
+    }
+
+    /// Cells, level by level, row by row: index `(level * depth + z) * width + x`.
+    pub fn cells(&self) -> &[Cell] {
+        &self.cells
+    }
+
+    /// All cells, mutable; marks every column changed.
+    pub fn cells_mut(&mut self) -> &mut [Cell] {
+        self.revision.bump();
+        (0..self.width * self.depth).for_each(|i| {
+            self.dirty.insert(i);
+        });
+        &mut self.cells
+    }
+
+    /// Changes with every mutable access to a cell (also one that writes the same value).
+    pub fn revision(&self) -> Revision {
+        self.revision
+    }
+
+    /// Columns (`z * width + x`) changed since the last [`GridMap::clear_dirty`] (which
+    /// `GridMesh::refresh` calls).
+    pub fn dirty(&self) -> &BitSet {
+        &self.dirty
+    }
+
+    /// Forgets the changed columns.
+    pub fn clear_dirty(&mut self) {
+        self.dirty.clear();
     }
 
     fn index(&self, x: i64, z: i64, level: usize) -> Option<usize> {
@@ -536,8 +578,10 @@ impl GridMap {
 
     /// Cell (x, z) of storey `level`, mutable; None outside the map.
     pub fn cell_at_mut(&mut self, x: usize, z: usize, level: usize) -> Option<&mut Cell> {
-        self.index(x as i64, z as i64, level)
-            .map(|i| &mut self.cells[i])
+        let i = self.index(x as i64, z as i64, level)?;
+        self.revision.bump();
+        self.dirty.insert(z * self.width + x);
+        Some(&mut self.cells[i])
     }
 
     /// The open spans of column (x, z), bottom to top; none outside the map.

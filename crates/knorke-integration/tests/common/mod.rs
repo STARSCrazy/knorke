@@ -443,7 +443,7 @@ pub(crate) fn bridge() -> GridMap {
 /// the gable triangles as step faces between the room's ceiling and the roof.
 pub(crate) fn gable_house(roof: i32) -> GridMap {
     let mut g = GridMap::with_levels(9, 9, 2, 1.0);
-    for c in g.cells.iter_mut().take(81) {
+    for c in g.cells_mut().iter_mut().take(81) {
         *c = Cell {
             floor_texture: T_STONE,
             ceiling_height: 4.0,
