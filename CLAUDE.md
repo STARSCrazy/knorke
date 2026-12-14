@@ -109,3 +109,12 @@ Leistungsaussagen nur mit Messung (`cargo bench -p knorke-contract-tests`), Hard
 - Lizenz: `MIT OR Apache-2.0` (`LICENSE-MIT`, `LICENSE-APACHE`). Übernommener Code aus Sagax (gleiche Lizenz) und Chiaro (zlib): Herkunft (Repo + Revision + Pfad) im Kommentar; bei Chiaro-Code den zlib-Hinweis erhalten.
 - Sagax und Chiaro werden erst nach den Grundlagen umgebaut; Chiaro wird in Rust neu gebaut (`knorke-lighting`).
 - Committen nur auf Anweisung, Dateien einzeln stagen.
+
+## Task-Management: Aletheia
+
+Aletheia ist die Steuerzentrale dieses Projekts (Tasks, Skills) im Space
+**`knorke`**.
+
+- MCP-Server `aletheia` (siehe `.mcp.json`), URL `http://localhost:8080/mcp`.
+- Arbeitsregeln stehen im Skill `mv-aletheia` – bei Task-Arbeit befolgen.
+- Der API-Key ist an den Space gebunden; `space` muss nicht gesetzt werden.
