@@ -3,7 +3,7 @@
 
 #![allow(clippy::disallowed_methods)] // reads the clock on purpose
 
-use knorke_render::{Camera, GridMap, GridMesh, Renderer, Texture, Vertex};
+use knorke_render::{Camera, GridMap, GridMesh, Mesh, MeshDraw, Renderer, Texture, Vertex};
 use std::time::Instant;
 
 /// `n` x `n` quads (two triangles each) covering the view at depth `z`, uv repeating `rep` times.
@@ -130,23 +130,32 @@ fn main() {
                         r.set_palette(&palette);
                         r.options.quantize = true;
                     }
-                    let mut times = Vec::new();
-                    for f in 0..41 {
-                        let start = Instant::now();
-                        r.begin(&cam);
-                        r.draw_triangles(verts, t, 1.0, false);
-                        r.end();
-                        if f > 0 {
-                            times.push(start.elapsed().as_secs_f64() * 1e3);
+                    // immediate triangles, then the same vertices as a mesh with cached normals
+                    let mesh = Mesh::new(verts);
+                    for cached in [false, true] {
+                        let mut times = Vec::new();
+                        for f in 0..41 {
+                            let start = Instant::now();
+                            r.begin(&cam);
+                            if cached {
+                                r.draw_mesh(&mesh, &MeshDraw::new(t, 1.0, false));
+                            } else {
+                                r.draw_triangles(verts, t, 1.0, false);
+                            }
+                            r.end();
+                            if f > 0 {
+                                times.push(start.elapsed().as_secs_f64() * 1e3);
+                            }
                         }
+                        let best = times.iter().cloned().fold(f64::INFINITY, f64::min);
+                        let mean = times.iter().sum::<f64>() / times.len() as f64;
+                        println!(
+                            "{w}x{h} {scene:<5} {:<8} {:<7} {:<5} best {best:8.3} ms  mean {mean:8.3} ms",
+                            if textured { "textured" } else { "flat" },
+                            if pal { "palette" } else { "rgb" },
+                            if cached { "mesh" } else { "tris" }
+                        );
                     }
-                    let best = times.iter().cloned().fold(f64::INFINITY, f64::min);
-                    let mean = times.iter().sum::<f64>() / times.len() as f64;
-                    println!(
-                        "{w}x{h} {scene:<5} {:<8} {:<7} best {best:8.3} ms  mean {mean:8.3} ms",
-                        if textured { "textured" } else { "flat" },
-                        if pal { "palette" } else { "rgb" }
-                    );
                 }
             }
         }

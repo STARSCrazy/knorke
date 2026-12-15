@@ -103,6 +103,22 @@ fn steady_state_lit_frame_allocates_nothing() {
         ..Wall::default()
     };
     let mut mesh = GridMesh::new();
+    // a small tent drawn from its cached normals
+    let v = |x: f32, y: f32, z: f32| Vertex {
+        x,
+        y,
+        z,
+        u: x,
+        v: y,
+    };
+    let tent = Mesh::new(&[
+        v(4.0, 0.0, 4.0),
+        v(4.5, 0.8, 4.3),
+        v(5.0, 0.0, 4.0),
+        v(4.0, 0.0, 4.6),
+        v(5.0, 0.0, 4.6),
+        v(4.5, 0.8, 4.3),
+    ]);
     let sprite = |alpha: f32, blend: i32, x: f32| Sprite {
         position: Vec3::new(x, 0.0, 4.5),
         width: 0.5,
@@ -129,6 +145,7 @@ fn steady_state_lit_frame_allocates_nothing() {
         mesh.refresh(&mut g);
         r.draw_grid_mesh(&g, &mesh);
         r.draw_grid(&g);
+        r.draw_mesh(&tent, &MeshDraw::new(wall, 1.0, false));
         r.draw_sprite(&sprite(1.0, BLEND_NONE, 3.0));
         r.draw_sprite(&sprite(0.5, BLEND_ALPHA, 2.0));
         r.draw_emitters(Some(&g));
