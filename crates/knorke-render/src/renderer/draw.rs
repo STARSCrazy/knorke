@@ -2,9 +2,9 @@
 
 use super::*;
 use crate::grid::Part;
-use knorke_scene3d::mesh::{Mesh, MeshDraw, face_normal};
+use knorke_scene3d::mesh::face_normal;
 
-impl Renderer {
+impl RendererCore {
     pub(super) fn proj(v: &View) -> Proj {
         Proj {
             near: v.near,
@@ -19,8 +19,8 @@ impl Renderer {
     }
 
     /// Record a quad as two world-space shadow casters (only while lighting is on).
-    pub(super) fn record_quad(&mut self, q: &Quad) {
-        let q = self.resolve_quad(q);
+    pub(super) fn record_quad(&mut self, store: &Textures, q: &Quad) {
+        let q = self.resolve_quad(store, q);
         self.record_resolved(&q);
     }
 
@@ -50,18 +50,19 @@ impl Renderer {
 
     pub(super) fn draw_quad(
         &mut self,
+        store: &Textures,
         q: &Quad,
         cull: bool,
         cast: bool,
         id: u32,
         blend: Option<Blend>,
     ) {
-        let q = &self.resolve_quad(q);
+        let q = &self.resolve_quad(store, q);
         if cast {
             self.record_resolved(q);
         }
         let Some(view) = self.view else { return };
-        let Some(tex) = self.textures.as_slice().get(q.texture.max(0) as usize) else {
+        let Some(tex) = store.as_slice().get(q.texture.max(0) as usize) else {
             return;
         };
         if q.texture < 0 {
@@ -108,19 +109,19 @@ impl Renderer {
     /// Draws the cells of a grid map (walls, floors, ceilings, doors) within `Options::draw_distance`.
     /// Builds every visible column's quads anew; [`Renderer::draw_grid_mesh`] reads them from a
     /// cache instead (same image).
-    pub fn draw_grid(&mut self, grid: &GridMap) {
-        self.grid_columns(grid, None);
+    pub fn draw_grid(&mut self, store: &Textures, grid: &GridMap) {
+        self.grid_columns(store, grid, None);
     }
 
     /// As [`Renderer::draw_grid`], with the quads from `mesh` (refreshed from `grid`). A mesh that
     /// is not current for `grid` is ignored: the quads are built anew, so the image is always right.
-    pub fn draw_grid_mesh(&mut self, grid: &GridMap, mesh: &GridMesh) {
-        self.grid_columns(grid, Some(mesh).filter(|m| m.is_current(grid)));
+    pub fn draw_grid_mesh(&mut self, store: &Textures, grid: &GridMap, mesh: &GridMesh) {
+        self.grid_columns(store, grid, Some(mesh).filter(|m| m.is_current(grid)));
     }
 
     /// The grid draw loop: columns z, then x, then level (this order fixes depth ties, blend order
     /// and pick ids).
-    fn grid_columns(&mut self, grid: &GridMap, mesh: Option<&GridMesh>) {
+    fn grid_columns(&mut self, store: &Textures, grid: &GridMap, mesh: Option<&GridMesh>) {
         if !self.frame_open {
             return;
         }
@@ -142,7 +143,7 @@ impl Renderer {
                     continue;
                 }
                 match mesh.and_then(|m| m.column(x, z)) {
-                    Some((q, e)) => self.draw_grid_column(x, z, q, e, visible),
+                    Some((q, e)) => self.draw_grid_column(store, x, z, q, e, visible),
                     None => {
                         quads.clear();
                         ends.clear();
@@ -150,14 +151,14 @@ impl Renderer {
                             grid.cell_quads(x, z, level, &mut quads);
                             ends.push(quads.len() as u32);
                         }
-                        self.draw_grid_column(x, z, &quads, &ends, visible);
+                        self.draw_grid_column(store, x, z, &quads, &ends, visible);
                     }
                 }
                 if shadowing {
                     // reads opacity at the current animation frame: not cached
                     quads.clear();
-                    grid.shadow_quads(x, z, &|t| self.texture_opaque(t), &mut quads);
-                    quads.iter().for_each(|q| self.record_shadow_only(q));
+                    grid.shadow_quads(x, z, &|t| self.texture_opaque(store, t), &mut quads);
+                    quads.iter().for_each(|q| self.record_shadow_only(store, q));
                 }
             }
         }
@@ -169,6 +170,7 @@ impl Renderer {
     /// `level_end[level]` is the end of that level's quads.
     fn draw_grid_column(
         &mut self,
+        store: &Textures,
         x: usize,
         z: usize,
         quads: &[Quad],
@@ -182,10 +184,10 @@ impl Renderer {
                 if q.alpha < 1.0 {
                     // see-through wall: stippled shadow, not pickable
                     let b = Blend::new(BLEND_ALPHA, q.alpha, 0);
-                    self.record_see_through(q, b);
+                    self.record_see_through(store, q, b);
                     if visible {
                         let b = self.next_blend(BLEND_ALPHA, q.alpha);
-                        self.draw_quad(q, true, false, 0, b);
+                        self.draw_quad(store, q, true, false, 0, b);
                     }
                 } else if visible {
                     let id = self.pick_id(PickEntry {
@@ -198,16 +200,23 @@ impl Renderer {
                         part: q.part,
                     });
                     // a back face repeats its front's geometry: one shadow caster is enough
-                    self.draw_quad(q, true, lighting && !q.part.contains(Part::BACK), id, None);
+                    self.draw_quad(
+                        store,
+                        q,
+                        true,
+                        lighting && !q.part.contains(Part::BACK),
+                        id,
+                        None,
+                    );
                 } else if !q.part.contains(Part::BACK) {
-                    self.record_quad(q);
+                    self.record_quad(store, q);
                 }
             }
             start = end as usize;
         }
     }
 
-    pub(super) fn draw_sprite_body(&mut self, s: &Sprite) {
+    pub(super) fn draw_sprite_body(&mut self, store: &Textures, s: &Sprite) {
         if !self.frame_open {
             return;
         }
@@ -242,8 +251,8 @@ impl Renderer {
             part: Part::WALL,
         };
         if let Some(b) = self.next_blend(s.blend, s.alpha) {
-            self.record_see_through_sprite(s, &q, Some(b));
-            self.draw_quad(&q, false, false, 0, Some(b));
+            self.record_see_through_sprite(store, s, &q, Some(b));
+            self.draw_quad(store, &q, false, false, 0, Some(b));
             return;
         }
         let id = self.pick_id(PickEntry {
@@ -257,7 +266,7 @@ impl Renderer {
         });
         if self.options.lighting && s.flags & SPRITE_NO_SHADOW == 0 && s.texture >= 0 {
             if s.flags & SPRITE_BILLBOARD != 0 {
-                let (texture, scroll) = self.resolve_texture(s.texture);
+                let (texture, scroll) = self.resolve_texture(store, s.texture);
                 self.billboards.push(ShadowBillboard {
                     base,
                     width: s.width,
@@ -267,18 +276,26 @@ impl Renderer {
                     scroll,
                     alpha: 1.0,
                 });
-                self.draw_quad(&q, false, false, id, None);
+                self.draw_quad(store, &q, false, false, id, None);
                 return;
             }
-            self.draw_quad(&q, false, true, id, None);
+            self.draw_quad(store, &q, false, true, id, None);
             return;
         }
-        self.draw_quad(&q, false, false, id, None);
+        self.draw_quad(store, &q, false, false, id, None);
     }
 
     /// Draw a triangle list (three vertices per triangle), flat-shaded with face normals.
-    pub fn draw_triangles(&mut self, verts: &[Vertex], texture: i32, light: f32, cull: bool) {
+    pub fn draw_triangles(
+        &mut self,
+        store: &Textures,
+        verts: &[Vertex],
+        texture: i32,
+        light: f32,
+        cull: bool,
+    ) {
         self.draw_triangles_ex(
+            store,
             verts,
             texture,
             light,
@@ -295,6 +312,7 @@ impl Renderer {
     #[allow(clippy::too_many_arguments)]
     pub fn draw_triangles_ex(
         &mut self,
+        store: &Textures,
         verts: &[Vertex],
         texture: i32,
         light: f32,
@@ -313,17 +331,23 @@ impl Renderer {
             alpha,
             blend,
         };
-        self.draw_tris(verts, None, &d);
+        self.draw_tris(store, verts, None, &d);
     }
 
     /// Draw a mesh with its cached face normals; the same image as `draw_triangles_ex` with
     /// the mesh's vertices and `d`'s parameters.
-    pub fn draw_mesh(&mut self, mesh: &Mesh, d: &MeshDraw) {
-        self.draw_tris(mesh.vertices(), Some(mesh.normals()), d);
+    pub fn draw_mesh(&mut self, store: &Textures, mesh: &Mesh, d: &MeshDraw) {
+        self.draw_tris(store, mesh.vertices(), Some(mesh.normals()), d);
     }
 
     /// Shared body: `normals` holds one normal per triangle, or `None` to compute them here.
-    fn draw_tris(&mut self, verts: &[Vertex], normals: Option<&[Vec3]>, d: &MeshDraw) {
+    fn draw_tris(
+        &mut self,
+        store: &Textures,
+        verts: &[Vertex],
+        normals: Option<&[Vec3]>,
+        d: &MeshDraw,
+    ) {
         let MeshDraw {
             texture,
             light,
@@ -356,10 +380,10 @@ impl Renderer {
                 part: Part::WALL,
             })
         };
-        let (texture, off) = self.resolve_texture(texture);
+        let (texture, off) = self.resolve_texture(store, texture);
         let [du, dv] = off.unwrap_or([0.0, 0.0]);
         let scrolled = off.is_some();
-        let Some(tex) = self.textures.as_slice().get(texture as usize) else {
+        let Some(tex) = store.as_slice().get(texture as usize) else {
             return;
         };
         let p = Self::proj(&view);

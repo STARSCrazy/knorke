@@ -1,4 +1,5 @@
-//! The renderer: owns textures, palette, options and the frame buffers.
+//! The renderer: palette, options and the frame buffers; textures come from a [`Textures`]
+//! store ([`Renderer`] owns one, [`RendererCore`] borrows it per call).
 //! One frame: `begin` -> any number of `draw_*` -> `end` (or, with a light pass,
 //! `light_samples` -> light pass of the host -> `end_lit`): fog, palette, dithering, outlines.
 //!
@@ -23,6 +24,7 @@ pub use knorke_scene3d::sprite::{
 };
 pub use owners::ParticleLight;
 use shade::{Shade, shade_rows};
+pub use textures::Renderer;
 
 use knorke_math::Srgba8;
 use knorke_types::{Column, Parallel, Serial};
@@ -41,6 +43,7 @@ use crate::pick::{PICK_GRID, PICK_MESH, PICK_SPRITE, Pick, PickEntry};
 use crate::raster::{ClipVert, GBuffer, Material, NO_OWNER, Proj, draw_triangle};
 use crate::texture::Texture;
 use knorke_scene3d::grid_mesh::GridMesh;
+use knorke_scene3d::mesh::{Mesh, MeshDraw};
 use knorke_scene3d::textures::Textures;
 
 /// Look switches. Every effect can be switched off on its own.
@@ -198,16 +201,17 @@ pub struct FrameLight<L, P> {
     pub sky_tint: [f32; 3],
 }
 
-/// The software renderer. Owns its textures and its frame buffers (colour, palette index, depth,
-/// normals); the host reads them after [`end`](Self::end) / [`end_lit`](Self::end_lit).
-pub struct Renderer {
+/// The software renderer without textures: it owns its frame buffers (colour, palette index,
+/// depth, normals), and every call that samples or checks a texture borrows the store
+/// (`&Textures`). The host reads the buffers after [`end`](Self::end) /
+/// [`end_lit`](Self::end_lit). [`Renderer`] is the same with its own store.
+pub struct RendererCore {
     /// Frame width in pixels.
     pub width: usize,
     /// Frame height in pixels.
     pub height: usize,
     /// Look switches.
     pub options: Options,
-    textures: Textures,
     palette: Option<Palette>,
     sky: Option<(usize, f32)>,
     gbuf: GBuffer,
@@ -307,18 +311,17 @@ const NO_LIGHT: FrameLight<&[[f32; 3]], &[[f32; 3]]> = FrameLight {
     sky_tint: [1.0; 3],
 };
 
-impl Renderer {
+impl RendererCore {
     /// A renderer for frames of `width x height` pixels (1..=8192 each).
-    pub fn new(width: usize, height: usize) -> Option<Renderer> {
+    pub fn new(width: usize, height: usize) -> Option<RendererCore> {
         if width == 0 || height == 0 || width > 8192 || height > 8192 {
             return None;
         }
         let n = width * height;
-        Some(Renderer {
+        Some(RendererCore {
             width,
             height,
             options: Options::default(),
-            textures: Textures::default(),
             palette: None,
             sky: None,
             gbuf: GBuffer::new(width, height),
@@ -361,7 +364,7 @@ impl Renderer {
             self.frame_open = false;
             return true;
         }
-        match Renderer::new(width, height) {
+        match RendererCore::new(width, height) {
             Some(r) => {
                 self.width = width;
                 self.height = height;
@@ -401,10 +404,6 @@ impl Renderer {
         self.gbuf.clear();
         self.view = Some(View::new(cam, self.width, self.height, self.options.snap));
         self.frame_open = true;
-        if self.options.texture_lod {
-            self.textures
-                .set_contour_falloff(self.options.contour_falloff);
-        }
     }
 
     /// Half-size of the sun shadow box (also the range in which grid cells are recorded as
@@ -550,8 +549,8 @@ impl Renderer {
     }
 
     /// Finishes the frame without a light pass: fog, sky, palette, dithering, outlines.
-    pub fn end(&mut self) {
-        self.end_lit(NO_LIGHT, &Serial);
+    pub fn end(&mut self, store: &Textures) {
+        self.end_lit(store, NO_LIGHT, &Serial);
     }
 
     /// Finishes the frame with the light values of a light pass over [`light_samples`]
@@ -561,6 +560,7 @@ impl Renderer {
     /// [`light_samples`]: Self::light_samples
     pub fn end_lit<L: Column<[f32; 3]> + Sync, P: Column<[f32; 3]>>(
         &mut self,
+        store: &Textures,
         light: FrameLight<L, P>,
         par: &impl Parallel,
     ) {
@@ -580,7 +580,7 @@ impl Renderer {
         };
         let mut layers = std::mem::take(&mut self.layers);
         let mut layer_order = std::mem::take(&mut self.layer_order);
-        self.backdrop_layers(&view, &mut layers, &mut layer_order);
+        self.backdrop_layers(store, &view, &mut layers, &mut layer_order);
         self.layer_order = layer_order;
         let ctx = Shade {
             view,
@@ -588,7 +588,7 @@ impl Renderer {
             lit,
             width: w,
             g: &self.gbuf,
-            textures: self.textures.as_slice(),
+            textures: store.as_slice(),
             backdrops: &layers,
             backdrop_look: crate::backdrop::Look {
                 tint: o.lighting.then_some(light.sky_tint),

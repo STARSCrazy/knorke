@@ -2,7 +2,7 @@
 
 use super::*;
 
-impl Renderer {
+impl RendererCore {
     pub(super) fn apply_outlines(&mut self) {
         let o = self.options;
         let (w, h) = (self.width, self.height);

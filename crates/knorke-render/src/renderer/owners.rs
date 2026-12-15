@@ -15,18 +15,18 @@ pub struct ParticleLight {
     pub lit: bool,
 }
 
-impl Renderer {
+impl RendererCore {
     /// Draws a sprite. With lighting, billboards record their axis so that point lights can light
     /// them as facing the light (their pixels and fragments get the billboard's index as owner).
-    pub fn draw_sprite(&mut self, s: &Sprite) {
+    pub fn draw_sprite(&mut self, store: &Textures, s: &Sprite) {
         if !(self.frame_open && self.options.lighting && s.flags & SPRITE_BILLBOARD != 0) {
-            self.draw_sprite_body(s);
+            self.draw_sprite_body(store, s);
             return;
         }
         self.gbuf.cur_owner = self.billboard_axes.len() as u32;
         self.gbuf.owner_any = true;
         self.billboard_axes.push(s.position);
-        self.draw_sprite_body(s);
+        self.draw_sprite_body(store, s);
         self.gbuf.cur_owner = NO_OWNER;
     }
 

@@ -1,7 +1,7 @@
 //! Sky gradient and colour grade: two optional steps of the per-pixel pass. Both are off by
 //! default, and off leaves every pixel bit for bit as before.
 
-use super::Renderer;
+use super::RendererCore;
 use crate::math::Vec3;
 use knorke_math::{LUMA_709, Srgba8};
 
@@ -39,7 +39,7 @@ impl Look {
     }
 }
 
-impl Renderer {
+impl RendererCore {
     /// Sky gradient: where nothing was drawn, the background colour (`Options::background`)
     /// holds at the horizon and below and turns into `zenith` up to `height` degrees above the
     /// horizon (smoothstep in linear light). Set the background to the fog colour for a hazy
@@ -74,6 +74,7 @@ impl Renderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Renderer;
     use crate::camera::Camera;
 
     fn frame(r: &mut Renderer) -> Vec<u8> {
