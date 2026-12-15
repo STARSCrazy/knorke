@@ -251,3 +251,21 @@ Die native Prüfsumme stammt aus `knorke execute` und aus dem Beispiel `native` 
 **Aufwand (das, was P3 wissen will):** Ziel installieren (1 Befehl), eine Crate mit 3 Exporten und einer Handvoll JS, kein Umbau von `knorke-stealth`, `knorke-agent` oder darunter. Die Kette Szene, Navigation, Wahrnehmung, KI, Kollision, Runtime baut für `wasm32-unknown-unknown` ohne Änderung. Stolpersteine: `unsafe_code = forbid` im Workspace zwingt für `no_mangle` zu einer eigenen Lint-Tabelle (wie `knorke-nav-c`); `u64` kommt in JS als vorzeichenbehaftetes BigInt zurück (`BigInt.asUintN(64, …)`); `playwright-core` ist nicht im Repo, ein vorhandenes Chromium genügt per `CHROME`.
 
 Entscheidung steht aus (P3 Schritt „Auswerten/Entscheiden“); dieser Versuch zeigt nur, dass Weg C technisch ohne großen Umbau geht.
+
+## 17.19 P3 Vergleich, 2026-12-15: Ortschaft mit Tagesablauf, drei Wege
+
+Gleiche Aufgabe für alle Wege: 64×64-Raster, Häuser, drei Arbeitsstätten, Taverne, N Bewohner mit Tagesablauf (07:00 Arbeit, 17:00 Taverne, 21:00 heim), Wegsuche, Straßensperre per Klick mit Umleitung und Zähler „festhängend“, Prüfsumme nach zwei Spieltagen, danach Regeländerung (halbe Geschwindigkeit nach 22:00, Taverne an Tag 2 zu). Beide Wege von je einem Sonnet-Subagenten gebaut, MANNI-PC, Node 22.24, rustc 1.100, Chromium 156.
+
+| | A: Browser ohne Knorke | B: nativ mit Knorke | C: Knorke als WASM im Browser |
+|---|---|---|---|
+| Ort | `D:\AIPC\knorke-p3\a-js` (außerhalb des Repos) | `bindings/knorke-wasm-probe/src/town.rs`, `examples/town.rs` | dasselbe, `web/town.html` |
+| Zeit bis spielbar | 23 s | 5,5 min (zusammen mit C) | 5,5 min |
+| Regeländerung | ≈ 0 s (Schalter schon vorab eingebaut, Messung ungültig) | 30 s inkl. 3 s Release-Build | 1,5 s WASM-Build |
+| Code | 185 Zeilen | ≈ 520 Zeilen inkl. C-ABI und JS-Lader | |
+| ms/Tick bei 500 | 0,0076 | 0,0067 | 0,012 |
+| 10 000 / 20 000 Bewohner | 0,074 ms / – | – / 0,12 ms | – / 0,18 ms |
+| Prüfsumme stabil | ja (Node, zwei Läufe) | ja | ja, bitgleich zu B bis 20 000 |
+
+Beide Wege wählten dieselbe Lösung: ein Flussfeld je Zielpunkt statt Einzelsuche. Knorke lieferte es fertig (`knorke-navigation::FlowField`). Gefundene Lücke in Knorke: `FlowField::next` liefert `None` für „am Ziel“, „kein Weg“ und „steht auf gesperrtem Feld“. Gefundener Fallstrick: `usize` ist auf wasm32 32 Bit, `hash as usize % n` ergab im Browser eine andere Prüfsumme.
+
+**Bewertung.** Für eine Simulation dieser Größe ist der direkte Weg (A) etwa zehnmal schneller fertig und braucht ein Drittel des Codes. Die Laufzeit unterscheidet sich nicht spürbar, alle Wege bleiben weit unter dem Budget von 2 ms. Knorke bringt hier Bitgleichheit zwischen nativ und Browser und die Agenten-Werkzeuge (Replay, `verify`, `seek`, `minimize`). Genutzt wurden sie im Versuch nicht, weil kein Fehler zu suchen war. Grenzen: ein Lauf je Weg, Zeiten von Sprachmodellen hängen stark von Vorwissen ab, A hat die Regeländerung vorweggenommen, Browserdarstellung von A nicht automatisch geprüft (Playwright sperrt `file://`), kein zweites Spiel.
