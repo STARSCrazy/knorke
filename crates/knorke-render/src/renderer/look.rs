@@ -47,7 +47,8 @@ impl Renderer {
     /// `height` <= 0 or not finite = off (flat background, the default).
     pub fn set_sky_gradient(&mut self, zenith: Srgba8, height: f32) {
         self.look.sky = (height > 0.0 && height.is_finite()).then(|| {
-            let top = (height.min(90.0) * (core::f32::consts::PI / 180.0)).sin();
+            // Floor keeps a denormal height from dividing 0 by 0 at the horizon (NaN = black).
+            let top = (height.min(90.0) * (core::f32::consts::PI / 180.0)).sin().max(1e-6);
             (crate::srgb::lin_of(zenith), top)
         });
     }
