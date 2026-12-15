@@ -1,0 +1,36 @@
+//! 3D scene data of the Knorke Engine: the render input both 3D renderers read (CPU pixel
+//! renderer `knorke-render`, later a GPU renderer). Camera, grid rooms with their quads, sprites,
+//! mesh vertices, particles and emitters, backdrop layers and textures.
+//!
+//! Render input, not simulation state (ADR 0021, "Schnitt 3D-1"): no `Snapshot`; after a replay
+//! seek the host builds the scene again. A game copies its map into a [`GridMap`]; the simulation
+//! keeps its own model. The crate depends only on `knorke-types` and `knorke-math`.
+//!
+//! Coordinate space: everything here is in one world space (x east, y up, z south, see
+//! [`camera`]); the crate has no space changes.
+//!
+//! Origin: moved out of `knorke-render` (pixelraum @ 81927d8, same author, MIT OR Apache-2.0).
+
+// `!(x > 0.0)` rejects NaN on purpose (ported pixelraum checks).
+#![allow(clippy::neg_cmp_op_on_partial_ord)]
+
+pub mod anim;
+pub mod backdrop;
+pub mod blend;
+pub mod camera;
+pub mod grid;
+pub mod grid_mesh;
+pub mod particles;
+pub mod sprite;
+pub mod texture;
+pub mod textures;
+
+pub use anim::{anim_frame, quantize_time};
+pub use backdrop::Backdrop;
+pub use camera::{Camera, NearFade};
+pub use grid::{Cell, DoorMode, GridHit, GridMap, Part, Quad, Span, Wall};
+pub use grid_mesh::GridMesh;
+pub use particles::{Emitter, Particle, emit_one};
+pub use sprite::{Sprite, Vertex};
+pub use texture::Texture;
+pub use textures::Textures;

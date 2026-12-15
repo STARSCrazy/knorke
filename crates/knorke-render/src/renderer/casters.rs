@@ -50,28 +50,22 @@ pub struct ShadowBillboard {
 impl Renderer {
     /// The renderer's textures by id (for a light pass's alpha test).
     pub fn textures(&self) -> &[Texture] {
-        &self.textures
+        self.textures.as_slice()
     }
 
     /// Per texture id: no texel of the base level has alpha below 128.
     pub fn textures_opaque(&self) -> &[bool] {
-        &self.tex_opaque
+        self.textures.opaque()
     }
 
-    /// Changes on every texture change (add, replace, new level).
+    /// Changes on every texture change (add, replace, new level): the store's revision.
     pub fn texture_generation(&self) -> u64 {
-        self.tex_gen
+        self.textures.revision().0
     }
 
     /// True if texture `id` (its current animation frame) has no transparent texel.
     pub(super) fn texture_opaque(&self, id: i32) -> bool {
-        let (frame, _) = self.resolve_texture(id);
-        frame >= 0
-            && self
-                .tex_opaque
-                .get(frame as usize)
-                .copied()
-                .unwrap_or(false)
+        self.textures.is_opaque(id, self.time)
     }
 
     /// Records a shadow-only quad from `GridMap::shadow_quads` (closing the volume; never drawn).

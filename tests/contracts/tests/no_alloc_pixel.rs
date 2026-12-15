@@ -25,7 +25,7 @@ fn checker(a: [u8; 3], b: [u8; 3]) -> Texture {
 }
 
 /// Lit room with walls, sky, outlines, a sun and shadowed torches, one cut-out and one blended
-/// billboard and a spark emitter;
+/// billboard, a spark emitter and a door rebuilt in the grid cache every frame (cached and fresh grid path);
 /// the camera sways and the torches flicker, so every frame is lit and shaded anew.
 #[test]
 fn steady_state_lit_frame_allocates_nothing() {
@@ -93,6 +93,16 @@ fn steady_state_lit_frame_allocates_nothing() {
             ..Wall::default()
         };
     }
+    // a half-open door, rebuilt in the grid cache every frame
+    g.cell_mut(1, 1).unwrap().walls[NORTH] = Wall {
+        texture: wall,
+        leaf_texture: floor,
+        leaf_u0: 0.2,
+        leaf_u1: 0.8,
+        leaf_top: 0.8,
+        ..Wall::default()
+    };
+    let mut mesh = GridMesh::new();
     let sprite = |alpha: f32, blend: i32, x: f32| Sprite {
         position: Vec3::new(x, 0.0, 4.5),
         width: 0.5,
@@ -113,6 +123,11 @@ fn steady_state_lit_frame_allocates_nothing() {
         };
         r.set_time(f64::from(f) / 30.0);
         r.begin(&cam);
+        // touching the cell marks its 3x3 neighbourhood for rebuild (a moving door allocates in
+        // the light pass today, see docs/3d/3d-1-szenenmodell.md "Umsetzung")
+        g.cell_mut(1, 1).unwrap().walls[NORTH].open = 0.5;
+        mesh.refresh(&mut g);
+        r.draw_grid_mesh(&g, &mesh);
         r.draw_grid(&g);
         r.draw_sprite(&sprite(1.0, BLEND_NONE, 3.0));
         r.draw_sprite(&sprite(0.5, BLEND_ALPHA, 2.0));

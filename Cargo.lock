@@ -421,6 +421,7 @@ name = "knorke-render"
 version = "0.0.1"
 dependencies = [
  "knorke-math",
+ "knorke-scene3d",
  "knorke-types",
 ]
 
@@ -463,6 +464,14 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "knorke-scene3d"
+version = "0.0.1"
+dependencies = [
+ "knorke-math",
+ "knorke-types",
 ]
 
 [[package]]

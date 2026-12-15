@@ -17,20 +17,28 @@
 // their state as plain arguments in the hot loop.
 #![allow(clippy::neg_cmp_op_on_partial_ord, clippy::too_many_arguments)]
 
-mod anim;
 pub mod backdrop;
 pub mod blend;
 pub mod camera;
-pub mod grid;
+pub mod grid {
+    //! Grid rooms; the data lives in `knorke-scene3d` (ADR 0021).
+    pub use knorke_scene3d::grid::*;
+}
 mod math;
 mod palette;
-pub mod particles;
+pub mod particles {
+    //! Particles and weather emitters; the data lives in `knorke-scene3d` (ADR 0021).
+    pub use knorke_scene3d::particles::*;
+}
 pub mod pick;
 pub mod pixelate;
 mod raster;
 pub mod renderer;
 mod srgb;
-pub mod texture;
+pub mod texture {
+    //! Textures; the data lives in `knorke-scene3d` (ADR 0021).
+    pub use knorke_scene3d::texture::*;
+}
 
 pub use backdrop::{
     BACKDROP_BAND, BACKDROP_CLAMP_BOTTOM, BACKDROP_CLAMP_TOP, BACKDROP_FOG, BACKDROP_SPOT,
@@ -40,6 +48,7 @@ pub use blend::{BLEND_ADD, BLEND_ALPHA, BLEND_NONE};
 pub use camera::{Camera, NearFade};
 pub use grid::{Cell, DoorMode, GridMap, Part, Wall};
 pub use knorke_math::{Srgba8, Vec3};
+pub use knorke_scene3d::grid_mesh::GridMesh;
 pub use pick::Pick;
 pub use renderer::{
     FrameLight, LightSamples, Options, ParticleLight, Renderer, SOLID_CASTER, SPRITE_BILLBOARD,

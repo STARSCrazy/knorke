@@ -16,13 +16,16 @@ mod shade;
 mod textures;
 
 pub use casters::{SOLID_CASTER, ShadowBillboard, ShadowCaster};
+pub use knorke_scene3d::anim::{anim_frame, quantize_time};
+pub use knorke_scene3d::sprite::{
+    SPRITE_BILLBOARD, SPRITE_FLIP_X, SPRITE_NO_SHADOW, Sprite, Vertex,
+};
 pub use owners::ParticleLight;
 use shade::{Shade, shade_rows};
 
 use knorke_math::Srgba8;
 use knorke_types::{Column, Parallel, Serial};
 
-use crate::anim::TexEffects;
 use crate::blend::{BLEND_ADD, BLEND_ALPHA, Blend};
 use crate::blend::{Frag, NO_FRAG, step_alpha};
 use crate::camera::{Camera, View};
@@ -36,6 +39,8 @@ use crate::particles::{
 use crate::pick::{PICK_GRID, PICK_MESH, PICK_SPRITE, Pick, PickEntry};
 use crate::raster::{ClipVert, GBuffer, Material, NO_OWNER, Proj, draw_triangle};
 use crate::texture::Texture;
+use knorke_scene3d::grid_mesh::GridMesh;
+use knorke_scene3d::textures::Textures;
 
 /// Look switches. Every effect can be switched off on its own.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -141,55 +146,6 @@ impl Default for Options {
     }
 }
 
-/// [`Sprite::flags`]: turn towards the camera.
-pub const SPRITE_BILLBOARD: u32 = 1;
-/// [`Sprite::flags`]: mirror horizontally.
-pub const SPRITE_FLIP_X: u32 = 2;
-/// [`Sprite::flags`]: the sprite casts no shadow.
-pub const SPRITE_NO_SHADOW: u32 = 4;
-
-/// A flat image standing in the world (Doom-style). Position is the bottom centre.
-#[derive(Clone, Copy, Debug)]
-pub struct Sprite {
-    /// Bottom centre in world space.
-    pub position: Vec3,
-    /// Width in world units.
-    pub width: f32,
-    /// Height in world units.
-    pub height: f32,
-    /// Texture id.
-    pub texture: i32,
-    /// `SPRITE_*` flags.
-    pub flags: u32,
-    /// Facing for non-billboard sprites (same convention as the camera yaw: 0 faces south, towards +z viewers).
-    pub yaw: f32,
-    /// Light level 0..1 (multiplies the light).
-    pub light: f32,
-    /// Reported by `Renderer::pick`.
-    pub tag: u32,
-    /// Opacity 0..1, used with `blend` BLEND_ALPHA or BLEND_ADD; ignored with BLEND_NONE.
-    pub alpha: f32,
-    /// BLEND_NONE (opaque, default), BLEND_ALPHA or BLEND_ADD. Transparent sprites cast no shadow
-    /// and are not pickable.
-    pub blend: i32,
-}
-
-/// Mesh vertex.
-#[derive(Clone, Copy, Debug, Default)]
-#[repr(C)]
-pub struct Vertex {
-    /// Position x.
-    pub x: f32,
-    /// Position y.
-    pub y: f32,
-    /// Position z.
-    pub z: f32,
-    /// Texture coordinate u.
-    pub u: f32,
-    /// Texture coordinate v.
-    pub v: f32,
-}
-
 /// [`LightSamples::kind`] values (the same numbers as `knorke_lighting::sample`).
 pub mod sample {
     /// Nothing drawn.
@@ -250,7 +206,7 @@ pub struct Renderer {
     pub height: usize,
     /// Look switches.
     pub options: Options,
-    textures: Vec<Texture>,
+    textures: Textures,
     palette: Option<Palette>,
     sky: Option<(usize, f32)>,
     gbuf: GBuffer,
@@ -259,16 +215,12 @@ pub struct Renderer {
     indexed: Vec<u8>,
     normals_out: Vec<f32>,
     quads: Vec<Quad>,
+    /// Per-level quad ends of the grid column being drawn (reused).
+    level_ends: Vec<u32>,
     /// Renderer time in seconds (texture animation, scrolling, particles).
     time: f64,
     casters: Vec<ShadowCaster>,
     billboards: Vec<ShadowBillboard>,
-    /// Bumped on every texture change; part of the shadow cache keys (alpha test).
-    tex_gen: u64,
-    /// Per texture: no base-level texel is transparent (shadow rasterizing skips the alpha test).
-    tex_opaque: Vec<bool>,
-    /// Animations and scroll speeds per texture id.
-    effects: TexEffects,
     /// What each pick id (index + 1) stands for, this frame.
     picks: Vec<PickEntry>,
     /// Transparent draw calls so far this frame (Blend::order).
@@ -363,7 +315,7 @@ impl Renderer {
             width,
             height,
             options: Options::default(),
-            textures: Vec::new(),
+            textures: Textures::default(),
             palette: None,
             sky: None,
             gbuf: GBuffer::new(width, height),
@@ -372,12 +324,10 @@ impl Renderer {
             indexed: vec![0; n],
             normals_out: vec![0.0; n * 3],
             quads: Vec::new(),
+            level_ends: Vec::new(),
             time: 0.0,
             casters: Vec::new(),
             billboards: Vec::new(),
-            tex_gen: 0,
-            tex_opaque: Vec::new(),
-            effects: TexEffects::default(),
             picks: Vec::new(),
             blend_order: 0,
             particle_count: 0,
@@ -448,12 +398,8 @@ impl Renderer {
         self.view = Some(View::new(cam, self.width, self.height, self.options.snap));
         self.frame_open = true;
         if self.options.texture_lod {
-            let f = self.options.contour_falloff;
-            for (i, t) in self.textures.iter_mut().enumerate() {
-                if t.contour_falloff != f && t.contour.is_some() && !self.effects.is_anim(i) {
-                    t.set_contour_falloff(f);
-                }
-            }
+            self.textures
+                .set_contour_falloff(self.options.contour_falloff);
         }
     }
 
@@ -638,7 +584,7 @@ impl Renderer {
             lit,
             width: w,
             g: &self.gbuf,
-            textures: &self.textures,
+            textures: self.textures.as_slice(),
             backdrops: &layers,
             backdrop_look: crate::backdrop::Look {
                 tint: o.lighting.then_some(light.sky_tint),
@@ -786,22 +732,6 @@ struct Band<'a> {
 
 /// Rows per band of the shading pass.
 const SHADE_BAND: usize = 2;
-
-/// Animation frame for a fixed frame rate ("choppy" on purpose): which of `count` frames shows at `time`.
-pub fn anim_frame(time: f64, fps: f32, count: u32) -> u32 {
-    if count == 0 || fps <= 0.0 || !time.is_finite() {
-        return 0;
-    }
-    ((time * fps as f64).floor() as i64).rem_euclid(count as i64) as u32
-}
-
-/// Round a time down to the frame grid of `fps`.
-pub fn quantize_time(time: f64, fps: f32) -> f64 {
-    if fps <= 0.0 {
-        return time;
-    }
-    (time * fps as f64).floor() / fps as f64
-}
 
 #[cfg(test)]
 mod tests {

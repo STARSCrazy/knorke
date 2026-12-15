@@ -2147,7 +2147,7 @@ fn negative_light_stays_dark() {
             ..Options::default()
         };
         s.renderer.set_ambient(Srgba8::rgb(0xff, 0xff, 0xff), 1.0);
-        for c in s.grid.cells.iter_mut() {
+        for c in s.grid.cells_mut().iter_mut() {
             c.light = -1.0;
         }
         s.renderer.begin(&common::camera());
@@ -2232,7 +2232,7 @@ fn slope_unsloped_identical() {
         }
         v.len()
     };
-    for c in s.grid.cells.iter_mut() {
+    for c in s.grid.cells_mut().iter_mut() {
         c.floor_corners = [0.0; 4];
         c.ceiling_corners = [-0.0; 4];
     }

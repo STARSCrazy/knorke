@@ -3,7 +3,7 @@
 
 #![allow(clippy::disallowed_methods)] // reads the clock on purpose
 
-use knorke_render::{Camera, Renderer, Texture, Vertex};
+use knorke_render::{Camera, GridMap, GridMesh, Renderer, Texture, Vertex};
 use std::time::Instant;
 
 /// `n` x `n` quads (two triangles each) covering the view at depth `z`, uv repeating `rep` times.
@@ -33,6 +33,69 @@ fn quads(n: usize, z: f32, rep: f32, out: &mut Vec<Vertex>) {
     }
 }
 
+/// Best and mean milliseconds of 40 runs of `f` (one warm-up run first).
+fn time(mut f: impl FnMut()) -> (f64, f64) {
+    f();
+    let mut times = Vec::new();
+    for _ in 0..40 {
+        let start = Instant::now();
+        f();
+        times.push(start.elapsed().as_secs_f64() * 1e3);
+    }
+    let best = times.iter().cloned().fold(f64::INFINITY, f64::min);
+    (best, times.iter().sum::<f64>() / times.len() as f64)
+}
+
+/// Grid frames: quads built per frame (`draw_grid`) against the per-column cache
+/// (`draw_grid_mesh`), still and with one door moving every frame (refresh included).
+fn grid(noise: &[u8]) {
+    let (w, h) = (320, 180);
+    let mut r = Renderer::new(w, h).unwrap();
+    let t = r.add_texture(Texture::from_rgba(64, 64, noise).unwrap());
+    let mut g = GridMap::with_levels(64, 64, 2, 1.0);
+    for (i, c) in g.cells_mut().iter_mut().enumerate() {
+        c.floor_texture = t;
+        c.ceiling_texture = t;
+        c.side_texture = t;
+        c.floor_height = (i % 5) as f32 * 0.1;
+        if i % 7 == 0 {
+            c.walls[i % 4].texture = t;
+        }
+    }
+    g.cell_mut(32, 30).unwrap().walls[0].leaf_texture = t;
+    let cam = Camera {
+        position: knorke_render::Vec3::new(32.0, 1.0, 40.0),
+        ..Camera::default()
+    };
+    let mut mesh = GridMesh::new();
+    mesh.refresh(&mut g);
+    for lighting in [false, true] {
+        r.options.lighting = lighting;
+        r.options.draw_distance = 24.0;
+        let frame = |r: &mut Renderer, g: &GridMap, m: Option<&GridMesh>| {
+            r.begin(&cam);
+            match m {
+                Some(m) => r.draw_grid_mesh(g, m),
+                None => r.draw_grid(g),
+            }
+            r.end();
+        };
+        let label = if lighting { "casters" } else { "plain" };
+        let (b, m) = time(|| frame(&mut r, &g, None));
+        println!("grid {w}x{h} {label:<7} fresh       best {b:8.3} ms  mean {m:8.3} ms");
+        let (b, m) = time(|| frame(&mut r, &g, Some(&mesh)));
+        println!("grid {w}x{h} {label:<7} cached      best {b:8.3} ms  mean {m:8.3} ms");
+        let mut open = 0.0f32;
+        let (b, m) = time(|| {
+            open = (open + 0.05) % 1.0;
+            g.cell_mut(32, 30).unwrap().walls[0].open = open;
+            mesh.refresh(&mut g);
+            frame(&mut r, &g, Some(&mesh));
+        });
+        println!("grid {w}x{h} {label:<7} cached+door best {b:8.3} ms  mean {m:8.3} ms");
+    }
+}
+
 fn main() {
     let noise: Vec<u8> = (0..64 * 64u32)
         .flat_map(|i| {
@@ -43,6 +106,7 @@ fn main() {
     let palette: Vec<u8> = (0..16u32)
         .flat_map(|i| [(i * 17) as u8, (i * 13) as u8, (255 - i * 15) as u8])
         .collect();
+    grid(&noise);
     let cam = Camera::default();
     for (w, h) in [(160, 100), (640, 360)] {
         // small: one fine mesh (~8 px per triangle at 640x360); large: 6 layered full-view quads, back to front

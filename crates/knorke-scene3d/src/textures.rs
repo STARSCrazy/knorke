@@ -1,0 +1,241 @@
+//! Texture store: textures by id, their opaque flags, animations and scroll speeds, and a
+//! [`Revision`] that changes with every texture change. Animation and scroll are resolved at draw
+//! time from a frame time ([`Textures::resolve`]), the same way for every renderer.
+
+use crate::anim::anim_frame;
+use crate::grid::Quad;
+use crate::texture::Texture;
+use knorke_types::Revision;
+
+#[derive(Clone, Debug)]
+struct Anim {
+    frames: Vec<usize>,
+    fps: f32,
+}
+
+/// Textures by id (`i32`, as the draw calls take them; negative = none).
+#[derive(Clone, Debug, Default)]
+pub struct Textures {
+    list: Vec<Texture>,
+    /// Per texture: no base-level texel is transparent (shadow rasterizing skips the alpha test).
+    opaque: Vec<bool>,
+    /// Per texture id: the animation, if the id is one.
+    anims: Vec<Option<Anim>>,
+    /// Per texture id: scroll speed in texture coordinates per second.
+    scroll: Vec<[f32; 2]>,
+    /// Bumped on add, replace and new level; part of the light pass's shadow cache keys.
+    revision: Revision,
+}
+
+fn all_opaque(t: &Texture) -> bool {
+    t.texels.iter().all(|t| t[3] >= 128)
+}
+
+impl Textures {
+    /// Number of texture ids.
+    pub fn len(&self) -> usize {
+        self.list.len()
+    }
+
+    /// No textures.
+    pub fn is_empty(&self) -> bool {
+        self.list.is_empty()
+    }
+
+    /// The textures by id.
+    pub fn as_slice(&self) -> &[Texture] {
+        &self.list
+    }
+
+    /// Per texture id: no texel of the base level has alpha below 128.
+    pub fn opaque(&self) -> &[bool] {
+        &self.opaque
+    }
+
+    /// Changes on every texture change (add, replace, new level).
+    pub fn revision(&self) -> Revision {
+        self.revision
+    }
+
+    /// Texture `id`, if any.
+    pub fn get(&self, id: i32) -> Option<&Texture> {
+        self.list.get(id.max(0) as usize).filter(|_| id >= 0)
+    }
+
+    /// Adds a texture and returns its id.
+    pub fn add(&mut self, t: Texture) -> i32 {
+        self.opaque.push(all_opaque(&t));
+        self.list.push(t);
+        self.anims.push(None);
+        self.scroll.push([0.0, 0.0]);
+        self.revision.bump();
+        self.list.len() as i32 - 1
+    }
+
+    /// Replaces texture `id`; false for an unknown id. A replaced animation becomes a plain texture.
+    pub fn replace(&mut self, id: i32, t: Texture) -> bool {
+        match self.list.get_mut(id.max(0) as usize) {
+            Some(slot) if id >= 0 => {
+                self.opaque[id as usize] = all_opaque(&t);
+                self.anims[id as usize] = None;
+                *slot = t;
+                self.revision.bump();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Animated texture: a new texture id that draws `frames[anim_frame(time, fps, n)]` at the
+    /// frame time. Frames must be existing textures that are not animations themselves.
+    /// Returns -1 for no frames, an invalid frame or fps <= 0 (or NaN).
+    pub fn add_anim(&mut self, frames: &[i32], fps: f32) -> i32 {
+        let n = self.list.len();
+        let valid = |&f: &i32| f >= 0 && (f as usize) < n && !self.is_anim(f as usize);
+        if frames.is_empty() || !(fps > 0.0) || !fps.is_finite() || !frames.iter().all(valid) {
+            return -1;
+        }
+        let frames: Vec<usize> = frames.iter().map(|&f| f as usize).collect();
+        // the slot holds a copy of the first frame, so code that reads the texture itself (sizes) works
+        let id = self.add(self.list[frames[0]].clone()) as usize;
+        self.anims[id] = Some(Anim { frames, fps });
+        id as i32
+    }
+
+    /// True if id `id` is an animation.
+    pub fn is_anim(&self, id: usize) -> bool {
+        matches!(self.anims.get(id), Some(Some(_)))
+    }
+
+    /// Scrolls texture `id` by (du, dv) texture coordinates per second of frame time. Applies
+    /// wherever the id is drawn (also clamped faces, which then repeat). False for an unknown id.
+    pub fn set_scroll(&mut self, id: i32, du: f32, dv: f32) -> bool {
+        if id < 0 || id as usize >= self.list.len() || !du.is_finite() || !dv.is_finite() {
+            return false;
+        }
+        self.scroll[id as usize] = [du, dv];
+        true
+    }
+
+    /// Gives texture `id` a far level of its own (see [`Texture::add_level`]).
+    pub fn add_level(&mut self, id: i32, level: Texture) -> bool {
+        match self.list.get_mut(id.max(0) as usize) {
+            Some(t) if id >= 0 => {
+                t.add_level(level);
+                self.revision.bump();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Mask for level `level` of texture `id` (see [`Texture::set_level_contour`]). Leaves the
+    /// revision alone: masks only change the far levels, which the light pass does not read.
+    pub fn set_level_contour(&mut self, id: i32, level: usize, mask: Option<&[u8]>) -> bool {
+        match self.list.get_mut(id.max(0) as usize) {
+            Some(t) if id >= 0 => t.set_level_contour(level, mask.map(|m| m.to_vec())),
+            _ => false,
+        }
+    }
+
+    /// Automatic contour mask from the picture of texture `id` (see [`Texture::contour_auto`]);
+    /// strength 0 removes the mask. Leaves the revision alone like [`Textures::set_level_contour`].
+    pub fn contour_auto(&mut self, id: i32, strength: f32) -> bool {
+        match self.list.get_mut(id.max(0) as usize) {
+            Some(t) if id >= 0 => {
+                let m = t.contour_auto(strength);
+                t.set_contour(m)
+            }
+            _ => false,
+        }
+    }
+
+    /// Rebuilds the far levels of masked, non-animated textures whose falloff differs from `f`
+    /// (see [`Texture::set_contour_falloff`]). Leaves the revision alone like the masks.
+    pub fn set_contour_falloff(&mut self, f: f32) {
+        for (i, t) in self.list.iter_mut().enumerate() {
+            if t.contour_falloff != f && t.contour.is_some() && self.anims[i].is_none() {
+                t.set_contour_falloff(f);
+            }
+        }
+    }
+
+    /// Texture id to sample and texture coordinate offset (each in [0, 1)) for id `id` at `time`:
+    /// the current frame for an animation, else `id` itself; no offset when the id does not scroll.
+    pub fn resolve(&self, id: i32, time: f64) -> (i32, Option<[f32; 2]>) {
+        if id < 0 {
+            return (id, None);
+        }
+        let id = id as usize;
+        let frame = match self.anims.get(id) {
+            Some(Some(a)) => a.frames[anim_frame(time, a.fps, a.frames.len() as u32) as usize],
+            _ => id,
+        };
+        (frame as i32, self.offset(id, time))
+    }
+
+    fn offset(&self, id: usize, time: f64) -> Option<[f32; 2]> {
+        let s = *self.scroll.get(id)?;
+        if s == [0.0, 0.0] {
+            return None;
+        }
+        let f = |speed: f32| {
+            let x = speed as f64 * time;
+            if x.is_finite() {
+                (x - x.floor()) as f32 % 1.0
+            } else {
+                0.0
+            }
+        };
+        Some([f(s[0]), f(s[1])])
+    }
+
+    /// Quad with its animation frame and scroll offset at `time` applied (scrolling faces repeat).
+    pub fn resolve_quad(&self, q: &Quad, time: f64) -> Quad {
+        let (texture, off) = self.resolve(q.texture, time);
+        let mut r = Quad { texture, ..*q };
+        if let Some([du, dv]) = off {
+            for uv in r.uv.iter_mut() {
+                uv[0] += du;
+                uv[1] += dv;
+            }
+            r.wrap = true;
+        }
+        r
+    }
+
+    /// True if texture `id` (its frame at `time`) has no transparent texel.
+    pub fn is_opaque(&self, id: i32, time: f64) -> bool {
+        let (frame, _) = self.resolve(id, time);
+        frame >= 0 && self.opaque.get(frame as usize).copied().unwrap_or(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tex(a: u8) -> Texture {
+        Texture::from_rgba(1, 1, &[1, 2, 3, a]).unwrap()
+    }
+
+    #[test]
+    fn revision_follows_changes_and_animation_resolves_by_time() {
+        let mut t = Textures::default();
+        let a = t.add(tex(255));
+        let b = t.add(tex(0));
+        let r = t.revision();
+        let anim = t.add_anim(&[a, b], 2.0);
+        assert!(t.revision() > r);
+        assert_eq!(t.resolve(anim, 0.0).0, a);
+        assert_eq!(t.resolve(anim, 0.6).0, b);
+        assert!(t.is_opaque(anim, 0.0) && !t.is_opaque(anim, 0.6));
+        assert_eq!(t.add_anim(&[anim], 1.0), -1, "no animation of animations");
+        assert!(t.set_scroll(a, 0.5, 0.0));
+        assert_eq!(t.resolve(a, 1.5), (a, Some([0.75, 0.0])));
+        let r = t.revision();
+        assert!(t.replace(anim, tex(255)));
+        assert!(t.revision() > r && !t.is_anim(anim as usize));
+        assert!(!t.replace(9, tex(255)) && t.get(-1).is_none());
+    }
+}

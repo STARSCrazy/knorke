@@ -13,6 +13,7 @@ members = [
     "crates/knorke-navigation",
     "crates/knorke-perception",
     "crates/knorke-ai",
+    "crates/knorke-scene3d",
     "crates/knorke-render",
     "crates/knorke-lighting",
     "crates/knorke-gpu",
@@ -67,6 +68,7 @@ knorke-grid = { path = "crates/knorke-grid", version = "0.0.1" }
 knorke-navigation = { path = "crates/knorke-navigation", version = "0.0.1" }
 knorke-perception = { path = "crates/knorke-perception", version = "0.0.1" }
 knorke-ai = { path = "crates/knorke-ai", version = "0.0.1" }
+knorke-scene3d = { path = "crates/knorke-scene3d", version = "0.0.1" }
 knorke-render = { path = "crates/knorke-render", version = "0.0.1" }
 knorke-lighting = { path = "crates/knorke-lighting", version = "0.0.1" }
 knorke-gpu = { path = "crates/knorke-gpu", version = "0.0.1" }

@@ -5,13 +5,7 @@
 //! through `Frag::next`). Both are kept between frames, so a frame allocates nothing once warm.
 
 use crate::math::Vec3;
-
-/// Opaque (no blending).
-pub const BLEND_NONE: i32 = 0;
-/// Mix over what is behind: colour * a + behind * (1 - a). Lit like opaque surfaces.
-pub const BLEND_ALPHA: i32 = 1;
-/// Add colour * a to what is behind; ignores light (glows), fades with fog.
-pub const BLEND_ADD: i32 = 2;
+pub use knorke_scene3d::blend::{BLEND_ADD, BLEND_ALPHA, BLEND_NONE};
 
 /// End of a fragment list.
 pub const NO_FRAG: u32 = u32::MAX;
