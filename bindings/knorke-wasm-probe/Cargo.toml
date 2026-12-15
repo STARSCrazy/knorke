@@ -13,8 +13,11 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 knorke-agent = { path = "../../crates/knorke-agent" }
+knorke-grid = { workspace = true }
+knorke-navigation = { workspace = true }
 knorke-scene = { workspace = true }
 knorke-stealth = { workspace = true }
+knorke-types = { workspace = true }
 serde_json = { workspace = true }
 
 # Own lint table instead of `workspace = true`: identical, except that `unsafe_code` is
