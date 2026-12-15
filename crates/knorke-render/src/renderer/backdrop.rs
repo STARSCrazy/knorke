@@ -6,15 +6,15 @@ use crate::backdrop::{
     Layer,
 };
 
-impl Renderer {
-    fn backdrop_ok(&self, b: &Backdrop) -> bool {
-        b.is_valid() && b.texture >= 0 && (b.texture as usize) < self.textures.len()
+impl RendererCore {
+    fn backdrop_ok(&self, store: &Textures, b: &Backdrop) -> bool {
+        b.is_valid() && b.texture >= 0 && (b.texture as usize) < store.len()
     }
 
     /// New backdrop; its id (never reused), or None for an invalid backdrop (unknown kind or
     /// texture, band height <= 0, numbers not finite).
-    pub fn create_backdrop(&mut self, b: Backdrop) -> Option<u32> {
-        if !self.backdrop_ok(&b) {
+    pub fn create_backdrop(&mut self, store: &Textures, b: Backdrop) -> Option<u32> {
+        if !self.backdrop_ok(store, &b) {
             return None;
         }
         let id = self.next_backdrop;
@@ -24,8 +24,8 @@ impl Renderer {
     }
 
     /// Changes a backdrop; false for an unknown id or an invalid backdrop (then nothing changes).
-    pub fn set_backdrop(&mut self, id: u32, b: Backdrop) -> bool {
-        let ok = self.backdrop_ok(&b);
+    pub fn set_backdrop(&mut self, store: &Textures, id: u32, b: Backdrop) -> bool {
+        let ok = self.backdrop_ok(store, &b);
         match self.backdrops.get_mut(&id) {
             Some(slot) if ok => {
                 *slot = b.public();
@@ -49,6 +49,7 @@ impl Renderer {
     /// Empty (no allocation) when nothing is set.
     pub(super) fn backdrop_layers(
         &self,
+        store: &Textures,
         view: &View,
         out: &mut Vec<Layer>,
         order: &mut Vec<(i32, u32)>,
@@ -74,8 +75,8 @@ impl Renderer {
             .iter()
             .chain(order.iter().map(|(_, id)| &self.backdrops[id]))
         {
-            let (frame, off) = self.resolve_texture(b.texture);
-            let Some(t) = self.textures.as_slice().get(frame as usize) else {
+            let (frame, off) = self.resolve_texture(store, b.texture);
+            let Some(t) = store.as_slice().get(frame as usize) else {
                 continue;
             };
             if let Some(l) = Layer::new(b, frame as usize, t, off, view) {

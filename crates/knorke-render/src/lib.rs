@@ -52,9 +52,9 @@ pub use knorke_scene3d::grid_mesh::GridMesh;
 pub use knorke_scene3d::mesh::{Mesh, MeshDraw};
 pub use pick::Pick;
 pub use renderer::{
-    FrameLight, LightSamples, Options, ParticleLight, Renderer, SOLID_CASTER, SPRITE_BILLBOARD,
-    SPRITE_FLIP_X, SPRITE_NO_SHADOW, ShadowBillboard, ShadowCaster, Sprite, Stats, Vertex,
-    anim_frame, quantize_time, sample,
+    FrameLight, LightSamples, Options, ParticleLight, Renderer, RendererCore, SOLID_CASTER,
+    SPRITE_BILLBOARD, SPRITE_FLIP_X, SPRITE_NO_SHADOW, ShadowBillboard, ShadowCaster, Sprite,
+    Stats, Vertex, anim_frame, quantize_time, sample,
 };
 pub use texture::Texture;
 

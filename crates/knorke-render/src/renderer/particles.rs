@@ -2,7 +2,7 @@
 
 use super::*;
 
-impl Renderer {
+impl RendererCore {
     /// Creates a persistent emitter; ids are never reused. Drawn by `draw_emitters`.
     pub fn create_emitter(&mut self, e: Emitter) -> u32 {
         let id = self.next_emitter;
@@ -30,7 +30,7 @@ impl Renderer {
 
     /// Draws all emitters at the current time (`set_time`), in id order. With a grid, rain and snow
     /// are left out under roofs, below floors and inside solid cells.
-    pub fn draw_emitters(&mut self, grid: Option<&GridMap>) {
+    pub fn draw_emitters(&mut self, store: &Textures, grid: Option<&GridMap>) {
         if !self.frame_open || self.emitters.is_empty() {
             return;
         }
@@ -52,7 +52,7 @@ impl Renderer {
                     n += 1;
                     if !(weather && grid.is_some_and(|g| indoors(g, p.particle.position))) {
                         // past the budget only counted (Stats::dropped_particles)
-                        self.draw_particle(&p.particle, p.stretch);
+                        self.draw_particle(store, &p.particle, p.stretch);
                     }
                 }
                 i += 1;
@@ -62,7 +62,7 @@ impl Renderer {
 
     /// Camera-facing squares, depth-tested; blended with alpha < 1 or PARTICLE_ADDITIVE. No shadows;
     /// `pick` sees through them. At most PARTICLE_BUDGET per frame; the rest is dropped in drawing order.
-    pub fn draw_particles(&mut self, list: &[Particle]) {
+    pub fn draw_particles(&mut self, store: &Textures, list: &[Particle]) {
         if !self.frame_open {
             return;
         }
@@ -71,7 +71,7 @@ impl Renderer {
                 self.drop_particles(list.len() - k);
                 return;
             }
-            self.draw_particle(p, 1.0);
+            self.draw_particle(store, p, 1.0);
         }
     }
 
@@ -85,7 +85,7 @@ impl Renderer {
     }
 
     /// One particle, `stretch` times taller than wide (rain streaks).
-    pub(super) fn draw_particle(&mut self, p: &Particle, stretch: f32) {
+    pub(super) fn draw_particle(&mut self, store: &Textures, p: &Particle, stretch: f32) {
         let Some(view) = self.view else { return };
         if self.particle_count >= PARTICLE_BUDGET {
             self.drop_particles(1);
@@ -126,11 +126,11 @@ impl Renderer {
             return;
         }
         let tex_id = if p.texture >= 0 {
-            Some(self.resolve_texture(p.texture).0 as usize)
+            Some(self.resolve_texture(store, p.texture).0 as usize)
         } else {
             None
         };
-        if tex_id.is_some_and(|t| t >= self.textures.len()) {
+        if tex_id.is_some_and(|t| t >= store.len()) {
             return;
         }
         let blend = if p.flags & PARTICLE_ADDITIVE != 0 {
@@ -149,7 +149,7 @@ impl Renderer {
             color: crate::srgb::lin_of(p.color).map(|v| v / 255.0),
             lit: self.options.lighting && p.flags & PARTICLE_EMISSIVE == 0,
         });
-        let tex = tex_id.map(|t| &self.textures.as_slice()[t]);
+        let tex = tex_id.map(|t| &store.as_slice()[t]);
         let normal = -view.forward;
         let g = &mut self.gbuf;
         let (px0, px1) = (x0.max(0.0) as usize, x1.min(w) as usize);

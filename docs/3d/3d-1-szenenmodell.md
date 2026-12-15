@@ -118,4 +118,11 @@ Doppelte Arbeit heute:
 - **Abweichung vom Entwurf:** `MeshDraw` trägt kein `Handle<Mesh>`. Der Host hält Meshes in `Slots<Mesh>` (`knorke-types`) und spricht sie über `Handle<Mesh>` an; das Paar (Handle, `MeshDraw`) bildet erst der `DrawItem` in C5b. So braucht der Renderer bis dahin keinen Store.
 - **Prüfung:** Unit-Test „Cache = Sofortweg“ (Bild, Pick-Tags und Schattenwerfer bitgleich; opak, ohne Cull mit Tag, `BLEND_ALPHA`, `BLEND_ADD` ohne Schatten; beide Windungsrichtungen; überzähliger Vertex). `no_alloc_pixel` zeichnet zusätzlich ein Mesh. Goldens (`images`, `pick`, `light_gaps`, `parity`) unverändert in Debug und Release.
 - **Messung** (`cargo bench -p knorke-contract-tests --bench render`, Abschnitt Dreiecke; Rechner mit AMD RX 6700 XT, CPU-Pfad, Release, 2026-12-15, Bestwert aus 40 Frames): feines Mesh (640×360, ~29 000 Dreiecke) 9,37 → 9,17 ms texturiert, 9,73 → 8,99 ms flach (−2 bis −8 %); wenige große Dreiecke ohne messbaren Unterschied (±4 %, Rauschen). Die Frame-Zeit ist Rastern; der Cache lohnt vor allem als Grundlage für `Scene3d` und den GPU-Weg.
-- **Offen:** C5a, C5b.
+- **Offen:** C5b (C5a siehe unten).
+
+## Umsetzung (C5a, 2026-12-15)
+
+- **`RendererCore`:** der Renderer ohne Texturen. Jeder Aufruf, der eine Textur liest oder prüft, bekommt den Store als Parameter (`&Textures`): `draw_grid`, `draw_grid_mesh`, `draw_sprite`, `draw_triangles(_ex)`, `draw_mesh`, `draw_particles`, `draw_emitters`, `end`, `end_lit`, `set_sky`, `create_backdrop`, `set_backdrop`. Alles andere (Optionen, Palette, Zeit, Puffer, Pick, Emitter, Backdrops) bleibt Renderer-Zustand.
+- **`Renderer`:** dünne Hülle aus `RendererCore` und eigenem `Textures`-Store, mit der bisherigen API (`add_texture` usw., `textures()`, `texture_generation()`, `texture_store()`). Der Rest kommt über `Deref`. Damit bleiben C-Schnittstelle, `LitRenderer`, Tests und Spiele unverändert.
+- **`prepare_textures(&mut Textures)`:** `begin` hat bisher `contour_falloff` in die Texturen geschrieben (Seiteneffekt auf den Store). Das ist jetzt ein eigener Schritt vor `begin`; `Renderer::begin` ruft ihn auf. Mit `Scene3d` gehört er in `prepare()`.
+- **Prüfung:** Goldens unverändert (die Änderung ist rein mechanisch: `self.textures` → Parameter).

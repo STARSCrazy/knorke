@@ -47,33 +47,18 @@ pub struct ShadowBillboard {
     pub alpha: f32,
 }
 
-impl Renderer {
-    /// The renderer's textures by id (for a light pass's alpha test).
-    pub fn textures(&self) -> &[Texture] {
-        self.textures.as_slice()
-    }
-
-    /// Per texture id: no texel of the base level has alpha below 128.
-    pub fn textures_opaque(&self) -> &[bool] {
-        self.textures.opaque()
-    }
-
-    /// Changes on every texture change (add, replace, new level): the store's revision.
-    pub fn texture_generation(&self) -> u64 {
-        self.textures.revision().0
-    }
-
+impl RendererCore {
     /// True if texture `id` (its current animation frame) has no transparent texel.
-    pub(super) fn texture_opaque(&self, id: i32) -> bool {
-        self.textures.is_opaque(id, self.time)
+    pub(super) fn texture_opaque(&self, store: &Textures, id: i32) -> bool {
+        store.is_opaque(id, self.time)
     }
 
     /// Records a shadow-only quad from `GridMap::shadow_quads` (closing the volume; never drawn).
-    pub(super) fn record_shadow_only(&mut self, q: &Quad) {
+    pub(super) fn record_shadow_only(&mut self, store: &Textures, q: &Quad) {
         let sun_only = q.side == SIDE_SUN_ONLY;
         if q.texture != SHADOW_SOLID {
             let n = self.casters.len();
-            self.record_quad(q);
+            self.record_quad(store, q);
             self.casters[n..]
                 .iter_mut()
                 .for_each(|c| c.sun_only = sun_only);
@@ -100,18 +85,24 @@ impl Renderer {
     }
 
     /// Records a see-through quad as a stippled caster (`stipple_alpha`).
-    pub(super) fn record_see_through(&mut self, q: &Quad, b: Option<Blend>) {
+    pub(super) fn record_see_through(&mut self, store: &Textures, q: &Quad, b: Option<Blend>) {
         let Some(alpha) = self.stipple_alpha(b) else {
             return;
         };
         let n = self.casters.len();
-        self.record_quad(q);
+        self.record_quad(store, q);
         self.casters[n..].iter_mut().for_each(|c| c.alpha = alpha);
     }
 
     /// Records a see-through sprite as a stippled caster (unless SPRITE_NO_SHADOW); billboards turn
     /// towards each light as opaque ones do.
-    pub(super) fn record_see_through_sprite(&mut self, s: &Sprite, q: &Quad, b: Option<Blend>) {
+    pub(super) fn record_see_through_sprite(
+        &mut self,
+        store: &Textures,
+        s: &Sprite,
+        q: &Quad,
+        b: Option<Blend>,
+    ) {
         let Some(alpha) = self.stipple_alpha(b) else {
             return;
         };
@@ -119,7 +110,7 @@ impl Renderer {
             return;
         }
         if s.flags & SPRITE_BILLBOARD != 0 {
-            let (texture, scroll) = self.resolve_texture(s.texture);
+            let (texture, scroll) = self.resolve_texture(store, s.texture);
             self.billboards.push(ShadowBillboard {
                 base: s.position,
                 width: s.width,
@@ -130,7 +121,7 @@ impl Renderer {
                 alpha,
             });
         } else {
-            self.record_see_through(q, b);
+            self.record_see_through(store, q, b);
         }
     }
 }
