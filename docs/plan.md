@@ -494,6 +494,7 @@ Details in den ADRs unter `docs/adr/`, Inventuren unter `docs/inventory/`. **Aus
 | Agenten-Ebene Stufe 2 (2026-11-25): `knorke render` schreibt die Szene nach n Ticks als PNG; Test mit Lichtkegel und Farbänderung per `mutate`. | `knorke-agent`, `knorke-integration` | 0018, 0002 |
 | Agenten-Ebene Replay (2026-12-15): `execute --record`, `verify <szene> <replay>` (erster abweichender Tick, Szenen-Kennung im Kopf), Invarianten des Profils (`Profile::check`) als `diagnostics` in `execute`. | `knorke-agent`, `knorke-game`, `knorke-stealth` | 0018, 0010 |
 | Agenten-Ebene `seek` und `minimize` (2026-12-15): Zustand eines Laufs bei Tick N, Befehlsliste per `knorke_replay::ddmin` auf das Nötige verkleinern. | `knorke-agent`, `knorke-replay` | 0018, 0010 |
+| `FlowField::step` (2026-12-15): unterscheidet am Ziel, kein Weg und gesperrten Startpunkt; Wanderer auf frisch gesperrtem Feld weicht zum Nachbarn aus. Gefunden im P3-Vergleich. | `knorke-navigation` | 0040 |
 | Browser-Probe (2026-12-15): Stealth-Hof als WASM in Chromium, Prüfsumme bitgleich zu nativ, Messwerte in `stand.md`. | `knorke-wasm-probe` | 0040 |
 | Aufräum-Runde (2026-11-25): Verhaltensgleiche Aufräum-Runde über 59 Dateien (netto −981 Zeilen), Goldens unverändert. | mehrere | – |
 | Software-Renderer beschleunigt (2026-11-25): Software-Renderer schneller bei bitgleichen Bildern (Kantenwerte, `visit` generisch, `Palette::nearest`, `Texture::sample`), neuer Benchmark. | `knorke-render`, `knorke-contract-tests` | – |
