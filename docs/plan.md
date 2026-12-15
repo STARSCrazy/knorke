@@ -493,6 +493,8 @@ Details in den ADRs unter `docs/adr/`, Inventuren unter `docs/inventory/`. **Aus
 | Szene als Text und Agenten-Kommandozeile, Stufe 1 (2026-11-25): Szene als Text (`knorke.scene/1`), Komponenten als Schema-Quelle, Änderungen als `ChangeSet` mit Undo; Kommandozeile `knorke` mit Antworten in JSON. | `knorke-scene`, `knorke-integration`, `knorke-agent` | 0018, 0004 |
 | Agenten-Ebene Stufe 2 (2026-11-25): `knorke render` schreibt die Szene nach n Ticks als PNG; Test mit Lichtkegel und Farbänderung per `mutate`. | `knorke-agent`, `knorke-integration` | 0018, 0002 |
 | Agenten-Ebene Replay (2026-12-15): `execute --record`, `verify <szene> <replay>` (erster abweichender Tick, Szenen-Kennung im Kopf), Invarianten des Profils (`Profile::check`) als `diagnostics` in `execute`. | `knorke-agent`, `knorke-game`, `knorke-stealth` | 0018, 0010 |
+| Agenten-Ebene `seek` und `minimize` (2026-12-15): Zustand eines Laufs bei Tick N, Befehlsliste per `knorke_replay::ddmin` auf das Nötige verkleinern. | `knorke-agent`, `knorke-replay` | 0018, 0010 |
+| Browser-Probe (2026-12-15): Stealth-Hof als WASM in Chromium, Prüfsumme bitgleich zu nativ, Messwerte in `stand.md`. | `knorke-wasm-probe` | 0040 |
 | Aufräum-Runde (2026-11-25): Verhaltensgleiche Aufräum-Runde über 59 Dateien (netto −981 Zeilen), Goldens unverändert. | mehrere | – |
 | Software-Renderer beschleunigt (2026-11-25): Software-Renderer schneller bei bitgleichen Bildern (Kantenwerte, `visit` generisch, `Palette::nearest`, `Texture::sample`), neuer Benchmark. | `knorke-render`, `knorke-contract-tests` | – |
 | Lichtzeilen Schritt L1 (2026-11-26): Erste Zeilen-Lichter (L1): Punkt- und Spotlichter nehmen ihren Schatten aus einer gemerkten Zeile pro Lampe statt aus einem Strahl-Marsch. | `knorke-light2d`, `knorke-integration` | 0019 |
@@ -1121,13 +1123,14 @@ Nicht belegt: Isaac Sim/Omniverse-Interna, Modelica, DEVS, Genesis.
 
 **Modellwahl.** Das günstigste Modell nehmen, das die Aufgabe zuverlässig schafft. Inventur und vorgegebene Tests: Haiku low. Abgegrenzte Umsetzung, Tests, normale Fehler: Sonnet medium. Architektur, schwierige Fehler, Review: Opus high. Strategie und festgefahrene Fälle: Opus xhigh. Hochstufen erst bei konkretem Fehler. Ergebnisse kleiner Modelle prüfen. Keine bezahlten API-Aufrufe.
 
-#### P0 – Fehlersuche für Agenten über die CLI (erledigt 2026-12-15, `seek`/`minimize` in Arbeit)
+#### P0 – Fehlersuche für Agenten über die CLI (erledigt 2026-12-15)
 
 Befund 2026-12-15: `knorke execute --orders` läuft deterministisch. Aufnahme, `verify`, `seek` und `minimize` gibt es in `knorke-replay`, sie fehlen aber in der CLI (ADR 0018). Invarianten- und `ProgressWatch`-Befunde erreichen den Agenten nicht.
 
 1. `knorke execute` schreibt auf Wunsch ein Replay (mit Szenen-Kennung im Kopf). `knorke replay verify <scene> <replay>` meldet als JSON, ob der Lauf gleich bleibt, und sonst den ersten abweichenden Tick.
 2. `execute` liefert Invarianten- und Festhänge-Befunde als `Diagnostic` mit stabilem Code im JSON.
 3. **Abnahme** – Am Stealth-Hof: Lauf aufnehmen, Regel ändern, `verify` nennt den ersten abweichenden Tick; die Korrektur wird per Test belegt. Befehle in [stand.md](stand.md).
+4. **Ergebnis** – `execute --record`, `verify`, `seek <tick>` und `minimize --until <code>` stehen in der CLI (ADR 0018), Invarianten kommen über `Profile::check`. Offen: `ProgressWatch` (Festhängen) in der CLI, erst bei einem Verbraucher mit festhängenden Figuren.
 
 #### P1 – Syndicate: KI-Testspieler auswertbar machen (erledigt 2026-12-15, Syndicate `5557cfc`)
 
@@ -1145,7 +1148,7 @@ Befund 2026-12-15: Der Autopilot (`SYNDICATE_AUTOPLAY`, `docs/autoplay.md` in Sy
 - **Abnahme** – Eine gültige Szenenänderung wird ohne Rust-Neubau sichtbar, eine ungültige liefert eine verständliche Diagnose. Vorher-/Nachher-Zeiten in [stand.md](stand.md).
 - **Ergebnis** – Kaltbau 39 s, inkrementell 3 s, Szenenänderung per `mutate` plus `execute` unter 0,1 s ohne Neubau. Ungültige Änderungen (Posten in der Wand, unbekannte Richtung) liefern `knorke.stealth.in_wall` bzw. `knorke.scene.invalid_component`, die Datei bleibt unverändert. Keine Wartezeit stört, daher kein Hot-Reload und keine Verlagerung von Konstanten ohne Verbraucher.
 
-#### P3 – Wiederverwendung und Browser bewerten (geplant, Plattformentscheidung offen)
+#### P3 – Wiederverwendung und Browser bewerten (Schritt 1 erledigt 2026-12-15, Vergleich in Arbeit)
 
 - **Versuch begrenzen.** Testfall aus einem echten Projekt wählen, etwa Hollywood Dreams (Browser) oder NSC-Logik für Foundry über WASM, statt einer künstlichen Demo. Vorab gleiche Aufgaben, Karte, Eingaben, Erfolgskriterien und Zeitbudget festlegen. Schlichte Darstellung genügt.
 - **Drei Wege vergleichen.** A direktes Browserspiel ohne Knorke, B native Rust-Anwendung mit Knorke, C derselbe Rust-Simulationskern wie B über WASM im Browser. Für C zuerst einen Simulationsschritt im echten Browser ausführen und mit B vergleichen. Falls schon dafür ein großer Umbau nötig wird, Aufwand dokumentieren und den Versuch begrenzen.
