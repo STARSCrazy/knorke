@@ -6,6 +6,8 @@
 //! field of `execute`); `knorke_answer_ptr/len` give the whole JSON answer (UTF-8) for
 //! comparison with the native CLI. Not shipped, nothing depends on it.
 
+pub mod town;
+
 use knorke_agent::{Order, execute};
 use knorke_scene::Scene;
 use knorke_stealth::Stealth;
@@ -59,6 +61,89 @@ pub extern "C" fn knorke_answer_len() -> u32 {
     ANSWER
         .lock()
         .map_or(0, |s| u32::try_from(s.len()).unwrap_or(0))
+}
+
+// ---- town experiment: C ABI over `town::Town` (one global town, wasm is single-threaded) ----
+
+static TOWN: Mutex<Option<town::Town>> = Mutex::new(None);
+static BUF: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+
+fn with_town<R>(default: R, f: impl FnOnce(&mut town::Town) -> R) -> R {
+    TOWN.lock()
+        .ok()
+        .and_then(|mut t| t.as_mut().map(f))
+        .unwrap_or(default)
+}
+
+fn fill_buf(f: impl FnOnce(&town::Town, &mut Vec<u8>)) -> u32 {
+    let (Ok(town), Ok(mut buf)) = (TOWN.lock(), BUF.lock()) else {
+        return 0;
+    };
+    town.as_ref().map_or(0, |t| {
+        f(t, &mut buf);
+        u32::try_from(buf.len()).unwrap_or(0)
+    })
+}
+
+/// A new town with `n` residents; `script` != 0 blocks a street 08:00 to 12:00 every day.
+#[allow(unsafe_code)] // export boundary
+#[unsafe(no_mangle)]
+pub extern "C" fn knorke_town_new(n: u32, script: u32) {
+    if let Ok(mut t) = TOWN.lock() {
+        *t = Some(town::Town::new(n as usize, town::SEED, script != 0));
+    }
+}
+
+/// Runs `count` ticks (game minutes).
+#[allow(unsafe_code)] // export boundary
+#[unsafe(no_mangle)]
+pub extern "C" fn knorke_town_tick(count: u32) {
+    with_town((), |t| (0..count).for_each(|_| t.tick()));
+}
+
+/// Toggles the roadblock on street tile `x`, `y`.
+#[allow(unsafe_code)] // export boundary
+#[unsafe(no_mangle)]
+pub extern "C" fn knorke_town_toggle(x: i32, y: i32) {
+    with_town((), |t| t.toggle(x, y));
+}
+
+/// Checksum of tick count and all resident positions.
+#[allow(unsafe_code)] // export boundary
+#[unsafe(no_mangle)]
+pub extern "C" fn knorke_town_checksum() -> u64 {
+    with_town(0, |t| t.checksum())
+}
+
+/// Residents at home (0), work (1), tavern (2), walking (3), stuck (4); 5 = ticks run.
+#[allow(unsafe_code)] // export boundary
+#[unsafe(no_mangle)]
+pub extern "C" fn knorke_town_stat(i: u32) -> u32 {
+    with_town(0, |t| match i {
+        0..5 => t.counts()[i as usize],
+        _ => u32::try_from(t.ticks()).unwrap_or(u32::MAX),
+    })
+}
+
+/// Fills the shared buffer with the 64x64 tile kinds; returns its length.
+#[allow(unsafe_code)] // export boundary
+#[unsafe(no_mangle)]
+pub extern "C" fn knorke_town_map() -> u32 {
+    fill_buf(|t, b| *b = t.map())
+}
+
+/// Fills the shared buffer with `x, y, state` per resident; returns its length.
+#[allow(unsafe_code)] // export boundary
+#[unsafe(no_mangle)]
+pub extern "C" fn knorke_town_render() -> u32 {
+    fill_buf(|t, b| t.render(b))
+}
+
+/// Address of the shared buffer (valid until the next fill).
+#[allow(unsafe_code)] // export boundary
+#[unsafe(no_mangle)]
+pub extern "C" fn knorke_town_buf() -> *const u8 {
+    BUF.lock().map_or(std::ptr::null(), |b| b.as_ptr())
 }
 
 #[cfg(test)]

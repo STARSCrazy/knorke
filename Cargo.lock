@@ -512,8 +512,11 @@ name = "knorke-wasm-probe"
 version = "0.0.1"
 dependencies = [
  "knorke-agent",
+ "knorke-grid",
+ "knorke-navigation",
  "knorke-scene",
  "knorke-stealth",
+ "knorke-types",
  "serde_json",
 ]
 
