@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::grid::Part;
+use knorke_scene3d::mesh::{Mesh, MeshDraw, face_normal};
 
 impl Renderer {
     pub(super) fn proj(v: &View) -> Proj {
@@ -303,6 +304,35 @@ impl Renderer {
         alpha: f32,
         blend: i32,
     ) {
+        let d = MeshDraw {
+            texture,
+            light,
+            cull,
+            cast,
+            tag,
+            alpha,
+            blend,
+        };
+        self.draw_tris(verts, None, &d);
+    }
+
+    /// Draw a mesh with its cached face normals; the same image as `draw_triangles_ex` with
+    /// the mesh's vertices and `d`'s parameters.
+    pub fn draw_mesh(&mut self, mesh: &Mesh, d: &MeshDraw) {
+        self.draw_tris(mesh.vertices(), Some(mesh.normals()), d);
+    }
+
+    /// Shared body: `normals` holds one normal per triangle, or `None` to compute them here.
+    fn draw_tris(&mut self, verts: &[Vertex], normals: Option<&[Vec3]>, d: &MeshDraw) {
+        let MeshDraw {
+            texture,
+            light,
+            cull,
+            cast,
+            tag,
+            alpha,
+            blend,
+        } = *d;
         if !self.frame_open {
             return;
         }
@@ -345,10 +375,12 @@ impl Renderer {
             id,
             blend,
         };
-        for t in verts.as_chunks::<3>().0 {
+        for (k, t) in verts.as_chunks::<3>().0.iter().enumerate() {
             let w: [Vec3; 3] = std::array::from_fn(|i| Vec3::new(t[i].x, t[i].y, t[i].z));
-            // Clockwise on screen when seen from the front, matching the grid quads.
-            let normal = (w[2] - w[0]).cross(w[1] - w[0]).normalized();
+            let normal = match normals {
+                Some(n) => n[k],
+                None => face_normal(t),
+            };
             if cast && self.options.lighting {
                 self.casters.push(ShadowCaster {
                     tri: w,
@@ -437,5 +469,95 @@ mod grid_mesh_tests {
         assert_eq!(frame(&mut r, &g, Some(&mesh)), fresh);
         mesh.refresh(&mut g);
         assert_eq!(frame(&mut r, &g, Some(&mesh)), fresh);
+    }
+}
+
+#[cfg(test)]
+mod mesh_tests {
+    use super::*;
+    use crate::blend::{BLEND_ADD, BLEND_ALPHA};
+
+    type Frame = (Vec<u8>, Vec<Option<u32>>, Vec<ShadowCaster>);
+
+    fn frame(r: &mut Renderer, verts: &[Vertex], mesh: Option<&Mesh>, d: &MeshDraw) -> Frame {
+        r.begin(&Camera::default());
+        match mesh {
+            Some(m) => r.draw_mesh(m, d),
+            None => r.draw_triangles_ex(
+                verts, d.texture, d.light, d.cull, d.cast, d.tag, d.alpha, d.blend,
+            ),
+        }
+        let casters = r.casters.clone();
+        r.end();
+        let picks = (0..64)
+            .map(|i| r.pick(i * 3 % 96, i).map(|p| p.tag))
+            .collect();
+        (r.rgba().to_vec(), picks, casters)
+    }
+
+    #[test]
+    fn cached_normals_draw_the_same_image_picks_and_casters() {
+        let mut r = Renderer::new(96, 64).unwrap();
+        r.options.pick = true;
+        r.options.lighting = true;
+        let px: Vec<u8> = (0..16u32)
+            .flat_map(|i| [(i * 16) as u8, 90, (255 - i * 16) as u8, 255])
+            .collect();
+        let t = r.add_texture(Texture::from_rgba(4, 4, &px).unwrap());
+        // a bumpy fan in front of the camera, both windings, so culling and normals matter
+        let mut verts = Vec::new();
+        for k in 0..12 {
+            let a = k as f32 * 0.5;
+            let p = |x: f32, y: f32, z: f32, u: f32| Vertex { x, y, z, u, v: y };
+            let (x0, x1) = (a.cos() * 2.0, (a + 0.5).cos() * 2.0);
+            let (y0, y1) = (a.sin() * 1.5, (a + 0.5).sin() * 1.5);
+            let tri = [
+                p(0.0, 0.0, -3.0, 0.5),
+                p(x0, y0, -4.0 + 0.1 * k as f32, 0.0),
+                p(x1, y1, -4.2, 1.0),
+            ];
+            if k % 2 == 0 {
+                verts.extend(tri);
+            } else {
+                verts.extend([tri[0], tri[2], tri[1]]);
+            }
+        }
+        verts.push(verts[0]); // trailing partial triangle is ignored on both paths
+        let mesh = Mesh::new(&verts);
+        let base = MeshDraw::new(t, 0.8, true);
+        for d in [
+            base,
+            MeshDraw {
+                cull: false,
+                tag: 7,
+                ..base
+            },
+            MeshDraw {
+                blend: BLEND_ALPHA,
+                alpha: 0.5,
+                ..base
+            },
+            MeshDraw {
+                blend: BLEND_ADD,
+                alpha: 0.7,
+                cast: false,
+                ..base
+            },
+        ] {
+            let fresh = frame(&mut r, &verts, None, &d);
+            assert_eq!(frame(&mut r, &verts, Some(&mesh), &d), fresh, "{d:?}");
+        }
+        let opaque = frame(
+            &mut r,
+            &verts,
+            None,
+            &MeshDraw {
+                cull: false,
+                tag: 7,
+                ..base
+            },
+        );
+        assert!(opaque.1.contains(&Some(7)));
+        assert!(!opaque.2.is_empty());
     }
 }

@@ -1,6 +1,6 @@
 # Schritt 3D-1: Szenenmodell aus `knorke-render` herauslösen
 
-Stand: 2026-11-27 · Bezug: ADR 0021 (Abschnitt „Schnitt 3D-1“), Plan 17.14
+Stand: 2026-12-15 · Bezug: ADR 0021 (Abschnitt „Schnitt 3D-1“), Plan 17.14
 
 ## Ist-Stand
 
@@ -109,3 +109,13 @@ Doppelte Arbeit heute:
 - **Prüfung:** Property-Test „Cache = frischer Bau“ (5 Seeds × 60 Schritte zufälliger Änderungen, auch über `cells_mut` und geänderte Zellgröße), Bild- und Pick-Gleichheit `draw_grid` gegen `draw_grid_mesh`, `no_alloc_pixel` mit einer Tür, deren Nachbarschaft jeden Frame neu gebaut wird. Alle Goldens unverändert.
 - **Messung** (`cargo bench -p knorke-contract-tests --bench render`, Abschnitt `grid`; Karte 64×64×2, 320×180, `draw_distance` 24; Rechner mit AMD RX 6700 XT, CPU-Pfad, Release, 2026-12-08, Bestwert aus 40 Frames): ohne Licht frisch 2,375 ms, Cache 2,183 ms (−8 %), Cache mit bewegter Tür samt `refresh` 2,244 ms; mit Schattenwerfern frisch 2,851 ms, Cache 2,644 ms (−7 %), mit Tür 2,612 ms. Der Rest der Frame-Zeit ist Rastern und Schattieren.
 - **Offen:** Eine sich *bewegende* Tür alloziert im eingeschwungenen Frame (eine Allokation pro Frame, auch ohne `GridMesh`, also schon vor 3D-1; Ort nicht eingegrenzt, vermutlich Schatten-Cache des Lichtpasses). Deshalb prüft `no_alloc_pixel` vorerst eine stehende Tür mit Neubau. `LitRenderer` nutzt `GridMesh` noch nicht selbst (kommt mit C5b/`Scene3d`). C4, C5a, C5b stehen aus.
+
+## Umsetzung (C4, 2026-12-15)
+
+- **`knorke_scene3d::Mesh`:** Dreiecksliste mit einer Flächennormale je Dreieck, berechnet beim Einfügen (`Mesh::new(&[Vertex])`, `set_vertices` verwendet die Puffer wieder). Unvollständige Dreiecke am Ende fallen weg, wie im Sofortweg. `face_normal` ist die eine Formel für beide Wege.
+- **`MeshDraw`:** dieselben Parameter wie `draw_triangles_ex` (Textur, Licht, Cull, Schatten, Tag, Alpha, Blend). `MeshDraw::new` entspricht `draw_triangles`.
+- **Renderer:** `draw_mesh(&Mesh, &MeshDraw)` und `draw_triangles_ex` teilen den Rumpf `draw_tris`; nur die Normale kommt aus dem Cache oder wird frisch gerechnet. `knorke-render` exportiert `Mesh` und `MeshDraw`.
+- **Abweichung vom Entwurf:** `MeshDraw` trägt kein `Handle<Mesh>`. Der Host hält Meshes in `Slots<Mesh>` (`knorke-types`) und spricht sie über `Handle<Mesh>` an; das Paar (Handle, `MeshDraw`) bildet erst der `DrawItem` in C5b. So braucht der Renderer bis dahin keinen Store.
+- **Prüfung:** Unit-Test „Cache = Sofortweg“ (Bild, Pick-Tags und Schattenwerfer bitgleich; opak, ohne Cull mit Tag, `BLEND_ALPHA`, `BLEND_ADD` ohne Schatten; beide Windungsrichtungen; überzähliger Vertex). `no_alloc_pixel` zeichnet zusätzlich ein Mesh. Goldens (`images`, `pick`, `light_gaps`, `parity`) unverändert in Debug und Release.
+- **Messung** (`cargo bench -p knorke-contract-tests --bench render`, Abschnitt Dreiecke; Rechner mit AMD RX 6700 XT, CPU-Pfad, Release, 2026-12-15, Bestwert aus 40 Frames): feines Mesh (640×360, ~29 000 Dreiecke) 9,37 → 9,17 ms texturiert, 9,73 → 8,99 ms flach (−2 bis −8 %); wenige große Dreiecke ohne messbaren Unterschied (±4 %, Rauschen). Die Frame-Zeit ist Rastern; der Cache lohnt vor allem als Grundlage für `Scene3d` und den GPU-Weg.
+- **Offen:** C5a, C5b.
