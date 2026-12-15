@@ -57,7 +57,7 @@ Baseline des Originals (`cargo test --workspace` in `SmartLib`, eigenes Target-V
 
 ### Nicht übernommen
 
-- `sagax-abi`, `sagax-ffi` (C-ABI, 23,8 kLOC), `sagax-wasm`: Plan 6.2 §6 – Bindings erst für einen konkreten Verbraucher, dann neu entworfen gegen `knorke-*`. Kein Browser-Ziel (Plan 16).
+- `sagax-abi`, `sagax-ffi` (C-ABI, 23,8 kLOC), `sagax-wasm`: Plan 6.2 §6 – Bindings erst für einen konkreten Verbraucher, dann neu entworfen gegen `knorke-*`. Nachtrag 2026-12-13 gemäß [ADR 0040](0040-spiele-zuerst.md) – Browser-Vergleich zugelassen, Auslieferung offen.
 - `sagax-debug` als Crate (Inhalt wanderte nach `knorke-observe`, siehe oben).
 - `sagax_core::mix`, `sagax_core::Sink` & Co. (ersetzt) sowie die drei Sink-Tests von `sagax-core` (durch die Tests in `knorke-observe` abgedeckt).
 

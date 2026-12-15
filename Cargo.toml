@@ -34,6 +34,7 @@ members = [
     "bindings/knorke-nav-c",
     "crates/knorke-report",
     "bindings/knorke-report-c",
+    "bindings/knorke-wasm-probe",
     "bindings/knorke-light2d-c",
     "tests/contracts",
     "xtask",

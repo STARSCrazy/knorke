@@ -9,6 +9,11 @@
 //! - `mutate`: `knorke_scene::Scene::apply`: a change set, all or nothing, answered with its
 //!   undo.
 //! - [`execute`]: runs the scene headless for a number of ticks and reports what happened.
+//! - `verify`: replays a recording (`execute --record`) on the scene it was made on and names
+//!   the first diverging tick and sections.
+//! - [`seek_state`]: the state of a recorded run at one tick, to look at around the tick
+//!   `verify` names.
+//! - [`minimize_orders`]: the fewest orders that still make a run produce a given code.
 //! - [`render`]: the same run, drawn after its last tick and written as a PNG (feature
 //!   `gpu`).
 //!
@@ -22,8 +27,10 @@ pub use render::{DEFAULT_SHADERS, render};
 
 use std::path::Path;
 
-use knorke_game::{Profile, Timed};
-use knorke_replay::{NoRecord, Simulation};
+use knorke_game::{Profile, Timed, read_replay, replay_header};
+use knorke_replay::{
+    RecordOptions, Recorder, ReplayLog, Simulation, VerifyError, ddmin, seek, verify,
+};
 use knorke_runtime::{FixedStep, Runtime};
 use knorke_scene::{ChangeSet, Scene, diagnostic_json, has_errors};
 use knorke_types::{Diagnostic, DiagnosticCode, EventCursor, SnapshotBuf, Tick};
@@ -38,12 +45,23 @@ pub const USAGE: DiagnosticCode = DiagnosticCode::new("knorke.agent.usage");
 /// `inspect` was asked for an entity the scene does not have.
 pub const UNKNOWN_ENTITY: DiagnosticCode = DiagnosticCode::new("knorke.agent.unknown_entity");
 
+/// The start state of a recording does not restore in this build (snapshot format changed?).
+pub const REPLAY_RESTORE: DiagnosticCode = DiagnosticCode::new("knorke.agent.replay_restore");
+/// A replay whose checksums differ from the run it was recorded from.
+pub const REPLAY_DIVERGED: DiagnosticCode = DiagnosticCode::new("knorke.agent.replay_diverged");
+
+/// `seek` was asked for a tick the recording does not cover.
+pub const TICK_RANGE: DiagnosticCode = DiagnosticCode::new("knorke.agent.tick_range");
+/// `minimize` was asked for a code the full run does not produce.
+pub const NOT_REPRODUCED: DiagnosticCode = DiagnosticCode::new("knorke.agent.not_reproduced");
+
 /// The most ticks one `execute` runs.
 pub const MAX_TICKS: u64 = 100_000;
 
 const USAGE_TEXT: &str = "knorke discover | inspect <scene> [entity] | validate <scene> | \
-    mutate <scene> <changes> [--undo <file>] | execute <scene> [--ticks <n>] [--orders <file>] | \
-    render <scene> --out <file.png> [--ticks <n>] [--orders <file>] [--shaders <dir>]";
+    mutate <scene> <changes> [--undo <file>] | execute <scene> [--ticks <n>] [--orders <file>] [--record <file>] | \
+    verify <scene> <replay> | seek <scene> <replay> <tick> | \
+    minimize <scene> <orders> --until <code> [--ticks <n>] | render <scene> --out <file.png> [--ticks <n>] [--orders <file>] [--shaders <dir>]";
 
 /// One input of a run of the game `P`: its order at a tick (`{"tick": n, …}`).
 pub type Order<P> = Timed<<P as Profile>::Order>;
@@ -86,19 +104,83 @@ pub fn inspect(scene: &Scene, entity: Option<&str>) -> Result<Value, Diagnostic>
     }
 }
 
-/// The start of a headless run of `scene`: one tick per call.
-fn start<P: Profile>(scene: &Scene) -> Result<Runtime<P::Sim>, Vec<Diagnostic>> {
+type Command<P> = <<P as Profile>::Sim as Simulation>::Command;
+
+/// The invariant findings of a run, capped so a long run stays small: the first finding of
+/// each code, then one count of the rest.
+#[derive(Default)]
+struct Findings {
+    first: Vec<Diagnostic>,
+    more: Vec<(DiagnosticCode, u64)>,
+}
+
+impl Findings {
+    fn add(&mut self, found: &mut Vec<Diagnostic>) {
+        for d in found.drain(..) {
+            match self.first.iter().position(|f| f.code == d.code) {
+                None => {
+                    self.more.push((d.code.clone(), 0));
+                    self.first.push(d);
+                }
+                Some(i) => self.more[i].1 += 1,
+            }
+        }
+    }
+
+    fn finish(mut self) -> Vec<Diagnostic> {
+        for (code, n) in self.more.into_iter().filter(|(_, n)| *n > 0) {
+            self.first.push(Diagnostic::error(
+                code,
+                format!("{n} more findings of this code"),
+            ));
+        }
+        self.first
+    }
+}
+
+/// Where a run stands after `ticks` ticks: the checksum of its state (equal runs have equal
+/// checksums) and [`Profile::report_state`]. One shape for `execute` and `seek`.
+fn state_json<P: Profile>(sim: &P::Sim, ticks: u64) -> Value {
+    let mut state = SnapshotBuf::new();
+    sim.save(&mut state);
+    let mut answer = json!({
+        "ticks": ticks,
+        "checksum": format!("{:016x}", state.checksum().0),
+    });
+    if let (Value::Object(answer), Value::Object(report)) = (&mut answer, P::report_state(sim)) {
+        answer.extend(report);
+    }
+    answer
+}
+
+/// The answer of [`execute`] and, if asked for, the recording of the run.
+pub type Executed<P> = (Value, Option<ReplayLog<Command<P>>>);
+
+/// A headless run, recorded or not (`None` is the plain `sim.step`).
+type Run<P> = Runtime<<P as Profile>::Sim, Option<Recorder<Command<P>>>>;
+
+/// The start of a headless run of `scene`: one tick per call; with `record` it is recorded
+/// under the scene's replay header.
+fn start<P: Profile>(scene: &Scene, record: bool) -> Result<Run<P>, Vec<Diagnostic>> {
     let sim = P::build(scene)?;
+    let recorder = record.then(|| {
+        Recorder::start(
+            &sim,
+            Tick::ZERO,
+            replay_header::<P>(scene),
+            RecordOptions::default(),
+        )
+    });
     Ok(Runtime::new(
         sim,
-        NoRecord,
+        recorder,
         FixedStep::new(1, 1),
         Tick::ZERO,
     ))
 }
 
 /// Runs the next tick with the orders that name it.
-fn tick<P: Profile>(rt: &mut Runtime<P::Sim>, orders: &[Order<P>]) {
+fn tick<P: Profile>(rt: &mut Run<P>, orders: &[Order<P>]) {
     let now = rt.next_tick().0;
     for order in orders.iter().filter(|o| o.tick == now) {
         rt.submit(P::command(&order.order));
@@ -108,7 +190,8 @@ fn tick<P: Profile>(rt: &mut Runtime<P::Sim>, orders: &[Order<P>]) {
 
 /// Runs `scene` headless for `ticks` ticks with `orders` and reports the events, where
 /// everyone ended up ([`Profile::report_state`]) and the checksum of the final state (equal
-/// runs have equal checksums).
+/// runs have equal checksums). Violated invariants ([`Profile::check`]) come as `diagnostics`
+/// (only when there are some). With `record` the run is also returned as a replay.
 ///
 /// # Errors
 /// What [`Profile::build`] reports for the scene.
@@ -116,26 +199,141 @@ pub fn execute<P: Profile>(
     scene: &Scene,
     orders: &[Order<P>],
     ticks: u64,
-) -> Result<Value, Vec<Diagnostic>> {
-    let mut rt = start::<P>(scene)?;
+    record: bool,
+) -> Result<Executed<P>, Vec<Diagnostic>> {
+    let mut rt = start::<P>(scene, record)?;
     let mut cursor = EventCursor::default();
     let mut events = Vec::new();
+    let mut found = Vec::new();
+    let mut findings = Findings::default();
     for t in 0..ticks.min(MAX_TICKS) {
         tick::<P>(&mut rt, orders);
         P::report_events(&rt.sim, &mut cursor, t, &mut events);
+        P::check(&mut rt.sim, Tick(t), &mut found);
+        findings.add(&mut found);
     }
-    let mut state = SnapshotBuf::new();
-    rt.sim.save(&mut state);
-    let mut answer = json!({
-        "ticks": rt.next_tick().0,
-        "events": events,
-        "checksum": format!("{:016x}", state.checksum().0),
-    });
-    if let (Value::Object(answer), Value::Object(report)) = (&mut answer, P::report_state(&rt.sim))
-    {
-        answer.extend(report);
+    let mut answer = state_json::<P>(&rt.sim, rt.next_tick().0);
+    answer["events"] = json!(events);
+    let found = findings.finish();
+    if !found.is_empty() {
+        answer["diagnostics"] = found.iter().map(diagnostic_json).collect();
     }
-    Ok(answer)
+    Ok((answer, rt.driver.map(Recorder::into_log)))
+}
+
+/// Replays `log` on a fresh build of `scene` and compares every recorded checksum.
+///
+/// # Errors
+/// [`REPLAY_RESTORE`], or [`REPLAY_DIVERGED`] at `tick/<n>` for the first tick whose state
+/// differs, naming the differing sections; what [`Profile::build`] reports for the scene.
+pub fn verify_replay<P: Profile>(
+    scene: &Scene,
+    log: &ReplayLog<Command<P>>,
+) -> Result<Value, Vec<Diagnostic>> {
+    let mut sim = P::build(scene)?;
+    match verify(&mut sim, log) {
+        Ok(r) => {
+            Ok(json!({ "ticks": r.ticks, "checked": r.checked, "commands": log.command_count() }))
+        }
+        Err(VerifyError::Restore(e)) => Err(one(Diagnostic::error(
+            REPLAY_RESTORE,
+            format!(
+                "the start state does not restore in this build (snapshot format changed?): {e:?}"
+            ),
+        ))),
+        Err(VerifyError::Diverged(d)) => Err(one(Diagnostic::error(
+            REPLAY_DIVERGED,
+            format!(
+                "state differs after tick {} in {}",
+                d.tick.0,
+                d.sections.join(", ")
+            ),
+        )
+        .at(format!("tick/{}", d.tick.0)))),
+    }
+}
+
+/// The state of the recorded run `log` of `scene` at the start of `tick` (after `tick`
+/// ticks, so `0` is the scene as it starts), in the form `execute` reports its end state.
+///
+/// # Errors
+/// [`TICK_RANGE`] outside the recording, [`REPLAY_RESTORE`]; what [`Profile::build`] reports
+/// for the scene.
+pub fn seek_state<P: Profile>(
+    scene: &Scene,
+    log: &ReplayLog<Command<P>>,
+    tick: u64,
+) -> Result<Value, Vec<Diagnostic>> {
+    let (first, last) = (log.start().tick.0, log.end_tick().0);
+    if !(first..=last).contains(&tick) {
+        return Err(one(Diagnostic::error(
+            TICK_RANGE,
+            format!("the recording covers ticks {first} to {last}, not {tick}"),
+        )
+        .at(format!("tick/{tick}"))));
+    }
+    let mut sim = P::build(scene)?;
+    seek(&mut sim, log, Tick(tick)).map_err(|e| {
+        one(Diagnostic::error(
+            REPLAY_RESTORE,
+            format!("the keyframe does not restore in this build: {e:?}"),
+        ))
+    })?;
+    Ok(state_json::<P>(&sim, tick))
+}
+
+/// Whether a run's answer holds `code`: as a finding or as the `kind` of an event.
+fn has_code(answer: &Value, code: &str) -> bool {
+    let any = |key: &str, field: &str| {
+        answer[key]
+            .as_array()
+            .is_some_and(|l| l.iter().any(|x| x[field] == code))
+    };
+    any("diagnostics", "code") || any("events", "kind")
+}
+
+/// The fewest of `orders` (ddmin, 1-minimal, in their order) for which running `scene` for
+/// `ticks` ticks still produces `code`, as a finding or as an event kind. The answer lists
+/// the orders and the count before and after.
+///
+/// # Errors
+/// [`NOT_REPRODUCED`] if the full list does not produce `code`; what [`execute`] reports.
+pub fn minimize_orders<P: Profile>(
+    scene: &Scene,
+    orders: &[Order<P>],
+    ticks: u64,
+    code: &str,
+) -> Result<Value, Vec<Diagnostic>> {
+    let mut error = None;
+    let mut fails = |subset: &[usize]| {
+        let picked: Vec<Order<P>> = subset.iter().map(|&i| orders[i].clone()).collect();
+        match execute::<P>(scene, &picked, ticks, false) {
+            Ok((answer, _)) => has_code(&answer, code),
+            Err(e) => {
+                error = Some(e);
+                false
+            }
+        }
+    };
+    let all: Vec<usize> = (0..orders.len()).collect();
+    if !fails(&all) {
+        return Err(error.unwrap_or_else(|| {
+            one(Diagnostic::error(
+                NOT_REPRODUCED,
+                format!(
+                    "running all {} orders for {ticks} ticks does not produce {code}",
+                    orders.len()
+                ),
+            ))
+        }));
+    }
+    let keep = ddmin(orders.len(), fails);
+    Ok(json!({
+        "code": code,
+        "before": orders.len(),
+        "after": keep.len(),
+        "orders": keep.iter().map(|&i| &orders[i]).collect::<Vec<_>>(),
+    }))
 }
 
 /// The [`IO`] diagnostic for `path`, shared by every read and write.
@@ -204,6 +402,30 @@ fn operate<P: Profile>(args: &[String]) -> Result<Value, Vec<Diagnostic>> {
             }
             Ok(json!({ "revision": scene.revision, "undo": undo }))
         }
+        (Some("verify"), Some(path)) => {
+            let scene = read_scene(path).map_err(one)?;
+            let file = arg(2).ok_or_else(usage)?;
+            let bytes = std::fs::read(file).map_err(|e| one(io_error(file, &e)))?;
+            let log = read_replay::<P>(&bytes, &scene).map_err(|d| one(d.at(file)))?;
+            verify_replay::<P>(&scene, &log)
+        }
+        (Some("seek"), Some(path)) => {
+            let scene = read_scene(path).map_err(one)?;
+            let file = arg(2).ok_or_else(usage)?;
+            let tick = arg(3).and_then(|t| t.parse().ok()).ok_or_else(usage)?;
+            let bytes = std::fs::read(file).map_err(|e| one(io_error(file, &e)))?;
+            let log = read_replay::<P>(&bytes, &scene).map_err(|d| one(d.at(file)))?;
+            seek_state::<P>(&scene, &log, tick)
+        }
+        (Some("minimize"), Some(path)) => {
+            let scene = read_scene(path).map_err(one)?;
+            let orders: Vec<Order<P>> = read_json(arg(2).ok_or_else(usage)?).map_err(one)?;
+            let code = option(args, "--until")?.ok_or_else(usage)?;
+            let ticks = option(args, "--ticks")?
+                .map(|n| n.parse().map_err(|_| usage()))
+                .transpose()?;
+            minimize_orders::<P>(&scene, &orders, ticks.unwrap_or(60), code)
+        }
         (Some(op @ ("execute" | "render")), Some(path)) => {
             let scene = read_scene(path).map_err(one)?;
             let orders: Vec<Order<P>> = match option(args, "--orders")? {
@@ -214,7 +436,16 @@ fn operate<P: Profile>(args: &[String]) -> Result<Value, Vec<Diagnostic>> {
                 .map(|n| n.parse().map_err(|_| usage()))
                 .transpose()?;
             if op == "execute" {
-                execute::<P>(&scene, &orders, ticks.unwrap_or(60))
+                let record = option(args, "--record")?;
+                let (mut answer, log) =
+                    execute::<P>(&scene, &orders, ticks.unwrap_or(60), record.is_some())?;
+                if let (Some(file), Some(log)) = (record, log) {
+                    let mut bytes = Vec::new();
+                    log.write(&mut bytes);
+                    std::fs::write(file, &bytes).map_err(|e| one(io_error(file, &e)))?;
+                    answer["replay"] = json!({ "file": file, "bytes": bytes.len() });
+                }
+                Ok(answer)
             } else {
                 let out = option(args, "--out")?.ok_or_else(usage)?;
                 let shaders = option(args, "--shaders")?;

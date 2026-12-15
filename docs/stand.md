@@ -206,3 +206,66 @@ Der letzte besprochene Stand ist **Vulva von außen · Trocken mit Widerstand**,
 Stoff, Flüssigkeiten und allgemeinere Weichkörpermodelle bleiben als Forschungs- und Entwicklungsarbeit offen. Die vorhandenen Versuche mit Gummiring, elastischem Schlauch, Konus und Kugelkopf liefern Vergleichsfälle. Der Versuch demonstriert ein vereinfachtes Kontaktmodell mit Ringfedern und `knorke_physics::SlidingFriction`.
 
 Letzter Nachweis für das Labor: 12 Beispieltests, gezieltes Release-Clippy und Formatprüfung erfolgreich. Die 96 Bilder der trockenen Außenansicht wurden auf Bildausschnitt geprüft. Die vollständigen Workspace-Tests waren beim Sessionabschluss noch ohne bestätigtes Endergebnis. Änderungen am Labor liegen im Arbeitsbaum auf `main` und sind noch nicht committet.
+
+## 17.19 Zwischenstand 2026-12-15: Fehlersuche über die CLI (P0), Syndicate-Zusammenfassung (P1)
+
+**P0 Knorke** in `main` (Merges `799efe1`, `f039552`). Später ergänzt: `seek <scene> <replay> <tick>` und `minimize <scene> <orders> --until <code>`. `knorke execute <scene> --orders o.json --record run.knrp` schreibt ein Replay, dessen Kopf die Szene kennzeichnet. `knorke verify <scene> run.knrp` meldet `ok` oder `knorke.agent.replay_diverged` mit `tick/N` und abweichendem Abschnitt. Eine falsche Szene meldet `knorke.game.replay_scene`. Neuer Haken `Profile::check` gibt Invarianten als `diagnostics` aus, erste Meldung je Code plus Zähler; der Stealth-Hof meldet `knorke.collision.in_wall`. Opus-Review „fine to merge“, Befunde umgesetzt. `cargo test -p knorke-agent -p knorke-replay -p knorke-stealth` grün, Clippy 0 Warnungen. Nicht umgesetzt: `ProgressWatch` in der CLI.
+
+**Bauzeiten** (MANNI-PC, 2026-12-15, Dev-Profil, `cargo build --workspace` ohne `--all-features`, im frischen Worktree nach `cargo clean`): Kaltbau 39,2 s, nach `touch crates/knorke-stealth/src/lib.rs` 3,2 s. Einmalige Messung, keine Wiederholungen.
+
+**P1 Syndicate** in Syndicate `main` (`5557cfc`). `SYNDICATE_AUTOPLAY_SUMMARY=<datei>` schreibt je Mission eine JSON-Zeile (Ergebnis, Frames, Agenten, Abschüsse, festhängende Agenten nach 170 Frames ohne Fortschritt). Opus-Review: Uhr wurde durch neue Bewegungsziele zurückgesetzt, behoben und getestet. Mission 1 gewonnen. Mission 22 verloren durch schwaches Spiel der Test-KI (drei Agenten früh tot, Überlebender pendelt im Zug), kein Spielfehler erkennbar.
+
+**P2 Änderungszyklus** (MANNI-PC, 2026-12-15, Debug-Build von `knorke`, Szene `guard_yard.json`): `execute --ticks 200` 43–50 ms. Wache von `[3,5]` nach `[4,5]` per `mutate` 50 ms, danach andere Prüfsumme (`cad27c6f…` → `55b488db…`). Posten `[8,5]` (Wand) → `knorke.stealth.in_wall`, Richtung `sideways` → `knorke.scene.invalid_component`; in beiden Fällen Exit-Code 1 und Datei per SHA-1 unverändert. Zusammen mit 3 s inkrementellem Build stört keine Wartezeit.
+
+## 17.19 P3 Schritt 1, 2026-12-15: ein Simulationslauf im echten Browser (WASM)
+
+**Frage:** Läuft der Knorke-Kern ohne Umbau als WASM im Browser, mit gleichem Ergebnis wie nativ, und was kostet das? **Antwort:** ja, bitgleich; der Aufwand war gering.
+
+**Versuch:** der Stealth-Hof (`crates/knorke-stealth/scenes/guard_yard.json`) läuft über `knorke_agent::execute` (dieselbe Funktion wie `knorke execute`) mit den Befehlen aus den Agententests (`tick 2 goto [6,5]`, `tick 18 goto [13,8]`). Ergebnis ist die Prüfsumme des Endzustands. Eine kleine Randcrate `bindings/knorke-wasm-probe` (Cdylib, `extern "C"`, **ohne** wasm-bindgen; Szene und Befehle eingebettet) exportiert `knorke_run(ticks)`, `knorke_answer_ptr/len`. `web/probe.js` lädt die `.wasm` von Hand (`WebAssembly.instantiate`), `web/run.mjs` startet einen lokalen HTTP-Server und headless Chromium über `playwright-core`. Kein Wasm-spezifischer Code in den Spielcrates, nichts am Kern geändert. Neu: Workspace-Mitglied und eine Regel in `xtask/src/deps.rs` (Randpaket, nichts hängt davon ab).
+
+**Nachbauen:**
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo build -p knorke-wasm-probe --release --target wasm32-unknown-unknown
+cargo run -p knorke-wasm-probe --release --example native      # nativ: Prüfsumme + Zeit
+cargo run -p knorke-agent --release -- execute crates/knorke-stealth/scenes/guard_yard.json --ticks 600 --orders <orders.json>
+mkdir pw && cd pw && npm init -y && npm i playwright-core     # einmalig, ausserhalb des Repos
+PW_DIR=<pw> [CHROME=<chrome.exe>] node bindings/knorke-wasm-probe/web/run.mjs
+```
+
+**Ergebnis** (MANNI-PC, Windows 11, rustc 1.100.0, Node 22.24.0, Chromium/HeadlessChrome 156.0.8078.4 aus dem Playwright-Cache, `playwright-core` aus npm):
+
+| | nativ (Release) | Browser (WASM) |
+|---|---|---|
+| Prüfsumme 60 Ticks | `6e482ea7652b73ca` | `6e482ea7652b73ca` |
+| Prüfsumme 600 Ticks | `e62991eaa6368d7a` | `e62991eaa6368d7a` |
+| Zeit je Tick (600 Ticks minus Aufbau) | ca. 0,4 µs | ca. 0,6 µs (Faktor ca. 1,5 bis 1,7, zwei Läufe) |
+| Szene bauen (0 Ticks) | ca. 10 µs | ca. 10 µs |
+| Modul laden und kompilieren | – | 1,3 bis 4 ms |
+
+Die native Prüfsumme stammt aus `knorke execute` und aus dem Beispiel `native` (gleich). Größe der `.wasm`: 474 229 Byte (162 KB gzip), Release ohne `wasm-opt`.
+
+**Methode und Grenzen:** je 5 Stapel zu 200 Läufen, bester Stapel (Browser-Zeitgeber sind auf 0,1 ms gröber). Nach 21 Ticks ist der Wächter fertig („caught“), die 600 Ticks messen also vor allem leere Ticks: **kein Lastmaß**, nur Machbarkeit und Größenordnung. Ein Lauf, ein Rechner, ein Browser (nur Chromium, headless, kein Firefox/Safari, kein Telefon). Nicht gemessen: Darstellung, Eingabe, Speicher, Ladezeit über Netz, Hot-Reload, größere Spiele mit Rayon (Threads bräuchten `wasm32-unknown-unknown` mit Atomics und Cross-Origin-Isolation). Bauzeit der Wasm-Crate kalt 48 s (Dev-Maschine, Release).
+
+**Aufwand (das, was P3 wissen will):** Ziel installieren (1 Befehl), eine Crate mit 3 Exporten und einer Handvoll JS, kein Umbau von `knorke-stealth`, `knorke-agent` oder darunter. Die Kette Szene, Navigation, Wahrnehmung, KI, Kollision, Runtime baut für `wasm32-unknown-unknown` ohne Änderung. Stolpersteine: `unsafe_code = forbid` im Workspace zwingt für `no_mangle` zu einer eigenen Lint-Tabelle (wie `knorke-nav-c`); `u64` kommt in JS als vorzeichenbehaftetes BigInt zurück (`BigInt.asUintN(64, …)`); `playwright-core` ist nicht im Repo, ein vorhandenes Chromium genügt per `CHROME`.
+
+Entscheidung steht aus (P3 Schritt „Auswerten/Entscheiden“); dieser Versuch zeigt nur, dass Weg C technisch ohne großen Umbau geht.
+
+## 17.19 P3 Vergleich, 2026-12-15: Ortschaft mit Tagesablauf, drei Wege
+
+Gleiche Aufgabe für alle Wege: 64×64-Raster, Häuser, drei Arbeitsstätten, Taverne, N Bewohner mit Tagesablauf (07:00 Arbeit, 17:00 Taverne, 21:00 heim), Wegsuche, Straßensperre per Klick mit Umleitung und Zähler „festhängend“, Prüfsumme nach zwei Spieltagen, danach Regeländerung (halbe Geschwindigkeit nach 22:00, Taverne an Tag 2 zu). Beide Wege von je einem Sonnet-Subagenten gebaut, MANNI-PC, Node 22.24, rustc 1.100, Chromium 156.
+
+| | A: Browser ohne Knorke | B: nativ mit Knorke | C: Knorke als WASM im Browser |
+|---|---|---|---|
+| Ort | `D:\AIPC\knorke-p3\a-js` (außerhalb des Repos) | `bindings/knorke-wasm-probe/src/town.rs`, `examples/town.rs` | dasselbe, `web/town.html` |
+| Zeit bis spielbar | 23 s | 5,5 min (zusammen mit C) | 5,5 min |
+| Regeländerung | ≈ 0 s (Schalter schon vorab eingebaut, Messung ungültig) | 30 s inkl. 3 s Release-Build | 1,5 s WASM-Build |
+| Code | 185 Zeilen | ≈ 520 Zeilen inkl. C-ABI und JS-Lader | |
+| ms/Tick bei 500 | 0,0076 | 0,0067 | 0,012 |
+| 10 000 / 20 000 Bewohner | 0,074 ms / – | – / 0,12 ms | – / 0,18 ms |
+| Prüfsumme stabil | ja (Node, zwei Läufe) | ja | ja, bitgleich zu B bis 20 000 |
+
+Beide Wege wählten dieselbe Lösung: ein Flussfeld je Zielpunkt statt Einzelsuche. Knorke lieferte es fertig (`knorke-navigation::FlowField`). Gefundene Lücke in Knorke: `FlowField::next` liefert `None` für „am Ziel“, „kein Weg“ und „steht auf gesperrtem Feld“. Gefundener Fallstrick: `usize` ist auf wasm32 32 Bit, `hash as usize % n` ergab im Browser eine andere Prüfsumme.
+
+**Bewertung.** Für eine Simulation dieser Größe ist der direkte Weg (A) etwa zehnmal schneller fertig und braucht ein Drittel des Codes. Die Laufzeit unterscheidet sich nicht spürbar, alle Wege bleiben weit unter dem Budget von 2 ms. Knorke bringt hier Bitgleichheit zwischen nativ und Browser und die Agenten-Werkzeuge (Replay, `verify`, `seek`, `minimize`). Genutzt wurden sie im Versuch nicht, weil kein Fehler zu suchen war. Grenzen: ein Lauf je Weg, Zeiten von Sprachmodellen hängen stark von Vorwissen ab, A hat die Regeländerung vorweggenommen, Browserdarstellung von A nicht automatisch geprüft (Playwright sperrt `file://`), kein zweites Spiel.

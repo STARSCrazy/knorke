@@ -16,16 +16,24 @@ pub fn minimize<C: Clone>(
     log: &ReplayLog<C>,
     mut fails: impl FnMut(&ReplayLog<C>) -> bool,
 ) -> ReplayLog<C> {
-    let mut keep: Vec<usize> = (0..log.command_count()).collect();
     let mut mask = alloc::vec![false; log.command_count()];
-    let mut build = |subset: &[usize]| {
+    let keep = ddmin(log.command_count(), |subset| {
         mask.iter_mut().for_each(|m| *m = false);
         subset.iter().for_each(|&i| mask[i] = true);
-        log.filtered(|i| mask[i])
-    };
+        fails(&log.filtered(|i| mask[i]))
+    });
+    mask.iter_mut().for_each(|m| *m = false);
+    keep.iter().for_each(|&i| mask[i] = true);
+    log.filtered(|i| mask[i])
+}
 
-    if fails(&build(&[])) {
-        return build(&[]);
+/// The core of [`minimize`] on indices: the 1-minimal subset of `0..count` (ascending) for
+/// which `fails` still returns `true`. For inputs that are not a replay log, e.g. a list of
+/// orders an agent wrote. Precondition: `fails` holds for all of `0..count`.
+pub fn ddmin(count: usize, mut fails: impl FnMut(&[usize]) -> bool) -> Vec<usize> {
+    let mut keep: Vec<usize> = (0..count).collect();
+    if fails(&[]) {
+        return Vec::new();
     }
     let mut n = 2usize;
     while keep.len() >= 2 {
@@ -42,14 +50,11 @@ pub fn minimize<C: Clone>(
         // Try each chunk alone, then each complement.
         if let Some(smaller) = (0..n)
             .map(part)
-            .find(|p| !p.is_empty() && p.len() < keep.len() && fails(&build(p)))
+            .find(|p| !p.is_empty() && p.len() < keep.len() && fails(p))
         {
             keep = smaller;
             n = 2;
-        } else if let Some(smaller) = (0..n)
-            .map(rest)
-            .find(|r| r.len() < keep.len() && fails(&build(r)))
-        {
+        } else if let Some(smaller) = (0..n).map(rest).find(|r| r.len() < keep.len() && fails(r)) {
             keep = smaller;
             n = (n - 1).max(2);
         } else if n >= keep.len() {
@@ -58,5 +63,5 @@ pub fn minimize<C: Clone>(
             n = (n * 2).min(keep.len());
         }
     }
-    build(&keep)
+    keep
 }

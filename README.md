@@ -1,5 +1,7 @@
 # Knorke Engine
 
+**Spiele zuerst.** Wir entwickeln den Rust-Kern am Bedarf konkreter Spiele weiter. Vorrang haben echte Spiele als Verbraucher (zuerst Syndicate), schnelle Änderungen und reproduzierbare Fehlersuche durch Agenten. Der Browser ist ein geplantes Vergleichsexperiment. [Arbeitsauftrag und Abnahme](docs/plan.md#1719-arbeitsreihenfolge) · [Strategie ab 13.12.2026](docs/adr/0040-spiele-zuerst.md)
+
 Rust-first, agent-native, kompositionelle Game Engine. Fachmodule (Rendering, Beleuchtung, Navigation, KI, Wahrnehmung) sind einzeln nutzbar und werden über explizite Integrationsprofile verbunden. Herkunft: [Sagax](https://github.com/STARSCrazy/sagax) (KI/Navigation) und [Chiaro](https://github.com/STARSCrazy/chiaro) (Beleuchtung).
 
 **3D ist der Standard für neue räumliche Hosts.** Das Standardprofil enthält den 3D-Software-Renderer, Starrkörperphysik und den Flüssigkeits- und Nebelpass. Planare Spiele können ihre 2D-Module gezielt wählen. [ADR 0038](docs/adr/0038-3d-standard.md)

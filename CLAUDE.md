@@ -2,6 +2,12 @@
 
 Gilt für Menschen und Agenten (Claude Code, Codex, andere). `AGENTS.md` verweist hierher.
 
+## Arbeitsbeginn
+
+Bei offenem Auftrag zuerst [Plan 17.19](docs/plan.md#1719-arbeitsreihenfolge) lesen und den ersten offenen Schritt am aktuellen Spiel prüfen. Konkrete Nutzeraufträge gehen vor. Bestehende Änderungen mit `git status --short` und `git diff` beachten.
+
+Nach [ADR 0040](docs/adr/0040-spiele-zuerst.md) hat ein spielbares Ergebnis Vorrang. Vor Engine-Arbeit Verbraucher, Problem und Abnahmetest benennen. Für häufige Änderungen zuerst Szenendaten und CLI nutzen. Bei Fortschritt in 17.19 Status, Nachweis und nächsten Schritt aktualisieren.
+
 ## Quellen der Wahrheit
 
 - **Plan:** `docs/plan.md`. Abschnitt 16 = umgesetzter Stand (eine Zeile je Baustein), Abschnitt 17 = Backlog (Ideen, Konzepte, vertagte Entscheidungen, Recherche).
@@ -60,6 +66,7 @@ Leistungsaussagen nur mit Messung (`cargo bench -p knorke-contract-tests`), Hard
 ### Determinismus, Snapshots, Replay (ADR 0003, 0010)
 - Keine eigenen Uhren, kein globaler Zufall in Modulen. Zeit als `Tick`, Zufall über `Seed::derive`. **Keine `HashMap`/`HashSet` in Simulationscode** (Clippy verbietet die Typen; Iterationsreihenfolge ist nicht plattformübergreifend festgelegt): `HandleMap` pro Entity, `BitSet`, `BTreeMap`/`BTreeSet`, sortierte `Vec`, dichte Raster. `BTreeMap` ist bei großen Tabellen ~10× langsamer als eine Hash-Map (ADR 0003) – in Hot Paths eigene Struktur. Host-Werkzeuge dürfen lokal mit `#[allow(clippy::disallowed_types)]` + Begründung `StableState` nutzen.
 - **Simulationsmathematik plattformunabhängig:** `knorke_math::det::{sin, cos, atan2, exp, pow, min, max, …}` statt `f32::sin` usw.; `sqrt`, Grundrechenarten, `clamp`, `mul_add` sind erlaubt (`mul_add` ohne FMA-Befehl ~2× langsamer). **`f32::min`/`max` sind verboten** (Ergebnis für `-0.0`/`+0.0` unterscheidet sich schon zwischen Debug und Release). `clippy.toml` erzwingt das; Darstellungs-Crates dürfen mit eigener `clippy.toml` lockern, Host-Werkzeuge lokal mit `#[allow]` + Begründung. `det::pow` ist ~4× langsamer – in Hot Paths Tabellen oder `powi` (ADR 0011).
+- **wasm32:** `usize` hat dort 32 Bit. Hashes und Zufall in `u64` rechnen und erst danach auf einen Index kürzen, sonst weicht der Browser von nativ ab.
 - Der Determinismus-Fingerprint (`tests/contracts/tests/determinism.rs`) muss auf allen Plattformen gleich bleiben. Bewusste Änderung = alle Replays ungültig → in der Commit-Message nennen.
 - **Eingabegrenze:** Alles Nicht-Deterministische (Spieler, Netzwerk, Agenten, LLM-Antworten, fertige Asset-Loads, Echtzeit) kommt **nur als Command eines Ticks** in die Simulation. Commands semantisch, nicht als rohe Tastendrücke.
 - **Jedes Modul mit Simulationszustand implementiert `Snapshot`** (eigener Abschnitt, Versionsnummer, Restore ohne Allokation über `get_into`). Präzisiert in ADR 0030: Wer Zustand *besitzt* (Store, Welt, Navigator), implementiert `Snapshot`; Komponenten-Typen, die der Host besitzt, implementieren `SnapshotValue`, und der Abschnitt gehört dem Besitzer. Kein Snapshot für Daten aus der Szene oder pro Tick neu Gebautes – das steht dann im Rustdoc. Zustand bleibt kopierbar: Handles statt Zeiger. `EventCursor` eines Lesers gehört zu seinem Zustand und wird mitgesichert. `restore` prüft, was später zu Panics führen würde, und liefert `SnapshotError::Invalid`.
@@ -109,3 +116,12 @@ Leistungsaussagen nur mit Messung (`cargo bench -p knorke-contract-tests`), Hard
 - Lizenz: `MIT OR Apache-2.0` (`LICENSE-MIT`, `LICENSE-APACHE`). Übernommener Code aus Sagax (gleiche Lizenz) und Chiaro (zlib): Herkunft (Repo + Revision + Pfad) im Kommentar; bei Chiaro-Code den zlib-Hinweis erhalten.
 - Sagax und Chiaro werden erst nach den Grundlagen umgebaut; Chiaro wird in Rust neu gebaut (`knorke-lighting`).
 - Committen nur auf Anweisung, Dateien einzeln stagen.
+
+## Task-Management: Aletheia
+
+Aletheia ist die Steuerzentrale dieses Projekts (Tasks, Skills) im Space
+**`knorke`**.
+
+- MCP-Server `aletheia` (siehe `.mcp.json`), URL `http://localhost:8080/mcp`.
+- Arbeitsregeln stehen im Skill `mv-aletheia` – bei Task-Arbeit befolgen.
+- Der API-Key ist an den Space gebunden; `space` muss nicht gesetzt werden.

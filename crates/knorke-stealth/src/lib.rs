@@ -14,9 +14,9 @@
 
 use knorke_ai::group::heading;
 use knorke_ai::state::{StateMachine, Transition};
-use knorke_collision::{Body, Filter, GridWorld, Query, Shape, WALLS};
+use knorke_collision::{Body, Filter, GridWorld, Query, Shape, WALLS, check_in_wall};
 use knorke_math::{Circle, GridFrame, Vec2};
-use knorke_observe::{NoProbe, Probe, Scope};
+use knorke_observe::{Invariants, NoProbe, Probe, Scope};
 use knorke_perception::{Attention, Budget as SightBudget, PerceptKind, World as SenseWorld};
 use knorke_replay::{ReplayHeader, ReplayLog, Simulation};
 use knorke_runtime::{System, run_systems};
@@ -964,6 +964,16 @@ impl Profile for Stealth {
         json!({ "intruder": [a.intruder.x, a.intruder.y], "guards": guards })
     }
 
+    /// Nothing sits inside a wall (`knorke.collision.in_wall`). The set is built per call: a
+    /// headless run is not a hot path, and the profile stays stateless.
+    fn check(sim: &mut Sim, tick: Tick, out: &mut Vec<Diagnostic>) {
+        let mut invariants = Invariants::new();
+        invariants.add(knorke_collision::IN_WALL, 1, |w, _, v| {
+            check_in_wall(w, ACTORS, v)
+        });
+        invariants.run(sim.world.collision(), tick, out);
+    }
+
     #[cfg(feature = "view")]
     fn render(
         sim: &Sim,
@@ -979,6 +989,18 @@ mod tests {
     use super::*;
 
     const YARD: &str = include_str!("../scenes/guard_yard.json");
+
+    /// `Profile::check` reports a body in a wall under the collision invariant's code.
+    #[test]
+    fn check_reports_the_intruder_in_a_wall() {
+        let mut sim = build(&Scene::from_text(YARD).unwrap()).unwrap();
+        let mut out = Vec::new();
+        <Stealth as Profile>::check(&mut sim, Tick(0), &mut out);
+        assert!(out.is_empty(), "{out:?}");
+        sim.world.actors.intruder = Cell::new(8, 5, 0);
+        <Stealth as Profile>::check(&mut sim, Tick(0), &mut out);
+        assert_eq!(out[0].code, knorke_collision::IN_WALL, "{out:?}");
+    }
 
     /// ADR 0031: a snapshot taken after a guard was removed restores into a run that still
     /// has all of them, and the handles of the others stay what they were.

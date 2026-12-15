@@ -1,8 +1,8 @@
 # Knorke Engine – Architektur-, Migrations- und Implementierungsplan
 
-**Stand:** 30. November 2026  
+**Strategie vom 13. Dezember 2026** · [Arbeitsauftrag für den nächsten Agenten](#1719-arbeitsreihenfolge) · [ADR 0040](adr/0040-spiele-zuerst.md)
 **Version:** 0.9 – Fenster, Eingabe, Assets, Schrift, Kollision, Physik und C-Schnittstelle stehen; Stand-Berichte in `docs/stand.md`, abgeschlossene Abschnitte in `docs/archiv/`  
-**Status:** Zielarchitektur und ausführbarer Arbeitsplan; die Phasen 0 bis 3 sind weitgehend umgesetzt (Abschnitt 16): Basis-Crates, KI-Module, Software-Renderer, GPU-2D-Licht (`knorke-light2d`), Audio, Szene als Text und Agenten-Kommandozeile, dazu Fenster und Eingabe (`knorke-host`, `knorke-input`), Assets (`knorke-assets`), Schrift (`knorke-text`), Kollision (`knorke-collision`), Starrkörper-Physik (`knorke-physics`) und die C-Schnittstellen (`knorke-pixel-c`, `knorke-nav-c`). Als Nächstes: Konsolidierung (17.17), dann das erste Spiel (A4, 17.15), dann 3D (17.14) 
+**Priorität** haben echte Spiele als Verbraucher, zuerst Syndicate. Knorke soll Agenten das Ändern, Prüfen und Fehlersuchen erleichtern. Danach Wiederverwendung und Browser-Eignung vergleichen. Der technische Bestand steht in Abschnitt 16.
 **Projektname:** **Knorke Engine** ist der gewählte Produktname, **Knorke** das Präfix der Bibliotheksfamilie (`knorke-*`). Vor einer öffentlichen Veröffentlichung sind Marke, Domains und exakte Paketnamen zu überprüfen; diese Prüfung ist noch kein Nachweis der Verfügbarkeit.
 
 > **Leitentscheidung:** Wir bauen eine **Rust-first, agent-native, kompositionelle Game Engine**. Bereits vorhandener Code aus **Sagax** (KI/Navigation) und **Chiaro** (Beleuchtung) ist wertvolle Ausgangsbasis, aber **kein architektonischer Zwang**. APIs, Crate-Grenzen, Datenmodelle, Namen, Repositories und sogar die Implementierungssprache von Chiaro dürfen geändert werden. Maßstab sind die langfristig beste Integration, eigenständige Nutzbarkeit, Performance, Qualität und agentische Steuerbarkeit – nicht die Erhaltung alter Strukturen.
@@ -434,7 +434,7 @@ Phasen 0 bis 3 sind umgesetzt (Abschnitt 16); ihre ursprüngliche Beschreibung s
 
 ## 13. Erstes ausführbares Arbeitspaket
 
-Erledigt; archiviert in `docs/archiv/10-13-phasen-0-3.md`. Nächste Schritte: Abschnitt 17.17 und 17.15.
+Erledigt und archiviert in `docs/archiv/10-13-phasen-0-3.md`. Weiter mit [17.19](#1719-arbeitsreihenfolge).
 
 **Explizit noch nicht beginnen:** Großes generisches ECS, ~~3D-Renderer~~ (seit ADR 0021 Ausbau zur 3D-Engine beschlossen, Plan 17.14), kompletter GUI-Editor, Multiplayer, viele MCP-Tools, automatische Codegenerierung ohne Prüfsystem, Portierung aller Chiaro-Spezialeffekte auf einmal.
 
@@ -492,6 +492,10 @@ Details in den ADRs unter `docs/adr/`, Inventuren unter `docs/inventory/`. **Aus
 | Frame-Ablauf Stufe 2 (2026-11-25): Wachmann-Szene als Bild über die Laufzeit (Feature `gpu`), Pose zwischen zwei Ticks gemischt, Lampe als Spot mit Schatten. | `knorke-runtime` (Beispiel/Test), `knorke-integration` | 0009, 0002 |
 | Szene als Text und Agenten-Kommandozeile, Stufe 1 (2026-11-25): Szene als Text (`knorke.scene/1`), Komponenten als Schema-Quelle, Änderungen als `ChangeSet` mit Undo; Kommandozeile `knorke` mit Antworten in JSON. | `knorke-scene`, `knorke-integration`, `knorke-agent` | 0018, 0004 |
 | Agenten-Ebene Stufe 2 (2026-11-25): `knorke render` schreibt die Szene nach n Ticks als PNG; Test mit Lichtkegel und Farbänderung per `mutate`. | `knorke-agent`, `knorke-integration` | 0018, 0002 |
+| Agenten-Ebene Replay (2026-12-15): `execute --record`, `verify <szene> <replay>` (erster abweichender Tick, Szenen-Kennung im Kopf), Invarianten des Profils (`Profile::check`) als `diagnostics` in `execute`. | `knorke-agent`, `knorke-game`, `knorke-stealth` | 0018, 0010 |
+| Agenten-Ebene `seek` und `minimize` (2026-12-15): Zustand eines Laufs bei Tick N, Befehlsliste per `knorke_replay::ddmin` auf das Nötige verkleinern. | `knorke-agent`, `knorke-replay` | 0018, 0010 |
+| `FlowField::step` (2026-12-15): unterscheidet am Ziel, kein Weg und gesperrten Startpunkt; Wanderer auf frisch gesperrtem Feld weicht zum Nachbarn aus. Gefunden im P3-Vergleich. | `knorke-navigation` | 0040 |
+| Browser-Probe (2026-12-15): Stealth-Hof als WASM in Chromium, Prüfsumme bitgleich zu nativ, Messwerte in `stand.md`. | `knorke-wasm-probe` | 0040 |
 | Aufräum-Runde (2026-11-25): Verhaltensgleiche Aufräum-Runde über 59 Dateien (netto −981 Zeilen), Goldens unverändert. | mehrere | – |
 | Software-Renderer beschleunigt (2026-11-25): Software-Renderer schneller bei bitgleichen Bildern (Kantenwerte, `visit` generisch, `Palette::nearest`, `Texture::sample`), neuer Benchmark. | `knorke-render`, `knorke-contract-tests` | – |
 | Lichtzeilen Schritt L1 (2026-11-26): Erste Zeilen-Lichter (L1): Punkt- und Spotlichter nehmen ihren Schatten aus einer gemerkten Zeile pro Lampe statt aus einem Strahl-Marsch. | `knorke-light2d`, `knorke-integration` | 0019 |
@@ -560,7 +564,8 @@ Details in den ADRs unter `docs/adr/`, Inventuren unter `docs/inventory/`. **Aus
 | C-Schnittstelle für den Pixel-Renderer, ADR 0024 (2026-11-28): `bindings/knorke-pixel-c` mit der `pr_*`-API von pixelraum; Wizardry 7 läuft darauf, pixelraum archiviert; dazu `set_emitter`, `NearFade` und Tageszeit-Licht über C. | `knorke-pixel-c`, `knorke-render`, `knorke-integration` | 0024 |
 | **Lineares Licht** im Software-Renderer (sRGB-Tabellen, Licht/Nebel/Blending linear, sRGB einmal am Ende; 51 Golden Images neu) und **Snapshots aller KI-Zustandstypen** (2026-11-23) | `knorke-render`, `knorke-lighting`, `knorke-navigation`, `knorke-ai` | 0012, 0013 |
 | `knorke-integration` mit Features je Profil: `ai` (Sagax-Verbindungscode, ADR 0012) und `pixel` (Renderer + Licht, ADR 0013), beide Standard; ein Host zieht nur die Module, die er verbindet. Tests und Beispiele hängen am jeweiligen Feature | `knorke-integration` | 0001, 0012, 0013 |
-| Entscheidungen 2026-11-23: `HashMap`/`HashSet` in Simulationscode verboten (Clippy-Typverbot); `Seed::derive` mit zwei Mischrunden, Fingerprint neu `0x8E13_81FE_2691_7217`; Lizenz `MIT OR Apache-2.0` mit Lizenzdateien; kein Browser-Ziel | `clippy.toml`, `knorke-types` | 0003, 0011 |
+| Entscheidungen 2026-11-23: `HashMap`/`HashSet` in Simulationscode verboten (Clippy-Typverbot); `Seed::derive` mit zwei Mischrunden, Fingerprint neu `0x8E13_81FE_2691_7217`; Lizenz `MIT OR Apache-2.0` mit Lizenzdateien; damals kein Browser-Ziel | `clippy.toml`, `knorke-types` | 0003, 0011 |
+| Strategie beschlossen (2026-12-13) – Spiele zuerst, Rust-Kern nach Bedarf, Browser-Vergleich geplant | [Arbeitsplan 17.19](#1719-arbeitsreihenfolge) | 0040 |
 | `knorke-light2d` nach Rolle gegliedert (2026-11-30, Breaking): 39 flache Module in `scene` (Beschreibungen, Stores, Einstellungen), `culling` (Listen je Frame), `stages` (Passes, Layouts, GPU-Stufen) und `support` (Projektion, Triangulierung, Licht-/Materialmathe, Codecs, Debug-Prüfungen); Wurzel-Re-Exporte bleiben, keine Aliase für alte Pfade | `knorke-light2d`, `knorke-integration`, `knorke-post`, `knorke-stealth` | 0014 |
 | Tests von `knorke-light2d` entdoppelt (2026-11-30): gemeinsame Toleranzen und Konstruktoren in `tests/support`, Struct-Offset-Prüfung der Shader in `tests/common` (`check_struct_offsets`, `f!`), doppelte Tests und Zeilen entfernt; zwei leere Snapshot-Byte-Vergleiche (Obstacle, Mask) prüfen jetzt den wiederhergestellten Store. | `knorke-light2d` | – |
 | `TileGridDesc` auf `GridFrame` (2026-11-30, Breaking, ADR 0032): Feld `frame` (Ursprung und Zellgröße im lokalen Raum des Hindernisses) statt `cell_size`; Zellecken über `GridFrame::corner`, GPU-Blöcke erhalten an der Upload-Grenze dieselben Werte (Platzierung = gedrehter Ursprung + Position); Snapshot `knorke.light2d.obstacles` Version 4 | `knorke-light2d`, Tests | 0032 |
@@ -568,7 +573,7 @@ Details in den ADRs unter `docs/adr/`, Inventuren unter `docs/inventory/`. **Aus
 Entscheidungen aus Gesprächen:
 - Sagax und Chiaro werden **erst nach den Grundlagen** umgebaut.
 - Chiaro wird **später in Rust neu gebaut** (`knorke-lighting`). Die Chiaro-Pfade mit eigenem Submit/Present/Readback werden nicht übernommen (ADR 0002). Ob der Vergleichs-Spike mit dem C++-Chiaro (Weg A, Abschnitt 5) noch nötig ist, ist offen.
-- **Kein Browser als Plattformziel** (2026-11-23). WASM bleibt Prüfziel für den Determinismus und Kandidat für Mods (17.7), nicht Auslieferungsziel.
+- **Browser als Auslieferungsziel offen** (ADR 0040, 2026-12-13). Die Festlegung vom 2026-11-23 ist für den Vergleich in 17.19 aufgehoben. WASM als Prüfziel und mögliche Mod-Schnittstelle bleibt davon unabhängig.
 - Kompatibilität zu Sagax-Ergebnissen ist in Phase 0 nicht nötig; nach dem Sagax-Umbau sind Seed-Ableitung und Fingerprint eingefroren.
 - Abhängigkeiten der Basis-Crates sind geschlossene Listen: `knorke-types` keine, `knorke-math` nur `bytemuck`/`mint`/`knorke-types`/`libm`, `knorke-observe` und `knorke-replay` nur `knorke-types`, `knorke-exec` nur `rayon`.
 - Chiaros Rust-Neubau kommt als **eigene Crate `knorke-light2d`** (mit `knorke-gpu`, `knorke-post`); GPU ist der Hauptweg, das CPU-Licht wird eingefroren (ADR 0014, ersetzt ADR 0013 §9).
@@ -588,7 +593,7 @@ Entscheidungen aus Gesprächen:
 | **Licht beeinflusst Wahrnehmung**: der Wachmann sieht in `guard_scene` unabhängig vom gezeichneten Licht; `SenseMap::light` aus den Lichtern der Szene speisen (CPU-Seite, deterministisch, nicht von der GPU zurücklesen) | offen | sobald Schleichen im Dunkeln gespielt werden soll |
 | **Leistung der Medium-Lichtstreifen**: Szene `shafts` ist in Knorke in drei von drei Läufen langsamer als in Chiaro (Median etwa +34 %, bei ±25 % Streuung pro Seite; Messwerte in `docs/chiaro-port/ABLAUF.md`, 2026-11-25) | offen | Pässe und Zielwechsel im Polar-/Scatter-Pfad gegen Chiaro zählen, dann messen |
 | **Chiaro-Port: Medium, Rauch, Ringlicht** (P12, P21, P29, P30, Medium-Draw, vier Medium-Szenen) | erledigt 2026-11-25, alle bitgleich (Protokoll in `docs/chiaro-port/ABLAUF.md`) | Abschluss „Ende“ erledigt 2026-11-27 (Kelvin, Wolken-Helfer, Muster-Warnungen nachgezogen; C++-Chiaro archiviert). Rest für später: D3D12/MSL, Damage-Grade/Arcade-CRT/CRT-Krümmung |
-| **2D-Licht grundsätzlich neu denken** (Manuel, 2026-11-25): `knorke-light2d` ist mit ~29 000 Zeilen plus ~6 000 Zeilen HLSL zu groß. Die Funktionen sollen im Prinzip bleiben, aber nicht in dieser Breite und Tiefe. Kandidat für den Kern: Radiance Cascades (17.11 Nr. 6) – ein Verfahren für Schatten, weiches und indirektes Licht statt vieler Einzelpässe | geplant – Recherche und Entwurf fertig (2026-11-25): **ADR 0019 (vorgeschlagen)** empfiehlt „Lichtzeilen“ (Sicht einmal pro Lampe statt Strahl-Marsch pro Pixel) statt Radiance Cascades als Kern; Einzelheiten in 17.13. Bis Bild und Messung den Ersatz belegen, wird am Chiaro-Licht weder optimiert noch gekürzt noch gelöscht | Entscheidung Manuel über den Entwurf; danach der Versuch aus ADR 0019 (Grundlinie messen, drei Vergleichsbilder, Zeitmessung) |
+| **2D-Licht grundsätzlich neu denken** (Manuel, 2026-11-25): `knorke-light2d` war mit ~29 000 Zeilen plus ~6 000 Zeilen HLSL zu groß; Radiance Cascades (17.11 Nr. 6) als Kern verworfen | erledigt 2026-11-27 (Beleg: ADR 0019 angenommen, Lichtzeilen L1–L7 umgesetzt, Chiaros Schatten-Weg und Distanzfeld gelöscht; Abschnitt 16, 17.13) | – |
 | **Füllpfad des Software-Renderers**: nach der Beschleunigung bleiben ~11 ns pro geschriebenem Pixel (Vermutung des Agenten: Division `1/inv_z` und getrennte Speicherungen in mehrere `Vec` mit Grenzprüfungen); `begin`/`end` kosten bei 640×360 allein ~3 ms | offen | nur mit Profil und Messung (`--bench render`) |
 | **Fenster und Echtzeit-Host**: die Szene läuft offscreen und schreibt PNGs; Gerät und Shader-Pack kommen noch aus `knorke_gpu::test_support` | erledigt 2026-11-28 (ADR 0022 angenommen, Schritte 1–8: Regeln, `knorke-input`, `knorke-host` mit Fenster, Uhr, Ereignissen, Gerät, Swapchain, Shader-Paket; Stealth-Hof im Fenster mit Pfeiltasten, Beispiel `stealth_yard`; `--record`/`--replay` mit `verify` und Szenen-Kennung; Ton mit Feature `audio`) | – |
 | **`knorke-scene` und Agenten-CLI** (Phase 3): Szene als Daten statt als Rust-Code, `discover`/`inspect`/`mutate`/`validate`/`execute` | Stufe 1 erledigt 2026-11-25 (Abschnitt 16, ADR 0018) | – |
@@ -601,12 +606,12 @@ Entscheidungen aus Gesprächen:
 | **Pipelining** Simulation Tick N+1 ∥ Render Frame N | geplant | nach erstem Vertical Slice messen |
 | **Handle-Reservierung aus parallelen Chunks** (atomarer Zähler in `Slots`) | offen | sobald ein System parallel spawnt |
 | **Gemeinsamer Raum-Index** (Broadphase/Spatial Hash für Navigation, Wahrnehmung, Culling, Audio) | offen | wenn zwei echte Module ihn brauchen |
-| **Frame-/Render-Graph** (Pässe mit deklarierten Ressourcen) | geplant | zuerst expliziter Pass-Plan in `knorke-gpu` (ADR 0002) |
+| **Frame-/Render-Graph** (Pässe mit deklarierten Ressourcen) | teils erledigt: Pass-Plan für das 2D-Licht (ADR 0017, `knorke_light2d::stages::pass_plan`); ein allgemeiner Graph in `knorke-gpu` bleibt geplant | ADR 0002; allgemeiner Graph erst mit einem zweiten Verbraucher (3D, 17.14) |
 | **GPU-getriebenes Rendering** (Culling/Sortierung per Compute) | offen | nach Identifikation der Grafikbibliothek; SDL3-GPU hat Compute |
 | **GPU-Timings** | offen | SDL3-GPU-Möglichkeiten prüfen (ADR 0007) |
 | **Hot-Reload** von Assets, Shadern, Parametern | geplant | mit `knorke-scene`, Anwendung an Sync-Punkten |
 | **Entity-Relationen** („Kind von“, „zielt auf“) als eigene Struktur | offen | bei Bedarf in KI/Szenengraph |
-| **Kleines Asset-System** (Einschätzung A2): PNG und WAV über Asset-IDs aus einem Ordner, genaue Schreibweise auf allen Systemen, synchron beim Start, Diagnosen `knorke.assets.*` | vorbereitet (ADR 0023, Vorschlag, 2026-11-28); entschieden: eigener WAV-Leser, IDs aus Dateinamen | nächster Schritt nach ADR 0022; Schritt 4 erst nach dem laufenden Ton-Chat |
+| **Kleines Asset-System** (Einschätzung A2): PNG und WAV über Asset-IDs aus einem Ordner, genaue Schreibweise auf allen Systemen, synchron beim Start, Diagnosen `knorke.assets.*` | erledigt 2026-11-28 (Beleg: ADR 0023 angenommen und umgesetzt, `knorke-assets`, Abschnitt 16; eigener WAV-Leser, IDs aus Dateinamen) | – |
 | **Asset-System** (asynchrones Laden, Referenzzählung, Streaming) | geplant | Phase 3 mit `knorke-scene`, baut auf den IDs aus ADR 0023 auf |
 | **Frame-Scratch-Allocator** | offen | nur wenn Messungen zeigen, dass Host-Puffer nicht reichen |
 | **`knorke-abi`** (`repr(C)`-Slice-/Strided-Views für C/C#/WASM) | offen | erster FFI-Verbraucher |
@@ -628,7 +633,7 @@ Entscheidungen aus Gesprächen:
 | **Snapshot-Vertrag in eigene Crate** | verworfen (vorerst) | Begründung ADR 0001 §5; neu bewerten, wenn Kompression oder Migration alter Versionen dazukommt |
 | **Zu früh vorhanden** (kein Verbraucher): `Mat4`, `mint`-Feature, Bildheuristiken ohne Capture, `ScopedThreads` (0,8–0,95 ms Fork-Join-Overhead) | offen (Einschätzung) | behalten, solange sie nichts kosten; beim ersten Verbraucher prüfen, ob die Form passt |
 | **Lizenz** | erledigt: `MIT OR Apache-2.0`, `LICENSE-MIT` + `LICENSE-APACHE` | gleiche Lizenz wie Sagax; Chiaro ist zlib (beim Übernehmen von Code Hinweis erhalten) |
-| **C-Schnittstelle von pixelraum** (`capi.rs`, `include/pixelraum.h`) nicht migriert; Wizardry 7 nutzt weiter das Original-Repo | geplant | mit `knorke-abi` (C-ABI über `knorke-integration::pixel`); bis dahin Fehlerbehebungen ggf. in beiden Repos |
+| **C-Schnittstelle von pixelraum** (`capi.rs`, `include/pixelraum.h`) | erledigt 2026-11-28 (Beleg: ADR 0024, `bindings/knorke-pixel-c` mit der `pr_*`-API; Wizardry 7 läuft darauf, Abschnitt 16, 17.14). Offen: `knorke-abi` als allgemeine Form | mit `knorke-abi` (C-ABI-Views, 17.1) |
 | **Lineares Licht im Software-Renderer** (Texturen → linear, Licht/Nebel linear, sRGB einmal am Ende) | erledigt (Abschnitt 16, ADR 0013 §6) | 51 Golden Images neu erzeugt; Tabellen liegen in `knorke-render/src/srgb.rs` statt in `knorke-math` (Verschieben offen); Frame ~10–20 % langsamer, auf belastetem Rechner gemessen – auf ruhigem Rechner nachmessen; Textur-Decode beim Shading statt beim Laden, weil der G-Buffer 8-Bit-sRGB speichert |
 | **Golden Images plattformübergreifend** (heute nur Windows/x86-64 belegt; `sin`/`cos`/`tan`/`atan2`/`log2` aus `std` im Renderer) | offen | CI-Lauf auf Linux/ARM; bei Abweichung `det`-Varianten oder Golden Images pro Plattform (ADR 0013 §5) |
 | **Band-Liste in `end_lit` mit `threads > 1`** (eine Allokation pro Frame; seriell 0) | offen | wiederverwendbare Bandstruktur, sobald `Parallel` geliehene Teilslices ohne `Vec` verteilen kann (vgl. „`ColumnMut` parallel beschreiben“) |
@@ -644,7 +649,7 @@ Entscheidungen aus Gesprächen:
 | Fenster, Eingabe, GPU, Audio auf Linux | vorbereitet | SDL3 abstrahiert das (Vulkan auf Linux, D3D12 auf Windows, Metal auf macOS); Shader pro Backend (SPIR-V/DXIL/MSL) – Chiaro erzeugt alle drei bereits |
 | GPU-Tests auf Linux | offen | Chiaro hat keine Linux-Tests (Inventur); CI braucht einen Software-Vulkan-Treiber (lavapipe) für Headless-Bildtests |
 | **Plattformübergreifender Determinismus** | **erledigt (ADR 0011)**, CI-Lauf auf Linux/macOS-ARM/WASM steht aus | Außer `sqrt` sind `f32::sin/cos/powf/exp` nicht garantiert bitgleich zwischen Plattformen und Bibliotheken. Für deterministische Pfade (Simulation, Netzwerk, Replay zwischen Rechnern): Ganzzahl/Fixpunkt (Sagax-Stil) oder eigene plattformunabhängige Implementierungen (z. B. `libm`). Entscheidung als ADR vor Netzwerk und Replay |
-| Dateipfade/Assets | offen | Groß-/Kleinschreibung (Linux unterscheidet), `/` als Trenner, Asset-IDs statt Pfaden |
+| Dateipfade/Assets | erledigt 2026-11-28 (ADR 0023: genaue Schreibweise, `/` als Trenner, `AssetId` statt Pfaden) | – |
 | Steam Deck, ARM (aarch64, macOS) | offen | CI-Matrix erweitern, sobald GPU-Code existiert |
 
 ### 17.3 Stabiles Netzwerkspiel
@@ -694,8 +699,8 @@ Zwei Modelle, beide brauchen dieselben Grundlagen:
 | **Snapshot-Uneinheitlichkeit**: `Mission` muss in eine Mission mit gleicher `MissionConfig` zurück (`Mission::get` nur mit Standard-Config), `Squad`/`Crew` sichern ihre Kapazitäten mit | offen | vereinheitlichen, sobald ein Host Missionen mit eigener Config sichert; außerdem: Playbook-Plan als laufender Plan im Round-Trip-Test nicht abgedeckt |
 | **`Parallel`-Vertrag in den KI-Modulen** | offen | Sagax rechnet pro Figur seriell; parallel heute nur der Host über Figuren. Kandidaten: `look` über viele Beobachter, Flow-Field-Abfragen, Decider über Figuren – mit Messung (Chunk ≥ 10 µs) |
 | **`Column`-Eingaben statt Slices** (`&[Candidate]`, `&[Target]`, Decider-Eingabezeilen) | offen | ADR 0006; mit dem ersten Host, der diese Daten in eigenen Structs hält |
-| **`Seed`/`Tick` in KI-Signaturen** (heute `u64`-Seeds, `u32`-Zeit wie in Sagax) | offen | API-Umbau ohne Ergebnisänderung möglich; zusammen mit `knorke-runtime` |
-| **`Invariants`/`ProgressWatch` für KI-Module** (z. B. Squad hängt fest, Mission ohne Fortschritt) | offen | ADR 0010; mit dem ersten Vertical Slice |
+| **`Seed`/`Tick` in KI-Signaturen** | erledigt 2026-11-30 (17.17: `Tick`, `Seed`, `Tick::age`/`after`; kleine konfigurierte Dauern bleiben `u32`) | – |
+| **`Invariants`/`ProgressWatch` für KI-Module** (z. B. Squad hängt fest, Mission ohne Fortschritt) | erledigt 2026-11-30 (17.17: 13 Codes in `knorke_ai::invariants`, dazu navigation und perception; `ProgressWatch` nach Rücksprung) | ADR 0010 |
 | **Benchmarks gegen Sagax** | offen | Sagax hat keine Bench-Ziele; mit `cargo bench -p knorke-contract-tests` neu aufbauen |
 | **`knorke-ai` weiter teilen** (`memory`, `mission`, `group` als eigene Crates) | offen | erst bei einem Verbraucher, der einen Teil ohne den Rest braucht (ADR 0012) |
 | LLM-gestützte NPCs (Dialog, Absichten) | offen | nicht deterministisch und asynchron: nur außerhalb der Simulation; Ergebnisse kommen als Commands an einem Sync-Punkt herein und werden für Replays aufgezeichnet (17.10) |
@@ -704,9 +709,9 @@ Zwei Modelle, beide brauchen dieselben Grundlagen:
 
 | Thema | Status | Bemerkung |
 |---|---|---|
-| **Echtzeit-Audio-Thread** | offen – Grundlage fehlt | Audio hat harte Deadlines (wenige ms): kein Locking, keine Allokation im Audio-Callback. Braucht eine lock-freie Einzel-Produzent/Einzel-Konsument-Queue vom Spiel zum Audio-Thread (eigene oder `rtrb`) |
+| **Echtzeit-Audio-Thread** | erledigt 2026-11-27 (ADR 0020, `knorke-audio-sdl`: Rückruf wartet nie, alloziert nicht; `try_lock` auf festen Befehls-Eingang statt lock-freier Queue, Befehle wirken bei Kollision einen Rückruf später) | Eine lock-freie SPSC-Queue (`rtrb`) nur, wenn die Verzögerung stört |
 | Ausgabe | erledigt 2026-11-27 (`knorke-audio-sdl`, Abschnitt 16) | SDL3-Audio-Streams; Mixer als eigenes Modul `knorke-audio` oder bestehende Crate (z. B. `kira`) prüfen |
-| Räumlicher Klang (Position, Dämpfung, Verdeckung) | offen | Positionen aus `knorke-math`; Verdeckung/Ausbreitung kann das Hör-Modell von Sagax (`hear`, `SenseMap`) wiederverwenden |
+| Räumlicher Klang (Position, Dämpfung, Verdeckung) | erledigt (Raumklang Stufe 1, Stufe 2 teilweise, siehe unten; ADR 0020) | Positionen aus `knorke-math`; Verdeckung/Ausbreitung kann das Hör-Modell von Sagax (`hear`, `SenseMap`) wiederverwenden |
 | Abgrenzung | – | Audio ist Darstellung, nicht Simulation; was ein NPC hört, läuft über Wahrnehmung, nicht über den Mixer |
 
 **Entwurf `knorke-audio` (2026-11-27; Stufe 1 umgesetzt, ADR 0020, siehe Abschnitt 16):**
@@ -883,7 +888,7 @@ Web-Recherche durch einen Subagenten, Quellen 2025–2026. **Nicht von mir einze
 | 5 | **Automatisches Playtesting mit LLM-Agenten und abdeckungsgesteuertem RL** (TITAN: Bugs in MMORPG gefunden; SMART: Belohnung für neu erreichte Code-Pfade) | F/E | Headless, deterministisch, schneller als Echtzeit, parallel über viele Seeds; Funde kommen als Replay-Datei zurück; Engine liefert Abdeckung (erreichte Systeme/Events) als Telemetrie | offen (17.9) | arxiv.org/abs/2509.22170 |
 | 6 | **Holographic Radiance Cascades** – 2D-Globalbeleuchtung ohne zeitliche Akkumulation und Entrauschen, konstante Kosten (1,9 ms bei 512², 7,7 ms bei 1024², RTX-3080-Laptop) | F, erste Implementierungen | Stärkster Kandidat für `knorke-lighting` neben den Chiaro-Verfahren: deterministisch pro Frame → kein Geisterbild, Screenshot-/Replay-Tests stabil. Reiner Compute → SDL3-GPU-Compute. Für schwache GPUs Kaskaden-Auflösung/Fallback. **Nachgeprüft 2026-11-25 (Paper gelesen, 17.13):** kennt keine Höhen, Schatten etwa 4 Probenabstände weicher, kleine Lichter fehlerhaft, alle gefundenen Umsetzungen brauchen Compute (hat `knorke-gpu` nicht) | verworfen als Kern des 2D-Lichts (ADR 0019); offen als spätere Zusatzstufe für leuchtende Flächen und indirektes Licht | arxiv.org/abs/2505.02041 |
 | 7 | **SDL 3.4:** `SDL_CreateGPURenderer` (2D-Renderer und GPU-API teilen ein Device); `SDL_shadercross` weiter Preview; kein Bindless, kein Mesh-Shading | P | Debug-Overlays/Tool-UI ohne zweiten Render-Pfad; Shader offline mit shadercross, Reflection-Daten ins eigene Typsystem (Agent sieht Shader-Bindings typisiert) | vorbereitet (ADR 0002) | discourse.libsdl.org/t/announcing-sdl-3-4-0/65438 |
-| 8 | **WebGPU-Stand:** in Chrome, Safari 26, Firefox (Windows/macOS) ausgeliefert | P mit Lücken | SDL3-GPU hat **kein Web-Backend**. Ist ein Browser-Build Ziel, braucht es einen zweiten Pfad (wgpu) oder eine Abstraktion über dem Renderer – früh entscheiden | verworfen (vorerst) – kein Browser-Ziel (Entscheidung 2026-11-23); neu bewerten, falls sich das ändert | en.wikipedia.org/wiki/WebGPU |
+| 8 | **WebGPU-Stand:** in Chrome, Safari 26, Firefox (Windows/macOS) ausgeliefert | P mit Lücken | SDL3-GPU hat **kein Web-Backend**. Ist ein Browser-Build Ziel, braucht es einen zweiten Pfad (wgpu) oder eine Abstraktion über dem Renderer – früh entscheiden | offen gemäß ADR 0040 – vor einer Backendwahl Quellen aktualisieren, zuerst 17.19 | en.wikipedia.org/wiki/WebGPU |
 | 9 | **Neural Texture Compression** (in einem AAA-Titel ausgeliefert, braucht Cooperative Vectors) | P (selektiv) | Für 2D auf SDL3 vorerst irrelevant | verworfen (vorerst) – nicht erreichbar über SDL3, kaum Nutzen für Pixel-Art | ubisoft.com/…/shipping-neural-texture-compression… |
 | 10 | **Generative NPCs als Hybrid:** deterministischer Kern (FSM/GOAP/Behaviour Tree) entscheidet *was*, LLM formuliert *wie*; Aktionen als Tool-Calls, Kognition entkoppelt mit 1–2 Hz | E | Bestätigt 17.5: LLM-Ausgaben sind externe Eingaben → typisierte Commands mit Ziel-Tick, im Replay aufgezeichnet, im Netz nur der Command repliziert. KI validiert die LLM-Aktion gegen erlaubte Aktionen | vorbereitet | arxiv.org/pdf/2611.05427 |
 | 11 | **Plattformübergreifender Float-Determinismus in Rust:** Physik-Engines leiten Transzendente über `libm`; einige `std`-Funktionen sind eigene Formeln und werden dabei übersehen | P | Konkret: Modul `detmath`; Clippy `disallowed-methods` für std-Transzendente in deterministischen Crates; CI vergleicht Prüfsummen über x86_64, aarch64, wasm32 → Determinismus-Verletzung wird maschinell prüfbarer Fehler | erledigt (ADR 0011) | github.com/rust-lang/rust/issues/150323 |
@@ -1011,14 +1016,14 @@ Offene Punkte der Einschätzung (übernommen beim Archivieren, 2026-11-30):
 
 | Punkt | Status |
 |---|---|
-| A4 erstes Spiel (Stealth-Hof als Schleich- und Schießspiel) | geplant – als Nächstes, auf ADR 0031 |
+| A4 erstes Spiel (Stealth-Hof als Schleich- und Schießspiel) | in Arbeit – Abnahme siehe 17.19, ADR 0031 |
 | B2 Sprite-Animation (`knorke-animation`, Ereignisse als Events) | offen – 17.4 |
 | B3 Spielstände als Datei (Version, Szenen-Kennung) | offen – Grundlage in ADR 0031 (Welt-Snapshot aus Komponenten) |
 | B4 Agenten-Ebene Stufe 3 (`query`, `observe`, `verify`, MCP); Profile ohne Änderung an `knorke-agent` | teils – Profil-Vertrag in ADR 0031; Operationen offen |
 | B5 3D-1 bis 3D-3 | offen – 17.14 |
 | C2 CI mit lavapipe für Bildtests | offen |
 | C3 D3D12 für eigene Shader | offen |
-| C4 `knorke-light2d` durchsehen, Module gruppieren, `shafts` ~34 % langsamer als Chiaro | offen – nach A4 |
+| C4 `knorke-light2d` durchsehen, Module gruppieren, `shafts` ~34 % langsamer als Chiaro | teils erledigt 2026-11-30 (Module nach Rolle gruppiert, Abschnitt 16); `shafts`-Leistung offen |
 | C5 Dauer der Prüfkette messen | teils 2026-11-30 – warm: fmt 3 s, clippy 5 s, test (GPU) 385 s, no-default 65 s, deps 2 s, standalone 13 s; release offen (`docs/stand.md`) |
 | C6 Rest: `Column` statt Slices, `Invariants` für KI | offen – mit A4, nur wo das Spiel es braucht |
 
@@ -1058,7 +1063,7 @@ Durchsicht des ganzen Repos vor dem ersten Spiel (A4): Doku-Stand, Doppelungen z
 | `now: u32` → `Tick` in `knorke-ai` und `knorke-perception`, Zeitstempel-Felder als `Tick`, `seed: u64` → `Seed`; `Tick::age`/`Tick::after` (sättigend) statt `wrapping_sub` | erledigt 2026-11-30 (C6 vorgezogen: keine Rückwärtskompatibilität nötig, Manuel) – Snapshot-Formate der KI geändert, Fingerprint unverändert; kleine konfigurierte Dauern bleiben `u32` |
 | Profile als eigene Crates statt Features in `knorke-integration` | erledigt 2026-11-30 – ADR 0031: `knorke-stealth` (Spiel, Bild, Fenster-Programm, Tests aus integration, host, runtime), `knorke-game` (`Profile`, `Timed`, Replay-Kopf; Codes `knorke.game.replay_*`), `knorke-agent` generisch über `Profile` |
 | `Invariants` für KI, Wahrnehmung, Navigation, Licht | erledigt 2026-11-30 (allgemein, nicht nur für A4) – Codes und `check_*` in navigation (`search_tree`, `flow_field`, `navigator`, `dstar`), perception (`awareness`, `contagion`), ai (13 Codes in `knorke_ai::invariants`, Zeitstempel nicht nach `now`); `Inspect` für deren Zustandstypen; Licht hatte `PassPlan::check_invariants` schon. Kein Bug gefunden; Nebenbefund: `Knowledge`-Restore lehnt doppelte (subject, kind) nicht ab, der Check fängt es |
-| `knorke-light2d`: 39 flache öffentliche Module gruppieren | offen – reine API-Umstellung ohne Verbraucher-Nutzen vor A4; zusammen mit C4 (light2d durchsehen) |
+| `knorke-light2d`: 39 flache öffentliche Module gruppieren | erledigt 2026-11-30 (Beleg: Abschnitt 16, Commit `4cf6c7e`; Rest der Durchsicht: `shafts`-Leistung, 17.15 C4) |
 | `knorke-render/src/grid.rs`: Tür-/Teil-Konstanten als `i32` → `DoorMode`, `Part` | erledigt 2026-11-30 – C-Schnittstelle rechnet an der Grenze um; Seiten (`SIDE_*`, Array-Indizes mit Sonderwerten −1/−2) und `SHADOW_SOLID` bleiben Zahlen |
 | **Verworfen:** `knorke-collision` mit `IVec2` statt `[i32; 2]` | verworfen – Treffer werden nach Zelle sortiert (`Target: Ord`); `IVec2` hat keine Ordnung und soll als Vektor keine willkürliche bekommen |
 | Test-Helfer doppelt (Golden-Lader 3×, Bilddiff 6×, Test-`Rng` 4×) | teils erledigt 2026-11-30 – Golden-Lader `parity::chiaro_golden`, Bilddiff `test_support::byte_diff`; bewusst getrennt: Probe-`compare` (Schranken darauf gemessen), `gpu_light_rows::diff` (mit Alpha), die vier Test-`Rng` (Wechsel änderte die Testkarten) |
@@ -1112,3 +1117,42 @@ Recherche (Stand 2026-12-03; P = Primärdoku gelesen, S = nur Sekundärquelle):
 | Brax | JAX, `vmap` über Tausende Umgebungen; heute MJX/MuJoCo Warp empfohlen | P/S, arxiv.org/abs/2106.13281 |
 
 Nicht belegt: Isaac Sim/Omniverse-Interna, Modelica, DEVS, Genesis.
+
+### 17.19 Arbeitsreihenfolge
+
+**Stand 2026-12-15 · [ADR 0040](adr/0040-spiele-zuerst.md).** Bei offenem Auftrag hier beginnen. Die älteren Phasen und Listen, besonders 17.14–17.18, liefern Hintergrund und Optionen. Nach jedem Schritt den Beleg verlinken und die nächste Lücke benennen. Verbraucher sind echte Projekte, zuerst Syndicate. Der Stealth-Hof ist nur Testsystem: den laufenden Blackout-Stand erhalten, nicht weiter ausbauen.
+
+**Modellwahl.** Das günstigste Modell nehmen, das die Aufgabe zuverlässig schafft. Inventur und vorgegebene Tests: Haiku low. Abgegrenzte Umsetzung, Tests, normale Fehler: Sonnet medium. Architektur, schwierige Fehler, Review: Opus high. Strategie und festgefahrene Fälle: Opus xhigh. Hochstufen erst bei konkretem Fehler. Ergebnisse kleiner Modelle prüfen. Keine bezahlten API-Aufrufe.
+
+#### P0 – Fehlersuche für Agenten über die CLI (erledigt 2026-12-15)
+
+Befund 2026-12-15: `knorke execute --orders` läuft deterministisch. Aufnahme, `verify`, `seek` und `minimize` gibt es in `knorke-replay`, sie fehlen aber in der CLI (ADR 0018). Invarianten- und `ProgressWatch`-Befunde erreichen den Agenten nicht.
+
+1. `knorke execute` schreibt auf Wunsch ein Replay (mit Szenen-Kennung im Kopf). `knorke replay verify <scene> <replay>` meldet als JSON, ob der Lauf gleich bleibt, und sonst den ersten abweichenden Tick.
+2. `execute` liefert Invarianten- und Festhänge-Befunde als `Diagnostic` mit stabilem Code im JSON.
+3. **Abnahme** – Am Stealth-Hof: Lauf aufnehmen, Regel ändern, `verify` nennt den ersten abweichenden Tick; die Korrektur wird per Test belegt. Befehle in [stand.md](stand.md).
+4. **Ergebnis** – `execute --record`, `verify`, `seek <tick>` und `minimize --until <code>` stehen in der CLI (ADR 0018), Invarianten kommen über `Profile::check`. Offen: `ProgressWatch` (Festhängen) in der CLI, erst bei einem Verbraucher mit festhängenden Figuren.
+
+#### P1 – Syndicate: KI-Testspieler auswertbar machen (erledigt 2026-12-15, Syndicate `5557cfc`)
+
+Befund 2026-12-15: Der Autopilot (`SYNDICATE_AUTOPLAY`, `docs/autoplay.md` in Syndicate) spielt Missionen und Kampagne, schreibt aber nur ein Text-Log. Syndicate läuft nicht deterministisch, Replays sind dort vertagt. Datei 22 und Fernost werden noch nicht gewonnen.
+
+- Je Lauf eine maschinenlesbare Zusammenfassung: Mission, Ergebnis, Dauer, festhängende Figuren mit Position und Zeit. Agenten unterscheiden damit „Test-KI spielt schlecht“ von „Spiel ist fehlerhaft“.
+- Knorke-Teil nur, wo Syndicate ihn braucht, etwa Festhänge-Erkennung über die C-Schnittstelle von `knorke-nav-c`.
+- **Abnahme** – Ein Agent startet eine Kampagne, liest die Zusammenfassung und benennt für Datei 22 die Stelle, an der der Lauf scheitert.
+- **Ergebnis** – `SYNDICATE_AUTOPLAY_SUMMARY` schreibt je Mission eine JSON-Zeile. Datei 22 scheitert in zwei Läufen am Kampf der Test-KI (einmal alle tot nach 3851 Frames, einmal pendelt der Letzte im Zug), ohne Hinweis auf einen Spielfehler. Die Läufe unterscheiden sich stark, weil Syndicate nicht deterministisch läuft. Nächste Lücke: Kampfverhalten des Autopiloten in Datei 22 (Syndicate-Arbeit, kein Knorke-Bedarf).
+
+#### P2 – Änderungszyklus messen (erledigt 2026-12-15)
+
+- Kaltbau, inkrementellen Rust-Build und reinen Szenenwechsel getrennt messen. Nur tatsächlich störende Wartezeiten optimieren.
+- Balancing-Werte, die heute Rust-Konstanten sind, nur dann in Szenendaten verschieben, wenn ein Verbraucher sie häufig ändert. Hot-Reload am Sync-Punkt nur bei störendem Neustart erproben.
+- **Abnahme** – Eine gültige Szenenänderung wird ohne Rust-Neubau sichtbar, eine ungültige liefert eine verständliche Diagnose. Vorher-/Nachher-Zeiten in [stand.md](stand.md).
+- **Ergebnis** – Kaltbau 39 s, inkrementell 3 s, Szenenänderung per `mutate` plus `execute` unter 0,1 s ohne Neubau. Ungültige Änderungen (Posten in der Wand, unbekannte Richtung) liefern `knorke.stealth.in_wall` bzw. `knorke.scene.invalid_component`, die Datei bleibt unverändert. Keine Wartezeit stört, daher kein Hot-Reload und keine Verlagerung von Konstanten ohne Verbraucher.
+
+#### P3 – Wiederverwendung und Browser bewerten (Vergleich erledigt 2026-12-15, zweites Spiel offen)
+
+- **Versuch begrenzen.** Testfall aus einem echten Projekt wählen, etwa Hollywood Dreams (Browser) oder NSC-Logik für Foundry über WASM, statt einer künstlichen Demo. Vorab gleiche Aufgaben, Karte, Eingaben, Erfolgskriterien und Zeitbudget festlegen. Schlichte Darstellung genügt.
+- **Drei Wege vergleichen.** A direktes Browserspiel ohne Knorke, B native Rust-Anwendung mit Knorke, C derselbe Rust-Simulationskern wie B über WASM im Browser. Für C zuerst einen Simulationsschritt im echten Browser ausführen und mit B vergleichen. Falls schon dafür ein großer Umbau nötig wird, Aufwand dokumentieren und den Versuch begrenzen.
+- **Auswerten.** Zeit bis zur spielbaren Version, Aufwand einer identischen Regeländerung und Fehlersuche, Bauzeiten, stabile Figurenanzahl beim vereinbarten Tickbudget, neue Abhängigkeiten und zu pflegenden Code erfassen. Datum, Hardware, Toolchain, Browser, Messverfahren und Grenzen in [stand.md](stand.md) angeben. An einem zweiten Spiel prüfen, was sich unverändert übernehmen lässt und welche Anpassungen Zeit kosten.
+- **Entscheiden.** Für kleine Webspiele den direkten Weg wählen, wenn der gemeinsame Kern keinen Vorteil bringt. Einen dauerhaften Browser-Host nur bei belegtem Nutzen für ein konkretes Spiel und tragbarer Pflege per neuer ADR beschließen. Bei unklarem Ergebnis bleibt nativ der Standard.
+- **Ergebnis 2026-12-15** – Simulationsschritt im echten Browser bitgleich zu nativ, 1,5- bis 2-mal langsamer, 162 kB gzip, ohne Änderung am bestehenden Code. Vergleich an einer Ortschaft mit Tagesablauf ([stand.md](stand.md)): direkter Weg A etwa zehnmal schneller fertig bei einem Drittel des Codes, Laufzeit gleichwertig. **Entscheidung:** kleine Webspiele direkt bauen. Kein dauerhafter Browser-Host, keine neue ADR. Knorke im Browser nur, wenn ein konkretes Spiel bitgleiche Simulation mit nativ, Replay-Fehlersuche oder vorhandene Knorke-Module braucht; die Probe (`knorke-wasm-probe`) zeigt, dass der Weg dann offen ist. Nativ bleibt Standard. Offen: Prüfung an einem zweiten Spiel, sobald eines in Frage kommt.

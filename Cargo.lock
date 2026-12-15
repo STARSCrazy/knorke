@@ -517,6 +517,19 @@ name = "knorke-types"
 version = "0.0.1"
 
 [[package]]
+name = "knorke-wasm-probe"
+version = "0.0.1"
+dependencies = [
+ "knorke-agent",
+ "knorke-grid",
+ "knorke-navigation",
+ "knorke-scene",
+ "knorke-stealth",
+ "knorke-types",
+ "serde_json",
+]
+
+[[package]]
 name = "libm"
 version = "0.2.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -12,7 +12,7 @@
 
 use knorke_replay::{ReplayHeader, ReplayLog, Simulation};
 use knorke_scene::{Registry, Scene};
-use knorke_types::{Checksum, Diagnostic, DiagnosticCode, EventCursor};
+use knorke_types::{Checksum, Diagnostic, DiagnosticCode, EventCursor, Tick};
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -36,7 +36,7 @@ pub trait Profile {
 
     /// One input of a run as an agent writes it (JSON with a schema). Semantic, not keys
     /// (ADR 0010, input boundary).
-    type Order: Serialize + DeserializeOwned + JsonSchema;
+    type Order: Clone + Serialize + DeserializeOwned + JsonSchema;
 
     /// The component types a scene of this game may hold, with their rules.
     fn registry() -> Registry;
@@ -56,6 +56,15 @@ pub trait Profile {
 
     /// Where everyone stands, as one JSON object (merged into the answer of a run).
     fn report_state(sim: &Self::Sim) -> Value;
+
+    /// Appends the findings of the game's invariants on `sim` after the tick `tick`
+    /// (ADR 0010): a violation is an error with the invariant's stable code. It must not
+    /// change anything that `step` or `save` observes (caches only), so a checked run equals
+    /// an unchecked one. The default has none, which costs one empty call per tick of a
+    /// headless run.
+    fn check(sim: &mut Self::Sim, tick: Tick, out: &mut Vec<Diagnostic>) {
+        let _ = (sim, tick, out);
+    }
 
     /// The picture of `sim` as RGBA8 rows (`width * height * 4` bytes) with its size, drawn
     /// with the SPIR-V shader packs in `shaders`. Without a picture the game keeps this
