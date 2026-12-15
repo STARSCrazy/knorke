@@ -26,7 +26,7 @@ pub fn render<P: Profile>(
     out: &str,
 ) -> Result<Value, Vec<Diagnostic>> {
     // The simulation first: an invalid scene is reported without touching the GPU.
-    let mut rt = crate::start::<P>(scene)?;
+    let mut rt = crate::start::<P>(scene, false)?;
     for _ in 0..ticks.min(crate::MAX_TICKS) {
         crate::tick::<P>(&mut rt, orders);
     }
