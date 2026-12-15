@@ -1121,7 +1121,7 @@ Nicht belegt: Isaac Sim/Omniverse-Interna, Modelica, DEVS, Genesis.
 
 **Modellwahl.** Das günstigste Modell nehmen, das die Aufgabe zuverlässig schafft. Inventur und vorgegebene Tests: Haiku low. Abgegrenzte Umsetzung, Tests, normale Fehler: Sonnet medium. Architektur, schwierige Fehler, Review: Opus high. Strategie und festgefahrene Fälle: Opus xhigh. Hochstufen erst bei konkretem Fehler. Ergebnisse kleiner Modelle prüfen. Keine bezahlten API-Aufrufe.
 
-#### P0 – Fehlersuche für Agenten über die CLI (in Arbeit)
+#### P0 – Fehlersuche für Agenten über die CLI (erledigt 2026-12-15, `seek`/`minimize` in Arbeit)
 
 Befund 2026-12-15: `knorke execute --orders` läuft deterministisch. Aufnahme, `verify`, `seek` und `minimize` gibt es in `knorke-replay`, sie fehlen aber in der CLI (ADR 0018). Invarianten- und `ProgressWatch`-Befunde erreichen den Agenten nicht.
 
@@ -1129,19 +1129,21 @@ Befund 2026-12-15: `knorke execute --orders` läuft deterministisch. Aufnahme, `
 2. `execute` liefert Invarianten- und Festhänge-Befunde als `Diagnostic` mit stabilem Code im JSON.
 3. **Abnahme** – Am Stealth-Hof: Lauf aufnehmen, Regel ändern, `verify` nennt den ersten abweichenden Tick; die Korrektur wird per Test belegt. Befehle in [stand.md](stand.md).
 
-#### P1 – Syndicate: KI-Testspieler auswertbar machen (geplant)
+#### P1 – Syndicate: KI-Testspieler auswertbar machen (erledigt 2026-12-15, Syndicate `5557cfc`)
 
 Befund 2026-12-15: Der Autopilot (`SYNDICATE_AUTOPLAY`, `docs/autoplay.md` in Syndicate) spielt Missionen und Kampagne, schreibt aber nur ein Text-Log. Syndicate läuft nicht deterministisch, Replays sind dort vertagt. Datei 22 und Fernost werden noch nicht gewonnen.
 
 - Je Lauf eine maschinenlesbare Zusammenfassung: Mission, Ergebnis, Dauer, festhängende Figuren mit Position und Zeit. Agenten unterscheiden damit „Test-KI spielt schlecht“ von „Spiel ist fehlerhaft“.
 - Knorke-Teil nur, wo Syndicate ihn braucht, etwa Festhänge-Erkennung über die C-Schnittstelle von `knorke-nav-c`.
 - **Abnahme** – Ein Agent startet eine Kampagne, liest die Zusammenfassung und benennt für Datei 22 die Stelle, an der der Lauf scheitert.
+- **Ergebnis** – `SYNDICATE_AUTOPLAY_SUMMARY` schreibt je Mission eine JSON-Zeile. Datei 22 scheitert in zwei Läufen am Kampf der Test-KI (einmal alle tot nach 3851 Frames, einmal pendelt der Letzte im Zug), ohne Hinweis auf einen Spielfehler. Die Läufe unterscheiden sich stark, weil Syndicate nicht deterministisch läuft. Nächste Lücke: Kampfverhalten des Autopiloten in Datei 22 (Syndicate-Arbeit, kein Knorke-Bedarf).
 
-#### P2 – Änderungszyklus messen (geplant)
+#### P2 – Änderungszyklus messen (erledigt 2026-12-15)
 
 - Kaltbau, inkrementellen Rust-Build und reinen Szenenwechsel getrennt messen. Nur tatsächlich störende Wartezeiten optimieren.
 - Balancing-Werte, die heute Rust-Konstanten sind, nur dann in Szenendaten verschieben, wenn ein Verbraucher sie häufig ändert. Hot-Reload am Sync-Punkt nur bei störendem Neustart erproben.
 - **Abnahme** – Eine gültige Szenenänderung wird ohne Rust-Neubau sichtbar, eine ungültige liefert eine verständliche Diagnose. Vorher-/Nachher-Zeiten in [stand.md](stand.md).
+- **Ergebnis** – Kaltbau 39 s, inkrementell 3 s, Szenenänderung per `mutate` plus `execute` unter 0,1 s ohne Neubau. Ungültige Änderungen (Posten in der Wand, unbekannte Richtung) liefern `knorke.stealth.in_wall` bzw. `knorke.scene.invalid_component`, die Datei bleibt unverändert. Keine Wartezeit stört, daher kein Hot-Reload und keine Verlagerung von Konstanten ohne Verbraucher.
 
 #### P3 – Wiederverwendung und Browser bewerten (geplant, Plattformentscheidung offen)
 
