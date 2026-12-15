@@ -151,6 +151,21 @@ impl DayCycle {
     }
 }
 
+/// A colour that follows the day: `night` at `day` 0, `twilight` at 0.5, `full` at 1 (`day` as in
+/// [`Daylight::day`]), mixed per channel between neighbouring keys. For sky, fog or grade colours.
+pub fn day_color(day: f32, night: Srgba8, twilight: Srgba8, full: Srgba8) -> Srgba8 {
+    let d = if day.is_finite() {
+        day.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    if d < 0.5 {
+        mix(night, twilight, d * 2.0)
+    } else {
+        mix(twilight, full, d * 2.0 - 1.0)
+    }
+}
+
 /// Smoothstep on 0..1, clamped.
 fn smooth(a: f32) -> f32 {
     let a = a.clamp(0.0, 1.0);
@@ -166,6 +181,20 @@ fn mix(a: Srgba8, b: Srgba8, t: f32) -> Srgba8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn day_color_passes_through_its_keys() {
+        let (n, t, f) = (
+            Srgba8::rgb(0, 0, 40),
+            Srgba8::rgb(200, 100, 0),
+            Srgba8::rgb(100, 150, 250),
+        );
+        assert_eq!(day_color(0.0, n, t, f), n);
+        assert_eq!(day_color(0.5, n, t, f), t);
+        assert_eq!(day_color(1.0, n, t, f), f);
+        assert_eq!(day_color(0.25, n, t, f), Srgba8::rgb(100, 50, 20));
+        assert_eq!(day_color(f32::NAN, n, t, f), n);
+    }
 
     #[test]
     fn noon_sun_is_high_on_the_noon_side_and_bright() {

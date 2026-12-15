@@ -32,6 +32,8 @@ pub(super) struct Shade<'a, L> {
     /// Linear light tint of each particle (by owner index) for pre-lit pixels and fragments.
     pub(super) tints: &'a [[f32; 3]],
     pub(super) srgb: &'static crate::srgb::Tables,
+    /// Sky gradient and colour grade.
+    pub(super) look: super::look::Look,
 }
 
 impl<L> Shade<'_, L> {
@@ -244,7 +246,11 @@ fn shade_rows_impl<const BLEND: bool, const PRELIT: bool, L: Column<[f32; 3]>>(
                 let base = s.base(g.color[i], prelit, g.owner[i]);
                 c = surface_h(s, &h, i, z, g.normal[i], g.light[i], base, prelit);
             } else {
-                c = bg;
+                c = if s.look.sky.is_some() {
+                    s.look.sky(bg, s.view.ray(x, y))
+                } else {
+                    bg
+                };
                 if o.lighting {
                     let t = s.sky_tint;
                     for k in 0..3 {
@@ -267,6 +273,9 @@ fn shade_rows_impl<const BLEND: bool, const PRELIT: bool, L: Column<[f32; 3]>>(
             }
             if BLEND {
                 blend_pixel(s, i, &mut c, order);
+            }
+            if s.look.grade.is_some() {
+                c = s.look.grade(c);
             }
             // The one conversion back to sRGB (0..255 scale, not yet rounded).
             let c = c.map(|v| srgb.encode(v));
