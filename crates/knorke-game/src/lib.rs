@@ -36,7 +36,7 @@ pub trait Profile {
 
     /// One input of a run as an agent writes it (JSON with a schema). Semantic, not keys
     /// (ADR 0010, input boundary).
-    type Order: Serialize + DeserializeOwned + JsonSchema;
+    type Order: Clone + Serialize + DeserializeOwned + JsonSchema;
 
     /// The component types a scene of this game may hold, with their rules.
     fn registry() -> Registry;

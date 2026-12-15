@@ -25,7 +25,7 @@ mod minimize;
 mod record;
 
 pub use log::{FORMAT_VERSION, Keyframe, ReplayHeader, ReplayLog, TickRecord};
-pub use minimize::minimize;
+pub use minimize::{ddmin, minimize};
 pub use record::{
     Divergence, NoRecord, RecordOptions, Recorder, TickDriver, VerifyError, VerifyReport, seek,
     verify,

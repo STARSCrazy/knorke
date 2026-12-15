@@ -76,6 +76,11 @@ Nichts davon wird von Hand doppelt gepflegt. Damit ist der in ADR 0004 vorgeschl
 - `verify <szene> <replay>` baut die Simulation neu, spielt das Replay ab und antwortet `{"ok": true, "ticks", "checked", "commands"}` oder mit `knorke.agent.replay_diverged` (Pfad `tick/<n>`, Meldung nennt die abweichenden Abschnitte) bzw. `knorke.agent.replay_restore` (Startzustand lässt sich in diesem Build nicht wiederherstellen, Snapshot-Format geändert?).
 - `Profile::check(sim, tick, out)` meldet verletzte Invarianten nach jedem Tick; `execute` legt sie als `diagnostics` in die Antwort (nur wenn es welche gibt; je Code der erste Befund plus eine Zählmeldung für die übrigen; `check` darf nichts ändern, was `step` oder `save` sehen). Standard ist leer; `stealth` prüft „kein Körper in der Wand“ (`knorke.collision.in_wall`).
 
+## Seek und Minimize (2026-12-15)
+
+- `seek <szene> <replay> <tick>` stellt den aufgezeichneten Lauf zum Beginn von `<tick>` wieder her (`knorke_replay::seek`, Keyframes) und antwortet im Format des Endzustands von `execute`: `tick`, `checksum` und `Profile::report_state` (Laufzeitzustand ist kein Szenenzustand, darum nicht in der Entity/Komponenten-Form von `inspect`). `seek … 0` ist die Szene beim Start, `seek … k` hat dieselbe Prüfsumme wie `execute --ticks k`. Außerhalb der Aufnahme: `knorke.agent.tick_range`.
+- `minimize <szene> <orders> --until <code> [--ticks n]` verkleinert die Auftragsliste (ddmin, 1-minimal, Reihenfolge bleibt) auf die wenigsten Aufträge, mit denen `execute` weiterhin den Code liefert, als Befund (`diagnostics[].code`, z. B. `knorke.collision.in_wall`) oder als Ereignisart (`events[].kind`). Antwort: `{"code", "before", "after", "orders"}`. Liefert schon die volle Liste den Code nicht: `knorke.agent.not_reproduced`. `knorke_replay::ddmin` ist der Kern von `minimize` auf Indizes; Aufträge sind kein Replay-Log (ein Auftrag ist nicht aus seinem Command rückrechenbar), darum läuft die Minimierung über die Auftragsliste und nicht über das Log. `Profile::Order` muss dafür `Clone` sein.
+
 ## Bewusst nicht umgesetzt
 
 - **Mehrere Profile / Registrierung durch Module.** `knorke-agent` kennt fest das Profil `stealth`. Sobald es ein zweites gibt, melden Profile sich an (Capability-Manifest, ADR 0004).

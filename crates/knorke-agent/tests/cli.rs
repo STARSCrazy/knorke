@@ -359,3 +359,58 @@ fn verify_rejects_a_recording_of_another_scene() {
     assert_eq!(code, 1);
     assert_eq!(answer["diagnostics"][0]["code"], "knorke.game.replay_scene");
 }
+
+#[test]
+fn seek_shows_the_state_of_a_recording_at_any_tick() {
+    let dir = workspace("seek");
+    let yard = path(&dir, "yard.json");
+    let orders = write(&dir, "orders.json", &bold());
+    let replay = path(&dir, "run.knrp");
+    knorke(&[
+        "execute", &yard, "--ticks", "40", "--orders", &orders, "--record", &replay,
+    ]);
+    // Tick 0 is the scene as it starts, tick k a fresh run of k ticks.
+    for k in [0, 1, 19, 40] {
+        let n = k.to_string();
+        let (code, at) = knorke(&["seek", &yard, &replay, &n]);
+        assert_eq!(code, 0, "{at:#}");
+        let (_, fresh) = knorke(&["execute", &yard, "--ticks", &n, "--orders", &orders]);
+        assert_eq!(at["ticks"], k);
+        for field in ["checksum", "intruder", "guards"] {
+            assert_eq!(at[field], fresh[field], "{field} at tick {k}");
+        }
+    }
+    let (code, late) = knorke(&["seek", &yard, &replay, "41"]);
+    assert_eq!(code, 1);
+    assert_eq!(late["diagnostics"][0]["code"], "knorke.agent.tick_range");
+}
+
+#[test]
+fn minimize_shrinks_padded_orders_to_the_essential_ones() {
+    let dir = workspace("minimize");
+    let yard = path(&dir, "yard.json");
+    let mut padded = bold().as_array().unwrap().clone();
+    padded.extend([
+        json!({ "tick": 25, "goto": [13, 8] }),
+        json!({ "tick": 30, "goto": [6, 5] }),
+        json!({ "tick": 35, "goto": [13, 8] }),
+    ]);
+    let orders = write(&dir, "padded.json", &json!(padded));
+    let (code, min) = knorke(&[
+        "minimize", &yard, &orders, "--until", "spotted", "--ticks", "40",
+    ]);
+    assert_eq!(code, 0, "{min:#}");
+    // Walking to (6, 5) at tick 2 is enough to be spotted; the padding goes.
+    assert_eq!((&min["before"], &min["after"]), (&json!(5), &json!(1)));
+    assert_eq!(min["orders"], json!([{ "tick": 2, "goto": [6, 5] }]));
+    // The minimal list alone still produces it.
+    let small = write(&dir, "small.json", &min["orders"]);
+    let (_, run) = knorke(&["execute", &yard, "--ticks", "40", "--orders", &small]);
+    assert_eq!(run["events"][0]["kind"], "spotted");
+    let (code, none) = knorke(&["minimize", &yard, &orders, "--until", "knorke.nothing"]);
+    assert_eq!(code, 1);
+    assert_eq!(
+        none["diagnostics"][0]["code"],
+        "knorke.agent.not_reproduced"
+    );
+}
