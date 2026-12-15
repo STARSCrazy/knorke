@@ -313,6 +313,13 @@ PR_API void pr_end(PR_Renderer *r);
 PR_API void pr_set_sun(PR_Renderer *r, const PR_Sun *sun);              /* NULL = no sun */
 PR_API void pr_set_ambient(PR_Renderer *r, uint32_t color, float strength);
 PR_API void pr_set_sky_tint(PR_Renderer *r, uint32_t color, float strength); /* tints the sky texture */
+/* Sky gradient where nothing is drawn: PR_Options.background at the horizon and below, zenith from height
+ * degrees above it up, smoothstep between (linear light); tint and backdrops apply on top. Make the
+ * background the fog colour for a hazy horizon. height <= 0 = flat background (default). */
+PR_API void pr_set_sky_gradient(PR_Renderer *r, uint32_t zenith, float height);
+/* Colour grade of every pixel before the palette: saturation (0 grey, 1 unchanged), then tint (linear)
+ * times strength (< 1 darker). 0xffffff, 1, 1 = off (default). */
+PR_API void pr_set_grade(PR_Renderer *r, uint32_t tint, float strength, float saturation);
 
 /* Light by time of day: sun by day, moon by night, ambient light fading between night and day.
  * The host owns the clock. sunrise and day_length in minutes; max_elevation in radians; noon_side +1 = the
@@ -336,6 +343,9 @@ PR_API void pr_default_day_cycle(PR_DayCycle *out);
 PR_API float pr_set_daylight(PR_Renderer *r, const PR_DayCycle *c, float minute);
 /* lowest sun/moon elevation in radians for later pr_set_daylight calls; 0 = no limit (default) */
 PR_API void pr_set_day_min_elevation(PR_Renderer *r, float radians);
+/* colour by the day factor that pr_set_daylight returns: night at 0, twilight at 0.5, day at 1, mixed
+ * between neighbouring keys (sky, fog or grade colours that follow the day) */
+PR_API uint32_t pr_day_color(float day, uint32_t night, uint32_t twilight, uint32_t day_color);
 
 /* Near fade for upright things (sprites, wall pictures): hidden closer than near (depth ahead, seen from
  * above), fully shown from near + fade on. flank_slope > 0: also hidden closer than flank_depth when further

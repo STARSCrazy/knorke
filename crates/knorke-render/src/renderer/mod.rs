@@ -9,6 +9,7 @@
 mod backdrop;
 mod casters;
 mod draw;
+mod look;
 mod owners;
 mod particles;
 mod post;
@@ -256,6 +257,8 @@ pub struct Renderer {
     edge: Vec<bool>,
     /// Light pass columns (`light_samples`), reused between frames.
     samples: SampleColumns,
+    /// Sky gradient and colour grade (off by default).
+    look: look::Look,
 }
 
 /// Columns behind [`LightSamples`].
@@ -342,6 +345,7 @@ impl Renderer {
             particle_tints: Vec::new(),
             billboard_axes: Vec::new(),
             sky_memo: (Vec::new(), Vec::new()),
+            look: look::Look::default(),
             layers: Vec::new(),
             layer_order: Vec::new(),
             frag_order: Vec::new(),
@@ -598,6 +602,7 @@ impl Renderer {
             legacy_sun: Vec3::new(o.sun_dir[0], o.sun_dir[1], o.sun_dir[2]).normalized(),
             tints: &self.particle_tints,
             srgb: crate::srgb::tables(),
+            look: self.look,
         };
         // ray angles of the backdrops, kept while the view directions stay the same
         let sky_on = !layers.is_empty();

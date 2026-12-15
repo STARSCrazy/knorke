@@ -37,7 +37,7 @@
     clippy::too_many_arguments
 )]
 
-use knorke_integration::daylight::DayCycle;
+use knorke_integration::daylight::{DayCycle, day_color};
 use knorke_integration::pixel::prelude::{
     self as px, Camera, Cell, DoorMode, GridMap, NearFade, Options, PointLight, Renderer, Sprite,
     Srgba8, Sun, Texture, Vec3, Vertex, Wall,
@@ -915,6 +915,43 @@ pub unsafe extern "C" fn pr_set_sky_tint(p: *mut PR_Renderer, color: u32, streng
     if let Some(x) = unsafe { r(p) } {
         x.set_sky_tint(Srgba8::from_rgb_u32(color), strength);
     }
+}
+
+/// Sky gradient: background colour at the horizon, `zenith` from `height` degrees up; `height` <= 0
+/// = off (default). See `knorke_render::Renderer::set_sky_gradient`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pr_set_sky_gradient(p: *mut PR_Renderer, zenith: u32, height: f32) {
+    // SAFETY: `p` is NULL or a live renderer (contract points 1 and 5).
+    if let Some(x) = unsafe { r(p) } {
+        x.set_sky_gradient(Srgba8::from_rgb_u32(zenith), height);
+    }
+}
+
+/// Colour grade before the palette: saturation, then tint times strength; 0xffffff, 1, 1 = off
+/// (default). See `knorke_render::Renderer::set_grade`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pr_set_grade(
+    p: *mut PR_Renderer,
+    tint: u32,
+    strength: f32,
+    saturation: f32,
+) {
+    // SAFETY: `p` is NULL or a live renderer (contract points 1 and 5).
+    if let Some(x) = unsafe { r(p) } {
+        x.set_grade(Srgba8::from_rgb_u32(tint), strength, saturation);
+    }
+}
+
+/// Colour by the day factor of `pr_set_daylight`: `night` at 0, `twilight` at 0.5, `day` at 1.
+#[unsafe(no_mangle)]
+pub extern "C" fn pr_day_color(day: f32, night: u32, twilight: u32, full: u32) -> u32 {
+    day_color(
+        day,
+        Srgba8::from_rgb_u32(night),
+        Srgba8::from_rgb_u32(twilight),
+        Srgba8::from_rgb_u32(full),
+    )
+    .to_rgb_u32()
 }
 
 #[unsafe(no_mangle)]
