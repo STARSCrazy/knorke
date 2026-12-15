@@ -3,7 +3,10 @@
 //! a roadblock rebuilds the fields, residents without a route wait and count as stuck.
 
 use knorke_navigation::grid::{Cell, DenseGrid, GridGraph, GridRules, Moves, Preset};
-use knorke_navigation::{Limits, flow::FlowField};
+use knorke_navigation::{
+    Limits,
+    flow::{FlowField, FlowStep},
+};
 use knorke_types::{StableHasher, Tick, splitmix64};
 use std::hash::Hasher;
 
@@ -155,19 +158,19 @@ impl Town {
                 1020..1260 if !closed => tavern,
                 _ => r.home,
             };
-            r.state = if r.pos == self.doors[goal] {
-                match goal {
+            r.state = match self.flows[goal].step(&mut graph, r.pos) {
+                FlowStep::AtGoal => match goal {
                     g if g < houses => State::Home,
                     g if g == tavern => State::Tavern,
                     _ => State::Work,
+                },
+                FlowStep::Next(next) => {
+                    if !slow {
+                        r.pos = next;
+                    }
+                    State::Walking
                 }
-            } else if let Some(next) = self.flows[goal].next(&mut graph, r.pos) {
-                if !slow {
-                    r.pos = next;
-                }
-                State::Walking
-            } else {
-                State::Stuck
+                FlowStep::NoRoute => State::Stuck,
             };
         }
         self.tick = Tick(self.tick.0 + 1);

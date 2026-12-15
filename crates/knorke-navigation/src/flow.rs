@@ -106,9 +106,22 @@ impl<N: Copy + Eq + Hash> FlowField<N> {
 
     /// The best next node from `node` towards a goal: the neighbour closer to a
     /// goal with the smallest move cost plus remaining cost. `None` at a goal,
-    /// outside the field or when stuck.
+    /// outside the field or when stuck; [`step`](Self::step) tells these apart
+    /// and lets a walker leave a node the field does not hold.
     pub fn next<G: Graph<Node = N>>(&mut self, graph: &mut G, node: N) -> Option<N> {
-        next_step(&self.search, graph, node, &mut self.scratch)
+        match self.step(graph, node) {
+            FlowStep::Next(n) if self.cost(node).is_some() => Some(n),
+            _ => None,
+        }
+    }
+
+    /// What a walker on `node` does next. A node the field does not hold (a
+    /// cell blocked after the build, under a walker) still gets a
+    /// [`FlowStep::Next`] to the open neighbour with the smallest move cost
+    /// plus remaining cost, so a roadblock placed under a walker never traps
+    /// it. [`FlowStep::NoRoute`] if no neighbour is in the field.
+    pub fn step<G: Graph<Node = N>>(&mut self, graph: &mut G, node: N) -> FlowStep<N> {
+        step_from(&self.search, graph, node, &mut self.scratch)
     }
 
     /// Follows the field from `from` to a goal and writes the nodes (both
@@ -140,20 +153,30 @@ impl<N: Copy + Eq + Hash> FlowField<N> {
     }
 }
 
-/// The best next node from `node` towards a goal of the field in `search`:
-/// the
-/// neighbour closer to a goal with the smallest move cost plus remaining
-/// cost. `None` at a goal, outside the field, or when stuck. `scratch` is
-/// reused memory for the neighbours.
-fn next_step<N: Copy + Eq + Hash, G: Graph<Node = N>>(
+/// What a walker on a [`FlowField`] node does next, see [`FlowField::step`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FlowStep<N> {
+    /// The walker stands on a goal.
+    AtGoal,
+    /// Move to this neighbour.
+    Next(N),
+    /// No neighbour leads closer to a goal: outside the field, or stuck.
+    NoRoute,
+}
+
+/// The step of [`FlowField::step`] for the field in `search`. Inside the field
+/// only neighbours closer to a goal count (no loops); outside it (a node the
+/// field does not hold) any neighbour in the field does. `scratch` is reused
+/// memory for the neighbours.
+fn step_from<N: Copy + Eq + Hash, G: Graph<Node = N>>(
     search: &Search<N>,
     graph: &mut G,
     node: N,
     scratch: &mut Vec<(N, Cost)>,
-) -> Option<N> {
-    let here = search.settled_cost(node)?;
-    if here == 0 {
-        return None;
+) -> FlowStep<N> {
+    let here = search.settled_cost(node);
+    if here == Some(0) {
+        return FlowStep::AtGoal;
     }
     scratch.clear();
     graph.neighbors(node, scratch);
@@ -162,7 +185,7 @@ fn next_step<N: Copy + Eq + Hash, G: Graph<Node = N>>(
         let Some(there) = search.settled_cost(next) else {
             continue;
         };
-        if there >= here {
+        if here.is_some_and(|h| there >= h) {
             continue; // never away from the goal: no loops
         }
         let total = u64::from(step) + u64::from(there);
@@ -170,7 +193,7 @@ fn next_step<N: Copy + Eq + Hash, G: Graph<Node = N>>(
             best = Some((total, next));
         }
     }
-    best.map(|(_, n)| n)
+    best.map_or(FlowStep::NoRoute, |(_, n)| FlowStep::Next(n))
 }
 
 /// Code of the invariant [`check_flow_field`].
@@ -363,5 +386,38 @@ mod tests {
         assert_eq!(field.cost(Cell::new(15, 1, 0)), None);
         let mut way = Vec::new();
         assert!(!field.path(&mut g, Cell::new(15, 1, 0), &mut way));
+    }
+
+    #[test]
+    fn step_tells_goal_no_route_and_a_blocked_start_apart() {
+        let rules = GridRules::preset(Preset::Octile);
+        let mut map = DenseGrid::new(20, 3);
+        for y in 0..3 {
+            map.set(10, y, DenseGrid::BLOCKED);
+        }
+        let mut g = GridGraph::new(map, rules, None);
+        let goal = Cell::new(0, 1, 0);
+        let mut field = FlowField::default();
+        field.build(&mut g, [goal], Limits::default());
+
+        assert_eq!(field.step(&mut g, goal), FlowStep::AtGoal);
+        assert_eq!(field.next(&mut g, goal), None);
+        let FlowStep::Next(n) = field.step(&mut g, Cell::new(5, 1, 0)) else {
+            panic!("a cell in the field has a next step");
+        };
+        assert_eq!(field.next(&mut g, Cell::new(5, 1, 0)), Some(n));
+        // cut off by the wall: no route
+        assert_eq!(field.step(&mut g, Cell::new(15, 1, 0)), FlowStep::NoRoute);
+
+        // a roadblock under a walker: it steps off towards the goal
+        g.map.set(5, 1, DenseGrid::BLOCKED);
+        field.build(&mut g, [goal], Limits::default());
+        let here = Cell::new(5, 1, 0);
+        assert_eq!(field.next(&mut g, here), None, "next keeps its meaning");
+        let FlowStep::Next(out) = field.step(&mut g, here) else {
+            panic!("a blocked cell with open neighbours can be left");
+        };
+        assert!(field.cost(out).is_some_and(|c| c < 60));
+        assert_ne!(out, here);
     }
 }

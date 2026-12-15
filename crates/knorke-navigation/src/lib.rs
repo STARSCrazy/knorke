@@ -52,5 +52,5 @@ pub use search::{
 // Invariants (ADR 0010): one code and one check per state type; register them with
 // `knorke_observe::Invariants::add(code, every, ...)`.
 pub use dstar::{DSTAR, check_dstar};
-pub use flow::{FLOW_FIELD, check_flow_field};
+pub use flow::{FLOW_FIELD, FlowStep, check_flow_field};
 pub use nav::{NAVIGATOR, check_navigator};
