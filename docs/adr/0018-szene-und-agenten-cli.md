@@ -70,9 +70,15 @@ Nichts davon wird von Hand doppelt gepflegt. Damit ist der in ADR 0004 vorgeschl
 - Die Shader-Pakete (`knorke-gpu`, `knorke-light2d`, `knorke-post` als `*.spirv.kpak`, ADR 0014 §3) kommen aus dem Verzeichnis `--shaders`, sonst `KNORKE_SHADERS`, sonst `target/shaders` (`cargo xtask shaders`). Sie sind SPIR-V, also wird ein Vulkan-Gerät verlangt. (Geändert 2026-11-30: vorher ein gemeinsames Paket `knorke-chiaro`.)
 - Neue Codes: `knorke.agent.no_gpu`, `knorke.agent.no_shaders`, `knorke.stealth.view.invalid_scene`.
 
+## Replay und Invarianten (2026-12-15)
+
+- `execute <szene> --record <datei>` schreibt zusätzlich ein Replay (`knorke-replay`, Prüfsummen je Tick). Der Kopf nennt Spiel und Szene über die Prüfsumme des kanonischen Szenentexts (`knorke_game::replay_header`); ein Replay einer anderen Szene lehnt `read_replay` mit `knorke.game.replay_scene` ab.
+- `verify <szene> <replay>` baut die Simulation neu, spielt das Replay ab und antwortet `{"ok": true, "ticks", "checked", "commands"}` oder mit `knorke.agent.replay_diverged` (Pfad `tick/<n>`, Meldung nennt die abweichenden Abschnitte) bzw. `knorke.agent.replay_restore` (Startzustand lässt sich in diesem Build nicht wiederherstellen, Snapshot-Format geändert?).
+- `Profile::check(sim, tick, out)` meldet verletzte Invarianten nach jedem Tick; `execute` legt sie als `diagnostics` in die Antwort (nur wenn es welche gibt; je Code der erste Befund plus eine Zählmeldung für die übrigen; `check` darf nichts ändern, was `step` oder `save` sehen). Standard ist leer; `stealth` prüft „kein Körper in der Wand“ (`knorke.collision.in_wall`).
+
 ## Bewusst nicht umgesetzt
 
 - **Mehrere Profile / Registrierung durch Module.** `knorke-agent` kennt fest das Profil `stealth`. Sobald es ein zweites gibt, melden Profile sich an (Capability-Manifest, ADR 0004).
-- **`query`, `observe`, `verify`, `checkpoint`/`diff`** (Plan 8.1), Replay-Operationen (`replay.verify`, `replay.seek`), Agenten-Skripte als ein Batch.
+- **`query`, `observe`, `checkpoint`/`diff`** (Plan 8.1), `replay.seek` und `minimize` als Operation, Agenten-Skripte als ein Batch, `ProgressWatch` (Festhänger) in `execute`.
 - **Prefabs, Assets, Referenzen zwischen Entities**, Migration zwischen Schema-Versionen.
 - **Änderungen an einer laufenden Simulation** (Hot-Reload): heute baut `execute` die Simulation jedes Mal neu aus der Szene.

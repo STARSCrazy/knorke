@@ -259,3 +259,103 @@ fn render_without_a_picture_says_so() {
     assert_eq!(code, 1);
     assert_eq!(answer["diagnostics"][0]["code"], "knorke.game.no_picture");
 }
+
+/// A run of `scene` recorded under the header of `yard`: what a recording of another build
+/// of the game looks like to `verify`.
+fn forged_recording(yard: &str, scene: &str) -> Vec<u8> {
+    use knorke_scene::Scene;
+    use knorke_stealth::{Order, replay_header};
+    let orders: Vec<knorke_agent::Order<Stealth>> = [(2, [6, 5]), (18, [13, 8])]
+        .into_iter()
+        .map(|(tick, goto)| knorke_game::Timed {
+            tick,
+            order: Order { goto },
+        })
+        .collect();
+    let scene = Scene::from_text(scene).unwrap();
+    let (_, log) = knorke_agent::execute::<Stealth>(&scene, &orders, 60, true).unwrap();
+    let mut log = log.unwrap();
+    log.header = replay_header(&Scene::from_text(yard).unwrap());
+    let mut bytes = Vec::new();
+    log.write(&mut bytes);
+    bytes
+}
+
+#[test]
+fn verify_accepts_its_own_recording_and_names_the_first_diverging_tick() {
+    let dir = workspace("verify");
+    let yard = path(&dir, "yard.json");
+    let orders = write(&dir, "orders.json", &bold());
+    let replay = path(&dir, "run.knrp");
+    let (code, rec) = knorke(&[
+        "execute", &yard, "--ticks", "40", "--orders", &orders, "--record", &replay,
+    ]);
+    assert_eq!(code, 0, "{rec:#}");
+    assert!(rec["replay"]["bytes"].as_u64().unwrap() > 0);
+    // Plain `execute` has no invariant findings to report.
+    assert!(rec.get("diagnostics").is_none());
+    let (code, ok) = knorke(&["verify", &yard, &replay]);
+    assert_eq!(
+        (code, &ok["ok"], &ok["ticks"]),
+        (0, &json!(true), &json!(40)),
+        "{ok:#}"
+    );
+
+    // Same scene id, other rules: a gap in the wall that the yard does not have. Its
+    // recording does not verify against the yard as it is.
+    let mut other: Value = serde_json::from_str(YARD).unwrap();
+    other["entities"]["yard"]["knorke.stealth.yard/1"]["walls"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|w| *w != json!([8, 5]));
+    let forged = forged_recording(YARD, &other.to_string());
+    let bad = path(&dir, "forged.knrp");
+    std::fs::write(&bad, forged).unwrap();
+    let (code, answer) = knorke(&["verify", &yard, &bad]);
+    assert_eq!(code, 1, "{answer:#}");
+    let d = &answer["diagnostics"][0];
+    assert_eq!(d["code"], "knorke.agent.replay_diverged");
+
+    // The first tick after which the two scenes' runs differ, found independently: the
+    // smallest run length whose final checksums differ ends with that tick.
+    let other_file = write(&dir, "other.json", &other);
+    let checksum = |scene: &str, n: u64| {
+        knorke(&[
+            "execute",
+            scene,
+            "--ticks",
+            &n.to_string(),
+            "--orders",
+            &orders,
+        ])
+        .1["checksum"]
+            .clone()
+    };
+    let n = (1..=60)
+        .find(|&n| checksum(&yard, n) != checksum(&other_file, n))
+        .expect("the gap changes the run");
+    assert_eq!(d["path"], format!("tick/{}", n - 1), "{d}");
+    assert!(
+        d["message"]
+            .as_str()
+            .unwrap()
+            .contains("knorke.stealth.actors"),
+        "{d}"
+    );
+}
+
+#[test]
+fn verify_rejects_a_recording_of_another_scene() {
+    let dir = workspace("verify_scene");
+    let yard = path(&dir, "yard.json");
+    let replay = path(&dir, "run.knrp");
+    let (code, _) = knorke(&["execute", &yard, "--ticks", "5", "--record", &replay]);
+    assert_eq!(code, 0);
+    // One value of the scene changed.
+    let mut other: Value = serde_json::from_str(YARD).unwrap();
+    other["entities"]["guard"]["knorke.stealth.guard/1"]["give_up_after"] = json!(7);
+    std::fs::write(path(&dir, "other.json"), other.to_string()).unwrap();
+    let (code, answer) = knorke(&["verify", &path(&dir, "other.json"), &replay]);
+    assert_eq!(code, 1);
+    assert_eq!(answer["diagnostics"][0]["code"], "knorke.game.replay_scene");
+}
