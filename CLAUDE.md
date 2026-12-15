@@ -2,6 +2,12 @@
 
 Gilt für Menschen und Agenten (Claude Code, Codex, andere). `AGENTS.md` verweist hierher.
 
+## Arbeitsbeginn
+
+Bei offenem Auftrag zuerst [Plan 17.19](docs/plan.md#1719-arbeitsreihenfolge) lesen und den ersten offenen Schritt am aktuellen Spiel prüfen. Konkrete Nutzeraufträge gehen vor. Bestehende Änderungen mit `git status --short` und `git diff` beachten.
+
+Nach [ADR 0040](docs/adr/0040-spiele-zuerst.md) hat ein spielbares Ergebnis Vorrang. Vor Engine-Arbeit Verbraucher, Problem und Abnahmetest benennen. Für häufige Änderungen zuerst Szenendaten und CLI nutzen. Bei Fortschritt in 17.19 Status, Nachweis und nächsten Schritt aktualisieren.
+
 ## Quellen der Wahrheit
 
 - **Plan:** `docs/plan.md`. Abschnitt 16 = umgesetzter Stand (eine Zeile je Baustein), Abschnitt 17 = Backlog (Ideen, Konzepte, vertagte Entscheidungen, Recherche).

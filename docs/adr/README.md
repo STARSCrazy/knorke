@@ -43,3 +43,5 @@ Bindend für alle Änderungen (`CLAUDE.md`). Neue Grundsatzentscheidung → neue
 | [0036](0036-c-schnittstelle-licht-syndicate.md) | C-Schnittstelle für das 2D-Licht (Ersatz für `Chiaro.dll` in Syndicate): `knorke-light2d-c`, `CHI_*` und `CHI_Api` wie Chiaro 0.5.3 | angenommen 2026-12-01 (Auftrag an Claude), umgesetzt |
 | [0037](0037-fluessigkeiten.md) | 2,5D-Flüssigkeit als Höhenfeld mit Tropfen, Benetzung und optischer Referenz | angenommen 2026-12-03 |
 | [0038](0038-3d-standard.md) | 3D als Standard für räumliche Hosts, Physik und Flüssigkeitsbeispiel | angenommen 2026-12-03 |
+| [0039](0039-fehlerbericht.md) | Fehlerbericht ohne Absturz | angenommen 2026-12-05 |
+| [0040](0040-spiele-zuerst.md) | Spiele zuerst, Rust-Kern nach Bedarf, Browser im Vergleich | angenommen 2026-12-13 |
