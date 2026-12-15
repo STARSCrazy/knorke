@@ -364,6 +364,14 @@ const RULES: &[Rule] = &[
         through: &[],
         why: "the navigation C interface links path search and decisions only: no SDL, GPU or other modules (ADR 0035)",
     },
+    // Plan 17.19 P3: the browser probe is an edge package; nothing depends on it.
+    Rule {
+        from: &["*"],
+        to: &["knorke-wasm-probe"],
+        except: &["knorke-wasm-probe"],
+        through: &[],
+        why: "the browser probe is an edge package for the P3 experiment (plan 17.19); nothing in the workspace depends on it",
+    },
     // ADR 0036: the light C interface for Syndicate is an edge package on the GPU light.
     Rule {
         from: &["*"],
