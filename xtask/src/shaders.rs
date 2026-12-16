@@ -44,11 +44,12 @@ const USAGE: &str = "usage: cargo xtask shaders --src <compiled dir> [--src <mor
 /// The crates with shaders, each with its own pack (ADR 0014 §3). Their compiled blobs lie in
 /// `crates/<crate>/shaders/compiled` (Knorke's own, DXC) and `…/chiaro/compiled` (the Chiaro
 /// programs Knorke still uses, shadercross blobs of chiaro 9bc5b9b).
-const CRATES: [&str; 4] = [
+const CRATES: [&str; 5] = [
     "knorke-gpu",
     "knorke-light2d",
     "knorke-post",
     "knorke-integration",
+    "knorke-render3d",
 ];
 
 struct Args {

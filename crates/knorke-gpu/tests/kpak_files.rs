@@ -61,6 +61,7 @@ fn full_packs(format: ShaderFormat) -> Option<ShaderPacks> {
         "knorke-light2d",
         "knorke-post",
         "knorke-integration",
+        "knorke-render3d",
     ] {
         let path = dir.join(format.pack_file_name(name));
         let Ok(bytes) = std::fs::read(&path) else {
@@ -109,6 +110,11 @@ fn reflection_counts_match_the_shader_contracts() {
     check("solid_height.frag", F, r(0, 0, 0));
     check("rect.vert", V, r(0, 0, 1));
     check("clear_height.frag", F, r(0, 0, 0));
+    // 3D scene (knorke-render3d): quads or vertices, material table; view and draw uniforms
+    check("scene3d_grid.vert", V, r(0, 2, 2));
+    check("scene3d_mesh.vert", V, r(0, 1, 2));
+    // texture table, texel pool, sRGB decode table
+    check("scene3d_surface.frag", F, r(0, 3, 0));
     // bloom
     for n in ["bloom_prefilter.frag", "bloom_down.frag", "bloom_up.frag"] {
         check(n, F, r(1, 0, 1));

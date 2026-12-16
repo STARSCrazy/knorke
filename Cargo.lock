@@ -220,6 +220,7 @@ dependencies = [
  "knorke-physics",
  "knorke-post",
  "knorke-render",
+ "knorke-render3d",
  "knorke-replay",
  "knorke-runtime",
  "knorke-scene",
@@ -304,6 +305,7 @@ dependencies = [
  "knorke-physics",
  "knorke-post",
  "knorke-render",
+ "knorke-render3d",
  "knorke-types",
  "png",
 ]
@@ -429,6 +431,7 @@ dependencies = [
 name = "knorke-render3d"
 version = "0.0.1"
 dependencies = [
+ "knorke-gpu",
  "knorke-math",
  "knorke-scene3d",
  "knorke-types",

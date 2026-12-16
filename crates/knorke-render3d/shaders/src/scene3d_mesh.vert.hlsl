@@ -1,0 +1,30 @@
+// Opaque meshes (3D-2 C3): one vertex per mesh vertex. The draw carries the resolved texture and its scroll
+// offset (the CPU's draw_tris adds it to every vertex); meshes always repeat their texture.
+#include "scene3d.hlsli"
+#include "storage.hlsli"
+
+// `MeshVertex` of knorke-render3d (renderer.rs).
+struct MeshVertex
+{
+    float4 a; // x, y, z, u
+    float4 b; // v, unused
+};
+
+STORAGE_BUFFER(MeshVertex, Vertices, t0, space0);
+
+cbuffer MeshDraw : register(b1, space1)
+{
+    float4 Draw; // du, dv, light, texture id (bits)
+};
+
+SurfaceOut main(uint vertexId : SV_VertexID)
+{
+    MeshVertex v = STORAGE_LOAD(MeshVertex, Vertices, vertexId);
+    SurfaceOut o;
+    precise float2 uv = float2(v.a.w, v.b.x) + Draw.xy;
+    o.uv = uv;
+    o.texture = asuint(Draw.w) | 0x80000000u;
+    o.light = Draw.z;
+    o.position = ClipPosition(ToView(v.a.xyz));
+    return o;
+}

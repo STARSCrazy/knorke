@@ -17,8 +17,8 @@ knorke-physics = { workspace = true }
 png = { workspace = true }
 
 [features]
-# GPU contracts (no_alloc_pass_plan, no_alloc_sprites, no_alloc_surface): need a Vulkan device and the shader pack.
-gpu = ["knorke-gpu/sdl", "knorke-light2d/gpu", "knorke-integration/gpu"]
+# GPU contracts (no_alloc_pass_plan, no_alloc_sprites, no_alloc_surface, no_alloc_render3d): need a Vulkan device and the shader pack.
+gpu = ["knorke-gpu/sdl", "knorke-light2d/gpu", "knorke-integration/gpu", "knorke-render3d/gpu"]
 # `gpu` with SDL3 built from source and linked statically (needs CMake), as in knorke-gpu.
 sdl-build-static = ["gpu", "knorke-gpu/sdl-build-static"]
 
@@ -27,6 +27,7 @@ knorke-observe = { workspace = true, features = ["std"] }
 knorke-exec = { workspace = true }
 knorke-runtime = { workspace = true }
 knorke-render = { workspace = true }
+knorke-render3d = { workspace = true }
 knorke-integration = { workspace = true }
 knorke-scene = { workspace = true }
 knorke-light2d = { workspace = true }

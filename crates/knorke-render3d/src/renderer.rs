@@ -1,0 +1,590 @@
+//! The GPU passes (3D-2 C3, feature `gpu`): opaque grid chunks and meshes into the host's linear
+//! HDR target, with a depth target of its own (reverse-Z, `GREATER`).
+//!
+//! Ownership (ADR 0002): the host owns device, command buffer and the colour target. Per frame:
+//!
+//! 1. [`Renderer3d::prepare`]: everything that can fail or allocate (depth target, pipelines,
+//!    texel pool and material table, changed grid chunks and meshes written to upload buffers).
+//! 2. [`Renderer3d::record`]: one copy pass with the uploads, one render pass with the draws in
+//!    list order. Never submits, presents or reads back.
+//!
+//! Drawn so far: grids and opaque meshes. Transparent quads and meshes (C6), sprites,
+//! particles and backdrops (C4) are skipped; the target is cleared to the background colour.
+
+use knorke_gpu::sys::gpu::{
+    SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, SDL_GPU_COMPAREOP_GREATER,
+    SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPUTextureFormat,
+};
+use knorke_gpu::{
+    Bindings, Blend, BufferRef, ColorTarget, CommandBuffer, Cull, DepthState, DepthTarget, Gpu,
+    Load, PipelineCache, ProgramDesc, ProgramIndex, ShaderLibrary, ShaderPacks, StageBindings,
+    Texture, TextureRef, UploadBuffer,
+};
+use knorke_math::{Srgba8, bytemuck};
+use knorke_scene3d::blend::BLEND_NONE;
+use knorke_scene3d::mesh::Mesh;
+use knorke_scene3d::scene::{DrawItem, DrawList, Scene3d, SceneGrid};
+use knorke_scene3d::view::View;
+use knorke_types::{BitSet, Diagnostic, DiagnosticCode, Handle, HandleMap, Revision};
+
+use crate::grid_chunks::{GridChunks, GridQuad};
+use crate::material::{Material, materials};
+use crate::pool::TexelPool;
+use crate::view::{ViewUniform, view_uniform};
+
+/// The shader packs [`Renderer3d::new`] needs, by file stem (`<stem>.<format>.kpak`, ADR 0014 §3).
+pub const SHADER_PACKS: [&str; 1] = ["knorke-render3d"];
+
+/// Format of the depth target.
+pub const DEPTH_FORMAT: SDL_GPUTextureFormat = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+
+/// The target has no size, or `record` got another size than `prepare`.
+pub const RENDER3D_INVALID_TARGET: DiagnosticCode =
+    DiagnosticCode::new("knorke.render3d.frame.invalid_target");
+/// `record` without a successful `prepare`, or a resource of the frame is gone.
+pub const RENDER3D_NOT_PREPARED: DiagnosticCode =
+    DiagnosticCode::new("knorke.render3d.frame.not_prepared");
+/// A grid's quad cache is older than its map: `Scene3d::prepare` was not called after a change.
+pub const RENDER3D_STALE_GRID: DiagnosticCode = DiagnosticCode::new("knorke.render3d.grid.stale");
+
+const GRID: ProgramIndex = 0;
+const MESH_CULL: ProgramIndex = 1;
+const MESH: ProgramIndex = 2;
+
+const DEPTH: Option<DepthState> = Some(DepthState {
+    format: DEPTH_FORMAT,
+    compare: SDL_GPU_COMPAREOP_GREATER,
+    write: true,
+});
+
+/// The CPU's front faces are clockwise on screen, the GPU's counter-clockwise: culling the CPU's
+/// back faces is `Cull::Front` here.
+const PROGRAMS: [ProgramDesc; 3] = [
+    ProgramDesc {
+        cull: Cull::Front,
+        depth: DEPTH,
+        ..ProgramDesc::new("scene3d_grid.vert", "scene3d_surface.frag", Blend::Opaque)
+    },
+    ProgramDesc {
+        cull: Cull::Front,
+        depth: DEPTH,
+        ..ProgramDesc::new("scene3d_mesh.vert", "scene3d_surface.frag", Blend::Opaque)
+    },
+    ProgramDesc {
+        cull: Cull::None,
+        depth: DEPTH,
+        ..ProgramDesc::new("scene3d_mesh.vert", "scene3d_surface.frag", Blend::Opaque)
+    },
+];
+
+/// Per-frame settings of the GPU renderer (the CPU renderer's `Options` that apply without light).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Options3d {
+    /// Colour where nothing is drawn; alpha is ignored.
+    pub background: Srgba8,
+    /// Grid columns farther than this (world units) are skipped; 0 = no limit.
+    pub draw_distance: f32,
+}
+
+impl Default for Options3d {
+    fn default() -> Self {
+        Self {
+            background: Srgba8::BLACK,
+            draw_distance: 0.0,
+        }
+    }
+}
+
+/// What one frame draws: the scene (after `Scene3d::prepare`), the list, the view (computed by
+/// the host with the CPU's floats, `View::new`) and the frame time for animation and scroll.
+#[derive(Clone, Copy)]
+pub struct Frame3d<'a> {
+    /// The scene.
+    pub scene: &'a Scene3d,
+    /// Draws in order.
+    pub list: &'a DrawList,
+    /// Camera basis and projection.
+    pub view: View,
+    /// Frame time in seconds.
+    pub time: f64,
+    /// Settings.
+    pub options: Options3d,
+}
+
+/// What the last `prepare` did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stats3d {
+    /// Grid chunks written for upload.
+    pub chunk_uploads: u32,
+    /// Meshes written for upload.
+    pub mesh_uploads: u32,
+    /// Draw calls of the frame.
+    pub draws: u32,
+}
+
+/// A storage buffer and the bytes of its last write.
+#[derive(Debug)]
+struct Buffer<'d> {
+    upload: UploadBuffer<'d>,
+    bytes: u32,
+}
+
+impl<'d> Buffer<'d> {
+    fn new(gpu: Gpu<'d>, name: &'static str) -> Self {
+        Self {
+            upload: UploadBuffer::new(gpu, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, 4096, name),
+            bytes: 0,
+        }
+    }
+
+    /// Writes `data`, zero-padded to whole 16-byte elements (at least one, so an empty table
+    /// still binds). The copy to the GPU is recorded by [`Buffer::upload`].
+    fn write(&mut self, data: &[u8]) -> Result<(), Diagnostic> {
+        let bytes = data.len().div_ceil(16).max(1) * 16;
+        self.upload.reserve(bytes as u64)?;
+        let mut mapped = self.upload.map()?;
+        let out = &mut mapped.bytes()[..bytes];
+        out[..data.len()].copy_from_slice(data);
+        out[data.len()..].fill(0);
+        self.bytes = bytes as u32;
+        Ok(())
+    }
+
+    fn upload(&self, copy: &mut knorke_gpu::CopyPass<'_>) -> Result<(), Diagnostic> {
+        copy.upload_to_buffer(&self.upload, self.bytes)
+    }
+
+    fn buffer(&self) -> Result<BufferRef<'_>, Diagnostic> {
+        self.upload
+            .buffer_ref()
+            .ok_or_else(|| not_prepared("a buffer"))
+    }
+}
+
+fn not_prepared(what: &str) -> Diagnostic {
+    Diagnostic::error(
+        RENDER3D_NOT_PREPARED,
+        format!("{what} is missing: record needs a successful prepare of the same frame"),
+    )
+}
+
+/// The GPU copy of one grid: a buffer and a quad count per chunk.
+#[derive(Debug)]
+struct GpuGrid<'d> {
+    chunks: GridChunks,
+    buffers: Vec<Buffer<'d>>,
+    quads: Vec<u32>,
+}
+
+/// The GPU copy of one mesh at the revision it was written from.
+#[derive(Debug)]
+struct GpuMesh<'d> {
+    revision: Revision,
+    buffer: Buffer<'d>,
+    vertices: u32,
+}
+
+/// One vertex as `scene3d_mesh.vert` reads it: (x, y, z, u), (v, unused).
+type MeshVertex = [[f32; 4]; 2];
+
+#[derive(Clone, Copy, Debug)]
+enum Draw {
+    Grid {
+        grid: Handle<SceneGrid>,
+        chunk: u32,
+        vertices: u32,
+        /// eye x, eye z, farthest column distance, material count (bits)
+        params: [f32; 4],
+    },
+    Mesh {
+        mesh: Handle<Mesh>,
+        vertices: u32,
+        /// du, dv, light, texture id (bits)
+        params: [f32; 4],
+        cull: bool,
+    },
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Upload {
+    Chunk(Handle<SceneGrid>, u32),
+    Mesh(Handle<Mesh>),
+}
+
+/// The GPU 3D renderer: draws a [`Frame3d`] as the CPU renderer does without light.
+pub struct Renderer3d<'d> {
+    gpu: Gpu<'d>,
+    shaders: ShaderLibrary<'d>,
+    pipelines: PipelineCache<'d>,
+    depth: Option<Texture<'d>>,
+    pool: TexelPool,
+    texels: Buffer<'d>,
+    infos: Buffer<'d>,
+    srgb: Buffer<'d>,
+    material_table: Vec<Material>,
+    materials: Buffer<'d>,
+    /// Pool and decode table written by the last prepare and not yet copied.
+    pool_pending: bool,
+    srgb_pending: bool,
+    grids: HandleMap<SceneGrid, GpuGrid<'d>>,
+    meshes: HandleMap<Mesh, GpuMesh<'d>>,
+    view: ViewUniform,
+    background: [f32; 4],
+    draws: Vec<Draw>,
+    uploads: Vec<Upload>,
+    stale: BitSet,
+    quad_scratch: Vec<GridQuad>,
+    vertex_scratch: Vec<MeshVertex>,
+    stats: Stats3d,
+    /// Target format and size of the last prepare.
+    target: Option<(SDL_GPUTextureFormat, u32, u32)>,
+}
+
+impl<'d> Renderer3d<'d> {
+    /// Takes the shader packs (at least [`SHADER_PACKS`]); fails with a
+    /// `knorke.gpu.shader_pack.*` diagnostic if a program is missing.
+    pub fn new(gpu: Gpu<'d>, packs: ShaderPacks) -> Result<Self, Diagnostic> {
+        let shaders = ShaderLibrary::from_packs(gpu, packs)?;
+        let pipelines = PipelineCache::new(&shaders, &PROGRAMS)?;
+        Ok(Self {
+            gpu,
+            shaders,
+            pipelines,
+            depth: None,
+            pool: TexelPool::new(),
+            texels: Buffer::new(gpu, "texel pool"),
+            infos: Buffer::new(gpu, "texture table"),
+            srgb: Buffer::new(gpu, "sRGB decode table"),
+            material_table: Vec::new(),
+            materials: Buffer::new(gpu, "material table"),
+            pool_pending: false,
+            srgb_pending: false,
+            grids: HandleMap::new(),
+            meshes: HandleMap::new(),
+            view: [[0.0; 4]; 6],
+            background: [0.0; 4],
+            draws: Vec::new(),
+            uploads: Vec::new(),
+            stale: BitSet::default(),
+            quad_scratch: Vec::new(),
+            vertex_scratch: Vec::new(),
+            stats: Stats3d::default(),
+            target: None,
+        })
+    }
+
+    /// What the last [`prepare`](Self::prepare) did.
+    pub fn stats(&self) -> Stats3d {
+        self.stats
+    }
+
+    /// Everything that can fail or allocate, for drawing `frame` into `target` (linear HDR,
+    /// `COLOR_TARGET` usage). Steady state (nothing in the scene changed) allocates nothing.
+    pub fn prepare(
+        &mut self,
+        frame: &Frame3d<'_>,
+        target: TextureRef<'_>,
+    ) -> Result<(), Diagnostic> {
+        self.target = None;
+        self.draws.clear();
+        self.uploads.clear();
+        self.stats = Stats3d::default();
+        let (w, h, format) = (target.width(), target.height(), target.format());
+        if w == 0 || h == 0 {
+            return Err(Diagnostic::error(
+                RENDER3D_INVALID_TARGET,
+                "the target has no size",
+            ));
+        }
+        if self
+            .depth
+            .as_ref()
+            .is_none_or(|d| (d.desc().width, d.desc().height) != (w, h))
+        {
+            self.depth = None;
+            self.depth = Some(Texture::depth_target(self.gpu, w, h, DEPTH_FORMAT)?);
+        }
+        for p in 0..PROGRAMS.len() {
+            self.pipelines.get(&mut self.shaders, p, format)?;
+        }
+        self.view = view_uniform(&frame.view, w, h);
+        let bg = frame.options.background.to_linear();
+        self.background = [bg.r, bg.g, bg.b, 1.0];
+
+        let scene = frame.scene;
+        if self.pool.refresh(&scene.textures) {
+            self.texels
+                .write(bytemuck::cast_slice(self.pool.texels()))?;
+            self.infos.write(bytemuck::cast_slice(self.pool.infos()))?;
+            self.pool_pending = true;
+        }
+        if self.srgb.bytes == 0 {
+            let table: [f32; 256] =
+                std::array::from_fn(|c| Srgba8::new(c as u8, 0, 0, 255).to_linear().r);
+            self.srgb.write(bytemuck::cast_slice(&table))?;
+            self.srgb_pending = true;
+        }
+        materials(&scene.textures, frame.time, &mut self.material_table);
+        self.materials
+            .write(bytemuck::cast_slice(&self.material_table))?;
+        let material_count = f32::from_bits(self.material_table.len() as u32);
+
+        self.grids.retain_live(|h| scene.grids.contains(h));
+        self.meshes.retain_live(|h| scene.meshes.contains(h));
+        let eye = frame.view.eye;
+        let limit = frame.options.draw_distance;
+        for item in frame.list.items() {
+            match *item {
+                DrawItem::Grid(handle) => {
+                    let Some(grid) = scene.grids.get(handle) else {
+                        continue;
+                    };
+                    if !grid.mesh().is_current(&grid.map) {
+                        return Err(Diagnostic::error(
+                            RENDER3D_STALE_GRID,
+                            "a grid changed after Scene3d::prepare",
+                        ));
+                    }
+                    if self.grids.get(handle).is_none() {
+                        self.grids.insert(
+                            handle,
+                            GpuGrid {
+                                chunks: GridChunks::new(),
+                                buffers: Vec::new(),
+                                quads: Vec::new(),
+                            },
+                        );
+                    }
+                    if let Err(e) = self.write_grid(handle, grid) {
+                        // its chunks count as written: start over next frame
+                        self.grids.remove(handle);
+                        return Err(e);
+                    }
+                    let farthest = if limit > 0.0 {
+                        limit + grid.map.cell_size
+                    } else {
+                        f32::INFINITY
+                    };
+                    let g = self
+                        .grids
+                        .get(handle)
+                        .ok_or_else(|| not_prepared("a grid"))?;
+                    for (chunk, &quads) in g.quads.iter().enumerate() {
+                        if quads > 0 {
+                            self.draws.push(Draw::Grid {
+                                grid: handle,
+                                chunk: chunk as u32,
+                                vertices: quads * 6,
+                                params: [eye.x, eye.z, farthest, material_count],
+                            });
+                        }
+                    }
+                }
+                DrawItem::Mesh(handle, d) => {
+                    // transparent meshes follow with C6
+                    if d.texture < 0 || d.blend != BLEND_NONE {
+                        continue;
+                    }
+                    let Some(mesh) = scene.meshes.get(handle) else {
+                        continue;
+                    };
+                    let (tex, off) = scene.textures.resolve(d.texture, frame.time);
+                    if scene.textures.get(tex).is_none() || mesh.vertices().is_empty() {
+                        continue;
+                    }
+                    if self
+                        .meshes
+                        .get(handle)
+                        .is_none_or(|m| m.revision != mesh.revision())
+                    {
+                        self.write_mesh(handle, mesh)?;
+                    }
+                    let [du, dv] = off.unwrap_or([0.0, 0.0]);
+                    self.draws.push(Draw::Mesh {
+                        mesh: handle,
+                        vertices: mesh.vertices().len() as u32,
+                        params: [du, dv, d.light, f32::from_bits(tex as u32)],
+                        cull: d.cull,
+                    });
+                }
+                // sprites, particles: C4
+                DrawItem::Sprite(_) | DrawItem::Emitters(_) => {}
+            }
+        }
+        self.stats.draws = self.draws.len() as u32;
+        self.target = Some((format, w, h));
+        Ok(())
+    }
+
+    fn write_grid(
+        &mut self,
+        handle: Handle<SceneGrid>,
+        grid: &SceneGrid,
+    ) -> Result<(), Diagnostic> {
+        let gpu = self.gpu;
+        let g = self
+            .grids
+            .get_mut(handle)
+            .ok_or_else(|| not_prepared("a grid"))?;
+        g.chunks.refresh(grid, &mut self.stale);
+        g.buffers
+            .resize_with(g.chunks.len(), || Buffer::new(gpu, "grid chunk"));
+        g.quads.resize(g.chunks.len(), 0);
+        for chunk in self.stale.iter() {
+            g.chunks.build(grid, chunk, &mut self.quad_scratch);
+            g.quads[chunk] = self.quad_scratch.len() as u32;
+            if self.quad_scratch.is_empty() {
+                continue;
+            }
+            g.buffers[chunk].write(bytemuck::cast_slice(&self.quad_scratch))?;
+            self.uploads.push(Upload::Chunk(handle, chunk as u32));
+            self.stats.chunk_uploads += 1;
+        }
+        Ok(())
+    }
+
+    fn write_mesh(&mut self, handle: Handle<Mesh>, mesh: &Mesh) -> Result<(), Diagnostic> {
+        self.vertex_scratch.clear();
+        self.vertex_scratch.extend(
+            mesh.vertices()
+                .iter()
+                .map(|v| [[v.x, v.y, v.z, v.u], [v.v, 0.0, 0.0, 0.0]]),
+        );
+        if self.meshes.get(handle).is_none() {
+            self.meshes.insert(
+                handle,
+                GpuMesh {
+                    revision: Revision::ZERO,
+                    buffer: Buffer::new(self.gpu, "mesh"),
+                    vertices: 0,
+                },
+            );
+        }
+        let m = self
+            .meshes
+            .get_mut(handle)
+            .ok_or_else(|| not_prepared("a mesh"))?;
+        m.buffer.write(bytemuck::cast_slice(&self.vertex_scratch))?;
+        m.revision = mesh.revision();
+        m.vertices = self.vertex_scratch.len() as u32;
+        self.uploads.push(Upload::Mesh(handle));
+        self.stats.mesh_uploads += 1;
+        Ok(())
+    }
+
+    /// Records the uploads and the frame's render pass into `cmd`, drawing into `target`
+    /// (the texture `prepare` saw). Never submits (ADR 0002).
+    pub fn record(
+        &mut self,
+        cmd: &mut CommandBuffer<'d>,
+        target: TextureRef<'_>,
+    ) -> Result<(), Diagnostic> {
+        let Some((format, w, h)) = self.target else {
+            return Err(not_prepared("the frame"));
+        };
+        if (target.format(), target.width(), target.height()) != (format, w, h) {
+            return Err(Diagnostic::error(
+                RENDER3D_INVALID_TARGET,
+                "record got another target than prepare",
+            ));
+        }
+        let depth = self
+            .depth
+            .as_ref()
+            .ok_or_else(|| not_prepared("the depth target"))?;
+        {
+            let mut copy = cmd.copy_pass()?;
+            if self.pool_pending {
+                self.texels.upload(&mut copy)?;
+                self.infos.upload(&mut copy)?;
+                self.pool_pending = false;
+            }
+            if self.srgb_pending {
+                self.srgb.upload(&mut copy)?;
+                self.srgb_pending = false;
+            }
+            self.materials.upload(&mut copy)?;
+            for u in &self.uploads {
+                match *u {
+                    Upload::Chunk(g, c) => {
+                        let g = self.grids.get(g).ok_or_else(|| not_prepared("a grid"))?;
+                        g.buffers[c as usize].upload(&mut copy)?;
+                    }
+                    Upload::Mesh(m) => {
+                        let m = self.meshes.get(m).ok_or_else(|| not_prepared("a mesh"))?;
+                        m.buffer.upload(&mut copy)?;
+                    }
+                }
+            }
+        }
+        self.uploads.clear();
+        let mut pass = cmd.render_pass_with_depth(
+            &[ColorTarget::new(target, Load::Clear(self.background))],
+            DepthTarget {
+                texture: depth.texture_ref(),
+                clear: Some(0.0),
+                store: false,
+            },
+        )?;
+        let view = bytemuck::bytes_of(&self.view);
+        let fragment = [
+            self.infos.buffer()?,
+            self.texels.buffer()?,
+            self.srgb.buffer()?,
+        ];
+        let materials = self.materials.buffer()?;
+        let pipeline = |p: ProgramIndex| {
+            self.pipelines
+                .pipeline(p, format)
+                .ok_or_else(|| not_prepared("a pipeline"))
+        };
+        for d in &self.draws {
+            let (program, buffer, vertices, params) = match *d {
+                Draw::Grid {
+                    grid,
+                    chunk,
+                    vertices,
+                    ref params,
+                } => {
+                    let g = self.grids.get(grid).ok_or_else(|| not_prepared("a grid"))?;
+                    (GRID, g.buffers[chunk as usize].buffer()?, vertices, params)
+                }
+                Draw::Mesh {
+                    mesh,
+                    vertices,
+                    ref params,
+                    cull,
+                } => {
+                    let m = self
+                        .meshes
+                        .get(mesh)
+                        .ok_or_else(|| not_prepared("a mesh"))?;
+                    let p = if cull { MESH_CULL } else { MESH };
+                    (p, m.buffer.buffer()?, vertices, params)
+                }
+            };
+            let grid_buffers = [buffer, materials];
+            let storage: &[BufferRef<'_>] = if program == GRID {
+                &grid_buffers
+            } else {
+                &grid_buffers[..1]
+            };
+            pass.bind_program(
+                pipeline(program)?,
+                &Bindings {
+                    vertex: StageBindings {
+                        storage_buffers: storage,
+                        uniforms: &[view, bytemuck::bytes_of(params)],
+                        ..Default::default()
+                    },
+                    fragment: StageBindings {
+                        storage_buffers: &fragment,
+                        ..Default::default()
+                    },
+                },
+            )?;
+            pass.draw(vertices, 1, 0, 0)?;
+        }
+        Ok(())
+    }
+}

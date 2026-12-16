@@ -113,11 +113,12 @@ pub fn workspace_root() -> PathBuf {
 }
 
 /// The packs of every crate with shaders, in the order the tests load them (ADR 0014 §3).
-pub const PACKS: [&str; 4] = [
+pub const PACKS: [&str; 5] = [
     "knorke-gpu",
     "knorke-light2d",
     "knorke-post",
     "knorke-integration",
+    "knorke-render3d",
 ];
 
 /// The SPIR-V packs of [`PACKS`] from `cargo xtask shaders` (`target/shaders/`, not

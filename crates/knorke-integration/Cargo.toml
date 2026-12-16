@@ -28,8 +28,9 @@ knorke-physics = { workspace = true, optional = true }
 default = ["ai", "pixel", "physics"]
 ai = ["dep:knorke-ai", "dep:knorke-grid", "dep:knorke-navigation", "dep:knorke-observe", "dep:knorke-perception", "dep:knorke-types"]
 pixel = ["dep:knorke-math", "dep:knorke-render", "dep:knorke-lighting", "dep:knorke-exec", "dep:knorke-types"]
-# GPU 2D light: the pass plan of knorke-light2d and the post pass of knorke-post (not in default).
-gpu = ["dep:knorke-gpu", "dep:knorke-math", "dep:knorke-light2d", "dep:knorke-post", "dep:knorke-types", "knorke-light2d/gpu", "knorke-post/gpu"]
+# GPU 2D light: the pass plan of knorke-light2d and the post pass of knorke-post (not in default);
+# the GPU 3D renderer for its parity test against the CPU renderer.
+gpu = ["dep:knorke-gpu", "dep:knorke-math", "dep:knorke-light2d", "dep:knorke-post", "dep:knorke-types", "knorke-light2d/gpu", "knorke-post/gpu", "knorke-render3d/gpu"]
 # Standard 3D world and the explicit 2D collision query adapter (ADR 0038).
 physics = ["dep:knorke-collision", "dep:knorke-physics", "dep:knorke-math"]
 # `gpu` with SDL3 built from source and linked statically (needs CMake), as in knorke-gpu.
@@ -88,6 +89,8 @@ png = { workspace = true }
 # The shared GPU test helpers; only the tests get them (see the feature in knorke-gpu).
 knorke-gpu = { workspace = true, features = ["test-support"] }
 knorke-contract-tests = { path = "../../tests/contracts" }
+# GPU 3D parity test (feature `gpu` switches its passes on).
+knorke-render3d = { workspace = true }
 
 [lints]
 workspace = true
