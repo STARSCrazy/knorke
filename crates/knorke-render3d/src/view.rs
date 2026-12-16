@@ -4,11 +4,12 @@ use knorke_math::Vec3;
 use knorke_scene3d::view::{View, project_sub};
 
 /// View uniform, six `float4` (std140/HLSL layout without padding surprises):
-/// eye, right, up, forward (xyz, w = 0), projection (cx, cy, focal, near), unused.
+/// eye, right, up, forward (xyz, w = 0), projection (cx, cy, focal, near), target (width,
+/// height in pixels, unused).
 pub type ViewUniform = [[f32; 4]; 6];
 
-/// The uniform of `view`: the same floats the CPU raster uses.
-pub fn view_uniform(view: &View) -> ViewUniform {
+/// The uniform of `view` for a `width x height` target: the same floats the CPU raster uses.
+pub fn view_uniform(view: &View, width: u32, height: u32) -> ViewUniform {
     let v = |a: Vec3| [a.x, a.y, a.z, 0.0];
     [
         v(view.eye),
@@ -16,7 +17,7 @@ pub fn view_uniform(view: &View) -> ViewUniform {
         v(view.up),
         v(view.forward),
         [view.cx, view.cy, view.focal, view.near],
-        [0.0; 4],
+        [width as f32, height as f32, 0.0, 0.0],
     ]
 }
 
@@ -61,7 +62,7 @@ mod tests {
                 ..Camera::default()
             };
             let view = View::new(&cam, 320, 180, if r(0.0, 1.0) < 0.5 { 0.0 } else { 0.25 });
-            let u = view_uniform(&view);
+            let u = view_uniform(&view, 320, 180);
             for _ in 0..50 {
                 let w = Vec3::new(r(-40.0, 40.0), r(-10.0, 10.0), r(-40.0, 40.0));
                 let p = view.to_view(w);

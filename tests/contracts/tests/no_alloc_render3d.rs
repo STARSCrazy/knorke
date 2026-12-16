@@ -1,0 +1,98 @@
+//! Contract: the GPU 3D renderer (`knorke-render3d`, 3D-2 C3) allocates nothing on the heap in
+//! the steady state: once warm, `Renderer3d::prepare` and `record` of a scene that did not change
+//! make no Rust allocation (ADR 0006), also while the frame time moves animation and scroll.
+//! Command buffer acquire and submit are the host's and stay outside.
+//!
+//! Needs the feature `gpu` of this crate, a Vulkan device and the shader pack of
+//! `cargo xtask shaders`; skips without them (a failure with `KNORKE_REQUIRE_GPU=1`).
+//!
+//! Own test binary with a single test, so the process-wide allocation counter is not disturbed
+//! by other tests running concurrently.
+#![cfg(feature = "gpu")]
+
+use knorke_contract_tests::counting_alloc::{Counting, allocations};
+use knorke_gpu::CommandBuffer;
+use knorke_gpu::sys::gpu::{
+    SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
+};
+use knorke_gpu::test_support::{texture, with_shader_packs};
+use knorke_render::camera::View;
+use knorke_render::{
+    Camera, DrawItem, DrawList, GridMap, Mesh, MeshDraw, Scene3d, SceneGrid, Texture, Vec3, Vertex,
+};
+use knorke_render3d::{Frame3d, Options3d, Renderer3d};
+
+#[global_allocator]
+static GLOBAL: Counting = Counting;
+
+#[test]
+fn steady_state_render3d_allocates_nothing() {
+    with_shader_packs(|gpu, packs| {
+        let mut scene = Scene3d::new();
+        let px: Vec<u8> = (0..64u32)
+            .flat_map(|i| [(i * 4) as u8, 90, 200, 255])
+            .collect();
+        let a = scene.textures.add(Texture::from_rgba(8, 8, &px).unwrap());
+        let b = scene.textures.add(Texture::from_rgba(8, 8, &px).unwrap());
+        let anim = scene.textures.add_anim(&[a, b], 3.0);
+        scene.textures.set_scroll(b, 0.5, 0.0);
+        let mut g = GridMap::new(12, 12, 1.0);
+        for (i, c) in g.cells_mut().iter_mut().enumerate() {
+            c.floor_texture = if i % 2 == 0 { anim } else { b };
+            c.ceiling_texture = a;
+            c.walls[i % 4].texture = a;
+        }
+        let grid = scene.grids.insert(SceneGrid::new(g));
+        let v = |x, y, z| Vertex {
+            x,
+            y,
+            z,
+            u: x,
+            v: y,
+        };
+        let tri = [v(5.0, 0.2, 4.0), v(6.0, 0.9, 4.0), v(6.5, 0.2, 4.2)];
+        let mesh = scene.meshes.insert(Mesh::new(&tri));
+        scene.prepare();
+        let mut list = DrawList::new();
+        list.push(DrawItem::Grid(grid));
+        list.push(DrawItem::Mesh(mesh, MeshDraw::new(b, 0.9, false)));
+
+        let target = texture(
+            gpu,
+            (64, 48),
+            SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
+            SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
+            None,
+        );
+        let mut r = Renderer3d::new(gpu, packs.clone()).unwrap();
+        let cam = Camera {
+            position: Vec3::new(6.0, 0.5, 9.0),
+            ..Camera::default()
+        };
+        let mut time = 0.0;
+        let mut frames = |n: u32| -> u64 {
+            let mut counted = 0;
+            for _ in 0..n {
+                time += 0.13;
+                let mut cmd = CommandBuffer::acquire(gpu.device()).unwrap();
+                let before = allocations();
+                let frame = Frame3d {
+                    scene: &scene,
+                    list: &list,
+                    view: View::new(&cam, 64, 48, 0.0),
+                    time,
+                    options: Options3d::default(),
+                };
+                r.prepare(&frame, target.texture_ref()).unwrap();
+                r.record(&mut cmd, target.texture_ref()).unwrap();
+                counted += allocations() - before;
+                cmd.submit_and_wait().unwrap();
+            }
+            counted
+        };
+        frames(3); // warm: pipelines, depth target, buffers, the renderer's tables
+        let live = gpu.counter().live();
+        assert_eq!(frames(5), 0, "steady-state render3d frame allocated");
+        assert_eq!(gpu.counter().live(), live, "no GPU object per frame");
+    });
+}

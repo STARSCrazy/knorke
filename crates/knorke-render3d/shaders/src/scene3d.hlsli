@@ -1,0 +1,71 @@
+// Shared parts of the 3D scene programs (3D-2): the view uniform, the projection both rasterizers share and the
+// varyings of an opaque surface. Every step mirrors the CPU renderer (knorke-render raster.rs and
+// knorke-scene3d view.rs) operation by operation; `precise` keeps the compiler from fusing or reordering them.
+#ifndef KNORKE_SCENE3D_HLSLI
+#define KNORKE_SCENE3D_HLSLI
+
+struct SurfaceOut
+{
+    float2 uv : TEXCOORD0;                     // perspective-correct, as the CPU's u/z, v/z and 1/z
+    nointerpolation uint texture : TEXCOORD1;  // resolved texture id, bit 31 = repeat (else clamp)
+    nointerpolation float light : TEXCOORD2;
+    float4 position : SV_Position;
+};
+
+// Fragment programs include only the varyings.
+#ifndef SCENE3D_FRAGMENT
+
+// `ViewUniform` of knorke-render3d (view.rs).
+cbuffer View : register(b0, space1)
+{
+    float4 Eye;     // xyz
+    float4 Right;   // xyz
+    float4 Up;      // xyz
+    float4 Forward; // xyz
+    float4 Proj;    // cx, cy, focal, near (pixels)
+    float4 Target;  // width, height (pixels), unused
+};
+
+// Rounds half away from zero, exactly as Rust's f32::round (HLSL's round leaves halves to the implementation).
+float RoundAway(float x)
+{
+    precise float t = trunc(x);
+    precise float frac = x - t; // exact
+    return abs(frac) >= 0.5 ? t + sign(x) : t;
+}
+
+// View space of a world point: x right, y up, z depth (View::to_view, dot products left to right).
+float3 ToView(float3 world)
+{
+    precise float3 d = world - Eye.xyz;
+    precise float x = d.x * Right.x + d.y * Right.y + d.z * Right.z;
+    precise float y = d.x * Up.x + d.y * Up.y + d.z * Up.z;
+    precise float z = d.x * Forward.x + d.y * Forward.y + d.z * Forward.z;
+    return float3(x, y, z);
+}
+
+// Clip position of a view-space point. In front of the near plane the screen position is rounded to 1/16 pixel
+// as `project_sub` does, so coverage matches the CPU raster; behind it the plain linear projection, which the
+// hardware clips at the near plane. Depth is reverse-Z with an infinite far plane: near / z.
+float4 ClipPosition(float3 p)
+{
+    float2 size = Target.xy;
+    if (p.z >= Proj.w) {
+        precise float invZ = 1.0 / p.z;
+        precise float sx = Proj.x + p.x * invZ * Proj.z;
+        precise float sy = Proj.y - p.y * invZ * Proj.z;
+        float2 px = float2(RoundAway(sx * 16.0), RoundAway(sy * 16.0)) / 16.0;
+        float2 ndc = float2(px.x / size.x * 2.0 - 1.0, 1.0 - px.y / size.y * 2.0);
+        return float4(ndc * p.z, Proj.w, p.z);
+    }
+    float x = (2.0 * Proj.x / size.x - 1.0) * p.z + 2.0 * Proj.z / size.x * p.x;
+    float y = (1.0 - 2.0 * Proj.y / size.y) * p.z + 2.0 * Proj.z / size.y * p.y;
+    return float4(x, y, Proj.w, p.z);
+}
+
+// A vertex the rasterizer drops (outside the depth range).
+static const float4 kCulled = float4(0.0, 0.0, -1.0, 1.0);
+
+#endif // SCENE3D_FRAGMENT
+
+#endif

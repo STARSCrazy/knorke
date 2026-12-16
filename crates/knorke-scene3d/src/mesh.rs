@@ -5,6 +5,7 @@
 //! cached normals instead of recomputing them for every triangle and frame.
 
 use knorke_math::{Vec3, Vec3Ext};
+use knorke_types::Revision;
 
 use crate::blend::BLEND_NONE;
 use crate::sprite::Vertex;
@@ -22,6 +23,8 @@ pub fn face_normal(t: &[Vertex; 3]) -> Vec3 {
 pub struct Mesh {
     verts: Vec<Vertex>,
     normals: Vec<Vec3>,
+    /// Bumped by every `set_vertices`, so a GPU copy knows when it is stale.
+    revision: Revision,
 }
 
 impl Mesh {
@@ -40,6 +43,12 @@ impl Mesh {
         self.verts.extend_from_slice(&verts[..tris.len() * 3]);
         self.normals.clear();
         self.normals.extend(tris.iter().map(face_normal));
+        self.revision.bump();
+    }
+
+    /// Changes with every [`Mesh::set_vertices`] (also the one of [`Mesh::new`]).
+    pub fn revision(&self) -> Revision {
+        self.revision
     }
 
     /// The vertices, three per triangle.
@@ -118,7 +127,9 @@ mod tests {
         assert_eq!(m.vertices().len(), 3);
         assert_eq!(m.triangle_count(), 1);
         assert_eq!(m.normals()[0], Vec3::new(0.0, 0.0, 1.0));
+        let first = m.revision();
         m.set_vertices(&verts[..2]);
+        assert_ne!(m.revision(), first);
         assert_eq!(m.triangle_count(), 0);
         assert!(m.vertices().is_empty());
     }

@@ -1,16 +1,29 @@
 //! GPU 3D renderer of the Knorke Engine (3D-2, ADR 0021): draws the same `knorke-scene3d`
 //! scene as the CPU renderer `knorke-render`, on `knorke-gpu`.
 //!
-//! This step (3D-2 C2) holds the CPU side the shaders mirror: the view uniform with the
-//! projection both rasterizers share ([`ViewUniform`]) and the texel pool that carries every
-//! texture to the GPU in one buffer, sampled exactly like `Texture::sample` ([`TexelPool`]).
-//! The GPU passes follow in C3.
+//! The CPU side the shaders mirror: the view uniform with the projection both rasterizers share
+//! ([`ViewUniform`]), the texel pool that carries every texture to the GPU in one buffer, sampled
+//! exactly like `Texture::sample` ([`TexelPool`]), grid rooms in chunks that are uploaded again
+//! only when their columns change ([`GridChunks`]) and the per-frame material table
+//! ([`materials`]). Feature `gpu` adds the passes on `knorke-gpu` (`Renderer3d`): opaque grids
+//! and meshes so far (3D-2 C3).
 //!
 //! Coordinate space: world space of `knorke-scene3d` (x east, y up, z south); the view uniform
 //! carries the camera basis, the shader maps world to view space itself.
 
+mod grid_chunks;
+mod material;
 mod pool;
+#[cfg(feature = "gpu")]
+mod renderer;
 mod view;
 
+pub use grid_chunks::{CHUNK, GridChunks, GridQuad, REPEAT, grid_quad};
+pub use material::{Material, materials};
 pub use pool::{TexInfo, TexelPool};
+#[cfg(feature = "gpu")]
+pub use renderer::{
+    DEPTH_FORMAT, Frame3d, Options3d, RENDER3D_INVALID_TARGET, RENDER3D_NOT_PREPARED,
+    RENDER3D_STALE_GRID, Renderer3d, SHADER_PACKS, Stats3d,
+};
 pub use view::{ViewUniform, screen_sub, view_uniform};

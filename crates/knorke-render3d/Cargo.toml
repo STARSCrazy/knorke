@@ -1,16 +1,28 @@
 [package]
 name = "knorke-render3d"
-description = "GPU 3D renderer of the Knorke Engine over knorke-scene3d: projection, texel pool, later the raster passes on knorke-gpu."
+description = "GPU 3D renderer of the Knorke Engine over knorke-scene3d: projection, texel pool, grid chunks and (feature `gpu`) the raster passes on knorke-gpu."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+default = []
+# The raster passes on knorke-gpu (SDL3 GPU).
+gpu = ["dep:knorke-gpu", "knorke-gpu/sdl"]
+# `gpu` with SDL3 built from source and linked statically (needs CMake), as in knorke-gpu.
+sdl-build-static = ["gpu", "knorke-gpu/sdl-build-static"]
+
 [dependencies]
 knorke-types = { workspace = true }
 knorke-math = { workspace = true }
 knorke-scene3d = { workspace = true }
+knorke-gpu = { workspace = true, optional = true }
+
+[dev-dependencies]
+# The shared GPU test helpers; only the tests get them (see the feature in knorke-gpu).
+knorke-gpu = { workspace = true, features = ["test-support"] }
 
 [lints]
 workspace = true
