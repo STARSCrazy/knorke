@@ -426,6 +426,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "knorke-render3d"
+version = "0.0.1"
+dependencies = [
+ "knorke-math",
+ "knorke-scene3d",
+ "knorke-types",
+]
+
+[[package]]
 name = "knorke-replay"
 version = "0.0.1"
 dependencies = [

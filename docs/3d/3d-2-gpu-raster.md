@@ -1,6 +1,6 @@
 # Schritt 3D-2: `knorke-render3d` – GPU-Raster ohne Licht
 
-Stand: 2026-12-16 (C0, C1 erledigt, Rest Entwurf) · Bezug: ADR 0021, `docs/3d/3d-1-szenenmodell.md`, Plan 17.14
+Stand: 2026-12-16 (C0–C2 erledigt, Rest Entwurf) · Bezug: ADR 0021, `docs/3d/3d-1-szenenmodell.md`, Plan 17.14
 
 ## Befunde
 
@@ -154,4 +154,12 @@ Kein MSL, macOS bleibt in 3D-2 außen vor.
 - **`Texture::depth_target(gpu, w, h, format)`** prüft mit `SDL_GPUTextureSupportsFormat`, ob das Gerät das Format als Tiefenziel kann; sonst `knorke.gpu.texture.unsupported_format` (`TEXTURE_UNSUPPORTED`).
 - **`CommandBuffer::render_pass_with_depth(targets, DepthTarget { texture, clear, store })`**: `clear: Some(d)` leert auf `d` (Reverse-Z: 0 = fern), `None` lädt. Ein Pass merkt sich sein Tiefenformat; `bind_pipeline` lehnt Pipelines mit anderem Tiefenformat ab (`RECORD_TARGET_MISMATCH`), auch Tiefen-Pipelines in Pässen ohne Tiefe und umgekehrt.
 - **Prüfung** (GPU-Test `depth_test_and_cull_decide_what_is_drawn`, RX 6700 XT, Vulkan/SPIR-V, 2026-12-16): Vollbild-Dreieck auf Tiefe 0 gegen geleerte Tiefe 0,5: `LESS` zeichnet, `GREATER` nicht; falsche Pass-Art wird abgelehnt; das Dreieck ist im Uhrzeigersinn, also Rückseite: `Cull::Back` blendet es aus, `None` und `Front` zeichnen es; ein Farbformat als Tiefenziel liefert `TEXTURE_UNSUPPORTED`. Alle GPU-Tests von `knorke-gpu`, `knorke-light2d` und `knorke-post` grün.
-- **Nächster Schritt:** C2 – Crate-Gerüst `knorke-render3d`, Projektion, Texel-Pool.
+
+## Umsetzung (C2, 2026-12-16)
+
+- **Crate `knorke-render3d`** (nur `knorke-types`, `knorke-math`, `knorke-scene3d`; `clippy.toml` der Darstellungs-Crates). `xtask deps`: kennt weder `knorke-render`, `knorke-lighting`, `knorke-light2d` noch Laufzeit, Szene-Authoring, Integration oder Agenten-Ebene; GPU nur über `knorke-gpu`. In allen Verbotslisten, die `knorke-scene3d` nennen, steht jetzt auch `knorke-render3d`. Feature `gpu` und die Abhängigkeit zu `knorke-gpu` kommen mit dem ersten GPU-Code (C3).
+- **Gemeinsame Projektion:** `knorke_scene3d::view::project_sub` (und `SUB_PIXEL = 16`) ist die eine Rundung auf 1/16 Pixel; `knorke-render` rastert damit (Goldens unverändert).
+- **`ViewUniform`** (sechs `float4`: Auge, Rechts, Oben, Vorne, (cx, cy, focal, near)) und `screen_sub` als Referenz dessen, was der Vertex-Shader rechnet. Uniforms sind Arrays aus `[f32; 4]`, damit kein `unsafe impl Pod` außerhalb von `knorke-math` nötig ist.
+- **`TexelPool`:** Basisstufen aller Texturen in einem RGBA8-Puffer plus Tabelle `TexInfo = [offset, w, h, 0]`, neu gebaut nur bei geänderter `Textures`-Revision, Puffer wiederverwendet. `sample(id, u, v, wrap)` ist die Shader-Referenz (Wrap mit `rem_euclid`, sonst Clamp). Fern-Stufen kommen mit C7.
+- **Prüfung:** Property-Test „gleiche 1/16 Pixel wie CPU“ (200 Kameras mit Lens-Shift und Snap × 50 Punkte, über 2000 vor der Nahebene geprüft, dahinter `None`); Pool-Test gegen `Texture::sample`/`sample_clamp` (5 Größen bis 16×32 und 5×64, je 500 Zufallskoordinaten in [−5, 5] plus Kanten), Revisionswechsel. Goldens unverändert in Debug und Release.
+- **Nächster Schritt:** C3 – Opak: Gitter und Meshes auf der GPU (erste Shader, `prepare`/`record`).

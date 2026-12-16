@@ -39,4 +39,4 @@ pub use scene::{DrawItem, DrawList, Scene3d, SceneGrid};
 pub use sprite::{Sprite, Vertex};
 pub use texture::Texture;
 pub use textures::Textures;
-pub use view::View;
+pub use view::{SUB_PIXEL, View, project_sub};
