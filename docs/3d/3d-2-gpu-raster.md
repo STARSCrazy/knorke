@@ -1,6 +1,6 @@
 # Schritt 3D-2: `knorke-render3d` – GPU-Raster ohne Licht
 
-Stand: 2026-12-16 (C0–C4 erledigt, Rest Entwurf) · Bezug: ADR 0021, `docs/3d/3d-1-szenenmodell.md`, Plan 17.14
+Stand: 2026-12-16 (C0–C5 erledigt, Rest Entwurf) · Bezug: ADR 0021, `docs/3d/3d-1-szenenmodell.md`, Plan 17.14
 
 ## Befunde
 
@@ -183,3 +183,13 @@ Kein MSL, macOS bleibt in 3D-2 außen vor.
 - **Partikel:** Die Emitter liegen jetzt in der Szene (`Scene3d::emitters`, `Emitters` mit `create`/`set`/`destroy`; die Renderer-API leitet weiter, wie bei den Backdrops in C0), und `Emitters::particles` ist die eine Erzeugung für beide Renderer (Höchstzahl je Emitter, Wetter nicht unter Dächern). `particle_rect` legt das Pixelrechteck fest, ebenfalls für beide. Die GPU zeichnet jedes Rechteck als zwei Dreiecke auf Pixelkanten mit der Tiefe near/z der Mitte (`scene3d_particle.vert/.frag`), Textur geklemmt, Alpha < 128 = Loch, Farbe = Texel × Tönung; das Bildbudget `PARTICLE_BUDGET` zählt wie auf der CPU jedes übergebene Teilchen. Opak ist nur Schnee; Funken, Rauch und Regen sind transparent und kommen mit C6. Im Vergleichstest zwei Schnee-Emitter (einfarbig und mit Textur mit Löchern): Ausreißer unverändert (höchstens 0,33 %).
 - **Abweichungen vom Plan:** kein eigener Partikel-Vertex-Shader mit Instanzen; ein Teilchen = sechs Ecken aus einem Puffer wie die Quads. Die Himmelsfärbung (`Options::lighting`) und `Look::sky` fehlen, weil sie zum Licht gehören.
 - **Nächster Schritt:** C5 – Vergleich über die Golden-Szenen, `RASTER3D` festlegen, Post-Kette.
+
+## Umsetzung (C5, 2026-12-16)
+
+- **Golden-Vergleich** (`images.rs`, Modul `gpu_goldens`, Test `goldens_on_the_gpu`): 20 Goldens ohne Licht, Palette und Konturen werden als Szene des Renderers plus `DrawList` nachgebaut, aus denselben Bausteinen wie die CPU-Tests (`common::figures`, `common::pyramid`, Kameras und Tür-Wände als Funktionen). Die CPU zeichnet die Liste zuerst und muss das Golden **exakt** treffen; damit ist belegt, dass beide Renderer dasselbe Bild bekommen. Danach zeichnet die GPU, ihr HDR-Bild wird zurückgelesen und auf der CPU kodiert. Im Vergleich: plain_front, look_up_turn, anim_frame1, inside_room, ramp, scroll_t0/t1, backdrop_layers (3 Blickrichtungen), die sieben Tür-Streifen, door_swing_100, two_sided_wall, storey_hole_up.
+- **Nicht im Vergleich:** `backdrop_behind_geometry`, weil das Golden Konturen zeichnet (3D-3).
+- **Post-Kette:** `plain_front` einmal über `PostRenderer` (neutrale Einstellungen, nächster Nachbar, gleiche Größe, RGBA8-Ziel, das der Pass nach sRGB kodiert). Das Ergebnis ist pixelgleich zum Weg „zurücklesen und auf der CPU kodieren“.
+- **`ParityBudget::RASTER3D`** (in `knorke-contract-tests`): Toleranz 2, 4000 ppm (0,4 %), keine harte Grenze unter 255. Gemessen (RX 6700 XT, Vulkan und D3D12 gleich, 2026-12-16): Ausreißer höchstens 0,18 % in den Goldens (look_up_turn 29, ramp 27, door_swing_100 23 von 16 000 Pixeln) und 0,33 % im Vergleichstest (look_up_turn). Backdrop-Layer und fünf Tür-Streifen sind bitgleich. Die Ausreißer sind Einzelpixel an Texelkanten, darum bis zum vollen Texelkontrast.
+- **Befund: ein Renderer pro Szene.** Der erste Lauf zeigte alle Türen auf der GPU geschlossen (7–9 % Ausreißer): ein `Renderer3d` zeichnete nacheinander drei frisch gebaute Szenen, deren Gitter dieselben Handles und Säulen-Revisionen haben, und behielt die alten Chunks. Das steht jetzt im Rustdoc von `Renderer3d`; der Test nimmt pro Szene einen Renderer. Der Lauf zeigt zugleich, dass der Vergleich echte Fehler findet.
+- **Gemeinsame Testhilfe:** `tests/common/render3d.rs` (HDR-Ziel, zeichnen, zurücklesen, kodieren) für `images.rs` und `gpu_scene3d_parity.rs`.
+- **Nächster Schritt:** C6 – Transparenz.

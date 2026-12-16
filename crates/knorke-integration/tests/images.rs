@@ -61,15 +61,24 @@ fn plain_front() {
     );
 }
 
-#[test]
-fn look_up_and_turn() {
-    let cam = Camera {
+fn look_up_cam() -> Camera {
+    Camera {
         yaw: 0.8,
         pitch: 0.4,
         position: Vec3::new(2.0, 0.5, 4.5),
         ..common::camera()
-    };
-    render("look_up_turn", Options::default(), false, cam, 0.0);
+    }
+}
+
+#[test]
+fn look_up_and_turn() {
+    render(
+        "look_up_turn",
+        Options::default(),
+        false,
+        look_up_cam(),
+        0.0,
+    );
 }
 
 #[test]
@@ -223,12 +232,21 @@ fn anim_helpers() {
 /// Inside the roofed room: walls must end exactly at the ceiling.
 #[test]
 fn inside_room() {
-    let cam = Camera {
+    render(
+        "inside_room",
+        Options::default(),
+        false,
+        inside_room_cam(),
+        0.0,
+    );
+}
+
+fn inside_room_cam() -> Camera {
+    Camera {
         position: Vec3::new(3.5, 0.5, 3.4),
         pitch: 0.3,
         ..common::camera()
-    };
-    render("inside_room", Options::default(), false, cam, 0.0);
+    }
 }
 
 #[test]
@@ -1385,12 +1403,17 @@ fn shadow_cache_follows_changes() {
     );
 }
 
-/// Courtyard with the wall textured by `wall` (unlit), rendered at `time`.
-fn render_wall_at(s: &mut common::Scene, wall: i32, time: f64) -> Vec<u8> {
+/// Textures both sides of the courtyard wall with `wall`.
+fn set_yard_wall(s: &mut common::Scene, wall: i32) {
     for x in 3..6 {
         s.grid.cell_mut(x, 4).unwrap().walls[grid::NORTH].texture = wall;
         s.grid.cell_mut(x, 3).unwrap().walls[grid::SOUTH].texture = wall;
     }
+}
+
+/// Courtyard with the wall textured by `wall` (unlit), rendered at `time`.
+fn render_wall_at(s: &mut common::Scene, wall: i32, time: f64) -> Vec<u8> {
+    set_yard_wall(s, wall);
     s.renderer.set_time(time);
     let r = &mut s.renderer;
     r.begin(&yard_camera());
@@ -2166,6 +2189,15 @@ fn negative_light_stays_dark() {
     }
 }
 
+fn ramp_cam() -> Camera {
+    Camera {
+        position: Vec3::new(3.2, 1.6, 5.9),
+        yaw: -0.1,
+        pitch: -0.45,
+        ..common::camera()
+    }
+}
+
 /// The default scene with a ramp in the yard leading up to a raised cell, plus a sloped ceiling indoors.
 fn ramp_scene() -> common::Scene {
     let mut s = common::scene(W, H);
@@ -2186,13 +2218,7 @@ fn ramp_scene() -> common::Scene {
 #[test]
 fn ramp_golden() {
     let mut s = ramp_scene();
-    let cam = Camera {
-        position: Vec3::new(3.2, 1.6, 5.9),
-        yaw: -0.1,
-        pitch: -0.45,
-        ..common::camera()
-    };
-    common::render(&mut s, &cam, 0.0);
+    common::render(&mut s, &ramp_cam(), 0.0);
     check("ramp", s.renderer.rgba());
     // Lit courtyard: a ramp up to a raised block, a diagonal slope beside it, sun shadows on the slopes.
     let mut l = courtyard(false);
@@ -3136,6 +3162,17 @@ fn door_side_cam() -> Camera {
 }
 
 fn render_door(w: usize, h: usize, wall: Wall, cam: &Camera, opts: Options) -> Vec<u8> {
+    let mut s = door_with(w, h, wall);
+    s.renderer.options = opts;
+    let r = &mut s.renderer;
+    r.begin(cam);
+    r.draw_grid(&s.grid);
+    r.end();
+    r.rgba().to_vec()
+}
+
+/// [`door_scene`] with `wall` in the doorway; texture -2 means the frame, leaf texture -2 the leaf.
+fn door_with(w: usize, h: usize, wall: Wall) -> common::Scene {
     let (mut s, frame, leaf) = door_scene(w, h);
     let wall = Wall {
         texture: if wall.texture == -2 {
@@ -3151,12 +3188,7 @@ fn render_door(w: usize, h: usize, wall: Wall, cam: &Camera, opts: Options) -> V
         ..wall
     };
     s.grid.cell_mut(2, 3).unwrap().walls[grid::NORTH] = wall;
-    s.renderer.options = opts;
-    let r = &mut s.renderer;
-    r.begin(cam);
-    r.draw_grid(&s.grid);
-    r.end();
-    r.rgba().to_vec()
+    s
 }
 
 /// Panels of `pw` x H side by side with 2-pixel dark gaps, into one W x H image.
@@ -3195,41 +3227,38 @@ fn door_strip(mode: grid::DoorMode, cam: &Camera, angle: f32) -> Vec<u8> {
     panels(&list, DOOR_PW)
 }
 
+/// The door strips: name, mode and camera; each strip shows the openings 0, 0.5 and 1 at 90 degrees.
+fn door_strips() -> [(&'static str, grid::DoorMode, Camera); 7] {
+    let (front, side) = (door_front_cam(), door_side_cam());
+    [
+        ("door_up", grid::DoorMode::Up, front),
+        ("door_slide_left", grid::DoorMode::SlideLeft, front),
+        ("door_slide_right", grid::DoorMode::SlideRight, front),
+        ("door_swing_left", grid::DoorMode::SwingLeft, front),
+        ("door_swing_right", grid::DoorMode::SwingRight, front),
+        ("door_swing_left_side", grid::DoorMode::SwingLeft, side),
+        ("door_swing_right_side", grid::DoorMode::SwingRight, side),
+    ]
+}
+
+/// Panel width of `door_swing_100` and `two_sided_wall`.
+const WIDE_PW: usize = 79;
+
+/// The door of `door_swing_100`: swung 100 degrees, fully open; seen from the front and the side.
+fn door_100() -> Wall {
+    door_wall(-2, -2, grid::DoorMode::SwingLeft, 1.0, 100.0)
+}
+
 #[test]
 fn door_modes_goldens() {
-    let modes = [
-        ("door_up", grid::DoorMode::Up),
-        ("door_slide_left", grid::DoorMode::SlideLeft),
-        ("door_slide_right", grid::DoorMode::SlideRight),
-        ("door_swing_left", grid::DoorMode::SwingLeft),
-        ("door_swing_right", grid::DoorMode::SwingRight),
-    ];
-    for (name, mode) in modes {
-        check(name, &door_strip(mode, &door_front_cam(), 90.0));
+    for (name, mode, cam) in door_strips() {
+        check(name, &door_strip(mode, &cam, 90.0));
     }
-    check(
-        "door_swing_left_side",
-        &door_strip(grid::DoorMode::SwingLeft, &door_side_cam(), 90.0),
-    );
-    check(
-        "door_swing_right_side",
-        &door_strip(grid::DoorMode::SwingRight, &door_side_cam(), 90.0),
-    );
-    // 100 degrees, fully open, front and side view
-    let pw = 79;
     let list: Vec<Vec<u8>> = [door_front_cam(), door_side_cam()]
         .iter()
-        .map(|c| {
-            render_door(
-                pw,
-                H,
-                door_wall(-2, -2, grid::DoorMode::SwingLeft, 1.0, 100.0),
-                c,
-                Options::default(),
-            )
-        })
+        .map(|c| render_door(WIDE_PW, H, door_100(), c, Options::default()))
         .collect();
-    check("door_swing_100", &panels(&list, pw));
+    check("door_swing_100", &panels(&list, WIDE_PW));
 }
 
 /// Open 0 is the same image for every mode; the leaf of a closed door fills the frame's hole.
@@ -3305,24 +3334,31 @@ fn closed_doors_look_the_same() {
 }
 
 /// A wall with back_texture seen from behind is the same image as a wall set on the neighbour cell.
-#[test]
-fn two_sided_wall() {
-    let back_cam = Camera {
-        position: Vec3::new(2.5, 0.5, 1.1),
-        yaw: std::f32::consts::PI,
-        ..common::camera()
-    };
+/// The wall of `two_sided_wall` (the leaf texture on both sides) and the camera behind it.
+fn two_sided() -> (Wall, Camera) {
     let leaf = 9; // leaf_texture() in door_scene: asymmetric, shows mirroring
     let two = Wall {
         texture: leaf,
         back_texture: leaf,
         ..Wall::default()
     };
-    let front = render_door(79, H, two, &door_front_cam(), Options::default());
-    let back = render_door(79, H, two, &back_cam, Options::default());
+    let back_cam = Camera {
+        position: Vec3::new(2.5, 0.5, 1.1),
+        yaw: std::f32::consts::PI,
+        ..common::camera()
+    };
+    (two, back_cam)
+}
+
+#[test]
+fn two_sided_wall() {
+    let (two, back_cam) = two_sided();
+    let leaf = two.texture;
+    let front = render_door(WIDE_PW, H, two, &door_front_cam(), Options::default());
+    let back = render_door(WIDE_PW, H, two, &back_cam, Options::default());
     check(
         "two_sided_wall",
-        &panels(&[front.clone(), back.clone()], 79),
+        &panels(&[front.clone(), back.clone()], WIDE_PW),
     );
     // reference: the old way, a second wall on the neighbour cell (2, 2) facing south (same light there)
     let (mut s, _, _) = door_scene(79, H);
@@ -3604,22 +3640,29 @@ fn render_layers(cam: &Camera, opts: Options) -> Renderer {
     r
 }
 
+/// The views of the `backdrop_layers` goldens.
+fn layer_cams() -> [(&'static str, Camera); 3] {
+    let cam = Camera::default();
+    [
+        ("backdrop_layers", cam),
+        ("backdrop_layers_pitch_up", Camera { pitch: 0.25, ..cam }),
+        (
+            "backdrop_layers_pitch_down",
+            Camera {
+                pitch: -0.3,
+                yaw: 0.4,
+                ..cam
+            },
+        ),
+    ]
+}
+
 #[test]
 fn backdrop_layers() {
     let cam = Camera::default();
-    let r = render_layers(&cam, Options::default());
-    check("backdrop_layers", r.rgba());
-    let up = render_layers(&Camera { pitch: 0.25, ..cam }, Options::default());
-    check("backdrop_layers_pitch_up", up.rgba());
-    let down = render_layers(
-        &Camera {
-            pitch: -0.3,
-            yaw: 0.4,
-            ..cam
-        },
-        Options::default(),
-    );
-    check("backdrop_layers_pitch_down", down.rgba());
+    for (name, c) in layer_cams() {
+        check(name, render_layers(&c, Options::default()).rgba());
+    }
     // nothing written into depth, nothing pickable
     let p = render_layers(
         &cam,
@@ -4183,7 +4226,17 @@ fn storey_render(
 /// above: its door-texture walls and stone ceiling, the brick-lined shaft between the two spans.
 #[test]
 fn storey_hole_up() {
-    let cam = Camera {
+    storey_render(
+        "storey_hole_up",
+        common::hole_rooms(),
+        &hole_up_cam(),
+        None,
+        1,
+    );
+}
+
+fn hole_up_cam() -> Camera {
+    Camera {
         position: Vec3::new(2.5, 0.4, 3.7),
         yaw: 0.0,
         pitch: 0.75,
@@ -4191,8 +4244,7 @@ fn storey_hole_up() {
         near: 0.05,
         shift_x: 0.0,
         shift_y: 0.0,
-    };
-    storey_render("storey_hole_up", common::hole_rooms(), &cam, None, 1);
+    }
 }
 
 /// A bridge over a street: from the street the slab (door texture on its edge, ceiling texture
@@ -4274,4 +4326,237 @@ fn storey_gable_house() {
         images[0] == images[1] && images[0] == images[2],
         "same image for 1, 2 and 8 threads"
     );
+}
+
+/// The goldens without light, palette or outlines drawn by the GPU 3D renderer (plan 3D-2 C5).
+/// Each golden is rebuilt as the renderer's scene plus a `DrawList`; the CPU draws the list
+/// first and must give the golden exactly, so both renderers see the same frame. The GPU
+/// picture is read back and encoded on the CPU (the raster alone), and `plain_front` once more
+/// through the post pass (the whole chain). Needs a Vulkan device and the packs of
+/// `cargo xtask shaders`; skips without them (a failure with `KNORKE_REQUIRE_GPU=1`).
+#[cfg(feature = "gpu")]
+mod gpu_goldens {
+    use super::*;
+    use knorke_contract_tests::parity::{ParityBudget, ParityReport, compare_rgba8};
+    use knorke_gpu::CommandBuffer;
+    use knorke_gpu::sys::gpu::{
+        SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
+    };
+    use knorke_gpu::test_support::{gpu_required, on_each_backend, read_texture, texture};
+    use knorke_post::pass::{PostFrame, PostRenderer};
+    use knorke_post::settings::{Filter, OutputSettings, PostSettings};
+    use knorke_render::camera::View;
+    use knorke_render::{DrawItem, DrawList, Mesh, MeshDraw, SceneGrid};
+    use knorke_render3d::{Frame3d, Options3d, Renderer3d};
+
+    use common::render3d::{draw, draw_hdr, hdr_target};
+
+    /// One picture: a renderer with its scene, the list drawn from it, camera and time.
+    struct Shot {
+        r: Renderer,
+        list: DrawList,
+        cam: Camera,
+        time: f64,
+    }
+
+    /// The grid of `s` into its renderer's scene and a list drawing it; with `full` also the
+    /// figures and the pyramid of `common::render`.
+    fn shot(mut s: common::Scene, full: bool, cam: Camera, time: f64) -> Shot {
+        let figures = common::figures(&s, time);
+        let scene = s.renderer.scene_mut();
+        let mut list = DrawList::new();
+        list.push(DrawItem::Grid(
+            scene.grids.insert(SceneGrid::new(s.grid.clone())),
+        ));
+        if full {
+            for f in figures {
+                list.push(DrawItem::Sprite(f));
+            }
+            let pyramid = scene.meshes.insert(Mesh::new(&common::pyramid()));
+            list.push(DrawItem::Mesh(pyramid, MeshDraw::new(s.stone, 1.0, true)));
+        }
+        Shot {
+            r: s.renderer,
+            list,
+            cam,
+            time,
+        }
+    }
+
+    /// The comparable goldens: name, panel width (`W` = one picture) and the panels' shots.
+    fn goldens() -> Vec<(&'static str, usize, Vec<Shot>)> {
+        let full = |s, cam, time| vec![shot(s, true, cam, time)];
+        let front = common::camera();
+        let mut v = vec![
+            ("plain_front", W, full(common::scene(W, H), front, 0.0)),
+            (
+                "look_up_turn",
+                W,
+                full(common::scene(W, H), look_up_cam(), 0.0),
+            ),
+            ("anim_frame1", W, full(common::scene(W, H), front, 0.3)),
+            (
+                "inside_room",
+                W,
+                full(common::scene(W, H), inside_room_cam(), 0.0),
+            ),
+            ("ramp", W, full(ramp_scene(), ramp_cam(), 0.0)),
+        ];
+        for (name, time) in [("scroll_t0", 0.0), ("scroll_t1", 1.0)] {
+            let mut s = courtyard(true);
+            let wall = s.renderer.add_texture(common::bricks());
+            assert!(s.renderer.set_texture_scroll(wall, 0.25, 0.125));
+            set_yard_wall(&mut s, wall);
+            v.push((name, W, vec![shot(s, false, yard_camera(), time)]));
+        }
+        for (name, cam) in layer_cams() {
+            let mut r = Renderer::new(W, H).unwrap();
+            add_layers(&mut r);
+            let list = DrawList::new();
+            v.push((
+                name,
+                W,
+                vec![Shot {
+                    r,
+                    list,
+                    cam,
+                    time: 0.0,
+                }],
+            ));
+        }
+        let door = |pw, wall, cam| shot(door_with(pw, H, wall), false, cam, 0.0);
+        for (name, mode, cam) in door_strips() {
+            let shots =
+                [0.0, 0.5, 1.0].map(|open| door(DOOR_PW, door_wall(-2, -2, mode, open, 90.0), cam));
+            v.push((name, DOOR_PW, shots.into()));
+        }
+        let (front, side) = (door_front_cam(), door_side_cam());
+        let swing = [front, side].map(|cam| door(WIDE_PW, door_100(), cam));
+        v.push(("door_swing_100", WIDE_PW, swing.into()));
+        let (two, back) = two_sided();
+        let sides = [front, back].map(|cam| door(WIDE_PW, two, cam));
+        v.push(("two_sided_wall", WIDE_PW, sides.into()));
+        let mut s = common::scene(W, H);
+        s.grid = common::hole_rooms();
+        v.push((
+            "storey_hole_up",
+            W,
+            vec![shot(s, false, hole_up_cam(), 0.0)],
+        ));
+        v
+    }
+
+    /// The pictures of `pw`-wide panels as one `W` x `H` image (one panel of `W` as it is).
+    fn compose(mut list: Vec<Vec<u8>>, pw: usize) -> Vec<u8> {
+        if pw == W {
+            list.remove(0)
+        } else {
+            panels(&list, pw)
+        }
+    }
+
+    /// `plain_front`'s HDR picture through the post pass with neutral settings (no exposure,
+    /// tone curve, grade or bloom; nearest filter at the same size) into an 8-bit target that
+    /// the pass encodes to sRGB.
+    fn post_chain(gpu: knorke_gpu::Gpu<'_>, packs: &knorke_gpu::ShaderPacks) -> Vec<u8> {
+        let front = common::camera();
+        let mut s = shot(common::scene(W, H), true, front, 0.0);
+        s.r.begin(&s.cam); // the scene's sync point
+        let mut r3 = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+        let hdr = hdr_target(gpu, W, H);
+        let frame = Frame3d {
+            scene: s.r.scene(),
+            list: &s.list,
+            view: View::new(&s.cam, W, H, s.r.options.snap),
+            time: s.time,
+            options: Options3d::default(),
+        };
+        draw_hdr(gpu, &mut r3, &frame, &hdr);
+        let out = texture(
+            gpu,
+            (W as u32, H as u32),
+            SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
+            SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
+            None,
+        );
+        let settings = PostSettings {
+            output: OutputSettings {
+                filter: Filter::Nearest,
+                ..OutputSettings::default()
+            },
+            ..PostSettings::default()
+        };
+        let post_frame = PostFrame {
+            hdr: hdr.texture_ref(),
+            overlay: None,
+            target: out.texture_ref(),
+            shockwaves: None,
+        };
+        let mut post = PostRenderer::new(gpu, packs.clone()).expect("post renderer");
+        let prepared = post.prepare(&post_frame, &settings).expect("post prepare");
+        let mut cmd = CommandBuffer::acquire(gpu.device()).unwrap();
+        post.record(&mut cmd, &post_frame, &settings, prepared)
+            .expect("post record");
+        cmd.submit_and_wait().unwrap();
+        let mut px = read_texture(gpu, out.texture_ref());
+        for p in px.as_chunks_mut::<4>().0 {
+            p[3] = 255;
+        }
+        px
+    }
+
+    #[test]
+    fn goldens_on_the_gpu() {
+        let budget = ParityBudget::RASTER3D;
+        let runs = on_each_backend(|gpu, packs| {
+            let mut reports: Vec<(&str, ParityReport)> = Vec::new();
+            for (name, pw, shots) in goldens() {
+                let target = hdr_target(gpu, pw, H);
+                let (mut cpu, mut got) = (Vec::new(), Vec::new());
+                for mut s in shots {
+                    // each panel is its own scene: one renderer each
+                    let mut r3 = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+                    s.r.set_time(s.time);
+                    s.r.begin(&s.cam);
+                    s.r.draw_list(&s.list);
+                    s.r.end();
+                    cpu.push(s.r.rgba().to_vec());
+                    let frame = Frame3d {
+                        scene: s.r.scene(),
+                        list: &s.list,
+                        view: View::new(&s.cam, pw, H, s.r.options.snap),
+                        time: s.time,
+                        options: Options3d::default(),
+                    };
+                    got.push(draw(gpu, &mut r3, &frame, &target));
+                }
+                // the list draws the golden on the CPU: both renderers get the same frame
+                let want = compose(cpu, pw);
+                check(name, &want);
+                let got = compose(got, pw);
+                if std::env::var_os("KNORKE_SAVE").is_some() {
+                    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+                    common::save_png(&dir.join(format!("r3d_{name}.png")), W, H, &got, 3);
+                }
+                let report = compare_rgba8(&got, &want, W as u32, H as u32, &[], &budget);
+                reports.push((name, report.expect("same size")));
+            }
+            let post = post_chain(gpu, packs);
+            let plain = common::golden("plain_front");
+            let report = compare_rgba8(&post, &plain, W as u32, H as u32, &[], &budget);
+            reports.push(("plain_front (post)", report.expect("same size")));
+            for (name, r) in &reports {
+                eprintln!("{}: {name}: {r:?}", gpu.device().adapter().driver);
+            }
+            reports
+                .into_iter()
+                .filter(|(_, r)| !r.within(&budget))
+                .map(|(name, r)| format!("{name}: {r:?}"))
+                .collect::<Vec<_>>()
+        });
+        assert!(!runs.is_empty() || !gpu_required(), "no backend ran");
+        for (backend, over) in ["vulkan", "d3d12"].iter().zip(&runs) {
+            assert!(over.is_empty(), "{backend}: over RASTER3D: {over:#?}");
+        }
+    }
 }

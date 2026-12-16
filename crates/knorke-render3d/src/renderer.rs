@@ -262,6 +262,10 @@ enum Upload {
 }
 
 /// The GPU 3D renderer: draws a [`Frame3d`] as the CPU renderer does without light.
+///
+/// One renderer belongs to one scene: it keeps GPU copies of grid chunks and meshes by handle and
+/// revision, and another `Scene3d` can repeat both, so its frames would show the stale copies.
+/// Draw another scene with another renderer.
 pub struct Renderer3d<'d> {
     gpu: Gpu<'d>,
     shaders: ShaderLibrary<'d>,

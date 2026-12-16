@@ -2,6 +2,9 @@
 //! a raised platform, an open courtyard with sky, sprites and a mesh.
 #![allow(dead_code)]
 
+#[cfg(feature = "gpu")]
+pub(crate) mod render3d;
+
 use knorke_integration::pixel::prelude::*;
 
 pub(crate) fn checker(w: usize, h: usize, a: [u8; 3], b: [u8; 3], cells: usize) -> Texture {
@@ -192,38 +195,38 @@ pub(crate) fn camera() -> Camera {
     }
 }
 
-/// Render the whole scene once.
-pub(crate) fn render(s: &mut Scene, cam: &Camera, time: f64) {
-    let r = &mut s.renderer;
-    r.begin(cam);
-    r.draw_grid(&s.grid);
+/// The two figures of [`render`] at `time`: one in the room, one partly behind the platform step
+/// (tests occlusion).
+pub(crate) fn figures(s: &Scene, time: f64) -> [Sprite; 2] {
     let f = anim_frame(time, 4.0, 2) as usize;
-    r.draw_sprite(&Sprite {
-        position: Vec3::new(2.5, 0.0, 3.2),
+    let figure = |position, texture, flags| Sprite {
+        position,
         width: 0.4,
         height: 0.8,
-        texture: s.figure[f],
-        flags: renderer::SPRITE_BILLBOARD,
+        texture,
+        flags,
         yaw: 0.0,
         light: 0.8,
         tag: 0,
         alpha: 1.0,
         blend: BLEND_NONE,
-    });
-    // A sprite partly behind the platform step: tests occlusion.
-    r.draw_sprite(&Sprite {
-        position: Vec3::new(4.6, 0.0, 1.6),
-        width: 0.4,
-        height: 0.8,
-        texture: s.figure[1 - f],
-        flags: renderer::SPRITE_BILLBOARD | renderer::SPRITE_FLIP_X,
-        yaw: 0.0,
-        light: 0.8,
-        tag: 0,
-        alpha: 1.0,
-        blend: BLEND_NONE,
-    });
-    // A pyramid mesh in the yard.
+    };
+    [
+        figure(
+            Vec3::new(2.5, 0.0, 3.2),
+            s.figure[f],
+            renderer::SPRITE_BILLBOARD,
+        ),
+        figure(
+            Vec3::new(4.6, 0.0, 1.6),
+            s.figure[1 - f],
+            renderer::SPRITE_BILLBOARD | renderer::SPRITE_FLIP_X,
+        ),
+    ]
+}
+
+/// The pyramid of [`render`] in the yard, drawn with `s.stone`, light 1 and back faces culled.
+pub(crate) fn pyramid() -> Vec<Vertex> {
     let (cx, cz, b, hgt) = (4.2f32, 4.3f32, 0.3f32, 0.6f32);
     let apex = Vertex {
         x: cx,
@@ -254,7 +257,19 @@ pub(crate) fn render(s: &mut Scene, cam: &Camera, time: f64) {
             v: 1.0,
         });
     }
-    r.draw_triangles(&tris, s.stone, 1.0, true);
+    tris
+}
+
+/// Render the whole scene once.
+pub(crate) fn render(s: &mut Scene, cam: &Camera, time: f64) {
+    let figures = figures(s, time);
+    let r = &mut s.renderer;
+    r.begin(cam);
+    r.draw_grid(&s.grid);
+    for f in &figures {
+        r.draw_sprite(f);
+    }
+    r.draw_triangles(&pyramid(), s.stone, 1.0, true);
     r.end();
 }
 
@@ -506,6 +521,23 @@ pub(crate) fn gable_house(roof: i32) -> GridMap {
 /// Size of every golden image.
 pub(crate) const W: usize = 160;
 pub(crate) const H: usize = 100;
+
+/// The reference `tests/golden/{name}.ppm` (`W` x `H`) as RGBA, alpha 255.
+pub(crate) fn golden(name: &str) -> Vec<u8> {
+    let path = golden_dir().join(format!("{name}.ppm"));
+    let ppm = std::fs::read(&path).unwrap_or_else(|_| panic!("missing reference {path:?}"));
+    let header = format!("P6\n{W} {H}\n255\n");
+    assert!(
+        ppm.starts_with(header.as_bytes()),
+        "{name}: not a {W} x {H} PPM"
+    );
+    ppm[header.len()..]
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .flat_map(|p| [p[0], p[1], p[2], 255])
+        .collect()
+}
 
 fn golden_dir() -> std::path::PathBuf {
     std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))

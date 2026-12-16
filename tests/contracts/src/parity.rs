@@ -105,6 +105,17 @@ impl ParityBudget {
         max_outlier_ppm: 10_000,
         hard_limit: 255,
     };
+
+    /// The GPU 3D raster (`knorke-render3d`) against the CPU renderer without light (plan
+    /// 3D-2). Measured on the RX 6700 XT, Vulkan and D3D12 (2026-12-16) over 20 goldens and the
+    /// six views of `gpu_scene3d_parity.rs`: at most 0.33 % of the pixels above 2, single pixels
+    /// at texel edges where the hardware's barycentrics pick the neighbouring texel, so up to a
+    /// full texel contrast. Tolerance 2, 4000 ppm (0.4 %), no hard limit below 255.
+    pub const RASTER3D: Self = Self {
+        tolerance: 2,
+        max_outlier_ppm: 4000,
+        hard_limit: 255,
+    };
 }
 
 /// Result of [`compare_rgba8`].
