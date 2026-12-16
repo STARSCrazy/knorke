@@ -13,6 +13,7 @@ use crate::backdrop::Backdrops;
 use crate::grid::GridMap;
 use crate::grid_mesh::GridMesh;
 use crate::mesh::{Mesh, MeshDraw};
+use crate::particles::Emitters;
 use crate::sprite::Sprite;
 use crate::textures::Textures;
 
@@ -50,6 +51,8 @@ pub struct Scene3d {
     pub meshes: Slots<Mesh>,
     /// Backdrops and the legacy sky (texture ids checked against `textures`).
     pub backdrops: Backdrops,
+    /// Persistent particle emitters, drawn by [`DrawItem::Emitters`].
+    pub emitters: Emitters,
 }
 
 impl Scene3d {
@@ -76,7 +79,7 @@ pub enum DrawItem {
     Mesh(Handle<Mesh>, MeshDraw),
     /// A sprite.
     Sprite(Sprite),
-    /// The renderer's persistent emitters, with the grid that keeps rain and snow outdoors.
+    /// The scene's emitters, with the grid that keeps rain and snow outdoors.
     Emitters(Option<Handle<SceneGrid>>),
 }
 

@@ -9,6 +9,13 @@
 //! pixel as the CPU does changes nothing). The plan's start value of 0.3 % is therefore raised
 //! to 0.5 % for now; C5 fixes `RASTER3D` from the golden scenes.
 //!
+//! C4 adds opaque sprites: the two figures of the image test scene (billboards, one mirrored,
+//! holes where texel alpha < 128), one turned by its yaw with the animated texture, one with the
+//! scrolling door texture. And backdrops: the legacy sky, an opaque band with holes, a scrolling
+//! band blended by alpha, an opaque and an additive spot, seen from outside the grid (two more
+//! cameras) and behind the geometry. And snow (the opaque particles; sparks, smoke and rain blend
+//! and follow with C6), solid and textured, kept out of the grid's roofed cells.
+//!
 //! Needs a Vulkan device and the packs of `cargo xtask shaders`; skips without them (a failure
 //! with `KNORKE_REQUIRE_GPU=1`).
 #![cfg(all(feature = "gpu", feature = "pixel"))]
@@ -23,10 +30,13 @@ use knorke_gpu::sys::gpu::{
     SDL_GPU_TEXTUREUSAGE_SAMPLER, SDL_GPUTextureUsageFlags,
 };
 use knorke_gpu::test_support::{gpu_required, half_to_f32, on_each_backend, read_texture, texture};
-use knorke_math::{det, linear_to_srgb};
+use knorke_math::{Srgba8, det, linear_to_srgb};
 use knorke_render::camera::View;
+use knorke_render::particles::{EMIT_SNOW, Emitter};
 use knorke_render::{
-    Camera, DrawItem, DrawList, Mesh, MeshDraw, RendererCore, Scene3d, SceneGrid, Vec3, Vertex,
+    BACKDROP_CLAMP_BOTTOM, BACKDROP_SPOT, BLEND_ADD, BLEND_ALPHA, BLEND_NONE, Backdrop, Camera,
+    DrawItem, DrawList, Mesh, MeshDraw, RendererCore, SPRITE_BILLBOARD, SPRITE_FLIP_X, Scene3d,
+    SceneGrid, Sprite, Vec3, Vertex,
 };
 use knorke_render3d::{Frame3d, Options3d, Renderer3d};
 
@@ -41,7 +51,7 @@ const W: usize = common::W;
 const H: usize = common::H;
 
 /// The image test scene (`common::scene`) as a `Scene3d`: its textures and grid, the pyramid of
-/// `common::render` as a mesh plus an open fan drawn from both sides, no sky, no sprites. The
+/// `common::render` as a mesh plus an open fan drawn from both sides, sprites, no sky. The
 /// platform side animates, the door scrolls.
 fn scene() -> (Scene3d, DrawList) {
     let s = common::scene(W, H);
@@ -53,6 +63,67 @@ fn scene() -> (Scene3d, DrawList) {
     let mut grid = s.grid.clone();
     grid.cell_mut(5, 1).unwrap().side_texture = anim;
     let g = scene.grids.insert(SceneGrid::new(grid));
+    let t = &scene.textures;
+    let b = &mut scene.backdrops;
+    b.set_sky(t, common::T_WALL, 3.0);
+    let layers = [
+        Backdrop {
+            texture: s.figure[0],
+            elevation: -4.0,
+            height: 18.0,
+            repeats: 9.0,
+            flags: BACKDROP_CLAMP_BOTTOM,
+            ..Backdrop::default()
+        },
+        Backdrop {
+            texture: common::T_DOOR,
+            azimuth: 30.0,
+            elevation: 12.0,
+            height: 14.0,
+            repeats: 5.0,
+            blend: BLEND_ALPHA,
+            alpha: 0.6,
+            ..Backdrop::default()
+        },
+        Backdrop {
+            kind: BACKDROP_SPOT,
+            texture: s.figure[1],
+            azimuth: 190.0,
+            elevation: 20.0,
+            size: 25.0,
+            ..Backdrop::default()
+        },
+        Backdrop {
+            kind: BACKDROP_SPOT,
+            texture: s.stone,
+            azimuth: 165.0,
+            elevation: 14.0,
+            size: 10.0,
+            order: 1,
+            blend: BLEND_ADD,
+            alpha: 0.5,
+            ..Backdrop::default()
+        },
+    ];
+    for l in layers {
+        b.create(t, l).expect("valid backdrop");
+    }
+    let snow = |position, texture, seed| Emitter {
+        kind: EMIT_SNOW,
+        position,
+        box_size: Vec3::new(8.0, 3.0, 8.0),
+        rate: 300.0,
+        speed: 0.0,
+        size: 0.06,
+        color: Srgba8::rgb(0xe0, 0xe8, 0xff),
+        texture,
+        wind: [0.3, 0.1],
+        seed,
+    };
+    scene.emitters.create(snow(Vec3::new(3.5, 1.2, 7.5), -1, 3));
+    scene
+        .emitters
+        .create(snow(Vec3::new(4.0, 1.2, 8.5), s.figure[0], 4));
 
     let (cx, cz, b, hgt) = (4.2f32, 4.3f32, 0.3f32, 0.6f32);
     let apex = Vertex {
@@ -124,6 +195,41 @@ fn scene() -> (Scene3d, DrawList) {
         fan,
         MeshDraw::new(common::T_WALL, 0.7, false),
     ));
+    let sprite = |position, texture, flags, yaw| {
+        DrawItem::Sprite(Sprite {
+            position,
+            width: 0.4,
+            height: 0.8,
+            texture,
+            flags,
+            yaw,
+            light: 0.8,
+            tag: 0,
+            alpha: 1.0,
+            blend: BLEND_NONE,
+        })
+    };
+    list.push(sprite(
+        Vec3::new(2.5, 0.0, 3.2),
+        s.figure[0],
+        SPRITE_BILLBOARD,
+        0.0,
+    ));
+    list.push(sprite(
+        Vec3::new(4.6, 0.0, 1.6),
+        s.figure[1],
+        SPRITE_BILLBOARD | SPRITE_FLIP_X,
+        0.0,
+    ));
+    list.push(sprite(Vec3::new(3.3, 0.1, 2.4), anim, 0, 0.6));
+    list.push(DrawItem::Mesh(pyramid, MeshDraw::new(s.stone, 0.5, true)));
+    list.push(sprite(
+        Vec3::new(1.6, 0.0, 2.2),
+        common::T_DOOR,
+        SPRITE_FLIP_X,
+        -2.4,
+    ));
+    list.push(DrawItem::Emitters(Some(g)));
     (scene, list)
 }
 
@@ -151,7 +257,7 @@ fn encode(hdr: &[u8]) -> Vec<u8> {
         .collect()
 }
 
-fn cameras() -> [(&'static str, Camera, f64); 4] {
+fn cameras() -> [(&'static str, Camera, f64); 6] {
     let front = common::camera();
     [
         ("plain_front", front, 0.0),
@@ -183,6 +289,28 @@ fn cameras() -> [(&'static str, Camera, f64); 4] {
                 ..front
             },
             1.3,
+        ),
+        // outside the grid looking away from it: backdrops only
+        (
+            "backdrop_away",
+            Camera {
+                yaw: std::f32::consts::PI,
+                pitch: 0.25,
+                position: Vec3::new(3.5, 0.6, 9.0),
+                ..front
+            },
+            0.4,
+        ),
+        // back at the grid from outside: backdrops behind the geometry
+        (
+            "backdrop_behind",
+            Camera {
+                yaw: 0.3,
+                pitch: 0.1,
+                position: Vec3::new(4.0, 0.8, 11.0),
+                ..front
+            },
+            2.2,
         ),
     ]
 }

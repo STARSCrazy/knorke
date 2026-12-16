@@ -12,6 +12,14 @@ struct SurfaceOut
     float4 position : SV_Position;
 };
 
+// Rounds half away from zero, exactly as Rust's f32::round (HLSL's round leaves halves to the implementation).
+float RoundAway(float x)
+{
+    precise float t = trunc(x);
+    precise float frac = x - t; // exact
+    return abs(frac) >= 0.5 ? t + sign(x) : t;
+}
+
 // Fragment programs include only the varyings.
 #ifndef SCENE3D_FRAGMENT
 
@@ -25,14 +33,6 @@ cbuffer View : register(b0, space1)
     float4 Proj;    // cx, cy, focal, near (pixels)
     float4 Target;  // width, height (pixels), unused
 };
-
-// Rounds half away from zero, exactly as Rust's f32::round (HLSL's round leaves halves to the implementation).
-float RoundAway(float x)
-{
-    precise float t = trunc(x);
-    precise float frac = x - t; // exact
-    return abs(frac) >= 0.5 ? t + sign(x) : t;
-}
 
 // View space of a world point: x right, y up, z depth (View::to_view, dot products left to right).
 float3 ToView(float3 world)

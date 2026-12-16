@@ -1,6 +1,7 @@
 //! Contract: the GPU 3D renderer (`knorke-render3d`, 3D-2 C3) allocates nothing on the heap in
 //! the steady state: once warm, `Renderer3d::prepare` and `record` of a scene that did not change
-//! make no Rust allocation (ADR 0006), also while the frame time moves animation and scroll.
+//! make no Rust allocation (ADR 0006), also while the frame time moves animation, scroll and the
+//! particles of an emitter (whose count changes a little from frame to frame).
 //! Command buffer acquire and submit are the host's and stay outside.
 //!
 //! Needs the feature `gpu` of this crate, a Vulkan device and the shader pack of
@@ -16,9 +17,12 @@ use knorke_gpu::sys::gpu::{
     SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
 };
 use knorke_gpu::test_support::{texture, with_shader_packs};
+use knorke_math::Srgba8;
 use knorke_render::camera::View;
+use knorke_render::particles::{EMIT_SNOW, Emitter};
 use knorke_render::{
-    Camera, DrawItem, DrawList, GridMap, Mesh, MeshDraw, Scene3d, SceneGrid, Texture, Vec3, Vertex,
+    BLEND_NONE, Camera, DrawItem, DrawList, GridMap, Mesh, MeshDraw, SPRITE_BILLBOARD, Scene3d,
+    SceneGrid, Sprite, Texture, Vec3, Vertex,
 };
 use knorke_render3d::{Frame3d, Options3d, Renderer3d};
 
@@ -36,6 +40,19 @@ fn steady_state_render3d_allocates_nothing() {
         let b = scene.textures.add(Texture::from_rgba(8, 8, &px).unwrap());
         let anim = scene.textures.add_anim(&[a, b], 3.0);
         scene.textures.set_scroll(b, 0.5, 0.0);
+        scene.backdrops.set_sky(&scene.textures, anim, 2.0);
+        scene.emitters.create(Emitter {
+            kind: EMIT_SNOW,
+            position: Vec3::new(6.0, 1.0, 6.0),
+            box_size: Vec3::new(6.0, 2.0, 6.0),
+            rate: 200.0,
+            speed: 0.0,
+            size: 0.05,
+            color: Srgba8::WHITE,
+            texture: -1,
+            wind: [0.0, 0.0],
+            seed: 1,
+        });
         let mut g = GridMap::new(12, 12, 1.0);
         for (i, c) in g.cells_mut().iter_mut().enumerate() {
             c.floor_texture = if i % 2 == 0 { anim } else { b };
@@ -56,6 +73,20 @@ fn steady_state_render3d_allocates_nothing() {
         let mut list = DrawList::new();
         list.push(DrawItem::Grid(grid));
         list.push(DrawItem::Mesh(mesh, MeshDraw::new(b, 0.9, false)));
+        list.push(DrawItem::Emitters(Some(grid)));
+        // the sprite faces are written anew every frame
+        list.push(DrawItem::Sprite(Sprite {
+            position: Vec3::new(6.0, 0.0, 6.0),
+            width: 0.5,
+            height: 1.0,
+            texture: anim,
+            flags: SPRITE_BILLBOARD,
+            yaw: 0.0,
+            light: 1.0,
+            tag: 0,
+            alpha: 1.0,
+            blend: BLEND_NONE,
+        }));
 
         let target = texture(
             gpu,

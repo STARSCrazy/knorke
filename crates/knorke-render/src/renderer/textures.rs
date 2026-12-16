@@ -210,9 +210,26 @@ impl Renderer {
         self.core.draw_mesh(&self.scene.textures, mesh, d);
     }
 
-    /// Draws the persistent emitters (see [`RendererCore::draw_emitters`]).
+    /// Creates a persistent emitter in the scene; ids are never reused. Drawn by
+    /// [`draw_emitters`](Self::draw_emitters).
+    pub fn create_emitter(&mut self, e: Emitter) -> u32 {
+        self.scene.emitters.create(e)
+    }
+
+    /// Replaces an emitter and keeps its id; false for an unknown or destroyed id.
+    pub fn set_emitter(&mut self, id: u32, e: Emitter) -> bool {
+        self.scene.emitters.set(id, e)
+    }
+
+    /// Removes an emitter; false for an unknown or destroyed id.
+    pub fn destroy_emitter(&mut self, id: u32) -> bool {
+        self.scene.emitters.destroy(id)
+    }
+
+    /// Draws the scene's emitters (see [`RendererCore::draw_emitters`]).
     pub fn draw_emitters(&mut self, grid: Option<&GridMap>) {
-        self.core.draw_emitters(&self.scene.textures, grid);
+        self.core
+            .draw_emitters(&self.scene.emitters, &self.scene.textures, grid);
     }
 
     /// Draws a particle list (see [`RendererCore::draw_particles`]).
@@ -270,7 +287,7 @@ impl RendererCore {
             DrawItem::Sprite(s) => self.draw_sprite(store, &s),
             DrawItem::Emitters(grid) => {
                 let grid = grid.and_then(|h| scene.grids.get(h)).map(|g| &g.map);
-                self.draw_emitters(store, grid);
+                self.draw_emitters(&scene.emitters, store, grid);
             }
         }
     }

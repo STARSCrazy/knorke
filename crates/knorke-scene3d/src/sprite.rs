@@ -1,6 +1,9 @@
 //! Sprites and mesh vertices.
 
-use knorke_math::Vec3;
+use knorke_math::{Vec3, Vec3Ext};
+
+use crate::grid::{Part, Quad};
+use crate::view::View;
 
 /// [`Sprite::flags`]: turn towards the camera.
 pub const SPRITE_BILLBOARD: u32 = 1;
@@ -33,6 +36,42 @@ pub struct Sprite {
     /// BLEND_NONE (opaque, default), BLEND_ALPHA or BLEND_ADD. Transparent sprites cast no shadow
     /// and are not pickable.
     pub blend: i32,
+}
+
+impl Sprite {
+    /// The sprite's face for `view`: a billboard turns to the camera, otherwise it faces `yaw`.
+    /// Corners top-left, top-right, bottom-right, bottom-left; the texture is clamped.
+    pub fn quad(&self, view: &View) -> Quad {
+        let (right, normal) = if self.flags & SPRITE_BILLBOARD != 0 {
+            (
+                view.flat_right,
+                Vec3::new(-view.forward.x, 0.0, -view.forward.z).normalized(),
+            )
+        } else {
+            let (sy, cy) = self.yaw.sin_cos();
+            // Facing direction for yaw 0 is +z (south): the sprite looks at a viewer standing south of it.
+            (Vec3::new(cy, 0.0, sy), Vec3::new(-sy, 0.0, cy))
+        };
+        let hw = right * (self.width * 0.5);
+        let base = self.position;
+        let top = Vec3::new(0.0, self.height, 0.0);
+        let (u0, u1) = if self.flags & SPRITE_FLIP_X != 0 {
+            (1.0, 0.0)
+        } else {
+            (0.0, 1.0)
+        };
+        Quad {
+            corners: [base - hw + top, base + hw + top, base + hw, base - hw],
+            uv: [[u0, 0.0], [u1, 0.0], [u1, 1.0], [u0, 1.0]],
+            texture: self.texture,
+            light: self.light,
+            normal,
+            wrap: false,
+            side: -1,
+            alpha: 1.0,
+            part: Part::WALL,
+        }
+    }
 }
 
 /// Mesh vertex.

@@ -1,4 +1,4 @@
-// Opaque grid quads (3D-2 C3): six vertices per quad, split [0,1,2] [0,2,3] as the CPU's draw_quad. The quad's
+// Opaque grid quads (3D-2 C3) and sprite faces (C4): six vertices per quad, split [0,1,2] [0,2,3] as the CPU's draw_quad. The quad's
 // texture id is resolved through the frame's material table (animation frame, scroll offset), so a chunk is not
 // uploaded again when only time moves.
 #include "scene3d.hlsli"
@@ -25,13 +25,15 @@ cbuffer GridDraw : register(b1, space1)
 {
     float4 Eye2;  // eye x and z (as View), farthest column distance drawn (infinity = no limit),
                   // number of materials (bits)
+    uint4 First;  // x: first quad of the draw (sprites share one buffer; SV_VertexID starts at 0 on every
+                  // backend only without a first vertex, so the offset comes here)
 };
 
 static const uint kCorner[6] = { 0u, 1u, 2u, 0u, 2u, 3u };
 
 SurfaceOut main(uint vertexId : SV_VertexID)
 {
-    GridQuad q = STORAGE_LOAD(GridQuad, Quads, vertexId / 6u);
+    GridQuad q = STORAGE_LOAD(GridQuad, Quads, First.x + vertexId / 6u);
     uint corner = kCorner[vertexId % 6u];
     SurfaceOut o;
     uint tex = asuint(q.m.y);
