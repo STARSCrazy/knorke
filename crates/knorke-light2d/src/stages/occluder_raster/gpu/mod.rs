@@ -49,6 +49,8 @@ const fn program(vertex: &'static str, fragment: &'static str) -> ProgramDesc {
         }),
         more: &[],
         primitive: SDL_GPU_PRIMITIVETYPE_TRIANGLELIST,
+        cull: knorke_gpu::Cull::None,
+        depth: None,
     }
 }
 

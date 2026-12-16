@@ -1,6 +1,6 @@
 # Schritt 3D-2: `knorke-render3d` – GPU-Raster ohne Licht
 
-Stand: 2026-12-16 (C0 erledigt, Rest Entwurf) · Bezug: ADR 0021, `docs/3d/3d-1-szenenmodell.md`, Plan 17.14
+Stand: 2026-12-16 (C0, C1 erledigt, Rest Entwurf) · Bezug: ADR 0021, `docs/3d/3d-1-szenenmodell.md`, Plan 17.14
 
 ## Befunde
 
@@ -147,4 +147,11 @@ Kein MSL, macOS bleibt in 3D-2 außen vor.
 - **Säulen-Revision:** schon in 3D-1 C3 (`GridMesh::column_revision`).
 - **`LitRenderer::last_frame` entfällt.** Der Vergleichstest (C5) baut seine Szenen direkt als `Scene3d` + `DrawList` und zeichnet sie mit beiden Renderern. Ein Mitschnitt der Sofort-API wäre zusätzlicher Code ohne zweiten Nutzer.
 - **Prüfung:** Goldens (darunter `backdrop_layers*`, `backdrop_behind_geometry`) unverändert.
-- **Nächster Schritt:** C1 – Tiefe und Cull in `knorke-gpu`.
+
+## Umsetzung (C1, 2026-12-16)
+
+- **`ProgramDesc`** hat `cull: Cull` (`None`, `Back`, `Front`; Vorderseite = gegen den Uhrzeigersinn auf dem Bildschirm) und `depth: Option<DepthState>` (Format, Vergleich, Schreiben). `ProgramDesc::new` setzt `Cull::None` und keine Tiefe, also das bisherige Verhalten. Die Pipeline übernimmt Cull-Modus, Tiefentest und Tiefenformat.
+- **`Texture::depth_target(gpu, w, h, format)`** prüft mit `SDL_GPUTextureSupportsFormat`, ob das Gerät das Format als Tiefenziel kann; sonst `knorke.gpu.texture.unsupported_format` (`TEXTURE_UNSUPPORTED`).
+- **`CommandBuffer::render_pass_with_depth(targets, DepthTarget { texture, clear, store })`**: `clear: Some(d)` leert auf `d` (Reverse-Z: 0 = fern), `None` lädt. Ein Pass merkt sich sein Tiefenformat; `bind_pipeline` lehnt Pipelines mit anderem Tiefenformat ab (`RECORD_TARGET_MISMATCH`), auch Tiefen-Pipelines in Pässen ohne Tiefe und umgekehrt.
+- **Prüfung** (GPU-Test `depth_test_and_cull_decide_what_is_drawn`, RX 6700 XT, Vulkan/SPIR-V, 2026-12-16): Vollbild-Dreieck auf Tiefe 0 gegen geleerte Tiefe 0,5: `LESS` zeichnet, `GREATER` nicht; falsche Pass-Art wird abgelehnt; das Dreieck ist im Uhrzeigersinn, also Rückseite: `Cull::Back` blendet es aus, `None` und `Front` zeichnen es; ein Farbformat als Tiefenziel liefert `TEXTURE_UNSUPPORTED`. Alle GPU-Tests von `knorke-gpu`, `knorke-light2d` und `knorke-post` grün.
+- **Nächster Schritt:** C2 – Crate-Gerüst `knorke-render3d`, Projektion, Texel-Pool.

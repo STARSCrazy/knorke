@@ -53,6 +53,8 @@ pub const MEDIUM_MAP_PROGRAMS: [ProgramDesc; 3] = [
         }),
         more: &[],
         primitive: SDL_GPU_PRIMITIVETYPE_POINTLIST,
+        cull: knorke_gpu::Cull::None,
+        depth: None,
     },
     ProgramDesc {
         vertex: "medium_world_top.vert",
@@ -61,6 +63,8 @@ pub const MEDIUM_MAP_PROGRAMS: [ProgramDesc; 3] = [
         second: None,
         more: &[],
         primitive: SDL_GPU_PRIMITIVETYPE_POINTLIST,
+        cull: knorke_gpu::Cull::None,
+        depth: None,
     },
     ProgramDesc::new(
         "fullscreen.vert",

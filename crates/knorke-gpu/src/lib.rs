@@ -90,7 +90,7 @@ pub use handle::{
 };
 #[cfg(feature = "sdl")]
 pub use record::{
-    ColorTarget, CommandBuffer, CopyPass, Load, MAX_COLOR_TARGETS, MAX_SAMPLERS,
+    ColorTarget, CommandBuffer, CopyPass, DepthTarget, Load, MAX_COLOR_TARGETS, MAX_SAMPLERS,
     MAX_STORAGE_BUFFERS, MAX_STORAGE_TEXTURES, MAX_UNIFORMS, PipelineRef, RECORD_FAILED,
     RECORD_NOT_BOUND, RECORD_OUT_OF_RANGE, RECORD_TARGET_MISMATCH, RECORD_USAGE,
     RECORD_WRONG_DEVICE, RenderPass, TextureRegion,
@@ -99,8 +99,8 @@ pub use record::{
 pub use render_target::{RENDER_TARGET_CREATE_FAILED, RENDER_TARGET_ZERO_SIZE, RenderTarget};
 #[cfg(feature = "sdl")]
 pub use resource::{
-    BufferRef, DOWNLOAD_FAILED, DownloadBuffer, SamplerRef, TEXTURE_CREATE_FAILED, Texture,
-    TextureDesc, TextureRef,
+    BufferRef, DOWNLOAD_FAILED, DownloadBuffer, SamplerRef, TEXTURE_CREATE_FAILED,
+    TEXTURE_UNSUPPORTED, Texture, TextureDesc, TextureRef,
 };
 #[cfg(feature = "sdl")]
 pub use samplers::{Filter, SAMPLER_CREATE_FAILED, Samplers};
@@ -114,8 +114,8 @@ pub use upload::{
 pub use binding::{BINDING_MISMATCH, Bindings, SamplerBinding, StageBindings, check_bindings};
 #[cfg(feature = "sdl")]
 pub use pipeline_cache::{
-    Blend, PIPELINE_CREATE_FAILED, PIPELINE_STAGE_MISMATCH, PipelineCache, ProgramDesc,
-    ProgramIndex, SecondTarget, blend_state,
+    Blend, Cull, DepthState, PIPELINE_CREATE_FAILED, PIPELINE_STAGE_MISMATCH, PipelineCache,
+    ProgramDesc, ProgramIndex, SecondTarget, blend_state,
 };
 #[cfg(feature = "sdl")]
 pub use shader_library::{
