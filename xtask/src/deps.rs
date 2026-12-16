@@ -41,6 +41,7 @@ const RULES: &[Rule] = &[
             "knorke-post",
             "knorke-audio",
             "knorke-audio-sdl",
+            "knorke-music",
             "knorke-runtime",
             "knorke-scene",
             "knorke-integration",
@@ -172,6 +173,21 @@ const RULES: &[Rule] = &[
         ],
         through: &[],
         why: "knorke-audio is a device-free mixer on knorke-math only (plus the optional, dependency-free OPL emulator oplon); device, thread and queue are the host's (ADR 0020)",
+    },
+    // ADR 0041: sample music renders into host buffers like the mixer; no device, no engine module.
+    Rule {
+        from: &["knorke-music"],
+        to: &["*"],
+        except: &[
+            "knorke-music",
+            "knorke-math",
+            "knorke-types",
+            "bytemuck",
+            "mint",
+            "libm",
+        ],
+        through: &[],
+        why: "knorke-music is a device-free sampler, SFZ/MIDI loader and sequencer on knorke-math and knorke-types only; no other engine module, no audio crate, no decoder dependency (ADR 0041)",
     },
     // ADR 0020: the host side of audio knows no engine crate beyond the mixer.
     Rule {
@@ -309,6 +325,7 @@ const RULES: &[Rule] = &[
             "knorke-gpu",
             "knorke-audio",
             "knorke-audio-sdl",
+            "knorke-music",
             "knorke-scene",
             "knorke-integration",
         ],

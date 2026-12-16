@@ -269,3 +269,21 @@ Gleiche Aufgabe für alle Wege: 64×64-Raster, Häuser, drei Arbeitsstätten, Ta
 Beide Wege wählten dieselbe Lösung: ein Flussfeld je Zielpunkt statt Einzelsuche. Knorke lieferte es fertig (`knorke-navigation::FlowField`). Gefundene Lücke in Knorke: `FlowField::next` liefert `None` für „am Ziel“, „kein Weg“ und „steht auf gesperrtem Feld“. Gefundener Fallstrick: `usize` ist auf wasm32 32 Bit, `hash as usize % n` ergab im Browser eine andere Prüfsumme.
 
 **Bewertung.** Für eine Simulation dieser Größe ist der direkte Weg (A) etwa zehnmal schneller fertig und braucht ein Drittel des Codes. Die Laufzeit unterscheidet sich nicht spürbar, alle Wege bleiben weit unter dem Budget von 2 ms. Knorke bringt hier Bitgleichheit zwischen nativ und Browser und die Agenten-Werkzeuge (Replay, `verify`, `seek`, `minimize`). Genutzt wurden sie im Versuch nicht, weil kein Fehler zu suchen war. Grenzen: ein Lauf je Weg, Zeiten von Sprachmodellen hängen stark von Vorwissen ab, A hat die Regeländerung vorweggenommen, Browserdarstellung von A nicht automatisch geprüft (Playwright sperrt `file://`), kein zweites Spiel.
+
+## Musik-Probe 2026-12-16
+
+Worktree `sound-studio`, ADR 0041, Doku [`musik.md`](musik.md). MANNI-PC (i7-12700F), rustc 1.100, Release, 44,1 kHz, 96 Stimmen, Hall 0,15. Stücke aus `cargo run -p knorke-music --example demo_midi`, gerendert mit dem Beispiel `render`. Dateien in `D:\AIPC\knorke-samples\demos` (nicht im Repo).
+
+| Stück | Satz | geladen | Länge / Renderzeit | Rohspitze, Werte ≥ 1,0 | nach Normalisieren: Spitze, RMS, größter Sprung, größter Knick |
+|---|---|---|---|---|---|
+| `orchestra.mid` | VSCO 2 CE (7 Instrumente) | 28 Samples, 96 MiB, 0,2 s | 25,8 s / 0,31 s | 0,257, 0 | 0,900, 0,179, 0,187, 0,080 |
+| `rock.mid` | Karoryfer Schlagzeug, Bass, Gitarre | 256 Samples, 204 MiB, 1,3 s | 18,0 s / 0,32 s | 0,704, 0 | 0,900, 0,124, 0,721, 1,265 |
+| `orchestra.mid` | Salamander Grand Piano V3 (alle Kanäle) | 136 Samples, 724 MiB, 5,4 s | 24,0 s / 0,20 s | 0,312, 0 | 0,900, 0,073, 0,070, 0,015 |
+
+**Knackser.** Beim Orchester und Klavier sind Sprung und Knick klein, kein Knackser. Beim Rock kommen die großen Werte aus den Gitarren-Samples selbst: Karoryfer „green“ ist hart verzerrt aufgenommen (Originaldatei `hammer_a3_rr1.wav`: Spitze 1,0, Sprung bis 2,0, Schwerpunkt des Spektrums 9,7 kHz). Einzeln gerendert: Schlagzeug Knick 0,13, Bass 0,007, also sauber; Gitarre allein 1,0. Der Knick-Messwert taugt für verzerrte Instrumente nicht als Knackser-Anzeige.
+
+**Pegel.** Die erste Fassung von `rock.mid` übersteuerte roh (Spitze 1,515, 3465 Werte ≥ 1,0), weil die Gitarren-Samples etwa zehnmal mehr RMS haben als das Schlagzeug. Kanal-Lautstärken im Stück (CC7: Schlagzeug 127, Bass 120, Gitarren 46/52) gleichen das aus: RMS einzeln Schlagzeug 0,050, Bass 0,065, Gitarre 0,062, Mix ohne Übersteuern.
+
+**Bitgleichheit.** Zweimal gerendert, gleiche MD5 (`rock.wav` b676be91…). Debug und Release ergeben dieselbe Datei (`orchestra.wav` dfbec5f7…). Im Test `output_does_not_depend_on_buffer_size_and_repeats_exactly` gleiche Prüfsumme bei verschiedenen Puffergrößen.
+
+Gemessen, nicht angehört: Ob es musikalisch gut klingt, entscheidet Manuel beim Anhören.
