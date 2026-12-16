@@ -9,6 +9,10 @@
 //! pixel as the CPU does changes nothing). The plan's start value of 0.3 % is therefore raised
 //! to 0.5 % for now; C5 fixes `RASTER3D` from the golden scenes.
 //!
+//! C4 adds opaque sprites: the two figures of the image test scene (billboards, one mirrored,
+//! holes where texel alpha < 128), one turned by its yaw with the animated texture, one with the
+//! scrolling door texture.
+//!
 //! Needs a Vulkan device and the packs of `cargo xtask shaders`; skips without them (a failure
 //! with `KNORKE_REQUIRE_GPU=1`).
 #![cfg(all(feature = "gpu", feature = "pixel"))]
@@ -26,7 +30,8 @@ use knorke_gpu::test_support::{gpu_required, half_to_f32, on_each_backend, read_
 use knorke_math::{det, linear_to_srgb};
 use knorke_render::camera::View;
 use knorke_render::{
-    Camera, DrawItem, DrawList, Mesh, MeshDraw, RendererCore, Scene3d, SceneGrid, Vec3, Vertex,
+    BLEND_NONE, Camera, DrawItem, DrawList, Mesh, MeshDraw, RendererCore, SPRITE_BILLBOARD,
+    SPRITE_FLIP_X, Scene3d, SceneGrid, Sprite, Vec3, Vertex,
 };
 use knorke_render3d::{Frame3d, Options3d, Renderer3d};
 
@@ -41,7 +46,7 @@ const W: usize = common::W;
 const H: usize = common::H;
 
 /// The image test scene (`common::scene`) as a `Scene3d`: its textures and grid, the pyramid of
-/// `common::render` as a mesh plus an open fan drawn from both sides, no sky, no sprites. The
+/// `common::render` as a mesh plus an open fan drawn from both sides, sprites, no sky. The
 /// platform side animates, the door scrolls.
 fn scene() -> (Scene3d, DrawList) {
     let s = common::scene(W, H);
@@ -123,6 +128,40 @@ fn scene() -> (Scene3d, DrawList) {
     list.push(DrawItem::Mesh(
         fan,
         MeshDraw::new(common::T_WALL, 0.7, false),
+    ));
+    let sprite = |position, texture, flags, yaw| {
+        DrawItem::Sprite(Sprite {
+            position,
+            width: 0.4,
+            height: 0.8,
+            texture,
+            flags,
+            yaw,
+            light: 0.8,
+            tag: 0,
+            alpha: 1.0,
+            blend: BLEND_NONE,
+        })
+    };
+    list.push(sprite(
+        Vec3::new(2.5, 0.0, 3.2),
+        s.figure[0],
+        SPRITE_BILLBOARD,
+        0.0,
+    ));
+    list.push(sprite(
+        Vec3::new(4.6, 0.0, 1.6),
+        s.figure[1],
+        SPRITE_BILLBOARD | SPRITE_FLIP_X,
+        0.0,
+    ));
+    list.push(sprite(Vec3::new(3.3, 0.1, 2.4), anim, 0, 0.6));
+    list.push(DrawItem::Mesh(pyramid, MeshDraw::new(s.stone, 0.5, true)));
+    list.push(sprite(
+        Vec3::new(1.6, 0.0, 2.2),
+        common::T_DOOR,
+        SPRITE_FLIP_X,
+        -2.4,
     ));
     (scene, list)
 }

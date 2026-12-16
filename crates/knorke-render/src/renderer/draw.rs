@@ -221,35 +221,8 @@ impl RendererCore {
             return;
         }
         let Some(view) = self.view else { return };
-        let (right, normal) = if s.flags & SPRITE_BILLBOARD != 0 {
-            (
-                view.flat_right,
-                Vec3::new(-view.forward.x, 0.0, -view.forward.z).normalized(),
-            )
-        } else {
-            let (sy, cy) = s.yaw.sin_cos();
-            // Facing direction for yaw 0 is +z (south): the sprite looks at a viewer standing south of it.
-            (Vec3::new(cy, 0.0, sy), Vec3::new(-sy, 0.0, cy))
-        };
-        let hw = right * (s.width * 0.5);
+        let q = s.quad(&view);
         let base = s.position;
-        let top = Vec3::new(0.0, s.height, 0.0);
-        let (u0, u1) = if s.flags & SPRITE_FLIP_X != 0 {
-            (1.0, 0.0)
-        } else {
-            (0.0, 1.0)
-        };
-        let q = Quad {
-            corners: [base - hw + top, base + hw + top, base + hw, base - hw],
-            uv: [[u0, 0.0], [u1, 0.0], [u1, 1.0], [u0, 1.0]],
-            texture: s.texture,
-            light: s.light,
-            normal,
-            wrap: false,
-            side: -1,
-            alpha: 1.0,
-            part: Part::WALL,
-        };
         if let Some(b) = self.next_blend(s.blend, s.alpha) {
             self.record_see_through_sprite(store, s, &q, Some(b));
             self.draw_quad(store, &q, false, false, 0, Some(b));

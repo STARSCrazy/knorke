@@ -18,7 +18,8 @@ use knorke_gpu::sys::gpu::{
 use knorke_gpu::test_support::{texture, with_shader_packs};
 use knorke_render::camera::View;
 use knorke_render::{
-    Camera, DrawItem, DrawList, GridMap, Mesh, MeshDraw, Scene3d, SceneGrid, Texture, Vec3, Vertex,
+    BLEND_NONE, Camera, DrawItem, DrawList, GridMap, Mesh, MeshDraw, SPRITE_BILLBOARD, Scene3d,
+    SceneGrid, Sprite, Texture, Vec3, Vertex,
 };
 use knorke_render3d::{Frame3d, Options3d, Renderer3d};
 
@@ -56,6 +57,19 @@ fn steady_state_render3d_allocates_nothing() {
         let mut list = DrawList::new();
         list.push(DrawItem::Grid(grid));
         list.push(DrawItem::Mesh(mesh, MeshDraw::new(b, 0.9, false)));
+        // the sprite faces are written anew every frame
+        list.push(DrawItem::Sprite(Sprite {
+            position: Vec3::new(6.0, 0.0, 6.0),
+            width: 0.5,
+            height: 1.0,
+            texture: anim,
+            flags: SPRITE_BILLBOARD,
+            yaw: 0.0,
+            light: 1.0,
+            tag: 0,
+            alpha: 1.0,
+            blend: BLEND_NONE,
+        }));
 
         let target = texture(
             gpu,

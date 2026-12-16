@@ -8,8 +8,8 @@
 //! 2. [`Renderer3d::record`]: one copy pass with the uploads, one render pass with the draws in
 //!    list order. Never submits, presents or reads back.
 //!
-//! Drawn so far: grids and opaque meshes. Transparent quads and meshes (C6), sprites,
-//! particles and backdrops (C4) are skipped; the target is cleared to the background colour.
+//! Drawn so far: grids, opaque meshes and opaque sprites. Transparent quads, meshes and sprites
+//! (C6), particles and backdrops (C4) are skipped; the target is cleared to the background colour.
 
 use knorke_gpu::sys::gpu::{
     SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, SDL_GPU_COMPAREOP_GREATER,
@@ -27,7 +27,7 @@ use knorke_scene3d::scene::{DrawItem, DrawList, Scene3d, SceneGrid};
 use knorke_scene3d::view::View;
 use knorke_types::{BitSet, Diagnostic, DiagnosticCode, Handle, HandleMap, Revision};
 
-use crate::grid_chunks::{GridChunks, GridQuad};
+use crate::grid_chunks::{GridChunks, GridQuad, grid_quad};
 use crate::material::{Material, materials};
 use crate::pool::TexelPool;
 use crate::view::{ViewUniform, view_uniform};
@@ -50,6 +50,8 @@ pub const RENDER3D_STALE_GRID: DiagnosticCode = DiagnosticCode::new("knorke.rend
 const GRID: ProgramIndex = 0;
 const MESH_CULL: ProgramIndex = 1;
 const MESH: ProgramIndex = 2;
+/// Grid quads seen from both sides: sprites.
+const QUADS: ProgramIndex = 3;
 
 const DEPTH: Option<DepthState> = Some(DepthState {
     format: DEPTH_FORMAT,
@@ -59,7 +61,7 @@ const DEPTH: Option<DepthState> = Some(DepthState {
 
 /// The CPU's front faces are clockwise on screen, the GPU's counter-clockwise: culling the CPU's
 /// back faces is `Cull::Front` here.
-const PROGRAMS: [ProgramDesc; 3] = [
+const PROGRAMS: [ProgramDesc; 4] = [
     ProgramDesc {
         cull: Cull::Front,
         depth: DEPTH,
@@ -74,6 +76,11 @@ const PROGRAMS: [ProgramDesc; 3] = [
         cull: Cull::None,
         depth: DEPTH,
         ..ProgramDesc::new("scene3d_mesh.vert", "scene3d_surface.frag", Blend::Opaque)
+    },
+    ProgramDesc {
+        cull: Cull::None,
+        depth: DEPTH,
+        ..ProgramDesc::new("scene3d_grid.vert", "scene3d_surface.frag", Blend::Opaque)
     },
 ];
 
@@ -184,6 +191,10 @@ struct GpuMesh<'d> {
     vertices: u32,
 }
 
+/// The uniform of `scene3d_grid.vert`: eye x, eye z, farthest column distance, material count
+/// (bits); first quad (bits), unused.
+type GridParams = [f32; 8];
+
 /// One vertex as `scene3d_mesh.vert` reads it: (x, y, z, u), (v, unused).
 type MeshVertex = [[f32; 4]; 2];
 
@@ -193,9 +204,10 @@ enum Draw {
         grid: Handle<SceneGrid>,
         chunk: u32,
         vertices: u32,
-        /// eye x, eye z, farthest column distance, material count (bits)
-        params: [f32; 4],
+        params: GridParams,
     },
+    /// A run of sprites next to each other in the list, from the frame's sprite buffer.
+    Sprites { quads: u32, params: GridParams },
     Mesh {
         mesh: Handle<Mesh>,
         vertices: u32,
@@ -235,6 +247,9 @@ pub struct Renderer3d<'d> {
     stale: BitSet,
     quad_scratch: Vec<GridQuad>,
     vertex_scratch: Vec<MeshVertex>,
+    /// The frame's sprite faces, written whole every frame.
+    sprite_quads: Vec<GridQuad>,
+    sprites: Buffer<'d>,
     stats: Stats3d,
     /// Target format and size of the last prepare.
     target: Option<(SDL_GPUTextureFormat, u32, u32)>,
@@ -268,6 +283,8 @@ impl<'d> Renderer3d<'d> {
             stale: BitSet::default(),
             quad_scratch: Vec::new(),
             vertex_scratch: Vec::new(),
+            sprite_quads: Vec::new(),
+            sprites: Buffer::new(gpu, "sprites"),
             stats: Stats3d::default(),
             target: None,
         })
@@ -288,6 +305,7 @@ impl<'d> Renderer3d<'d> {
         self.target = None;
         self.draws.clear();
         self.uploads.clear();
+        self.sprite_quads.clear();
         self.stats = Stats3d::default();
         let (w, h, format) = (target.width(), target.height(), target.format());
         if w == 0 || h == 0 {
@@ -333,6 +351,10 @@ impl<'d> Renderer3d<'d> {
         self.meshes.retain_live(|h| scene.meshes.contains(h));
         let eye = frame.view.eye;
         let limit = frame.options.draw_distance;
+        let params = |farthest: f32, first: usize| -> GridParams {
+            let f = f32::from_bits(first as u32);
+            [eye.x, eye.z, farthest, material_count, f, 0.0, 0.0, 0.0]
+        };
         for item in frame.list.items() {
             match *item {
                 DrawItem::Grid(handle) => {
@@ -375,7 +397,7 @@ impl<'d> Renderer3d<'d> {
                                 grid: handle,
                                 chunk: chunk as u32,
                                 vertices: quads * 6,
-                                params: [eye.x, eye.z, farthest, material_count],
+                                params: params(farthest, 0),
                             });
                         }
                     }
@@ -407,9 +429,29 @@ impl<'d> Renderer3d<'d> {
                         cull: d.cull,
                     });
                 }
-                // sprites, particles: C4
-                DrawItem::Sprite(_) | DrawItem::Emitters(_) => {}
+                DrawItem::Sprite(s) => {
+                    // transparent sprites follow with C6; an unknown texture is culled in the
+                    // shader. Sprites have no draw distance (as on the CPU).
+                    if s.blend != BLEND_NONE {
+                        continue;
+                    }
+                    match self.draws.last_mut() {
+                        Some(Draw::Sprites { quads, .. }) => *quads += 1,
+                        _ => self.draws.push(Draw::Sprites {
+                            quads: 1,
+                            params: params(f32::INFINITY, self.sprite_quads.len()),
+                        }),
+                    }
+                    self.sprite_quads
+                        .push(grid_quad(&s.quad(&frame.view), [eye.x, eye.z]));
+                }
+                // particles: C4
+                DrawItem::Emitters(_) => {}
             }
+        }
+        if !self.sprite_quads.is_empty() {
+            self.sprites
+                .write(bytemuck::cast_slice(&self.sprite_quads))?;
         }
         self.stats.draws = self.draws.len() as u32;
         self.target = Some((format, w, h));
@@ -504,6 +546,9 @@ impl<'d> Renderer3d<'d> {
                 self.srgb_pending = false;
             }
             self.materials.upload(&mut copy)?;
+            if !self.sprite_quads.is_empty() {
+                self.sprites.upload(&mut copy)?;
+            }
             for u in &self.uploads {
                 match *u {
                     Upload::Chunk(g, c) => {
@@ -547,7 +592,11 @@ impl<'d> Renderer3d<'d> {
                     ref params,
                 } => {
                     let g = self.grids.get(grid).ok_or_else(|| not_prepared("a grid"))?;
-                    (GRID, g.buffers[chunk as usize].buffer()?, vertices, params)
+                    let b = g.buffers[chunk as usize].buffer()?;
+                    (GRID, b, vertices, &params[..])
+                }
+                Draw::Sprites { quads, ref params } => {
+                    (QUADS, self.sprites.buffer()?, quads * 6, &params[..])
                 }
                 Draw::Mesh {
                     mesh,
@@ -560,11 +609,11 @@ impl<'d> Renderer3d<'d> {
                         .get(mesh)
                         .ok_or_else(|| not_prepared("a mesh"))?;
                     let p = if cull { MESH_CULL } else { MESH };
-                    (p, m.buffer.buffer()?, vertices, params)
+                    (p, m.buffer.buffer()?, vertices, &params[..])
                 }
             };
             let grid_buffers = [buffer, materials];
-            let storage: &[BufferRef<'_>] = if program == GRID {
+            let storage: &[BufferRef<'_>] = if program == GRID || program == QUADS {
                 &grid_buffers
             } else {
                 &grid_buffers[..1]
@@ -574,7 +623,7 @@ impl<'d> Renderer3d<'d> {
                 &Bindings {
                     vertex: StageBindings {
                         storage_buffers: storage,
-                        uniforms: &[view, bytemuck::bytes_of(params)],
+                        uniforms: &[view, bytemuck::cast_slice(params)],
                         ..Default::default()
                     },
                     fragment: StageBindings {
