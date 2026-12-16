@@ -44,6 +44,7 @@ use crate::raster::{ClipVert, GBuffer, Material, NO_OWNER, Proj, draw_triangle};
 use crate::texture::Texture;
 use knorke_scene3d::grid_mesh::GridMesh;
 use knorke_scene3d::mesh::{Mesh, MeshDraw};
+use knorke_scene3d::scene::{DrawItem, DrawList, Scene3d};
 use knorke_scene3d::textures::Textures;
 
 /// Look switches. Every effect can be switched off on its own.

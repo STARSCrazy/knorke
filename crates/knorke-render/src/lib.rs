@@ -50,6 +50,7 @@ pub use grid::{Cell, DoorMode, GridMap, Part, Wall};
 pub use knorke_math::{Srgba8, Vec3};
 pub use knorke_scene3d::grid_mesh::GridMesh;
 pub use knorke_scene3d::mesh::{Mesh, MeshDraw};
+pub use knorke_scene3d::scene::{DrawItem, DrawList, Scene3d, SceneGrid};
 pub use pick::Pick;
 pub use renderer::{
     FrameLight, LightSamples, Options, ParticleLight, Renderer, RendererCore, SOLID_CASTER,

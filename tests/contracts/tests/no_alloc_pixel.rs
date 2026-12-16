@@ -102,7 +102,8 @@ fn steady_state_lit_frame_allocates_nothing() {
         leaf_top: 0.8,
         ..Wall::default()
     };
-    let mut mesh = GridMesh::new();
+    // the same grid in the scene, drawn from its cache through a draw list
+    let scene_grid = r.scene_mut().grids.insert(SceneGrid::new(g.clone()));
     // a small tent drawn from its cached normals
     let v = |x: f32, y: f32, z: f32| Vertex {
         x,
@@ -119,6 +120,8 @@ fn steady_state_lit_frame_allocates_nothing() {
         v(5.0, 0.0, 4.6),
         v(4.5, 0.8, 4.3),
     ]);
+    let tent = r.scene_mut().meshes.insert(tent);
+    let mut list = DrawList::new();
     let sprite = |alpha: f32, blend: i32, x: f32| Sprite {
         position: Vec3::new(x, 0.0, 4.5),
         width: 0.5,
@@ -138,14 +141,23 @@ fn steady_state_lit_frame_allocates_nothing() {
             ..Camera::default()
         };
         r.set_time(f64::from(f) / 30.0);
-        r.begin(&cam);
         // touching the cell marks its 3x3 neighbourhood for rebuild (a moving door allocates in
         // the light pass today, see docs/3d/3d-1-szenenmodell.md "Umsetzung")
-        g.cell_mut(1, 1).unwrap().walls[NORTH].open = 0.5;
-        mesh.refresh(&mut g);
-        r.draw_grid_mesh(&g, &mesh);
+        r.scene_mut()
+            .grids
+            .get_mut(scene_grid)
+            .unwrap()
+            .map
+            .cell_mut(1, 1)
+            .unwrap()
+            .walls[NORTH]
+            .open = 0.5;
+        r.begin(&cam);
+        list.clear();
+        list.push(DrawItem::Grid(scene_grid));
+        list.push(DrawItem::Mesh(tent, MeshDraw::new(wall, 1.0, false)));
+        r.draw_list(&list);
         r.draw_grid(&g);
-        r.draw_mesh(&tent, &MeshDraw::new(wall, 1.0, false));
         r.draw_sprite(&sprite(1.0, BLEND_NONE, 3.0));
         r.draw_sprite(&sprite(0.5, BLEND_ALPHA, 2.0));
         r.draw_emitters(Some(&g));
