@@ -7,7 +7,6 @@
 //! selection, per-pixel light) moved to `knorke-lighting`; the renderer hands it G-buffer
 //! columns ([`LightSamples`]) and takes one light value per sample back ([`FrameLight`]).
 
-mod backdrop;
 mod casters;
 mod draw;
 mod look;
@@ -214,7 +213,6 @@ pub struct RendererCore {
     /// Look switches.
     pub options: Options,
     palette: Option<Palette>,
-    sky: Option<(usize, f32)>,
     gbuf: GBuffer,
     view: Option<View>,
     rgba: Vec<u8>,
@@ -236,9 +234,6 @@ pub struct RendererCore {
     /// Persistent emitters by id (ids never reused); drawn in id order.
     emitters: std::collections::BTreeMap<u32, Emitter>,
     next_emitter: u32,
-    /// Persistent backdrops by id (ids never reused).
-    backdrops: std::collections::BTreeMap<u32, crate::backdrop::Backdrop>,
-    next_backdrop: u32,
     /// Between begin and end: draw calls that only add to the frame are accepted.
     frame_open: bool,
     /// Particles dropped so far this frame; `stats` of the last finished frame.
@@ -324,7 +319,6 @@ impl RendererCore {
             height,
             options: Options::default(),
             palette: None,
-            sky: None,
             gbuf: GBuffer::new(width, height),
             view: None,
             rgba: vec![0; n * 4],
@@ -340,8 +334,6 @@ impl RendererCore {
             particle_count: 0,
             emitters: std::collections::BTreeMap::new(),
             next_emitter: 0,
-            backdrops: std::collections::BTreeMap::new(),
-            next_backdrop: 0,
             frame_open: false,
             dropped_particles: 0,
             stats: Stats::default(),
@@ -550,8 +542,8 @@ impl RendererCore {
     }
 
     /// Finishes the frame without a light pass: fog, sky, palette, dithering, outlines.
-    pub fn end(&mut self, store: &Textures) {
-        self.end_lit(store, NO_LIGHT, &Serial);
+    pub fn end(&mut self, scene: &Scene3d) {
+        self.end_lit(scene, NO_LIGHT, &Serial);
     }
 
     /// Finishes the frame with the light values of a light pass over [`light_samples`]
@@ -561,7 +553,7 @@ impl RendererCore {
     /// [`light_samples`]: Self::light_samples
     pub fn end_lit<L: Column<[f32; 3]> + Sync, P: Column<[f32; 3]>>(
         &mut self,
-        store: &Textures,
+        scene: &Scene3d,
         light: FrameLight<L, P>,
         par: &impl Parallel,
     ) {
@@ -581,7 +573,8 @@ impl RendererCore {
         };
         let mut layers = std::mem::take(&mut self.layers);
         let mut layer_order = std::mem::take(&mut self.layer_order);
-        self.backdrop_layers(store, &view, &mut layers, &mut layer_order);
+        let store = &scene.textures;
+        (scene.backdrops).layers(store, self.time, &view, &mut layers, &mut layer_order);
         self.layer_order = layer_order;
         let ctx = Shade {
             view,

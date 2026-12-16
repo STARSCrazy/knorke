@@ -124,18 +124,31 @@ impl Renderer {
 
     /// Legacy sky: texture `texture` repeated `repeats` times around the horizon; -1 removes it.
     pub fn set_sky(&mut self, texture: i32, repeats: f32) {
-        self.core.set_sky(&self.scene.textures, texture, repeats);
+        let s = &mut self.scene;
+        s.backdrops.set_sky(&s.textures, texture, repeats);
     }
 
     /// New backdrop; its id (never reused), or None for an invalid backdrop (unknown kind or
     /// texture, band height <= 0, numbers not finite).
     pub fn create_backdrop(&mut self, b: crate::backdrop::Backdrop) -> Option<u32> {
-        self.core.create_backdrop(&self.scene.textures, b)
+        let s = &mut self.scene;
+        s.backdrops.create(&s.textures, b)
     }
 
     /// Changes a backdrop; false for an unknown id or an invalid backdrop (then nothing changes).
     pub fn set_backdrop(&mut self, id: u32, b: crate::backdrop::Backdrop) -> bool {
-        self.core.set_backdrop(&self.scene.textures, id, b)
+        let s = &mut self.scene;
+        s.backdrops.set(&s.textures, id, b)
+    }
+
+    /// Removes a backdrop; false for an unknown or destroyed id.
+    pub fn destroy_backdrop(&mut self, id: u32) -> bool {
+        self.scene.backdrops.destroy(id)
+    }
+
+    /// Backdrop `id`, if it exists.
+    pub fn backdrop(&self, id: u32) -> Option<crate::backdrop::Backdrop> {
+        self.scene.backdrops.get(id)
     }
 
     /// Starts a frame (see [`RendererCore::begin`]) after the scene's sync point
@@ -209,7 +222,7 @@ impl Renderer {
 
     /// Finishes the frame without a light pass (see [`RendererCore::end`]).
     pub fn end(&mut self) {
-        self.core.end(&self.scene.textures);
+        self.core.end(&self.scene);
     }
 
     /// Finishes the frame with the light values of a light pass (see [`RendererCore::end_lit`]).
@@ -218,7 +231,7 @@ impl Renderer {
         light: FrameLight<L, P>,
         par: &impl Parallel,
     ) {
-        self.core.end_lit(&self.scene.textures, light, par);
+        self.core.end_lit(&self.scene, light, par);
     }
 }
 
@@ -290,16 +303,6 @@ impl RendererCore {
             }
             None => false,
         }
-    }
-
-    /// Legacy sky: texture `texture` of `store` repeated `repeats` times around the horizon; -1
-    /// (or an unknown id) removes it.
-    pub fn set_sky(&mut self, store: &Textures, texture: i32, repeats: f32) {
-        self.sky = if texture >= 0 && (texture as usize) < store.len() {
-            Some((texture as usize, if repeats > 0.0 { repeats } else { 1.0 }))
-        } else {
-            None
-        };
     }
 }
 
