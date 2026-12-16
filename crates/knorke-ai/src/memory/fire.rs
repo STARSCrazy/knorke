@@ -1,7 +1,10 @@
 //! Shooting with a group: who stands in a line of fire, and one common target that a
 //! group keeps. Both come from the Syndicate autopilot (`revised/autopilot/autopilot.c`,
 //! `friend_in_line` and `squad_focus`, 2026-12-04), where a squad shot the person it had
-//! to protect and split up over several enemies before these rules.
+//! to protect and split up over several enemies before these rules. [`engage`] comes from
+//! the same autopilot (2026-12-16, `IN_FIRES_BACK` and `fire_blocked`): its agents walked
+//! up to enemies through their fire without a shot, and fired at enemies a level up who
+//! could not be hit.
 use super::Pos;
 use super::route::{Metric, distance};
 
@@ -72,6 +75,48 @@ pub fn focus_target(
     best.map(|(id, _)| id)
 }
 
+/// What the game says about one shot from a shooter at a target: what the shot would hit
+/// first. The host asks its own rules (walls, edges, levels, range) when it can; that is
+/// better than any guess in the AI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shot {
+    /// The shot reaches the target.
+    Hits,
+    /// Someone else stands in between: a friend or a bystander.
+    Other,
+    /// A wall, an edge or another level is in between, or the target is out of reach.
+    Blocked,
+}
+
+/// What a shooter should do about one hostile it could attack.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Engage {
+    /// Fire now; walking up is wrong.
+    Fire,
+    /// Fire is no use from here: walk up (or around) first.
+    CloseIn,
+    /// Both are fine; the game's own weights decide (closer shots may hit better).
+    Either,
+}
+
+/// Fire or close in on one hostile: in reach with a free shot, a target that fires back
+/// is shot at, because every step towards it is a step through its fire. One that does
+/// not fire back may also be walked up to. Out of reach, or with the shot blocked or
+/// going into someone else, the shooter closes in.
+///
+/// `distance` and `reach` in the same unit (the game's cells or world units). A free shot
+/// beyond `reach` counts as out of reach.
+pub fn engage(distance: u32, reach: u32, shot: Shot, fires_back: bool) -> Engage {
+    if distance > reach || shot != Shot::Hits {
+        return Engage::CloseIn;
+    }
+    if fires_back {
+        Engage::Fire
+    } else {
+        Engage::Either
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -122,5 +167,18 @@ mod tests {
         // The current one is gone: the nearest again.
         assert_eq!(focus_target(anchor, c, Some(5), Metric::Chebyshev), Some(3));
         assert_eq!(focus_target(anchor, [], Some(5), Metric::Chebyshev), None);
+    }
+
+    #[test]
+    fn engage_fires_at_who_fires_back_and_closes_in_otherwise() {
+        // In reach, free shot: fire at one who fires back, either at one who does not.
+        assert_eq!(engage(8, 11, Shot::Hits, true), Engage::Fire);
+        assert_eq!(engage(11, 11, Shot::Hits, true), Engage::Fire);
+        assert_eq!(engage(8, 11, Shot::Hits, false), Engage::Either);
+        // Out of reach, a wall or a level in between, or someone in the line: close in.
+        assert_eq!(engage(12, 11, Shot::Hits, true), Engage::CloseIn);
+        assert_eq!(engage(3, 11, Shot::Blocked, true), Engage::CloseIn);
+        assert_eq!(engage(3, 11, Shot::Other, true), Engage::CloseIn);
+        assert_eq!(engage(3, 11, Shot::Other, false), Engage::CloseIn);
     }
 }
