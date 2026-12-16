@@ -6,8 +6,8 @@
 //! animated and a scrolling texture). Measured (RX 6700 XT, Vulkan, 2026-12-16): at most 0.33 %
 //! of the pixels differ by more than 2, single pixels at texel edges where the GPU's
 //! barycentrics round a texture coordinate to the neighbouring texel (dividing u/z by 1/z per
-//! pixel as the CPU does changes nothing). The plan's start value of 0.3 % is therefore raised
-//! to 0.5 % for now; C5 fixes `RASTER3D` from the golden scenes.
+//! pixel as the CPU does changes nothing). C5 fixed `ParityBudget::RASTER3D` from this test and
+//! the goldens (`images.rs`, `goldens_on_the_gpu`): 0.4 %.
 //!
 //! C4 adds opaque sprites: the two figures of the image test scene (billboards, one mirrored,
 //! holes where texel alpha < 128), one turned by its yaw with the animated texture, one with the
@@ -25,12 +25,8 @@ mod common;
 
 use knorke_contract_tests::parity::{ParityBudget, compare_rgba8};
 use knorke_gpu::CommandBuffer;
-use knorke_gpu::sys::gpu::{
-    SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
-    SDL_GPU_TEXTUREUSAGE_SAMPLER, SDL_GPUTextureUsageFlags,
-};
-use knorke_gpu::test_support::{gpu_required, half_to_f32, on_each_backend, read_texture, texture};
-use knorke_math::{Srgba8, det, linear_to_srgb};
+use knorke_gpu::test_support::{gpu_required, on_each_backend, read_texture};
+use knorke_math::{Srgba8, det};
 use knorke_render::camera::View;
 use knorke_render::particles::{EMIT_SNOW, Emitter};
 use knorke_render::{
@@ -40,12 +36,7 @@ use knorke_render::{
 };
 use knorke_render3d::{Frame3d, Options3d, Renderer3d};
 
-/// Provisional budget of `RASTER3D` (see above): tolerance 2, 0.5 % outliers.
-const RASTER3D_START: ParityBudget = ParityBudget {
-    tolerance: 2,
-    max_outlier_ppm: 5000,
-    hard_limit: 255,
-};
+use common::render3d::{draw, encode, hdr_target};
 
 const W: usize = common::W;
 const H: usize = common::H;
@@ -242,21 +233,6 @@ fn cpu(scene: &Scene3d, list: &DrawList, cam: &Camera, time: f64) -> Vec<u8> {
     r.rgba().to_vec()
 }
 
-/// RGBA16F linear to RGBA8 sRGB, alpha 255 (the CPU picture has no alpha).
-fn encode(hdr: &[u8]) -> Vec<u8> {
-    hdr.as_chunks::<8>()
-        .0
-        .iter()
-        .flat_map(|px| {
-            let c = |i: usize| {
-                let v = half_to_f32(u16::from_le_bytes([px[2 * i], px[2 * i + 1]]));
-                (linear_to_srgb(v).clamp(0.0, 1.0) * 255.0).round() as u8
-            };
-            [c(0), c(1), c(2), 255]
-        })
-        .collect()
-}
-
 fn cameras() -> [(&'static str, Camera, f64); 6] {
     let front = common::camera();
     [
@@ -320,16 +296,7 @@ fn opaque_grids_and_meshes_match_the_cpu() {
     // Vulkan, then D3D12 (storage buffers are bound differently there, `storage.hlsli`)
     let runs = on_each_backend(|gpu, packs| {
         let (scene, list) = scene();
-        let usage = SDL_GPUTextureUsageFlags(
-            SDL_GPU_TEXTUREUSAGE_COLOR_TARGET.0 | SDL_GPU_TEXTUREUSAGE_SAMPLER.0,
-        );
-        let target = texture(
-            gpu,
-            (W as u32, H as u32),
-            SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
-            usage,
-            None,
-        );
+        let target = hdr_target(gpu, W, H);
         let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
         let mut over = Vec::new();
         for (i, (name, cam, time)) in cameras().into_iter().enumerate() {
@@ -340,7 +307,7 @@ fn opaque_grids_and_meshes_match_the_cpu() {
                 time,
                 options: Options3d::default(),
             };
-            r.prepare(&frame, target.texture_ref()).expect("prepare");
+            let got = draw(gpu, &mut r, &frame, &target);
             let stats = r.stats();
             if i == 0 {
                 assert_eq!(
@@ -352,12 +319,15 @@ fn opaque_grids_and_meshes_match_the_cpu() {
                 // the scene did not change: animation and scroll need no upload
                 assert_eq!((stats.chunk_uploads, stats.mesh_uploads), (0, 0), "{name}");
             }
-            let mut cmd = CommandBuffer::acquire(gpu.device()).unwrap();
-            r.record(&mut cmd, target.texture_ref()).expect("record");
-            cmd.submit_and_wait().unwrap();
-            let got = encode(&read_texture(gpu, target.texture_ref()));
             let want = cpu(&scene, &list, &cam, time);
-            let report = compare_rgba8(&got, &want, W as u32, H as u32, &[], &RASTER3D_START);
+            let report = compare_rgba8(
+                &got,
+                &want,
+                W as u32,
+                H as u32,
+                &[],
+                &ParityBudget::RASTER3D,
+            );
             eprintln!("{}: {name}: {report:?}", gpu.device().adapter().driver);
             if std::env::var_os("KNORKE_SAVE").is_some() {
                 let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
@@ -365,7 +335,7 @@ fn opaque_grids_and_meshes_match_the_cpu() {
                 common::save_png(&dir.join(format!("r3d_{name}_cpu.png")), W, H, &want, 3);
             }
             let report = report.expect("same size");
-            if !report.within(&RASTER3D_START) {
+            if !report.within(&ParityBudget::RASTER3D) {
                 over.push(format!("{name}: {report:?}"));
             }
         }
@@ -392,16 +362,7 @@ fn high_res_shots() {
             .unwrap_or_else(|| env!("CARGO_TARGET_TMPDIR").into());
         let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
         for (w, h) in [(1920usize, 1080usize), (3840, 2160)] {
-            let usage = SDL_GPUTextureUsageFlags(
-                SDL_GPU_TEXTUREUSAGE_COLOR_TARGET.0 | SDL_GPU_TEXTUREUSAGE_SAMPLER.0,
-            );
-            let target = texture(
-                gpu,
-                (w as u32, h as u32),
-                SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
-                usage,
-                None,
-            );
+            let target = hdr_target(gpu, w, h);
             for (name, cam, time) in cameras().into_iter().take(3) {
                 let cam = Camera { fov_y: 75.0, ..cam };
                 let frame = Frame3d {
