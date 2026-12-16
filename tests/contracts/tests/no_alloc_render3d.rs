@@ -37,6 +37,7 @@ fn steady_state_render3d_allocates_nothing() {
         let b = scene.textures.add(Texture::from_rgba(8, 8, &px).unwrap());
         let anim = scene.textures.add_anim(&[a, b], 3.0);
         scene.textures.set_scroll(b, 0.5, 0.0);
+        scene.backdrops.set_sky(&scene.textures, anim, 2.0);
         let mut g = GridMap::new(12, 12, 1.0);
         for (i, c) in g.cells_mut().iter_mut().enumerate() {
             c.floor_texture = if i % 2 == 0 { anim } else { b };

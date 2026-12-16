@@ -8,11 +8,12 @@
 //! 2. [`Renderer3d::record`]: one copy pass with the uploads, one render pass with the draws in
 //!    list order. Never submits, presents or reads back.
 //!
-//! Drawn so far: grids, opaque meshes and opaque sprites. Transparent quads, meshes and sprites
-//! (C6), particles and backdrops (C4) are skipped; the target is cleared to the background colour.
+//! Drawn so far: the backdrop (sky and background layers, a full-screen pass first), grids,
+//! opaque meshes and opaque sprites. Transparent quads, meshes and sprites (C6) and particles
+//! (C4) are skipped.
 
 use knorke_gpu::sys::gpu::{
-    SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, SDL_GPU_COMPAREOP_GREATER,
+    SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, SDL_GPU_COMPAREOP_ALWAYS, SDL_GPU_COMPAREOP_GREATER,
     SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPUTextureFormat,
 };
 use knorke_gpu::{
@@ -21,12 +22,14 @@ use knorke_gpu::{
     Texture, TextureRef, UploadBuffer,
 };
 use knorke_math::{Srgba8, bytemuck};
+use knorke_scene3d::backdrop::Layer;
 use knorke_scene3d::blend::BLEND_NONE;
 use knorke_scene3d::mesh::Mesh;
 use knorke_scene3d::scene::{DrawItem, DrawList, Scene3d, SceneGrid};
 use knorke_scene3d::view::View;
 use knorke_types::{BitSet, Diagnostic, DiagnosticCode, Handle, HandleMap, Revision};
 
+use crate::backdrop::{BackLayer, back_layers};
 use crate::grid_chunks::{GridChunks, GridQuad, grid_quad};
 use crate::material::{Material, materials};
 use crate::pool::TexelPool;
@@ -52,6 +55,7 @@ const MESH_CULL: ProgramIndex = 1;
 const MESH: ProgramIndex = 2;
 /// Grid quads seen from both sides: sprites.
 const QUADS: ProgramIndex = 3;
+const BACKDROP: ProgramIndex = 4;
 
 const DEPTH: Option<DepthState> = Some(DepthState {
     format: DEPTH_FORMAT,
@@ -61,7 +65,7 @@ const DEPTH: Option<DepthState> = Some(DepthState {
 
 /// The CPU's front faces are clockwise on screen, the GPU's counter-clockwise: culling the CPU's
 /// back faces is `Cull::Front` here.
-const PROGRAMS: [ProgramDesc; 4] = [
+const PROGRAMS: [ProgramDesc; 5] = [
     ProgramDesc {
         cull: Cull::Front,
         depth: DEPTH,
@@ -81,6 +85,20 @@ const PROGRAMS: [ProgramDesc; 4] = [
         cull: Cull::None,
         depth: DEPTH,
         ..ProgramDesc::new("scene3d_grid.vert", "scene3d_surface.frag", Blend::Opaque)
+    },
+    // behind everything: no depth test, no depth written
+    ProgramDesc {
+        cull: Cull::None,
+        depth: Some(DepthState {
+            format: DEPTH_FORMAT,
+            compare: SDL_GPU_COMPAREOP_ALWAYS,
+            write: false,
+        }),
+        ..ProgramDesc::new(
+            "scene3d_backdrop.vert",
+            "scene3d_backdrop.frag",
+            Blend::Opaque,
+        )
     },
 ];
 
@@ -206,6 +224,9 @@ enum Draw {
         vertices: u32,
         params: GridParams,
     },
+    /// The backdrop over the whole target: right, up, forward, projection (as the view
+    /// uniform), background colour, layer count (bits).
+    Backdrop { params: [[f32; 4]; 6] },
     /// A run of sprites next to each other in the list, from the frame's sprite buffer.
     Sprites { quads: u32, params: GridParams },
     Mesh {
@@ -250,6 +271,10 @@ pub struct Renderer3d<'d> {
     /// The frame's sprite faces, written whole every frame.
     sprite_quads: Vec<GridQuad>,
     sprites: Buffer<'d>,
+    layers: Vec<Layer>,
+    layer_order: Vec<(i32, u32)>,
+    back: Vec<BackLayer>,
+    backdrop: Buffer<'d>,
     stats: Stats3d,
     /// Target format and size of the last prepare.
     target: Option<(SDL_GPUTextureFormat, u32, u32)>,
@@ -285,6 +310,10 @@ impl<'d> Renderer3d<'d> {
             vertex_scratch: Vec::new(),
             sprite_quads: Vec::new(),
             sprites: Buffer::new(gpu, "sprites"),
+            layers: Vec::new(),
+            layer_order: Vec::new(),
+            back: Vec::new(),
+            backdrop: Buffer::new(gpu, "backdrop layers"),
             stats: Stats3d::default(),
             target: None,
         })
@@ -346,6 +375,30 @@ impl<'d> Renderer3d<'d> {
         self.materials
             .write(bytemuck::cast_slice(&self.material_table))?;
         let material_count = f32::from_bits(self.material_table.len() as u32);
+
+        scene.backdrops.layers(
+            &scene.textures,
+            frame.time,
+            &frame.view,
+            &mut self.layers,
+            &mut self.layer_order,
+        );
+        back_layers(&self.layers, &mut self.back);
+        if !self.back.is_empty() {
+            self.backdrop.write(bytemuck::cast_slice(&self.back))?;
+            let v = &self.view;
+            let count = f32::from_bits(self.back.len() as u32);
+            self.draws.push(Draw::Backdrop {
+                params: [
+                    v[1],
+                    v[2],
+                    v[3],
+                    v[4],
+                    self.background,
+                    [count, 0.0, 0.0, 0.0],
+                ],
+            });
+        }
 
         self.grids.retain_live(|h| scene.grids.contains(h));
         self.meshes.retain_live(|h| scene.meshes.contains(h));
@@ -549,6 +602,9 @@ impl<'d> Renderer3d<'d> {
             if !self.sprite_quads.is_empty() {
                 self.sprites.upload(&mut copy)?;
             }
+            if !self.back.is_empty() {
+                self.backdrop.upload(&mut copy)?;
+            }
             for u in &self.uploads {
                 match *u {
                     Upload::Chunk(g, c) => {
@@ -584,6 +640,27 @@ impl<'d> Renderer3d<'d> {
                 .ok_or_else(|| not_prepared("a pipeline"))
         };
         for d in &self.draws {
+            if let Draw::Backdrop { params } = d {
+                let storage = [
+                    fragment[0],
+                    fragment[1],
+                    fragment[2],
+                    self.backdrop.buffer()?,
+                ];
+                pass.bind_program(
+                    pipeline(BACKDROP)?,
+                    &Bindings {
+                        fragment: StageBindings {
+                            storage_buffers: &storage,
+                            uniforms: &[bytemuck::cast_slice(params)],
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    },
+                )?;
+                pass.draw(3, 1, 0, 0)?;
+                continue;
+            }
             let (program, buffer, vertices, params) = match *d {
                 Draw::Grid {
                     grid,
@@ -598,6 +675,7 @@ impl<'d> Renderer3d<'d> {
                 Draw::Sprites { quads, ref params } => {
                     (QUADS, self.sprites.buffer()?, quads * 6, &params[..])
                 }
+                Draw::Backdrop { .. } => continue,
                 Draw::Mesh {
                     mesh,
                     vertices,

@@ -11,7 +11,9 @@
 //!
 //! C4 adds opaque sprites: the two figures of the image test scene (billboards, one mirrored,
 //! holes where texel alpha < 128), one turned by its yaw with the animated texture, one with the
-//! scrolling door texture.
+//! scrolling door texture. And backdrops: the legacy sky, an opaque band with holes, a scrolling
+//! band blended by alpha, an opaque and an additive spot, seen from outside the grid (two more
+//! cameras) and behind the geometry.
 //!
 //! Needs a Vulkan device and the packs of `cargo xtask shaders`; skips without them (a failure
 //! with `KNORKE_REQUIRE_GPU=1`).
@@ -30,8 +32,9 @@ use knorke_gpu::test_support::{gpu_required, half_to_f32, on_each_backend, read_
 use knorke_math::{det, linear_to_srgb};
 use knorke_render::camera::View;
 use knorke_render::{
-    BLEND_NONE, Camera, DrawItem, DrawList, Mesh, MeshDraw, RendererCore, SPRITE_BILLBOARD,
-    SPRITE_FLIP_X, Scene3d, SceneGrid, Sprite, Vec3, Vertex,
+    BACKDROP_CLAMP_BOTTOM, BACKDROP_SPOT, BLEND_ADD, BLEND_ALPHA, BLEND_NONE, Backdrop, Camera,
+    DrawItem, DrawList, Mesh, MeshDraw, RendererCore, SPRITE_BILLBOARD, SPRITE_FLIP_X, Scene3d,
+    SceneGrid, Sprite, Vec3, Vertex,
 };
 use knorke_render3d::{Frame3d, Options3d, Renderer3d};
 
@@ -58,6 +61,51 @@ fn scene() -> (Scene3d, DrawList) {
     let mut grid = s.grid.clone();
     grid.cell_mut(5, 1).unwrap().side_texture = anim;
     let g = scene.grids.insert(SceneGrid::new(grid));
+    let t = &scene.textures;
+    let b = &mut scene.backdrops;
+    b.set_sky(t, common::T_WALL, 3.0);
+    let layers = [
+        Backdrop {
+            texture: s.figure[0],
+            elevation: -4.0,
+            height: 18.0,
+            repeats: 9.0,
+            flags: BACKDROP_CLAMP_BOTTOM,
+            ..Backdrop::default()
+        },
+        Backdrop {
+            texture: common::T_DOOR,
+            azimuth: 30.0,
+            elevation: 12.0,
+            height: 14.0,
+            repeats: 5.0,
+            blend: BLEND_ALPHA,
+            alpha: 0.6,
+            ..Backdrop::default()
+        },
+        Backdrop {
+            kind: BACKDROP_SPOT,
+            texture: s.figure[1],
+            azimuth: 190.0,
+            elevation: 20.0,
+            size: 25.0,
+            ..Backdrop::default()
+        },
+        Backdrop {
+            kind: BACKDROP_SPOT,
+            texture: s.stone,
+            azimuth: 165.0,
+            elevation: 14.0,
+            size: 10.0,
+            order: 1,
+            blend: BLEND_ADD,
+            alpha: 0.5,
+            ..Backdrop::default()
+        },
+    ];
+    for l in layers {
+        b.create(t, l).expect("valid backdrop");
+    }
 
     let (cx, cz, b, hgt) = (4.2f32, 4.3f32, 0.3f32, 0.6f32);
     let apex = Vertex {
@@ -190,7 +238,7 @@ fn encode(hdr: &[u8]) -> Vec<u8> {
         .collect()
 }
 
-fn cameras() -> [(&'static str, Camera, f64); 4] {
+fn cameras() -> [(&'static str, Camera, f64); 6] {
     let front = common::camera();
     [
         ("plain_front", front, 0.0),
@@ -222,6 +270,28 @@ fn cameras() -> [(&'static str, Camera, f64); 4] {
                 ..front
             },
             1.3,
+        ),
+        // outside the grid looking away from it: backdrops only
+        (
+            "backdrop_away",
+            Camera {
+                yaw: std::f32::consts::PI,
+                pitch: 0.25,
+                position: Vec3::new(3.5, 0.6, 9.0),
+                ..front
+            },
+            0.4,
+        ),
+        // back at the grid from outside: backdrops behind the geometry
+        (
+            "backdrop_behind",
+            Camera {
+                yaw: 0.3,
+                pitch: 0.1,
+                position: Vec3::new(4.0, 0.8, 11.0),
+                ..front
+            },
+            2.2,
         ),
     ]
 }
