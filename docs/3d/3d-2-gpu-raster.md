@@ -1,6 +1,6 @@
 # Schritt 3D-2: `knorke-render3d` – GPU-Raster ohne Licht
 
-Stand: 2026-12-16 (C0–C3 erledigt, Rest Entwurf) · Bezug: ADR 0021, `docs/3d/3d-1-szenenmodell.md`, Plan 17.14
+Stand: 2026-12-16 (C0–C4 erledigt, Rest Entwurf) · Bezug: ADR 0021, `docs/3d/3d-1-szenenmodell.md`, Plan 17.14
 
 ## Befunde
 
@@ -180,3 +180,6 @@ Kein MSL, macOS bleibt in 3D-2 außen vor.
 
 - **Sprites:** `Sprite::quad(&View)` (in `knorke-scene3d`) baut die Fläche für beide Renderer; die CPU nimmt sie in `draw_sprite_body`, Bilder unverändert. Die GPU schreibt die Flächen der opaken Sprites pro Frame in einen Puffer und zeichnet sie mit `scene3d_grid.vert` ohne Cull (Programm `QUADS`), ein Draw je Folge von Sprites in der Liste, damit die Reihenfolge bleibt; der erste Quad kommt als Uniform (`First`). Transparente Sprites folgen mit C6. Im Vergleichstest vier Sprites (zwei Billboards, eines gespiegelt, eines nach `yaw` gedreht mit Animation, eines mit Scroll): Ausreißer unverändert höchstens 0,34 %.
 - **Backdrop:** `back_layers` packt die Layer aus `Backdrops::layers` (dieselbe Ableitung wie auf der CPU) in einen Puffer; `scene3d_backdrop.frag` rechnet `composite` pro Pixel über der Hintergrundfarbe (Strahl wie `View::ray`, Winkel mit `asin`/`atan2` der GPU, Bänder mit Wiederholung und Klemmen, Spots als ganzzahliges Pixelrechteck, Alpha in Achtelstufen, additiv). Der Vollbild-Pass läuft zuerst ohne Tiefentest; die opake Geometrie deckt ihn danach ab, wie die CPU ihn nur dort zeigt, wo nichts gezeichnet wurde. Himmelsfärbung und Nebel gehören zum Licht (3D-3). Texel lesen Oberfläche und Backdrop über `scene3d_texel.hlsli`. Zwei neue Kameras außerhalb des Gitters (Himmel, Band mit Löchern, scrollendes Alpha-Band, opaker und additiver Spot): 1 bzw. 255 Pixel weichen um 1 ab, kein Ausreißer.
+- **Partikel:** Die Emitter liegen jetzt in der Szene (`Scene3d::emitters`, `Emitters` mit `create`/`set`/`destroy`; die Renderer-API leitet weiter, wie bei den Backdrops in C0), und `Emitters::particles` ist die eine Erzeugung für beide Renderer (Höchstzahl je Emitter, Wetter nicht unter Dächern). `particle_rect` legt das Pixelrechteck fest, ebenfalls für beide. Die GPU zeichnet jedes Rechteck als zwei Dreiecke auf Pixelkanten mit der Tiefe near/z der Mitte (`scene3d_particle.vert/.frag`), Textur geklemmt, Alpha < 128 = Loch, Farbe = Texel × Tönung; das Bildbudget `PARTICLE_BUDGET` zählt wie auf der CPU jedes übergebene Teilchen. Opak ist nur Schnee; Funken, Rauch und Regen sind transparent und kommen mit C6. Im Vergleichstest zwei Schnee-Emitter (einfarbig und mit Textur mit Löchern): Ausreißer unverändert (höchstens 0,33 %).
+- **Abweichungen vom Plan:** kein eigener Partikel-Vertex-Shader mit Instanzen; ein Teilchen = sechs Ecken aus einem Puffer wie die Quads. Die Himmelsfärbung (`Options::lighting`) und `Look::sky` fehlen, weil sie zum Licht gehören.
+- **Nächster Schritt:** C5 – Vergleich über die Golden-Szenen, `RASTER3D` festlegen, Post-Kette.

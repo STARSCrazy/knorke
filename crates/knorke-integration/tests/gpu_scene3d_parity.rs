@@ -13,7 +13,8 @@
 //! holes where texel alpha < 128), one turned by its yaw with the animated texture, one with the
 //! scrolling door texture. And backdrops: the legacy sky, an opaque band with holes, a scrolling
 //! band blended by alpha, an opaque and an additive spot, seen from outside the grid (two more
-//! cameras) and behind the geometry.
+//! cameras) and behind the geometry. And snow (the opaque particles; sparks, smoke and rain blend
+//! and follow with C6), solid and textured, kept out of the grid's roofed cells.
 //!
 //! Needs a Vulkan device and the packs of `cargo xtask shaders`; skips without them (a failure
 //! with `KNORKE_REQUIRE_GPU=1`).
@@ -29,8 +30,9 @@ use knorke_gpu::sys::gpu::{
     SDL_GPU_TEXTUREUSAGE_SAMPLER, SDL_GPUTextureUsageFlags,
 };
 use knorke_gpu::test_support::{gpu_required, half_to_f32, on_each_backend, read_texture, texture};
-use knorke_math::{det, linear_to_srgb};
+use knorke_math::{Srgba8, det, linear_to_srgb};
 use knorke_render::camera::View;
+use knorke_render::particles::{EMIT_SNOW, Emitter};
 use knorke_render::{
     BACKDROP_CLAMP_BOTTOM, BACKDROP_SPOT, BLEND_ADD, BLEND_ALPHA, BLEND_NONE, Backdrop, Camera,
     DrawItem, DrawList, Mesh, MeshDraw, RendererCore, SPRITE_BILLBOARD, SPRITE_FLIP_X, Scene3d,
@@ -106,6 +108,22 @@ fn scene() -> (Scene3d, DrawList) {
     for l in layers {
         b.create(t, l).expect("valid backdrop");
     }
+    let snow = |position, texture, seed| Emitter {
+        kind: EMIT_SNOW,
+        position,
+        box_size: Vec3::new(8.0, 3.0, 8.0),
+        rate: 300.0,
+        speed: 0.0,
+        size: 0.06,
+        color: Srgba8::rgb(0xe0, 0xe8, 0xff),
+        texture,
+        wind: [0.3, 0.1],
+        seed,
+    };
+    scene.emitters.create(snow(Vec3::new(3.5, 1.2, 7.5), -1, 3));
+    scene
+        .emitters
+        .create(snow(Vec3::new(4.0, 1.2, 8.5), s.figure[0], 4));
 
     let (cx, cz, b, hgt) = (4.2f32, 4.3f32, 0.3f32, 0.6f32);
     let apex = Vertex {
@@ -211,6 +229,7 @@ fn scene() -> (Scene3d, DrawList) {
         SPRITE_FLIP_X,
         -2.4,
     ));
+    list.push(DrawItem::Emitters(Some(g)));
     (scene, list)
 }
 

@@ -3,7 +3,10 @@
 //! time t is a pure function of (emitter parameters, seed, i, t), so the same time gives the same picture
 //! at any frame rate.
 
+use std::collections::BTreeMap;
+
 use crate::grid::GridMap;
+use crate::view::View;
 use knorke_math::Srgba8;
 use knorke_math::Vec3;
 
@@ -139,6 +142,156 @@ pub fn emit(e: &Emitter, time: f64, max: usize, out: &mut Vec<Emitted>) {
             out.push(p);
         }
         i += 1;
+    }
+}
+
+/// Where a particle covers the screen: the pixels with centres in `x0..x1` × `y0..y1`
+/// (whole numbers, at least one pixel, not clipped to the image), its view depth and the
+/// rectangle its texture spans (`left`, `top`, `width`, `height` in pixels).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ParticleRect {
+    /// First pixel column.
+    pub x0: f32,
+    /// One past the last pixel column.
+    pub x1: f32,
+    /// First pixel row.
+    pub y0: f32,
+    /// One past the last pixel row.
+    pub y1: f32,
+    /// View depth of the centre.
+    pub z: f32,
+    /// Left edge of the texture.
+    pub left: f32,
+    /// Top edge of the texture.
+    pub top: f32,
+    /// Texture width.
+    pub width: f32,
+    /// Texture height.
+    pub height: f32,
+}
+
+/// The screen rectangle of `p` drawn `stretch` times taller than wide in a `width x height`
+/// image; None behind the near plane, off screen or for unusable numbers. The one placement
+/// every renderer uses.
+pub fn particle_rect(
+    view: &View,
+    width: usize,
+    height: usize,
+    p: &Particle,
+    stretch: f32,
+) -> Option<ParticleRect> {
+    let vp = view.to_view(p.position);
+    let z = vp.z;
+    if z.is_nan()
+        || z < view.near
+        || p.size.is_nan()
+        || p.size <= 0.0
+        || p.alpha.is_nan()
+        || p.alpha <= 0.0
+    {
+        return None;
+    }
+    let hw = p.size * 0.5 * view.focal / z;
+    let hh = hw * stretch;
+    let sx = view.cx + vp.x * view.focal / z;
+    let sy = view.cy - vp.y * view.focal / z;
+    if !(hw.is_finite() && hh.is_finite() && sx.is_finite() && sy.is_finite()) {
+        return None;
+    }
+    // pixel centres inside the rectangle; at least one pixel
+    let span = |c: f32, h: f32| {
+        let (a, b) = ((c - h - 0.5).ceil(), (c + h - 0.5).ceil());
+        if b > a {
+            (a, b)
+        } else {
+            ((c - 0.5).round(), (c - 0.5).round() + 1.0)
+        }
+    };
+    let (x0, x1) = span(sx, hw);
+    let (y0, y1) = span(sy, hh);
+    if x1 <= 0.0 || y1 <= 0.0 || x0 >= width as f32 || y0 >= height as f32 {
+        return None;
+    }
+    Some(ParticleRect {
+        x0,
+        x1,
+        y0,
+        y1,
+        z,
+        left: sx - hw,
+        top: sy - hh,
+        width: 2.0 * hw,
+        height: 2.0 * hh,
+    })
+}
+
+/// Persistent emitters by id (ids never reused): the particle part of a scene.
+#[derive(Clone, Debug, Default)]
+pub struct Emitters {
+    items: BTreeMap<u32, Emitter>,
+    next: u32,
+}
+
+impl Emitters {
+    /// Creates an emitter; its id (never reused).
+    pub fn create(&mut self, e: Emitter) -> u32 {
+        let id = self.next;
+        self.next = id.wrapping_add(1);
+        self.items.insert(id, e);
+        id
+    }
+
+    /// Replaces an emitter (rate, place, colour, ...) and keeps its id; false for an unknown or
+    /// destroyed id.
+    pub fn set(&mut self, id: u32, e: Emitter) -> bool {
+        match self.items.get_mut(&id) {
+            Some(slot) => {
+                *slot = e;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Removes an emitter; false for an unknown or destroyed id.
+    pub fn destroy(&mut self, id: u32) -> bool {
+        self.items.remove(&id).is_some()
+    }
+
+    /// Emitter `id`, if it exists.
+    pub fn get(&self, id: u32) -> Option<Emitter> {
+        self.items.get(&id).copied()
+    }
+
+    /// No emitter.
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    /// The particles of every emitter at `time`, in id order, oldest first, into `out` (cleared
+    /// first): at most [`EMIT_MAX`] living particles per emitter, then with a grid rain and snow
+    /// are left out under roofs, below floors and inside solid cells. The one generation every
+    /// renderer uses; allocates only while `out` grows.
+    pub fn particles(&self, time: f64, grid: Option<&GridMap>, out: &mut Vec<Emitted>) {
+        out.clear();
+        for e in self.items.values() {
+            let Some((lo, hi)) = emit_range(e, time) else {
+                continue;
+            };
+            let weather = e.kind == EMIT_RAIN || e.kind == EMIT_SNOW;
+            // generation stops as soon as the cap is full (same result as generating all and
+            // dropping the rest)
+            let (mut i, mut n) = (lo, 0usize);
+            while i <= hi && n < EMIT_MAX {
+                if let Some(p) = emit_one(e, time, i) {
+                    n += 1;
+                    if !(weather && grid.is_some_and(|g| indoors(g, p.particle.position))) {
+                        out.push(p);
+                    }
+                }
+                i += 1;
+            }
+        }
     }
 }
 

@@ -35,8 +35,8 @@ use crate::grid::{GridMap, Quad, SHADOW_SOLID, SIDE_SUN_ONLY};
 use crate::math::{Vec3, Vec3Ext};
 use crate::palette::{BAYER4, Palette};
 use crate::particles::{
-    EMIT_MAX, EMIT_RAIN, EMIT_SNOW, Emitter, PARTICLE_ADDITIVE, PARTICLE_BUDGET, PARTICLE_EMISSIVE,
-    Particle, emit_one, emit_range, indoors,
+    Emitted, Emitter, Emitters, PARTICLE_ADDITIVE, PARTICLE_BUDGET, PARTICLE_EMISSIVE, Particle,
+    particle_rect,
 };
 use crate::pick::{PICK_GRID, PICK_MESH, PICK_SPRITE, Pick, PickEntry};
 use crate::raster::{ClipVert, GBuffer, Material, NO_OWNER, Proj, draw_triangle};
@@ -232,8 +232,8 @@ pub struct RendererCore {
     /// Particles drawn so far this frame (PARTICLE_BUDGET).
     particle_count: usize,
     /// Persistent emitters by id (ids never reused); drawn in id order.
-    emitters: std::collections::BTreeMap<u32, Emitter>,
-    next_emitter: u32,
+    /// Scratch of `draw_emitters`: the frame's emitted particles.
+    emitted: Vec<Emitted>,
     /// Between begin and end: draw calls that only add to the frame are accepted.
     frame_open: bool,
     /// Particles dropped so far this frame; `stats` of the last finished frame.
@@ -332,8 +332,7 @@ impl RendererCore {
             picks: Vec::new(),
             blend_order: 0,
             particle_count: 0,
-            emitters: std::collections::BTreeMap::new(),
-            next_emitter: 0,
+            emitted: Vec::new(),
             frame_open: false,
             dropped_particles: 0,
             stats: Stats::default(),

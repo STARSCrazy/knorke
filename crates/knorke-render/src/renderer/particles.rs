@@ -3,61 +3,19 @@
 use super::*;
 
 impl RendererCore {
-    /// Creates a persistent emitter; ids are never reused. Drawn by `draw_emitters`.
-    pub fn create_emitter(&mut self, e: Emitter) -> u32 {
-        let id = self.next_emitter;
-        self.next_emitter = id.wrapping_add(1);
-        self.emitters.insert(id, e);
-        id
-    }
-
-    /// Replaces an emitter (rate, place, colour, ...) and keeps its id; false for an unknown or
-    /// destroyed id.
-    pub fn set_emitter(&mut self, id: u32, e: Emitter) -> bool {
-        match self.emitters.get_mut(&id) {
-            Some(slot) => {
-                *slot = e;
-                true
-            }
-            None => false,
-        }
-    }
-
-    /// Removes an emitter; false for an unknown or destroyed id.
-    pub fn destroy_emitter(&mut self, id: u32) -> bool {
-        self.emitters.remove(&id).is_some()
-    }
-
-    /// Draws all emitters at the current time (`set_time`), in id order. With a grid, rain and snow
-    /// are left out under roofs, below floors and inside solid cells.
-    pub fn draw_emitters(&mut self, store: &Textures, grid: Option<&GridMap>) {
-        if !self.frame_open || self.emitters.is_empty() {
+    /// Draws the emitters at the current time (`set_time`), in id order. With a grid, rain and
+    /// snow are left out under roofs, below floors and inside solid cells (`Emitters::particles`).
+    pub fn draw_emitters(&mut self, emitters: &Emitters, store: &Textures, grid: Option<&GridMap>) {
+        if !self.frame_open || emitters.is_empty() {
             return;
         }
-        let time = self.time;
-        // Walk the ids in order without collecting them (no allocation per frame).
-        let mut next = self.emitters.keys().next().copied();
-        while let Some(id) = next {
-            next = self.emitters.range(id + 1..).next().map(|(&k, _)| k);
-            let e = self.emitters[&id];
-            let Some((lo, hi)) = emit_range(&e, time) else {
-                continue;
-            };
-            let weather = e.kind == EMIT_RAIN || e.kind == EMIT_SNOW;
-            // At most EMIT_MAX living particles per emitter, oldest first; generation stops as soon
-            // as the frame budget is full (same result as generating all and dropping the rest).
-            let (mut i, mut n) = (lo, 0usize);
-            while i <= hi && n < EMIT_MAX {
-                if let Some(p) = emit_one(&e, time, i) {
-                    n += 1;
-                    if !(weather && grid.is_some_and(|g| indoors(g, p.particle.position))) {
-                        // past the budget only counted (Stats::dropped_particles)
-                        self.draw_particle(store, &p.particle, p.stretch);
-                    }
-                }
-                i += 1;
-            }
+        let mut emitted = std::mem::take(&mut self.emitted);
+        emitters.particles(self.time, grid, &mut emitted);
+        for p in &emitted {
+            // past the budget only counted (Stats::dropped_particles)
+            self.draw_particle(store, &p.particle, p.stretch);
         }
+        self.emitted = emitted;
     }
 
     /// Camera-facing squares, depth-tested; blended with alpha < 1 or PARTICLE_ADDITIVE. No shadows;
@@ -92,39 +50,11 @@ impl RendererCore {
             return;
         }
         self.particle_count += 1;
-        let vp = view.to_view(p.position);
-        let z = vp.z;
-        if z.is_nan()
-            || z < view.near
-            || p.size.is_nan()
-            || p.size <= 0.0
-            || p.alpha.is_nan()
-            || p.alpha <= 0.0
-        {
+        let Some(r) = particle_rect(&view, self.width, self.height, p, stretch) else {
             return;
-        }
-        let hw = p.size * 0.5 * view.focal / z;
-        let hh = hw * stretch;
-        let sx = view.cx + vp.x * view.focal / z;
-        let sy = view.cy - vp.y * view.focal / z;
-        if !(hw.is_finite() && hh.is_finite() && sx.is_finite() && sy.is_finite()) {
-            return;
-        }
-        // pixel centres inside the rectangle; at least one pixel
-        let span = |c: f32, h: f32| {
-            let (a, b) = ((c - h - 0.5).ceil(), (c + h - 0.5).ceil());
-            if b > a {
-                (a, b)
-            } else {
-                ((c - 0.5).round(), (c - 0.5).round() + 1.0)
-            }
         };
-        let (x0, x1) = span(sx, hw);
-        let (y0, y1) = span(sy, hh);
+        let (x0, x1, y0, y1, z) = (r.x0, r.x1, r.y0, r.y1, r.z);
         let (w, h) = (self.width as f32, self.height as f32);
-        if x1 <= 0.0 || y1 <= 0.0 || x0 >= w || y0 >= h {
-            return;
-        }
         let tex_id = if p.texture >= 0 {
             Some(self.resolve_texture(store, p.texture).0 as usize)
         } else {
@@ -162,8 +92,8 @@ impl RendererCore {
                 }
                 let texel = match tex {
                     Some(t) => t.sample_clamp(
-                        (px as f32 + 0.5 - (sx - hw)) / (2.0 * hw),
-                        (py as f32 + 0.5 - (sy - hh)) / (2.0 * hh),
+                        (px as f32 + 0.5 - r.left) / r.width,
+                        (py as f32 + 0.5 - r.top) / r.height,
                     ),
                     None => [255; 4],
                 };

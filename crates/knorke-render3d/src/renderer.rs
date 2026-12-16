@@ -8,9 +8,9 @@
 //! 2. [`Renderer3d::record`]: one copy pass with the uploads, one render pass with the draws in
 //!    list order. Never submits, presents or reads back.
 //!
-//! Drawn so far: the backdrop (sky and background layers, a full-screen pass first), grids,
-//! opaque meshes and opaque sprites. Transparent quads, meshes and sprites (C6) and particles
-//! (C4) are skipped.
+//! Drawn: the backdrop (sky and background layers, a full-screen pass first), grids, opaque
+//! meshes, sprites and particles of the scene's emitters. Transparent quads, meshes, sprites and
+//! particles follow with C6.
 
 use knorke_gpu::sys::gpu::{
     SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, SDL_GPU_COMPAREOP_ALWAYS, SDL_GPU_COMPAREOP_GREATER,
@@ -25,6 +25,7 @@ use knorke_math::{Srgba8, bytemuck};
 use knorke_scene3d::backdrop::Layer;
 use knorke_scene3d::blend::BLEND_NONE;
 use knorke_scene3d::mesh::Mesh;
+use knorke_scene3d::particles::{Emitted, PARTICLE_ADDITIVE, PARTICLE_BUDGET, particle_rect};
 use knorke_scene3d::scene::{DrawItem, DrawList, Scene3d, SceneGrid};
 use knorke_scene3d::view::View;
 use knorke_types::{BitSet, Diagnostic, DiagnosticCode, Handle, HandleMap, Revision};
@@ -56,6 +57,7 @@ const MESH: ProgramIndex = 2;
 /// Grid quads seen from both sides: sprites.
 const QUADS: ProgramIndex = 3;
 const BACKDROP: ProgramIndex = 4;
+const PARTICLES: ProgramIndex = 5;
 
 const DEPTH: Option<DepthState> = Some(DepthState {
     format: DEPTH_FORMAT,
@@ -65,7 +67,7 @@ const DEPTH: Option<DepthState> = Some(DepthState {
 
 /// The CPU's front faces are clockwise on screen, the GPU's counter-clockwise: culling the CPU's
 /// back faces is `Cull::Front` here.
-const PROGRAMS: [ProgramDesc; 5] = [
+const PROGRAMS: [ProgramDesc; 6] = [
     ProgramDesc {
         cull: Cull::Front,
         depth: DEPTH,
@@ -97,6 +99,15 @@ const PROGRAMS: [ProgramDesc; 5] = [
         ..ProgramDesc::new(
             "scene3d_backdrop.vert",
             "scene3d_backdrop.frag",
+            Blend::Opaque,
+        )
+    },
+    ProgramDesc {
+        cull: Cull::None,
+        depth: DEPTH,
+        ..ProgramDesc::new(
+            "scene3d_particle.vert",
+            "scene3d_particle.frag",
             Blend::Opaque,
         )
     },
@@ -213,6 +224,10 @@ struct GpuMesh<'d> {
 /// (bits); first quad (bits), unused.
 type GridParams = [f32; 8];
 
+/// One particle as `scene3d_particle.vert` reads it: pixel rectangle, texture rectangle, (depth
+/// near / z, texture id bits, unused), linear tint.
+type GpuParticle = [[f32; 4]; 4];
+
 /// One vertex as `scene3d_mesh.vert` reads it: (x, y, z, u), (v, unused).
 type MeshVertex = [[f32; 4]; 2];
 
@@ -227,6 +242,8 @@ enum Draw {
     /// The backdrop over the whole target: right, up, forward, projection (as the view
     /// uniform), background colour, layer count (bits).
     Backdrop { params: [[f32; 4]; 6] },
+    /// The particles of one `DrawItem::Emitters` from the frame's particle buffer: first, count.
+    Particles { first: u32, count: u32 },
     /// A run of sprites next to each other in the list, from the frame's sprite buffer.
     Sprites { quads: u32, params: GridParams },
     Mesh {
@@ -275,6 +292,9 @@ pub struct Renderer3d<'d> {
     layer_order: Vec<(i32, u32)>,
     back: Vec<BackLayer>,
     backdrop: Buffer<'d>,
+    emitted: Vec<Emitted>,
+    particle_list: Vec<GpuParticle>,
+    particles: Buffer<'d>,
     stats: Stats3d,
     /// Target format and size of the last prepare.
     target: Option<(SDL_GPUTextureFormat, u32, u32)>,
@@ -314,6 +334,9 @@ impl<'d> Renderer3d<'d> {
             layer_order: Vec::new(),
             back: Vec::new(),
             backdrop: Buffer::new(gpu, "backdrop layers"),
+            emitted: Vec::new(),
+            particle_list: Vec::new(),
+            particles: Buffer::new(gpu, "particles"),
             stats: Stats3d::default(),
             target: None,
         })
@@ -335,6 +358,7 @@ impl<'d> Renderer3d<'d> {
         self.draws.clear();
         self.uploads.clear();
         self.sprite_quads.clear();
+        self.particle_list.clear();
         self.stats = Stats3d::default();
         let (w, h, format) = (target.width(), target.height(), target.format());
         if w == 0 || h == 0 {
@@ -404,6 +428,8 @@ impl<'d> Renderer3d<'d> {
         self.meshes.retain_live(|h| scene.meshes.contains(h));
         let eye = frame.view.eye;
         let limit = frame.options.draw_distance;
+        // the CPU's frame budget counts every particle handed to drawing, drawn or not
+        let mut particle_count = 0usize;
         let params = |farthest: f32, first: usize| -> GridParams {
             let f = f32::from_bits(first as u32);
             [eye.x, eye.z, farthest, material_count, f, 0.0, 0.0, 0.0]
@@ -498,9 +524,60 @@ impl<'d> Renderer3d<'d> {
                     self.sprite_quads
                         .push(grid_quad(&s.quad(&frame.view), [eye.x, eye.z]));
                 }
-                // particles: C4
-                DrawItem::Emitters(_) => {}
+                DrawItem::Emitters(grid) => {
+                    if scene.emitters.is_empty() || particle_count >= PARTICLE_BUDGET {
+                        continue;
+                    }
+                    let grid = grid.and_then(|h| scene.grids.get(h)).map(|g| &g.map);
+                    scene
+                        .emitters
+                        .particles(frame.time, grid, &mut self.emitted);
+                    let first = self.particle_list.len();
+                    for e in &self.emitted {
+                        if particle_count >= PARTICLE_BUDGET {
+                            break;
+                        }
+                        particle_count += 1;
+                        let p = &e.particle;
+                        let (w, h) = (w as usize, h as usize);
+                        let Some(r) = particle_rect(&frame.view, w, h, p, e.stretch) else {
+                            continue;
+                        };
+                        // transparent particles follow with C6
+                        if p.flags & PARTICLE_ADDITIVE != 0 || p.alpha < 1.0 {
+                            continue;
+                        }
+                        let id = if p.texture >= 0 {
+                            let (tex, _) = scene.textures.resolve(p.texture, frame.time);
+                            if scene.textures.get(tex).is_none() {
+                                continue;
+                            }
+                            tex as u32
+                        } else {
+                            u32::MAX
+                        };
+                        let t = p.color.to_linear();
+                        let near = frame.view.near;
+                        self.particle_list.push([
+                            [r.x0, r.y0, r.x1, r.y1],
+                            [r.left, r.top, r.width, r.height],
+                            [near / r.z, f32::from_bits(id), 0.0, 0.0],
+                            [t.r, t.g, t.b, 0.0],
+                        ]);
+                    }
+                    let count = self.particle_list.len() - first;
+                    if count > 0 {
+                        self.draws.push(Draw::Particles {
+                            first: first as u32,
+                            count: count as u32,
+                        });
+                    }
+                }
             }
+        }
+        if !self.particle_list.is_empty() {
+            self.particles
+                .write(bytemuck::cast_slice(&self.particle_list))?;
         }
         if !self.sprite_quads.is_empty() {
             self.sprites
@@ -605,6 +682,9 @@ impl<'d> Renderer3d<'d> {
             if !self.back.is_empty() {
                 self.backdrop.upload(&mut copy)?;
             }
+            if !self.particle_list.is_empty() {
+                self.particles.upload(&mut copy)?;
+            }
             for u in &self.uploads {
                 match *u {
                     Upload::Chunk(g, c) => {
@@ -661,6 +741,25 @@ impl<'d> Renderer3d<'d> {
                 pass.draw(3, 1, 0, 0)?;
                 continue;
             }
+            if let Draw::Particles { first, count } = *d {
+                let first = [first, 0, 0, 0];
+                pass.bind_program(
+                    pipeline(PARTICLES)?,
+                    &Bindings {
+                        vertex: StageBindings {
+                            storage_buffers: &[self.particles.buffer()?],
+                            uniforms: &[view, bytemuck::bytes_of(&first)],
+                            ..Default::default()
+                        },
+                        fragment: StageBindings {
+                            storage_buffers: &fragment,
+                            ..Default::default()
+                        },
+                    },
+                )?;
+                pass.draw(count * 6, 1, 0, 0)?;
+                continue;
+            }
             let (program, buffer, vertices, params) = match *d {
                 Draw::Grid {
                     grid,
@@ -675,7 +774,7 @@ impl<'d> Renderer3d<'d> {
                 Draw::Sprites { quads, ref params } => {
                     (QUADS, self.sprites.buffer()?, quads * 6, &params[..])
                 }
-                Draw::Backdrop { .. } => continue,
+                Draw::Backdrop { .. } | Draw::Particles { .. } => continue,
                 Draw::Mesh {
                     mesh,
                     vertices,

@@ -118,6 +118,8 @@ fn reflection_counts_match_the_shader_contracts() {
     check("scene3d_backdrop.vert", V, r(0, 0, 0));
     // the pool's three buffers and the layers; right, up, forward, projection, background
     check("scene3d_backdrop.frag", F, r(0, 4, 1));
+    check("scene3d_particle.vert", V, r(0, 1, 2)); // particles; view, first particle
+    check("scene3d_particle.frag", F, r(0, 3, 0));
     // bloom
     for n in ["bloom_prefilter.frag", "bloom_down.frag", "bloom_up.frag"] {
         check(n, F, r(1, 0, 1));
