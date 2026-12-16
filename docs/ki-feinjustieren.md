@@ -22,6 +22,8 @@ Kurve angepasst wird. Eine falsche Annahme („nahe Schüsse treffen besser“) 
   72 Frames). Mit 5 Läufen waren Unterschiede unter etwa 3 Gegnern nicht von Zufall zu trennen.
 - **Mehrere Kennzahlen:** Siege, Mittel der erledigten Gegner, und wie oft der Trupp früh stirbt (erster Kampf).
   Eine Änderung, die nur eine Zahl verbessert, ist verdächtig.
+- Zuerst zählen, **wer zuerst stirbt und wann**. Ein Muster wie „Agent 0 stirbt in 6 von 8 Niederlagen als Erster
+  um Frame 1100“ zeigt die Ursache schneller als jede Kurve.
 
 ## 3. Feste Teststände und Rückfallprüfung
 - Spielstände vor jeder schwierigen Stelle aufheben (vor Mission X, vor Mission Y). Jede Änderung zuerst am
@@ -45,6 +47,12 @@ Kurve angepasst wird. Eine falsche Annahme („nahe Schüsse treffen besser“) 
   Herangehen nur, wenn es außer Reichweite ist oder die Linie blockiert. (Datei 22: 0 → 2 von 10 gewonnen.)
   In Knorke: `knorke_ai::memory::engage` (mit `Shot` vom Host und `Engage::Fire/CloseIn/Either`).
 - **Gemeinsames Ziel und gemeinsames Vorrücken** (`sx_focus`, `sx_pace`) bleiben die Grundlage im Trupp.
+- **Niemand geht allein voraus:** Wer einem Ziel, das zurückschießen kann, deutlich näher ist als die Mitte der
+  Gruppe, geht nicht weiter heran. Sonst trifft die schnellste Einheit allein auf die Gegner und stirbt zuerst.
+  Als Filter bauen (Kandidat fällt weg), nicht als Bewertung. (Datei 22: 2 → 5 von 10.)
+- **Wer schießt, ist zuerst dran:** Das gemeinsame Ziel nur unter den Gegnern wählen, die gerade schussbereit in
+  Reichweite sind, solange es solche gibt. Ein „festgehaltenes“ Ziel ohne gezogene Waffe kostet sonst die Gruppe.
+  (Datei 22: 5 → 7 von 10.)
 
 ## 6. Was nicht half (und warum man es trotzdem aufschreibt)
 - Stehen bleiben, wenn Gegner anrücken: Die Gegner kamen, aber der Trupp stand dann mitten in ihrer Reichweite.
