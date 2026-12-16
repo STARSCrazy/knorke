@@ -55,6 +55,83 @@ uint Sample(uint4 info, float2 uv, bool repeat)
     return TexelAt(info, x, y);
 }
 
+// Texture::level: the entry for a footprint of `lod` = log2(texels per pixel), the smallest level still at least
+// width / 2^floor(lod) wide (levels widest first, linked through info.w); the texture itself below 1 (or NaN).
+uint4 Level(uint4 info, float lod)
+{
+    if (!(lod >= 1.0) || info.w == 0u) {
+        return info;
+    }
+    precise float need = float(info.y) / float(1u << uint(min(lod, 30.0)));
+    uint4 best = info;
+    uint k = info.w;
+    [loop] while (k != 0u) {
+        uint4 m = TextureInfo(k);
+        if (float(m.y) < need - 0.5) {
+            break;
+        }
+        best = m;
+        k = m.w;
+    }
+    return best;
+}
+
+static const uint kBayer4[4][4] = { { 0u, 8u, 2u, 10u }, { 12u, 4u, 14u, 6u }, { 3u, 11u, 1u, 9u }, { 15u, 7u, 13u, 5u } };
+
+// The level of a pixel as the CPU raster picks it (raster.rs): `l` between two levels takes the farther one where its
+// fraction beats the pixel's ordered-dither threshold (knorke_math::BAYER4), or 0.5 without dither.
+uint4 PickLevel(uint4 info, float l, float2 pixel, bool dither)
+{
+    precise float fl = floor(l);
+    precise float frac = l - fl;
+    float thr = 0.5;
+    if (dither) {
+        uint2 p = uint2(pixel) & 3u;
+        thr = (float(kBayer4[p.y][p.x]) + 0.5) / 16.0;
+    }
+    return Level(info, frac > thr ? fl + 1.0 : fl);
+}
+
+// The texture or level a surface pixel samples (Options3d texture LOD: x on, y bias, z dither, w one level per face).
+// Per face: texels per pixel at the face centre along the texture's u axis. Per pixel: the footprint of the pixel,
+// texture coordinates here and one pixel right and down, from u/z, v/z and 1/z (affine on screen, so the
+// neighbours are one derivative step away, as the CPU's edge functions). 1/z is the depth (near / z) over near.
+uint4 SurfaceLevel(uint4 info, float2 uv, float4 position, float near, float4 face, bool repeat, float4 lod)
+{
+    float2 pixel = position.xy;
+    precise float iz = position.z / near;
+    precise float3 uvz = float3(uv.x * iz, uv.y * iz, iz);
+    // derivatives first, in uniform control flow
+    float3 dx = ddx_fine(uvz);
+    float3 dy = ddy_fine(uvz);
+    if (lod.x == 0.0) {
+        return info;
+    }
+    bool dither = lod.z != 0.0;
+    if (lod.w != 0.0 && !repeat && face.y > 0.0 && face.x > 0.0) {
+        precise float t = float(info.y) * face.x / face.y * face.z / face.w;
+        precise float l = log2(max(t, 1e-6)) + lod.y;
+        return PickLevel(info, l, pixel, dither);
+    }
+    precise float z = 1.0 / uvz.z;
+    precise float u = uvz.x * z;
+    precise float v = uvz.y * z;
+    precise float3 ax = uvz + dx;
+    precise float3 ay = uvz + dy;
+    precise float zx = ax.z > 0.0 ? 1.0 / ax.z : z;
+    precise float zy = ay.z > 0.0 ? 1.0 / ay.z : z;
+    precise float tw = float(info.y);
+    precise float th = float(info.z);
+    precise float ux = (ax.x * zx - u) * tw;
+    precise float vx = (ax.y * zx - v) * th;
+    precise float uy = (ay.x * zy - u) * tw;
+    precise float vy = (ay.y * zy - v) * th;
+    precise float fx = sqrt(ux * ux + vx * vx);
+    precise float fy = sqrt(uy * uy + vy * vy);
+    precise float l = log2(max(max(fx, fy), 1e-6)) + lod.y;
+    return PickLevel(info, l, pixel, dither);
+}
+
 // Linear 0..1 colour of a texel (the CPU's decode table, scaled).
 float3 Decoded(uint texel)
 {

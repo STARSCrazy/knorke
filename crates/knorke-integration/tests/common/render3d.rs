@@ -10,7 +10,20 @@ use knorke_gpu::sys::gpu::{
 use knorke_gpu::test_support::{half_to_f32, read_texture, texture};
 use knorke_gpu::{CommandBuffer, Gpu, Texture};
 use knorke_math::linear_to_srgb;
-use knorke_render3d::{Frame3d, Renderer3d};
+use knorke_render::renderer::Options;
+use knorke_render3d::{Frame3d, Options3d, Renderer3d};
+
+/// The GPU settings of the CPU's `options` (those that apply without light).
+pub(crate) fn options3d(o: &Options) -> Options3d {
+    Options3d {
+        background: o.background,
+        draw_distance: o.draw_distance,
+        texture_lod: o.texture_lod,
+        lod_bias: o.lod_bias,
+        lod_dither: o.lod_dither,
+        face_lod: o.face_lod,
+    }
+}
 
 /// A `w` x `h` RGBA16F target the renderer draws into and the post pass can sample.
 pub(crate) fn hdr_target(gpu: Gpu<'_>, w: usize, h: usize) -> Texture<'_> {

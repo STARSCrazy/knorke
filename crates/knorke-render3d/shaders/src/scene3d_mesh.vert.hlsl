@@ -25,6 +25,9 @@ SurfaceOut main(uint vertexId : SV_VertexID)
     o.uv = uv;
     o.texture = asuint(Draw.w) | 0x80000000u;
     o.light = Draw.z;
-    o.position = ClipPosition(ToView(v.a.xyz));
+    float3 p = ToView(v.a.xyz);
+    o.near = Proj.w;
+    o.face = float4(0.0, 0.0, 0.0, 0.0); // meshes pick per pixel, as the CPU's draw_tris
+    o.position = ClipPosition(p);
     return o;
 }

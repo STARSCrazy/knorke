@@ -1,6 +1,6 @@
 # Schritt 3D-2: `knorke-render3d` – GPU-Raster ohne Licht
 
-Stand: 2026-12-16 (C0–C6 erledigt, Rest Entwurf) · Bezug: ADR 0021, `docs/3d/3d-1-szenenmodell.md`, Plan 17.14
+Stand: 2026-12-16 (C0–C7 erledigt, 3D-2 abgeschlossen) · Bezug: ADR 0021, `docs/3d/3d-1-szenenmodell.md`, Plan 17.14
 
 ## Befunde
 
@@ -205,3 +205,19 @@ Kein MSL, macOS bleibt in 3D-2 außen vor.
 - **Befund: Sortierung pro Eintrag.** Im ersten Aufbau stand das Feuer direkt an einer Scheibe und ein Alpha-Sprite 0,2 vor der additiven Scheibe. Dort kreuzen sich die Flächen in der Tiefe; die GPU mischte ganze Partikel- und Sprite-Rechtecke in anderer Reihenfolge (bis 3 % Ausreißer). Das ist die erwartete Grenze (siehe „Opak und Transparenz“), kein Fehler; der Test stellt die Teile auseinander. Ein Spiel, das sich schneidende transparente Flächen braucht, muss sie teilen.
 - **Ohne Allokation:** `no_alloc_render3d` zeichnet jetzt auch Glaswände, ein Alpha-Sprite, ein additives Mesh und Funken; der eingeschwungene Frame alloziert weiter nichts.
 - **Nächster Schritt:** C7 – Textur-LOD.
+
+## Umsetzung (C7, 2026-12-16)
+
+- **Fern-Stufen im Texel-Pool:** Der Pool hält jetzt jede Textur mit ihren Stufen (gebaut oder vom Aufrufer, mit Konturmaske und `contour_falloff`). Die Tabelle beginnt mit einem Eintrag je Textur-ID, die Stufen folgen; `TexInfo[3]` zeigt auf die nächste Stufe (breiteste zuerst, 0 = keine). `TexelPool::level` ist die Referenz für den Shader und wählt wie `Texture::level`; der Pool-Test prüft das für gebaute und eigene Stufen.
+- **Neu bauen nur bei Änderung:** Masken und `contour_falloff` ändern die Fern-Stufen, aber absichtlich nicht `Textures::revision` (die Schattenkarten des Lichts lesen nur die Basisstufe). Neu ist `Textures::levels_revision`: ändert sich mit `revision` und mit jeder Änderung der Stufen. Der Pool hängt daran. `contour_falloff` setzt der Host auf den Texturen der Szene (`Textures::set_contour_falloff`), wie `prepare_textures` der CPU; `Options3d` hat dafür kein Feld.
+- **Stufenwahl wie die CPU** (`raster.rs`), in `SurfaceLevel` (`scene3d_texel.hlsli`), für Gitter, Sprites, Meshes und Glas (opak und transparent; Partikel haben keine Stufen):
+  - Pro Fläche (`face_lod`, nur geklemmte Flächen): Texel pro Pixel in der Flächenmitte entlang u, `breite·|du|/kantenlänge·z/fokus`; der Vertex-Shader gibt |du|, Kantenlänge, Mittentiefe und Brennweite weiter, Meshes nicht (wie `draw_tris`).
+  - Pro Pixel: Footprint aus u/z, v/z, 1/z hier und ein Pixel rechts und unten. 1/z kommt aus der Tiefe (`near/z`), die Nachbarn aus `ddx_fine`/`ddy_fine`; auf dem Bildschirm sind diese Größen affin, die Schritte also dieselben wie bei den Kantenfunktionen der CPU.
+  - Zwischen zwei Stufen entscheidet die Bayer-Schwelle des Pixels (`BAYER4`) oder 0,5 ohne Dither; `lod_bias` wird addiert.
+  - Neue Felder `Options3d::{texture_lod, lod_bias, lod_dither, face_lod}` mit den Vorgaben der CPU. Fragment-Uniform für alle Flächen-Programme, keine neuen Programme.
+- **Goldens dazu:** `contour_floor_plain` (12 Ausreißer), `contour_floor_mask` (13), `contour_floor_auto` (13), Vulkan und D3D12 gleich (RX 6700 XT, 2026-12-16). Gegenprobe: dieselben Bilder ohne LOD auf der GPU hätten rund 3 700 Ausreißer.
+- **Ausgenommen:** die unterste Bildzeile der drei Bodenbilder. Dort liegt v auf der ganzen Zeile innerhalb der Float-Rundung an einer Texelkante (die Kamera schaut genau entlang des Gitters, v ist in der Zeile konstant). Die GPU liest die Fugenzeile, die CPU die Fliese darüber, mit und ohne LOD (140 Pixel). Das ist die bekannte UV-Rundung an Texelkanten, hier über eine ganze Zeile; die Zeile ist im Vergleich ausgenommen (`ignore` in `goldens_on_the_gpu`).
+- **Vergleichstest** `texture_lod_matches_the_cpu`: die Vergleichsszene in drei Kameras und ein langer Boden mit einfarbigen Stufen (rot, grün, blau, weiß; jede falsche Wahl fällt auf), je mit Dither, ohne Dither, pro Fläche (mit und ohne Dither), mit Bias 1,5 (pro Pixel und pro Fläche). Ausreißer höchstens 50 (0,31 %, look_up_turn wie ohne LOD); der Stufenboden 0 bis 3 Pixel, pro Fläche exakt. `RASTER3D` bleibt.
+- **Verworfen beim Bau:** u/z als `noperspective`-Varying und Schritte aus den Dreiecksecken im Vertex-Shader. Beides änderte an der untersten Zeile nichts (die Ursache war die Rundung, nicht der Footprint), war aber mehr Code; die Ableitungen über `ddx_fine` messen am Stufenboden sogar genauer.
+- **Ohne Allokation:** `no_alloc_render3d` zeichnet mit `texture_lod` und `face_lod`; der eingeschwungene Frame alloziert weiter nichts.
+- **3D-2 ist damit abgeschlossen.** Nächster Schritt laut Plan: 3D-3 – GPU-Licht mit Schattenkarten, Materialien, Nebel, Pixel-Look auf der GPU.

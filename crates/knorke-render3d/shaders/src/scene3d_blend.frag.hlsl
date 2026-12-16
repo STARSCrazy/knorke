@@ -9,12 +9,15 @@
 cbuffer BlendDraw : register(b0, space3)
 {
     float4 Blend; // draw alpha, 1 = additive, unused, unused
+    float4 Lod;   // texture LOD as scene3d_surface
 };
 
 float4 main(SurfaceOut i) : SV_Target0
 {
+    bool repeat = (i.texture & 0x80000000u) != 0u;
     uint4 info = TextureInfo(i.texture & 0x7fffffffu);
-    uint texel = Sample(info, i.uv, (i.texture & 0x80000000u) != 0u);
+    info = SurfaceLevel(info, i.uv, i.position, i.near, i.face, repeat, Lod);
+    uint texel = Sample(info, i.uv, repeat);
     float a = StepAlpha(Blend.x, texel >> 24);
     if (a <= 0.0) {
         discard;

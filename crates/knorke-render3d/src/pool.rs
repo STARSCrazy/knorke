@@ -1,15 +1,18 @@
-//! Texel pool (3D-2 decision 1): every texture's base level in one RGBA8 buffer plus a table,
-//! so the fragment shader samples exactly like `Texture::sample` without samplers or an atlas.
-//! Far levels (texture LOD) join in C7.
+//! Texel pool (3D-2 decision 1): every texture with its far levels in one RGBA8 buffer plus a
+//! table, so the fragment shader samples and picks levels exactly like `Texture::sample` and
+//! `Texture::level` without samplers, mips or an atlas.
 
+use knorke_scene3d::texture::Texture;
 use knorke_scene3d::textures::Textures;
 use knorke_types::Revision;
 
-/// Table entry of one texture id: first texel in the pool, width, height, unused.
+/// Table entry of one texture or level: first texel in the pool, width, height, and the entry
+/// of the next level (widest first; 0 = none). Entries 0..n are the textures by id, their levels
+/// follow, so 0 never names a level.
 pub type TexInfo = [u32; 4];
 
 /// All textures of a scene as one texel buffer and one table, rebuilt only when the store's
-/// revision changes. Buffers are reused, so a rebuild allocates only while they grow.
+/// levels revision changes. Buffers are reused, so a rebuild allocates only while they grow.
 #[derive(Debug, Default)]
 pub struct TexelPool {
     texels: Vec<[u8; 4]>,
@@ -25,35 +28,74 @@ impl TexelPool {
 
     /// Brings the pool up to `store`; true if it was rebuilt (then the GPU copy is stale).
     pub fn refresh(&mut self, store: &Textures) -> bool {
-        if self.revision == Some(store.revision()) {
+        if self.revision == Some(store.levels_revision()) {
             return false;
         }
         self.texels.clear();
         self.infos.clear();
-        for t in store.as_slice() {
-            self.infos
-                .push([self.texels.len() as u32, t.width as u32, t.height as u32, 0]);
-            self.texels.extend_from_slice(&t.texels);
+        let list = store.as_slice();
+        for t in list {
+            self.push(t);
         }
-        self.revision = Some(store.revision());
+        for (id, t) in list.iter().enumerate() {
+            let mut prev = id;
+            for m in &t.mips {
+                let k = self.infos.len();
+                self.infos[prev][3] = k as u32;
+                self.push(m);
+                prev = k;
+            }
+        }
+        self.revision = Some(store.levels_revision());
         true
     }
 
-    /// The texels of every texture, back to back.
+    fn push(&mut self, t: &Texture) {
+        self.infos
+            .push([self.texels.len() as u32, t.width as u32, t.height as u32, 0]);
+        self.texels.extend_from_slice(&t.texels);
+    }
+
+    /// The texels of every texture and level, back to back.
     pub fn texels(&self) -> &[[u8; 4]] {
         &self.texels
     }
 
-    /// One entry per texture id.
+    /// One entry per texture id, then the levels.
     pub fn infos(&self) -> &[TexInfo] {
         &self.infos
+    }
+
+    /// The entry of texture `id` for a footprint of `lod` (log2 texels per pixel), as
+    /// `Texture::level` picks it; reference for the shader's `Level`. `None` for an unknown id.
+    pub fn level(&self, id: usize, lod: f32) -> Option<TexInfo> {
+        let base = *self.infos.get(id)?;
+        if lod < 1.0 || base[3] == 0 {
+            return Some(base);
+        }
+        let need = base[1] as f32 / (1u64 << (lod as u32).min(30)) as f32;
+        let (mut best, mut k) = (base, base[3]);
+        while k != 0 {
+            let m = self.infos[k as usize];
+            if (m[1] as f32) < need - 0.5 {
+                break;
+            }
+            best = m;
+            k = m[3];
+        }
+        Some(best)
     }
 
     /// The texel the fragment shader reads for texture `id` at (u, v): nearest texel, repeated
     /// (`wrap`) or clamped to the edge. Same operations as `Texture::sample` /
     /// `Texture::sample_clamp`; reference for the shader. `None` for an unknown id.
     pub fn sample(&self, id: usize, u: f32, v: f32, wrap: bool) -> Option<[u8; 4]> {
-        let [offset, w, h, _] = *self.infos.get(id)?;
+        self.sample_info(*self.infos.get(id)?, u, v, wrap)
+    }
+
+    /// [`sample`](Self::sample) of one table entry (a texture or a level).
+    pub fn sample_info(&self, info: TexInfo, u: f32, v: f32, wrap: bool) -> Option<[u8; 4]> {
+        let [offset, w, h, _] = info;
         let (w, h) = (i64::from(w), i64::from(h));
         let x = (u * w as f32).floor() as i64;
         let y = (v * h as f32).floor() as i64;
@@ -71,7 +113,6 @@ impl TexelPool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use knorke_scene3d::texture::Texture;
     use knorke_types::{splitmix64, unit_f32};
 
     fn texture(w: usize, h: usize, seed: u64) -> Texture {
@@ -88,10 +129,12 @@ mod tests {
         for (i, &(w, h)) in sizes.iter().enumerate() {
             store.add(texture(w, h, i as u64 * 1000));
         }
+        // caller-made levels of any size
+        assert!(store.add_level(3, texture(6, 6, 7)));
+        assert!(store.add_level(3, texture(3, 2, 8)));
         let mut pool = TexelPool::new();
         assert!(pool.refresh(&store));
         assert!(!pool.refresh(&store), "same revision: no rebuild");
-        assert_eq!(pool.infos().len(), sizes.len());
         let mut s = 3u64;
         let mut r = || {
             s = splitmix64(s);
@@ -108,11 +151,32 @@ mod tests {
                 assert_eq!(pool.sample(id, u, u, true), Some(t.sample(u, u)));
                 assert_eq!(pool.sample(id, u, u, false), Some(t.sample_clamp(u, u)));
             }
+            // every footprint picks the level Texture::level picks
+            for k in 0..200 {
+                let lod = -1.0 + k as f32 * 0.07;
+                let level = t.level(lod);
+                let info = pool.level(id, lod).unwrap();
+                assert_eq!(
+                    (info[1], info[2]),
+                    (level.width as u32, level.height as u32)
+                );
+                for _ in 0..20 {
+                    let (u, v) = (r(), r());
+                    assert_eq!(pool.sample_info(info, u, v, true), Some(level.sample(u, v)));
+                }
+            }
         }
-        assert_eq!(pool.sample(sizes.len(), 0.0, 0.0, true), None);
+        assert_eq!(pool.sample(pool.infos().len(), 0.0, 0.0, true), None);
         // a new texture changes the revision and is picked up
         store.add(texture(2, 2, 99));
         assert!(pool.refresh(&store));
-        assert_eq!(pool.infos().len(), sizes.len() + 1);
+        assert_eq!(
+            pool.infos()[sizes.len()][1..3],
+            [2, 2],
+            "ids first, then the levels"
+        );
+        // a mask changes only the levels: picked up as well
+        assert!(store.contour_auto(4, 1.0));
+        assert!(pool.refresh(&store));
     }
 }
