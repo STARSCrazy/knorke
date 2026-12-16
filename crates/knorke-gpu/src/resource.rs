@@ -39,11 +39,11 @@ use core::ptr::NonNull;
 use knorke_types::{Diagnostic, DiagnosticCode};
 use sdl3_sys::gpu::{
     SDL_CalculateGPUTextureFormatSize, SDL_CreateGPUTexture, SDL_CreateGPUTransferBuffer,
-    SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, SDL_GPUBuffer,
-    SDL_GPUBufferUsageFlags, SDL_GPUDevice, SDL_GPUSampler, SDL_GPUTexture,
-    SDL_GPUTextureCreateInfo, SDL_GPUTextureFormat, SDL_GPUTextureUsageFlags,
-    SDL_GPUTransferBuffer, SDL_GPUTransferBufferCreateInfo, SDL_MapGPUTransferBuffer,
-    SDL_UnmapGPUTransferBuffer,
+    SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET,
+    SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, SDL_GPUBuffer, SDL_GPUBufferUsageFlags, SDL_GPUDevice,
+    SDL_GPUSampler, SDL_GPUTexture, SDL_GPUTextureCreateInfo, SDL_GPUTextureFormat,
+    SDL_GPUTextureSupportsFormat, SDL_GPUTextureUsageFlags, SDL_GPUTransferBuffer,
+    SDL_GPUTransferBufferCreateInfo, SDL_MapGPUTransferBuffer, SDL_UnmapGPUTransferBuffer,
 };
 
 use crate::handle::sdl_error;
@@ -54,6 +54,9 @@ pub const TEXTURE_CREATE_FAILED: DiagnosticCode =
     DiagnosticCode::new("knorke.gpu.texture.create_failed");
 /// Creating or mapping a download buffer failed, or the read was larger than the buffer.
 pub const DOWNLOAD_FAILED: DiagnosticCode = DiagnosticCode::new("knorke.gpu.download.failed");
+/// The device cannot use a texture format for the requested usage (e.g. a depth format).
+pub const TEXTURE_UNSUPPORTED: DiagnosticCode =
+    DiagnosticCode::new("knorke.gpu.texture.unsupported_format");
 
 /// Size, format and usage of a 2D texture with one layer and one mip level.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -241,6 +244,36 @@ pub struct Texture<'d> {
 }
 
 impl<'d> Texture<'d> {
+    /// A depth target of `width x height` in `format` (3D uses `D32_FLOAT`); fails with
+    /// [`TEXTURE_UNSUPPORTED`] when the device cannot render depth in that format.
+    pub fn depth_target(
+        gpu: Gpu<'d>,
+        width: u32,
+        height: u32,
+        format: SDL_GPUTextureFormat,
+    ) -> Result<Self, Diagnostic> {
+        let usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+        // SAFETY: the device is live for 'd; the call only queries.
+        let ok = unsafe {
+            SDL_GPUTextureSupportsFormat(
+                gpu.device().as_ptr(),
+                format,
+                SDL_GPU_TEXTURETYPE_2D,
+                usage,
+            )
+        };
+        if !ok {
+            return Err(Diagnostic::error(
+                TEXTURE_UNSUPPORTED,
+                format!(
+                    "the device cannot use {} as a depth target",
+                    crate::formats::format_text(format)
+                ),
+            ));
+        }
+        Self::new(gpu, TextureDesc::new(width, height, format, usage))
+    }
+
     /// Creates a texture; fails with [`TEXTURE_CREATE_FAILED`] on zero size or SDL failure.
     pub fn new(gpu: Gpu<'d>, desc: TextureDesc) -> Result<Self, Diagnostic> {
         if desc.width == 0 || desc.height == 0 {

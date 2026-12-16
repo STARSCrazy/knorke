@@ -12,17 +12,17 @@ use sdl3_sys::gpu::{
     SDL_BindGPUVertexStorageBuffers, SDL_BindGPUVertexStorageTextures, SDL_CancelGPUCommandBuffer,
     SDL_CopyGPUTextureToTexture, SDL_DownloadFromGPUTexture, SDL_DrawGPUPrimitives,
     SDL_EndGPUCopyPass, SDL_EndGPURenderPass, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
-    SDL_GPU_LOADOP_CLEAR, SDL_GPU_LOADOP_DONT_CARE, SDL_GPU_LOADOP_LOAD, SDL_GPU_STOREOP_STORE,
-    SDL_GPU_TEXTUREFORMAT_INVALID, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
-    SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ, SDL_GPU_TEXTUREUSAGE_SAMPLER, SDL_GPUBuffer,
-    SDL_GPUBufferRegion, SDL_GPUColorTargetInfo, SDL_GPUCommandBuffer, SDL_GPUCopyPass,
-    SDL_GPUDevice, SDL_GPUGraphicsPipeline, SDL_GPURenderPass, SDL_GPUTexture,
-    SDL_GPUTextureFormat, SDL_GPUTextureLocation, SDL_GPUTextureRegion,
-    SDL_GPUTextureSamplerBinding, SDL_GPUTextureTransferInfo, SDL_GPUTextureUsageFlags,
-    SDL_GPUTransferBufferLocation, SDL_GPUViewport, SDL_PushGPUFragmentUniformData,
-    SDL_PushGPUVertexUniformData, SDL_ReleaseGPUFence, SDL_SubmitGPUCommandBuffer,
-    SDL_SubmitGPUCommandBufferAndAcquireFence, SDL_UploadToGPUBuffer, SDL_UploadToGPUTexture,
-    SDL_WaitForGPUFences,
+    SDL_GPU_LOADOP_CLEAR, SDL_GPU_LOADOP_DONT_CARE, SDL_GPU_LOADOP_LOAD, SDL_GPU_STOREOP_DONT_CARE,
+    SDL_GPU_STOREOP_STORE, SDL_GPU_TEXTUREFORMAT_INVALID, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
+    SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET, SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ,
+    SDL_GPU_TEXTUREUSAGE_SAMPLER, SDL_GPUBuffer, SDL_GPUBufferRegion, SDL_GPUColorTargetInfo,
+    SDL_GPUCommandBuffer, SDL_GPUCopyPass, SDL_GPUDepthStencilTargetInfo, SDL_GPUDevice,
+    SDL_GPUGraphicsPipeline, SDL_GPURenderPass, SDL_GPUTexture, SDL_GPUTextureFormat,
+    SDL_GPUTextureLocation, SDL_GPUTextureRegion, SDL_GPUTextureSamplerBinding,
+    SDL_GPUTextureTransferInfo, SDL_GPUTextureUsageFlags, SDL_GPUTransferBufferLocation,
+    SDL_GPUViewport, SDL_PushGPUFragmentUniformData, SDL_PushGPUVertexUniformData,
+    SDL_ReleaseGPUFence, SDL_SubmitGPUCommandBuffer, SDL_SubmitGPUCommandBufferAndAcquireFence,
+    SDL_UploadToGPUBuffer, SDL_UploadToGPUTexture, SDL_WaitForGPUFences,
 };
 use sdl3_sys::pixels::SDL_FColor;
 use sdl3_sys::rect::SDL_Rect;
@@ -86,6 +86,8 @@ pub struct PipelineRef<'a> {
     reflection: (Reflection, Reflection),
     formats: [SDL_GPUTextureFormat; MAX_COLOR_TARGETS],
     targets: u8,
+    /// Depth target format, `SDL_GPU_TEXTUREFORMAT_INVALID` without depth.
+    depth: SDL_GPUTextureFormat,
     _borrow: PhantomData<&'a SDL_GPUGraphicsPipeline>,
 }
 
@@ -96,6 +98,7 @@ impl PipelineRef<'_> {
         reflection: (Reflection, Reflection),
         formats: [SDL_GPUTextureFormat; MAX_COLOR_TARGETS],
         targets: u8,
+        depth: SDL_GPUTextureFormat,
     ) -> Self {
         Self {
             raw,
@@ -103,6 +106,7 @@ impl PipelineRef<'_> {
             reflection,
             formats,
             targets,
+            depth,
             _borrow: PhantomData,
         }
     }
@@ -110,6 +114,11 @@ impl PipelineRef<'_> {
     /// Reflection of the (vertex, fragment) shaders.
     pub fn reflection(&self) -> (Reflection, Reflection) {
         self.reflection
+    }
+
+    /// The depth target format the pipeline was built for, `None` without depth.
+    pub fn depth_format(&self) -> Option<SDL_GPUTextureFormat> {
+        (self.depth != SDL_GPU_TEXTUREFORMAT_INVALID).then_some(self.depth)
     }
 
     /// The color target formats the pipeline was built for.
@@ -132,6 +141,17 @@ pub enum Load {
     Clear([f32; 4]),
     /// Contents are undefined (every pixel is overwritten).
     DontCare,
+}
+
+/// The depth target of a render pass (a texture with `DEPTH_STENCIL_TARGET` usage).
+#[derive(Clone, Copy, Debug)]
+pub struct DepthTarget<'a> {
+    /// The depth texture.
+    pub texture: TextureRef<'a>,
+    /// `Some(d)` clears to depth `d` (reverse-Z: 0 is far), `None` keeps the contents.
+    pub clear: Option<f32>,
+    /// Store the depth after the pass (false: the contents may be dropped).
+    pub store: bool,
 }
 
 /// One color target of a render pass. The result is always stored.
@@ -281,6 +301,24 @@ impl<'d> CommandBuffer<'d> {
         &mut self,
         targets: &[ColorTarget<'_>],
     ) -> Result<RenderPass<'_>, Diagnostic> {
+        self.begin_render_pass(targets, None)
+    }
+
+    /// Like [`render_pass`](Self::render_pass) with a depth target; only pipelines built for
+    /// its format bind.
+    pub fn render_pass_with_depth(
+        &mut self,
+        targets: &[ColorTarget<'_>],
+        depth: DepthTarget<'_>,
+    ) -> Result<RenderPass<'_>, Diagnostic> {
+        self.begin_render_pass(targets, Some(depth))
+    }
+
+    fn begin_render_pass(
+        &mut self,
+        targets: &[ColorTarget<'_>],
+        depth: Option<DepthTarget<'_>>,
+    ) -> Result<RenderPass<'_>, Diagnostic> {
         if targets.is_empty() || targets.len() > MAX_COLOR_TARGETS {
             return Err(out_of_range(format!(
                 "a render pass needs 1 to {MAX_COLOR_TARGETS} color targets, got {}",
@@ -317,15 +355,50 @@ impl<'d> CommandBuffer<'d> {
             };
             formats[i] = t.texture.format();
         }
+        let depth_info = match depth {
+            Some(d) => {
+                self.same_device(d.texture.device_ptr(), "the depth target")?;
+                if !has_usage(
+                    d.texture.desc().usage,
+                    SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET,
+                ) {
+                    return Err(Diagnostic::error(
+                        RECORD_USAGE,
+                        "the depth target lacks DEPTH_STENCIL_TARGET usage",
+                    ));
+                }
+                Some(SDL_GPUDepthStencilTargetInfo {
+                    texture: d.texture.as_ptr(),
+                    clear_depth: d.clear.unwrap_or(0.0),
+                    load_op: if d.clear.is_some() {
+                        SDL_GPU_LOADOP_CLEAR
+                    } else {
+                        SDL_GPU_LOADOP_LOAD
+                    },
+                    store_op: if d.store {
+                        SDL_GPU_STOREOP_STORE
+                    } else {
+                        SDL_GPU_STOREOP_DONT_CARE
+                    },
+                    stencil_load_op: SDL_GPU_LOADOP_DONT_CARE,
+                    stencil_store_op: SDL_GPU_STOREOP_DONT_CARE,
+                    ..Default::default()
+                })
+            }
+            None => None,
+        };
         // SAFETY: `self` is an acquired, unsubmitted command buffer without an open pass
         // (every pass borrows `self` mutably); the targets are live textures of this device
-        // with COLOR_TARGET usage (checked above); `infos` is alive for the call.
+        // with COLOR_TARGET (depth: DEPTH_STENCIL_TARGET) usage (checked above); `infos` and
+        // `depth_info` are alive for the call.
         let raw = unsafe {
             SDL_BeginGPURenderPass(
                 self.raw.as_ptr(),
                 infos.as_ptr(),
                 targets.len() as u32,
-                core::ptr::null(),
+                depth_info.as_ref().map_or(core::ptr::null(), |d| {
+                    d as *const SDL_GPUDepthStencilTargetInfo
+                }),
             )
         };
         let raw = NonNull::new(raw).ok_or_else(|| {
@@ -340,6 +413,7 @@ impl<'d> CommandBuffer<'d> {
             device: self.device.as_ptr(),
             formats,
             targets: targets.len(),
+            depth: depth.map_or(SDL_GPU_TEXTUREFORMAT_INVALID, |d| d.texture.format()),
             pipeline: None,
             bound: [StageMask::default(); 2],
             _cmd: PhantomData,
@@ -477,6 +551,8 @@ pub struct RenderPass<'p> {
     device: *mut SDL_GPUDevice,
     formats: [SDL_GPUTextureFormat; MAX_COLOR_TARGETS],
     targets: usize,
+    /// Depth target format, `SDL_GPU_TEXTUREFORMAT_INVALID` without depth.
+    depth: SDL_GPUTextureFormat,
     pipeline: Option<(Reflection, Reflection)>,
     bound: [StageMask; 2],
     _cmd: PhantomData<&'p mut SDL_GPUCommandBuffer>,
@@ -491,16 +567,20 @@ impl RenderPass<'_> {
         }
     }
 
-    /// Binds a pipeline whose target formats match this pass's color targets.
+    /// Binds a pipeline whose target formats match this pass's color and depth targets.
     pub fn bind_pipeline(&mut self, pipeline: PipelineRef<'_>) -> Result<(), Diagnostic> {
         self.same_device(pipeline.device.as_ptr(), "the pipeline")?;
-        if pipeline.target_formats() != &self.formats[..self.targets] {
+        if pipeline.target_formats() != &self.formats[..self.targets]
+            || pipeline.depth != self.depth
+        {
             return Err(Diagnostic::error(
                 RECORD_TARGET_MISMATCH,
                 format!(
-                    "the pipeline renders into formats {:?}, the pass has {:?}",
+                    "the pipeline renders into formats {:?} with depth {:?}, the pass has {:?} with depth {:?}",
                     pipeline.target_formats(),
-                    &self.formats[..self.targets]
+                    pipeline.depth,
+                    &self.formats[..self.targets],
+                    self.depth
                 ),
             ));
         }

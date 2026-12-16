@@ -6,15 +6,17 @@
 use std::path::PathBuf;
 
 use knorke_gpu::sys::gpu::{
+    SDL_GPU_COMPAREOP_GREATER, SDL_GPU_COMPAREOP_LESS, SDL_GPU_TEXTUREFORMAT_D32_FLOAT,
     SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
     SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, SDL_GPU_TEXTUREUSAGE_SAMPLER, SDL_GPUBufferUsageFlags,
 };
 use knorke_gpu::test_support::{any_device, read_texture, upload_pixels};
 use knorke_gpu::{
-    BINDING_MISMATCH, Bindings, Blend, ColorTarget, CommandBuffer, DownloadBuffer, Filter, Gpu,
-    LiveCounter, Load, PipelineCache, ProgramDesc, RECORD_NOT_BOUND, RECORD_OUT_OF_RANGE,
-    RECORD_TARGET_MISMATCH, RECORD_USAGE, SamplerBinding, Samplers, ShaderLibrary, StageBindings,
-    Texture, TextureDesc, TextureRegion, UploadBuffer, device_formats, preferred_format,
+    BINDING_MISMATCH, Bindings, Blend, ColorTarget, CommandBuffer, Cull, DepthState, DepthTarget,
+    DownloadBuffer, Filter, Gpu, LiveCounter, Load, PipelineCache, ProgramDesc, RECORD_NOT_BOUND,
+    RECORD_OUT_OF_RANGE, RECORD_TARGET_MISMATCH, RECORD_USAGE, SamplerBinding, Samplers,
+    ShaderLibrary, StageBindings, Texture, TextureDesc, TextureRegion, UploadBuffer,
+    device_formats, preferred_format,
 };
 
 const RGBA8: knorke_gpu::sys::gpu::SDL_GPUTextureFormat = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
@@ -271,6 +273,112 @@ fn render_pass_checks_pipeline_bindings_and_usage() {
             pass.draw_instanced(3, 1).unwrap();
         }
         cmd.submit_and_wait().unwrap();
+    }
+    assert_eq!(counter.live(), 0);
+}
+
+/// Depth test and culling decide what a draw leaves in the target. The fullscreen triangle
+/// sits at depth 0 and is clockwise on screen (a back face); `bloom_down` over a white texture
+/// writes alpha 1 where it draws, the target is cleared to alpha 0.
+#[test]
+fn depth_test_and_cull_decide_what_is_drawn() {
+    let Some(device) = any_device() else { return };
+    let counter = LiveCounter::new();
+    {
+        let gpu = Gpu::new(&device, &counter);
+        let format = preferred_format(device_formats(gpu)).unwrap();
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/data")
+            .join(format.pack_file_name("test"));
+        let mut lib = ShaderLibrary::load(gpu, &path).unwrap();
+        let d32 = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+        let depth = |compare, write| ProgramDesc {
+            depth: Some(DepthState {
+                format: d32,
+                compare,
+                write,
+            }),
+            ..ProgramDesc::new("fullscreen.vert", "bloom_down.frag", Blend::Opaque)
+        };
+        let cull = |cull| ProgramDesc {
+            cull,
+            ..ProgramDesc::new("fullscreen.vert", "bloom_down.frag", Blend::Opaque)
+        };
+        let programs = [
+            depth(SDL_GPU_COMPAREOP_LESS, true),
+            depth(SDL_GPU_COMPAREOP_GREATER, false),
+            cull(Cull::None),
+            cull(Cull::Back),
+            cull(Cull::Front),
+        ];
+        let mut cache = PipelineCache::new(&lib, &programs).unwrap();
+        for p in 0..programs.len() {
+            cache.get(&mut lib, p, RGBA8).unwrap();
+        }
+        let samplers = Samplers::new(gpu).unwrap();
+        let input = Texture::new(
+            gpu,
+            TextureDesc::new(4, 4, RGBA8, SDL_GPU_TEXTUREUSAGE_SAMPLER),
+        )
+        .unwrap();
+        upload_pixels(gpu, &input, &[255; 64]);
+        let both = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+        let target = Texture::new(gpu, TextureDesc::new(4, 4, RGBA8, both)).unwrap();
+        let zbuf = Texture::depth_target(gpu, 4, 4, d32).unwrap();
+        // a colour format is no depth target
+        let e = Texture::depth_target(gpu, 4, 4, RGBA8).unwrap_err();
+        assert_eq!(e.code, knorke_gpu::TEXTURE_UNSUPPORTED);
+
+        // Draws program `p` into a cleared target (with a depth target cleared to 0.5 when
+        // `with_depth`) and returns whether any pixel was written.
+        let drawn = |p: usize, with_depth: bool| -> Result<bool, knorke_types::Diagnostic> {
+            let mut cmd = CommandBuffer::acquire(&device).unwrap();
+            {
+                let t = [ColorTarget::new(
+                    target.texture_ref(),
+                    Load::Clear([0.0; 4]),
+                )];
+                let mut pass = if with_depth {
+                    let z = DepthTarget {
+                        texture: zbuf.texture_ref(),
+                        clear: Some(0.5),
+                        store: false,
+                    };
+                    cmd.render_pass_with_depth(&t, z).unwrap()
+                } else {
+                    cmd.render_pass(&t).unwrap()
+                };
+                let good = [SamplerBinding::new(
+                    input.texture_ref(),
+                    samplers.sampler(Filter::Nearest),
+                )];
+                let params = [0u8; 16];
+                let uniforms: [&[u8]; 1] = [&params];
+                let b = Bindings {
+                    vertex: StageBindings::default(),
+                    fragment: StageBindings {
+                        samplers: &good,
+                        uniforms: &uniforms,
+                        ..Default::default()
+                    },
+                };
+                pass.bind_program(cache.pipeline(p, RGBA8).unwrap(), &b)?;
+                pass.draw_fullscreen().unwrap();
+            }
+            cmd.submit_and_wait().unwrap();
+            let px = read_texture(gpu, target.texture_ref());
+            Ok(px.chunks(4).any(|c| c[3] != 0))
+        };
+        // depth 0 < 0.5 passes LESS, fails GREATER
+        assert!(drawn(0, true).unwrap());
+        assert!(!drawn(1, true).unwrap());
+        // depth programs need a depth pass and plain programs a pass without depth
+        assert_eq!(drawn(0, false).unwrap_err().code, RECORD_TARGET_MISMATCH);
+        assert_eq!(drawn(2, true).unwrap_err().code, RECORD_TARGET_MISMATCH);
+        // the clockwise triangle is a back face
+        assert!(drawn(2, false).unwrap());
+        assert!(!drawn(3, false).unwrap());
+        assert!(drawn(4, false).unwrap());
     }
     assert_eq!(counter.live(), 0);
 }

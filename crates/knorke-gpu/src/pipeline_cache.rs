@@ -33,11 +33,12 @@ use sdl3_sys::gpu::{
     SDL_CreateGPUGraphicsPipeline, SDL_GPU_BLENDFACTOR_ONE,
     SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, SDL_GPU_BLENDFACTOR_SRC_ALPHA,
     SDL_GPU_BLENDFACTOR_ZERO, SDL_GPU_BLENDOP_ADD, SDL_GPU_BLENDOP_MAX, SDL_GPU_COLORCOMPONENT_B,
-    SDL_GPU_COLORCOMPONENT_G, SDL_GPU_COLORCOMPONENT_R, SDL_GPU_CULLMODE_NONE,
-    SDL_GPU_FILLMODE_FILL, SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE, SDL_GPU_PRIMITIVETYPE_TRIANGLELIST,
-    SDL_GPU_SAMPLECOUNT_1, SDL_GPUBlendOp, SDL_GPUColorTargetBlendState,
-    SDL_GPUColorTargetDescription, SDL_GPUGraphicsPipeline, SDL_GPUGraphicsPipelineCreateInfo,
-    SDL_GPUPrimitiveType, SDL_GPUTextureFormat,
+    SDL_GPU_COLORCOMPONENT_G, SDL_GPU_COLORCOMPONENT_R, SDL_GPU_CULLMODE_BACK,
+    SDL_GPU_CULLMODE_FRONT, SDL_GPU_CULLMODE_NONE, SDL_GPU_FILLMODE_FILL,
+    SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE, SDL_GPU_PRIMITIVETYPE_TRIANGLELIST, SDL_GPU_SAMPLECOUNT_1,
+    SDL_GPU_TEXTUREFORMAT_INVALID, SDL_GPUBlendOp, SDL_GPUColorTargetBlendState,
+    SDL_GPUColorTargetDescription, SDL_GPUCompareOp, SDL_GPUGraphicsPipeline,
+    SDL_GPUGraphicsPipelineCreateInfo, SDL_GPUPrimitiveType, SDL_GPUTextureFormat,
 };
 
 use crate::formats::format_text;
@@ -122,6 +123,29 @@ pub struct SecondTarget {
     pub blend: Blend,
 }
 
+/// Which faces a program culls. Front faces are counter-clockwise on screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cull {
+    /// Draw both sides.
+    None,
+    /// Drop clockwise (back) faces.
+    Back,
+    /// Drop counter-clockwise (front) faces.
+    Front,
+}
+
+/// Depth test of a program: the format of the pass's depth target, the comparison and
+/// whether passing fragments write their depth.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DepthState {
+    /// Depth target format (the pass must use the same).
+    pub format: SDL_GPUTextureFormat,
+    /// Comparison against the stored depth (reverse-Z: `GREATER` keeps the nearer).
+    pub compare: SDL_GPUCompareOp,
+    /// Write the depth of passing fragments.
+    pub write: bool,
+}
+
 /// One program of a domain crate: shader pair, blending and targets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ProgramDesc {
@@ -137,10 +161,14 @@ pub struct ProgramDesc {
     pub more: &'static [SecondTarget],
     /// Primitive topology.
     pub primitive: SDL_GPUPrimitiveType,
+    /// Face culling.
+    pub cull: Cull,
+    /// Depth test; `None` for passes without a depth target.
+    pub depth: Option<DepthState>,
 }
 
 impl ProgramDesc {
-    /// A triangle-list program with one target.
+    /// A triangle-list program with one target, both sides drawn, no depth.
     pub const fn new(vertex: &'static str, fragment: &'static str, blend: Blend) -> Self {
         Self {
             vertex,
@@ -149,7 +177,14 @@ impl ProgramDesc {
             second: None,
             more: &[],
             primitive: SDL_GPU_PRIMITIVETYPE_TRIANGLELIST,
+            cull: Cull::None,
+            depth: None,
         }
+    }
+
+    fn depth_format(&self) -> SDL_GPUTextureFormat {
+        self.depth
+            .map_or(SDL_GPU_TEXTUREFORMAT_INVALID, |d| d.format)
     }
 }
 
@@ -260,7 +295,18 @@ impl<'d> PipelineCache<'d> {
             ..Default::default()
         };
         info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-        info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        info.rasterizer_state.cull_mode = match p.desc.cull {
+            Cull::None => SDL_GPU_CULLMODE_NONE,
+            Cull::Back => SDL_GPU_CULLMODE_BACK,
+            Cull::Front => SDL_GPU_CULLMODE_FRONT,
+        };
+        if let Some(d) = p.desc.depth {
+            info.depth_stencil_state.enable_depth_test = true;
+            info.depth_stencil_state.enable_depth_write = d.write;
+            info.depth_stencil_state.compare_op = d.compare;
+            info.target_info.has_depth_stencil_target = true;
+            info.target_info.depth_stencil_format = d.format;
+        }
         info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
         info.multisample_state.sample_count = SDL_GPU_SAMPLECOUNT_1;
         info.target_info.color_target_descriptions = colors.as_ptr();
@@ -315,6 +361,7 @@ impl<'d> PipelineCache<'d> {
             (p.vertex_reflection, p.fragment_reflection),
             formats,
             targets as u8,
+            p.desc.depth_format(),
         ))
     }
 
