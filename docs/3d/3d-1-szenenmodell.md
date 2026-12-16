@@ -123,6 +123,18 @@ Doppelte Arbeit heute:
 ## Umsetzung (C5a, 2026-12-15)
 
 - **`RendererCore`:** der Renderer ohne Texturen. Jeder Aufruf, der eine Textur liest oder prüft, bekommt den Store als Parameter (`&Textures`): `draw_grid`, `draw_grid_mesh`, `draw_sprite`, `draw_triangles(_ex)`, `draw_mesh`, `draw_particles`, `draw_emitters`, `end`, `end_lit`, `set_sky`, `create_backdrop`, `set_backdrop`. Alles andere (Optionen, Palette, Zeit, Puffer, Pick, Emitter, Backdrops) bleibt Renderer-Zustand.
-- **`Renderer`:** dünne Hülle aus `RendererCore` und eigenem `Textures`-Store, mit der bisherigen API (`add_texture` usw., `textures()`, `texture_generation()`, `texture_store()`). Der Rest kommt über `Deref`. Damit bleiben C-Schnittstelle, `LitRenderer`, Tests und Spiele unverändert.
+- **`Renderer`:** dünne Hülle aus `RendererCore` und eigenem `Textures`-Store, mit der bisherigen API (`add_texture` usw., `textures()`, `texture_generation()`). Der Rest kommt über `Deref`. Damit bleiben C-Schnittstelle, `LitRenderer`, Tests und Spiele unverändert.
 - **`prepare_textures(&mut Textures)`:** `begin` hat bisher `contour_falloff` in die Texturen geschrieben (Seiteneffekt auf den Store). Das ist jetzt ein eigener Schritt vor `begin`; `Renderer::begin` ruft ihn auf. Mit `Scene3d` gehört er in `prepare()`.
 - **Prüfung:** Goldens unverändert (die Änderung ist rein mechanisch: `self.textures` → Parameter).
+
+## Umsetzung (C5b, 2026-12-16)
+
+- **`knorke_scene3d::Scene3d`:** `textures`, `grids: Slots<SceneGrid>` (Karte + Quad-Cache) und `meshes: Slots<Mesh>`, angesprochen über `Handle`. `prepare()` ist der Sync-Punkt: Er baut die geänderten Gitter-Säulen neu.
+- **`DrawList`** mit `DrawItem::{Grid, Mesh, Sprite, Emitters}`, pro Frame wiederverwendet. Die Reihenfolge ist verbindlich (Tiefen-Gleichstand, Blend-Reihenfolge, Pick-IDs) wie bei Sofort-Aufrufen.
+- **Renderer:** `RendererCore::prepare(&mut Scene3d)` (Gitter-Caches + Textur-Optionen), `draw_item` und `draw_list(&Scene3d, &DrawList)` rufen dieselben Kernel wie die Sofort-API. `Renderer` besitzt jetzt eine `Scene3d` statt nur `Textures`; `begin` führt den Sync-Punkt aus. `scene()`, `scene_mut()` und `draw_list` erreicht auch `LitRenderer` über `Deref`; der Lichtpass liest die Texturen wie bisher.
+- **Abweichungen vom Entwurf:**
+  - `LitRenderer` besitzt die Szene über seinen `Renderer` statt direkt. Sonst gäbe es die Textur-API zweimal.
+  - Die Sofort-API erzeugt keine `DrawItem`s. Sie ruft dieselben Kernel direkt; ein Umweg über die Liste brächte nichts außer Kopien (Dreiecke und Partikel haben keinen Platz in der Szene). Die Goldens laufen daher weiter über die Sofort-API; die Gleichheit beider Wege belegt ein eigener Test.
+  - Emitter, Backdrops und Legacy-Himmel bleiben vorerst Renderer-Zustand (`DrawItem::Emitters` zeichnet die Emitter des Renderers). Sie ziehen in die Szene, wenn der GPU-Weg (3D-2) sie braucht.
+- **Prüfung:** Unit-Test „Liste = Sofortweg“ über 6 Frames mit Licht und Pick: Gitter mit bewegter Tür (Neubau am Sync-Punkt), Mesh mit Tag, opakes und halbtransparentes Sprite, Funken-Emitter; Bild, Pick und Schattenwerfer bitgleich. Gegenprobe: ein geändertes Licht im `draw_item`-Mesh lässt den Test fehlschlagen. `no_alloc_pixel` zeichnet Gitter und Mesh jetzt über Szene und Liste (inkl. Lichtpass), 0 Allokationen. Goldens unverändert.
+- **3D-1 ist damit abgeschlossen.** Weiter mit 3D-2 (GPU-Raster, `docs/3d/3d-2-gpu-raster.md`).

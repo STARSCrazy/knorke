@@ -570,7 +570,7 @@ Details in den ADRs unter `docs/adr/`, Inventuren unter `docs/inventory/`. **Aus
 | `knorke-light2d` nach Rolle gegliedert (2026-11-30, Breaking): 39 flache Module in `scene` (Beschreibungen, Stores, Einstellungen), `culling` (Listen je Frame), `stages` (Passes, Layouts, GPU-Stufen) und `support` (Projektion, Triangulierung, Licht-/Materialmathe, Codecs, Debug-Prüfungen); Wurzel-Re-Exporte bleiben, keine Aliase für alte Pfade | `knorke-light2d`, `knorke-integration`, `knorke-post`, `knorke-stealth` | 0014 |
 | Tests von `knorke-light2d` entdoppelt (2026-11-30): gemeinsame Toleranzen und Konstruktoren in `tests/support`, Struct-Offset-Prüfung der Shader in `tests/common` (`check_struct_offsets`, `f!`), doppelte Tests und Zeilen entfernt; zwei leere Snapshot-Byte-Vergleiche (Obstacle, Mask) prüfen jetzt den wiederhergestellten Store. | `knorke-light2d` | – |
 | `TileGridDesc` auf `GridFrame` (2026-11-30, Breaking, ADR 0032): Feld `frame` (Ursprung und Zellgröße im lokalen Raum des Hindernisses) statt `cell_size`; Zellecken über `GridFrame::corner`, GPU-Blöcke erhalten an der Upload-Grenze dieselben Werte (Platzierung = gedrehter Ursprung + Position); Snapshot `knorke.light2d.obstacles` Version 4 | `knorke-light2d`, Tests | 0032 |
-| `knorke-scene3d` (3D-1 C1–C5a, 2026-12-15): 3D-Szenendaten aus `knorke-render` herausgelöst, `Textures`, `GridMesh` (Säulen-Cache) und `Mesh` mit gespeicherten Normalen (`Renderer::draw_mesh`); `RendererCore` ohne eigene Texturen (Store als Parameter), `Renderer` als Hülle mit alter API; `knorke-render` exportiert auf alten Pfaden weiter | [3D-1](3d/3d-1-szenenmodell.md), [17.14](#1714-3d-engine-aus-pixelraum-entwurf-2026-11-27) | 0021 |
+| `knorke-scene3d` (3D-1 C1–C5b, 2026-12-16): 3D-Szenendaten aus `knorke-render` herausgelöst, `Textures`, `GridMesh` (Säulen-Cache), `Mesh` mit gespeicherten Normalen, `Scene3d` mit `DrawList` (`draw_list`); `RendererCore` liest Texturen aus der Szene, `Renderer` als Hülle mit alter API; `knorke-render` exportiert auf alten Pfaden weiter | [3D-1](3d/3d-1-szenenmodell.md), [17.14](#1714-3d-engine-aus-pixelraum-entwurf-2026-11-27) | 0021 |
 
 Entscheidungen aus Gesprächen:
 - Sagax und Chiaro werden **erst nach den Grundlagen** umgebaut.
@@ -984,7 +984,7 @@ Ziel (Manuel, 2026-11-27): pixelraum (`knorke-render` + `knorke-lighting`) wird 
 
 | Schritt | Inhalt | Status |
 |---|---|---|
-| 3D-1 | Szenenmodell aus `knorke-render` herauslösen, Meshes gleichberechtigt | teilweise: C1–C5a erledigt (2026-12-15; Crate `knorke-scene3d`, `Textures`, `GridMesh`, `Mesh`/`MeshDraw` mit Normalen-Cache, `RendererCore` mit Textur-Store als Parameter; Goldens, `parity.rs`, Vertragstests grün); offen C5b (`Scene3d`, `DrawList`, `LitRenderer`); Wizardry 7 linkt gegen den Stand. Nächster Schritt: C5b – Details `docs/3d/3d-1-szenenmodell.md` |
+| 3D-1 | Szenenmodell aus `knorke-render` herauslösen, Meshes gleichberechtigt | erledigt 2026-12-16: C1–C5b (Crate `knorke-scene3d`, `Textures`, `GridMesh`, `Mesh`/`MeshDraw`, `Scene3d`/`DrawList`, `RendererCore`; Goldens, `parity.rs`, Vertragstests grün; Emitter und Backdrops bleiben bis 3D-2 im Renderer); Wizardry 7 linkt gegen den Stand. Nächster Schritt: 3D-2 – Details `docs/3d/3d-1-szenenmodell.md` |
 | 3D-2 | GPU-Raster derselben Szene, danach `knorke-post`, Vergleich gegen CPU-Goldens | offen |
 | 3D-3 | GPU-Licht mit Schattenkarten, Materialien, Nebel, Pixel-Look auf der GPU | offen |
 | 3D-4 | Wizardry 7 auf Knorke (C-ABI `knorke-abi`, 17.1) | erledigt 2026-11-28 über `knorke-pixel-c` (ADR 0024); `knorke-abi` offen |
