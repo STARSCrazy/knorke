@@ -14,6 +14,7 @@ members = [
     "crates/knorke-perception",
     "crates/knorke-ai",
     "crates/knorke-scene3d",
+    "crates/knorke-render3d",
     "crates/knorke-render",
     "crates/knorke-lighting",
     "crates/knorke-gpu",

@@ -6,6 +6,24 @@
 use crate::camera::Camera;
 use knorke_math::{Vec3, Vec3Ext};
 
+/// Sub-pixel steps per pixel of every rasterizer (CPU and GPU snap to the same grid).
+pub const SUB_PIXEL: i64 = 16;
+
+/// Screen position of the view-space point `p` (`p.z` > 0) in 1/[`SUB_PIXEL`] pixels, and
+/// `1 / p.z`. The one projection and rounding both renderers use; the GPU vertex shader repeats
+/// these operations in the same order.
+#[inline]
+pub fn project_sub(cx: f32, cy: f32, focal: f32, p: Vec3) -> (i64, i64, f32) {
+    let inv_z = 1.0 / p.z;
+    let sx = cx + p.x * inv_z * focal;
+    let sy = cy - p.y * inv_z * focal;
+    (
+        (sx * SUB_PIXEL as f32).round() as i64,
+        (sy * SUB_PIXEL as f32).round() as i64,
+        inv_z,
+    )
+}
+
 /// Camera basis and projection for one frame.
 #[derive(Clone, Copy, Debug)]
 pub struct View {

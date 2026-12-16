@@ -6,7 +6,7 @@ use crate::blend::{Blend, Frag, FragStore, NO_FRAG, step_alpha};
 use crate::math::Vec3;
 use crate::texture::Texture;
 
-const SUB: i64 = 16; // sub-pixel steps per pixel
+use knorke_scene3d::view::{SUB_PIXEL as SUB, project_sub};
 
 /// One vertex in view space with its attributes.
 #[derive(Clone, Copy, Debug)]
@@ -257,12 +257,10 @@ struct ScreenVert {
 }
 
 fn project(v: &ClipVert, p: &Proj) -> ScreenVert {
-    let inv_z = 1.0 / v.pos.z;
-    let sx = p.cx + v.pos.x * inv_z * p.focal;
-    let sy = p.cy - v.pos.y * inv_z * p.focal;
+    let (x, y, inv_z) = project_sub(p.cx, p.cy, p.focal, v.pos);
     ScreenVert {
-        x: (sx * SUB as f32).round() as i64,
-        y: (sy * SUB as f32).round() as i64,
+        x,
+        y,
         inv_z,
         u_z: v.u * inv_z,
         v_z: v.v * inv_z,
