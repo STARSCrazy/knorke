@@ -1,6 +1,6 @@
 # Schritt 3D-2: `knorke-render3d` – GPU-Raster ohne Licht
 
-Stand: 2026-11-27 (Entwurf, wird nach 3D-1 umgesetzt) · Bezug: ADR 0021, `docs/3d/3d-1-szenenmodell.md`, Plan 17.14
+Stand: 2026-12-16 (C0 erledigt, Rest Entwurf) · Bezug: ADR 0021, `docs/3d/3d-1-szenenmodell.md`, Plan 17.14
 
 ## Befunde
 
@@ -139,3 +139,12 @@ Kein MSL, macOS bleibt in 3D-2 außen vor.
 1. **Texel-Pool in 3D-2.** Er ist exakt und erlaubt eigene Stufen. Hardware-Texturen mit Sampling kommen mit dem Shooter-Profil.
 2. **Kein Nebel in 3D-2.** Er kommt mit Licht in 3D-3.
 3. **Gemeinsames Shader-Paket** für Post und Render3d, dazu ein kleines Testpaket.
+
+## Umsetzung (C0, 2026-12-16)
+
+- **`View`** liegt jetzt in `knorke-scene3d` (`view.rs`), unverändert verschoben; `knorke-render::camera::View` exportiert weiter. Beide Renderer rechnen damit dieselbe Projektion.
+- **Backdrops in der Szene:** `knorke_scene3d::Backdrops` hält Legacy-Himmel und Backdrops nach ID (vorher Renderer-Zustand) und ist Teil von `Scene3d`. `Backdrops::layers(&Textures, time, &View, …)` ist die eine Layer-Ableitung für CPU und GPU; `Layer`, `Layer::new` und `BACKDROP_IGNORE_ALPHA` zogen mit. `RendererCore::end`/`end_lit` lesen dafür `&Scene3d` statt `&Textures`. Die Renderer-API (`set_sky`, `create_backdrop` usw.) leitet an die Szene weiter.
+- **Säulen-Revision:** schon in 3D-1 C3 (`GridMesh::column_revision`).
+- **`LitRenderer::last_frame` entfällt.** Der Vergleichstest (C5) baut seine Szenen direkt als `Scene3d` + `DrawList` und zeichnet sie mit beiden Renderern. Ein Mitschnitt der Sofort-API wäre zusätzlicher Code ohne zweiten Nutzer.
+- **Prüfung:** Goldens (darunter `backdrop_layers*`, `backdrop_behind_geometry`) unverändert.
+- **Nächster Schritt:** C1 – Tiefe und Cull in `knorke-gpu`.

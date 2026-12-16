@@ -26,9 +26,10 @@ pub mod scene;
 pub mod sprite;
 pub mod texture;
 pub mod textures;
+pub mod view;
 
 pub use anim::{anim_frame, quantize_time};
-pub use backdrop::Backdrop;
+pub use backdrop::{Backdrop, Backdrops, Layer};
 pub use camera::{Camera, NearFade};
 pub use grid::{Cell, DoorMode, GridHit, GridMap, Part, Quad, Span, Wall};
 pub use grid_mesh::GridMesh;
@@ -38,3 +39,4 @@ pub use scene::{DrawItem, DrawList, Scene3d, SceneGrid};
 pub use sprite::{Sprite, Vertex};
 pub use texture::Texture;
 pub use textures::Textures;
+pub use view::View;
