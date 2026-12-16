@@ -66,7 +66,7 @@ impl Reader<'_> {
     }
 
     fn skip(&mut self, n: usize) -> Result<(), Diagnostic> {
-        if self.at + n > self.d.len() {
+        if n > self.d.len() - self.at {
             return Err(err(MIDI, "unexpected end of file"));
         }
         self.at += n;
@@ -123,15 +123,19 @@ impl Song {
                 format!("MIDI format {format} is not supported (0 and 1 are)"),
             ));
         }
+        if hlen < 6 || hlen > bytes.len() - 8 || ntracks == 0 || (format == 0 && ntracks != 1) {
+            return Err(err(MIDI, "invalid header or track count"));
+        }
         if division == 0 {
             return Err(err(MIDI, "time division 0"));
         }
         r.at = 8 + hlen;
         let mut raw: Vec<Raw> = Vec::new();
         let mut order = 0u32;
-        for _ in 0..ntracks {
-            if r.at + 8 > bytes.len() {
-                break;
+        let mut tracks = 0;
+        while tracks < ntracks {
+            if bytes.len() - r.at < 8 {
+                return Err(err(MIDI, "missing track"));
             }
             let id = &bytes[r.at..r.at + 4];
             let len = u32::from_be_bytes([
@@ -141,11 +145,17 @@ impl Song {
                 bytes[r.at + 7],
             ]) as usize;
             r.at += 8;
-            let end = (r.at + len).min(bytes.len());
+            if len > bytes.len() - r.at {
+                return Err(err(MIDI, "truncated track"));
+            }
+            let end = r.at + len;
             if id != b"MTrk" {
                 r.at = end;
                 continue;
             }
+            tracks += 1;
+            // Keep event reads inside this chunk even when an event is truncated.
+            r.d = &bytes[..end];
             let mut tick = 0u64;
             let mut status = 0u8;
             while r.at < end {
@@ -170,6 +180,7 @@ impl Song {
                 };
                 match b {
                     0xFF => {
+                        status = 0;
                         let ty = r.byte()?;
                         let n = r.vlq()? as usize;
                         if ty == 0x51 && n == 3 {
@@ -185,6 +196,7 @@ impl Song {
                         }
                     }
                     0xF0 | 0xF7 => {
+                        status = 0;
                         let n = r.vlq()? as usize;
                         r.skip(n)?;
                     }
@@ -225,13 +237,14 @@ impl Song {
                     _ => return Err(err(MIDI, format!("unexpected status byte {b:#04x}"))),
                 }
             }
+            r.d = bytes;
             r.at = end;
         }
         raw.sort_by_key(|e| (e.tick, rank(e), e.order));
 
         // Ticks to frames with integer math: frames = ticks * tempo * rate / (division * 1e6).
         let smpte = division & 0x8000 != 0;
-        let (mut base_tick, mut base_frame, mut tempo) = (0u64, 0u128, 500_000u128);
+        let (mut base_tick, mut elapsed, mut tempo) = (0u64, 0u128, 500_000u128);
         let rate_u = u128::from(rate);
         let mut events = Vec::with_capacity(raw.len());
         for e in &raw {
@@ -244,18 +257,18 @@ impl Song {
                 let tpf = u128::from(division & 0xFF).max(1);
                 u128::from(e.tick) * rate_u / (fps.max(1) * tpf)
             } else {
-                base_frame + dt * tempo * rate_u / (u128::from(division) * 1_000_000)
+                (elapsed + dt * tempo) * rate_u / (u128::from(division) * 1_000_000)
             };
             if let Some(t) = e.tempo {
                 if !smpte {
-                    // Fold the time so far into the base so that rounding does not drift.
-                    base_frame = frame;
+                    // Keep tick-microseconds exact until placing an event.
+                    elapsed += dt * tempo;
                     base_tick = e.tick;
                     tempo = u128::from(t);
                 }
             } else if let Some(kind) = e.kind {
                 events.push(Event {
-                    frame: frame as u64,
+                    frame: u64::try_from(frame).map_err(|_| err(MIDI, "song too long"))?,
                     channel: e.channel,
                     kind,
                 });

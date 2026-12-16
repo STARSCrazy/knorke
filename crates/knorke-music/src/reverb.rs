@@ -25,11 +25,30 @@ pub struct Reverb {
     allpass: [Vec<Allpass>; 2],
     feedback: f32,
     damp: f32,
+    quiet: usize,
+    window: usize,
     /// Wet level.
     pub wet: f32,
 }
 
 impl Reverb {
+    pub(crate) fn silent(&self) -> bool {
+        self.wet == 0. || self.quiet >= self.window
+    }
+
+    pub(crate) fn reset(&mut self) {
+        for c in self.combs.iter_mut().flatten() {
+            c.at = 0;
+            c.lp = 0.;
+            c.buf.fill(0.);
+        }
+        for a in self.allpass.iter_mut().flatten() {
+            a.at = 0;
+            a.buf.fill(0.);
+        }
+        self.quiet = self.window;
+    }
+
     /// A reverb for `rate` Hz. `room` (0..1) is the decay length, `damp` (0..1) how fast
     /// highs die away, `wet` the level added to the dry signal.
     pub fn new(rate: u32, room: f32, damp: f32, wet: f32) -> Self {
@@ -55,7 +74,11 @@ impl Reverb {
         };
         let (cl, al) = side(0);
         let (cr, ar) = side(SPREAD);
+        // Cover the longest path before declaring a silent gap to be the end.
+        let window = scale(1617, SPREAD) + ALLPASS.iter().map(|&n| scale(n, SPREAD)).sum::<usize>();
         Self {
+            window,
+            quiet: window,
             combs: [cl, cr],
             allpass: [al, ar],
             feedback: 0.7 + 0.28 * room.clamp(0.0, 1.0),
@@ -91,6 +114,11 @@ impl Reverb {
                     }
                 }
                 wet[ch] = sum;
+            }
+            if input != 0. || wet.iter().any(|v| (v * self.wet).abs() > 1e-6) {
+                self.quiet = 0;
+            } else {
+                self.quiet = self.quiet.saturating_add(1);
             }
             f[0] += wet[0] * self.wet;
             f[1] += wet[1] * self.wet;

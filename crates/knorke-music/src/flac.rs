@@ -97,16 +97,29 @@ fn residual(
     Ok(())
 }
 
+fn reconstruct(prediction: i128, residual: i64, bps: u32) -> Result<i64, Diagnostic> {
+    let value = prediction + i128::from(residual);
+    let limit = 1i128 << (bps - 1);
+    if !(-limit..limit).contains(&value) {
+        return Err(err(FLAC, "sample exceeds bit depth"));
+    }
+    Ok(value as i64)
+}
+
 fn subframe(r: &mut Bits<'_>, out: &mut [i64], bps: u32) -> Result<(), Diagnostic> {
     let block = out.len();
     r.read(1)?;
     let kind = r.read(6)? as u32;
     let wasted = if r.read(1)? == 1 {
-        r.unary()? as u32 + 1
+        let zeros = r.unary()?;
+        if zeros + 1 >= u64::from(bps) {
+            return Err(err(FLAC, "invalid wasted bits"));
+        }
+        zeros as u32 + 1
     } else {
         0
     };
-    let bps = bps - wasted.min(bps);
+    let bps = bps - wasted;
     match kind {
         0 => out.fill(r.signed(bps)?),
         1 => {
@@ -125,11 +138,11 @@ fn subframe(r: &mut Bits<'_>, out: &mut [i64], bps: u32) -> Result<(), Diagnosti
             residual(r, out, block, order)?;
             const FIXED: [&[i64]; 5] = [&[], &[1], &[2, -1], &[3, -3, 1], &[4, -6, 4, -1]];
             for i in order..block {
-                let mut p = 0i64;
+                let mut p = 0i128;
                 for (j, c) in FIXED[order].iter().enumerate() {
-                    p += c * out[i - 1 - j];
+                    p += i128::from(*c) * i128::from(out[i - 1 - j]);
                 }
-                out[i] += p;
+                out[i] = reconstruct(p, out[i], bps)?;
             }
         }
         32..=63 => {
@@ -151,11 +164,11 @@ fn subframe(r: &mut Bits<'_>, out: &mut [i64], bps: u32) -> Result<(), Diagnosti
             }
             residual(r, out, block, order)?;
             for i in order..block {
-                let mut p = 0i64;
+                let mut p = 0i128;
                 for (j, c) in coef[..order].iter().enumerate() {
-                    p += c * out[i - 1 - j];
+                    p += i128::from(*c) * i128::from(out[i - 1 - j]);
                 }
-                out[i] += p >> shift;
+                out[i] = reconstruct(p >> shift, out[i], bps)?;
             }
         }
         _ => return Err(err(FLAC, "reserved subframe type")),
@@ -181,7 +194,13 @@ pub fn decode(bytes: &[u8]) -> Result<Sample, Diagnostic> {
             .get(at + 1..at + 4)
             .map(|b| (usize::from(b[0]) << 16) | (usize::from(b[1]) << 8) | usize::from(b[2]))
             .ok_or_else(Bits::eof)?;
+        if len > bytes.len() - at - 4 {
+            return Err(Bits::eof());
+        }
         if h & 0x7F == 0 {
+            if len != 34 || info.is_some() {
+                return Err(err(FLAC, "bad STREAMINFO"));
+            }
             let b = bytes.get(at + 4..at + 4 + 18).ok_or_else(Bits::eof)?;
             let rate = (u32::from(b[10]) << 12) | (u32::from(b[11]) << 4) | u32::from(b[12] >> 4);
             let channels = u32::from((b[12] >> 1) & 7) + 1;
@@ -203,13 +222,18 @@ pub fn decode(bytes: &[u8]) -> Result<Sample, Diagnostic> {
         return Err(err(FLAC, format!("{channels} channels at {rate} Hz")));
     }
     let nch = channels as usize;
-    let mut chans: Vec<Vec<i64>> = vec![Vec::with_capacity(total as usize); nch];
+    if bps_info < 4 {
+        return Err(err(FLAC, "bad bit depth"));
+    }
+    // STREAMINFO is untrusted. Grow only as we decode complete frames.
+    let mut data = Vec::new();
+    let scale = 1.0 / (1u64 << (bps_info - 1)) as f32;
     let mut r = Bits {
         d: bytes,
         pos: at * 8,
     };
     let mut buf: Vec<Vec<i64>> = vec![Vec::new(); nch];
-    while (r.pos >> 3) + 6 < bytes.len() {
+    while (r.pos >> 3) < bytes.len() {
         if r.read(14)? != 0x3FFE {
             return Err(err(FLAC, "lost frame sync"));
         }
@@ -251,6 +275,9 @@ pub fn decode(bytes: &[u8]) -> Result<Sample, Diagnostic> {
             7 => 32,
             _ => return Err(err(FLAC, "reserved sample size")),
         };
+        if bps != bps_info {
+            return Err(err(FLAC, "inconsistent bit depth"));
+        }
         let frame_channels = match assign {
             0..=7 => assign as usize + 1,
             8..=10 => 2,
@@ -290,17 +317,16 @@ pub fn decode(bytes: &[u8]) -> Result<Sample, Diagnostic> {
             }
             _ => {}
         }
-        for (c, b) in buf.iter().enumerate() {
-            chans[c].extend_from_slice(b);
+        data.try_reserve(block * nch)
+            .map_err(|_| err(FLAC, "sample too large"))?;
+        for i in 0..block {
+            for c in &buf {
+                data.push(c[i] as f32 * scale);
+            }
         }
     }
-    let frames = chans[0].len();
-    let scale = 1.0 / (1u64 << (bps_info - 1)) as f32;
-    let mut data = Vec::with_capacity(frames * nch);
-    for i in 0..frames {
-        for c in &chans {
-            data.push(c[i] as f32 * scale);
-        }
+    if data.is_empty() || (total != 0 && (data.len() / nch) as u64 != total) {
+        return Err(err(FLAC, "wrong frame count"));
     }
     Ok(Sample {
         rate,

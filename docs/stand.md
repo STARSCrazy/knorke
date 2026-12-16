@@ -272,18 +272,16 @@ Beide Wege wählten dieselbe Lösung: ein Flussfeld je Zielpunkt statt Einzelsuc
 
 ## Musik-Probe 2026-12-16
 
-Worktree `sound-studio`, ADR 0041, Doku [`musik.md`](musik.md). MANNI-PC (i7-12700F), rustc 1.100, Release, 44,1 kHz, 96 Stimmen, Hall 0,15. Stücke aus `cargo run -p knorke-music --example demo_midi`, gerendert mit dem Beispiel `render`. Dateien in `D:\AIPC\knorke-samples\demos` (nicht im Repo).
+Worktree `sound-studio`, ADR 0041, Doku [`musik.md`](musik.md). MANNI-PC (i7-12700F), rustc 1.100, Release, 44,1 kHz, 96 Stimmen, Hall 0,15. Nachprüfung mit neu erzeugten MIDI-Dateien und dem Gitarren-Release v1.000 in einem temporären Ordner. Die alten Dateien in `D:\AIPC\knorke-samples\demos` blieben unverändert.
 
 | Stück | Satz | geladen | Länge / Renderzeit | Rohspitze, Werte ≥ 1,0 | nach Normalisieren: Spitze, RMS, größter Sprung, größter Knick |
 |---|---|---|---|---|---|
-| `orchestra.mid` | VSCO 2 CE (7 Instrumente) | 28 Samples, 96 MiB, 0,2 s | 25,8 s / 0,31 s | 0,257, 0 | 0,900, 0,179, 0,187, 0,080 |
-| `rock.mid` | Karoryfer Schlagzeug, Bass, Gitarre | 256 Samples, 204 MiB, 1,3 s | 18,0 s / 0,32 s | 0,704, 0 | 0,900, 0,124, 0,721, 1,265 |
-| `orchestra.mid` | Salamander Grand Piano V3 (alle Kanäle) | 136 Samples, 724 MiB, 5,4 s | 24,0 s / 0,20 s | 0,312, 0 | 0,900, 0,073, 0,070, 0,015 |
+| `orchestra.mid` | VSCO 2 CE (7 Instrumente) | 28 Samples, 96 MiB, 0,1 s | 25,8 s / 0,14 s | 0,257, 0 | 0,900, 0,179, 0,187, 0,080 |
+| `rock.mid` | Karoryfer Schlagzeug, Bass, Gitarre | 256 Samples, 204 MiB, 0,7 s | 18,0 s / 0,15 s | 0,891, 0 | 0,900, 0,091, 0,159, 0,149 |
+| `orchestra.mid` | Salamander Grand Piano V3 (alle Kanäle) | 132 Samples, 718 MiB, 3,3 s | 24,6 s / 0,10 s | 0,312, 0 | 0,900, 0,072, 0,070, 0,015 |
 
-**Knackser.** Beim Orchester und Klavier sind Sprung und Knick klein, kein Knackser. Beim Rock kommen die großen Werte aus den Gitarren-Samples selbst: Karoryfer „green“ ist hart verzerrt aufgenommen (Originaldatei `hammer_a3_rr1.wav`: Spitze 1,0, Sprung bis 2,0, Schwerpunkt des Spektrums 9,7 kHz). Einzeln gerendert: Schlagzeug Knick 0,13, Bass 0,007, also sauber; Gitarre allein 1,0. Der Knick-Messwert taugt für verzerrte Instrumente nicht als Knackser-Anzeige.
+**Korrektur der ersten Messung.** Das Rauschen bei 10,416 s im alten Rockstück kam von beschädigten WAVs. Das GitHub-Quellarchiv erzwingt CRLF auch bei Binärdaten. Bei `staccato_a3_rr1.wav` standen 102.693 Byte auf der Platte, der RIFF-Kopf nennt 102.182. Im offiziellen Release stimmt die Größe. Mit diesen Samples sind die einzelnen Gitarrenanschläge klar zu hören. Der größte Knick im Mix sank von 1,265 auf 0,149. Die neue MIDI-Datei nutzt CC7 mit 127 für Schlagzeug, 120 für Bass und 100/125 für die Gitarren.
 
-**Pegel.** Die erste Fassung von `rock.mid` übersteuerte roh (Spitze 1,515, 3465 Werte ≥ 1,0), weil die Gitarren-Samples etwa zehnmal mehr RMS haben als das Schlagzeug. Kanal-Lautstärken im Stück (CC7: Schlagzeug 127, Bass 120, Gitarren 46/52) gleichen das aus: RMS einzeln Schlagzeug 0,050, Bass 0,065, Gitarre 0,062, Mix ohne Übersteuern.
+**Ausklang.** Der Player berücksichtigt jetzt die Hallfahne bis zur gewählten Nachlaufgrenze. Das Klavier klingt rund 0,58 s länger aus. Bei Rock und Orchester begrenzt das Beispiel den Nachlauf weiterhin auf drei Sekunden.
 
-**Bitgleichheit.** Zweimal gerendert, gleiche MD5 (`rock.wav` b676be91…). Debug und Release ergeben dieselbe Datei (`orchestra.wav` dfbec5f7…). Im Test `output_does_not_depend_on_buffer_size_and_repeats_exactly` gleiche Prüfsumme bei verschiedenen Puffergrößen.
-
-Gemessen, nicht angehört: Ob es musikalisch gut klingt, entscheidet Manuel beim Anhören.
+**Bitgleichheit.** Je Stück stimmten die SHA-256-Prüfsummen von zwei Release-Läufen und einem Debug-Lauf überein. Die Präfixe sind `734cd0ae` für Orchester, `c6256d31` für Rock und `7e9ac9e7` für Klavier.

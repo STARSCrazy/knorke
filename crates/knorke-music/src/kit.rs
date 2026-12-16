@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 const NONE: u16 = u16::MAX;
 
 /// Instruments and the program to instrument table.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Kit {
     /// The loaded instruments; pass this slice to [`crate::Player::render`].
     pub instruments: Vec<Instrument>,
@@ -76,6 +76,16 @@ pub fn parse_map(text: &str) -> Result<Vec<(Target, String)>, Diagnostic> {
         out.push((target, file.trim().to_string()));
     }
     Ok(out)
+}
+
+impl Default for Kit {
+    fn default() -> Self {
+        Self {
+            instruments: Vec::new(),
+            programs: vec![NONE; 128],
+            drums: NONE,
+        }
+    }
 }
 
 impl Kit {
@@ -138,11 +148,7 @@ impl Kit {
         usage: &[(Part, Usage)],
         load: impl Fn(&str, &Usage) -> Result<Instrument, Diagnostic>,
     ) -> Result<Self, Diagnostic> {
-        let mut kit = Self {
-            instruments: Vec::new(),
-            programs: vec![NONE; 128],
-            drums: NONE,
-        };
+        let mut kit = Self::default();
         let default_file = map
             .iter()
             .find(|(t, _)| *t == Target::Default)

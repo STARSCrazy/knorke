@@ -118,9 +118,8 @@ fn rock() -> Vec<u8> {
     t.program(1, 33);
     t.program(2, 29);
     t.program(3, 30);
-    // The Karoryfer guitar samples are hard-clipped near full scale (RMS about 10x the drums),
-    // so the guitars sit low and the drums high on channel volume to balance the mix.
-    for (ch, v) in [(9, 127), (1, 120), (2, 46), (3, 52)] {
+    // Balance the clean staccato samples from the Karoryfer v1.000 release.
+    for (ch, v) in [(9, 127), (1, 120), (2, 100), (3, 125)] {
         t.control(0, ch, 7, v);
     }
     // Root keys per bar: A A F G A A F E.

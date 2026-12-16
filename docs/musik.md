@@ -30,7 +30,9 @@ cargo run --release -p knorke-music --example render -- song.mid --sfz <datei.sf
 
 Ein Kit-Ordner hat eine `kit.txt`, die GM-Programme und das Schlagzeug (Kanal 10) SFZ-Dateien zuordnet (Format im Rustdoc von `Kit`). `fetch_libs.py` legt sie für Orchester und Rock an.
 
-Der Pegelbericht von `render` nennt den Rohpegel vor dem Normalisieren (Spitze, Anzahl Werte ≥ 1,0 = Übersteuern), dann Spitze, RMS, größten Sprung zwischen zwei Frames und den größten „Knick“ (zweite Differenz). Ein Knackser ist ein Knick, den die Nachbarwerte nicht erklären. Bei verzerrten Instrumenten (Karoryfer-Gitarre) ist der Knick schon im Sample groß; dann einzelne Spuren messen.
+Der Pegelbericht von `render` nennt den Rohpegel vor dem Normalisieren (Spitze, Anzahl Werte ≥ 1,0 = Übersteuern), dann Spitze, RMS, größten Sprung zwischen zwei Frames und den größten „Knick“ (zweite Differenz). Bei auffälligen Knicken die einzelnen Spuren messen und die Originalaufnahme anhören.
+
+**Ältere Rock-Kits:** Das GitHub-Quellarchiv der Gitarre enthält durch Zeilenumbruch-Konvertierung beschädigte WAVs. Bei Rauschen oder `knorke.music.wav` den Rock-Satz mit dem aktuellen `fetch_libs.py` in einem neuen Ordner anlegen und die MIDI-Beispiele neu erzeugen. Das Skript lädt das [Release v1.000](https://github.com/sfzinstruments/karoryfer.black-and-green-guitars/releases/tag/v1.000) und prüft dessen SHA-256. Die neue MIDI-Datei passt die Gitarrenpegel an diese Aufnahmen an.
 
 ## Bibliotheken und Lizenzen
 

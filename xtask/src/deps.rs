@@ -178,16 +178,9 @@ const RULES: &[Rule] = &[
     Rule {
         from: &["knorke-music"],
         to: &["*"],
-        except: &[
-            "knorke-music",
-            "knorke-math",
-            "knorke-types",
-            "bytemuck",
-            "mint",
-            "libm",
-        ],
-        through: &[],
-        why: "knorke-music is a device-free sampler, SFZ/MIDI loader and sequencer on knorke-math and knorke-types only; no other engine module, no audio crate, no decoder dependency (ADR 0041)",
+        except: &["knorke-math", "knorke-types"],
+        through: &["knorke-math", "knorke-types"],
+        why: "music may depend directly only on math and types (ADR 0041)",
     },
     // ADR 0020: the host side of audio knows no engine crate beyond the mixer.
     Rule {
@@ -933,6 +926,19 @@ mod tests {
             "packages": all.iter().map(|n| pkg(n)).collect::<Vec<_>>(),
             "resolve": { "nodes": nodes },
         })
+    }
+
+    #[test]
+    fn music_cannot_import_math_internals_directly() {
+        let m = meta(
+            &["knorke-music"],
+            vec![
+                node("knorke-music", &[("libm", "normal")]),
+                node("libm", &[]),
+            ],
+            &["knorke-music", "libm"],
+        );
+        assert!(!violations(&m).is_empty());
     }
 
     #[test]

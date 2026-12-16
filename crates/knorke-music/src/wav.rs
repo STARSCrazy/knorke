@@ -23,7 +23,11 @@ pub fn decode(bytes: &[u8]) -> Result<Sample, Diagnostic> {
     while at + 8 <= bytes.len() {
         let id = &bytes[at..at + 4];
         let len = u32le(bytes, at + 4) as usize;
-        let body = &bytes[at + 8..(at + 8 + len).min(bytes.len())];
+        let end = (at + 8)
+            .checked_add(len)
+            .filter(|&n| n <= bytes.len())
+            .ok_or_else(|| err(WAV, "truncated chunk"))?;
+        let body = &bytes[at + 8..end];
         match id {
             b"fmt " if body.len() >= 16 => {
                 let mut tag = u16le(body, 0);
@@ -39,7 +43,7 @@ pub fn decode(bytes: &[u8]) -> Result<Sample, Diagnostic> {
             }
             _ => {}
         }
-        at += 8 + len + (len & 1);
+        at = end + (len & 1);
     }
     let (tag, channels, rate, bits) = fmt.ok_or_else(|| err(WAV, "no fmt chunk"))?;
     let data = data.ok_or_else(|| err(WAV, "no data chunk"))?;
@@ -61,8 +65,13 @@ pub fn decode(bytes: &[u8]) -> Result<Sample, Diagnostic> {
     if !matches!((tag, bits), (1, 8 | 16 | 24 | 32) | (3, 32)) {
         return Err(err(WAV, format!("format {tag} with {bits} bits")));
     }
-    let n = n - n % usize::from(channels);
+    if n == 0 || !data.len().is_multiple_of(width * usize::from(channels)) {
+        return Err(err(WAV, "empty or incomplete PCM frame"));
+    }
     let data: Vec<f32> = (0..n).map(one).collect();
+    if tag == 3 && !data.iter().all(|v| v.is_finite()) {
+        return Err(err(WAV, "non-finite sample"));
+    }
     Ok(Sample {
         rate,
         channels: channels as u8,

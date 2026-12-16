@@ -122,6 +122,9 @@ pub fn note(text: &str) -> Option<u8> {
         _ => {}
     }
     let oct: i32 = std::str::from_utf8(&b[i..]).ok()?.parse().ok()?;
+    if !(-2..=10).contains(&oct) {
+        return None;
+    }
     u8::try_from(12 * (oct + 1) + base + acc)
         .ok()
         .filter(|&n| n < 128)
@@ -295,13 +298,25 @@ fn conditions(o: &Opcodes) -> Vec<(u8, u8, u8)> {
     out
 }
 
-fn region(o: &Opcodes, default_path: &str) -> Option<Region> {
-    let sample = o.get("sample")?.replace('\\', "/");
+fn region(o: &Opcodes, default_path: &str) -> Result<Option<Region>, Diagnostic> {
+    let Some(sample) = o.get("sample") else {
+        return Ok(None);
+    };
+    let sample = sample.replace('\\', "/");
+    // A -1 key range disables note triggers (e.g. Salamander pedal noises).
     if sample.is_empty()
+        || ["key", "lokey", "hikey"]
+            .iter()
+            .any(|k| o.get(*k).is_some_and(|v| v == "-1"))
         || o.get("trigger")
             .is_some_and(|t| t.trim().starts_with("release"))
     {
-        return None;
+        return Ok(None);
+    }
+    for k in ["key", "lokey", "hikey", "pitch_keycenter"] {
+        if o.contains_key(k) && key_of(o, k).is_none() {
+            return Err(err(SFZ, format!("invalid {k}")));
+        }
     }
     let key = key_of(o, "key");
     let lokey = key.or(key_of(o, "lokey")).unwrap_or(0);
@@ -314,7 +329,7 @@ fn region(o: &Opcodes, default_path: &str) -> Option<Region> {
         "loop_sustain" => Some(LoopMode::Sustain),
         _ => None,
     });
-    Some(Region {
+    let r = Region {
         sample: format!("{default_path}{sample}"),
         sample_index: None,
         lokey,
@@ -348,7 +363,11 @@ fn region(o: &Opcodes, default_path: &str) -> Option<Region> {
         ),
         cc: conditions(o),
         sw_last: key_of(o, "sw_last"),
-    })
+    };
+    if r.lokey > r.hikey || r.lovel > r.hivel {
+        return Err(err(SFZ, "reversed key or velocity range"));
+    }
+    Ok(Some(r))
 }
 
 fn note_switch(o: &Opcodes, range: &mut Option<(u8, u8)>, default: &mut Option<u8>) {
@@ -401,7 +420,7 @@ pub fn parse(
                     all.extend(group.clone());
                     all.extend(cur.clone());
                     note_switch(&all, &mut sw_range, &mut sw_default);
-                    regions.extend(region(&all, &default_path));
+                    regions.extend(region(&all, &default_path)?);
                 }
                 cur.clear();
                 scope = match h.as_str() {
@@ -459,7 +478,7 @@ pub fn parse(
         all.extend(group.clone());
         all.extend(cur.clone());
         note_switch(&all, &mut sw_range, &mut sw_default);
-        regions.extend(region(&all, &default_path));
+        regions.extend(region(&all, &default_path)?);
     }
     if regions.is_empty() {
         return Err(err(SFZ, "no playable region found"));

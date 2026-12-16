@@ -44,14 +44,19 @@ impl Player {
         self.frame
     }
 
-    /// `true` once every event has run and every voice has faded out.
+    /// `true` once every event has run and the voices and reverb have faded out.
     pub fn finished(&self) -> bool {
-        self.next >= self.song.events.len() && self.sampler.active() == 0
+        self.next >= self.song.events.len()
+            && self.sampler.active() == 0
+            && self.reverb.as_ref().is_none_or(Reverb::silent)
     }
 
     /// Back to the start.
     pub fn restart(&mut self) {
         self.sampler.reset();
+        if let Some(r) = &mut self.reverb {
+            r.reset();
+        }
         self.next = 0;
         self.frame = 0;
         self.program = [0; 16];
@@ -90,13 +95,13 @@ impl Player {
     }
 
     /// Renders from here to the end of the song plus at most `tail` frames of ringing out
-    /// (stopping early once every voice is silent) into one interleaved stereo buffer. For a
+    /// (stopping early once voices and reverb are silent) into one interleaved stereo buffer. For a
     /// game that renders its music at load time and plays it in the `knorke-audio` mixer as
     /// `Pcm { stereo: true }`. Allocates the buffer; a live device callback uses
     /// [`Player::render`].
     pub fn bake(&mut self, kit: &Kit, tail: u64) -> Vec<f32> {
         const BLOCK: usize = 512;
-        let max = self.song.length + tail;
+        let max = self.song.length.saturating_add(tail);
         let mut out = Vec::new();
         while self.frame < max && (self.frame < self.song.length || !self.finished()) {
             let n = (max - self.frame).min(BLOCK as u64) as usize;

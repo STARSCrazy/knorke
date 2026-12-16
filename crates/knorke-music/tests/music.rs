@@ -102,6 +102,17 @@ fn wav_round_trip_and_loop_chunk() {
     let s = wav::decode(&wav::encode_16(&[0.0, 0.5, -0.5, 1.0], 2, 8000)).unwrap();
     assert_eq!((s.rate, s.channels, s.frames()), (8000, 2, 2));
     assert!((s.data[1] - 0.5).abs() < 1e-4 && s.data[3] > 0.999);
+    let mut bytes = wav::encode_16(&[0.0; 4], 1, RATE);
+    bytes.extend(b"smpl");
+    bytes.extend(60u32.to_le_bytes());
+    let mut body = [0; 60];
+    body[28] = 1;
+    body[44] = 1;
+    body[48] = 3;
+    bytes.extend(body);
+    let len = bytes.len() as u32 - 8;
+    bytes[4..8].copy_from_slice(&len.to_le_bytes());
+    assert_eq!(wav::decode(&bytes).unwrap().file_loop, Some((1, 3)));
     assert!(wav::decode(b"nonsense nonsense").is_err());
 }
 
@@ -369,4 +380,205 @@ fn keyswitch_and_controller_conditions_choose_regions() {
     s.control(0, 20, 50);
     s.note_on(&inst, 0, 0, 60, 100);
     assert_eq!(s.active(), 3, "cc region no longer matches");
+}
+
+#[test]
+fn truncated_and_empty_wavs_are_rejected() {
+    let b = wav::encode_16(&[1.; 4], 1, RATE);
+    for n in [44, 46, 51] {
+        assert!(wav::decode(&b[..n]).is_err());
+    }
+    assert!(wav::decode(&wav::encode_16(&[], 1, RATE)).is_err());
+}
+
+#[test]
+fn flac_rejects_invalid_wasted_bits() {
+    let mut b = vec![0; 42];
+    b[..8].copy_from_slice(b"fLaC\x80\0\0\x22");
+    b[18..22].copy_from_slice(&[10, 196, 64, 240]);
+    b.extend([255, 248, 96, 0, 0, 15, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0]);
+    assert!(flac::decode(&b).is_err());
+}
+
+#[test]
+fn flac_rejects_missing_frames() {
+    let mut b = include_bytes!("stereo_lpc.flac").to_vec();
+    b[25] = 0;
+    assert!(flac::decode(&b).is_err());
+}
+
+#[test]
+fn invalid_octave_is_not_a_key() {
+    assert_eq!(sfz::note("c2147483647"), None);
+}
+
+#[test]
+fn bad_zones_fail_before_loading() {
+    for op in ["lokey=80 hikey=60", "lovel=90 hivel=50", "key=c2147483647"] {
+        let e = Instrument::from_sfz(
+            &format!("<region> sample=a.wav {op}"),
+            Some(&Usage::ALL),
+            &mut |_| unreachable!(),
+            &mut |_| Ok(sine_wav(440., 0.1)),
+        )
+        .unwrap_err();
+        assert_eq!(e.code, knorke_music::SFZ);
+    }
+}
+
+#[test]
+fn corrupt_sample_keeps_its_diagnostic() {
+    let e = Instrument::from_sfz(
+        "<region> sample=a.wav",
+        None,
+        &mut |_| unreachable!(),
+        &mut |_| Ok(vec![]),
+    )
+    .unwrap_err();
+    assert_eq!(e.code, knorke_music::WAV);
+}
+
+#[test]
+fn empty_kit_has_no_routes() {
+    for p in [Part::Program(1), Part::Drums] {
+        assert_eq!(Kit::default().instrument_for(p), None);
+    }
+}
+
+#[test]
+fn track_lengths_are_enforced() {
+    let mut b = smf(&[(0, vec![144, 60, 90])]);
+    for n in [14, 22, 26] {
+        assert!(Song::from_smf(&b[..n], RATE).is_err());
+    }
+    b[21] = 3;
+    assert!(Song::from_smf(&b, RATE).is_err());
+}
+
+#[test]
+fn tempo_events_keep_fractional_frames_across_tracks() {
+    let mut b = smf(&(1..=480).map(|i| (i, tempo(500_000))).collect::<Vec<_>>());
+    b[9] = 1;
+    b[11] = 2;
+    b.extend(&smf(&[(0, vec![144, 60, 80]), (480, vec![60, 0])])[14..]);
+    let song = Song::from_smf(&b, RATE).unwrap();
+    assert_eq!(song.events[1].kind, Kind::NoteOff(60));
+    assert_eq!(song.length, 22050);
+}
+
+fn constant(op: &str) -> Instrument {
+    instrument(
+        &format!("<region> sample=a.wav {op}"),
+        &[("a.wav", wav::encode_16(&[1.; 2048], 1, RATE))],
+    )
+}
+
+#[test]
+fn reset_controllers_releases_pedal_voices() {
+    let b = [constant("loop_mode=loop_continuous")];
+    let mut s = Sampler::new(1, RATE);
+    s.note_on(&b[0], 0, 0, 60, 127);
+    s.render(&b, &mut [0.; 512]);
+    s.control(0, 64, 127);
+    s.note_off(0, 60);
+    s.control(0, 121, 0);
+    s.render(&b, &mut [0.; 2048]);
+    assert_eq!(s.active(), 0);
+}
+
+#[test]
+fn bend_range_updates_a_held_bend() {
+    let b = [instrument(ONE, &[("a4.wav", sine_wav(441., 0.1))])];
+    let run = |first| {
+        let mut s = Sampler::new(1, RATE);
+        s.note_on(&b[0], 0, 0, 69, 127);
+        if first {
+            s.pitch_bend(0, 4096)
+        }
+        for (c, v) in [(101, 0), (100, 0), (6, 12)] {
+            s.control(0, c, v)
+        }
+        if !first {
+            s.pitch_bend(0, 4096)
+        }
+        let mut x = [0.; 2048];
+        s.render(&b, &mut x);
+        checksum(&x)
+    };
+    assert_eq!(run(true), run(false));
+}
+
+#[test]
+fn groups_are_local_to_instruments() {
+    let b = [constant("off_by=1"), constant("group=1")];
+    let mut s = Sampler::new(2, RATE);
+    s.note_on(&b[0], 0, 0, 60, 127);
+    s.note_on(&b[1], 1, 1, 60, 127);
+    s.render(&b, &mut [0.; 2048]);
+    assert_eq!(s.active(), 2);
+}
+
+#[test]
+fn interpolation_cannot_replay_the_intro() {
+    let b = [instrument(
+        "<region> sample=a.wav loop_mode=loop_continuous loop_start=1 loop_end=3",
+        &[("a.wav", wav::encode_16(&[1., 0., 0., 0.], 1, RATE / 2))],
+    )];
+    let mut s = Sampler::new(1, RATE);
+    s.note_on(&b[0], 0, 0, 60, 127);
+    let mut x = [0.; 512];
+    s.render(&b, &mut x);
+    assert!(x[32..].iter().all(|v| *v == 0.));
+}
+
+#[test]
+fn stealing_and_sample_end_do_not_jump() {
+    let b = [constant("")];
+    let mut s = Sampler::new(1, RATE);
+    s.note_on(&b[0], 0, 0, 60, 127);
+    let mut x = vec![0.; 6400];
+    s.render(&b, &mut x[..2048]);
+    s.note_on(&b[0], 0, 0, 60, 127);
+    s.render(&b, &mut x[2048..]);
+    assert!(x[2046] > 0.4);
+    assert!(x.windows(3).all(|p| (p[0] - p[2]).abs() < 0.02));
+    assert_eq!(s.active(), 0);
+}
+
+#[test]
+fn reverb_rings_out_and_restarts_cleanly() {
+    let k = Kit::single(constant(""));
+    let mut p = Player::new(one_note_song(60, 40), 1)
+        .with_reverb(knorke_music::Reverb::new(RATE, 0.6, 0.4, 0.15));
+    let x = render(&mut p, &k, 2048, 512);
+    p.restart();
+    let y = render(&mut p, &k, 2048, 127);
+    assert_eq!(checksum(&x), checksum(&y));
+    assert!(!p.finished());
+    let tail = p.bake(&k, 3 * RATE as u64);
+    assert!(tail.iter().any(|v| v.abs() > 0.001));
+    assert!(p.finished());
+}
+
+#[test]
+fn controller_only_regions_are_not_played_by_keys() {
+    let p = sfz::parse(
+        "<region> sample=a.wav key=60 <region> sample=pedal.wav lokey=-1 hikey=-1 on_locc64=127",
+        &mut |_| unreachable!(),
+    )
+    .unwrap();
+    assert_eq!(p.regions.len(), 1);
+}
+
+#[test]
+fn a_stolen_voice_finishes_its_ramp_after_a_short_replacement() {
+    let b = [constant(""), constant("end=1")];
+    let mut s = Sampler::new(1, RATE);
+    s.note_on(&b[0], 0, 0, 60, 127);
+    s.render(&b, &mut [0.; 2048]);
+    s.note_on(&b[1], 1, 0, 60, 127);
+    s.render(&b, &mut [0.; 4]);
+    assert_ne!(s.active(), 0);
+    s.render(&b, &mut [0.; 512]);
+    assert_eq!(s.active(), 0);
 }

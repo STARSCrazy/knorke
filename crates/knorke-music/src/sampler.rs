@@ -52,6 +52,8 @@ struct Voice {
     looping: Option<(f64, f64)>,
     /// Loop only until the key goes up.
     loop_until_off: bool,
+    wrapped: bool,
+    last: [f32; 2],
     end: f64,
     off_by: u32,
     age: u64,
@@ -80,6 +82,8 @@ impl Voice {
         one_shot: false,
         looping: None,
         loop_until_off: false,
+        wrapped: false,
+        last: [0.; 2],
         end: 0.0,
         off_by: 0,
         age: 0,
@@ -101,7 +105,7 @@ struct Channel {
     expression: f32,
     pan: f32,
     sustain: bool,
-    /// Semitones.
+    /// Normalized wheel position, independent of the current RPN range.
     bend: f32,
     bend_range: f32,
     /// Registered parameter being set: 0 = pitch bend range, else none.
@@ -122,7 +126,7 @@ impl Channel {
         bend: 0.0,
         bend_range: 2.0,
         rpn: (127, 127),
-        data_msb: 0,
+        data_msb: 2,
         cc: [-1; 128],
         switch: -1,
     };
@@ -137,6 +141,9 @@ pub struct Sampler {
     age: u64,
     counter: u64,
     smooth: f32,
+    // Short, preallocated ramps for discontinuities when voices are replaced.
+    tails: Vec<[f32; 2]>,
+    tail_at: usize,
 }
 
 impl Sampler {
@@ -147,17 +154,25 @@ impl Sampler {
             chans: [Channel::DEFAULT; 16],
             rate,
             age: 0,
+            tails: vec![[0.; 2]; (rate / 500).max(1) as usize],
+            tail_at: 0,
             counter: 0,
             smooth: 1.0 - det::exp(-1.0 / (rate as f32 * 0.004)),
         }
     }
 
-    /// Voices playing right now.
+    /// Active voices. A remaining de-click ramp keeps the sampler active.
     pub fn active(&self) -> usize {
-        self.voices
+        let n = self
+            .voices
             .iter()
             .filter(|v| v.stage != Stage::Free)
-            .count()
+            .count();
+        if n == 0 && self.tails.iter().any(|v| *v != [0.; 2]) {
+            1
+        } else {
+            n
+        }
     }
 
     /// Output rate in Hz.
@@ -168,6 +183,9 @@ impl Sampler {
     /// Stops everything at once and resets all channels.
     pub fn reset(&mut self) {
         self.voices.fill(Voice::FREE);
+        self.tails.fill([0.; 2]);
+        self.tail_at = 0;
+        self.age = 0;
         self.chans = [Channel::DEFAULT; 16];
         self.counter = 0;
     }
@@ -240,7 +258,7 @@ impl Sampler {
         let frames = s.frames() as f64;
         if r.group != 0 {
             for v in &mut self.voices {
-                if v.stage != Stage::Free && v.off_by == r.group {
+                if v.stage != Stage::Free && v.inst as usize == inst_index && v.off_by == r.group {
                     v.release();
                     v.rel_coef = det::exp(-6.9 / (0.01 * self.rate as f32));
                     v.one_shot = false;
@@ -248,6 +266,16 @@ impl Sampler {
             }
         }
         let slot = self.free_voice();
+        let old = &self.voices[slot];
+        if old.stage != Stage::Free {
+            let n = self.tails.len();
+            for i in 0..n {
+                let t = &mut self.tails[(self.tail_at + i) % n];
+                let gain = (n - i) as f32 / n as f32;
+                t[0] += old.last[0] * gain;
+                t[1] += old.last[1] * gain;
+            }
+        }
         let rate = self.rate as f32;
         let sus = r.sustain;
         let v = f32::from(vel) / 127.0;
@@ -292,6 +320,8 @@ impl Sampler {
             one_shot: mode == Some(LoopMode::OneShot),
             looping: loops.then_some(bounds),
             loop_until_off: mode == Some(LoopMode::Sustain),
+            wrapped: false,
+            last: [0.; 2],
             end: r
                 .end
                 .map_or(frames, |e| det64::min(f64::from(e) + 1.0, frames)),
@@ -391,7 +421,10 @@ impl Sampler {
                     }
                 }
             }
-            121 => *c = Channel::DEFAULT,
+            121 => {
+                *c = Channel::DEFAULT;
+                self.control(channel, 64, 0);
+            }
             _ => {}
         }
     }
@@ -399,13 +432,16 @@ impl Sampler {
     /// Pitch bend, `-8192..=8191` (0 is centre).
     pub fn pitch_bend(&mut self, channel: u8, value: i16) {
         let c = &mut self.chans[usize::from(channel & 15)];
-        c.bend = f32::from(value) / 8192.0 * c.bend_range;
+        c.bend = f32::from(value) / 8192.0;
     }
 
     /// Renders `out.len() / 2` frames of interleaved stereo, overwriting `out`. `bank` is the
     /// instrument list the notes were started with.
     pub fn render(&mut self, bank: &[Instrument], out: &mut [f32]) {
-        out.fill(0.0);
+        for frame in out.as_chunks_mut::<2>().0 {
+            *frame = std::mem::take(&mut self.tails[self.tail_at]);
+            self.tail_at = (self.tail_at + 1) % self.tails.len();
+        }
         let k = self.smooth;
         for vi in 0..self.voices.len() {
             let v = &mut self.voices[vi];
@@ -420,13 +456,16 @@ impl Sampler {
             };
             let s = &inst.samples[si];
             let ch = &self.chans[usize::from(v.channel)];
-            let step = v.ratio * f64::from(det::exp2((v.cents + ch.bend * 100.0) / 1200.0));
+            let step = v.ratio
+                * f64::from(det::exp2(
+                    (v.cents + ch.bend * ch.bend_range * 100.0) / 1200.0,
+                ));
             let vol = ch.volume * ch.expression;
             let g = v.amp * vol * vol;
             let angle = (((ch.pan + r.pan).clamp(-1.0, 1.0)) + 1.0) * core::f32::consts::FRAC_PI_4;
             let (sn, cs) = det::sin_cos(angle);
             let (tl, tr) = (g * cs, g * sn);
-            render_voice(v, s, step, tl, tr, k, out);
+            render_voice(v, s, step, [tl, tr], k, self.tails.len() as f64, out);
         }
     }
 }
@@ -436,9 +475,9 @@ fn render_voice(
     v: &mut Voice,
     s: &crate::sample::Sample,
     step: f64,
-    tl: f32,
-    tr: f32,
+    [tl, tr]: [f32; 2],
     k: f32,
+    fade: f64,
     out: &mut [f32],
 ) {
     let data = &s.data[..];
@@ -473,6 +512,7 @@ fn render_voice(
         let f = (v.pos - i as f64) as f32;
         let idx = |j: isize| -> usize {
             let j = match v.looping {
+                Some((a, b)) if v.wrapped && (j as f64) < a => b as isize - 1,
                 Some((a, b)) if j as f64 >= b => {
                     let len = (b - a) as isize;
                     a as isize + (j - b as isize) % len
@@ -499,11 +539,19 @@ fn render_voice(
         };
         v.gl += (tl - v.gl) * k;
         v.gr += (tr - v.gr) * k;
-        frame[0] += l * v.env * v.gl;
-        frame[1] += r * v.env * v.gr;
+        // Taper the final two milliseconds even if the source ends at full scale.
+        let gain = if v.looping.is_none() && v.end - v.pos < step * fade {
+            v.env * ((v.end - v.pos) / (step * fade)).clamp(0., 1.) as f32
+        } else {
+            v.env
+        };
+        v.last = [l * gain * v.gl, r * gain * v.gr];
+        frame[0] += v.last[0];
+        frame[1] += v.last[1];
         v.pos += step;
         if let Some((a, b)) = v.looping {
             if v.pos >= b {
+                v.wrapped = true;
                 v.pos = a + (v.pos - b) % (b - a);
             }
         } else if v.pos >= v.end {

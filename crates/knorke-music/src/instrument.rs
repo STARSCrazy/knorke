@@ -91,10 +91,11 @@ impl Instrument {
             let slot = match index.get(&r.sample) {
                 Some(s) => *s,
                 None => {
-                    let loaded = read_bytes(&r.sample).and_then(|b| decode(&r.sample, &b));
-                    let slot = match loaded {
-                        Ok(s) => {
-                            samples.push(s);
+                    let slot = match read_bytes(&r.sample) {
+                        Ok(bytes) => {
+                            samples.push(decode(&r.sample, &bytes).map_err(|e| {
+                                err(e.code, format!("{}: {}", r.sample, e.message))
+                            })?);
                             Some(samples.len() - 1)
                         }
                         Err(_) => {

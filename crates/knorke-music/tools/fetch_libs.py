@@ -8,7 +8,7 @@ Each library folder gets a SOURCES.txt (source, licence) and, where several inst
 make a kit, a kit.txt for `knorke_music::Kit`. All three sets are free to use; see
 docs/musik.md for the licences and what each asks of you (the piano needs credit).
 """
-import io, json, os, sys, urllib.parse, urllib.request, zipfile
+import hashlib, io, json, os, sys, urllib.parse, urllib.request, zipfile
 from concurrent.futures import ThreadPoolExecutor
 
 UA = {"User-Agent": "knorke-fetch-libs"}
@@ -101,14 +101,29 @@ def from_zip(repo, dest, keep=lambda n: True):
                 save(os.path.join(dest, rel), z.read(n))
 
 
+# The repository's * text eol=crlf rule corrupts PCM in source archives.
+GUITAR_URL = ("https://github.com/sfzinstruments/karoryfer.black-and-green-guitars/releases/"
+              "download/v1.000/Karoryfer_Black_And_Green_Guitars_1000.zip")
+
+
+def guitar(dest):
+    print(f"downloading {GUITAR_URL} ...")
+    data = get(GUITAR_URL)
+    if hashlib.sha256(data).hexdigest() != "ba95221d32fb6386c5d0a0799b93904fd55520aca017c5f121da290075c140c0":
+        raise ValueError("unexpected guitar release checksum")
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        for name in z.namelist():
+            if not name.startswith("Samples/black/") and not name.endswith("/"):
+                z.extract(name, dest)
+
+
 def rock(dest):
     base = os.path.join(dest, "rock")
     skip = ("/brush/", "/mallet/", "/bstir/", "/bflutter/", "/bdig/")
     from_zip("sfzinstruments/karoryfer.big-rusty-drums", os.path.join(base, "drums"),
              lambda r: not any(s in "/" + r for s in skip))
     from_zip("sfzinstruments/karoryfer.sneakybass", os.path.join(base, "bass"))
-    from_zip("sfzinstruments/karoryfer.black-and-green-guitars", os.path.join(base, "guitar"),
-             lambda r: not r.startswith("Samples/black/"))
+    guitar(os.path.join(base, "guitar"))
     save(os.path.join(base, "kit.txt"), b"""# General MIDI program -> Karoryfer instrument (all CC0)
 drums drums/Programs/02-basic.sfz
 default guitar/Programs/05-green_staccato.sfz
@@ -117,6 +132,7 @@ default guitar/Programs/05-green_staccato.sfz
 """)
     sources(base, "Karoryfer Samples via sfzinstruments (https://github.com/sfzinstruments):\n"
             "  Big Rusty Drums, SneakyBass, Black and Green Guitars (green part only)\n"
+            f"  {GUITAR_URL}\n"
             "Licence: CC0 1.0 each, see the LICENSE file in every folder\n")
 
 
