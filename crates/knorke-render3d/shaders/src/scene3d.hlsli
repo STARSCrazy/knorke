@@ -9,6 +9,12 @@ struct SurfaceOut
     float2 uv : TEXCOORD0;                     // perspective-correct, as the CPU's u/z, v/z and 1/z
     nointerpolation uint texture : TEXCOORD1;  // resolved texture id, bit 31 = repeat (else clamp)
     nointerpolation float light : TEXCOORD2;
+    // texture LOD (C7): the near plane, so 1/z = depth / near in the fragment program (a noperspective u/z would
+    // be another varying for the same value)
+    nointerpolation float near : TEXCOORD3;
+    // one level per face: |du| along the first edge, the edge length, the centre depth and the focal length;
+    // edge length 0 = per pixel
+    nointerpolation float4 face : TEXCOORD4;
     float4 position : SV_Position;
 };
 

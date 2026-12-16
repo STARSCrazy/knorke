@@ -148,7 +148,12 @@ fn steady_state_render3d_allocates_nothing() {
                     list: &list,
                     view: View::new(&cam, 64, 48, 0.0),
                     time,
-                    options: Options3d::default(),
+                    // texture LOD reads the textures' far levels in the shader: nothing per frame
+                    options: Options3d {
+                        texture_lod: true,
+                        face_lod: true,
+                        ..Options3d::default()
+                    },
                 };
                 r.prepare(&frame, target.texture_ref()).unwrap();
                 r.record(&mut cmd, target.texture_ref()).unwrap();

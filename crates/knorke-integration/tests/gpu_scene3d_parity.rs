@@ -20,6 +20,10 @@
 //! by alpha and one added, a pane mesh seen from both sides mixed by alpha and one added, sparks
 //! (added) and smoke (mixed) over the room.
 //!
+//! C7 adds texture LOD (`texture_lod_matches_the_cpu`): the scene above with per-pixel levels
+//! (dithered and not), one level per face, and a bias that pulls the far levels close; and a long
+//! floor whose levels are flat colours (any wrong pick shows), seen along its length.
+//!
 //! Needs a Vulkan device and the packs of `cargo xtask shaders`; skips without them (a failure
 //! with `KNORKE_REQUIRE_GPU=1`).
 #![cfg(all(feature = "gpu", feature = "pixel"))]
@@ -31,8 +35,11 @@ use knorke_contract_tests::parity::{ParityBudget, compare_rgba8};
 use knorke_gpu::CommandBuffer;
 use knorke_gpu::test_support::{gpu_required, on_each_backend, read_texture};
 use knorke_math::{Srgba8, det};
+use knorke_render::GridMap;
 use knorke_render::camera::View;
 use knorke_render::particles::{EMIT_SMOKE, EMIT_SNOW, EMIT_SPARKS, Emitter};
+use knorke_render::renderer::Options;
+use knorke_render::texture::Texture;
 use knorke_render::{
     BACKDROP_CLAMP_BOTTOM, BACKDROP_SPOT, BLEND_ADD, BLEND_ALPHA, BLEND_NONE, Backdrop, Camera,
     DrawItem, DrawList, Mesh, MeshDraw, RendererCore, SPRITE_BILLBOARD, SPRITE_FLIP_X, Scene3d,
@@ -40,7 +47,7 @@ use knorke_render::{
 };
 use knorke_render3d::{Frame3d, Options3d, Renderer3d};
 
-use common::render3d::{draw, encode, hdr_target};
+use common::render3d::{draw, encode, hdr_target, options3d};
 
 const W: usize = common::W;
 const H: usize = common::H;
@@ -317,7 +324,18 @@ fn scene() -> (Scene3d, DrawList) {
 }
 
 fn cpu(scene: &Scene3d, list: &DrawList, cam: &Camera, time: f64) -> Vec<u8> {
+    cpu_with(scene, list, cam, time, Options::default())
+}
+
+fn cpu_with(
+    scene: &Scene3d,
+    list: &DrawList,
+    cam: &Camera,
+    time: f64,
+    options: Options,
+) -> Vec<u8> {
     let mut r = RendererCore::new(W, H).unwrap();
+    r.options = options;
     r.set_time(time);
     r.begin(cam);
     r.draw_list(scene, list);
@@ -504,4 +522,105 @@ fn high_res_shots() {
             }
         }
     });
+}
+
+/// A long floor whose texture levels are flat colours (red base 16 x 16, then green, blue,
+/// white), seen along its length, so every pixel shows the level it picked.
+fn level_floor() -> (Scene3d, DrawList, Camera) {
+    let mut scene = Scene3d::new();
+    let solid = |n: usize, c: [u8; 3]| {
+        Texture::from_rgba(n, n, &[c[0], c[1], c[2], 255].repeat(n * n)).unwrap()
+    };
+    let t = scene.textures.add(solid(16, [255, 0, 0]));
+    for (n, c) in [(8, [0, 255, 0]), (4, [0, 0, 255]), (2, [255, 255, 255])] {
+        assert!(scene.textures.add_level(t, solid(n, c)));
+    }
+    let mut g = GridMap::new(3, 60, 1.0);
+    for z in 0..60 {
+        for x in 0..3 {
+            let c = g.cell_mut(x, z).unwrap();
+            c.floor_texture = t;
+            c.ceiling_texture = -1;
+        }
+    }
+    let g = scene.grids.insert(SceneGrid::new(g));
+    scene.prepare();
+    let mut list = DrawList::new();
+    list.push(DrawItem::Grid(g));
+    let cam = Camera {
+        position: Vec3::new(1.5, 0.6, 59.5),
+        yaw: 0.0,
+        pitch: -0.15,
+        fov_y: 60.0,
+        near: 0.05,
+        shift_x: 0.0,
+        shift_y: 0.0,
+    };
+    (scene, list, cam)
+}
+
+#[test]
+fn texture_lod_matches_the_cpu() {
+    let lod = |lod_dither, face_lod, lod_bias| Options {
+        texture_lod: true,
+        lod_dither,
+        face_lod,
+        lod_bias,
+        ..Options::default()
+    };
+    let modes = [
+        ("dither", lod(true, false, 0.0)),
+        ("hard", lod(false, false, 0.0)),
+        ("face", lod(true, true, 0.0)),
+        ("face_hard", lod(false, true, 0.0)),
+        ("bias", lod(true, false, 1.5)),
+        ("face_bias", lod(true, true, 1.5)),
+    ];
+    let runs = on_each_backend(|gpu, packs| {
+        let target = hdr_target(gpu, W, H);
+        let mut over = Vec::new();
+        let mut shots: Vec<(String, Scene3d, DrawList, Camera, f64)> = Vec::new();
+        let cams = cameras();
+        for (name, cam, time) in [cams[0], cams[2], cams[3]] {
+            let (scene, list) = scene();
+            shots.push((name.into(), scene, list, cam, time));
+        }
+        let (scene, list, cam) = level_floor();
+        shots.push(("level_floor".into(), scene, list, cam, 0.0));
+        for (name, scene, list, cam, time) in &shots {
+            let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+            for (mode, options) in modes {
+                let frame = Frame3d {
+                    scene,
+                    list,
+                    view: View::new(cam, W, H, 0.0),
+                    time: *time,
+                    options: options3d(&options),
+                };
+                let got = draw(gpu, &mut r, &frame, &target);
+                let want = cpu_with(scene, list, cam, *time, options);
+                let budget = ParityBudget::RASTER3D;
+                let report = compare_rgba8(&got, &want, W as u32, H as u32, &[], &budget)
+                    .expect("same size");
+                eprintln!(
+                    "{}: {name} {mode}: {report:?}",
+                    gpu.device().adapter().driver
+                );
+                if std::env::var_os("KNORKE_SAVE").is_some() {
+                    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+                    let f = |w: &str| dir.join(format!("r3d_lod_{name}_{mode}_{w}.png"));
+                    common::save_png(&f("gpu"), W, H, &got, 3);
+                    common::save_png(&f("cpu"), W, H, &want, 3);
+                }
+                if !report.within(&budget) {
+                    over.push(format!("{name} {mode}: {report:?}"));
+                }
+            }
+        }
+        over
+    });
+    assert!(!runs.is_empty() || !gpu_required(), "no backend ran");
+    for (backend, over) in ["vulkan", "d3d12"].iter().zip(&runs) {
+        assert!(over.is_empty(), "{backend}: over RASTER3D: {over:#?}");
+    }
 }

@@ -197,6 +197,17 @@ pub struct Options3d {
     pub background: Srgba8,
     /// Grid columns farther than this (world units) are skipped; 0 = no limit.
     pub draw_distance: f32,
+    /// Far surfaces take the textures' smaller levels, picked as the CPU picks them. The levels
+    /// come from the scene: the CPU's `contour_falloff` is applied to its textures by the host
+    /// (`Textures::set_contour_falloff`), as the CPU renderer's `prepare_textures`.
+    pub texture_lod: bool,
+    /// > 0 picks smaller levels earlier (softer), < 0 later.
+    pub lod_bias: f32,
+    /// Between two levels an ordered dither picks the farther one for a growing share of the
+    /// pixels; false = nearest level.
+    pub lod_dither: bool,
+    /// One level per grid face or sprite (clamped faces only) instead of per pixel.
+    pub face_lod: bool,
 }
 
 impl Default for Options3d {
@@ -204,6 +215,10 @@ impl Default for Options3d {
         Self {
             background: Srgba8::BLACK,
             draw_distance: 0.0,
+            texture_lod: false,
+            lod_bias: 0.0,
+            lod_dither: true,
+            face_lod: false,
         }
     }
 }
@@ -416,6 +431,8 @@ pub struct Renderer3d<'d> {
     meshes: HandleMap<Mesh, GpuMesh<'d>>,
     view: ViewUniform,
     background: [f32; 4],
+    /// Fragment uniform of the surface programs: texture LOD on, bias, dither, per face.
+    lod: [f32; 4],
     draws: Vec<Draw>,
     uploads: Vec<Upload>,
     stale: BitSet,
@@ -461,6 +478,7 @@ impl<'d> Renderer3d<'d> {
             meshes: HandleMap::new(),
             view: [[0.0; 4]; 6],
             background: [0.0; 4],
+            lod: [0.0; 4],
             draws: Vec::new(),
             uploads: Vec::new(),
             stale: BitSet::default(),
@@ -519,6 +537,14 @@ impl<'d> Renderer3d<'d> {
             self.pipelines.get(&mut self.shaders, p, format)?;
         }
         self.view = view_uniform(&frame.view, w, h);
+        let o = &frame.options;
+        let flag = |b: bool| if b { 1.0 } else { 0.0 };
+        self.lod = [
+            flag(o.texture_lod),
+            o.lod_bias,
+            flag(o.lod_dither),
+            flag(o.face_lod),
+        ];
         let bg = frame.options.background.to_linear();
         self.background = [bg.r, bg.g, bg.b, 1.0];
 
@@ -1048,9 +1074,10 @@ impl<'d> Renderer3d<'d> {
                         (&one, bytemuck::cast_slice(&params[..4]))
                     }
                 };
+                let surface: [[f32; 4]; 2] = [*blend, self.lod];
                 let blend: &[&[u8]] = match source {
                     Source::Particles => &[],
-                    _ => &[bytemuck::cast_slice(blend)],
+                    _ => &[bytemuck::cast_slice(&surface)],
                 };
                 pass.bind_program(
                     pipeline(program)?,
@@ -1134,6 +1161,7 @@ impl<'d> Renderer3d<'d> {
                     },
                     fragment: StageBindings {
                         storage_buffers: &fragment,
+                        uniforms: &[bytemuck::bytes_of(&self.lod)],
                         ..Default::default()
                     },
                 },

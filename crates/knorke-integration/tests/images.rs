@@ -4337,7 +4337,7 @@ fn storey_gable_house() {
 #[cfg(feature = "gpu")]
 mod gpu_goldens {
     use super::*;
-    use knorke_contract_tests::parity::{ParityBudget, ParityReport, compare_rgba8};
+    use knorke_contract_tests::parity::{ParityBudget, ParityReport, Rect, compare_rgba8};
     use knorke_gpu::CommandBuffer;
     use knorke_gpu::sys::gpu::{
         SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
@@ -4456,7 +4456,65 @@ mod gpu_goldens {
         glow.list
             .push(DrawItem::Sprite(ghost(t, 3.0, 3.0, 1.0, BLEND_ADD)));
         v.push(("additive_glow_brightens", W, vec![glow]));
+        // texture LOD (C7): the joint floor's far levels, with and without contour mask
+        let floor = |mask: bool, auto: bool| {
+            let (mut r, g, t, cam) = common::joint_floor(W, H);
+            if mask {
+                assert!(r.set_texture_contour(t, Some(&common::joint_mask())));
+            }
+            if auto {
+                assert!(r.texture_contour_auto(t, 1.0));
+            }
+            let list = grid_list(&mut r, &g);
+            vec![Shot {
+                r,
+                list,
+                cam,
+                time: 0.0,
+            }]
+        };
+        v.push(("contour_floor_plain", W, floor(false, false)));
+        v.push(("contour_floor_mask", W, floor(true, false)));
+        v.push(("contour_floor_auto", W, floor(false, true)));
         v
+    }
+
+    /// The GPU settings of the renderer's options (those that apply without light).
+    fn options3d(o: &Options) -> Options3d {
+        Options3d {
+            background: o.background,
+            draw_distance: o.draw_distance,
+            texture_lod: o.texture_lod,
+            lod_bias: o.lod_bias,
+            lod_dither: o.lod_dither,
+            face_lod: o.face_lod,
+        }
+    }
+
+    /// `g` into the scene of `r` and a list drawing it.
+    fn grid_list(r: &mut Renderer, g: &GridMap) -> DrawList {
+        let mut list = DrawList::new();
+        list.push(DrawItem::Grid(
+            r.scene_mut().grids.insert(SceneGrid::new(g.clone())),
+        ));
+        list
+    }
+
+    /// Left out of a golden's comparison. The joint floor's bottom row lies within float
+    /// rounding of a texel edge along its whole width (the camera looks straight along the
+    /// grid, so v is the same in the row): the GPU reads the joint row, the CPU the tile above,
+    /// with or without texture LOD.
+    fn ignore(name: &str) -> &'static [Rect] {
+        if name.starts_with("contour_floor_") {
+            &[Rect {
+                x: 0,
+                y: H as u32 - 1,
+                w: W as u32,
+                h: 1,
+            }]
+        } else {
+            &[]
+        }
     }
 
     /// The pictures of `pw`-wide panels as one `W` x `H` image (one panel of `W` as it is).
@@ -4539,7 +4597,7 @@ mod gpu_goldens {
                         list: &s.list,
                         view: View::new(&s.cam, pw, H, s.r.options.snap),
                         time: s.time,
-                        options: Options3d::default(),
+                        options: options3d(&s.r.options),
                     };
                     got.push(draw(gpu, &mut r3, &frame, &target));
                 }
@@ -4551,7 +4609,7 @@ mod gpu_goldens {
                     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
                     common::save_png(&dir.join(format!("r3d_{name}.png")), W, H, &got, 3);
                 }
-                let report = compare_rgba8(&got, &want, W as u32, H as u32, &[], &budget);
+                let report = compare_rgba8(&got, &want, W as u32, H as u32, ignore(name), &budget);
                 reports.push((name, report.expect("same size")));
             }
             let post = post_chain(gpu, packs);

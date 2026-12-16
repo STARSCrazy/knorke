@@ -3,10 +3,11 @@
 //!
 //! The CPU side the shaders mirror: the view uniform with the projection both rasterizers share
 //! ([`ViewUniform`]), the texel pool that carries every texture to the GPU in one buffer, sampled
-//! exactly like `Texture::sample` ([`TexelPool`]), grid rooms in chunks that are uploaded again
-//! only when their columns change ([`GridChunks`]) and the per-frame material table
-//! ([`materials`]). Feature `gpu` adds the passes on `knorke-gpu` (`Renderer3d`): opaque grids
-//! grids, meshes and sprites, the backdrop behind them ([`back_layers`]) (3D-2 C3, C4).
+//! exactly like `Texture::sample`, far levels included ([`TexelPool`]), grid rooms in chunks that
+//! are uploaded again only when their columns change ([`GridChunks`]) and the per-frame material
+//! table ([`materials`]). Feature `gpu` adds the passes on `knorke-gpu` (`Renderer3d`): grids,
+//! meshes, sprites and particles, opaque and transparent, the backdrop behind them
+//! ([`back_layers`]), with the CPU's texture LOD (3D-2 C3 to C7).
 //!
 //! Coordinate space: world space of `knorke-scene3d` (x east, y up, z south); the view uniform
 //! carries the camera basis, the shader maps world to view space itself.

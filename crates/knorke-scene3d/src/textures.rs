@@ -25,6 +25,15 @@ pub struct Textures {
     scroll: Vec<[f32; 2]>,
     /// Bumped on add, replace and new level; part of the light pass's shadow cache keys.
     revision: Revision,
+    /// Bumped with `revision` and whenever far levels change without it (masks, falloff).
+    levels_revision: Revision,
+}
+
+impl Textures {
+    fn bump(&mut self) {
+        self.revision.bump();
+        self.levels_revision.bump();
+    }
 }
 
 fn all_opaque(t: &Texture) -> bool {
@@ -57,6 +66,12 @@ impl Textures {
         self.revision
     }
 
+    /// Changes with [`revision`](Self::revision) and whenever the far levels change (contour
+    /// masks, falloff): the key for a copy of every level, such as the GPU texel pool.
+    pub fn levels_revision(&self) -> Revision {
+        self.levels_revision
+    }
+
     /// Texture `id`, if any.
     pub fn get(&self, id: i32) -> Option<&Texture> {
         self.list.get(id.max(0) as usize).filter(|_| id >= 0)
@@ -68,7 +83,7 @@ impl Textures {
         self.list.push(t);
         self.anims.push(None);
         self.scroll.push([0.0, 0.0]);
-        self.revision.bump();
+        self.bump();
         self.list.len() as i32 - 1
     }
 
@@ -79,7 +94,7 @@ impl Textures {
                 self.opaque[id as usize] = all_opaque(&t);
                 self.anims[id as usize] = None;
                 *slot = t;
-                self.revision.bump();
+                self.bump();
                 true
             }
             _ => false,
@@ -122,7 +137,7 @@ impl Textures {
         match self.list.get_mut(id.max(0) as usize) {
             Some(t) if id >= 0 => {
                 t.add_level(level);
-                self.revision.bump();
+                self.bump();
                 true
             }
             _ => false,
@@ -133,7 +148,13 @@ impl Textures {
     /// revision alone: masks only change the far levels, which the light pass does not read.
     pub fn set_level_contour(&mut self, id: i32, level: usize, mask: Option<&[u8]>) -> bool {
         match self.list.get_mut(id.max(0) as usize) {
-            Some(t) if id >= 0 => t.set_level_contour(level, mask.map(|m| m.to_vec())),
+            Some(t) if id >= 0 => {
+                let ok = t.set_level_contour(level, mask.map(|m| m.to_vec()));
+                if ok {
+                    self.levels_revision.bump();
+                }
+                ok
+            }
             _ => false,
         }
     }
@@ -144,7 +165,11 @@ impl Textures {
         match self.list.get_mut(id.max(0) as usize) {
             Some(t) if id >= 0 => {
                 let m = t.contour_auto(strength);
-                t.set_contour(m)
+                let ok = t.set_contour(m);
+                if ok {
+                    self.levels_revision.bump();
+                }
+                ok
             }
             _ => false,
         }
@@ -156,6 +181,7 @@ impl Textures {
         for (i, t) in self.list.iter_mut().enumerate() {
             if t.contour_falloff != f && t.contour.is_some() && self.anims[i].is_none() {
                 t.set_contour_falloff(f);
+                self.levels_revision.bump();
             }
         }
     }
@@ -237,5 +263,26 @@ mod tests {
         assert!(t.replace(anim, tex(255)));
         assert!(t.revision() > r && !t.is_anim(anim as usize));
         assert!(!t.replace(9, tex(255)) && t.get(-1).is_none());
+    }
+
+    #[test]
+    fn levels_revision_follows_masks_and_falloff() {
+        let mut t = Textures::default();
+        let id = t.add(Texture::from_rgba(4, 4, &[9; 64]).unwrap());
+        let (r, l) = (t.revision(), t.levels_revision());
+        assert!(t.set_level_contour(id, 0, Some(&[255; 16])));
+        assert!(
+            t.revision() == r && t.levels_revision() > l,
+            "mask: levels only"
+        );
+        let l = t.levels_revision();
+        t.set_contour_falloff(1.0);
+        assert!(t.levels_revision() > l, "falloff rebuilt the levels");
+        let l = t.levels_revision();
+        t.set_contour_falloff(1.0);
+        assert!(t.levels_revision() == l, "same falloff: nothing rebuilt");
+        assert!(!t.set_level_contour(id, 0, Some(&[1; 3])) && t.levels_revision() == l);
+        t.add(tex(255));
+        assert!(t.revision() > r && t.levels_revision() > l);
     }
 }

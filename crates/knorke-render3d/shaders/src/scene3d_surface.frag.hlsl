@@ -1,14 +1,22 @@
 // Opaque surface colour without light (3D-2 C3): the texel as TexelPool::sample reads it (nearest, repeat with
 // rem_euclid or clamp), the CPU's alpha test (alpha < 128 is a hole) and the unlit colour of the CPU's shading:
 // decoded sRGB times the clamped light, written linear (0..1) into the HDR target.
+// With texture LOD (C7) the far level as the CPU picks it (SurfaceLevel).
 #define SCENE3D_FRAGMENT
 #include "scene3d.hlsli"
 #include "scene3d_texel.hlsli"
 
+cbuffer SurfaceDraw : register(b0, space3)
+{
+    float4 Lod; // texture LOD: on, bias, dither, per face (SurfaceLevel)
+};
+
 float4 main(SurfaceOut i) : SV_Target0
 {
+    bool repeat = (i.texture & 0x80000000u) != 0u;
     uint4 info = TextureInfo(i.texture & 0x7fffffffu);
-    uint texel = Sample(info, i.uv, (i.texture & 0x80000000u) != 0u);
+    info = SurfaceLevel(info, i.uv, i.position, i.near, i.face, repeat, Lod);
+    uint texel = Sample(info, i.uv, repeat);
     if ((texel >> 24) < 128u) {
         discard;
     }

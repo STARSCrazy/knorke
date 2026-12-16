@@ -52,10 +52,19 @@ SurfaceOut main(uint vertexId : SV_VertexID)
     o.uv = uv;
     o.texture = mat.m.x | repeat;
     o.light = q.m.x;
+    float3 p = ToView(q.p[corner].xyz);
+    o.near = Proj.w;
+    // the face's level inputs as the CPU's draw_quad: centre depth (at least near), first edge, its |du|
+    precise float3 centre = (q.p[0].xyz + q.p[1].xyz + q.p[2].xyz + q.p[3].xyz) * 0.25;
+    precise float3 edge = q.p[1].xyz - q.p[0].xyz;
+    precise float len = sqrt(edge.x * edge.x + edge.y * edge.y + edge.z * edge.z);
+    // unshifted u: a scrolling face repeats and then picks per pixel, as on the CPU
+    precise float du = abs(q.p[1].w - q.p[0].w);
+    o.face = float4(du, len, max(ToView(centre).z, Proj.w), Proj.z);
     // draw distance per column, as the CPU grid loop
     precise float cx = q.m.z - Eye2.x;
     precise float cz = q.m.w - Eye2.y;
     precise float dist = sqrt(cx * cx + cz * cz);
-    o.position = dist > Eye2.z || !known ? kCulled : ClipPosition(ToView(q.p[corner].xyz));
+    o.position = dist > Eye2.z || !known ? kCulled : ClipPosition(p);
     return o;
 }
