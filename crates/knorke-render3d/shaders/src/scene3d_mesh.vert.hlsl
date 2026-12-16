@@ -1,5 +1,5 @@
-// Opaque meshes (3D-2 C3): one vertex per mesh vertex. The draw carries the resolved texture and its scroll
-// offset (the CPU's draw_tris adds it to every vertex); meshes always repeat their texture.
+// Meshes (3D-2 C3, transparent ones C6): one vertex per mesh vertex. The draw carries the resolved texture and its
+// scroll offset (the CPU's draw_tris adds it to every vertex); meshes always repeat their texture.
 #include "scene3d.hlsli"
 #include "storage.hlsli"
 

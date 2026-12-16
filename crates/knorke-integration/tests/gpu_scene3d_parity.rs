@@ -16,6 +16,10 @@
 //! cameras) and behind the geometry. And snow (the opaque particles; sparks, smoke and rain blend
 //! and follow with C6), solid and textured, kept out of the grid's roofed cells.
 //!
+//! C6 adds transparency: a glass wall in the grid (scrolling texture, alpha 0.6), a sprite mixed
+//! by alpha and one added, a pane mesh seen from both sides mixed by alpha and one added, sparks
+//! (added) and smoke (mixed) over the room.
+//!
 //! Needs a Vulkan device and the packs of `cargo xtask shaders`; skips without them (a failure
 //! with `KNORKE_REQUIRE_GPU=1`).
 #![cfg(all(feature = "gpu", feature = "pixel"))]
@@ -28,7 +32,7 @@ use knorke_gpu::CommandBuffer;
 use knorke_gpu::test_support::{gpu_required, on_each_backend, read_texture};
 use knorke_math::{Srgba8, det};
 use knorke_render::camera::View;
-use knorke_render::particles::{EMIT_SNOW, Emitter};
+use knorke_render::particles::{EMIT_SMOKE, EMIT_SNOW, EMIT_SPARKS, Emitter};
 use knorke_render::{
     BACKDROP_CLAMP_BOTTOM, BACKDROP_SPOT, BLEND_ADD, BLEND_ALPHA, BLEND_NONE, Backdrop, Camera,
     DrawItem, DrawList, Mesh, MeshDraw, RendererCore, SPRITE_BILLBOARD, SPRITE_FLIP_X, Scene3d,
@@ -53,6 +57,18 @@ fn scene() -> (Scene3d, DrawList) {
     scene.textures.set_scroll(common::T_DOOR, 0.3, 0.1);
     let mut grid = s.grid.clone();
     grid.cell_mut(5, 1).unwrap().side_texture = anim;
+    // glass between the yard and the room, from both sides
+    for x in 1..=3 {
+        for (z, side) in [
+            (4, knorke_render::grid::NORTH),
+            (3, knorke_render::grid::SOUTH),
+        ] {
+            let w = &mut grid.cell_mut(x, z).unwrap().walls[side];
+            w.texture = common::T_DOOR;
+            w.open = 0.0;
+            w.alpha = 0.6;
+        }
+    }
     let g = scene.grids.insert(SceneGrid::new(grid));
     let t = &scene.textures;
     let b = &mut scene.backdrops;
@@ -115,6 +131,32 @@ fn scene() -> (Scene3d, DrawList) {
     scene
         .emitters
         .create(snow(Vec3::new(4.0, 1.2, 8.5), s.figure[0], 4));
+    let fire = |kind, y, rate, color, size| Emitter {
+        kind,
+        position: Vec3::new(4.4, y, 1.4),
+        box_size: Vec3::new(0.4, 0.0, 0.4),
+        rate,
+        speed: 0.0,
+        size,
+        color,
+        texture: -1,
+        wind: [0.15, 0.0],
+        seed: 5,
+    };
+    scene.emitters.create(fire(
+        EMIT_SPARKS,
+        0.05,
+        50.0,
+        Srgba8::rgb(0xff, 0xa0, 0x40),
+        0.0,
+    ));
+    scene.emitters.create(fire(
+        EMIT_SMOKE,
+        0.3,
+        6.0,
+        Srgba8::rgb(0x70, 0x70, 0x70),
+        0.0,
+    ));
 
     let (cx, cz, b, hgt) = (4.2f32, 4.3f32, 0.3f32, 0.6f32);
     let apex = Vertex {
@@ -177,6 +219,19 @@ fn scene() -> (Scene3d, DrawList) {
         }
     }
     let fan = scene.meshes.insert(Mesh::new(&fan));
+    // upright panes, one quad each
+    let pane = |x: f32, z: f32| {
+        let p = |x: f32, y: f32, u: f32, v: f32| Vertex { x, y, z, u, v };
+        let (a, b, c, d) = (
+            p(x, 0.0, 0.0, 1.0),
+            p(x + 0.8, 0.0, 1.0, 1.0),
+            p(x + 0.8, 0.7, 1.0, 0.0),
+            p(x, 0.7, 0.0, 0.0),
+        );
+        Mesh::new(&[a, b, c, a, c, d])
+    };
+    let pane_mix = scene.meshes.insert(pane(2.2, 2.6));
+    let pane_add = scene.meshes.insert(pane(3.6, 3.0));
     scene.prepare();
 
     let mut list = DrawList::new();
@@ -220,6 +275,43 @@ fn scene() -> (Scene3d, DrawList) {
         SPRITE_FLIP_X,
         -2.4,
     ));
+    list.push(DrawItem::Mesh(
+        pane_mix,
+        MeshDraw {
+            alpha: 0.4,
+            blend: BLEND_ALPHA,
+            ..MeshDraw::new(s.stone, 0.9, false)
+        },
+    ));
+    list.push(DrawItem::Mesh(
+        pane_add,
+        MeshDraw {
+            alpha: 0.5,
+            blend: BLEND_ADD,
+            ..MeshDraw::new(common::T_WALL, 1.0, false)
+        },
+    ));
+    let see_through = |position, texture, alpha, blend| {
+        DrawItem::Sprite(Sprite {
+            position,
+            width: 0.5,
+            height: 0.7,
+            texture,
+            flags: SPRITE_BILLBOARD,
+            yaw: 0.0,
+            light: 0.9,
+            tag: 0,
+            alpha,
+            blend,
+        })
+    };
+    list.push(see_through(
+        Vec3::new(3.6, 0.0, 2.0),
+        s.figure[1],
+        0.5,
+        BLEND_ALPHA,
+    ));
+    list.push(see_through(Vec3::new(2.9, 0.2, 1.9), anim, 0.6, BLEND_ADD));
     list.push(DrawItem::Emitters(Some(g)));
     (scene, list)
 }
@@ -312,7 +404,7 @@ fn opaque_grids_and_meshes_match_the_cpu() {
             if i == 0 {
                 assert_eq!(
                     (stats.chunk_uploads, stats.mesh_uploads),
-                    (1, 2),
+                    (1, 4),
                     "first frame"
                 );
             } else {

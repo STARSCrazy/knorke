@@ -8,9 +8,11 @@
 //! 2. [`Renderer3d::record`]: one copy pass with the uploads, one render pass with the draws in
 //!    list order. Never submits, presents or reads back.
 //!
-//! Drawn: the backdrop (sky and background layers, a full-screen pass first), grids, opaque
-//! meshes, sprites and particles of the scene's emitters. Transparent quads, meshes, sprites and
-//! particles follow with C6.
+//! Drawn: the backdrop (sky and background layers, a full-screen pass first), grids, meshes,
+//! sprites and particles of the scene's emitters. Opaque ones in list order with depth written;
+//! then the transparent ones (C6), depth tested but not written, sorted far to near per entry (a
+//! grid quad, a sprite, a mesh, a particle; at equal depth in list order). The CPU sorts per
+//! pixel instead, so intersecting transparent surfaces and large transparent meshes can differ.
 
 use knorke_gpu::sys::gpu::{
     SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, SDL_GPU_COMPAREOP_ALWAYS, SDL_GPU_COMPAREOP_GREATER,
@@ -21,9 +23,9 @@ use knorke_gpu::{
     Load, PipelineCache, ProgramDesc, ProgramIndex, ShaderLibrary, ShaderPacks, StageBindings,
     Texture, TextureRef, UploadBuffer,
 };
-use knorke_math::{Srgba8, bytemuck};
+use knorke_math::{Srgba8, Vec3, bytemuck};
 use knorke_scene3d::backdrop::Layer;
-use knorke_scene3d::blend::BLEND_NONE;
+use knorke_scene3d::blend::{BLEND_ADD, BLEND_ALPHA};
 use knorke_scene3d::mesh::Mesh;
 use knorke_scene3d::particles::{Emitted, PARTICLE_ADDITIVE, PARTICLE_BUDGET, particle_rect};
 use knorke_scene3d::scene::{DrawItem, DrawList, Scene3d, SceneGrid};
@@ -58,6 +60,11 @@ const MESH: ProgramIndex = 2;
 const QUADS: ProgramIndex = 3;
 const BACKDROP: ProgramIndex = 4;
 const PARTICLES: ProgramIndex = 5;
+/// Transparent programs: `+ 2` with back faces culled, `+ 1` additive (see [`blended`]).
+const BLEND_QUADS: ProgramIndex = 6;
+const BLEND_MESH: ProgramIndex = 10;
+/// `+ 1` additive.
+const BLEND_PARTICLES: ProgramIndex = 14;
 
 const DEPTH: Option<DepthState> = Some(DepthState {
     format: DEPTH_FORMAT,
@@ -65,9 +72,37 @@ const DEPTH: Option<DepthState> = Some(DepthState {
     write: true,
 });
 
+/// A transparent program: depth tested, not written. Additive adds the shader's (already
+/// alpha-weighted) colour, alpha mode mixes by the shader's alpha; neither writes the target's
+/// alpha.
+const fn blended(
+    vertex: &'static str,
+    fragment: &'static str,
+    cull: bool,
+    add: bool,
+) -> ProgramDesc {
+    ProgramDesc {
+        cull: if cull { Cull::Front } else { Cull::None },
+        depth: Some(DepthState {
+            format: DEPTH_FORMAT,
+            compare: SDL_GPU_COMPAREOP_GREATER,
+            write: false,
+        }),
+        ..ProgramDesc::new(
+            vertex,
+            fragment,
+            if add {
+                Blend::AdditiveRgb
+            } else {
+                Blend::AlphaRgb
+            },
+        )
+    }
+}
+
 /// The CPU's front faces are clockwise on screen, the GPU's counter-clockwise: culling the CPU's
 /// back faces is `Cull::Front` here.
-const PROGRAMS: [ProgramDesc; 6] = [
+const PROGRAMS: [ProgramDesc; 16] = [
     ProgramDesc {
         cull: Cull::Front,
         depth: DEPTH,
@@ -111,7 +146,49 @@ const PROGRAMS: [ProgramDesc; 6] = [
             Blend::Opaque,
         )
     },
+    blended("scene3d_grid.vert", "scene3d_blend.frag", false, false),
+    blended("scene3d_grid.vert", "scene3d_blend.frag", false, true),
+    blended("scene3d_grid.vert", "scene3d_blend.frag", true, false),
+    blended("scene3d_grid.vert", "scene3d_blend.frag", true, true),
+    blended("scene3d_mesh.vert", "scene3d_blend.frag", false, false),
+    blended("scene3d_mesh.vert", "scene3d_blend.frag", false, true),
+    blended("scene3d_mesh.vert", "scene3d_blend.frag", true, false),
+    blended("scene3d_mesh.vert", "scene3d_blend.frag", true, true),
+    blended(
+        "scene3d_particle.vert",
+        "scene3d_particle_blend.frag",
+        false,
+        false,
+    ),
+    blended(
+        "scene3d_particle.vert",
+        "scene3d_particle_blend.frag",
+        false,
+        true,
+    ),
 ];
+
+/// `Some(additive)` for a mode the CPU blends (`Blend::new`: BLEND_ALPHA or BLEND_ADD); any other
+/// mode draws opaque.
+fn blend_mode(mode: i32) -> Option<bool> {
+    match mode {
+        BLEND_ALPHA => Some(false),
+        BLEND_ADD => Some(true),
+        _ => None,
+    }
+}
+
+/// Adds a transparent entry at view depth `depth`; its place in the list breaks depth ties.
+fn push_glass(glass: &mut Vec<Glass>, depth: f32, what: GlassKind) {
+    let seq = glass.len() as u32;
+    glass.push(Glass { depth, seq, what });
+}
+
+/// Mean of a quad's four corners.
+fn quad_centre(q: &GridQuad) -> Vec3 {
+    let c = |i: usize| Vec3::new(q[i][0], q[i][1], q[i][2]);
+    (c(0) + c(1) + c(2) + c(3)) * 0.25
+}
 
 /// Per-frame settings of the GPU renderer (the CPU renderer's `Options` that apply without light).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -210,6 +287,8 @@ struct GpuGrid<'d> {
     chunks: GridChunks,
     buffers: Vec<Buffer<'d>>,
     quads: Vec<u32>,
+    /// Per chunk its transparent quads with their alpha, kept on the CPU for the per-frame sort.
+    glass: Vec<Vec<(GridQuad, f32)>>,
 }
 
 /// The GPU copy of one mesh at the revision it was written from.
@@ -218,6 +297,8 @@ struct GpuMesh<'d> {
     revision: Revision,
     buffer: Buffer<'d>,
     vertices: u32,
+    /// Mean of the vertices: where a transparent draw of the mesh sorts.
+    centre: Vec3,
 }
 
 /// The uniform of `scene3d_grid.vert`: eye x, eye z, farthest column distance, material count
@@ -225,8 +306,48 @@ struct GpuMesh<'d> {
 type GridParams = [f32; 8];
 
 /// One particle as `scene3d_particle.vert` reads it: pixel rectangle, texture rectangle, (depth
-/// near / z, texture id bits, unused), linear tint.
+/// near / z, texture id bits, alpha, 1 = additive), linear tint.
 type GpuParticle = [[f32; 4]; 4];
+
+/// One transparent entry of the frame, sorted far to near by `depth` (view z), then by `seq`
+/// (list order) before it becomes a draw.
+#[derive(Clone, Copy, Debug)]
+struct Glass {
+    depth: f32,
+    seq: u32,
+    what: GlassKind,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum GlassKind {
+    /// A grid quad (back faces culled) or a sprite face (seen from both sides).
+    Quad {
+        quad: GridQuad,
+        cull: bool,
+        alpha: f32,
+        add: bool,
+    },
+    Mesh {
+        mesh: Handle<Mesh>,
+        vertices: u32,
+        /// as `Draw::Mesh`
+        params: [f32; 4],
+        cull: bool,
+        alpha: f32,
+        add: bool,
+    },
+    /// Alpha and mode inside.
+    Particle(GpuParticle),
+}
+
+/// Where a transparent draw reads its vertices.
+#[derive(Clone, Copy, Debug)]
+enum Source {
+    /// The frame's sprite buffer, which holds the transparent quads after the sprites.
+    Quads,
+    Mesh(Handle<Mesh>),
+    Particles,
+}
 
 /// One vertex as `scene3d_mesh.vert` reads it: (x, y, z, u), (v, unused).
 type MeshVertex = [[f32; 4]; 2];
@@ -252,6 +373,17 @@ enum Draw {
         /// du, dv, light, texture id (bits)
         params: [f32; 4],
         cull: bool,
+    },
+    /// A transparent draw: one quad or mesh, or a run of particles of one mode.
+    Blend {
+        program: ProgramIndex,
+        source: Source,
+        vertices: u32,
+        /// Vertex uniform: `GridParams` for quads, `Draw::Mesh` params for meshes, the first
+        /// particle (bits) for particles; the rest unused.
+        params: GridParams,
+        /// Fragment uniform of `scene3d_blend.frag`: draw alpha, 1 = additive.
+        blend: [f32; 4],
     },
 }
 
@@ -299,6 +431,8 @@ pub struct Renderer3d<'d> {
     emitted: Vec<Emitted>,
     particle_list: Vec<GpuParticle>,
     particles: Buffer<'d>,
+    /// The frame's transparent entries before sorting.
+    glass: Vec<Glass>,
     stats: Stats3d,
     /// Target format and size of the last prepare.
     target: Option<(SDL_GPUTextureFormat, u32, u32)>,
@@ -341,6 +475,7 @@ impl<'d> Renderer3d<'d> {
             emitted: Vec::new(),
             particle_list: Vec::new(),
             particles: Buffer::new(gpu, "particles"),
+            glass: Vec::new(),
             stats: Stats3d::default(),
             target: None,
         })
@@ -363,6 +498,7 @@ impl<'d> Renderer3d<'d> {
         self.uploads.clear();
         self.sprite_quads.clear();
         self.particle_list.clear();
+        self.glass.clear();
         self.stats = Stats3d::default();
         let (w, h, format) = (target.width(), target.height(), target.format());
         if w == 0 || h == 0 {
@@ -457,6 +593,7 @@ impl<'d> Renderer3d<'d> {
                                 chunks: GridChunks::new(),
                                 buffers: Vec::new(),
                                 quads: Vec::new(),
+                                glass: Vec::new(),
                             },
                         );
                     }
@@ -484,10 +621,28 @@ impl<'d> Renderer3d<'d> {
                             });
                         }
                     }
+                    for &(quad, alpha) in g.glass.iter().flatten() {
+                        // the draw distance as the grid shader (and the CPU grid loop) applies it
+                        let cx = quad[5][2] - eye.x;
+                        let cz = quad[5][3] - eye.z;
+                        if (cx * cx + cz * cz).sqrt() > farthest {
+                            continue;
+                        }
+                        let what = GlassKind::Quad {
+                            quad,
+                            cull: true,
+                            alpha,
+                            add: false,
+                        };
+                        push_glass(
+                            &mut self.glass,
+                            frame.view.to_view(quad_centre(&quad)).z,
+                            what,
+                        );
+                    }
                 }
                 DrawItem::Mesh(handle, d) => {
-                    // transparent meshes follow with C6
-                    if d.texture < 0 || d.blend != BLEND_NONE {
+                    if d.texture < 0 {
                         continue;
                     }
                     let Some(mesh) = scene.meshes.get(handle) else {
@@ -505,17 +660,49 @@ impl<'d> Renderer3d<'d> {
                         self.write_mesh(handle, mesh)?;
                     }
                     let [du, dv] = off.unwrap_or([0.0, 0.0]);
-                    self.draws.push(Draw::Mesh {
+                    let vertices = mesh.vertices().len() as u32;
+                    let params = [du, dv, d.light, f32::from_bits(tex as u32)];
+                    let Some(add) = blend_mode(d.blend) else {
+                        self.draws.push(Draw::Mesh {
+                            mesh: handle,
+                            vertices,
+                            params,
+                            cull: d.cull,
+                        });
+                        continue;
+                    };
+                    let centre = self
+                        .meshes
+                        .get(handle)
+                        .ok_or_else(|| not_prepared("a mesh"))?
+                        .centre;
+                    let what = GlassKind::Mesh {
                         mesh: handle,
-                        vertices: mesh.vertices().len() as u32,
-                        params: [du, dv, d.light, f32::from_bits(tex as u32)],
+                        vertices,
+                        params,
                         cull: d.cull,
-                    });
+                        alpha: d.alpha,
+                        add,
+                    };
+                    push_glass(&mut self.glass, frame.view.to_view(centre).z, what);
                 }
                 DrawItem::Sprite(s) => {
-                    // transparent sprites follow with C6; an unknown texture is culled in the
-                    // shader. Sprites have no draw distance (as on the CPU).
-                    if s.blend != BLEND_NONE {
+                    // an unknown texture is culled in the shader; sprites have no draw distance
+                    // (as on the CPU)
+                    let face = s.quad(&frame.view);
+                    if let Some(add) = blend_mode(s.blend) {
+                        let quad = grid_quad(&face, [eye.x, eye.z]);
+                        let what = GlassKind::Quad {
+                            quad,
+                            cull: false,
+                            alpha: s.alpha,
+                            add,
+                        };
+                        push_glass(
+                            &mut self.glass,
+                            frame.view.to_view(quad_centre(&quad)).z,
+                            what,
+                        );
                         continue;
                     }
                     match self.draws.last_mut() {
@@ -525,8 +712,7 @@ impl<'d> Renderer3d<'d> {
                             params: params(f32::INFINITY, self.sprite_quads.len()),
                         }),
                     }
-                    self.sprite_quads
-                        .push(grid_quad(&s.quad(&frame.view), [eye.x, eye.z]));
+                    self.sprite_quads.push(grid_quad(&face, [eye.x, eye.z]));
                 }
                 DrawItem::Emitters(grid) => {
                     if scene.emitters.is_empty() || particle_count >= PARTICLE_BUDGET {
@@ -547,10 +733,9 @@ impl<'d> Renderer3d<'d> {
                         let Some(r) = particle_rect(&frame.view, w, h, p, e.stretch) else {
                             continue;
                         };
-                        // transparent particles follow with C6
-                        if p.flags & PARTICLE_ADDITIVE != 0 || p.alpha < 1.0 {
-                            continue;
-                        }
+                        // as the CPU's draw_particle: additive by flag, else alpha below 1 mixes
+                        let add = p.flags & PARTICLE_ADDITIVE != 0;
+                        let blend = add || p.alpha < 1.0;
                         let id = if p.texture >= 0 {
                             let (tex, _) = scene.textures.resolve(p.texture, frame.time);
                             if scene.textures.get(tex).is_none() {
@@ -562,12 +747,18 @@ impl<'d> Renderer3d<'d> {
                         };
                         let t = p.color.to_linear();
                         let near = frame.view.near;
-                        self.particle_list.push([
+                        let mode = if add { 1.0 } else { 0.0 };
+                        let rec: GpuParticle = [
                             [r.x0, r.y0, r.x1, r.y1],
                             [r.left, r.top, r.width, r.height],
-                            [near / r.z, f32::from_bits(id), 0.0, 0.0],
+                            [near / r.z, f32::from_bits(id), p.alpha, mode],
                             [t.r, t.g, t.b, 0.0],
-                        ]);
+                        ];
+                        if blend {
+                            push_glass(&mut self.glass, r.z, GlassKind::Particle(rec));
+                        } else {
+                            self.particle_list.push(rec);
+                        }
                     }
                     let count = self.particle_list.len() - first;
                     if count > 0 {
@@ -579,6 +770,7 @@ impl<'d> Renderer3d<'d> {
                 }
             }
         }
+        self.sort_glass([eye.x, eye.z], material_count);
         if !self.particle_list.is_empty() {
             self.particles
                 .write(bytemuck::cast_slice(&self.particle_list))?;
@@ -590,6 +782,81 @@ impl<'d> Renderer3d<'d> {
         self.stats.draws = self.draws.len() as u32;
         self.target = Some((format, w, h));
         Ok(())
+    }
+
+    /// Sorts the frame's transparent entries far to near (at equal depth in list order) and turns
+    /// them into draws after the opaque ones: quads go into the sprite buffer after the sprites,
+    /// particles into the particle buffer after the opaque ones, one draw per run of a mode.
+    fn sort_glass(&mut self, eye: [f32; 2], material_count: f32) {
+        self.glass
+            .sort_unstable_by(|a, b| b.depth.total_cmp(&a.depth).then(a.seq.cmp(&b.seq)));
+        let mode = |add: bool| if add { 1.0 } else { 0.0 };
+        for g in &self.glass {
+            match g.what {
+                GlassKind::Quad {
+                    quad,
+                    cull,
+                    alpha,
+                    add,
+                } => {
+                    let first = f32::from_bits(self.sprite_quads.len() as u32);
+                    self.sprite_quads.push(quad);
+                    self.draws.push(Draw::Blend {
+                        program: BLEND_QUADS + 2 * cull as usize + add as usize,
+                        source: Source::Quads,
+                        vertices: 6,
+                        // the draw distance was applied when the quad was taken
+                        params: [
+                            eye[0],
+                            eye[1],
+                            f32::INFINITY,
+                            material_count,
+                            first,
+                            0.0,
+                            0.0,
+                            0.0,
+                        ],
+                        blend: [alpha, mode(add), 0.0, 0.0],
+                    });
+                }
+                GlassKind::Mesh {
+                    mesh,
+                    vertices,
+                    params: [du, dv, light, tex],
+                    cull,
+                    alpha,
+                    add,
+                } => self.draws.push(Draw::Blend {
+                    program: BLEND_MESH + 2 * cull as usize + add as usize,
+                    source: Source::Mesh(mesh),
+                    vertices,
+                    params: [du, dv, light, tex, 0.0, 0.0, 0.0, 0.0],
+                    blend: [alpha, mode(add), 0.0, 0.0],
+                }),
+                GlassKind::Particle(p) => {
+                    let program = BLEND_PARTICLES + (p[2][3] != 0.0) as usize;
+                    match self.draws.last_mut() {
+                        Some(Draw::Blend {
+                            program: last,
+                            source: Source::Particles,
+                            vertices,
+                            ..
+                        }) if *last == program => *vertices += 6,
+                        _ => {
+                            let first = f32::from_bits(self.particle_list.len() as u32);
+                            self.draws.push(Draw::Blend {
+                                program,
+                                source: Source::Particles,
+                                vertices: 6,
+                                params: [first, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+                                blend: [0.0; 4],
+                            });
+                        }
+                    }
+                    self.particle_list.push(p);
+                }
+            }
+        }
     }
 
     fn write_grid(
@@ -606,8 +873,10 @@ impl<'d> Renderer3d<'d> {
         g.buffers
             .resize_with(g.chunks.len(), || Buffer::new(gpu, "grid chunk"));
         g.quads.resize(g.chunks.len(), 0);
+        g.glass.resize_with(g.chunks.len(), Vec::new);
         for chunk in self.stale.iter() {
-            g.chunks.build(grid, chunk, &mut self.quad_scratch);
+            g.chunks
+                .build(grid, chunk, &mut self.quad_scratch, &mut g.glass[chunk]);
             g.quads[chunk] = self.quad_scratch.len() as u32;
             if self.quad_scratch.is_empty() {
                 continue;
@@ -633,6 +902,7 @@ impl<'d> Renderer3d<'d> {
                     revision: Revision::ZERO,
                     buffer: Buffer::new(self.gpu, "mesh"),
                     vertices: 0,
+                    centre: Vec3::default(),
                 },
             );
         }
@@ -643,6 +913,11 @@ impl<'d> Renderer3d<'d> {
         m.buffer.write(bytemuck::cast_slice(&self.vertex_scratch))?;
         m.revision = mesh.revision();
         m.vertices = self.vertex_scratch.len() as u32;
+        let sum = mesh
+            .vertices()
+            .iter()
+            .fold(Vec3::default(), |s, v| s + Vec3::new(v.x, v.y, v.z));
+        m.centre = sum * (1.0 / mesh.vertices().len().max(1) as f32);
         self.uploads.push(Upload::Mesh(handle));
         self.stats.mesh_uploads += 1;
         Ok(())
@@ -745,6 +1020,56 @@ impl<'d> Renderer3d<'d> {
                 pass.draw(3, 1, 0, 0)?;
                 continue;
             }
+            if let Draw::Blend {
+                program,
+                source,
+                vertices,
+                ref params,
+                ref blend,
+            } = *d
+            {
+                let grid_buffers;
+                let one;
+                let (storage, uniform): (&[BufferRef<'_>], &[u8]) = match source {
+                    Source::Quads => {
+                        grid_buffers = [self.sprites.buffer()?, materials];
+                        (&grid_buffers, bytemuck::cast_slice(params))
+                    }
+                    Source::Mesh(mesh) => {
+                        let m = self
+                            .meshes
+                            .get(mesh)
+                            .ok_or_else(|| not_prepared("a mesh"))?;
+                        one = [m.buffer.buffer()?];
+                        (&one, bytemuck::cast_slice(&params[..4]))
+                    }
+                    Source::Particles => {
+                        one = [self.particles.buffer()?];
+                        (&one, bytemuck::cast_slice(&params[..4]))
+                    }
+                };
+                let blend: &[&[u8]] = match source {
+                    Source::Particles => &[],
+                    _ => &[bytemuck::cast_slice(blend)],
+                };
+                pass.bind_program(
+                    pipeline(program)?,
+                    &Bindings {
+                        vertex: StageBindings {
+                            storage_buffers: storage,
+                            uniforms: &[view, uniform],
+                            ..Default::default()
+                        },
+                        fragment: StageBindings {
+                            storage_buffers: &fragment,
+                            uniforms: blend,
+                            ..Default::default()
+                        },
+                    },
+                )?;
+                pass.draw(vertices, 1, 0, 0)?;
+                continue;
+            }
             if let Draw::Particles { first, count } = *d {
                 let first = [first, 0, 0, 0];
                 pass.bind_program(
@@ -778,7 +1103,7 @@ impl<'d> Renderer3d<'d> {
                 Draw::Sprites { quads, ref params } => {
                     (QUADS, self.sprites.buffer()?, quads * 6, &params[..])
                 }
-                Draw::Backdrop { .. } | Draw::Particles { .. } => continue,
+                Draw::Backdrop { .. } | Draw::Particles { .. } | Draw::Blend { .. } => continue,
                 Draw::Mesh {
                     mesh,
                     vertices,

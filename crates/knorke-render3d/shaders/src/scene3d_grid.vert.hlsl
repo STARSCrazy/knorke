@@ -1,6 +1,6 @@
-// Opaque grid quads (3D-2 C3) and sprite faces (C4): six vertices per quad, split [0,1,2] [0,2,3] as the CPU's draw_quad. The quad's
-// texture id is resolved through the frame's material table (animation frame, scroll offset), so a chunk is not
-// uploaded again when only time moves.
+// Grid quads (3D-2 C3), sprite faces (C4) and transparent faces (C6, one draw each in depth order): six vertices
+// per quad, split [0,1,2] [0,2,3] as the CPU's draw_quad. The quad's texture id is resolved through the frame's
+// material table (animation frame, scroll offset), so a chunk is not uploaded again when only time moves.
 #include "scene3d.hlsli"
 #include "storage.hlsli"
 

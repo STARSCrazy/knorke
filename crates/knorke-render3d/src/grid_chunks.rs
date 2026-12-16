@@ -78,11 +78,19 @@ impl GridChunks {
         }
     }
 
-    /// Writes the opaque quads of chunk `chunk` into `out` (cleared first), columns z, then x,
-    /// then level as the CPU draws them. Transparent quads (alpha < 1) and quads without a
-    /// texture are left out: transparency is drawn separately (C6), a negative id draws nothing.
-    pub fn build(&self, grid: &SceneGrid, chunk: usize, out: &mut Vec<GridQuad>) {
+    /// Writes the opaque quads of chunk `chunk` into `out` and its transparent quads (alpha < 1)
+    /// with their alpha into `glass` (both cleared first), columns z, then x, then level as the
+    /// CPU draws them. Quads without a texture are left out: a negative id draws nothing.
+    /// Transparent quads are sorted and drawn per frame, so they stay on the CPU.
+    pub fn build(
+        &self,
+        grid: &SceneGrid,
+        chunk: usize,
+        out: &mut Vec<GridQuad>,
+        glass: &mut Vec<(GridQuad, f32)>,
+    ) {
         out.clear();
+        glass.clear();
         let g = &grid.map;
         let per_row = Self::per_row(g.width);
         let (x0, z0) = ((chunk % per_row) * CHUNK, (chunk / per_row) * CHUNK);
@@ -95,12 +103,13 @@ impl GridChunks {
                 // The column centre exactly as the CPU grid loop computes it (`grid_columns`), so the
                 // draw distance cuts the same columns; hence no GridFrame here.
                 let centre = [(x as f32 + 0.5) * s, (z as f32 + 0.5) * s];
-                out.extend(
-                    quads
-                        .iter()
-                        .filter(|q| q.texture >= 0 && q.alpha >= 1.0)
-                        .map(|q| grid_quad(q, centre)),
-                );
+                for q in quads.iter().filter(|q| q.texture >= 0) {
+                    if q.alpha < 1.0 {
+                        glass.push((grid_quad(q, centre), q.alpha));
+                    } else {
+                        out.push(grid_quad(q, centre));
+                    }
+                }
             }
         }
     }
@@ -180,12 +189,12 @@ mod tests {
     }
 
     #[test]
-    fn chunks_hold_every_opaque_quad_once_in_draw_order() {
+    fn chunks_hold_every_quad_once_in_draw_order() {
         let (mut s, h) = room();
         {
             let g = &mut s.grids.get_mut(h).unwrap().map;
             g.cell_mut(2, 9).unwrap().walls[1].texture = 0;
-            g.cell_mut(2, 9).unwrap().walls[1].alpha = 0.5; // transparent: not here
+            g.cell_mut(2, 9).unwrap().walls[1].alpha = 0.5; // transparent: kept apart
             g.cell_mut(5, 5).unwrap().floor_texture = -1; // no texture: not here
             g.cell_mut(12, 3).unwrap().floor_corners = [0.0, 0.5, 0.0, 0.0];
         }
@@ -206,12 +215,15 @@ mod tests {
                 }
             }
         }
-        let mut out = Vec::new();
-        let mut got = Vec::new();
+        let (mut out, mut glass) = (Vec::new(), Vec::new());
+        let (mut got, mut got_glass) = (Vec::new(), Vec::new());
         for c in 0..chunks.len() {
-            chunks.build(grid, c, &mut out);
+            chunks.build(grid, c, &mut out, &mut glass);
             got.extend(out.iter().map(|q| (c, *q)));
+            got_glass.extend(glass.iter().map(|&(_, a)| a));
         }
+        // the transparent wall comes apart, with its alpha
+        assert_eq!(got_glass, [0.5]);
         // the same quads; within a chunk in the CPU's order
         want.sort_by_key(|(c, _)| *c);
         let bits = |v: &[(usize, GridQuad)]| -> Vec<(usize, Vec<u32>)> {

@@ -1,6 +1,6 @@
 # Schritt 3D-2: `knorke-render3d` – GPU-Raster ohne Licht
 
-Stand: 2026-12-16 (C0–C5 erledigt, Rest Entwurf) · Bezug: ADR 0021, `docs/3d/3d-1-szenenmodell.md`, Plan 17.14
+Stand: 2026-12-16 (C0–C6 erledigt, Rest Entwurf) · Bezug: ADR 0021, `docs/3d/3d-1-szenenmodell.md`, Plan 17.14
 
 ## Befunde
 
@@ -193,3 +193,15 @@ Kein MSL, macOS bleibt in 3D-2 außen vor.
 - **Befund: ein Renderer pro Szene.** Der erste Lauf zeigte alle Türen auf der GPU geschlossen (7–9 % Ausreißer): ein `Renderer3d` zeichnete nacheinander drei frisch gebaute Szenen, deren Gitter dieselben Handles und Säulen-Revisionen haben, und behielt die alten Chunks. Das steht jetzt im Rustdoc von `Renderer3d`; der Test nimmt pro Szene einen Renderer. Der Lauf zeigt zugleich, dass der Vergleich echte Fehler findet.
 - **Gemeinsame Testhilfe:** `tests/common/render3d.rs` (HDR-Ziel, zeichnen, zurücklesen, kodieren) für `images.rs` und `gpu_scene3d_parity.rs`.
 - **Nächster Schritt:** C6 – Transparenz.
+
+## Umsetzung (C6, 2026-12-16)
+
+- **Dritter Teil des Passes:** Nach allen opaken Einträgen (in Listenreihenfolge, Tiefe geschrieben) folgen die transparenten: Tiefentest `GREATER`, Tiefe nicht geschrieben. Glas im Gitter (Wände mit `alpha < 1`), Sprites, Meshes und Partikel mit `BLEND_ALPHA` oder `BLEND_ADD`; ein unbekannter Modus zeichnet opak wie auf der CPU (`Blend::new`).
+- **Sortierung pro Eintrag:** Jeder Eintrag (ein Gitter-Quad, ein Sprite, ein Mesh, ein Partikel) bekommt die View-Tiefe seiner Mitte (Quad: Mittel der vier Ecken, Mesh: Mittel der Vertices, beim Schreiben des Meshes gemerkt; Partikel: seine Tiefe). Sortiert wird von fern nach nah, bei Gleichstand nach Listenreihenfolge (`sort_unstable_by` mit Folgenummer, also fest). Die CPU sortiert pro Pixel.
+- **Gitter-Glas** bleibt auf der CPU: `GridChunks::build` legt die transparenten Quads eines Chunks mit ihrem Alpha getrennt ab (neu gebaut nur mit dem Chunk); pro Frame werden sie nach Sichtweite gefiltert (dieselbe Rechnung wie im Shader) und einsortiert. Glas-Quads und transparente Sprites landen hinter den opaken Sprites im Sprite-Puffer, transparente Partikel hinter den opaken im Partikel-Puffer. Ein Draw pro Quad oder Mesh (Alpha als Fragment-Uniform), Partikel gleicher Art in einem Draw (Alpha und Modus im Partikel).
+- **Mischung wie `blend_pixel`:** Alpha = `step_alpha(Draw-Alpha × Texel-Alpha / 255)` in Achteln (`StepAlpha` in `scene3d.hlsli`, 0 zeichnet nichts). Alpha-Modus: Texel × geklemmtes Licht, Pipeline `AlphaRgb` (src·a + dst·(1−a)). Additiv: Texel × a ohne Licht, Pipeline `AdditiveRgb` (ONE + ONE). Partikel: Farbe wie opak (Texel × Tönung), ohne Licht. Neue Programme `scene3d_blend.frag` und `scene3d_particle_blend.frag`, zehn neue Pipelines (Quads und Meshes je mit/ohne Cull, alle je Alpha/Additiv).
+- **Goldens dazu:** `glass_wall_shows_room_behind` (12 Ausreißer von 16 000, 0,08 %) und `additive_glow_brightens` (16, 0,1 %). Vulkan und D3D12 gleich (RX 6700 XT, 2026-12-16). Die Partikel-Goldens (`campfire_sparks_smoke`, `rain_town`) sind beleuchtet und bleiben draußen.
+- **Vergleichstest** (`gpu_scene3d_parity.rs`) dazu: Glaswand mit Scroll-Textur, je ein Sprite und eine Scheibe (Mesh, beidseitig) mit Alpha und additiv, Funken (additiv) und Rauch (Alpha). Ausreißer höchstens 0,31 % (look_up_turn 50), Budget `RASTER3D` unverändert.
+- **Befund: Sortierung pro Eintrag.** Im ersten Aufbau stand das Feuer direkt an einer Scheibe und ein Alpha-Sprite 0,2 vor der additiven Scheibe. Dort kreuzen sich die Flächen in der Tiefe; die GPU mischte ganze Partikel- und Sprite-Rechtecke in anderer Reihenfolge (bis 3 % Ausreißer). Das ist die erwartete Grenze (siehe „Opak und Transparenz“), kein Fehler; der Test stellt die Teile auseinander. Ein Spiel, das sich schneidende transparente Flächen braucht, muss sie teilen.
+- **Ohne Allokation:** `no_alloc_render3d` zeichnet jetzt auch Glaswände, ein Alpha-Sprite, ein additives Mesh und Funken; der eingeschwungene Frame alloziert weiter nichts.
+- **Nächster Schritt:** C7 – Textur-LOD.
