@@ -4443,6 +4443,19 @@ mod gpu_goldens {
             W,
             vec![shot(s, false, hole_up_cam(), 0.0)],
         ));
+        // transparency (C6)
+        let front = common::camera();
+        v.push((
+            "glass_wall_shows_room_behind",
+            W,
+            full(glass_scene(0.5), front, 0.0),
+        ));
+        let mut s = common::scene(W, H);
+        let t = s.renderer.add_texture(glow());
+        let mut glow = shot(s, false, front, 0.0);
+        glow.list
+            .push(DrawItem::Sprite(ghost(t, 3.0, 3.0, 1.0, BLEND_ADD)));
+        v.push(("additive_glow_brightens", W, vec![glow]));
         v
     }
 

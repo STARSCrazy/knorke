@@ -9,6 +9,7 @@ struct ParticleIn
     nointerpolation float4 texture : TEXCOORD0;
     nointerpolation uint id : TEXCOORD1;
     nointerpolation float3 tint : TEXCOORD2;
+    nointerpolation float2 blend : TEXCOORD3; // alpha, 1 = additive (scene3d_particle_blend)
     float4 position : SV_Position;
 };
 

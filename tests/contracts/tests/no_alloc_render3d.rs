@@ -1,7 +1,8 @@
 //! Contract: the GPU 3D renderer (`knorke-render3d`, 3D-2 C3) allocates nothing on the heap in
 //! the steady state: once warm, `Renderer3d::prepare` and `record` of a scene that did not change
 //! make no Rust allocation (ADR 0006), also while the frame time moves animation, scroll and the
-//! particles of an emitter (whose count changes a little from frame to frame).
+//! particles of an emitter (whose count changes a little from frame to frame), and with
+//! transparent quads, sprites, meshes and particles sorted every frame (C6).
 //! Command buffer acquire and submit are the host's and stay outside.
 //!
 //! Needs the feature `gpu` of this crate, a Vulkan device and the shader pack of
@@ -19,10 +20,10 @@ use knorke_gpu::sys::gpu::{
 use knorke_gpu::test_support::{texture, with_shader_packs};
 use knorke_math::Srgba8;
 use knorke_render::camera::View;
-use knorke_render::particles::{EMIT_SNOW, Emitter};
+use knorke_render::particles::{EMIT_SNOW, EMIT_SPARKS, Emitter};
 use knorke_render::{
-    BLEND_NONE, Camera, DrawItem, DrawList, GridMap, Mesh, MeshDraw, SPRITE_BILLBOARD, Scene3d,
-    SceneGrid, Sprite, Texture, Vec3, Vertex,
+    BLEND_ADD, BLEND_ALPHA, BLEND_NONE, Camera, DrawItem, DrawList, GridMap, Mesh, MeshDraw,
+    SPRITE_BILLBOARD, Scene3d, SceneGrid, Sprite, Texture, Vec3, Vertex,
 };
 use knorke_render3d::{Frame3d, Options3d, Renderer3d};
 
@@ -53,11 +54,26 @@ fn steady_state_render3d_allocates_nothing() {
             wind: [0.0, 0.0],
             seed: 1,
         });
+        scene.emitters.create(Emitter {
+            kind: EMIT_SPARKS,
+            position: Vec3::new(6.0, 0.1, 5.0),
+            box_size: Vec3::new(0.5, 0.0, 0.5),
+            rate: 60.0,
+            speed: 0.0,
+            size: 0.0,
+            color: Srgba8::rgb(0xff, 0xa0, 0x40),
+            texture: -1,
+            wind: [0.0, 0.0],
+            seed: 2,
+        });
         let mut g = GridMap::new(12, 12, 1.0);
         for (i, c) in g.cells_mut().iter_mut().enumerate() {
             c.floor_texture = if i % 2 == 0 { anim } else { b };
             c.ceiling_texture = a;
             c.walls[i % 4].texture = a;
+            if i % 7 == 0 {
+                c.walls[i % 4].alpha = 0.5; // glass
+            }
         }
         let grid = scene.grids.insert(SceneGrid::new(g));
         let v = |x, y, z| Vertex {
@@ -73,6 +89,14 @@ fn steady_state_render3d_allocates_nothing() {
         let mut list = DrawList::new();
         list.push(DrawItem::Grid(grid));
         list.push(DrawItem::Mesh(mesh, MeshDraw::new(b, 0.9, false)));
+        list.push(DrawItem::Mesh(
+            mesh,
+            MeshDraw {
+                alpha: 0.5,
+                blend: BLEND_ADD,
+                ..MeshDraw::new(a, 1.0, false)
+            },
+        ));
         list.push(DrawItem::Emitters(Some(grid)));
         // the sprite faces are written anew every frame
         list.push(DrawItem::Sprite(Sprite {
@@ -86,6 +110,18 @@ fn steady_state_render3d_allocates_nothing() {
             tag: 0,
             alpha: 1.0,
             blend: BLEND_NONE,
+        }));
+        list.push(DrawItem::Sprite(Sprite {
+            position: Vec3::new(5.5, 0.0, 6.5),
+            width: 0.5,
+            height: 1.0,
+            texture: a,
+            flags: SPRITE_BILLBOARD,
+            yaw: 0.0,
+            light: 1.0,
+            tag: 0,
+            alpha: 0.5,
+            blend: BLEND_ALPHA,
         }));
 
         let target = texture(

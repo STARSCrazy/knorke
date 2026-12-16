@@ -20,6 +20,17 @@ float RoundAway(float x)
     return abs(frac) >= 0.5 ? t + sign(x) : t;
 }
 
+// Alpha of a transparent fragment as the CPU's: knorke_math::step_alpha of draw alpha times texel alpha
+// (`alpha * a as f32 / 255.0`), in eighths; 0 (draws nothing) for none or NaN.
+float StepAlpha(float alpha, uint texelAlpha)
+{
+    precise float a = alpha * float(texelAlpha) / 255.0;
+    if (!(a > 0.0)) {
+        return 0.0;
+    }
+    return RoundAway(min(a, 1.0) * 8.0) / 8.0;
+}
+
 // Fragment programs include only the varyings.
 #ifndef SCENE3D_FRAGMENT
 

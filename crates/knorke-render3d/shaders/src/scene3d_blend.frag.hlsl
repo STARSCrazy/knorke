@@ -1,0 +1,26 @@
+// Transparent surface colour without light (3D-2 C6), as the CPU's fragments blended in Renderer::end: the texel as
+// scene3d_surface reads it, its alpha StepAlpha(draw alpha, texel alpha) (0 draws nothing). Alpha mode mixes the
+// decoded texel times the clamped light (pipeline SRC_ALPHA / ONE_MINUS_SRC_ALPHA); additive adds the decoded texel
+// times alpha and ignores light (pipeline ONE + ONE), as the CPU's blend_pixel.
+#define SCENE3D_FRAGMENT
+#include "scene3d.hlsli"
+#include "scene3d_texel.hlsli"
+
+cbuffer BlendDraw : register(b0, space3)
+{
+    float4 Blend; // draw alpha, 1 = additive, unused, unused
+};
+
+float4 main(SurfaceOut i) : SV_Target0
+{
+    uint4 info = TextureInfo(i.texture & 0x7fffffffu);
+    uint texel = Sample(info, i.uv, (i.texture & 0x80000000u) != 0u);
+    float a = StepAlpha(Blend.x, texel >> 24);
+    if (a <= 0.0) {
+        discard;
+    }
+    if (Blend.y != 0.0) {
+        return float4(Decoded(texel) * a, 1.0);
+    }
+    return float4(Decoded(texel) * saturate(i.light), a);
+}
