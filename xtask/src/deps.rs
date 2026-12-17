@@ -41,6 +41,7 @@ const RULES: &[Rule] = &[
             "knorke-post",
             "knorke-audio",
             "knorke-audio-sdl",
+            "knorke-music",
             "knorke-runtime",
             "knorke-scene",
             "knorke-integration",
@@ -172,6 +173,14 @@ const RULES: &[Rule] = &[
         ],
         through: &[],
         why: "knorke-audio is a device-free mixer on knorke-math only (plus the optional, dependency-free OPL emulator oplon); device, thread and queue are the host's (ADR 0020)",
+    },
+    // ADR 0041: sample music renders into host buffers like the mixer; no device, no engine module.
+    Rule {
+        from: &["knorke-music"],
+        to: &["*"],
+        except: &["knorke-math", "knorke-types"],
+        through: &["knorke-math", "knorke-types"],
+        why: "music may depend directly only on math and types (ADR 0041)",
     },
     // ADR 0020: the host side of audio knows no engine crate beyond the mixer.
     Rule {
@@ -309,6 +318,7 @@ const RULES: &[Rule] = &[
             "knorke-gpu",
             "knorke-audio",
             "knorke-audio-sdl",
+            "knorke-music",
             "knorke-scene",
             "knorke-integration",
         ],
@@ -916,6 +926,19 @@ mod tests {
             "packages": all.iter().map(|n| pkg(n)).collect::<Vec<_>>(),
             "resolve": { "nodes": nodes },
         })
+    }
+
+    #[test]
+    fn music_cannot_import_math_internals_directly() {
+        let m = meta(
+            &["knorke-music"],
+            vec![
+                node("knorke-music", &[("libm", "normal")]),
+                node("libm", &[]),
+            ],
+            &["knorke-music", "libm"],
+        );
+        assert!(!violations(&m).is_empty());
     }
 
     #[test]

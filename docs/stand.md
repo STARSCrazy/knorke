@@ -269,3 +269,19 @@ Gleiche Aufgabe für alle Wege: 64×64-Raster, Häuser, drei Arbeitsstätten, Ta
 Beide Wege wählten dieselbe Lösung: ein Flussfeld je Zielpunkt statt Einzelsuche. Knorke lieferte es fertig (`knorke-navigation::FlowField`). Gefundene Lücke in Knorke: `FlowField::next` liefert `None` für „am Ziel“, „kein Weg“ und „steht auf gesperrtem Feld“. Gefundener Fallstrick: `usize` ist auf wasm32 32 Bit, `hash as usize % n` ergab im Browser eine andere Prüfsumme.
 
 **Bewertung.** Für eine Simulation dieser Größe ist der direkte Weg (A) etwa zehnmal schneller fertig und braucht ein Drittel des Codes. Die Laufzeit unterscheidet sich nicht spürbar, alle Wege bleiben weit unter dem Budget von 2 ms. Knorke bringt hier Bitgleichheit zwischen nativ und Browser und die Agenten-Werkzeuge (Replay, `verify`, `seek`, `minimize`). Genutzt wurden sie im Versuch nicht, weil kein Fehler zu suchen war. Grenzen: ein Lauf je Weg, Zeiten von Sprachmodellen hängen stark von Vorwissen ab, A hat die Regeländerung vorweggenommen, Browserdarstellung von A nicht automatisch geprüft (Playwright sperrt `file://`), kein zweites Spiel.
+
+## Musik-Probe 2026-12-16
+
+Worktree `sound-studio`, ADR 0041, Doku [`musik.md`](musik.md). MANNI-PC (i7-12700F), rustc 1.100, Release, 44,1 kHz, 96 Stimmen, Hall 0,15. Nachprüfung mit neu erzeugten MIDI-Dateien und dem Gitarren-Release v1.000 in einem temporären Ordner. Die alten Dateien in `D:\AIPC\knorke-samples\demos` blieben unverändert.
+
+| Stück | Satz | geladen | Länge / Renderzeit | Rohspitze, Werte ≥ 1,0 | nach Normalisieren: Spitze, RMS, größter Sprung, größter Knick |
+|---|---|---|---|---|---|
+| `orchestra.mid` | VSCO 2 CE (7 Instrumente) | 28 Samples, 96 MiB, 0,1 s | 25,8 s / 0,14 s | 0,257, 0 | 0,900, 0,179, 0,187, 0,080 |
+| `rock.mid` | Karoryfer Schlagzeug, Bass, Gitarre | 256 Samples, 204 MiB, 0,7 s | 18,0 s / 0,15 s | 0,891, 0 | 0,900, 0,091, 0,159, 0,149 |
+| `orchestra.mid` | Salamander Grand Piano V3 (alle Kanäle) | 132 Samples, 718 MiB, 3,3 s | 24,6 s / 0,10 s | 0,312, 0 | 0,900, 0,072, 0,070, 0,015 |
+
+**Korrektur der ersten Messung.** Das Rauschen bei 10,416 s im alten Rockstück kam von beschädigten WAVs. Das GitHub-Quellarchiv erzwingt CRLF auch bei Binärdaten. Bei `staccato_a3_rr1.wav` standen 102.693 Byte auf der Platte, der RIFF-Kopf nennt 102.182. Im offiziellen Release stimmt die Größe. Mit diesen Samples sind die einzelnen Gitarrenanschläge klar zu hören. Der größte Knick im Mix sank von 1,265 auf 0,149. Die neue MIDI-Datei nutzt CC7 mit 127 für Schlagzeug, 120 für Bass und 100/125 für die Gitarren.
+
+**Ausklang.** Der Player berücksichtigt jetzt die Hallfahne bis zur gewählten Nachlaufgrenze. Das Klavier klingt rund 0,58 s länger aus. Bei Rock und Orchester begrenzt das Beispiel den Nachlauf weiterhin auf drei Sekunden.
+
+**Bitgleichheit.** Je Stück stimmten die SHA-256-Prüfsummen von zwei Release-Läufen und einem Debug-Lauf überein. Die Präfixe sind `734cd0ae` für Orchester, `c6256d31` für Rock und `7e9ac9e7` für Klavier.

@@ -519,6 +519,7 @@ Details in den ADRs unter `docs/adr/`, Inventuren unter `docs/inventory/`. **Aus
 | Audio Stufe 1 (2026-11-27): `knorke-audio` als Mischpult ohne Gerät: Stimmen, Busse mit Ducking, Raumklang nach Wizardry-7-Modell, Messwerte. | `knorke-audio` | 0020 |
 | Audio am Gerät (2026-11-27): `knorke-audio-sdl` öffnet das Standard-Ausgabegerät über SDL3, Rückruf wartet nie und alloziert nicht; am echten Gerät gelaufen. | `knorke-audio-sdl` | 0020 |
 | Audio Stufe 2 (2026-11-27): Middleware-Lücken geschlossen: sample-genauer Start, Schall-Laufzeit, Höchstzahl je Klang, Filter pro Bus, Ducking; Messwerte. | `knorke-audio` | 0020 |
+| Sample-Musik (2026-12-16, Worktree `sound-studio`): `knorke-music` mit eigenem SFZ-Sampler (Zonen, Loops, ADSR, kubisches Resampling), WAV/FLAC-Leser, Standard-MIDI Typ 0/1 und sample-genauem Sequenzer; rendert bitgleich und ohne Allokation, spielt vorgerendert im Mixer; Probe Orchester (VSCO 2 CE) und Rock (Karoryfer), Messwerte in `stand.md`. | `knorke-music`, `knorke-contract-tests`, `xtask` | 0041 |
 | Asset-System, ADR 0023 Schritte 1–4 (2026-11-28): `knorke-assets` mit `AssetId`, `Folder` (genaue Schreibweise), PNG und eigenem WAV-Leser; Stealth-Hof lädt Bilder und Klänge per Id. | `knorke-assets`, `knorke-integration`, `knorke-host`, `xtask` | 0023 |
 | Schrift und Oberfläche, ADR 0025 (2026-11-28): `knorke-text` mit Bitmap- und TrueType-Schrift (Feature `ttf`), `layout` ohne Allokation, kleines Menü; Stealth-Hof mit Hilfezeile und Menü. | `knorke-text`, `knorke-assets`, `knorke-integration`, `knorke-host`, `xtask`, `knorke-contract-tests` | 0025 |
 | Meshes als Assets, ADR 0028 Schritte 1–2 (2026-11-29): `Folder::mesh` liest die GLB-Teilmenge `knorke-mesh/1` (eigener GLB- und JSON-Leser) → `Mesh`/`MeshPart`. | `knorke-assets`, `xtask` | 0028 |
@@ -719,6 +720,13 @@ Zwei Modelle, beide brauchen dieselben Grundlagen:
 | Ausgabe | erledigt 2026-11-27 (`knorke-audio-sdl`, Abschnitt 16) | SDL3-Audio-Streams; Mixer als eigenes Modul `knorke-audio` oder bestehende Crate (z. B. `kira`) prüfen |
 | Räumlicher Klang (Position, Dämpfung, Verdeckung) | erledigt (Raumklang Stufe 1, Stufe 2 teilweise, siehe unten; ADR 0020) | Positionen aus `knorke-math`; Verdeckung/Ausbreitung kann das Hör-Modell von Sagax (`hear`, `SenseMap`) wiederverwenden |
 | Abgrenzung | – | Audio ist Darstellung, nicht Simulation; was ein NPC hört, läuft über Wahrnehmung, nicht über den Mixer |
+| **Sample-Musik: SFZ-Sampler, MIDI, Sequenzer** (Manuel 2026-12-16: eigener Sampler statt `rustysynth`) | erledigt 2026-12-16 (ADR 0041, `knorke-music`, Doku [`musik.md`](musik.md), Messwerte [`stand.md`](stand.md#musik-probe-2026-12-16)) | Multi-Sample-Instrumente aus SFZ mit WAV/FLAC, MIDI Typ 0/1, Beispiel `render` (MIDI + SFZ-Satz → WAV). Bitgleich (auch Debug gegen Release), ohne Allokation beim Rendern (`no_alloc_music`), im Mixer als vorgerenderter Stereo-Puffer (`music_in_mixer`) |
+| Musik als Datenstrom im Mixer | offen | heute nur vorgerendert (`Player::bake`, eine Minute ≈ 23 MB). Live-Quelle im Mixer (`Player::render` im Rückruf) zusammen mit den Musikbefehlen |
+| Musikbefehle im Spiel | offen | Start, Stopp, Überblenden auf den nächsten Takt, Schichten zu-/abschalten, Stinger; als Commands eines Ticks (ADR 0003). Erst mit einem Spiel, das sie braucht |
+| SF2-Lader | offen (ADR 0041 §5: für Rock reichen die CC0-SFZ von Karoryfer) | füllt dieselben `Region`-Daten, Sampler bleibt gleich. Kandidat FluidR3_GM (MIT) als vollständiger GM-Satz |
+| SNES-Modus | offen | 32 kHz, BRR-artige 4-Bit-Kompression der Samples, Gauß-Interpolation statt kubisch, Echo mit 8-Tap-FIR wie der S-DSP; als Einstellung des Samplers, nicht als eigene Crate |
+| ARIA-Erweiterungen fürs Klavier | offen | Salamander lädt und spielt, nutzt aber Pedal-/Resonanzschichten und Veltrack-Kurven, die fehlen |
+| Zwei WAV-Leser (`knorke-assets`, `knorke-music`) | offen | `knorke-music` braucht 24 Bit, Float und den Loop-Chunk und darf `knorke-assets` (zieht `png`) nicht nutzen (ADR 0041 §1). Zusammenlegen, wenn eine kleine gemeinsame Crate für Audio-Formate einen zweiten Verbraucher hat |
 
 **Entwurf `knorke-audio` (2026-11-27; Stufe 1 umgesetzt, ADR 0020, siehe Abschnitt 16):**
 
