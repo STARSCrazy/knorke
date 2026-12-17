@@ -653,51 +653,15 @@ impl LightScene {
     /// Point lights that reach the visible box `(lo, hi)`, at most `MAX_LIGHTS` nearest to `eye`
     /// (ties by id), in id order, with flicker applied: (id, colour times strength).
     fn pick_lights(&mut self, lo: Vec3, hi: Vec3, eye: Vec3) {
-        let gap = |v: f32, a: f32, b: f32| {
-            if v < a {
-                a - v
-            } else if v > b {
-                v - b
-            } else {
-                0.0
-            }
-        };
-        let mut picked: [(f32, u32); MAX_LIGHTS + 1] = [(0.0, 0); MAX_LIGHTS + 1];
-        let mut len = 0;
-        // Keep the MAX_LIGHTS nearest (ties by smaller id) without a heap allocation: insertion
-        // into a sorted array, dropping the farthest when full. Same set as sorting all of them.
-        let key = |a: &(f32, u32), b: &(f32, u32)| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1));
-        for (&id, s) in &self.lights {
-            let l = &s.light;
-            // sphere against box: squared distance from the centre to the box
-            let (dx, dy, dz) = (
-                gap(l.pos.x, lo.x, hi.x),
-                gap(l.pos.y, lo.y, hi.y),
-                gap(l.pos.z, lo.z, hi.z),
-            );
-            if !(l.radius > 0.0
-                && l.strength > 0.0
-                && dx * dx + dy * dy + dz * dz < l.radius * l.radius)
-            {
-                continue;
-            }
-            let v = l.pos - eye;
-            let d = v.dot(v);
-            let e = (if d.is_nan() { f32::INFINITY } else { d }, id);
-            let mut at = len;
-            while at > 0 && key(&e, &picked[at - 1]).is_lt() {
-                at -= 1;
-            }
-            if at >= MAX_LIGHTS {
-                continue;
-            }
-            picked.copy_within(at..len.min(MAX_LIGHTS), at + 1);
-            picked[at] = e;
-            len = (len + 1).min(MAX_LIGHTS);
-        }
-        let picked = &mut picked[..len];
-        picked.sort_by_key(|p| p.1);
-        for &(_, id) in picked.iter() {
+        let mut ids = [0; MAX_LIGHTS];
+        let n = pick_lights(
+            self.lights.iter().map(|(&id, s)| (id, &s.light)),
+            lo,
+            hi,
+            eye,
+            &mut ids,
+        );
+        for &id in &ids[..n] {
             let l = &self.lights[&id].light;
             let strength = flickered_strength(l, self.time);
             if strength > 0.0 {

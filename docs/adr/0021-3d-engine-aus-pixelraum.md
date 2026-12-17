@@ -44,6 +44,15 @@ Entwurf: `docs/3d/3d-1-szenenmodell.md`.
 - **Abhängigkeiten:** `knorke-scene3d` → nur `knorke-types`, `knorke-math` (geschlossene Liste). `knorke-render` → darf `knorke-scene3d`; nicht `knorke-lighting`, `knorke-gpu`, `knorke-post`, `knorke-light2d`, SDL/wgpu. `knorke-lighting` → nicht `knorke-scene3d` (eingefroren). Später `knorke-render3d` → `knorke-scene3d`, `knorke-gpu`, `knorke-post`; nicht `knorke-render`, `knorke-lighting`, `knorke-light2d`.
 - Alle CPU-Goldens bleiben bitgleich; die alte pixelraum-API bleibt als Hülle.
 
+## Schnitt 3D-3 (ergänzt 2026-12-18)
+
+Entwurf: `docs/3d/3d-3-gpu-licht.md`, Entscheidungen E1–E5 von Manuel am 2026-12-18 nach den Empfehlungen angenommen.
+
+- **Lichtmodell in `knorke-scene3d`** (E1): `Sun`, `PointLight`, `MAX_LIGHTS`, `color_scaled`, `falloff`, `noise`, `flickered_strength` und die Auswahl `pick_lights` liegen in `knorke_scene3d::light`. `knorke-lighting` darf damit `knorke-scene3d` nutzen und reicht die Typen weiter; seine Bilder bleiben bitgleich. Damit ändert sich die Regel aus Schnitt 3D-1 „`knorke-lighting` → nicht `knorke-scene3d`“.
+- **Schatten wie die CPU** (E2): lineare Tiefe, ein Abgriff, gerasteter Ursprung, gleicher Bias, 3×3-Muster, Stipple. Kaskaden und Hardware-PCF erst mit dem Shooter (3D-5).
+- **Forward** (E3), **Look-Pass in `knorke-render3d`** (E4, `knorke-post` bleibt unverändert), **zuerst nur Lambert** (E5, Materialien als letzter Schritt, standardmäßig aus).
+- **Vergleich mit Toleranz:** Budget `LIT3D`, nicht bitgleich. Das beantwortet die erste offene Frage unten.
+
 ## Konsequenzen
 
 - Plan §11 „3D-Renderer noch nicht beginnen“ fällt mit der Annahme dieser ADR.
@@ -52,6 +61,6 @@ Entwurf: `docs/3d/3d-1-szenenmodell.md`.
 
 ## Offene Fragen
 
-- Muss der GPU-Pixel-Look genau wie die CPU aussehen (bitgleich) oder nur ähnlich (Toleranz)?
+- ~~Muss der GPU-Pixel-Look genau wie die CPU aussehen (bitgleich) oder nur ähnlich (Toleranz)?~~ Toleranz (Schnitt 3D-3).
 - Welches Level-Format für den Shooter: eigenes Format, glTF-Szenen oder etwas Gitterähnliches?
 - Reihenfolge 3D-5 vor 3D-3/3D-4, falls Wizardry früher umziehen soll.
