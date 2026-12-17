@@ -98,7 +98,10 @@ float March(float2 lamp, float zl, float2 start, float z)
             skipping = false;
         }
         float h = lerp(zl, z, q / r);
-        bool blocked = h >= here.x && h < here.y - RowSize.w;
+        // Under a lamp above it, the last sample in the obstacle the place stands in sweeps the heights down to it, as
+        // the rows do (NearEnd in lightrow_light.hlsli).
+        float hi = s == steps && zl > z && all(here == IntervalAt(start)) ? z : h;
+        bool blocked = max(h, hi) >= here.x && min(h, hi) < here.y - RowSize.w;
         if (blocked) {
             float o = FetchTexel(Mask, MaskSampler, int2(floor(lamp + dir * q)), 1.0 / Domain.xy).r;
             if (o >= kOpaqueOpacity) {

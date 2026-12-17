@@ -165,6 +165,20 @@ Chiaros Horizont (Platte 2/1, Treppe 2/0, Gehäuse 10/9 jeweils entfernt):
 
 Zeiten (`gpu_lightrow_probe`, `KNORKE_PROBE_FRAMES=200`, `KNORKE_PROBE_RUNS=5`, Median in µs, je zwei Läufe abwechselnd `main` / neu; die Maschine rauschte wieder stark, Fälle mit weichen Lampen um bis zu ±50 %): hart normal ruhend 184,2 / 179,2 → 183,2 / 188,4, alle neu gebaut 299,5 / 298,8 → 301,4 / 303,8; hart letzte Ebene alle gebaut 786,2 / 764,6 → 776,7 / 769,7; viele hart alle gebaut 3063,9 / 3129,6 → 3172,3 / 3120,7; weit hart alle gebaut 1508,0 / 1543,7 → 1561,1 / 1646,7; weit weich alle gebaut 1851,7 / 1816,1 → 1815,8 / 1792,1. Genauigkeit gegen die Wahrheit in allen 62 Zeilen der Probe unverändert (gitter hart 0,763, weich 0,882). SPIR-V `lightrow_build.frag` 35 → 40 KB, DXIL 19 → 25 KB; `lightrow_light*.frag` +0,9 KB (Decke lesen).
 
+### Empfänger knapp unter der Oberkante seines Hindernisses (2026-12-18, Worktree `shadow-gap`)
+
+Plan 17.17, Befund vom 2026-12-02. AMD Radeon RX 6700 XT, Windows 11, Vulkan, Release. Dump `frame-dump2/t03652`, `Chiaro.dll` 0.5.3 (Release-Bau im Archiv) im selben Prozess, Test `syndicate_spots`, Pixel (312, 44).
+
+*Ursache (belegt):* Chiaros erste Probe liegt einen Texel vom Empfänger und prüft die Höhen, die der Strahl seit dem Empfänger überstrichen hat (`zBack` in `shadow_trace.hlsli`), also auch dessen eigene Höhe 248. Knorkes Zeile prüfte nur die Höhe an diesem Texel (≈ 257, über der Platte bis 256). *Änderung:* `NearEnd` in `lightrow_light.hlsli` – für den Lauf, in dem der Empfänger steht, reichen die geprüften Höhen bis zum Empfänger. Nur unter einer Lampe über dem Empfänger und nur, wenn das Hindernis mindestens vier Texel zur Lampe reicht; ohne diese Grenzen weichen `wet_street` (Figurenoberkanten, 476 Pixel) und `iso_night cutaway` (Mauerkronen der offenen Halle, 224 Pixel) von Chiaro ab. Dieselbe Regel in `lightrow_truth.frag`.
+
+| | Knorke vorher | Knorke nachher | Chiaro |
+|---|---|---|---|
+| Pixel (312, 44), nur Licht 9 | 16,67 | **12,00** | 12,00 |
+| Pixel (312, 44), alle Lichter | 75,67 | 39,33 | 12,00 |
+| ganzer Frame (k/c) | 0,927 | 0,926 | – |
+
+Rest am Pixel: die Fülllichter 17 und 103 und Licht 18; ohne Lampengehäuse (10/9) gleich Chiaro (12,00). Das ist der Zeilenüberlauf, nicht dieser Befund.
+
 ## 16. Ergänzung 2026-12-02: Gedächtnis-Bausteine für Syndicates Polizei (Worktree `polizei`)
 
 | Baustein | Crate | ADR |
