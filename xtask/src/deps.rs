@@ -151,12 +151,11 @@ const RULES: &[Rule] = &[
             "knorke-render",
             "knorke-runtime",
             "knorke-scene",
-            "knorke-scene3d",
             "knorke-render3d",
         ],
         except: &[],
         through: &[],
-        why: "lighting works on host-provided targets without the renderer or a world runtime",
+        why: "lighting works on host-provided targets without the renderer or a world runtime; it takes the shared light model from knorke-scene3d (ADR 0021 Nachtrag 3D-3)",
     },
     // ADR 0020: the mixer renders into host buffers; device and thread belong to the host.
     Rule {

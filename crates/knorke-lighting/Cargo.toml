@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 knorke-types = { workspace = true }
 knorke-math = { workspace = true }
+knorke-scene3d = { workspace = true }
 
 [lints]
 workspace = true

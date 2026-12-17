@@ -339,6 +339,7 @@ name = "knorke-lighting"
 version = "0.0.1"
 dependencies = [
  "knorke-math",
+ "knorke-scene3d",
  "knorke-types",
 ]
 

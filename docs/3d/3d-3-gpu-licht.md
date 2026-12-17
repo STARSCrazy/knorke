@@ -1,6 +1,6 @@
 # Schritt 3D-3: GPU-Licht in `knorke-render3d`
 
-Stand: 2026-12-16 (Entwurf, Entscheidungen offen) · Bezug: ADR 0021, ADR 0013, ADR 0014, ADR 0002, `docs/3d/3d-2-gpu-raster.md`, Plan 17.14
+Stand: 2026-12-18 (E1–E5 entschieden nach den Empfehlungen, Manuel 2026-12-18; ADR 0021 Schnitt 3D-3) · Bezug: ADR 0021, ADR 0013, ADR 0014, ADR 0002, `docs/3d/3d-2-gpu-raster.md`, Plan 17.14
 
 ## Befunde
 
@@ -33,7 +33,7 @@ Die GPU braucht dieselben Lichter, dieselbe Auswahl der 16 nächsten und dasselb
   - Pro: Die alte Regel bleibt. Der in ADR 0021 Nr. 3 vorgesehene gemeinsame Ort für 2D und 3D.
   - Contra: Eine Crate mehr. 2D nutzt sie vorerst nicht, sie hätte also zunächst nur einen echten zweiten Nutzer.
 
-**Empfehlung:** A. Lichter sind Render-Eingabe wie Emitter. Die ADR-Änderung ist ein Satz.
+**Entschieden:** A (Empfehlung). Lichter sind Render-Eingabe wie Emitter. Die ADR-Änderung ist ein Satz.
 
 ### E2: Schatten genau wie die CPU oder Standard-GPU-Schatten?
 
@@ -46,7 +46,7 @@ ADR 0021 legt Schattenkarten fest. Offen ist, wie genau.
   - Pro: übliche Qualität für große Welten.
   - Contra: Kein Golden passt mehr. Weiche Kanten widersprechen dem Pixel-Look, und Nachweise gibt es dann nur über eigene Tests.
 
-**Empfehlung:** A in 3D-3. Kaskaden und PCF kommen als Option, wenn der Shooter (3D-5) sie braucht. Das wird in ADR 0021 als Reihenfolge vermerkt.
+**Entschieden:** A in 3D-3 (Empfehlung). Kaskaden und PCF kommen als Option, wenn der Shooter (3D-5) sie braucht. Das wird in ADR 0021 als Reihenfolge vermerkt.
 
 ### E3: Forward oder Deferred?
 
@@ -57,7 +57,7 @@ ADR 0021 legt Schattenkarten fest. Offen ist, wie genau.
   - Pro: Licht nur einmal pro Pixel, gut bei vielen Lichtern.
   - Contra: Zwei Lichtwege, also doppelter Code. Mehr Speicher. Mit maximal 16 Lichtern bringt es wenig.
 
-**Empfehlung:** A. Es gibt nur einen Lichtweg, und die CPU-Grenze von 16 Lichtern hält die Kosten klein.
+**Entschieden:** A (Empfehlung). Es gibt nur einen Lichtweg, und die CPU-Grenze von 16 Lichtern hält die Kosten klein.
 
 ### E4: Wo läuft der Pixel-Look (Palette, Dither, Konturen)?
 
@@ -68,7 +68,7 @@ ADR 0021 legt Schattenkarten fest. Offen ist, wie genau.
   - Pro: ein Ort für alle Bild-Effekte.
   - Contra: Post müsste Tiefe und Normale kennen. Bloom und Tonemap laufen dann vor der Palette, also anders als die CPU, und die Goldens passen nicht mehr.
 
-**Empfehlung:** A. Nach der Regel „mindestens zwei Nutzer“ zieht es nach Post um, wenn 2D eine Palette will.
+**Entschieden:** A (Empfehlung). Nach der Regel „mindestens zwei Nutzer“ zieht es nach Post um, wenn 2D eine Palette will.
 
 ### E5: Materialien jetzt oder später?
 
@@ -81,7 +81,7 @@ ADR 0021 nennt „physikalisch plausible Materialien“. Die CPU hat keine.
   - Pro: ein Shader-Umbau weniger.
   - Contra: Ohne CPU-Referenz sind Fehler im Licht schwer von Absicht zu trennen.
 
-**Empfehlung:** A. Geprüft wird das mit einem eigenen Test: weiße Fläche unter weißem Licht = Lambert, wenn Glanz aus ist.
+**Entschieden:** A (Empfehlung). Geprüft wird das mit einem eigenen Test: weiße Fläche unter weißem Licht = Lambert, wenn Glanz aus ist.
 
 ## Pipeline (mit den Empfehlungen)
 
@@ -118,8 +118,8 @@ ADR 0021 nennt „physikalisch plausible Materialien“. Die CPU hat keine.
 
 | # | Inhalt |
 |---|---|
-| C0 | Lichtmodell an den gemeinsamen Ort (E1), `Scene3d::lights`, CPU-Bilder bitgleich, ADR-Nachtrag |
-| C1 | Licht ohne Schatten: Umgebung, Sonne, Punktlichter, Flackern, Lichtstufen, Partikel-Licht; Goldens ohne Schatten |
+| C0 | Lichtmodell an den gemeinsamen Ort (E1), CPU-Bilder bitgleich, ADR-Nachtrag. `Scene3d::lights` erst in C1 mit seinem ersten Leser |
+| C1 | `Scene3d::lights`; Licht ohne Schatten: Umgebung, Sonne, Punktlichter, Flackern, Lichtstufen, Partikel-Licht; Goldens ohne Schatten |
 | C2 | Sonnenschatten: Karte, gerasteter Ursprung, Bias, `SIDE_SUN_ONLY`; Karte nur bei Änderung neu |
 | C3 | Punktlicht-Schatten im Würfel-Atlas, Billboard-Werfer pro Licht |
 | C4 | Weiche Schatten (3×3 gestuft) und Stipple-Schatten |
