@@ -96,14 +96,27 @@ float4 Crossings(float a, float row, float4 pass)
     return RowCross.SampleLevel(RowCrossSampler, RowUV(a, row, RowSize.y), 0.0);
 }
 
-// slope: the ray's height at distance q from the lamp is zl - slope * q.
+// Where the heights a run sees end on the receiver's side: up to the last texel that counts, but down to the receiver
+// for the run the receiver stands in, as Chiaro's first sample (one texel from a receiver in an obstacle) sweeps the
+// heights back to the receiver (zBack in shadow_trace.hlsli). Else a receiver just below the top of the obstacle it
+// stands on is lit by a ray that dips under that top only within the last texel (Syndicate m1, plan 17). Only where
+// the obstacle reaches four texels towards the lamp: at a rim the row's run is wider than the texels Chiaro samples
+// (figure tops of wet_street lit in Chiaro).
+float NearEnd(float4 run, float r)
+{
+    return run.y >= r && run.x <= r - 4.0 * RowSize.z ? r : min(run.y, r - RowSize.z);
+}
+
+// slope: the ray's height at distance q from the lamp is zl - slope * q. NearEnd only under a lamp above the receiver:
+// one below it sees the receiver's height on the far side of the ray, and Chiaro lights such a place (the cut-open
+// hall's wall tops in iso_night cutaway).
 bool Blocks(float4 run, float zl, float slope, float r)
 {
     if (run.y <= 0.0 || run.x >= r - RowSize.z) {
         return false; // empty slot, or the run begins behind the place
     }
     float a = zl - slope * run.x;
-    float b = zl - slope * min(run.y, r - RowSize.z);
+    float b = zl - slope * (slope > 0.0 ? NearEnd(run, r) : min(run.y, r - RowSize.z));
     return max(a, b) >= run.z && min(a, b) < run.w - RowSize.w;
 }
 
@@ -115,7 +128,8 @@ float2 Hidden(float4 run, float z, float r)
     if (run.y <= 0.0 || run.x >= r - RowSize.z) {
         return float2(1e30, 1e30);
     }
-    float2 q = float2(run.x, min(run.y, r - RowSize.z)) / r;
+    // At the receiver itself (q = 1) every lamp height or none hides it; stop just short of it.
+    float2 q = float2(run.x, min(NearEnd(run, r), r - 1e-2)) / r;
     float2 from = (run.z - z * q) / (1.0 - q);
     float2 to = (run.w - RowSize.w - z * q) / (1.0 - q);
     return float2(min(from.x, from.y), max(to.x, to.y));
