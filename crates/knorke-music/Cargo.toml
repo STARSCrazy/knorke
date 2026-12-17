@@ -1,0 +1,18 @@
+[package]
+name = "knorke-music"
+description = "Sample-based music for the Knorke Engine: an SFZ sampler (zones, loops, ADSR, resampling), WAV and FLAC loading, Standard MIDI files and a sample-exact sequencer. Renders into host buffers, no device, no allocation while rendering (ADR 0041)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+knorke-math = { workspace = true }
+knorke-types = { workspace = true }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+knorke-types = { workspace = true }

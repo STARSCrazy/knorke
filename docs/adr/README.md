@@ -45,3 +45,4 @@ Bindend für alle Änderungen (`CLAUDE.md`). Neue Grundsatzentscheidung → neue
 | [0038](0038-3d-standard.md) | 3D als Standard für räumliche Hosts, Physik und Flüssigkeitsbeispiel | angenommen 2026-12-03 |
 | [0039](0039-fehlerbericht.md) | Fehlerbericht ohne Absturz | angenommen 2026-12-05 |
 | [0040](0040-spiele-zuerst.md) | Spiele zuerst, Rust-Kern nach Bedarf, Browser im Vergleich | angenommen 2026-12-13 |
+| [0041](0041-musik-sampler.md) | Sample-Musik: SFZ-Sampler, MIDI-Leser und Sequenzer in `knorke-music` | angenommen 2026-12-16 |

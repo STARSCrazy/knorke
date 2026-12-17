@@ -33,6 +33,7 @@ knorke-scene = { workspace = true }
 knorke-light2d = { workspace = true }
 knorke-post = { workspace = true }
 knorke-audio = { workspace = true }
+knorke-music = { workspace = true }
 knorke-input = { workspace = true }
 knorke-text = { workspace = true }
 knorke-collision = { workspace = true }
