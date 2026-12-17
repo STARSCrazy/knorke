@@ -25,6 +25,8 @@ use knorke_types::{
     Diagnostic, DiagnosticCode, EventQueue, Reader, Snapshot, SnapshotBuf, SnapshotError,
     SnapshotValue, Tick, Writer, by_tag, restore,
 };
+mod heist;
+pub use heist::{Beat, DASH_RECHARGE, Heist, PULSE_RECHARGE, Phase, Raid, Sentry, WINDUP};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -49,6 +51,8 @@ pub const OFF_GRID: DiagnosticCode = DiagnosticCode::new("knorke.stealth.off_gri
 pub const IN_WALL: DiagnosticCode = DiagnosticCode::new("knorke.stealth.in_wall");
 /// A lamp value out of range.
 pub const LAMP_RANGE: DiagnosticCode = DiagnosticCode::new("knorke.stealth.lamp_range");
+/// More than one heist, or a heist with coinciding pickup and exit cells.
+pub const HEIST_LAYOUT: DiagnosticCode = DiagnosticCode::new("knorke.stealth.heist_layout");
 
 /// The longest side of a yard, in cells.
 pub const MAX_SIDE: i32 = 256;
@@ -289,6 +293,20 @@ fn placement(scene: &Scene, out: &mut Vec<Diagnostic>) {
     for (name, intruder) in scene.each::<Intruder>() {
         place(name, Intruder::ID, "start", intruder.start);
     }
+    for (index, (name, heist)) in scene.each::<Heist>().enumerate() {
+        place(name, Heist::ID, "core", heist.core);
+        place(name, Heist::ID, "exit", heist.exit);
+        if index > 0 || heist.core == heist.exit {
+            out.push(
+                Diagnostic::error(
+                    HEIST_LAYOUT,
+                    "a yard has one heist with distinct core and exit",
+                )
+                .at(component_path(name, Heist::ID)),
+            );
+            break;
+        }
+    }
 }
 
 /// The component types and rules of this profile.
@@ -299,6 +317,7 @@ pub fn registry() -> Registry {
         .register::<Intruder>()
         .register::<Lamp>()
         .register::<Assets>()
+        .register::<Heist>()
         .rule(placement);
     r
 }
@@ -314,6 +333,10 @@ pub enum Command {
     /// The intruder steps to the neighbouring cell in this direction (a player's arrow key,
     /// ADR 0022). Ignored for a cell it cannot stand on.
     Step(Dir),
+    /// Dash in the direction of the last step. Available in heist scenes.
+    Dash,
+    /// Emit a short-range stun pulse. Available in heist scenes.
+    Pulse,
 }
 
 /// One of the four directions of a step; `+y` is south.
@@ -347,6 +370,8 @@ by_tag! {
     Command, SnapshotError::Invalid("knorke.stealth: command tag") => {
         0 => Goto(cell),
         1 => Step(dir),
+        2 => Dash,
+        3 => Pulse,
     };
     Dir, SnapshotError::Invalid("knorke.stealth: direction tag") => {
         0 => North,
@@ -379,11 +404,19 @@ pub enum Event {
         /// The state it entered.
         to: u32,
     },
+    /// A discrete effect in a heist.
+    Heist {
+        /// What happened.
+        beat: Beat,
+        /// Where it happened.
+        at: Cell,
+    },
 }
 
 by_tag! { Event, SnapshotError::Invalid("knorke.stealth: event tag") => {
     0 => Spotted { guard, at },
     1 => State { guard, from, to },
+    2 => Heist { beat, at },
 } }
 
 /// What the scene says about a guard. Fixed for a run, so not part of a snapshot.
@@ -491,6 +524,10 @@ impl Snapshot for Actors {
 pub const ACTORS: u32 = 2;
 /// Radius of an actor's body, in cells.
 const BODY_RADIUS: f32 = 0.4;
+const WALL_FILTER: Filter = Filter {
+    mask: WALLS,
+    ignore: None,
+};
 
 /// The yard and who is in it.
 pub struct World {
@@ -505,6 +542,8 @@ pub struct World {
     specs: Vec<GuardSpec>,
     /// The changing state.
     pub actors: Actors,
+    /// The mission, when the scene defines one.
+    pub raid: Option<Raid>,
     /// Shared by all walkers. Every search starts fresh; the snapshot keeps it anyway, so a
     /// restored run cannot depend on what an earlier search left behind.
     nav: Navigator,
@@ -541,7 +580,11 @@ impl World {
     /// Removes `guard` from the run. Only at the sync point, from a game rule or a command
     /// (ADR 0031): never from inside a system. Its handle stays dead; the others keep theirs.
     pub fn remove_guard(&mut self, guard: GuardId) -> Option<GuardState> {
-        self.actors.guards.remove(guard)
+        let removed = self.actors.guards.remove(guard)?;
+        if let Some(raid) = &mut self.raid {
+            raid.sentries.remove(guard);
+        }
+        Some(removed)
     }
 
     /// The next cell on the way from `from` to `goal` (`from` when there is none, or when
@@ -555,12 +598,8 @@ impl World {
             return from;
         }
         let body = Shape::Circle(Circle::new(world_centre(from), BODY_RADIUS));
-        let walls = Filter {
-            mask: WALLS,
-            ignore: None,
-        };
         let step = world_centre(to) - world_centre(from);
-        match self.collide.shape_cast(&body, step, 1.0, &walls) {
+        match self.collide.shape_cast(&body, step, 1.0, &WALL_FILTER) {
             Some(_) => from,
             None => to,
         }
@@ -612,6 +651,13 @@ fn guards_look(world: &mut World, tick: Tick) {
         ..Target::default()
     };
     for (h, g) in a.guards.iter_mut() {
+        if world
+            .raid
+            .as_ref()
+            .is_some_and(|raid| !heist::active(raid, h))
+        {
+            continue;
+        }
         let eye = Eye {
             id: id_of(h),
             point: cell_centre(&world.senses, g.cell),
@@ -670,7 +716,10 @@ fn guards_decide(world: &mut World, tick: Tick) {
             flags |= F_HOME;
         }
         // Next to the intruder the guard has it.
-        if (a.intruder.x - g.cell.x).abs() <= 1 && (a.intruder.y - g.cell.y).abs() <= 1 {
+        if world.raid.is_none()
+            && (a.intruder.x - g.cell.x).abs() <= 1
+            && (a.intruder.y - g.cell.y).abs() <= 1
+        {
             flags |= F_REACH;
         }
         if let Some(change) = g.sm.update(now, flags) {
@@ -683,12 +732,26 @@ fn guards_decide(world: &mut World, tick: Tick) {
     }
 }
 
-fn walk_guards(world: &mut World, _: Tick) {
+fn walk_guards(world: &mut World, tick: Tick) {
+    if world
+        .raid
+        .as_ref()
+        .is_some_and(|raid| raid.phase.finished())
+    {
+        return;
+    }
     // Slot by slot: the walk needs `world` mutably, so no iterator is held across it.
     for slot in 0..world.actors.guards.index_bound() {
         let Some(h) = world.actors.guards.handle_at(slot) else {
             continue;
         };
+        if world
+            .raid
+            .as_ref()
+            .is_some_and(|raid| !heist::can_walk(raid, h, tick))
+        {
+            continue;
+        }
         let Some(g) = world.actors.guards.get(h) else {
             continue;
         };
@@ -700,6 +763,9 @@ fn walk_guards(world: &mut World, _: Tick) {
             _ => post,
         };
         let to = world.next_cell(from, goal);
+        if world.raid.is_some() && to != from && !heist::guard_can_enter(world, to) {
+            continue;
+        }
         let Some(g) = world.actors.guards.get_mut(h) else {
             continue;
         };
@@ -730,6 +796,26 @@ pub static SYSTEMS: [System<World>; 4] = [
     System {
         scope: &GUARDS_DECIDE,
         run: guards_decide,
+    },
+    System {
+        scope: &WALK_GUARDS,
+        run: walk_guards,
+    },
+];
+
+static GUARDS_FIGHT: Scope = Scope::new("knorke.stealth", "guards_fight");
+static RAID_SYSTEMS: [System<World>; 4] = [
+    System {
+        scope: &GUARDS_LOOK,
+        run: guards_look,
+    },
+    System {
+        scope: &GUARDS_DECIDE,
+        run: guards_decide,
+    },
+    System {
+        scope: &GUARDS_FIGHT,
+        run: heist::guards_fight,
     },
     System {
         scope: &WALK_GUARDS,
@@ -819,6 +905,10 @@ pub fn build_with<P>(scene: &Scene, probe: P) -> Result<Sim<P>, Vec<Diagnostic>>
         });
     }
     let start = cell(intruder.start);
+    let raid = scene
+        .each::<Heist>()
+        .next()
+        .map(|(_, heist)| Raid::new(heist, &guards));
     Ok(Sim {
         world: World {
             grid,
@@ -832,6 +922,7 @@ pub fn build_with<P>(scene: &Scene, probe: P) -> Result<Sim<P>, Vec<Diagnostic>>
                 guards,
                 events: EventQueue::new(),
             },
+            raid,
             nav: Navigator::new(
                 Topology::Square(GridRules::preset(Preset::Octile)),
                 (yard.width * yard.height) as usize,
@@ -848,15 +939,32 @@ impl<P: Probe> Simulation for Sim<P> {
     fn save(&self, out: &mut SnapshotBuf) {
         out.save(&self.world.actors);
         out.save(&self.world.nav);
+        if let Some(raid) = &self.world.raid {
+            out.save(raid);
+        }
     }
 
     fn restore(&mut self, bytes: &[u8]) -> Result<(), SnapshotError> {
         let mut r = Reader::new(bytes);
         restore(&mut r, &mut self.world.actors)?;
         restore(&mut r, &mut self.world.nav)?;
+        if let Some(raid) = &mut self.world.raid {
+            restore(&mut r, raid)?;
+        }
         r.finish("knorke.stealth")?;
         let w = &self.world;
         let a = &w.actors;
+        if let Some(raid) = &w.raid
+            && (raid.sentries.len() != a.guards.len()
+                || raid.sentries.iter().any(|(h, sentry)| {
+                    a.guards.get(h).is_none()
+                        || matches!(sentry, Sentry::Windup(at, _) if !w.open(*at))
+                }))
+        {
+            return Err(SnapshotError::Invalid(
+                "knorke.stealth: invalid sentry state",
+            ));
+        }
         // The systems index the specs with these.
         if a.guards
             .iter()
@@ -880,10 +988,26 @@ impl<P: Probe> Simulation for Sim<P> {
 
     fn step(&mut self, tick: Tick, commands: &[Command]) {
         // Sync point: outside input changes the world here and nowhere else.
+        if let Some(raid) = &self.world.raid {
+            self.world.actors.events.keep_ticks(tick, KEEP_EVENTS);
+            if !raid.phase.finished() {
+                heist::player(&mut self.world, tick, commands);
+                if self
+                    .world
+                    .raid
+                    .as_ref()
+                    .is_some_and(|raid| !raid.phase.finished())
+                {
+                    run_systems(&mut self.world, tick, &RAID_SYSTEMS, &mut self.probe);
+                }
+            }
+            return;
+        }
         for &command in commands {
             let goal = match command {
                 Command::Goto(goal) => goal,
                 Command::Step(dir) => dir.from(self.world.actors.intruder),
+                Command::Dash | Command::Pulse => continue,
             };
             if self.world.open(goal) {
                 self.world.actors.goal = goal;
@@ -946,6 +1070,9 @@ impl Profile for Stealth {
                     "tick": tick, "kind": "state", "guard": name(guard),
                     "from": state_name(from), "to": state_name(to),
                 }),
+                Event::Heist { beat, at } => json!({
+                    "tick": tick, "kind": beat, "at": [at.x, at.y],
+                }),
             });
         }
     }
@@ -958,10 +1085,26 @@ impl Profile for Stealth {
             .iter()
             .map(|(h, g)| {
                 let name = world.spec(h).map_or("", |s| s.name.as_str());
-                json!({ "name": name, "cell": [g.cell.x, g.cell.y], "state": state_name(g.sm.state()) })
+                let mut report = json!({ "name": name, "cell": [g.cell.x, g.cell.y], "state": state_name(g.sm.state()) });
+                if let Some(raid) = &world.raid {
+                    match raid.sentries.get(h) {
+                        Some(Sentry::Windup(at, _)) => report["strike"] = json!([at.x, at.y]),
+                        Some(Sentry::Stunned(_)) => report["stunned"] = json!(true),
+                        _ => {}
+                    }
+                }
+                report
             })
             .collect();
-        json!({ "intruder": [a.intruder.x, a.intruder.y], "guards": guards })
+        let mut report = json!({ "intruder": [a.intruder.x, a.intruder.y], "guards": guards });
+        if let Some(raid) = &world.raid {
+            report["heist"] = json!({
+                "phase": raid.phase, "integrity": raid.integrity,
+                "core": [raid.core.x, raid.core.y], "exit": [raid.exit.x, raid.exit.y],
+                "dash_ready_at": raid.dash_ready.0, "pulse_ready_at": raid.pulse_ready.0,
+            });
+        }
+        report
     }
 
     /// Nothing sits inside a wall (`knorke.collision.in_wall`). The set is built per call: a

@@ -1,9 +1,8 @@
-//! The guard yard in a window (ADR 0022 steps 5 and 6): the arrow keys walk the intruder, the
-//! guard looks with its lamp, chases and catches. Escape or closing the window ends it. Once
-//! caught, a menu (`hud.rs`, ADR 0025) offers a restart; with `--record` the recording then
-//! starts again with the new run.
+//! Blackout in a window. Reach the core and get back to extraction. Move with WASD or
+//! arrows, dash with Space, stun nearby sentries with E. Escape closes the window.
+//! `--classic` opens the original yard.
 //!
-//! `KNORKE_SHADER_DIR=target/shaders cargo run -p knorke-stealth --features sdl-build-static --example stealth_yard -- [seconds] [--record <file>] [--replay <file>]`
+//! `cargo run -p knorke-stealth --features window,sdl-build-static --example stealth_yard -- [seconds] [--record <file>] [--replay <file>]`
 //!
 //! - `--features audio` adds the yard's sound (wind, steps, alarm, catch; see `sound.rs`).
 //!   Without it, neither `knorke-audio-sdl` is built nor an audio device opened.
@@ -43,6 +42,7 @@ use knorke_types::Diagnostic;
 use session::Session;
 
 const YARD: &str = include_str!("../../scenes/guard_yard.json");
+const BLACKOUT: &str = include_str!("../../scenes/blackout.json");
 /// Window pixels per picture pixel.
 const ZOOM: u32 = 4;
 
@@ -70,6 +70,7 @@ struct Args {
     limit_nanos: Option<u64>,
     record: Option<PathBuf>,
     replay: Option<PathBuf>,
+    classic: bool,
 }
 
 fn args() -> Result<Args, String> {
@@ -84,6 +85,7 @@ fn args() -> Result<Args, String> {
         match arg.as_str() {
             "--record" => out.record = Some(file()?),
             "--replay" => out.replay = Some(file()?),
+            "--classic" => out.classic = true,
             s => {
                 let secs: f64 = s.parse().map_err(|_| format!("unknown argument {s}"))?;
                 out.limit_nanos = Some((secs * 1e9) as u64);
@@ -116,10 +118,17 @@ fn check(scene: &Scene, log: &ReplayLog<Command>) -> Result<(), String> {
 
 fn main() -> Result<(), String> {
     let args = args()?;
-    let scene = Scene::from_text(YARD).map_err(shown)?;
+    let scene = Scene::from_text(if args.classic { YARD } else { BLACKOUT }).map_err(shown)?;
     if let Some(path) = &args.replay {
         let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        return check(&scene, &read_replay(&bytes, &scene).map_err(shown)?);
+        match read_replay(&bytes, &scene) {
+            Ok(log) => return check(&scene, &log),
+            Err(error) if !args.classic && error.code == knorke_game::REPLAY_SCENE => {
+                let original = Scene::from_text(YARD).map_err(shown)?;
+                return check(&original, &read_replay(&bytes, &original).map_err(shown)?);
+            }
+            Err(error) => return Err(shown(error)),
+        }
     }
 
     let sim = build(&scene).map_err(|found| format!("invalid scene: {found:#?}"))?;
@@ -133,10 +142,16 @@ fn main() -> Result<(), String> {
         intruder,
     };
     let (w, h) = sim.world.size();
+    let zoom = if args.classic { ZOOM } else { 3 };
     let host = Host::new(&HostConfig {
-        title: "knorke stealth yard - arrow keys walk, Escape ends".into(),
-        width: w as u32 * PX * ZOOM,
-        height: h as u32 * PX * ZOOM,
+        title: if args.classic {
+            "Knorke | Stealth-Hof"
+        } else {
+            "Knorke | Blackout"
+        }
+        .into(),
+        width: w as u32 * PX * zoom,
+        height: h as u32 * PX * zoom,
         shader_packs: pack_specs()?,
         ..HostConfig::default()
     })
@@ -162,8 +177,12 @@ fn main() -> Result<(), String> {
                     down: true,
                 }
             });
-        let caught = game.rt.sim.world.actors.caught();
-        match hud.input(frame.input(), caught) {
+        let world = &game.rt.sim.world;
+        let finished = world
+            .raid
+            .as_ref()
+            .map_or_else(|| world.actors.caught(), |raid| raid.phase.finished());
+        match hud.input(frame.input(), finished) {
             Some(MenuResult::Chosen(hud::RESTART)) => {
                 // A fresh simulation from the same scene; a recording starts over with it.
                 let sim = build(&scene).map_err(|found| format!("invalid scene: {found:#?}"))?;
@@ -186,7 +205,17 @@ fn main() -> Result<(), String> {
         }
         let pose = Pose::blend(&before, &Pose::of(&game.rt.sim.world.actors), due.alpha);
         let size = view.size();
-        hud.draw(view.hud().map_err(shown)?, size);
+        let world = &game.rt.sim.world;
+        if let Some(raid) = &world.raid {
+            let tick = game.rt.next_tick();
+            let last = knorke_types::Tick(tick.0.saturating_sub(1));
+            let canvas = view
+                .heist_hud(world, &pose, last, due.alpha)
+                .map_err(shown)?;
+            hud.draw_raid(canvas, size, raid, tick);
+        } else {
+            hud.draw(view.hud().map_err(shown)?, size);
+        }
         if let Some(target) = frame.target() {
             view.draw_into(frame.commands(), target, &pose)
                 .map_err(shown)?;

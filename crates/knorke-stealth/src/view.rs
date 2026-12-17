@@ -29,11 +29,13 @@ use knorke_light2d::support::projection::Projection;
 use knorke_light2d::{LightStore, NoResources, ObstacleStore};
 use knorke_math::{At, LinearRgba, Vec2, Vec3};
 use knorke_scene::Scene;
-use knorke_types::{Diagnostic, DiagnosticCode};
+use knorke_types::{Diagnostic, DiagnosticCode, Tick};
 
 use knorke_integration::light2d::{Light2dFrame, Light2dRenderer, Light2dSettings};
 
-use crate::{Actors, Guard, Lamp, Sim, Yard};
+use crate::{Actors, Guard, Heist, Lamp, Phase, Sentry, Sim, World, Yard};
+
+mod blackout;
 
 /// The scene is not a valid stealth scene, or a lamp the light store rejects.
 pub const INVALID_SCENE: DiagnosticCode = DiagnosticCode::new("knorke.stealth.view.invalid_scene");
@@ -206,8 +208,16 @@ pub struct View<'d> {
     /// Unlit HUD over the lit picture (text, menus), premultiplied RGBA8 at picture size.
     /// Only uploaded and drawn while the game uses it ([`View::hud`]); unused it costs nothing.
     hud: Option<Hud<'d>>,
+    raid: Option<RaidView>,
     /// Picture size in pixels.
     size: (u32, u32),
+}
+
+struct RaidView {
+    effects: blackout::Effects,
+    beacons: [LightId; 2],
+    alarm: f32,
+    stunned: Vec<bool>,
 }
 
 struct Hud<'d> {
@@ -234,13 +244,17 @@ impl<'d> View<'d> {
         gpu: Gpu<'d>,
         packs: ShaderPacks,
         scene: &Scene,
-        look: Look,
+        mut look: Look,
     ) -> Result<Self, Diagnostic> {
         look.check()?;
         let Some((_, yard)) = scene.each::<Yard>().next() else {
             return Err(invalid("no yard"));
         };
         let (w, h) = (yard.width as u32 * PX, yard.height as u32 * PX);
+        let heist = scene.each::<Heist>().next().map(|(_, heist)| heist);
+        if heist.is_some() {
+            blackout::actors(&mut look);
+        }
         let mut ground = vec![0u8; (w * h * 4) as usize];
         let mut mask = ground.clone();
         let pixels = ground.as_chunks_mut::<4>().0.iter_mut();
@@ -248,6 +262,10 @@ impl<'d> View<'d> {
             let (x, y) = (i as u32 % w, i as u32 / w);
             let wall = yard.walls.contains(&[(x / PX) as i32, (y / PX) as i32]);
             hole[3] = if wall { 255 } else { 0 };
+            if heist.is_some() {
+                *px = blackout::surface(wall, x, y);
+                continue;
+            }
             let tile = if wall {
                 &look.wall
             } else {
@@ -269,6 +287,29 @@ impl<'d> View<'d> {
                 None => None,
             });
         }
+        let raid = if let Some(heist) = heist {
+            let core = Self::beacon(
+                crate::cell(heist.core),
+                LinearRgba::rgb(0.13, 1.0, 0.93),
+                1.1,
+            );
+            let exit = Self::beacon(
+                crate::cell(heist.exit),
+                LinearRgba::rgb(0.4, 1.0, 0.39),
+                0.55,
+            );
+            Some(RaidView {
+                effects: blackout::Effects::new(),
+                beacons: [
+                    lights.create(&core, &NoResources).map_err(invalid)?,
+                    lights.create(&exit, &NoResources).map_err(invalid)?,
+                ],
+                alarm: 0.0,
+                stunned: vec![false; lamps.len()],
+            })
+        } else {
+            None
+        };
         let mut upload = UploadBuffer::new(gpu, SDL_GPUBufferUsageFlags(0), 0, "stealth canvas");
         upload.reserve(ground.len() as u64)?;
         Ok(Self {
@@ -284,6 +325,7 @@ impl<'d> View<'d> {
             ground,
             look,
             hud: None,
+            raid,
             size: (w, h),
         })
     }
@@ -321,6 +363,62 @@ impl<'d> View<'d> {
     /// Stops drawing the HUD (and uploading it) until the next [`View::hud`].
     pub fn hide_hud(&mut self) {
         self.hud = None;
+    }
+
+    /// Updates heist lighting, draws telegraphs and effects, then gives the host the same
+    /// canvas for its HUD. Call it once before recording the frame.
+    ///
+    /// # Errors
+    /// What the GPU or a beacon light update reports.
+    pub fn heist_hud(
+        &mut self,
+        world: &World,
+        pose: &Pose,
+        tick: Tick,
+        alpha: f32,
+    ) -> Result<&mut [u8], Diagnostic> {
+        self.hud()?;
+        if let (Some(raid), Some(view), Some(hud)) = (&world.raid, &mut self.raid, &mut self.hud) {
+            view.effects
+                .draw(&mut hud.canvas, self.size, world, pose, (tick, alpha));
+            let t = (tick.0 % 720) as f32 + alpha;
+            let wave = 0.5 + 0.5 * (t * 0.42).sin();
+            view.alarm = if raid.phase == Phase::Extract {
+                0.025 + wave * 0.06
+            } else {
+                0.0
+            };
+            let core = if raid.phase == Phase::Infiltrate {
+                Self::beacon(
+                    raid.core,
+                    LinearRgba::rgb(0.13, 1.0, 0.93),
+                    1.05 + wave * 0.32,
+                )
+            } else {
+                Self::beacon(raid.core, LinearRgba::rgb(1.0, 0.08, 0.13), wave * 1.3)
+            };
+            let exit = Self::beacon(
+                raid.exit,
+                LinearRgba::rgb(0.42, 1.0, 0.39),
+                if raid.phase == Phase::Extract {
+                    1.1 + wave * 0.25
+                } else {
+                    0.46
+                },
+            );
+            for (id, light) in view.beacons.into_iter().zip([core, exit]) {
+                self.lights
+                    .update(id, &light, &NoResources)
+                    .map_err(invalid)?;
+            }
+            view.stunned.fill(false);
+            for (h, guard) in world.actors.guards.iter() {
+                if let Some(stunned) = view.stunned.get_mut(guard.spec as usize) {
+                    *stunned = matches!(raid.sentries.get(h), Some(Sentry::Stunned(_)));
+                }
+            }
+        }
+        Ok(&mut self.hud.as_mut().expect("HUD was prepared").canvas)
     }
 
     /// Width and height of the picture in pixels.
@@ -365,6 +463,17 @@ impl<'d> View<'d> {
         d.intensity = lamp.intensity;
         d.source_radius = 0.15;
         d
+    }
+
+    fn beacon(at: Cell, color: LinearRgba, intensity: f32) -> LightDesc {
+        let mut light = LightDesc::new(LightType::Point);
+        light.position = At::new(centre(at));
+        light.height = Height::At(0.0);
+        light.radius = 5.0;
+        light.color = color;
+        light.intensity = intensity;
+        light.source_radius = 0.22;
+        light
     }
 
     /// Records one frame into `cmd`, ending in `target` (any size and colour format the
@@ -412,13 +521,16 @@ impl<'d> View<'d> {
         for (spec, lamp) in self.lamps.iter().enumerate() {
             if let Some((id, lamp)) = lamp {
                 // The lamp of a removed guard goes dark where it was.
-                let desc = match pose.guards.iter().find(|g| g.0 as usize == spec) {
+                let mut desc = match pose.guards.iter().find(|g| g.0 as usize == spec) {
                     Some(&(_, at, facing)) => Self::lamp(lamp, at, facing),
                     None => LightDesc {
                         intensity: 0.0,
                         ..self.lights.get(*id).map_err(invalid)?.clone()
                     },
                 };
+                if self.raid.as_ref().is_some_and(|raid| raid.stunned[spec]) {
+                    desc.intensity = 0.0;
+                }
                 self.lights
                     .update(*id, &desc, &NoResources)
                     .map_err(invalid)?;
@@ -444,13 +556,20 @@ impl<'d> View<'d> {
                 &projection,
             )
         };
-        let settings = Light2dSettings {
+        let mut settings = Light2dSettings {
             light: LightSettings {
                 ambient: LinearRgba::rgb(0.12, 0.13, 0.18),
                 ..LightSettings::default()
             },
             ..Light2dSettings::default()
         };
+        if let Some(raid) = &self.raid {
+            settings.light.ambient = LinearRgba::rgb(0.22 + raid.alarm, 0.29, 0.44);
+            settings.post.bloom.enabled = true;
+            settings.post.bloom.threshold = 0.27;
+            settings.post.bloom.intensity = 0.35;
+            settings.post.bloom.radius = 9.0;
+        }
         let obstacles = ObstacleStore::new();
         let stores = SceneStores::new(&self.lights, &obstacles);
         let prepared = self.renderer.prepare(&frame, &stores, &settings)?;
@@ -504,9 +623,12 @@ pub fn render_spirv(
         .map_err(|d| vec![Diagnostic::error(NO_GPU, d.message)])?;
     let counter = LiveCounter::new();
     let mut view = View::new(Gpu::new(&device, &counter), packs, scene).map_err(|d| vec![d])?;
-    let pixels = view
-        .draw(&Pose::of(&sim.world.actors))
-        .map_err(|d| vec![d])?;
+    let pose = Pose::of(&sim.world.actors);
+    if sim.world.raid.is_some() {
+        view.heist_hud(&sim.world, &pose, Tick::ZERO, 0.0)
+            .map_err(|d| vec![d])?;
+    }
+    let pixels = view.draw(&pose).map_err(|d| vec![d])?;
     let (width, height) = view.size();
     Ok((pixels, width, height))
 }

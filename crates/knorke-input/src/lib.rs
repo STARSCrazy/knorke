@@ -25,6 +25,8 @@ pub struct Scancode(pub u16);
 impl Scancode {
     pub const A: Self = Self(4);
     pub const D: Self = Self(7);
+    /// E.
+    pub const E: Self = Self(8);
     pub const S: Self = Self(22);
     pub const W: Self = Self(26);
     pub const RETURN: Self = Self(40);

@@ -75,6 +75,7 @@ pub fn describe(e: Event) -> String {
             STATES[from as usize],
             STATES[to as usize]
         ),
+        Event::Heist { beat, at } => format!("{beat:?} at ({}, {})", at.x, at.y),
     }
 }
 

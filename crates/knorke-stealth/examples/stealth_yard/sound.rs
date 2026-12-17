@@ -11,7 +11,7 @@ use knorke_assets::Sound as File;
 use knorke_host::audio::{Bus, Clip, Command, Config, Listener, Output, Play, SoundId, VoiceId};
 use knorke_integration::prelude::Cell;
 use knorke_math::{At, Vec2, World2};
-use knorke_stealth::{CAUGHT, Event, GuardId, Sim};
+use knorke_stealth::{Beat, CAUGHT, Event, GuardId, Sim};
 use knorke_types::EventCursor;
 
 const RATE: u32 = 48_000;
@@ -118,6 +118,14 @@ impl Sound {
                     self.one_shot(CATCH, cell, 0.9, 1.0);
                 }
                 Event::State { .. } => {}
+                Event::Heist { beat, at } => match beat {
+                    Beat::Dash => self.one_shot(STEP, None, 0.6, 1.65),
+                    Beat::Pulse => self.one_shot(ALARM, None, 0.42, 0.73),
+                    Beat::Strike => self.one_shot(STEP, Some(at), 0.8, 0.57),
+                    Beat::Damage => self.one_shot(CATCH, None, 0.8, 0.9),
+                    Beat::Core => self.one_shot(ALARM, None, 0.82, 0.84),
+                    Beat::Escape => self.one_shot(ALARM, None, 0.55, 1.44),
+                },
             }
         }
     }

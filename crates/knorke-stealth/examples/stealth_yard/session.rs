@@ -10,6 +10,7 @@ use knorke_types::Tick;
 
 /// Steps per second; a held arrow key walks this fast.
 pub const TICKS_PER_SECOND: u64 = 6;
+const HEIST_TICKS_PER_SECOND: u64 = 9;
 
 /// A running game: the runtime, recorded or not, and what turns keys into commands.
 pub struct Session {
@@ -33,9 +34,28 @@ impl Session {
         ] {
             bindings.bind(Button::Key(key), Trigger::Held, Command::Step(dir));
         }
+        let rate = if sim.world.raid.is_some() {
+            for (key, dir) in [
+                (Scancode::W, Dir::North),
+                (Scancode::D, Dir::East),
+                (Scancode::S, Dir::South),
+                (Scancode::A, Dir::West),
+            ] {
+                bindings.bind(Button::Key(key), Trigger::Held, Command::Step(dir));
+            }
+            bindings.bind(
+                Button::Key(Scancode::SPACE),
+                Trigger::Pressed,
+                Command::Dash,
+            );
+            bindings.bind(Button::Key(Scancode::E), Trigger::Pressed, Command::Pulse);
+            HEIST_TICKS_PER_SECOND
+        } else {
+            TICKS_PER_SECOND
+        };
         let recorder = record
             .map(|header| Recorder::start(&sim, Tick::ZERO, header, RecordOptions::default()));
-        let step = FixedStep::new(1_000_000_000 / TICKS_PER_SECOND, 4);
+        let step = FixedStep::new(1_000_000_000 / rate, 4);
         Self {
             rt: Runtime::new(sim, recorder, step, Tick::ZERO),
             bindings,
