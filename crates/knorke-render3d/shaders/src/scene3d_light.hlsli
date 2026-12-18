@@ -2,7 +2,8 @@
 // per sample and the CPU renderer (shade.rs surface_h) applies it: ambient, the sun with Lambert and its hard shadow
 // (C2, SunShadow), the frame's point lights with Lambert, falloff and their hard shadow (C3, PointShadow; billboards
 // as facing each light), times the draw light, stepped by the light levels and clamped. Soft shadows (C4) take the
-// CPU's stepped 3x3 pattern (SoftShadow). Without lighting the unlit factor: the clamped draw light, stepped.
+// CPU's stepped 3x3 pattern (SoftShadow). Without lighting the unlit factor: the clamped draw light, stepped. Fog
+// (C5, SurfaceColor) needs scene3d_look.hlsli included first.
 #ifndef KNORKE_SCENE3D_LIGHT_HLSLI
 #define KNORKE_SCENE3D_LIGHT_HLSLI
 
@@ -279,20 +280,10 @@ float3 StepLight(float3 l, uint levels)
     return o;
 }
 
-// The light factor of a surface pixel (SV_Position `position`), with its front normal (xyz, w = 1 billboard), a
+// The light factor of a lit surface pixel (SV_Position `position`), with its front normal (xyz, w = 1 billboard), a
 // billboard's axis and the draw light.
 float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light)
 {
-    if (Ambient.w == 0.0) {
-        // the CPU's unlit shading without fog: clamped light, stepped
-        float l = saturate(light);
-        if (Counts.y > 0u) {
-            float n = float(Counts.y);
-            precise float s = RoundAway(l * n) / n;
-            l = s;
-        }
-        return float3(l, l, l);
-    }
     // the world position as the CPU's world_pos: the ray through the pixel centre (position.xy) to the view depth,
     // which is near / depth (reverse-Z)
     precise float z = LightProj.w / position.z;
@@ -336,6 +327,33 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light)
     }
     precise float3 lit = l * light;
     return saturate(StepLight(lit, Counts.y));
+}
+
+// shade.rs surface_h: the colour of a surface pixel of linear colour `base` under the frame's light and fog (C5).
+// Unlit, the light levels step light times fog together, and the fog colour fills what the distance took away.
+float3 SurfaceColor(float3 base, float4 position, float4 normal, float2 axis, float light)
+{
+    float z = ViewDepth(position);
+    bool fogOn = FogColor.w != 0.0;
+    if (Ambient.w == 0.0) {
+        float l = saturate(light);
+        float f = fogOn ? FogBlend(z) : 1.0;
+        precise float lf = l * f;
+        if (Counts.y > 0u) {
+            float n = float(Counts.y);
+            precise float s = RoundAway(lf * n) / n;
+            lf = s;
+            precise float r = lf / l;
+            f = l > 0.0 ? min(r, 1.0) : 1.0;
+        }
+        float fade = fogOn ? 1.0 - min(f, 1.0) : 0.0;
+        precise float3 c = base * lf + FogColor.rgb * fade;
+        return c;
+    }
+    float3 l = SurfaceLight(position, normal, axis, light);
+    float f = fogOn ? FogBlend(z) : 1.0;
+    precise float3 c = base * l * f + FogColor.rgb * (1.0 - f);
+    return c;
 }
 
 #endif

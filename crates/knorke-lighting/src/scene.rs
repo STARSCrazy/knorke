@@ -193,7 +193,6 @@ pub struct LightScene {
     lights: BTreeMap<u32, LightSlot>,
     next_id: u32,
     time: f64,
-    sky_tint: (Srgba8, f32),
     sun_shadow: Option<ShadowCache<ShadowMap>>,
     map_gen: u64,
     /// The frame's lights (id, colour times flickered strength), id order.
@@ -235,7 +234,6 @@ impl LightScene {
             lights: BTreeMap::new(),
             next_id: 0,
             time: 0.0,
-            sky_tint: (Srgba8::WHITE, 1.0),
             sun_shadow: None,
             map_gen: 0,
             picked: Vec::new(),
@@ -267,16 +265,6 @@ impl LightScene {
     /// Time in seconds for the flicker of point lights.
     pub fn set_time(&mut self, t: f64) {
         self.time = t;
-    }
-
-    /// Sky colour (alpha ignored) and strength: multiplies what is seen of the sky.
-    pub fn set_sky_tint(&mut self, color: Srgba8, strength: f32) {
-        self.sky_tint = (color, strength);
-    }
-
-    /// The sky tint as a linear factor per channel.
-    pub fn sky_tint(&self) -> [f32; 3] {
-        color_scaled(self.sky_tint.0, self.sky_tint.1)
     }
 
     /// Creates a persistent point light and returns its id. Ids are never reused; the light stays

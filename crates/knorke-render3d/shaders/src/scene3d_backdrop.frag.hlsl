@@ -1,9 +1,13 @@
 // Backdrop layers behind all geometry without light (3D-2 C4): knorke-render backdrop.rs `composite` over the
-// background colour, back to front, for every pixel; the opaque geometry drawn after it covers it. Sky tint and
-// fog belong to light (3D-3). The angles come from the GPU's asin and atan2, so band edges may move by a pixel.
+// background colour, back to front, for every pixel; the opaque geometry drawn after it covers it. With the look
+// (3D-3 C5) as shade.rs: the sky gradient over the background, the sky tint on it and on layers with BACKDROP_TINT
+// (lighting only), the fog colour mix at fog_min on layers with BACKDROP_FOG, then the grade. The angles come from
+// the GPU's asin and atan2, so band edges may move by a pixel.
 #define SCENE3D_FRAGMENT
 #include "scene3d.hlsli"
 #include "scene3d_texel.hlsli"
+#define SCENE3D_LOOK b1
+#include "scene3d_look.hlsli"
 
 // `BackLayer` of knorke-render3d (backdrop.rs).
 struct BackLayer
@@ -40,6 +44,17 @@ float4 main(float4 position : SV_Position) : SV_Target0
     float e = asin(n.y);
     float az = atan2(n.x, -n.z);
     float3 c = Background.rgb;
+    if (Sky.w > 0.0) {
+        // Look::sky: smoothstep from the horizon up to the gradient height
+        precise float t = saturate(n.y / Sky.w);
+        precise float st = t * t * (3.0 - 2.0 * t);
+        precise float3 g = c + (Sky.rgb - c) * st;
+        c = g;
+    }
+    bool tint = LookOn.y != 0u;
+    if (tint) {
+        c = c * SkyTint.rgb;
+    }
     for (uint k = 0u; k < Count.x; k++) {
         BackLayer l = STORAGE_LOAD(BackLayer, Layers, k);
         uint flags = l.a.z;
@@ -81,6 +96,13 @@ float4 main(float4 position : SV_Position) : SV_Target0
             continue;
         }
         float3 v = Decoded(texel);
+        if (tint && (flags & 4u) != 0u) {
+            v = v * SkyTint.rgb;
+        }
+        if (FogColor.w != 0.0 && (flags & 8u) != 0u) {
+            precise float3 fv = v * Fog.z + FogColor.rgb * (1.0 - Fog.z);
+            v = fv;
+        }
         if (blend == 2u) {
             c = c + v * alpha;
         } else if (alpha >= 1.0) {
@@ -89,5 +111,5 @@ float4 main(float4 position : SV_Position) : SV_Target0
             c = c * (1.0 - alpha) + v * alpha;
         }
     }
-    return float4(c, 1.0);
+    return float4(Grade(c), 1.0);
 }

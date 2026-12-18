@@ -4436,6 +4436,16 @@ mod gpu_goldens {
             ),
             ("ramp", W, full(ramp_scene(), ramp_cam(), 0.0)),
         ];
+        // distance fog with light levels, unlit (3D-3 C5)
+        let mut s = common::scene(W, H);
+        s.renderer.options = Options {
+            fog_start: 1.0,
+            fog_end: 6.0,
+            fog_min: 0.2,
+            light_levels: 8,
+            ..Options::default()
+        };
+        v.push(("doom_light", W, full(s, front, 0.0)));
         for (name, time) in [("scroll_t0", 0.0), ("scroll_t1", 1.0)] {
             let mut s = courtyard(true);
             let wall = s.renderer.add_texture(common::bricks());
@@ -4797,8 +4807,9 @@ mod gpu_goldens {
         shot
     }
 
-    /// The goldens lit by the GPU light, compared under `ParityBudget::LIT3D`.
-    const LIT: [&str; 21] = [
+    /// The goldens lit or fogged by the GPU look (3D-3), compared under `ParityBudget::LIT3D`.
+    const LIT: [&str; 22] = [
+        "doom_light",
         "party_light_no_shadow",
         "campfire_sparks_smoke",
         "sun_wall_shadow",

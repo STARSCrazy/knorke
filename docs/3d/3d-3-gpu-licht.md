@@ -1,6 +1,6 @@
 # Schritt 3D-3: GPU-Licht in `knorke-render3d`
 
-Stand: 2026-12-18 (E1–E5 entschieden nach den Empfehlungen, Manuel 2026-12-18; ADR 0021 Schnitt 3D-3; C0 bis C4 erledigt) · Bezug: ADR 0021, ADR 0013, ADR 0014, ADR 0002, `docs/3d/3d-2-gpu-raster.md`, Plan 17.14
+Stand: 2026-12-18 (E1–E5 entschieden nach den Empfehlungen, Manuel 2026-12-18; ADR 0021 Schnitt 3D-3; C0 bis C5 erledigt) · Bezug: ADR 0021, ADR 0013, ADR 0014, ADR 0002, `docs/3d/3d-2-gpu-raster.md`, Plan 17.14
 
 ## Befunde
 
@@ -234,3 +234,29 @@ ADR 0021 nennt „physikalisch plausible Materialien“. Die CPU hat keine.
   - **Kosten, grob:** Ein weicher Schatten kostet bis zu neun Lookups pro Licht und Bildpunkt statt einem. Wo Mitte und Ecken übereinstimmen, sind es fünf. Gemessen wurde die Wandzeit eines ganzen Frames (prepare, record, submit und warten, Karten behalten) der Vergleichsszene bei 1280×800, im Mittel über 40 Frames, mit einem Wegwerftest. Hart liegen die Kameras bei 3,5–5,5 ms, weich bei 4,6–7,4 ms. Am deutlichsten ist es bei near_clip: 4,0–4,4 ms hart gegen 6,0–6,5 ms weich, Vulkan und D3D12 ähnlich. Die Werte streuen um etwa 1 ms. Eine GPU-Zeitmessung (Timestamps) gibt es nicht.
 - **Offen für C5:** Nebel, Himmel, Grading und Backdrop-Tönung. `gap_torch_smoke` zeichnet Partikel im Sofortmodus (`draw_particles`) und hat keinen Zeichenlisten-Weg, es bleibt draußen, bis die Liste solche Partikel kennt.
 - **Nächster Schritt:** C5 – Nebel, Himmel, Grading.
+
+## Umsetzung (C5, 2026-12-18)
+
+- **Eine Quelle:**
+  - Die Himmelstönung liegt jetzt in `Scene3d::lights` (`Lights::sky_tint`, Vorgabe Weiß × 1). `LitRenderer::set_sky_tint` schreibt dorthin, die CPU liest sie beim Abschluss des Frames. `LightScene` hat keine eigene Tönung mehr.
+  - Himmelsverlauf und Grading (`Look`, bisher privat in `knorke-render`) liegen in `knorke_scene3d::look`, mit denselben Formeln und Setzern. `RendererCore::look()` gibt sie für die GPU heraus.
+  - Die CPU-Goldens bleiben bitgleich.
+- **Neue Felder** `Options3d::fog` (`Fog`: Anfang, Ende, Rest, Farbe wie `fog_*` der CPU) und `Options3d::look`. Die Testhilfen übernehmen beides vom CPU-Renderer.
+- **Ein Uniform für alle Farbprogramme** (`LookUniform`, `scene3d_look.hlsli`, sieben `float4`): Nebelfarbe, Nebelbereich mit Nahebene, Grading, Zenit und Verlaufshöhe, Himmelstönung, `LUMA_709` aus `knorke-math` und die Schalter. Es hängt an Flächen-, Blend-, Partikel- und Backdrop-Programmen.
+- **Nebel wie `surface_h`** (`SurfaceColor`):
+  - Beleuchtet: Farbe × Licht × f + Nebelfarbe × (1 − f).
+  - Unbeleuchtet: Licht × f gemeinsam gestuft, die Nebelfarbe füllt den Rest wie auf der CPU.
+  - Partikel: als fertige Farbe gemischt.
+  - Additives: mal Alpha × Nebelfaktor.
+  - Die Tiefe ist die Sichttiefe near/depth, wie beim Licht.
+- **Hintergrund wie `shade_rows`:** Der Backdrop-Shader rechnet Verlauf, Tönung (nur mit Licht), Tönung der Ebenen mit `BACKDROP_TINT` und die Nebelmischung bei `fog_min` für Ebenen mit `BACKDROP_FOG`. Mit Verlauf läuft er auch ohne Ebenen. Ohne beides ist die Löschfarbe der getönte und gegradete Hintergrund (`Look::grade` in Rust).
+- **Grading pro Fragment statt im Look-Pass:** Jedes Farbprogramm gradet seine Ausgabe. Das Grading ist linear in der Farbe, und Mischen und Addieren sind es auch. Darum ist das Grading jeder Schicht vor der Mischung des Ziels dasselbe wie das Grading des fertigen Pixels auf der CPU, bis auf Rundung (RGBA16F). So braucht C5 keinen eigenen Pass. C6 kann es in den Look-Pass ziehen, wenn der ohnehin die fertige Farbe liest.
+- **Nicht in C5:** Das alte Richtungslicht ohne Lichtpass (`sun_dir`/`sun_strength`) fehlt auf der GPU. Es braucht nur `palette_dither`, das ohnehin auf die Palette wartet (C6).
+- **Prüfung** (RX 6700 XT, Windows 11, Vulkan und D3D12 gleich, Release, 2026-12-18):
+  - **Golden** `doom_light` (Nebel und acht Lichtstufen, unbeleuchtet) läuft jetzt auf der GPU: 12 Ausreißer (0,08 %), größte Abweichung 100. Kein anderer Golden nutzt Nebel, Verlauf, Grading oder Tönung. Die übrigen fehlenden Goldens brauchen Palette oder Konturen (C6) oder Partikel im Sofortmodus (`gap_torch_smoke`).
+  - **Vergleichsszene** `light_matches_the_cpu`: Die zwölf Bilder mit Lichtstufen haben jetzt Nebel, einen Hintergrund in Nebelfarbe mit Verlauf (ohne den alten Himmel, damit er sichtbar ist), Himmelstönung, Grading und Nebel auf zwei Backdrop-Ebenen. Höchstens 66 Ausreißer (0,41 %, look_up_turn weich mit Schatten), die Backdrop-Kameras 0. Ohne Look waren es dort 67.
+  - **Gegenprobe:** Dieselben zwölf Bilder auf der GPU ohne Nebel haben zusammen 66 731 Ausreißer, ohne Grading 190 529, ohne Verlauf 28 952, ohne Tönung 57 148. Der Test verlangt für jede mehr, als das Budget in allen zwölf Bildern zusammen erlaubt. Beim Bau wurde der Hintergrund zuerst doppelt getönt und gegradet; die Backdrop-Kameras lagen dann bei 8 852 bis 8 947 Ausreißern und schlugen an.
+  - **`ParityBudget::LIT3D`** bleibt bei Toleranz 2 und 5000 ppm.
+  - **Ohne Allokation:** `no_alloc_render3d` zeichnet mit Nebel, Verlauf, Tönung und Grading. Der eingeschwungene Frame alloziert nichts.
+- **Offen für C6:** Look-Pass mit Konturen, Palette und Dither, dazu das alte Richtungslicht für `palette_dither`. Ob das Grading dorthin zieht, entscheidet C6; das Bild ändert sich dadurch nicht.
+- **Nächster Schritt:** C6 – Look-Pass.

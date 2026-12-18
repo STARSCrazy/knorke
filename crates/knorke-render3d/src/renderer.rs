@@ -24,6 +24,9 @@
 //! a row is drawn again only when its key changed: the light's position and the casters within
 //! its reach. Soft shadows and the stippled shadows of see-through casters (C4) follow the CPU:
 //! the casters' alpha rides in their quads (or a mesh draw's uniform) into the shadow programs.
+//! The look (C5, `look.rs`) is one uniform of every colour program: fog per fragment, sky
+//! gradient and tint in the backdrop program, and the colour grade on every output (linear, so
+//! the target's blend gives the CPU's graded pixel).
 
 use std::hash::{Hash, Hasher};
 
@@ -43,6 +46,7 @@ use knorke_scene3d::backdrop::Layer;
 use knorke_scene3d::blend::{BLEND_ADD, BLEND_ALPHA};
 use knorke_scene3d::grid::GridMap;
 use knorke_scene3d::light::{MAX_LIGHTS, SunBox, sun_box};
+use knorke_scene3d::look::Look;
 use knorke_scene3d::mesh::Mesh;
 use knorke_scene3d::particles::{Emitted, PARTICLE_ADDITIVE, PARTICLE_BUDGET, particle_rect};
 use knorke_scene3d::scene::{DrawItem, DrawList, Scene3d, SceneGrid};
@@ -53,6 +57,7 @@ use knorke_types::{BitSet, Diagnostic, DiagnosticCode, Handle, HandleMap, Revisi
 use crate::backdrop::{BackLayer, back_layers};
 use crate::grid_chunks::{CHUNK, GridChunks, GridQuad, NO_CAST, build_shadow, grid_quad};
 use crate::light::{FrameLight, LightUniform, NO_LIGHT};
+use crate::look::{Fog, LookUniform, look_uniform};
 use crate::material::{Material, materials};
 use crate::pool::TexelPool;
 use crate::shadow::{SunRows, billboard_caster, face_anchor, face_rows, sun_anchor, sun_rows};
@@ -290,6 +295,10 @@ pub struct Options3d {
     /// See-through casters (alpha blended sprites, meshes and grid glass) cast a stippled shadow
     /// by their alpha; false = none (the CPU's `shadow_stipple`).
     pub shadow_stipple: bool,
+    /// Distance fog (the CPU's `fog_start`, `fog_end`, `fog_min`, `fog_color`), lit or not.
+    pub fog: Fog,
+    /// Sky gradient and colour grade, as the CPU renderer's `look()`.
+    pub look: Look,
 }
 
 impl Default for Options3d {
@@ -310,6 +319,8 @@ impl Default for Options3d {
             shadow_soft: 0.0,
             point_shadow_soft: 0.0,
             shadow_stipple: true,
+            fog: Fog::default(),
+            look: Look::default(),
         }
     }
 }
@@ -656,11 +667,14 @@ pub struct Renderer3d<'d> {
     grids: HandleMap<SceneGrid, GpuGrid<'d>>,
     meshes: HandleMap<Mesh, GpuMesh<'d>>,
     view: ViewUniform,
-    background: [f32; 4],
+    /// Clear colour of the target: the background, tinted and graded.
+    clear: [f32; 4],
     /// Fragment uniform of the surface programs: texture LOD on, bias, dither, per face.
     lod: [f32; 4],
     /// Fragment uniform of the surface programs: the frame's light table.
     light: LightUniform,
+    /// Fragment uniform of every colour program: fog, grade, sky gradient and tint.
+    look: LookUniform,
     draws: Vec<Draw>,
     uploads: Vec<Upload>,
     stale: BitSet,
@@ -742,9 +756,10 @@ impl<'d> Renderer3d<'d> {
             grids: HandleMap::new(),
             meshes: HandleMap::new(),
             view: [[0.0; 4]; 6],
-            background: [0.0; 4],
+            clear: [0.0; 4],
             lod: [0.0; 4],
             light: NO_LIGHT,
+            look: [[0.0; 4]; 7],
             draws: Vec::new(),
             uploads: Vec::new(),
             stale: BitSet::default(),
@@ -852,8 +867,15 @@ impl<'d> Renderer3d<'d> {
         );
         light.set_soft(o.shadow_soft, o.point_shadow_soft);
         self.light = light.uniform;
+        // with lighting the sky tint multiplies the background (and backdrops with BACKDROP_TINT)
+        let tint = o.lighting.then(|| frame.scene.lights.sky_tint());
+        self.look = look_uniform(&o.fog, &o.look, tint, frame.view.near);
         let bg = frame.options.background.to_linear();
-        self.background = [bg.r, bg.g, bg.b, 1.0];
+        let background = [bg.r, bg.g, bg.b, 1.0];
+        // the clear colour is what the backdrop program gives a pixel without layers or gradient
+        let t = tint.unwrap_or([1.0; 3]);
+        let bg = o.look.grade([bg.r * t[0], bg.g * t[1], bg.b * t[2]]);
+        self.clear = [bg[0], bg[1], bg[2], 1.0];
 
         let scene = frame.scene;
         // the sun's shadow: casters are collected only for a shadowing sun with a direction
@@ -903,19 +925,13 @@ impl<'d> Renderer3d<'d> {
             &mut self.layer_order,
         );
         back_layers(&self.layers, &mut self.back);
-        if !self.back.is_empty() {
+        // a gradient needs the backdrop program, layers or not
+        if !self.back.is_empty() || o.look.sky.is_some() {
             self.backdrop.write(bytemuck::cast_slice(&self.back))?;
             let v = &self.view;
             let count = f32::from_bits(self.back.len() as u32);
             self.draws.push(Draw::Backdrop {
-                params: [
-                    v[1],
-                    v[2],
-                    v[3],
-                    v[4],
-                    self.background,
-                    [count, 0.0, 0.0, 0.0],
-                ],
+                params: [v[1], v[2], v[3], v[4], background, [count, 0.0, 0.0, 0.0]],
             });
         }
 
@@ -1815,7 +1831,7 @@ impl<'d> Renderer3d<'d> {
             if !self.sprite_quads.is_empty() {
                 self.sprites.upload(&mut copy)?;
             }
-            if !self.back.is_empty() {
+            if matches!(self.draws.first(), Some(Draw::Backdrop { .. })) {
                 self.backdrop.upload(&mut copy)?;
             }
             if !self.particle_list.is_empty() {
@@ -1861,7 +1877,7 @@ impl<'d> Renderer3d<'d> {
             map_ref(&self.cube_map, "the cube atlas")?,
         ];
         let mut pass = cmd.render_pass_with_depth(
-            &[ColorTarget::new(target, Load::Clear(self.background))],
+            &[ColorTarget::new(target, Load::Clear(self.clear))],
             DepthTarget {
                 texture: depth.texture_ref(),
                 clear: Some(0.0),
@@ -1876,6 +1892,7 @@ impl<'d> Renderer3d<'d> {
         ];
         let materials = self.materials.buffer()?;
         let light: &[u8] = bytemuck::cast_slice(&self.light[..]);
+        let look: &[u8] = bytemuck::cast_slice(&self.look[..]);
         let pipeline = |p: ProgramIndex| {
             self.pipelines
                 .pipeline(p, format)
@@ -1894,7 +1911,7 @@ impl<'d> Renderer3d<'d> {
                     &Bindings {
                         fragment: StageBindings {
                             storage_buffers: &storage,
-                            uniforms: &[bytemuck::cast_slice(params)],
+                            uniforms: &[bytemuck::cast_slice(params), look],
                             ..Default::default()
                         },
                         ..Default::default()
@@ -1932,9 +1949,9 @@ impl<'d> Renderer3d<'d> {
                     }
                 };
                 let surface: [[f32; 4]; 2] = [*blend, self.lod];
-                let surface = [bytemuck::cast_slice(&surface), light];
+                let surface = [bytemuck::cast_slice(&surface), light, look];
                 let (blend, textures): (&[&[u8]], &[TextureRef<'_>]) = match source {
-                    Source::Particles => (&[], &[]),
+                    Source::Particles => (&surface[2..], &[]),
                     _ => (&surface, &shadow_map),
                 };
                 pass.bind_program(
@@ -1968,6 +1985,7 @@ impl<'d> Renderer3d<'d> {
                         },
                         fragment: StageBindings {
                             storage_buffers: &fragment,
+                            uniforms: &[look],
                             ..Default::default()
                         },
                     },
@@ -2021,7 +2039,7 @@ impl<'d> Renderer3d<'d> {
                     fragment: StageBindings {
                         storage_textures: &shadow_map,
                         storage_buffers: &fragment,
-                        uniforms: &[bytemuck::bytes_of(&self.lod), light],
+                        uniforms: &[bytemuck::bytes_of(&self.lod), light, look],
                         ..Default::default()
                     },
                 },

@@ -7,7 +7,7 @@
 //! shadow (C2) and the eye moves a little every frame, so the sun map is rebuilt in every frame;
 //! one point light casts (C3) and moves a little every frame, so its cube is rebuilt too. Both
 //! shadows have soft edges, and grid glass, an alpha blended mesh and billboard cast stippled
-//! shadows (C4).
+//! shadows (C4). Fog, a sky gradient, sky tint and a colour grade are on (C5).
 //! Command buffer acquire and submit are the host's and stay outside.
 //!
 //! Needs the feature `gpu` of this crate, a Vulkan device and the shader pack of
@@ -31,7 +31,7 @@ use knorke_render::{
     BLEND_ADD, BLEND_ALPHA, BLEND_NONE, Camera, DrawItem, DrawList, GridMap, Mesh, MeshDraw,
     SPRITE_BILLBOARD, Scene3d, SceneGrid, Sprite, Texture, Vec3, Vertex,
 };
-use knorke_render3d::{Frame3d, Options3d, Renderer3d};
+use knorke_render3d::{Fog, Frame3d, Options3d, Renderer3d};
 
 #[global_allocator]
 static GLOBAL: Counting = Counting;
@@ -83,6 +83,10 @@ fn steady_state_render3d_allocates_nothing() {
         }
         let grid = scene.grids.insert(SceneGrid::new(g));
         scene.lights.ambient = (Srgba8::WHITE, 0.2);
+        scene.lights.sky_tint = (Srgba8::rgb(0xc0, 0xa0, 0xff), 0.8);
+        let mut look = Options3d::default().look;
+        look.set_sky_gradient(Srgba8::rgb(0x20, 0x30, 0x80), 40.0);
+        look.set_grade(Srgba8::rgb(0xff, 0xe8, 0xd0), 0.9, 0.7);
         scene.lights.sun = Some(Sun {
             dir: Vec3::new(0.3, -1.0, 0.2),
             color: Srgba8::WHITE,
@@ -195,6 +199,13 @@ fn steady_state_render3d_allocates_nothing() {
                         light_levels: 6,
                         shadow_soft: 0.2,
                         point_shadow_soft: 0.2,
+                        fog: Fog {
+                            start: 1.0,
+                            end: 6.0,
+                            min: 0.3,
+                            color: Srgba8::rgb(0x40, 0x50, 0x60),
+                        },
+                        look,
                         ..Options3d::default()
                     },
                 };

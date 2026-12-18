@@ -149,7 +149,7 @@ pub fn step_light(l: [f32; 3], levels: u32) -> [f32; 3] {
     l.map(|v| v * s)
 }
 
-/// The lights of a scene: sun, ambient light and persistent point lights by id.
+/// The lights of a scene: sun, ambient light, sky tint and persistent point lights by id.
 ///
 /// Ids are never reused (counted from 0, as `LightScene::create_light`), so a light keeps its id
 /// and with it its place in the pick ([`pick_lights`] breaks ties by id).
@@ -159,6 +159,9 @@ pub struct Lights {
     pub sun: Option<Sun>,
     /// Ambient light colour (alpha ignored) and strength.
     pub ambient: (Srgba8, f32),
+    /// Sky colour (alpha ignored) and strength: with lighting it multiplies the background and
+    /// the backdrops with `BACKDROP_TINT` (see [`sky_tint`](Self::sky_tint)).
+    pub sky_tint: (Srgba8, f32),
     points: BTreeMap<u32, PointLight>,
     next_id: u32,
 }
@@ -168,6 +171,7 @@ impl Default for Lights {
         Self {
             sun: None,
             ambient: (Srgba8::WHITE, 0.0),
+            sky_tint: (Srgba8::WHITE, 1.0),
             points: BTreeMap::new(),
             next_id: 0,
         }
@@ -175,9 +179,14 @@ impl Default for Lights {
 }
 
 impl Lights {
-    /// No sun, no ambient light, no point lights.
+    /// No sun, no ambient light, no point lights, no sky tint.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The sky tint as a linear factor per channel.
+    pub fn sky_tint(&self) -> [f32; 3] {
+        color_scaled(self.sky_tint.0, self.sky_tint.1)
     }
 
     /// Adds a point light and returns its id.

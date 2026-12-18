@@ -1,0 +1,60 @@
+// The look of the frame (3D-3 C5) in every colour program: distance fog as the CPU renderer's shade.rs (fog_blend,
+// fog_factor), the colour grade of knorke_scene3d::look (Look::grade), and for the background the sky gradient
+// (Look::sky) and the sky tint. The grade is linear in the colour, so grading every layer before the target blends
+// it equals the CPU's grade of the blended pixel. Define SCENE3D_LOOK as the program's uniform slot first.
+#ifndef KNORKE_SCENE3D_LOOK_HLSLI
+#define KNORKE_SCENE3D_LOOK_HLSLI
+
+// `LookUniform` of knorke-render3d (look.rs).
+cbuffer Look : register(SCENE3D_LOOK, space3)
+{
+    float4 FogColor;  // linear rgb; w: 1 = fog on
+    float4 Fog;       // start, end, min (clamped to 0..1), near plane
+    float4 GradeTint; // factor per channel; w: saturation
+    float4 Sky;       // zenith linear rgb; w: sine of the gradient height, 0 = no gradient
+    float4 SkyTint;   // linear rgb
+    float4 Luma;      // LUMA_709
+    uint4 LookOn;     // x: grade on, y: sky tint on (lighting)
+};
+
+// The view depth of a fragment: depth is near / z (reverse-Z).
+float ViewDepth(float4 position)
+{
+    precise float z = Fog.w / position.z;
+    return z;
+}
+
+// shade.rs fog_blend for active fog: 1 = no fog.
+float FogBlend(float z)
+{
+    precise float t = saturate((z - Fog.x) / (Fog.y - Fog.x));
+    precise float f = 1.0 - t * (1.0 - Fog.z);
+    return f;
+}
+
+// shade.rs fog_factor: 1 without fog.
+float FogFactor(float z)
+{
+    return FogColor.w != 0.0 ? FogBlend(z) : 1.0;
+}
+
+// A finished (pre-lit) colour at view depth z under fog: surface_h for pre-lit samples.
+float3 Fogged(float3 c, float z)
+{
+    float f = FogFactor(z);
+    precise float3 o = c * f + FogColor.rgb * (1.0 - f);
+    return o;
+}
+
+// Look::grade: saturation around the luma, then the factor.
+float3 Grade(float3 c)
+{
+    if (LookOn.x == 0u) {
+        return c;
+    }
+    precise float y = c.r * Luma.x + c.g * Luma.y + c.b * Luma.z;
+    precise float3 o = (y + (c - y) * GradeTint.w) * GradeTint.rgb;
+    return o;
+}
+
+#endif

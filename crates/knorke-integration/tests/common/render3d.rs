@@ -12,7 +12,7 @@ use knorke_gpu::{CommandBuffer, Gpu, Texture};
 use knorke_integration::pixel::LitRenderer;
 use knorke_math::linear_to_srgb;
 use knorke_render::renderer::Options;
-use knorke_render3d::{Frame3d, Options3d, Renderer3d};
+use knorke_render3d::{Fog, Frame3d, Options3d, Renderer3d};
 
 /// The GPU settings of the CPU's `options` (those the GPU has so far).
 pub(crate) fn options3d(o: &Options) -> Options3d {
@@ -25,12 +25,18 @@ pub(crate) fn options3d(o: &Options) -> Options3d {
         lod_bias: o.lod_bias,
         lod_dither: o.lod_dither,
         face_lod: o.face_lod,
+        fog: Fog {
+            start: o.fog_start,
+            end: o.fog_end,
+            min: o.fog_min,
+            color: o.fog_color,
+        },
         ..Options3d::default()
     }
 }
 
-/// The GPU settings of a lit renderer: its renderer's, with the sun shadow box as the light
-/// pass gets it (`light_frame` sets `shadow_half` from the renderer).
+/// The GPU settings of a lit renderer: its renderer's with its sky gradient and grade, and the
+/// sun shadow box as the light pass gets it (`light_frame` sets `shadow_half` from the renderer).
 pub(crate) fn lit_options3d(r: &LitRenderer) -> Options3d {
     let o = &r.options;
     Options3d {
@@ -41,6 +47,7 @@ pub(crate) fn lit_options3d(r: &LitRenderer) -> Options3d {
         shadow_soft: o.shadow_soft,
         point_shadow_soft: o.point_shadow_soft,
         shadow_stipple: o.shadow_stipple,
+        look: r.look(),
         ..options3d(&o.render())
     }
 }
