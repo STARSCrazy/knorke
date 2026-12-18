@@ -1,0 +1,161 @@
+//! The frame's light without shadows (3D-3 C1): the light table the surface programs read and
+//! the light of particles, both from the scene's [`Lights`] as the CPU light computes them.
+//!
+//! Point lights are picked by `Lights::frame_lights` (the CPU's pick and flicker). The CPU picks
+//! among the lights that reach its drawn samples; the GPU does not know them before drawing and
+//! takes every light, nearest to the eye first. The same lights reach the picture unless more
+//! than [`MAX_LIGHTS`] are in range: a light the CPU leaves out reaches no drawn sample.
+
+use knorke_math::{Vec3, Vec3Ext};
+use knorke_scene3d::light::{
+    Lights, MAX_LIGHTS, color_scaled, light_point, point_base, step_light,
+};
+use knorke_scene3d::particles::{PARTICLE_EMISSIVE, Particle};
+
+use crate::view::ViewUniform;
+
+/// Rows of [`LightUniform`] before the point lights.
+const HEAD: usize = 9;
+
+/// Fragment uniform of the lit surface programs (`scene3d_light.hlsli`), `float4` rows: eye,
+/// right, up, forward, projection (as [`ViewUniform`], for the world position of a pixel);
+/// ambient (rgb, w = 1 lighting on); sun direction (normalized, w = 1 sun on); sun colour times
+/// strength; (point light count, light levels) as bits; per point light (position, radius) and
+/// (colour times flickered strength, 0).
+pub type LightUniform = [[f32; 4]; HEAD + 2 * MAX_LIGHTS];
+
+/// The table before the first frame.
+pub(crate) const NO_LIGHT: LightUniform = [[0.0; 4]; HEAD + 2 * MAX_LIGHTS];
+
+/// The light of one frame.
+#[derive(Clone, Debug)]
+pub struct FrameLight {
+    /// What the surface programs read.
+    pub uniform: LightUniform,
+    picked: [(u32, [f32; 3]); MAX_LIGHTS],
+    count: usize,
+    /// Ambient and sun for points lit as a whole.
+    base: [f32; 3],
+    levels: u32,
+    on: bool,
+}
+
+impl FrameLight {
+    /// The light of a frame seen through `view` at `time`; `lighting` false = the unlit picture
+    /// (light levels still step the draw light, as on the CPU).
+    pub fn new(
+        lights: &Lights,
+        view: &ViewUniform,
+        time: f64,
+        lighting: bool,
+        levels: u32,
+    ) -> Self {
+        let mut uniform = NO_LIGHT;
+        uniform[..5].copy_from_slice(&view[..5]);
+        let mut picked = [(0, [0.0; 3]); MAX_LIGHTS];
+        let mut count = 0;
+        if lighting {
+            let eye = Vec3::new(view[0][0], view[0][1], view[0][2]);
+            let (lo, hi) = (Vec3::splat(f32::NEG_INFINITY), Vec3::splat(f32::INFINITY));
+            count = lights.frame_lights(lo, hi, eye, time, &mut picked);
+            let a = color_scaled(lights.ambient.0, lights.ambient.1);
+            uniform[5] = [a[0], a[1], a[2], 1.0];
+            if let Some(sun) = lights.sun.filter(|s| s.strength > 0.0) {
+                let d = sun.dir.normalized();
+                let c = color_scaled(sun.color, sun.strength);
+                uniform[6] = [d.x, d.y, d.z, 1.0];
+                uniform[7] = [c[0], c[1], c[2], 0.0];
+            }
+            for (k, (id, c)) in picked[..count].iter().enumerate() {
+                if let Some(l) = lights.get(*id) {
+                    uniform[HEAD + 2 * k] = [l.pos.x, l.pos.y, l.pos.z, l.radius];
+                    uniform[HEAD + 2 * k + 1] = [c[0], c[1], c[2], 0.0];
+                }
+            }
+        }
+        let bits = |v: u32| f32::from_bits(v);
+        uniform[8] = [bits(count as u32), bits(levels), 0.0, 0.0];
+        Self {
+            uniform,
+            picked,
+            count,
+            base: point_base(lights.ambient, lights.sun),
+            levels,
+            on: lighting,
+        }
+    }
+
+    /// The linear tint of particle `p` with its colour `tint`: lit ones (lighting on, not
+    /// emissive) times their light (`LightScene::light_points`), stepped and clamped as the CPU
+    /// renderer's `light_particles`; the others keep their colour.
+    pub fn particle(&self, lights: &Lights, p: &Particle, tint: [f32; 3]) -> [f32; 3] {
+        if !self.on || p.flags & PARTICLE_EMISSIVE != 0 {
+            return tint;
+        }
+        let picked = self.picked[..self.count]
+            .iter()
+            .filter_map(|&(id, c)| lights.get(id).map(|l| (l, c)));
+        let l = step_light(light_point(self.base, picked, p.position), self.levels);
+        std::array::from_fn(|k| tint[k] * l[k].clamp(0.0, 1.0))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use knorke_math::Srgba8;
+    use knorke_scene3d::light::{PointLight, Sun};
+
+    #[test]
+    fn table_holds_ambient_sun_and_flickered_lights() {
+        let mut lights = Lights::new();
+        lights.ambient = (Srgba8::WHITE, 0.25);
+        lights.sun = Some(Sun {
+            dir: Vec3::new(0.0, -2.0, 0.0),
+            color: Srgba8::WHITE,
+            strength: 0.5,
+            shadows: false,
+        });
+        let torch = PointLight {
+            pos: Vec3::new(1.0, 1.0, 1.0),
+            color: Srgba8::WHITE,
+            strength: 1.0,
+            radius: 3.0,
+            flicker: 0.5,
+            seed: 4,
+            shadows: false,
+        };
+        lights.create(torch);
+        let view = [[0.0; 4]; 6];
+        let off = FrameLight::new(&lights, &view, 0.7, false, 3);
+        assert_eq!(off.uniform[5][3], 0.0, "lighting off");
+        assert_eq!(
+            off.uniform[8][1].to_bits(),
+            3,
+            "levels step the unlit light too"
+        );
+        let f = FrameLight::new(&lights, &view, 0.7, true, 0);
+        assert_eq!(f.uniform[5], [0.25, 0.25, 0.25, 1.0]);
+        assert_eq!(f.uniform[6], [0.0, -1.0, 0.0, 1.0]);
+        assert_eq!(f.uniform[8][0].to_bits(), 1);
+        let c = knorke_scene3d::light::frame_color(&torch, 0.7).unwrap();
+        assert_eq!(f.uniform[HEAD + 1], [c[0], c[1], c[2], 0.0]);
+        // a particle at the light: ambient + sun from above + the full light, clamped to 1
+        let p = Particle {
+            position: torch.pos,
+            size: 0.1,
+            color: Srgba8::WHITE,
+            texture: -1,
+            flags: 0,
+            alpha: 1.0,
+        };
+        let lit = f.particle(&lights, &p, [0.5, 0.5, 0.5]);
+        let want = (0.25 + 0.5 + c[0]).clamp(0.0, 1.0) * 0.5;
+        assert!((lit[0] - want).abs() < 1e-6, "{lit:?} {want}");
+        let glow = Particle {
+            flags: PARTICLE_EMISSIVE,
+            ..p
+        };
+        assert_eq!(f.particle(&lights, &glow, [0.5; 3]), [0.5; 3]);
+    }
+}

@@ -2,10 +2,17 @@
 //! formulas and the pick of the point lights a frame uses. The CPU light (`knorke-lighting`) and
 //! the GPU light read the same definitions, so the same scene lights the same way.
 //!
-//! Origin: moved out of `knorke-lighting` (`model.rs`, `LightScene::pick_lights`), there from
-//! pixelraum `src/light.rs` @ 81927d8 (same author, MIT OR Apache-2.0, ADR 0013).
+//! The scene's lights are [`Lights`] (`Scene3d::lights`, 3D-3 C1): sun, ambient light and point
+//! lights by stable id. Both renderers read them: the CPU light mirrors them into its
+//! `LightScene`, the GPU renderer builds its light table from them.
+//!
+//! Origin: moved out of `knorke-lighting` (`model.rs`, `LightScene::pick_lights`,
+//! `LightScene::light_points`) and `knorke-render` (`step_light`), there from pixelraum
+//! `src/light.rs` and `src/renderer/mod.rs` @ 81927d8 (same author, MIT OR Apache-2.0, ADR 0013).
 
-use knorke_math::{Srgba8, Vec3};
+use std::collections::BTreeMap;
+
+use knorke_math::{Srgba8, Vec3, Vec3Ext};
 
 /// Maximum number of point lights used in one frame (the nearest visible ones).
 pub const MAX_LIGHTS: usize = 16;
@@ -85,6 +92,150 @@ pub fn noise(time: f64, seed: u32) -> f32 {
 /// Strength of a point light at `time` (seconds), flicker applied.
 pub fn flickered_strength(l: &PointLight, time: f64) -> f32 {
     l.strength * (1.0 - l.flicker.clamp(0.0, 1.0) * noise(time, l.seed))
+}
+
+/// Colour times flickered strength of a point light at `time`; None when the flicker leaves no
+/// light (strength 0 or less), so the light takes no part in the frame.
+pub fn frame_color(l: &PointLight, time: f64) -> Option<[f32; 3]> {
+    let strength = flickered_strength(l, time);
+    (strength > 0.0).then(|| color_scaled(l.color, strength))
+}
+
+/// Light of points lit as a whole (particles) before the point lights: ambient plus the sun as
+/// for an upward-facing surface, without shadow.
+pub fn point_base(ambient: (Srgba8, f32), sun: Option<Sun>) -> [f32; 3] {
+    let mut l = color_scaled(ambient.0, ambient.1);
+    if let Some(sun) = sun.filter(|s| s.strength > 0.0) {
+        let lam = (-sun.dir.normalized().y).max(0.0);
+        let c = color_scaled(sun.color, sun.strength).map(|c| c * lam);
+        for (l, c) in l.iter_mut().zip(c) {
+            *l += c;
+        }
+    }
+    l
+}
+
+/// Light at `p` lit as a whole: `base` ([`point_base`]) plus each of the frame's point lights
+/// (light, colour times flickered strength) with its falloff, as if facing it, without shadow.
+pub fn light_point<'a>(
+    base: [f32; 3],
+    lights: impl IntoIterator<Item = (&'a PointLight, [f32; 3])>,
+    p: Vec3,
+) -> [f32; 3] {
+    let mut l = base;
+    for (light, c) in lights {
+        let fall = falloff((light.pos - p).length(), light.radius);
+        if fall > 0.0 {
+            for (l, c) in l.iter_mut().zip(c) {
+                *l += c * fall;
+            }
+        }
+    }
+    l
+}
+
+/// Steps the light to `levels` steps by its strongest channel, keeping the hue (toon look);
+/// 0 levels = unchanged.
+pub fn step_light(l: [f32; 3], levels: u32) -> [f32; 3] {
+    if levels == 0 {
+        return l;
+    }
+    let m = l[0].max(l[1]).max(l[2]);
+    if !(m > 0.0) {
+        return [0.0; 3];
+    }
+    let n = levels as f32;
+    let s = (m * n).round() / n / m;
+    l.map(|v| v * s)
+}
+
+/// The lights of a scene: sun, ambient light and persistent point lights by id.
+///
+/// Ids are never reused (counted from 0, as `LightScene::create_light`), so a light keeps its id
+/// and with it its place in the pick ([`pick_lights`] breaks ties by id).
+#[derive(Clone, Debug)]
+pub struct Lights {
+    /// The sun, if any.
+    pub sun: Option<Sun>,
+    /// Ambient light colour (alpha ignored) and strength.
+    pub ambient: (Srgba8, f32),
+    points: BTreeMap<u32, PointLight>,
+    next_id: u32,
+}
+
+impl Default for Lights {
+    fn default() -> Self {
+        Self {
+            sun: None,
+            ambient: (Srgba8::WHITE, 0.0),
+            points: BTreeMap::new(),
+            next_id: 0,
+        }
+    }
+}
+
+impl Lights {
+    /// No sun, no ambient light, no point lights.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Adds a point light and returns its id.
+    pub fn create(&mut self, l: PointLight) -> u32 {
+        let id = self.next_id;
+        self.next_id = id.wrapping_add(1);
+        self.points.insert(id, l);
+        id
+    }
+
+    /// Changes a light; false for an unknown or destroyed id.
+    pub fn set(&mut self, id: u32, l: PointLight) -> bool {
+        match self.points.get_mut(&id) {
+            Some(p) => {
+                *p = l;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Removes a light; false for an unknown or destroyed id.
+    pub fn destroy(&mut self, id: u32) -> bool {
+        self.points.remove(&id).is_some()
+    }
+
+    /// Light `id`, if it exists.
+    pub fn get(&self, id: u32) -> Option<&PointLight> {
+        self.points.get(&id)
+    }
+
+    /// The point lights in id order.
+    pub fn iter(&self) -> impl Iterator<Item = (u32, &PointLight)> {
+        self.points.iter().map(|(&id, l)| (id, l))
+    }
+
+    /// The point lights of a frame at `time`, as the CPU light picks them ([`pick_lights`] over
+    /// the box `(lo, hi)`, then [`frame_color`]): (id, colour times flickered strength) in id
+    /// order, written to `out`. Returns how many. No allocation.
+    pub fn frame_lights(
+        &self,
+        lo: Vec3,
+        hi: Vec3,
+        eye: Vec3,
+        time: f64,
+        out: &mut [(u32, [f32; 3]); MAX_LIGHTS],
+    ) -> usize {
+        let mut ids = [0; MAX_LIGHTS];
+        let n = pick_lights(self.iter(), lo, hi, eye, &mut ids);
+        let mut count = 0;
+        for id in &ids[..n] {
+            if let Some(c) = self.points.get(id).and_then(|l| frame_color(l, time)) {
+                out[count] = (*id, c);
+                count += 1;
+            }
+        }
+        count
+    }
 }
 
 /// The point lights a frame uses: those that reach the visible box `(lo, hi)`, at most
@@ -197,5 +348,43 @@ mod tests {
         );
         assert_eq!(n, MAX_LIGHTS);
         assert_eq!(out, std::array::from_fn(|i| i as u32));
+    }
+
+    #[test]
+    fn lights_keep_their_ids_and_skip_dark_flicker() {
+        let torch = |x: f32, flicker: f32| PointLight {
+            pos: Vec3::new(x, 0.0, 0.0),
+            color: Srgba8::WHITE,
+            strength: 1.0,
+            radius: 10.0,
+            flicker,
+            seed: 1,
+            shadows: false,
+        };
+        let mut ls = Lights::new();
+        let a = ls.create(torch(1.0, 0.0));
+        let b = ls.create(torch(2.0, 0.0));
+        assert!(ls.destroy(a));
+        let c = ls.create(torch(3.0, 0.0));
+        assert_eq!((b, c), (1, 2), "ids are never reused");
+        assert!(!ls.set(a, torch(0.0, 0.0)));
+        // a light without strength after flicker takes no part
+        let (lo, hi) = (Vec3::splat(-100.0), Vec3::splat(100.0));
+        let mut out = [(0, [0.0; 3]); MAX_LIGHTS];
+        assert_eq!(ls.frame_lights(lo, hi, Vec3::ZERO, 0.0, &mut out), 2);
+        assert_eq!(out[..2].iter().map(|o| o.0).collect::<Vec<_>>(), [1, 2]);
+        let mut dark = torch(2.0, 0.5);
+        dark.strength = 0.0;
+        assert!(ls.set(b, dark));
+        assert_eq!(ls.frame_lights(lo, hi, Vec3::ZERO, 0.0, &mut out), 1);
+        assert_eq!(out[0].0, 2);
+    }
+
+    #[test]
+    fn step_light_keeps_the_hue() {
+        assert_eq!(step_light([0.3, 0.2, 0.1], 0), [0.3, 0.2, 0.1]);
+        assert_eq!(step_light([0.0, -1.0, 0.0], 4), [0.0; 3]);
+        let l = step_light([0.6, 0.3, 0.0], 4);
+        assert!((l[0] - 0.5).abs() < 1e-6 && (l[1] - 0.25).abs() < 1e-6);
     }
 }

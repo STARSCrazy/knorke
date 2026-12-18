@@ -2,7 +2,8 @@
 //! the steady state: once warm, `Renderer3d::prepare` and `record` of a scene that did not change
 //! make no Rust allocation (ADR 0006), also while the frame time moves animation, scroll and the
 //! particles of an emitter (whose count changes a little from frame to frame), and with
-//! transparent quads, sprites, meshes and particles sorted every frame (C6).
+//! transparent quads, sprites, meshes and particles sorted every frame (C6), and lit by a sun
+//! and flickering point lights (3D-3 C1: the light table is built every frame).
 //! Command buffer acquire and submit are the host's and stay outside.
 //!
 //! Needs the feature `gpu` of this crate, a Vulkan device and the shader pack of
@@ -18,6 +19,7 @@ use knorke_gpu::sys::gpu::{
     SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
 };
 use knorke_gpu::test_support::{texture, with_shader_packs};
+use knorke_integration::pixel::prelude::{PointLight, Sun};
 use knorke_math::Srgba8;
 use knorke_render::camera::View;
 use knorke_render::particles::{EMIT_SNOW, EMIT_SPARKS, Emitter};
@@ -76,6 +78,24 @@ fn steady_state_render3d_allocates_nothing() {
             }
         }
         let grid = scene.grids.insert(SceneGrid::new(g));
+        scene.lights.ambient = (Srgba8::WHITE, 0.2);
+        scene.lights.sun = Some(Sun {
+            dir: Vec3::new(0.3, -1.0, 0.2),
+            color: Srgba8::WHITE,
+            strength: 0.7,
+            shadows: false,
+        });
+        for k in 0..3 {
+            scene.lights.create(PointLight {
+                pos: Vec3::new(4.0 + k as f32, 0.6, 5.0),
+                color: Srgba8::rgb(0xff, 0xc0, 0x80),
+                strength: 1.2,
+                radius: 3.0,
+                flicker: 0.5,
+                seed: k,
+                shadows: false,
+            });
+        }
         let v = |x, y, z| Vertex {
             x,
             y,
@@ -148,10 +168,13 @@ fn steady_state_render3d_allocates_nothing() {
                     list: &list,
                     view: View::new(&cam, 64, 48, 0.0),
                     time,
-                    // texture LOD reads the textures' far levels in the shader: nothing per frame
+                    // texture LOD reads the textures' far levels in the shader, the light table is a uniform:
+                    // nothing per frame
                     options: Options3d {
                         texture_lod: true,
                         face_lod: true,
+                        lighting: true,
+                        light_levels: 6,
                         ..Options3d::default()
                     },
                 };

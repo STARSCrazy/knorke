@@ -1,5 +1,5 @@
 //! The scene both 3D renderers read (3D-1 C5b): textures, grid rooms with their caches,
-//! meshes and backdrops, addressed by `Handle`. A frame is a [`DrawList`] over the scene.
+//! meshes, backdrops, emitters and lights, addressed by `Handle`. A frame is a [`DrawList`] over the scene.
 //!
 //! Order: the host changes the scene, calls [`Scene3d::prepare`] (the sync point, ADR 0008),
 //! then hands `&Scene3d` and the frame's [`DrawList`] to a renderer. The list order is binding:
@@ -12,6 +12,7 @@ use knorke_types::{Handle, Slots};
 use crate::backdrop::Backdrops;
 use crate::grid::GridMap;
 use crate::grid_mesh::GridMesh;
+use crate::light::Lights;
 use crate::mesh::{Mesh, MeshDraw};
 use crate::particles::Emitters;
 use crate::sprite::Sprite;
@@ -40,7 +41,7 @@ impl SceneGrid {
     }
 }
 
-/// Textures, grids, meshes and backdrops of one 3D scene.
+/// Textures, grids, meshes, backdrops, emitters and lights of one 3D scene.
 #[derive(Default)]
 pub struct Scene3d {
     /// Texture store (ids are `i32`, as in the draw parameters).
@@ -53,6 +54,8 @@ pub struct Scene3d {
     pub backdrops: Backdrops,
     /// Persistent particle emitters, drawn by [`DrawItem::Emitters`].
     pub emitters: Emitters,
+    /// Sun, ambient light and point lights; used by renderers with lighting on.
+    pub lights: Lights,
 }
 
 impl Scene3d {

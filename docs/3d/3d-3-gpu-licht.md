@@ -1,6 +1,6 @@
 # Schritt 3D-3: GPU-Licht in `knorke-render3d`
 
-Stand: 2026-12-18 (E1–E5 entschieden nach den Empfehlungen, Manuel 2026-12-18; ADR 0021 Schnitt 3D-3) · Bezug: ADR 0021, ADR 0013, ADR 0014, ADR 0002, `docs/3d/3d-2-gpu-raster.md`, Plan 17.14
+Stand: 2026-12-18 (E1–E5 entschieden nach den Empfehlungen, Manuel 2026-12-18; ADR 0021 Schnitt 3D-3; C0 und C1 erledigt) · Bezug: ADR 0021, ADR 0013, ADR 0014, ADR 0002, `docs/3d/3d-2-gpu-raster.md`, Plan 17.14
 
 ## Befunde
 
@@ -135,3 +135,29 @@ ADR 0021 nennt „physikalisch plausible Materialien“. Die CPU hat keine.
 - Globale Beleuchtung, Spiegelungen, SSAO
 - OIT, Compute, MSL
 - Palette und Konturen in `knorke-post` für 2D
+
+## Umsetzung (C1, 2026-12-18)
+
+- **`Scene3d::lights`** (`knorke_scene3d::Lights`): Sonne, Umgebungslicht und Punktlichter nach ID. Die IDs zählen ab 0 und werden nie wiederverwendet, wie bei `LightScene::create_light`. Damit gelten dieselbe Auswahl und derselbe Gleichstand nach ID.
+- **Eine Quelle für beide Renderer:** `LitRenderer` legt seine Lichter jetzt in der Szene seines Renderers ab. `set_sun`, `set_ambient`, `create_light`, `set_light`, `destroy_light` und `light` leiten dorthin weiter, wie in 3D-2 die Backdrops und Emitter. Vor jedem Licht-Pass übernimmt `LightScene::sync` die Lichter mit ihren IDs. Die Schattenkarten bleibender Lichter bleiben erhalten, neu alloziert wird nur für neue Lichter. Die GPU liest dieselbe Szene. Die Himmelstönung (`set_sky_tint`) bleibt bis C5 in `LightScene`.
+- **Gemeinsame Formeln in `knorke-scene3d`:** `frame_color` (Farbe × geflackerte Stärke), `Lights::frame_lights` (Auswahl und Flackern), `point_base` und `light_point` (Licht eines Partikels), `step_light` (Lichtstufen, aus `knorke-render` verschoben). `LightScene::pick_lights` und `light_points` rechnen damit, die Rechenschritte sind dieselben. Alle CPU-Goldens bleiben bitgleich, in Debug und Release.
+- **Lichttabelle** (`knorke_render3d::FrameLight`): Die CPU baut sie pro Frame. Sie enthält Kamera, Umgebung, normierte Sonnenrichtung, Sonnenfarbe × Stärke, Anzahl und Lichtstufen, dazu je Punktlicht Position, Radius und Farbe × geflackerte Stärke. Sie geht als Fragment-Uniform an die Flächenprogramme, 640 Byte, ohne Puffer und ohne Copy-Pass.
+- **Shader** `scene3d_light.hlsli` (`SurfaceLight`) für `scene3d_surface` und `scene3d_blend`:
+  - Der Weltpunkt wird wie bei `world_pos` der CPU gerechnet: Strahl durch die Pixelmitte bis zur Tiefe near/depth.
+  - Die Normale wird zum Auge gedreht.
+  - Sonne und Punktlichter nach Lambert, Punktlichter mit `falloff`. Billboards haben n·l = 1 für Punktlichter.
+  - Danach mal Zeichenlicht, Lichtstufen, Klemmen.
+  - Ohne Licht bleibt der unbeleuchtete Faktor, jetzt mit Lichtstufen wie auf der CPU.
+  - Additives bleibt unbeleuchtet.
+- **Normalen auf der GPU:** `GridQuad` hat ein siebtes `float4` (Vorderseiten-Normale, 1 = Billboard). Mesh-Vertices tragen die gecachte Flächennormale ihres Dreiecks im freien Teil des zweiten `float4`.
+- **Partikel:** Die CPU rechnet ein Licht pro Teilchen (`FrameLight::particle`, wie `light_points` und `light_particles`) und multipliziert es in die Tönung. Leuchtende Partikel (`PARTICLE_EMISSIVE`) behalten ihre Farbe.
+- **Abweichung von der CPU:** Die CPU wählt unter den Lichtern, die ihre gezeichneten Samples erreichen. Die GPU kennt diese Samples vor dem Zeichnen nicht und nimmt alle Lichter, die 16 dem Auge nächsten. Das Bild ist dasselbe, solange höchstens 16 Lichter in Reichweite sind. Ein Licht, das die CPU auslässt, erreicht kein gezeichnetes Sample.
+- **Abweichung vom Plan:** Die Lichttabelle ist ein Uniform statt eines hochgeladenen Puffers (Pipeline Schritt 1). Bei 16 Lichtern ist das kleiner und einfacher.
+- **Prüfung** (RX 6700 XT, Windows 11, Vulkan und D3D12 gleich, 2026-12-18):
+  - **Vergleichstest** `light_matches_the_cpu`: die Vergleichsszene aus 3D-2 mit Umgebung, schräger Sonne und fünf Punktlichtern, darunter zwei flackernde zur festen Zeit, eines, das übersteuert, und eine ID-Lücke. Mit Glas, Alpha- und additiven Sprites und Meshes, Billboards, Schnee, Funken und Rauch. Sechs Kameras, je glatt und mit vier Lichtstufen. Ausreißer über ±2 höchstens 51 von 16 000 Pixeln (0,32 %, look_up_turn), unbeleuchtet sind es dort 50. Das Licht selbst bringt also keine Ausreißer dazu.
+  - **Gegenprobe:** Dieselben Bilder ohne Licht auf der GPU liegen bei 6 bis 99 % Ausreißern.
+  - **Goldens:** `party_light_no_shadow` (8 Ausreißer, 0,05 %, größte Abweichung 18) und `campfire_sparks_smoke` (7, 0,04 %, 56) laufen jetzt auf der GPU. Die übrigen beleuchteten Goldens brauchen Schatten, Nebel, Palette oder Konturen.
+  - **`ParityBudget::LIT3D`** aus der Messung: Toleranz 2, 4000 ppm (0,4 %), wie `RASTER3D`. C2 bis C6 messen neu.
+  - **Ohne Allokation:** `no_alloc_render3d` zeichnet jetzt mit Sonne, drei flackernden Lichtern und sechs Lichtstufen. Der eingeschwungene Frame alloziert weiter nichts.
+- **Offen für C2:** Sonnenschatten. Die Sonne hat schon `shadows`, die GPU ignoriert es bis dahin. `sun_degenerate_*`, `sun_wall_shadow` und `ramp_lit` haben schattenwerfende Sonnen und bleiben bis dahin draußen. Die Schattenpässe brauchen dieselbe Sonnenbox um das Auge wie die CPU (`shadow_half`, das der Host aus `Renderer::shadow_half` setzt). `Options3d` hat dafür noch kein Feld.
+- **Nächster Schritt:** C2 – Sonnenschatten.

@@ -7,13 +7,15 @@
 //! are uploaded again only when their columns change ([`GridChunks`]) and the per-frame material
 //! table ([`materials`]). Feature `gpu` adds the passes on `knorke-gpu` (`Renderer3d`): grids,
 //! meshes, sprites and particles, opaque and transparent, the backdrop behind them
-//! ([`back_layers`]), with the CPU's texture LOD (3D-2 C3 to C7).
+//! ([`back_layers`]), with the CPU's texture LOD (3D-2 C3 to C7). Lit by the scene's lights
+//! without shadows (3D-3 C1): the frame's light table ([`FrameLight`]).
 //!
 //! Coordinate space: world space of `knorke-scene3d` (x east, y up, z south); the view uniform
 //! carries the camera basis, the shader maps world to view space itself.
 
 mod backdrop;
 mod grid_chunks;
+mod light;
 mod material;
 mod pool;
 #[cfg(feature = "gpu")]
@@ -22,6 +24,7 @@ mod view;
 
 pub use backdrop::{BackLayer, back_layers};
 pub use grid_chunks::{CHUNK, GridChunks, GridQuad, REPEAT, grid_quad};
+pub use light::{FrameLight, LightUniform};
 pub use material::{Material, materials};
 pub use pool::{TexInfo, TexelPool};
 #[cfg(feature = "gpu")]

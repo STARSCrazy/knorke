@@ -15,6 +15,8 @@ struct SurfaceOut
     // one level per face: |du| along the first edge, the edge length, the centre depth and the focal length;
     // edge length 0 = per pixel
     nointerpolation float4 face : TEXCOORD4;
+    // the light (3D-3 C1): front normal of the face, w = 1 for a billboard sprite
+    nointerpolation float4 normal : TEXCOORD5;
     float4 position : SV_Position;
 };
 

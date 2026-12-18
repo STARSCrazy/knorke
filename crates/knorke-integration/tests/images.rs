@@ -4328,7 +4328,8 @@ fn storey_gable_house() {
     );
 }
 
-/// The goldens without light, palette or outlines drawn by the GPU 3D renderer (plan 3D-2 C5).
+/// The goldens without palette, outlines or shadows drawn by the GPU 3D renderer (plan 3D-2 C5;
+/// the lit ones since 3D-3 C1, under `ParityBudget::LIT3D`).
 /// Each golden is rebuilt as the renderer's scene plus a `DrawList`; the CPU draws the list
 /// first and must give the golden exactly, so both renderers see the same frame. The GPU
 /// picture is read back and encoded on the CPU (the raster alone), and `plain_front` once more
@@ -4476,12 +4477,61 @@ mod gpu_goldens {
         v.push(("contour_floor_plain", W, floor(false, false)));
         v.push(("contour_floor_mask", W, floor(true, false)));
         v.push(("contour_floor_auto", W, floor(false, true)));
+        // light without shadows (3D-3 C1); the lights live in the renderer's scene
+        let mut s = courtyard(true);
+        s.renderer.options = lit_options();
+        s.renderer.set_ambient(Srgba8::rgb(0x80, 0x90, 0xb0), 0.2);
+        let p = yard_camera().position;
+        s.renderer.create_light(PointLight {
+            color: Srgba8::rgb(0xff, 0xff, 0xff),
+            strength: 1.0,
+            radius: 6.0,
+            ..torch([p.x, p.y, p.z], false)
+        });
+        v.push((
+            "party_light_no_shadow",
+            W,
+            vec![shot(s, false, yard_camera(), 0.0)],
+        ));
+        let mut s = courtyard(true);
+        s.renderer.create_emitter(emitter(
+            EMIT_SPARKS,
+            [4.5, 0.05, 5.5],
+            [0.4, 0.0, 0.4],
+            50.0,
+            Srgba8::rgb(0xff, 0xa0, 0x40),
+        ));
+        let mut smoke = emitter(
+            EMIT_SMOKE,
+            [4.5, 0.3, 5.5],
+            [0.3, 0.0, 0.3],
+            6.0,
+            Srgba8::rgb(0x70, 0x70, 0x70),
+        );
+        smoke.wind = [0.15, 0.0];
+        s.renderer.create_emitter(smoke);
+        s.renderer.create_light(torch([4.5, 0.4, 5.5], false));
+        s.renderer.options = lit_options();
+        s.renderer.set_ambient(Srgba8::rgb(0x80, 0x90, 0xb0), 0.15);
+        let cam = Camera {
+            position: Vec3::new(4.5, 1.0, 8.0),
+            pitch: -0.15,
+            ..yard_camera()
+        };
+        let mut fire = shot(s, false, cam, 2.4);
+        fire.list.push(DrawItem::Emitters(None));
+        v.push(("campfire_sparks_smoke", W, vec![fire]));
         v
     }
 
-    /// The GPU settings of the renderer's options (those that apply without light).
+    /// The goldens lit by the GPU light, compared under `ParityBudget::LIT3D`.
+    const LIT: [&str; 2] = ["party_light_no_shadow", "campfire_sparks_smoke"];
+
+    /// The GPU settings of the renderer's options (those the GPU has so far).
     fn options3d(o: &Options) -> Options3d {
         Options3d {
+            lighting: o.lighting,
+            light_levels: o.light_levels,
             background: o.background,
             draw_distance: o.draw_distance,
             texture_lod: o.texture_lod,
@@ -4578,7 +4628,13 @@ mod gpu_goldens {
 
     #[test]
     fn goldens_on_the_gpu() {
-        let budget = ParityBudget::RASTER3D;
+        let budget_of = |name: &str| {
+            if LIT.contains(&name) {
+                ParityBudget::LIT3D
+            } else {
+                ParityBudget::RASTER3D
+            }
+        };
         let runs = on_each_backend(|gpu, packs| {
             let mut reports: Vec<(&str, ParityReport)> = Vec::new();
             for (name, pw, shots) in goldens() {
@@ -4609,11 +4665,13 @@ mod gpu_goldens {
                     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
                     common::save_png(&dir.join(format!("r3d_{name}.png")), W, H, &got, 3);
                 }
+                let budget = budget_of(name);
                 let report = compare_rgba8(&got, &want, W as u32, H as u32, ignore(name), &budget);
                 reports.push((name, report.expect("same size")));
             }
             let post = post_chain(gpu, packs);
             let plain = common::golden("plain_front");
+            let budget = ParityBudget::RASTER3D;
             let report = compare_rgba8(&post, &plain, W as u32, H as u32, &[], &budget);
             reports.push(("plain_front (post)", report.expect("same size")));
             for (name, r) in &reports {
@@ -4621,13 +4679,13 @@ mod gpu_goldens {
             }
             reports
                 .into_iter()
-                .filter(|(_, r)| !r.within(&budget))
+                .filter(|(name, r)| !r.within(&budget_of(name)))
                 .map(|(name, r)| format!("{name}: {r:?}"))
                 .collect::<Vec<_>>()
         });
         assert!(!runs.is_empty() || !gpu_required(), "no backend ran");
         for (backend, over) in ["vulkan", "d3d12"].iter().zip(&runs) {
-            assert!(over.is_empty(), "{backend}: over RASTER3D: {over:#?}");
+            assert!(over.is_empty(), "{backend}: over budget: {over:#?}");
         }
     }
 }

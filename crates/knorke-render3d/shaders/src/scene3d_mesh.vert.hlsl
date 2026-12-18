@@ -7,7 +7,7 @@
 struct MeshVertex
 {
     float4 a; // x, y, z, u
-    float4 b; // v, unused
+    float4 b; // v, face normal xyz
 };
 
 STORAGE_BUFFER(MeshVertex, Vertices, t0, space0);
@@ -25,6 +25,7 @@ SurfaceOut main(uint vertexId : SV_VertexID)
     o.uv = uv;
     o.texture = asuint(Draw.w) | 0x80000000u;
     o.light = Draw.z;
+    o.normal = float4(v.b.yzw, 0.0);
     float3 p = ToView(v.a.xyz);
     o.near = Proj.w;
     o.face = float4(0.0, 0.0, 0.0, 0.0); // meshes pick per pixel, as the CPU's draw_tris

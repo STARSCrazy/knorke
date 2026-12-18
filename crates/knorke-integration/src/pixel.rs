@@ -351,7 +351,8 @@ impl LitRenderer {
         })
     }
 
-    /// The light scene.
+    /// The light scene. Sun, ambient light and point lights live in the renderer's scene
+    /// (`Scene3d::lights`, which the GPU renderer reads too) and are copied in at each `end`.
     pub fn lights(&self) -> &LightScene {
         &self.lights
     }
@@ -374,32 +375,32 @@ impl LitRenderer {
 
     /// Sets or removes the sun.
     pub fn set_sun(&mut self, s: Option<Sun>) {
-        self.lights.set_sun(s);
+        self.render.scene_mut().lights.sun = s;
     }
 
     /// Ambient light colour (alpha ignored) and strength.
     pub fn set_ambient(&mut self, color: Srgba8, strength: f32) {
-        self.lights.set_ambient(color, strength);
+        self.render.scene_mut().lights.ambient = (color, strength);
     }
 
     /// Creates a persistent point light; ids are never reused.
     pub fn create_light(&mut self, l: PointLight) -> u32 {
-        self.lights.create_light(l)
+        self.render.scene_mut().lights.create(l)
     }
 
     /// Changes a light; false for an unknown id.
     pub fn set_light(&mut self, id: u32, l: PointLight) -> bool {
-        self.lights.set_light(id, l)
+        self.render.scene_mut().lights.set(id, l)
     }
 
     /// Removes a light; false for an unknown id.
     pub fn destroy_light(&mut self, id: u32) -> bool {
-        self.lights.destroy_light(id)
+        self.render.scene_mut().lights.destroy(id)
     }
 
     /// Light `id`, if it exists.
     pub fn light(&self, id: u32) -> Option<&PointLight> {
-        self.lights.light_of(id)
+        self.render.scene().lights.get(id)
     }
 
     /// Starts a frame seen by `cam`.
@@ -432,6 +433,7 @@ impl LitRenderer {
             ..self.options.light()
         };
         let lighting = self.options.lighting;
+        self.lights.sync(&self.render.scene().lights);
         light_frame(&mut self.render, &mut self.lights, &mut self.buf, par);
         let st = self.lights.stats();
         (self.lights_used, self.rebuilt) = if lighting {
