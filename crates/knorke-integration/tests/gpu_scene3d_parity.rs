@@ -32,6 +32,8 @@
 //! the GPU shadow switched off must fail the budget, so the test sees a missing shadow. C3 lets
 //! three of the point lights cast too (cube faces, the billboards turned towards each); the same
 //! frames with only the GPU's point light shadows switched off must fail the budget as well.
+//! C5 gives the frames with light levels the look: fog, a sky gradient, sky tint, a colour grade
+//! and fogged backdrop layers; the same frames without each of them on the GPU must fail too.
 //!
 //! Needs a Vulkan device and the packs of `cargo xtask shaders`; skips without them (a failure
 //! with `KNORKE_REQUIRE_GPU=1`).
@@ -52,11 +54,11 @@ use knorke_render::particles::{EMIT_SMOKE, EMIT_SNOW, EMIT_SPARKS, Emitter};
 use knorke_render::renderer::Options;
 use knorke_render::texture::Texture;
 use knorke_render::{
-    BACKDROP_CLAMP_BOTTOM, BACKDROP_SPOT, BLEND_ADD, BLEND_ALPHA, BLEND_NONE, Backdrop, Camera,
-    DrawItem, DrawList, Mesh, MeshDraw, RendererCore, SPRITE_BILLBOARD, SPRITE_FLIP_X, Scene3d,
-    SceneGrid, Sprite, Vec3, Vertex,
+    BACKDROP_CLAMP_BOTTOM, BACKDROP_FOG, BACKDROP_SPOT, BLEND_ADD, BLEND_ALPHA, BLEND_NONE,
+    Backdrop, Camera, DrawItem, DrawList, Mesh, MeshDraw, RendererCore, SPRITE_BILLBOARD,
+    SPRITE_FLIP_X, Scene3d, SceneGrid, Sprite, Vec3, Vertex,
 };
-use knorke_render3d::{Frame3d, Options3d, Renderer3d};
+use knorke_render3d::{Fog, Frame3d, Options3d, Renderer3d};
 
 use common::render3d::{draw, encode, hdr_target, lit_options3d, options3d};
 
@@ -660,6 +662,38 @@ fn set_point_shadows(r: &mut LitRenderer, shadows: bool) {
     }
 }
 
+/// The look of the lit comparison's frames with light levels (3D-3 C5): distance fog, a sky
+/// gradient over a background of the fog colour (the legacy sky goes, so the background shows),
+/// sky tint, a colour grade, and fog on two backdrop layers; `on` false puts the plain look back.
+fn set_look(r: &mut LitRenderer, on: bool) {
+    let haze = Srgba8::rgb(0x50, 0x60, 0x78);
+    let (fog, sky_texture) = if on {
+        r.options.fog_start = 1.5;
+        r.options.fog_end = 7.0;
+        r.options.fog_min = 0.25;
+        r.options.fog_color = haze;
+        r.options.background = haze;
+        r.set_sky_gradient(Srgba8::rgb(0x20, 0x30, 0x80), 40.0);
+        r.set_grade(Srgba8::rgb(0xff, 0xe8, 0xd0), 0.9, 0.7);
+        r.set_sky_tint(Srgba8::rgb(0xc0, 0xa0, 0xff), 0.8);
+        (BACKDROP_FOG, -1)
+    } else {
+        r.set_sky_gradient(Srgba8::WHITE, 0.0);
+        r.set_grade(Srgba8::WHITE, 1.0, 1.0);
+        r.set_sky_tint(Srgba8::WHITE, 1.0);
+        (0, common::T_WALL)
+    };
+    let scene = r.scene_mut();
+    let b = &mut scene.backdrops;
+    b.set_sky(&scene.textures, sky_texture, 3.0);
+    // the band with holes and the door band blended by alpha
+    for id in [0, 1] {
+        let l = b.get(id).expect("a layer");
+        let flags = l.flags & !BACKDROP_FOG | fog;
+        assert!(b.set(&scene.textures, id, Backdrop { flags, ..l }));
+    }
+}
+
 fn add_lights(scene: &mut Scene3d) {
     let l = &mut scene.lights;
     l.ambient = (Srgba8::rgb(0x80, 0x90, 0xb0), 0.25);
@@ -724,6 +758,8 @@ fn light_matches_the_cpu() {
         // point lights' shadows, without the stippled see-through casters and (soft frames)
         // with hard edges
         let (mut unshadowed, mut no_points, mut no_stipple, mut hard) = (0, 0, 0, 0);
+        // and of the frames with the look drawn without fog, grade, sky gradient or sky tint
+        let (mut no_fog, mut no_grade, mut no_gradient, mut no_tint) = (0, 0, 0, 0);
         for shadows in [false, true] {
             set_sun_shadows(&mut r, shadows);
             set_point_shadows(&mut r, shadows);
@@ -738,6 +774,8 @@ fn light_matches_the_cpu() {
                     shadow_stipple: true,
                     ..pixel::Options::default()
                 };
+                // and the look (C5)
+                set_look(&mut r, levels > 0);
                 for (name, cam, time) in cameras() {
                     r.set_time(time);
                     r.begin(&cam);
@@ -821,6 +859,49 @@ fn light_matches_the_cpu() {
                         }
                         r.scene_mut().lights = lights;
                     }
+                    if levels > 0 {
+                        let full = lit_options3d(&r);
+                        let mut look = full.look;
+                        look.grade = None;
+                        let mut flat = full.look;
+                        flat.sky = None;
+                        for (options, count) in [
+                            (
+                                Options3d {
+                                    fog: Fog::default(),
+                                    ..full
+                                },
+                                &mut no_fog,
+                            ),
+                            (Options3d { look, ..full }, &mut no_grade),
+                            (Options3d { look: flat, ..full }, &mut no_gradient),
+                        ] {
+                            let frame = Frame3d {
+                                scene: r.scene(),
+                                list: &list,
+                                view: View::new(&cam, W, H, r.options.snap),
+                                time,
+                                options,
+                            };
+                            let bare = draw(gpu, &mut r3, &frame, &target);
+                            let report =
+                                compare_rgba8(&bare, &want, W as u32, H as u32, &[], &budget);
+                            *count += report.expect("same size").outliers;
+                        }
+                        let tint = r.scene().lights.sky_tint;
+                        r.scene_mut().lights.sky_tint = (Srgba8::WHITE, 1.0);
+                        let frame = Frame3d {
+                            scene: r.scene(),
+                            list: &list,
+                            view: View::new(&cam, W, H, r.options.snap),
+                            time,
+                            options: lit_options3d(&r),
+                        };
+                        let bare = draw(gpu, &mut r3, &frame, &target);
+                        let report = compare_rgba8(&bare, &want, W as u32, H as u32, &[], &budget);
+                        no_tint += report.expect("same size").outliers;
+                        r.scene_mut().lights.sky_tint = tint;
+                    }
                 }
             }
         }
@@ -831,19 +912,27 @@ fn light_matches_the_cpu() {
         eprintln!("without the GPU point light shadows: {no_points} outliers in all");
         eprintln!("without the GPU stipple: {no_stipple} outliers in all");
         eprintln!("hard instead of soft on the GPU: {hard} outliers in all");
+        eprintln!(
+            "without the GPU fog / grade / sky gradient / sky tint: {no_fog} / {no_grade} / \
+             {no_gradient} / {no_tint} outliers in all"
+        );
         let mut over = reports
             .into_iter()
             .filter(|(_, r)| !r.within(&budget))
             .map(|(name, r)| format!("{name}: {r:?}"))
             .collect::<Vec<_>>();
-        // twelve shadowed frames, six of them soft: without each part far more outliers than the
-        // budget allows in all of them
+        // twelve shadowed frames, six of them soft, twelve with the look: without each part far
+        // more outliers than the budget allows in all of them
         let per_frame = 16_000 * u64::from(budget.max_outlier_ppm) / 1_000_000;
         for (missing, n, frames) in [
             ("shadows", unshadowed, 12),
             ("point light shadows", no_points, 12),
             ("stipple", no_stipple, 12),
             ("soft edges", hard, 6),
+            ("fog", no_fog, 12),
+            ("grade", no_grade, 12),
+            ("sky gradient", no_gradient, 12),
+            ("sky tint", no_tint, 12),
         ] {
             if n < frames * per_frame {
                 over.push(format!("the missing {missing} went unseen: {n} outliers"));

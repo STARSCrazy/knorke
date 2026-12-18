@@ -140,7 +140,7 @@ pub fn light_frame(
             &mut buf.particles[..],
         );
     }
-    let sky_tint = lights.sky_tint();
+    let sky_tint = r.scene().lights.sky_tint();
     r.end_lit(
         FrameLight {
             samples: lights.light(),
@@ -370,9 +370,10 @@ impl LitRenderer {
         self.lights.set_time(t);
     }
 
-    /// Sky colour (alpha ignored) and strength (multiplies the sky with lighting).
+    /// Sky colour (alpha ignored) and strength (multiplies the sky with lighting); it lives in
+    /// the scene's lights, which the GPU renderer reads too.
     pub fn set_sky_tint(&mut self, color: Srgba8, strength: f32) {
-        self.lights.set_sky_tint(color, strength);
+        self.render.scene_mut().lights.sky_tint = (color, strength);
     }
 
     /// Sets or removes the sun.

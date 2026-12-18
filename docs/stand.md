@@ -360,3 +360,15 @@ Hardware: AMD Radeon RX 6700 XT, Windows 11. Backends: Vulkan (SPIR-V) und D3D12
 
 `LIT3D` aus der Messung auf Toleranz 2, 5000 ppm (0,5 %) angehoben (vorher 4000). CPU-Goldens bitgleich, `no_alloc_render3d` grün mit weichen Kanten und Stipple. Kosten grob gemessen als Wandzeit pro Frame (prepare bis submit und warten) der Vergleichsszene bei 1280×800: hart 3,5–5,5 ms, weich 4,6–7,4 ms (near_clip 4,0–4,4 gegen 6,0–6,5 ms), Streuung etwa 1 ms, keine GPU-Timestamps. Details: `docs/3d/3d-3-gpu-licht.md`, Abschnitt „Umsetzung (C4)“.
 
+## 3D-3 C5, 2026-12-18: Nebel, Himmel und Grading auf der GPU (Worktree `r3d-c5`)
+
+Hardware: AMD Radeon RX 6700 XT, Windows 11. Backends: Vulkan (SPIR-V) und D3D12 (DXIL), beide mit gleichen Zahlen. Release-Build. Gezählt sind Pixel über ±2 von 16 000 gegen die CPU.
+
+| Bild | Ausreißer | größte Abweichung |
+|---|---|---|
+| `doom_light` (Nebel, acht Lichtstufen, unbeleuchtet) | 12 (0,08 %) | 100 |
+| Vergleichsszene, zwölf Bilder mit Nebel, Verlauf, Tönung, Grading und Backdrop-Nebel | 0–66 (höchstens 0,41 %, look_up_turn weich mit Schatten) | 112 |
+| Gegenprobe: dieselben Bilder ohne GPU-Nebel / -Grading / -Verlauf / -Tönung | 66 731 / 190 529 / 28 952 / 57 148 zusammen | – |
+
+Grading pro Fragment (linear, also gleich dem Grading des fertigen Pixels), kein eigener Pass. `LIT3D` unverändert (Toleranz 2, 5000 ppm). CPU-Goldens bitgleich, `no_alloc_render3d` grün mit Nebel, Verlauf, Tönung und Grading. Details: `docs/3d/3d-3-gpu-licht.md`, Abschnitt „Umsetzung (C5)“.
+

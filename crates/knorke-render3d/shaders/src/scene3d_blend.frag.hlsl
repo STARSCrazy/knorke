@@ -1,11 +1,14 @@
 // Transparent surface colour (3D-2 C6), as the CPU's fragments blended in Renderer::end: the texel as
 // scene3d_surface reads it, its alpha StepAlpha(draw alpha, texel alpha) (0 draws nothing). Alpha mode mixes the
 // decoded texel times the light factor of scene3d_surface (pipeline SRC_ALPHA / ONE_MINUS_SRC_ALPHA); additive adds
-// the decoded texel times alpha and ignores light (pipeline ONE + ONE), as the CPU's blend_pixel.
+// the decoded texel times alpha and the fog factor and ignores light (pipeline ONE + ONE), as the CPU's blend_pixel.
+// Both are graded (C5): the grade is linear, so the target's blend gives the CPU's graded pixel.
 #define SCENE3D_FRAGMENT
 #define SCENE3D_SUN_SHADOW
 #include "scene3d.hlsli"
 #include "scene3d_texel.hlsli"
+#define SCENE3D_LOOK b2
+#include "scene3d_look.hlsli"
 #include "scene3d_light.hlsli"
 
 cbuffer BlendDraw : register(b0, space3)
@@ -25,7 +28,8 @@ float4 main(SurfaceOut i) : SV_Target0
         discard;
     }
     if (Blend.y != 0.0) {
-        return float4(Decoded(texel) * a, 1.0);
+        precise float fade = a * FogFactor(ViewDepth(i.position));
+        return float4(Grade(Decoded(texel) * fade), 1.0);
     }
-    return float4(Decoded(texel) * SurfaceLight(i.position, i.normal, i.axis, i.light), a);
+    return float4(Grade(SurfaceColor(Decoded(texel), i.position, i.normal, i.axis, i.light)), a);
 }

@@ -1,8 +1,11 @@
 // Opaque particle colour without light (3D-2 C4), as the CPU's draw_particle: the texel clamped to the texture
-// rectangle (a solid square without texture), alpha < 128 is a hole, the decoded texel times the particle's tint.
+// rectangle (a solid square without texture), alpha < 128 is a hole, the decoded texel times the particle's tint
+// (its light, 3D-3 C1), fogged as a pre-lit colour and graded (C5).
 #define SCENE3D_FRAGMENT
 #include "scene3d.hlsli"
 #include "scene3d_texel.hlsli"
+#define SCENE3D_LOOK b0
+#include "scene3d_look.hlsli"
 
 struct ParticleIn
 {
@@ -27,5 +30,5 @@ float4 main(ParticleIn i) : SV_Target0
         }
         c = Decoded(texel) * i.tint;
     }
-    return float4(c, 1.0);
+    return float4(Grade(Fogged(c, ViewDepth(i.position))), 1.0);
 }
