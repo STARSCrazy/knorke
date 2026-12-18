@@ -10,7 +10,7 @@ use crate::shadow::ShadowMap;
 // The sun, point lights and their formulas live in knorke-scene3d, shared with the GPU light (3D-3 E1).
 pub use knorke_scene3d::light::{
     Lights, MAX_LIGHTS, PointLight, Sun, color_scaled, falloff, flickered_strength, frame_color,
-    light_point, noise, pick_lights, point_base,
+    light_point, noise, pick_lights, point_base, slope_bias,
 };
 
 /// A world-space triangle that blocks light (recorded before view transform and clipping).
@@ -127,11 +127,6 @@ impl KeyHash {
         h ^= h >> 33;
         h
     }
-}
-
-/// Shadow bias for a surface: constant part plus a slope part that grows as the light grazes it.
-pub(crate) fn slope_bias(bias: f32, n_dot_l: f32) -> f32 {
-    bias + 2.0 * bias * (1.0 - n_dot_l.clamp(0.0, 1.0))
 }
 
 pub(crate) use knorke_math::{BAYER4, step_alpha};

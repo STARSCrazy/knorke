@@ -14,6 +14,7 @@ use crate::math::{Vec3, Vec3Ext};
 use crate::model::*;
 use crate::shadow::*;
 use crate::textures::{CasterTextures, Tex};
+use knorke_scene3d::light::sun_box;
 
 /// Shadow settings of the light pass.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -603,20 +604,10 @@ impl LightScene {
         billboards: &[BillboardCaster],
     ) -> Option<(usize, LightView)> {
         let sun = self.sun?;
-        if !sun.shadows || !(sun.strength > 0.0) || casters.is_empty() && billboards.is_empty() {
+        if casters.is_empty() && billboards.is_empty() {
             return None;
         }
-        let fwd = sun.dir.normalized();
-        if fwd.length() == 0.0 {
-            return None;
-        }
-        let (right, up) = basis(fwd);
-        let half = self.options.shadow_half;
-        let res = self.options.shadow_res.max(1);
-        let texel = 2.0 * half / res as f32;
-        let snap = |v: f32| (v / texel).round() * texel;
-        let origin = right * snap(eye.dot(right)) + up * snap(eye.dot(up));
-        // vertical range of everything that can block light, plus a margin
+        // vertical range of everything that can block light
         let (mut y0, mut y1) = (f32::INFINITY, f32::NEG_INFINITY);
         for c in casters {
             for p in &c.tri {
@@ -628,30 +619,18 @@ impl LightScene {
             y0 = y0.min(b.base.y);
             y1 = y1.max(b.base.y + b.height);
         }
-        let margin = 1.0;
-        let (y0, y1) = (y0 - margin, y1 + margin);
-        // depth range: corners of the box around the eye that holds all casters
-        let r = half * std::f32::consts::SQRT_2 + margin;
-        let (mut near, mut far) = (f32::INFINITY, f32::NEG_INFINITY);
-        for cx in [-r, r] {
-            for cy in [y0, y1] {
-                for cz in [-r, r] {
-                    let d = (Vec3::new(eye.x + cx, cy, eye.z + cz) - origin).dot(fwd);
-                    near = near.min(d);
-                    far = far.max(d);
-                }
-            }
-        }
+        let res = self.options.shadow_res.max(1);
+        let b = sun_box(&sun, eye, self.options.shadow_half, res, y0, y1)?;
         Some((
             res,
             LightView::Ortho {
-                origin,
-                right,
-                up,
-                fwd,
-                half,
-                near,
-                far,
+                origin: b.origin,
+                right: b.right,
+                up: b.up,
+                fwd: b.fwd,
+                half: b.half,
+                near: b.near,
+                far: b.far,
             },
         ))
     }

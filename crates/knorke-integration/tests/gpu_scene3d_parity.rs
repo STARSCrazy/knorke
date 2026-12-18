@@ -27,7 +27,9 @@
 //! 3D-3 C1 adds light without shadows (`light_matches_the_cpu`): the scene above lit by ambient
 //! light, a slanted sun and five point lights (two flickering, one clipping, an id gap), smooth
 //! and in four light levels, against the CPU light (`LitRenderer`, the lights in its scene), under
-//! `ParityBudget::LIT3D`.
+//! `ParityBudget::LIT3D`. C2 lets the sun cast its hard shadow (the walls, the pyramid, the sprites
+//! and the meshes on the floor), without stippled see-through casters (C4); the same frames with
+//! the GPU shadow switched off must fail the budget, so the test sees a missing shadow.
 //!
 //! Needs a Vulkan device and the packs of `cargo xtask shaders`; skips without them (a failure
 //! with `KNORKE_REQUIRE_GPU=1`).
@@ -54,7 +56,7 @@ use knorke_render::{
 };
 use knorke_render3d::{Frame3d, Options3d, Renderer3d};
 
-use common::render3d::{draw, encode, hdr_target, options3d};
+use common::render3d::{draw, encode, hdr_target, lit_options3d, options3d};
 
 const W: usize = common::W;
 const H: usize = common::H;
@@ -640,6 +642,12 @@ fn texture_lod_matches_the_cpu() {
 
 /// The lights of the lit comparison: ambient, a slanted sun and five point lights without
 /// shadows, two of them flickering, one strong enough to clip; a destroyed light leaves an id gap.
+/// Lets the scene's sun cast shadows or not.
+fn set_sun_shadows(r: &mut LitRenderer, shadows: bool) {
+    let lights = &mut r.scene_mut().lights;
+    lights.sun = lights.sun.map(|s| Sun { shadows, ..s });
+}
+
 fn add_lights(scene: &mut Scene3d) {
     let l = &mut scene.lights;
     l.ambient = (Srgba8::rgb(0x80, 0x90, 0xb0), 0.25);
@@ -700,46 +708,88 @@ fn light_matches_the_cpu() {
         let target = hdr_target(gpu, W, H);
         let mut r3 = Renderer3d::new(gpu, packs.clone()).expect("renderer");
         let mut reports: Vec<(String, ParityReport)> = Vec::new();
-        for levels in [0, 4] {
-            r.options = pixel::Options {
-                lighting: true,
-                light_levels: levels,
-                ..pixel::Options::default()
-            };
-            for (name, cam, time) in cameras() {
-                r.set_time(time);
-                r.begin(&cam);
-                r.draw_list(&list);
-                r.end();
-                assert_eq!(r.stats().shadow_maps_rebuilt, 0, "no shadows here");
-                let want = r.rgba().to_vec();
-                let frame = Frame3d {
-                    scene: r.scene(),
-                    list: &list,
-                    view: View::new(&cam, W, H, r.options.snap),
-                    time,
-                    options: options3d(&r.options.render()),
+        // outliers of the shadowed frames drawn on the GPU without the sun shadow
+        let mut unshadowed = 0;
+        for shadows in [false, true] {
+            set_sun_shadows(&mut r, shadows);
+            for levels in [0, 4] {
+                r.options = pixel::Options {
+                    lighting: true,
+                    light_levels: levels,
+                    // stippled shadows of see-through casters come with C4
+                    shadow_stipple: false,
+                    ..pixel::Options::default()
                 };
-                let got = draw(gpu, &mut r3, &frame, &target);
-                if std::env::var_os("KNORKE_SAVE").is_some() {
-                    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
-                    let file = |side: &str| format!("r3d_lit{levels}_{name}_{side}.png");
-                    common::save_png(&dir.join(file("gpu")), W, H, &got, 3);
-                    common::save_png(&dir.join(file("cpu")), W, H, &want, 3);
+                for (name, cam, time) in cameras() {
+                    r.set_time(time);
+                    r.begin(&cam);
+                    r.draw_list(&list);
+                    r.end();
+                    let rebuilt = r.stats().shadow_maps_rebuilt;
+                    assert_eq!(rebuilt > 0, shadows, "the CPU draws the sun map");
+                    let want = r.rgba().to_vec();
+                    let frame = Frame3d {
+                        scene: r.scene(),
+                        list: &list,
+                        view: View::new(&cam, W, H, r.options.snap),
+                        time,
+                        options: lit_options3d(&r),
+                    };
+                    let got = draw(gpu, &mut r3, &frame, &target);
+                    if std::env::var_os("KNORKE_SAVE").is_some() {
+                        let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+                        let file = |side: &str| {
+                            format!(
+                                "r3d_lit{levels}_{}{name}_{side}.png",
+                                ["", "sun_"][shadows as usize]
+                            )
+                        };
+                        common::save_png(&dir.join(file("gpu")), W, H, &got, 3);
+                        common::save_png(&dir.join(file("cpu")), W, H, &want, 3);
+                    }
+                    let report = compare_rgba8(&got, &want, W as u32, H as u32, &[], &budget);
+                    let shadow = ["", ", sun shadow"][shadows as usize];
+                    let label = format!("{name} (levels {levels}{shadow})");
+                    reports.push((label, report.expect("same size")));
+                    if shadows {
+                        assert_eq!(r3.stats().shadow_maps_rebuilt, 1, "{name}: a new box");
+                        let again = draw(gpu, &mut r3, &frame, &target);
+                        assert_eq!(r3.stats().shadow_maps_rebuilt, 0, "{name}: the map is kept");
+                        assert!(again == got, "{name}: the kept map draws the same");
+                        // the counter-check: the same frame without the GPU's sun shadow
+                        let lights = r.scene().lights.clone();
+                        set_sun_shadows(&mut r, false);
+                        let frame = Frame3d {
+                            scene: r.scene(),
+                            list: &list,
+                            view: View::new(&cam, W, H, r.options.snap),
+                            time,
+                            options: lit_options3d(&r),
+                        };
+                        let bare = draw(gpu, &mut r3, &frame, &target);
+                        r.scene_mut().lights = lights;
+                        let report = compare_rgba8(&bare, &want, W as u32, H as u32, &[], &budget);
+                        unshadowed += report.expect("same size").outliers;
+                    }
                 }
-                let report = compare_rgba8(&got, &want, W as u32, H as u32, &[], &budget);
-                let name = format!("{name} (levels {levels})");
-                reports.push((name, report.expect("same size")));
             }
         }
         for (name, r) in &reports {
             eprintln!("{}: {name}: {r:?}", gpu.device().adapter().driver);
         }
-        reports
+        eprintln!("without the GPU sun shadow: {unshadowed} outliers in all");
+        let mut over = reports
             .into_iter()
             .filter(|(_, r)| !r.within(&budget))
             .map(|(name, r)| format!("{name}: {r:?}"))
-            .collect::<Vec<_>>()
+            .collect::<Vec<_>>();
+        // twelve frames: without the shadow far more than the budget's 0.4 % of each
+        if unshadowed < 12 * 16_000 * 4 / 1000 {
+            over.push(format!(
+                "the missing shadow went unseen: {unshadowed} outliers"
+            ));
+        }
+        over
     });
     assert!(!runs.is_empty() || !gpu_required(), "no backend ran");
     for (backend, over) in ["vulkan", "d3d12"].iter().zip(&runs) {

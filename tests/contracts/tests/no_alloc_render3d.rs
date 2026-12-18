@@ -3,7 +3,8 @@
 //! make no Rust allocation (ADR 0006), also while the frame time moves animation, scroll and the
 //! particles of an emitter (whose count changes a little from frame to frame), and with
 //! transparent quads, sprites, meshes and particles sorted every frame (C6), and lit by a sun
-//! and flickering point lights (3D-3 C1: the light table is built every frame).
+//! and flickering point lights (3D-3 C1: the light table is built every frame). The sun casts its
+//! shadow (C2) and the eye moves a little every frame, so the sun map is rebuilt in every frame.
 //! Command buffer acquire and submit are the host's and stay outside.
 //!
 //! Needs the feature `gpu` of this crate, a Vulkan device and the shader pack of
@@ -83,7 +84,7 @@ fn steady_state_render3d_allocates_nothing() {
             dir: Vec3::new(0.3, -1.0, 0.2),
             color: Srgba8::WHITE,
             strength: 0.7,
-            shadows: false,
+            shadows: true,
         });
         for k in 0..3 {
             scene.lights.create(PointLight {
@@ -152,7 +153,7 @@ fn steady_state_render3d_allocates_nothing() {
             None,
         );
         let mut r = Renderer3d::new(gpu, packs.clone()).unwrap();
-        let cam = Camera {
+        let mut cam = Camera {
             position: Vec3::new(6.0, 0.5, 9.0),
             ..Camera::default()
         };
@@ -161,6 +162,8 @@ fn steady_state_render3d_allocates_nothing() {
             let mut counted = 0;
             for _ in 0..n {
                 time += 0.13;
+                // the eye picks the casting columns: a new sun map every frame
+                cam.position.x += 0.01;
                 let mut cmd = CommandBuffer::acquire(gpu.device()).unwrap();
                 let before = allocations();
                 let frame = Frame3d {
@@ -179,6 +182,7 @@ fn steady_state_render3d_allocates_nothing() {
                     },
                 };
                 r.prepare(&frame, target.texture_ref()).unwrap();
+                assert_eq!(r.stats().shadow_maps_rebuilt, 1, "the sun map is drawn");
                 r.record(&mut cmd, target.texture_ref()).unwrap();
                 counted += allocations() - before;
                 cmd.submit_and_wait().unwrap();

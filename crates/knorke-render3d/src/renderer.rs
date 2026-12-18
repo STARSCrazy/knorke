@@ -14,35 +14,43 @@
 //! grid quad, a sprite, a mesh, a particle; at equal depth in list order). The CPU sorts per
 //! pixel instead, so intersecting transparent surfaces and large transparent meshes can differ.
 //!
-//! With `Options3d::lighting` the surfaces are lit by the scene's lights without shadows (3D-3
-//! C1, forward): the light table ([`FrameLight`]) is a fragment uniform, the surface programs
-//! add ambient, sun and point lights per pixel as the CPU light does per sample, particles get
-//! one light value each, additive surfaces stay unlit.
+//! With `Options3d::lighting` the surfaces are lit by the scene's lights (3D-3 C1, forward): the
+//! light table ([`FrameLight`]) is a fragment uniform, the surface programs add ambient, sun and
+//! point lights per pixel as the CPU light does per sample, particles get one light value each,
+//! additive surfaces stay unlit. A shadowing sun reads its shadow map (C2, `shadow.rs`), drawn
+//! in a pass of its own before the scene, and only when its key changed: the box, the casters
+//! (grid revisions, shadow-only quads, meshes, sprites) and the textures they resolve to.
+
+use std::hash::{Hash, Hasher};
 
 use knorke_gpu::sys::gpu::{
     SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, SDL_GPU_COMPAREOP_ALWAYS, SDL_GPU_COMPAREOP_GREATER,
-    SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPUTextureFormat,
+    SDL_GPU_COMPAREOP_LESS, SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPU_TEXTUREFORMAT_R32_FLOAT,
+    SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ,
+    SDL_GPUTextureFormat, SDL_GPUTextureUsageFlags,
 };
 use knorke_gpu::{
     Bindings, Blend, BufferRef, ColorTarget, CommandBuffer, Cull, DepthState, DepthTarget, Gpu,
     Load, PipelineCache, ProgramDesc, ProgramIndex, ShaderLibrary, ShaderPacks, StageBindings,
-    Texture, TextureRef, UploadBuffer,
+    Texture, TextureDesc, TextureRef, UploadBuffer,
 };
-use knorke_math::{Srgba8, Vec3, bytemuck};
+use knorke_math::{Srgba8, Vec3, Vec3Ext, bytemuck};
 use knorke_scene3d::backdrop::Layer;
 use knorke_scene3d::blend::{BLEND_ADD, BLEND_ALPHA};
+use knorke_scene3d::light::{SunBox, sun_box};
 use knorke_scene3d::mesh::Mesh;
 use knorke_scene3d::particles::{Emitted, PARTICLE_ADDITIVE, PARTICLE_BUDGET, particle_rect};
 use knorke_scene3d::scene::{DrawItem, DrawList, Scene3d, SceneGrid};
-use knorke_scene3d::sprite::SPRITE_BILLBOARD;
+use knorke_scene3d::sprite::{SPRITE_BILLBOARD, SPRITE_NO_SHADOW};
 use knorke_scene3d::view::View;
-use knorke_types::{BitSet, Diagnostic, DiagnosticCode, Handle, HandleMap, Revision};
+use knorke_types::{BitSet, Diagnostic, DiagnosticCode, Handle, HandleMap, Revision, StableHasher};
 
 use crate::backdrop::{BackLayer, back_layers};
-use crate::grid_chunks::{GridChunks, GridQuad, grid_quad};
+use crate::grid_chunks::{GridChunks, GridQuad, build_shadow, grid_quad};
 use crate::light::{FrameLight, LightUniform, NO_LIGHT};
 use crate::material::{Material, materials};
 use crate::pool::TexelPool;
+use crate::shadow::{SunRows, billboard_caster, sun_rows};
 use crate::view::{ViewUniform, view_uniform};
 
 /// The shader packs [`Renderer3d::new`] needs, by file stem (`<stem>.<format>.kpak`, ADR 0014 §3).
@@ -72,6 +80,26 @@ const BLEND_QUADS: ProgramIndex = 6;
 const BLEND_MESH: ProgramIndex = 10;
 /// `+ 1` additive.
 const BLEND_PARTICLES: ProgramIndex = 14;
+/// Into the sun shadow map: grid quads (chunks, shadow-only quads, sprite casters), meshes.
+const SHADOW_QUADS: ProgramIndex = 16;
+const SHADOW_MESH: ProgramIndex = 17;
+
+/// Format of the sun shadow map: linear depth along the sun (3D-3 E2).
+pub const SHADOW_FORMAT: SDL_GPUTextureFormat = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
+
+/// The shadow programs: nearest caster by the depth test, no culling (the CPU's shadow raster
+/// draws both sides).
+const fn shadow(vertex: &'static str) -> ProgramDesc {
+    ProgramDesc {
+        cull: Cull::None,
+        depth: Some(DepthState {
+            format: DEPTH_FORMAT,
+            compare: SDL_GPU_COMPAREOP_LESS,
+            write: true,
+        }),
+        ..ProgramDesc::new(vertex, "scene3d_shadow.frag", Blend::Opaque)
+    }
+}
 
 const DEPTH: Option<DepthState> = Some(DepthState {
     format: DEPTH_FORMAT,
@@ -109,7 +137,7 @@ const fn blended(
 
 /// The CPU's front faces are clockwise on screen, the GPU's counter-clockwise: culling the CPU's
 /// back faces is `Cull::Front` here.
-const PROGRAMS: [ProgramDesc; 16] = [
+const PROGRAMS: [ProgramDesc; 18] = [
     ProgramDesc {
         cull: Cull::Front,
         depth: DEPTH,
@@ -173,6 +201,8 @@ const PROGRAMS: [ProgramDesc; 16] = [
         false,
         true,
     ),
+    shadow("scene3d_shadow_grid.vert"),
+    shadow("scene3d_shadow_mesh.vert"),
 ];
 
 /// `Some(additive)` for a mode the CPU blends (`Blend::new`: BLEND_ALPHA or BLEND_ADD); any other
@@ -215,11 +245,20 @@ pub struct Options3d {
     pub lod_dither: bool,
     /// One level per grid face or sprite (clamped faces only) instead of per pixel.
     pub face_lod: bool,
-    /// Light the surfaces by the scene's lights (`Scene3d::lights`), without shadows for now;
+    /// Light the surfaces by the scene's lights (`Scene3d::lights`), the sun with its hard shadow;
     /// off = the unlit picture (texel times draw light).
     pub lighting: bool,
     /// Light steps (toon look); 0 = smooth light.
     pub light_levels: u32,
+    /// Sun shadow map size in texels (the CPU's `shadow_res`).
+    pub shadow_res: u32,
+    /// Half-size of the sun shadow box around the eye in world units; the host sets it as the
+    /// CPU renderer's `shadow_half` (shadow size, else draw distance, else 32). Grid columns
+    /// this near cast shadows beyond the draw distance too.
+    pub shadow_half: f32,
+    /// Shadow bias in world units; the slope term is 2x this scaled by 1 - n.l (the CPU's
+    /// `shadow_bias`).
+    pub shadow_bias: f32,
 }
 
 impl Default for Options3d {
@@ -233,6 +272,9 @@ impl Default for Options3d {
             face_lod: false,
             lighting: false,
             light_levels: 0,
+            shadow_res: 512,
+            shadow_half: 32.0,
+            shadow_bias: 0.02,
         }
     }
 }
@@ -262,6 +304,8 @@ pub struct Stats3d {
     pub mesh_uploads: u32,
     /// Draw calls of the frame.
     pub draws: u32,
+    /// Sun shadow maps the frame draws (0 or 1): its key changed.
+    pub shadow_maps_rebuilt: u32,
 }
 
 /// A storage buffer and the bytes of its last write.
@@ -318,6 +362,15 @@ struct GpuGrid<'d> {
     quads: Vec<u32>,
     /// Per chunk its transparent quads with their alpha, kept on the CPU for the per-frame sort.
     glass: Vec<Vec<(GridQuad, f32)>>,
+    /// Per chunk its shadow-only quads (`build_shadow`) and their count; built only while the sun
+    /// casts shadows.
+    shadow_buffers: Vec<Buffer<'d>>,
+    shadow_quads: Vec<u32>,
+    /// The renderer's opacity generation the shadow-only quads were built for; None: stale.
+    shadow_built: Option<u64>,
+    /// Per chunk the height range of its quads and of its shadow-only quads (empty: +inf, -inf).
+    heights: Vec<(f32, f32)>,
+    shadow_heights: Vec<(f32, f32)>,
 }
 
 /// The GPU copy of one mesh at the revision it was written from.
@@ -328,6 +381,8 @@ struct GpuMesh<'d> {
     vertices: u32,
     /// Mean of the vertices: where a transparent draw of the mesh sorts.
     centre: Vec3,
+    /// Height range of the vertices (the sun box spans its casters).
+    heights: (f32, f32),
 }
 
 /// The uniform of `scene3d_grid.vert`: eye x, eye z, farthest column distance, material count
@@ -419,10 +474,54 @@ enum Draw {
 #[derive(Clone, Copy, Debug)]
 enum Upload {
     Chunk(Handle<SceneGrid>, u32),
+    ShadowChunk(Handle<SceneGrid>, u32),
     Mesh(Handle<Mesh>),
 }
 
-/// The GPU 3D renderer: draws a [`Frame3d`] as the CPU renderer does (lit without shadows so far).
+/// One draw of the sun shadow pass.
+#[derive(Clone, Copy, Debug)]
+enum ShadowDraw {
+    /// A grid chunk's quads (`shadow_only` false) or its shadow-only quads; columns up to
+    /// `farthest` from the eye cast.
+    Chunk {
+        grid: Handle<SceneGrid>,
+        chunk: u32,
+        shadow_only: bool,
+        vertices: u32,
+        farthest: f32,
+    },
+    /// The frame's sprite casters.
+    Casters { vertices: u32 },
+    Mesh {
+        mesh: Handle<Mesh>,
+        vertices: u32,
+        /// as `Draw::Mesh`
+        params: [f32; 4],
+    },
+}
+
+/// Widens the height range `h` by `y`.
+fn widen(h: &mut (f32, f32), y: f32) {
+    h.0 = h.0.min(y);
+    h.1 = h.1.max(y);
+}
+
+/// Widens the height range `h` by the range `o` (empty ranges add nothing).
+fn merge(h: &mut (f32, f32), o: (f32, f32)) {
+    h.0 = h.0.min(o.0);
+    h.1 = h.1.max(o.1);
+}
+
+/// The height range of `quads` (their corners).
+fn quad_heights(quads: &[GridQuad], h: &mut (f32, f32)) {
+    for q in quads {
+        q[..4].iter().for_each(|c| widen(h, c[1]));
+    }
+}
+
+const NO_HEIGHTS: (f32, f32) = (f32::INFINITY, f32::NEG_INFINITY);
+
+/// The GPU 3D renderer: draws a [`Frame3d`] as the CPU renderer does (lit, hard sun shadow only).
 ///
 /// One renderer belongs to one scene: it keeps GPU copies of grid chunks and meshes by handle and
 /// revision, and another `Scene3d` can repeat both, so its frames would show the stale copies.
@@ -466,6 +565,24 @@ pub struct Renderer3d<'d> {
     particles: Buffer<'d>,
     /// The frame's transparent entries before sorting.
     glass: Vec<Glass>,
+    /// The sun shadow map and the depth target of its pass; they grow to the map size only.
+    shadow_map: Option<Texture<'d>>,
+    shadow_depth: Option<Texture<'d>>,
+    /// The frame's shadow pass: draws, sprite casters, the box as the shadow programs read it.
+    shadow_draws: Vec<ShadowDraw>,
+    caster_quads: Vec<GridQuad>,
+    casters: Buffer<'d>,
+    sun: SunRows,
+    /// Key of the map's content, and the key the frame draws the map for (None: the map is
+    /// current or the sun casts no shadow).
+    shadow_key: Option<u64>,
+    shadow_pending: Option<u64>,
+    /// Per texture id: no transparent texel at the frame's time (the shadow-only quads depend
+    /// on it).
+    opaque: Vec<bool>,
+    /// Counts the changes of `opaque`.
+    opacity_gen: u64,
+    quad_cache: Vec<knorke_scene3d::grid::Quad>,
     stats: Stats3d,
     /// Target format and size of the last prepare.
     target: Option<(SDL_GPUTextureFormat, u32, u32)>,
@@ -511,6 +628,17 @@ impl<'d> Renderer3d<'d> {
             particle_list: Vec::new(),
             particles: Buffer::new(gpu, "particles"),
             glass: Vec::new(),
+            shadow_map: None,
+            shadow_depth: None,
+            shadow_draws: Vec::new(),
+            caster_quads: Vec::new(),
+            casters: Buffer::new(gpu, "shadow casters"),
+            sun: [[0.0; 4]; 4],
+            shadow_key: None,
+            shadow_pending: None,
+            opaque: Vec::new(),
+            opacity_gen: 0,
+            quad_cache: Vec::new(),
             stats: Stats3d::default(),
             target: None,
         })
@@ -534,6 +662,9 @@ impl<'d> Renderer3d<'d> {
         self.sprite_quads.clear();
         self.particle_list.clear();
         self.glass.clear();
+        self.shadow_draws.clear();
+        self.caster_quads.clear();
+        self.shadow_pending = None;
         self.stats = Stats3d::default();
         let (w, h, format) = (target.width(), target.height(), target.format());
         if w == 0 || h == 0 {
@@ -551,7 +682,12 @@ impl<'d> Renderer3d<'d> {
             self.depth = Some(Texture::depth_target(self.gpu, w, h, DEPTH_FORMAT)?);
         }
         for p in 0..PROGRAMS.len() {
-            self.pipelines.get(&mut self.shaders, p, format)?;
+            let f = if p >= SHADOW_QUADS {
+                SHADOW_FORMAT
+            } else {
+                format
+            };
+            self.pipelines.get(&mut self.shaders, p, f)?;
         }
         self.view = view_uniform(&frame.view, w, h);
         let o = &frame.options;
@@ -562,7 +698,7 @@ impl<'d> Renderer3d<'d> {
             flag(o.lod_dither),
             flag(o.face_lod),
         ];
-        let light = FrameLight::new(
+        let mut light = FrameLight::new(
             &frame.scene.lights,
             &self.view,
             frame.time,
@@ -574,6 +710,16 @@ impl<'d> Renderer3d<'d> {
         self.background = [bg.r, bg.g, bg.b, 1.0];
 
         let scene = frame.scene;
+        // the sun's shadow: casters are collected only for a shadowing sun with a direction
+        let shadow_sun = scene
+            .lights
+            .sun
+            .filter(|s| o.lighting && s.shadows && s.strength > 0.0 && s.dir.length() > 0.0);
+        let sun_fwd = shadow_sun.map(|s| s.dir.normalized());
+        if shadow_sun.is_some() {
+            self.update_opacity(scene, frame.time);
+        }
+        let mut heights = NO_HEIGHTS;
         if self.pool.refresh(&scene.textures) {
             self.texels
                 .write(bytemuck::cast_slice(self.pool.texels()))?;
@@ -645,10 +791,22 @@ impl<'d> Renderer3d<'d> {
                                 buffers: Vec::new(),
                                 quads: Vec::new(),
                                 glass: Vec::new(),
+                                shadow_buffers: Vec::new(),
+                                shadow_quads: Vec::new(),
+                                shadow_built: None,
+                                heights: Vec::new(),
+                                shadow_heights: Vec::new(),
                             },
                         );
                     }
-                    if let Err(e) = self.write_grid(handle, grid) {
+                    let written = self.write_grid(handle, grid).and_then(|()| {
+                        if shadow_sun.is_some() {
+                            self.write_shadow_quads(handle, grid)
+                        } else {
+                            Ok(())
+                        }
+                    });
+                    if let Err(e) = written {
                         // its chunks count as written: start over next frame
                         self.grids.remove(handle);
                         return Err(e);
@@ -670,6 +828,35 @@ impl<'d> Renderer3d<'d> {
                                 vertices: quads * 6,
                                 params: params(farthest, 0),
                             });
+                        }
+                    }
+                    if shadow_sun.is_some() {
+                        // the CPU grid loop records the casters of the columns it draws and of
+                        // those within the shadow box; the shadow-only quads of the latter only
+                        let s = grid.map.cell_size;
+                        let near_sun = o.shadow_half + s;
+                        let cast = if limit > 0.0 {
+                            farthest.max(near_sun)
+                        } else {
+                            f32::INFINITY
+                        };
+                        let chunks = g.quads.iter().zip(&g.shadow_quads).enumerate();
+                        for (chunk, (&quads, &shadow_quads)) in chunks {
+                            for (shadow_only, n, farthest) in
+                                [(false, quads, cast), (true, shadow_quads, near_sun)]
+                            {
+                                if n > 0 {
+                                    self.shadow_draws.push(ShadowDraw::Chunk {
+                                        grid: handle,
+                                        chunk: chunk as u32,
+                                        shadow_only,
+                                        vertices: n * 6,
+                                        farthest,
+                                    });
+                                }
+                            }
+                            merge(&mut heights, g.heights[chunk]);
+                            merge(&mut heights, g.shadow_heights[chunk]);
                         }
                     }
                     for &(quad, alpha) in g.glass.iter().flatten() {
@@ -720,6 +907,18 @@ impl<'d> Renderer3d<'d> {
                             params,
                             cull: d.cull,
                         });
+                        if shadow_sun.is_some() && d.cast {
+                            self.shadow_draws.push(ShadowDraw::Mesh {
+                                mesh: handle,
+                                vertices,
+                                params,
+                            });
+                            let m = self
+                                .meshes
+                                .get(handle)
+                                .ok_or_else(|| not_prepared("a mesh"))?;
+                            merge(&mut heights, m.heights);
+                        }
                         continue;
                     };
                     let centre = self
@@ -759,6 +958,22 @@ impl<'d> Renderer3d<'d> {
                             what,
                         );
                         continue;
+                    }
+                    // an opaque sprite casts as the CPU's draw_sprite_body records it: a
+                    // billboard turned towards the sun, any other one its face
+                    if let Some(fwd) = sun_fwd
+                        && s.flags & SPRITE_NO_SHADOW == 0
+                        && s.texture >= 0
+                    {
+                        let caster = if s.flags & SPRITE_BILLBOARD != 0 {
+                            widen(&mut heights, s.position.y);
+                            widen(&mut heights, s.position.y + s.height);
+                            billboard_caster(&s, fwd)
+                        } else {
+                            quad_heights(&[quad], &mut heights);
+                            quad
+                        };
+                        self.caster_quads.push(caster);
                     }
                     match self.draws.last_mut() {
                         Some(Draw::Sprites { quads, .. }) => *quads += 1,
@@ -827,6 +1042,46 @@ impl<'d> Renderer3d<'d> {
             }
         }
         self.sort_glass([eye.x, eye.z], material_count);
+        if !self.caster_quads.is_empty() {
+            self.shadow_draws.push(ShadowDraw::Casters {
+                vertices: self.caster_quads.len() as u32 * 6,
+            });
+        }
+        // the map always exists: the surface programs bind it
+        let res = o.shadow_res.max(1);
+        let size = if shadow_sun.is_some() { res } else { 1 };
+        if self
+            .shadow_map
+            .as_ref()
+            .is_none_or(|t| shadow_sun.is_some() && t.desc().width != size)
+        {
+            self.shadow_map = None;
+            self.shadow_depth = None;
+            let usage = SDL_GPUTextureUsageFlags(
+                SDL_GPU_TEXTUREUSAGE_COLOR_TARGET.0 | SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ.0,
+            );
+            let desc = TextureDesc::new(size, size, SHADOW_FORMAT, usage);
+            self.shadow_map = Some(Texture::new(self.gpu, desc)?);
+            self.shadow_depth = Some(Texture::depth_target(self.gpu, size, size, DEPTH_FORMAT)?);
+            self.shadow_key = None;
+        }
+        let sun_box = shadow_sun
+            .filter(|_| !self.shadow_draws.is_empty())
+            .and_then(|s| sun_box(&s, eye, o.shadow_half, res as usize, heights.0, heights.1));
+        if let Some(b) = sun_box {
+            light.set_sun_shadow(&b, res, o.shadow_bias);
+            self.sun = sun_rows(&b);
+            let key = self.shadow_key_of(frame, &b, res);
+            if self.shadow_key != Some(key) {
+                self.shadow_pending = Some(key);
+                if !self.caster_quads.is_empty() {
+                    self.casters
+                        .write(bytemuck::cast_slice(&self.caster_quads))?;
+                }
+                self.stats.shadow_maps_rebuilt = 1;
+            }
+        }
+        self.light = light.uniform;
         if !self.particle_list.is_empty() {
             self.particles
                 .write(bytemuck::cast_slice(&self.particle_list))?;
@@ -930,10 +1185,18 @@ impl<'d> Renderer3d<'d> {
             .resize_with(g.chunks.len(), || Buffer::new(gpu, "grid chunk"));
         g.quads.resize(g.chunks.len(), 0);
         g.glass.resize_with(g.chunks.len(), Vec::new);
+        g.heights.resize(g.chunks.len(), NO_HEIGHTS);
+        // shadow-only quads also read columns two away (`solid_top` of a neighbour): any change
+        // rebuilds them all
+        if !self.stale.is_empty() {
+            g.shadow_built = None;
+        }
         for chunk in self.stale.iter() {
             g.chunks
                 .build(grid, chunk, &mut self.quad_scratch, &mut g.glass[chunk]);
             g.quads[chunk] = self.quad_scratch.len() as u32;
+            g.heights[chunk] = NO_HEIGHTS;
+            quad_heights(&self.quad_scratch, &mut g.heights[chunk]);
             if self.quad_scratch.is_empty() {
                 continue;
             }
@@ -942,6 +1205,132 @@ impl<'d> Renderer3d<'d> {
             self.stats.chunk_uploads += 1;
         }
         Ok(())
+    }
+
+    /// Brings the shadow-only quads of a grid up to date (after `write_grid`, with the frame's
+    /// opacity from `update_opacity`).
+    fn write_shadow_quads(
+        &mut self,
+        handle: Handle<SceneGrid>,
+        grid: &SceneGrid,
+    ) -> Result<(), Diagnostic> {
+        let gpu = self.gpu;
+        let g = self
+            .grids
+            .get_mut(handle)
+            .ok_or_else(|| not_prepared("a grid"))?;
+        if g.shadow_built == Some(self.opacity_gen) {
+            return Ok(());
+        }
+        let n = g.chunks.len();
+        g.shadow_buffers
+            .resize_with(n, || Buffer::new(gpu, "grid shadow quads"));
+        g.shadow_quads.resize(n, 0);
+        g.shadow_heights.resize(n, NO_HEIGHTS);
+        let opaque = &self.opaque;
+        let opaque = |t: i32| t >= 0 && opaque.get(t as usize).copied().unwrap_or(false);
+        for chunk in 0..n {
+            build_shadow(
+                grid,
+                chunk,
+                &opaque,
+                &mut self.quad_cache,
+                &mut self.quad_scratch,
+            );
+            g.shadow_quads[chunk] = self.quad_scratch.len() as u32;
+            g.shadow_heights[chunk] = NO_HEIGHTS;
+            quad_heights(&self.quad_scratch, &mut g.shadow_heights[chunk]);
+            if self.quad_scratch.is_empty() {
+                continue;
+            }
+            g.shadow_buffers[chunk].write(bytemuck::cast_slice(&self.quad_scratch))?;
+            self.uploads.push(Upload::ShadowChunk(handle, chunk as u32));
+        }
+        g.shadow_built = Some(self.opacity_gen);
+        Ok(())
+    }
+
+    /// Takes each texture's opacity at `time` (`Textures::is_opaque`); a change makes every
+    /// grid's shadow-only quads stale (a closed opaque wall hides the block face behind it).
+    fn update_opacity(&mut self, scene: &Scene3d, time: f64) {
+        let t = &scene.textures;
+        let mut changed = self.opaque.len() != t.len();
+        self.opaque.resize(t.len(), false);
+        for (id, o) in self.opaque.iter_mut().enumerate() {
+            let now = t.is_opaque(id as i32, time);
+            changed |= *o != now;
+            *o = now;
+        }
+        if changed {
+            self.opacity_gen += 1;
+        }
+    }
+
+    /// The key of the sun map's content: what the shadow programs read. Texture coordinates and
+    /// scroll offsets of opaque textures leave the map unchanged and stay out (as the CPU's key).
+    fn shadow_key_of(&self, frame: &Frame3d<'_>, b: &SunBox, res: u32) -> u64 {
+        let mut h = StableHasher::default();
+        let mut f = |v: f32| h.write_u32(v.to_bits());
+        for v in [b.origin, b.right, b.up, b.fwd] {
+            [v.x, v.y, v.z].into_iter().for_each(&mut f);
+        }
+        let o = &frame.options;
+        let eye = frame.view.eye;
+        // the eye picks the grid columns that cast
+        for v in [b.half, b.near, b.far, eye.x, eye.z, o.draw_distance] {
+            f(v);
+        }
+        h.write_u32(res);
+        let scene = frame.scene;
+        h.write_u64(scene.textures.revision().0);
+        let opaque = |id: u32| self.opaque.get(id as usize).copied().unwrap_or(false);
+        for (id, m) in self.material_table.iter().enumerate() {
+            h.write_u32(m[0]);
+            if !opaque(id as u32) {
+                h.write_u32(m[1]);
+                h.write_u32(m[2]);
+                h.write_u32(m[3]);
+            }
+        }
+        self.opaque.iter().for_each(|&o| h.write_u8(o as u8));
+        for d in &self.shadow_draws {
+            match *d {
+                ShadowDraw::Chunk {
+                    grid,
+                    chunk,
+                    shadow_only,
+                    farthest,
+                    ..
+                } => {
+                    grid.hash(&mut h);
+                    if let Some(g) = scene.grids.get(grid) {
+                        h.write_u64(g.mesh().revision().0);
+                    }
+                    h.write_u32(chunk);
+                    h.write_u8(shadow_only as u8);
+                    h.write_u32(farthest.to_bits());
+                }
+                ShadowDraw::Casters { .. } => self
+                    .caster_quads
+                    .iter()
+                    .flatten()
+                    .flatten()
+                    .for_each(|v| h.write_u32(v.to_bits())),
+                ShadowDraw::Mesh { mesh, params, .. } => {
+                    mesh.hash(&mut h);
+                    if let Some(m) = self.meshes.get(mesh) {
+                        h.write_u64(m.revision.0);
+                    }
+                    let tex = params[3].to_bits();
+                    h.write_u32(tex);
+                    if !opaque(tex) {
+                        h.write_u32(params[0].to_bits());
+                        h.write_u32(params[1].to_bits());
+                    }
+                }
+            }
+        }
+        h.finish()
     }
 
     fn write_mesh(&mut self, handle: Handle<Mesh>, mesh: &Mesh) -> Result<(), Diagnostic> {
@@ -961,6 +1350,7 @@ impl<'d> Renderer3d<'d> {
                     buffer: Buffer::new(self.gpu, "mesh"),
                     vertices: 0,
                     centre: Vec3::default(),
+                    heights: NO_HEIGHTS,
                 },
             );
         }
@@ -976,6 +1366,10 @@ impl<'d> Renderer3d<'d> {
             .iter()
             .fold(Vec3::default(), |s, v| s + Vec3::new(v.x, v.y, v.z));
         m.centre = sum * (1.0 / mesh.vertices().len().max(1) as f32);
+        m.heights = NO_HEIGHTS;
+        mesh.vertices()
+            .iter()
+            .for_each(|v| widen(&mut m.heights, v.y));
         self.uploads.push(Upload::Mesh(handle));
         self.stats.mesh_uploads += 1;
         Ok(())
@@ -1028,14 +1422,31 @@ impl<'d> Renderer3d<'d> {
                         let g = self.grids.get(g).ok_or_else(|| not_prepared("a grid"))?;
                         g.buffers[c as usize].upload(&mut copy)?;
                     }
+                    Upload::ShadowChunk(g, c) => {
+                        let g = self.grids.get(g).ok_or_else(|| not_prepared("a grid"))?;
+                        g.shadow_buffers[c as usize].upload(&mut copy)?;
+                    }
                     Upload::Mesh(m) => {
                         let m = self.meshes.get(m).ok_or_else(|| not_prepared("a mesh"))?;
                         m.buffer.upload(&mut copy)?;
                     }
                 }
             }
+            if self.shadow_pending.is_some() && !self.caster_quads.is_empty() {
+                self.casters.upload(&mut copy)?;
+            }
         }
         self.uploads.clear();
+        if let Some(key) = self.shadow_pending.take() {
+            self.record_shadow(cmd)?;
+            self.shadow_key = Some(key);
+        }
+        let shadow_map = self
+            .shadow_map
+            .as_ref()
+            .ok_or_else(|| not_prepared("the shadow map"))?
+            .texture_ref();
+        let shadow_map = [shadow_map];
         let mut pass = cmd.render_pass_with_depth(
             &[ColorTarget::new(target, Load::Clear(self.background))],
             DepthTarget {
@@ -1109,9 +1520,9 @@ impl<'d> Renderer3d<'d> {
                 };
                 let surface: [[f32; 4]; 2] = [*blend, self.lod];
                 let surface = [bytemuck::cast_slice(&surface), light];
-                let blend: &[&[u8]] = match source {
-                    Source::Particles => &[],
-                    _ => &surface,
+                let (blend, textures): (&[&[u8]], &[TextureRef<'_>]) = match source {
+                    Source::Particles => (&[], &[]),
+                    _ => (&surface, &shadow_map),
                 };
                 pass.bind_program(
                     pipeline(program)?,
@@ -1122,6 +1533,7 @@ impl<'d> Renderer3d<'d> {
                             ..Default::default()
                         },
                         fragment: StageBindings {
+                            storage_textures: textures,
                             storage_buffers: &fragment,
                             uniforms: blend,
                             ..Default::default()
@@ -1194,8 +1606,113 @@ impl<'d> Renderer3d<'d> {
                         ..Default::default()
                     },
                     fragment: StageBindings {
+                        storage_textures: &shadow_map,
                         storage_buffers: &fragment,
                         uniforms: &[bytemuck::bytes_of(&self.lod), light],
+                        ..Default::default()
+                    },
+                },
+            )?;
+            pass.draw(vertices, 1, 0, 0)?;
+        }
+        Ok(())
+    }
+    /// Records the sun shadow pass: every caster of the frame into the map, nearest by the depth
+    /// test (cleared to "nothing", as the CPU's infinite depth).
+    fn record_shadow(&self, cmd: &mut CommandBuffer<'d>) -> Result<(), Diagnostic> {
+        let map = self
+            .shadow_map
+            .as_ref()
+            .ok_or_else(|| not_prepared("the shadow map"))?;
+        let depth = self
+            .shadow_depth
+            .as_ref()
+            .ok_or_else(|| not_prepared("the shadow depth"))?;
+        let mut pass = cmd.render_pass_with_depth(
+            &[ColorTarget::new(
+                map.texture_ref(),
+                Load::Clear([f32::MAX; 4]),
+            )],
+            DepthTarget {
+                texture: depth.texture_ref(),
+                clear: Some(1.0),
+                store: false,
+            },
+        )?;
+        let sun = bytemuck::cast_slice(&self.sun[..]);
+        let fragment = [
+            self.infos.buffer()?,
+            self.texels.buffer()?,
+            self.srgb.buffer()?,
+        ];
+        let materials = self.materials.buffer()?;
+        let count = f32::from_bits(self.material_table.len() as u32);
+        let pipeline = |p: ProgramIndex| {
+            self.pipelines
+                .pipeline(p, SHADOW_FORMAT)
+                .ok_or_else(|| not_prepared("a pipeline"))
+        };
+        for d in &self.shadow_draws {
+            let quads;
+            let one;
+            // eye x and z, farthest column, material count; first quad (bits)
+            let mut params: GridParams = [0.0; 8];
+            let (program, storage, vertices): (_, &[BufferRef<'_>], _) = match *d {
+                ShadowDraw::Chunk {
+                    grid,
+                    chunk,
+                    shadow_only,
+                    vertices,
+                    farthest,
+                } => {
+                    let g = self.grids.get(grid).ok_or_else(|| not_prepared("a grid"))?;
+                    let b = if shadow_only {
+                        &g.shadow_buffers[chunk as usize]
+                    } else {
+                        &g.buffers[chunk as usize]
+                    };
+                    quads = [b.buffer()?, materials];
+                    params[2] = farthest;
+                    (SHADOW_QUADS, &quads, vertices)
+                }
+                ShadowDraw::Casters { vertices } => {
+                    quads = [self.casters.buffer()?, materials];
+                    params[2] = f32::INFINITY;
+                    (SHADOW_QUADS, &quads, vertices)
+                }
+                ShadowDraw::Mesh {
+                    mesh,
+                    vertices,
+                    params: p,
+                } => {
+                    let m = self
+                        .meshes
+                        .get(mesh)
+                        .ok_or_else(|| not_prepared("a mesh"))?;
+                    one = [m.buffer.buffer()?];
+                    params[..4].copy_from_slice(&p);
+                    (SHADOW_MESH, &one, vertices)
+                }
+            };
+            let uniform: &[u8] = if program == SHADOW_QUADS {
+                let eye = &self.view[0];
+                params[0] = eye[0];
+                params[1] = eye[2];
+                params[3] = count;
+                bytemuck::cast_slice(&params)
+            } else {
+                bytemuck::cast_slice(&params[..4])
+            };
+            pass.bind_program(
+                pipeline(program)?,
+                &Bindings {
+                    vertex: StageBindings {
+                        storage_buffers: storage,
+                        uniforms: &[sun, uniform],
+                        ..Default::default()
+                    },
+                    fragment: StageBindings {
+                        storage_buffers: &fragment,
                         ..Default::default()
                     },
                 },

@@ -1,6 +1,6 @@
 # Schritt 3D-3: GPU-Licht in `knorke-render3d`
 
-Stand: 2026-12-18 (E1–E5 entschieden nach den Empfehlungen, Manuel 2026-12-18; ADR 0021 Schnitt 3D-3; C0 und C1 erledigt) · Bezug: ADR 0021, ADR 0013, ADR 0014, ADR 0002, `docs/3d/3d-2-gpu-raster.md`, Plan 17.14
+Stand: 2026-12-18 (E1–E5 entschieden nach den Empfehlungen, Manuel 2026-12-18; ADR 0021 Schnitt 3D-3; C0 bis C2 erledigt) · Bezug: ADR 0021, ADR 0013, ADR 0014, ADR 0002, `docs/3d/3d-2-gpu-raster.md`, Plan 17.14
 
 ## Befunde
 
@@ -161,3 +161,28 @@ ADR 0021 nennt „physikalisch plausible Materialien“. Die CPU hat keine.
   - **Ohne Allokation:** `no_alloc_render3d` zeichnet jetzt mit Sonne, drei flackernden Lichtern und sechs Lichtstufen. Der eingeschwungene Frame alloziert weiter nichts.
 - **Offen für C2:** Sonnenschatten. Die Sonne hat schon `shadows`, die GPU ignoriert es bis dahin. `sun_degenerate_*`, `sun_wall_shadow` und `ramp_lit` haben schattenwerfende Sonnen und bleiben bis dahin draußen. Die Schattenpässe brauchen dieselbe Sonnenbox um das Auge wie die CPU (`shadow_half`, das der Host aus `Renderer::shadow_half` setzt). `Options3d` hat dafür noch kein Feld.
 - **Nächster Schritt:** C2 – Sonnenschatten.
+
+## Umsetzung (C2, 2026-12-18)
+
+- **Eine Box für beide Lichtwege:** `knorke_scene3d::light::sun_box` baut die Sonnenbox (Basis `light_basis`, auf Texel gerasteter Ursprung, Tiefenbereich über die Höhen der Werfer plus Rand), `slope_bias` liegt daneben. `LightScene::sun_view` der CPU rechnet damit, mit denselben Schritten. Die CPU-Goldens bleiben bitgleich.
+- **Karte:** `R32F` mit linearer Tiefe entlang der Sonne, dazu ein eigenes `D32`-Tiefenziel. Der Tiefentest `LESS` behält den nächsten Werfer. Geleert wird auf `f32::MAX` (die CPU nimmt unendlich, das Ergebnis ist gleich). Beide Texturen wachsen nur mit `Options3d::shadow_res`. Die Karte gibt es immer, weil die Flächenprogramme sie binden; ohne Schatten hat sie 1×1 Texel.
+- **Schattenpass** vor dem Bild, eigene Programme `scene3d_shadow_grid.vert`, `scene3d_shadow_mesh.vert` und `scene3d_shadow.frag`:
+  - Orthografisch über die Box wie `to_light`/`to_map` der CPU, ohne Culling, Alpha-Test auf der Basisstufe (Alpha < 128 = Loch), Textur und Scroll über die Materialtabelle wie beim Werfer der CPU.
+  - **Werfer wie auf der CPU:** die Chunk-Puffer des Bildes (Rückseiten mit Bit 30 ausgenommen, die CPU nimmt nur die Vorderseite), Säulen bis zur Sichtweite oder bis `shadow_half` + Zelle; die Schattenquader aus `GridMap::shadow_quads` (Blöcke, Dächer und Deckel mit `SIDE_SUN_ONLY`) bis `shadow_half` + Zelle; opake Meshes mit `cast`; opake Sprites ohne `SPRITE_NO_SHADOW`, Billboards zur Sonne gedreht (`billboard_caster` wie `prepare_billboard`), andere mit ihrer Fläche.
+  - **Abweichung vom Befund oben:** Die Schattenquader liegen nicht im `GridMesh`. Sie hängen an der Deckkraft der Texturen zur Frame-Zeit und lesen Säulen zwei Zellen weit. Die GPU baut sie darum je Chunk in eigene Puffer, neu bei jeder Änderung am Gitter und bei jedem Wechsel der Deckkraft einer Textur.
+- **Nur bei neuem Schlüssel neu:** Der Schlüssel (FxHash) enthält Box, Auflösung, Auge x/z (es wählt die werfenden Säulen), Sichtweite, Textur-Revision, die aufgelösten Bilder der Materialtabelle (Scroll nur bei Texturen mit Löchern, wie der Schlüssel der CPU), die Deckkraft, je Gitter die Revision des `GridMesh`, je Mesh Revision und Parameter und alle Sprite-Werfer. Ein Frame mit gleichem Schlüssel zeichnet keinen Schattenpass (`Stats3d::shadow_maps_rebuilt`).
+- **Abgriff** in `scene3d_light.hlsli` (`SunShadow`): Box und Bias in vier neuen Zeilen der Lichttabelle (jetzt 13 Kopfzeilen), ein `Load` am Texel des Weltpunkts, Schatten bei `lz − slope_bias > Tiefe`, außerhalb der Box oder des Tiefenbereichs hell. Die Karte ist die Storage-Textur `t0` der Flächenprogramme; der Texel-Pool rückt dort auf `t1` bis `t3` (`SCENE3D_SUN_SHADOW`).
+- **Neue Felder** `Options3d::{shadow_res, shadow_half, shadow_bias}` mit den Vorgaben der CPU. Der Host setzt `shadow_half` wie `Renderer::shadow_half`, die Testhilfe `lit_options3d` übernimmt alle drei aus dem `LitRenderer`.
+- **Abweichungen von der CPU:**
+  - Die Höhen der Box (also nur `near`/`far`) nimmt die GPU über ganze Chunks und alle Werfer, die CPU nur über die aufgezeichneten Säulen. Das ändert nur, welche Punkte weit außerhalb aller Werfer als hell gelten.
+  - Abdeckung der Kartentexel nach der Top-Left-Regel der Hardware, die CPU nimmt Texel genau auf einer Kante doppelt. Das verschiebt höchstens eine Schattenkante um einen Texel.
+  - Ein Werfer mit scrollender oder animierter Textur mit Löchern baut die Karte in jedem Frame neu, ein bewegtes Auge auch (die CPU nur bei neuem Texelraster oder neuen Säulen). Das kostet Zeit, nicht Bildtreue.
+- **Nicht in C2:** Weiche Schatten (`shadow_soft > 0`) zeichnet die GPU hart, durchsichtige Werfer (Stipple) fehlen auf der GPU, Punktlicht-Schatten fehlen. `soft_sun_shadow`, `stipple_*` und Bilder mit Punktlicht-Schatten bleiben darum draußen (C3, C4). `dungeon_black` braucht die Palette (C6).
+- **Prüfung** (RX 6700 XT, Windows 11, Vulkan und D3D12 gleich, Release, 2026-12-18):
+  - **Goldens mit harter Sonne** unter `LIT3D`: `sun_wall_shadow` 8 Ausreißer (größte Abweichung 36), `sun_moved` 8 (37), `sprite_silhouette` 8 (43), `sun_degenerate_down` 8 (50), `sun_degenerate_side` 8 (22), `ramp_lit` 8 (41), `anim_shadow_f0`/`f1` je 8 (40), `storey_bridge_street` 17 (0,11 %, 83), `storey_bridge_deck` 3 (49), `storey_gable_house` 8 (103). Damit laufen 13 beleuchtete Goldens auf der GPU.
+  - **Vergleichsszene** `light_matches_the_cpu` jetzt auch mit schattenwerfender Sonne (ohne Stipple): höchstens 56 Ausreißer (0,35 %, look_up_turn mit vier Lichtstufen), ohne Schatten sind es dort 51. Ein zweiter Frame mit gleichem Schlüssel zeichnet keine Karte und dasselbe Bild.
+  - **Gegenprobe:** Dieselben zwölf Bilder ohne den GPU-Schatten haben zusammen 19 358 Ausreißer (der Test verlangt mehr als 0,4 % je Bild). Beim Bau fehlte die Karte zuerst ganz (falsch zusammengeführte Höhen, die Box wurde unendlich): Die Goldens lagen dann bei 141 bis 4 039 Ausreißern und schlugen an.
+  - **`ParityBudget::LIT3D`** bleibt bei Toleranz 2 und 4000 ppm.
+  - **Ohne Allokation:** `no_alloc_render3d` zeichnet mit schattenwerfender Sonne und bewegtem Auge, die Karte wird in jedem Frame neu gezeichnet. Der eingeschwungene Frame alloziert nichts.
+- **Offen für C3:** Die Schattenquader tragen ihr `SIDE_SUN_ONLY` noch nicht auf die GPU (für die Sonne gleich). Punktlichter dürfen nur die Quader mit Seite −1 zeichnen; dafür braucht `build_shadow` eine Markierung (zum Beispiel ein Bit oder eine getrennte Folge je Chunk). Würfelseiten im Atlas, Normalen-Versatz wie `light_at_impl`, Billboards je Licht gedreht, Billboard-Abgriff an der Achse (`billboard_point_shadow`).
+- **Nächster Schritt:** C3 – Punktlicht-Schatten.
