@@ -1,8 +1,8 @@
 // The frame's light (3D-3 C1) in the surface programs, as the CPU light (knorke-lighting light_at_impl) computes it
 // per sample and the CPU renderer (shade.rs surface_h) applies it: ambient, the sun with Lambert and its hard shadow
 // (C2, SunShadow), the frame's point lights with Lambert, falloff and their hard shadow (C3, PointShadow; billboards
-// as facing each light), times the draw light, stepped by the light levels and clamped. Without lighting the unlit
-// factor: the clamped draw light, stepped.
+// as facing each light), times the draw light, stepped by the light levels and clamped. Soft shadows (C4) take the
+// CPU's stepped 3x3 pattern (SoftShadow). Without lighting the unlit factor: the clamped draw light, stepped.
 #ifndef KNORKE_SCENE3D_LIGHT_HLSLI
 #define KNORKE_SCENE3D_LIGHT_HLSLI
 
@@ -19,11 +19,12 @@ cbuffer Light : register(b1, space3)
     float4 Ambient;      // linear rgb; w: 1 = lighting on
     float4 SunDir;       // normalized direction the light travels; w: 1 = sun
     float4 SunColor;     // colour times strength
-    uint4 Counts;        // point lights, light levels
+    uint4 Counts;        // point lights, light levels, point light soft width (float bits)
     float4 ShadowOrigin; // sun shadow box (shadow.rs SunRows): origin xyz, half size
     float4 ShadowRight;  // map x axis, near depth
     float4 ShadowUp;     // map y axis, far depth
     float4 Shadow;       // 1 = sun shadow on, bias, map size, cube face size (texels); the depth axis is SunDir
+    float4 SunSoft;      // SunDir normalized once more (the soft pattern's axis), sun soft width
     float4 Points[2 * MAX_LIGHTS]; // per light: position, radius; colour times flickered strength, cube atlas row + 1
 };
 
@@ -47,12 +48,15 @@ float SlopeBias(float ndl)
     return bias;
 }
 
-// knorke-lighting shadow.rs lookup for the sun map: 1 lit, 0 in shadow; outside the map's area or depth range lit.
-float SunShadow(float3 pos, float ndl)
+// How much nearer to the light than the receiver a blocker must be, per world unit of a soft tap's sideways offset
+// (knorke-lighting shadow.rs TAP_CONE).
+#define TAP_CONE 2.0
+
+// knorke-lighting shadow.rs lookup_tap for the sun map: 1 lit, 0 in shadow; outside the map's area or depth range
+// lit. A tap `lateral` world units beside the receiver point `centre` counts a blocker only in front of the nearer of
+// both depths by bias plus TAP_CONE * lateral; lateral 0 is the hard lookup.
+float SunTap(float3 pos, float3 centre, float lateral, float bias)
 {
-    if (Shadow.x == 0.0) {
-        return 1.0;
-    }
     precise float3 d = pos - ShadowOrigin.xyz;
     precise float lx = Dot3(d, ShadowRight.xyz);
     precise float ly = Dot3(d, ShadowUp.xyz);
@@ -68,13 +72,19 @@ float SunShadow(float3 pos, float ndl)
         return 1.0;
     }
     float blocker = SunShadowMap.Load(int3(int(x), int(y), 0));
-    precise float behind = lz - SlopeBias(ndl);
+    precise float z = lz;
+    if (lateral > 0.0) {
+        precise float3 c = centre - ShadowOrigin.xyz;
+        z = min(lz, Dot3(c, SunDir.xyz));
+    }
+    precise float behind = z - bias - TAP_CONE * lateral;
     return behind > blocker ? 0.0 : 1.0;
 }
 
-// knorke-lighting shadow.rs lookup_cube: the face by the largest axis of world - light (cube_face, ties to x, then y),
-// the point in its light space with the exact axis swaps of cube_light, then as lookup on atlas row `row`.
-float CubeShadow(float3 world, float3 light, float bias, uint row)
+// knorke-lighting shadow.rs lookup_cube_tap: the face by the largest axis of world - light (cube_face, ties to x,
+// then y), the point in its light space with the exact axis swaps of cube_light, then as SunTap on atlas row `row`;
+// the centre's depth along the tap's face axis (cube_depth).
+float CubeTap(float3 world, float3 centre, float3 light, float lateral, float bias, uint row)
 {
     precise float3 d = world - light;
     float ax = abs(d.x);
@@ -104,14 +114,110 @@ float CubeShadow(float3 world, float3 light, float bias, uint row)
     }
     uint size = uint(n);
     float blocker = CubeShadowMap.Load(int3(int(face * size) + int(x), int(row * size) + int(y), 0));
-    precise float behind = l.z - bias;
+    precise float z = l.z;
+    if (lateral > 0.0) {
+        precise float3 c = centre - light;
+        float depth = face < 2u ? c.x : (face < 4u ? c.y : c.z);
+        z = min(l.z, (face & 1u) != 0u ? -depth : depth);
+    }
+    precise float behind = z - bias - TAP_CONE * lateral;
     return behind > blocker ? 0.0 : 1.0;
+}
+
+// Vec3::cross.
+float3 Cross3(float3 a, float3 b)
+{
+    precise float3 c = float3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
+    return c;
+}
+
+// Vec3Ext::normalized: times 1 / length, zero for zero.
+float3 Normalized(float3 v)
+{
+    precise float l = sqrt(Dot3(v, v));
+    precise float3 n = l > 0.0 ? v * (1.0 / l) : float3(0.0, 0.0, 0.0);
+    return n;
+}
+
+// One tap of the soft pattern: the sun map (cube false) or the cube of the point light at `light` in atlas row `row`,
+// with the normal offset `off` on tap and centre (soft_point).
+float Tap(bool cube, float3 p, float3 centre, float lateral, float bias, float3 light, float3 off, uint row)
+{
+    if (cube) {
+        precise float3 q = p + off;
+        precise float3 c = centre + off;
+        return CubeTap(q, c, light, lateral, bias, row);
+    }
+    return SunTap(p, centre, lateral, bias);
+}
+
+// knorke-lighting shadow.rs soft_shadow: 0, 1/3, 2/3 or 1 at `pos` (normal n) for light along `f` (unit, with the
+// basis right, up of light_basis): nine taps on a 3x3 grid `soft` wide, each slid along f onto the receiver plane;
+// centre and corners first, all equal = no edge. The lit fraction in thirds, the screen dither picks between the two
+// neighbouring steps.
+float SoftShadow(float3 pos, float3 n, float3 f, float3 right, float3 up, float soft, float dither, bool cube,
+                 float bias, float3 light, float3 off, uint row)
+{
+    precise float nf = Dot3(n, f);
+    precise float h = soft * 0.5;
+    float centre = Tap(cube, pos, pos, 0.0, bias, light, off, row);
+    float cone = centre > 0.0 ? h : 0.0;
+    // (a, b) of the taps: corners, then edges; sqrt(a^2 + b^2) as the CPU's correctly rounded square root
+    static const float2 kTaps[8] = { float2(-1.0, -1.0), float2(1.0, -1.0), float2(-1.0, 1.0), float2(1.0, 1.0),
+                                     float2(0.0, -1.0), float2(-1.0, 0.0), float2(1.0, 0.0), float2(0.0, 1.0) };
+    float sum = centre;
+    for (uint k = 0u; k < 8u; k++) {
+        if (k == 4u && (sum == 0.0 || sum == 5.0)) {
+            return sum / 5.0;
+        }
+        float a = kTaps[k].x;
+        float b = kTaps[k].y;
+        precise float ah = a * h;
+        precise float bh = b * h;
+        precise float3 d = right * ah + up * bh;
+        float t = 0.0;
+        if (abs(nf) > 1e-4) {
+            precise float raw = -Dot3(n, d) / nf;
+            t = isnan(raw) ? 0.0 : clamp(raw, -2.0 * soft, 2.0 * soft);
+        }
+        precise float3 p = pos + d + f * t;
+        precise float lateral = (k < 4u ? 1.41421356 : 1.0) * cone;
+        sum += Tap(cube, p, pos, lateral, bias, light, off, row);
+    }
+    precise float v = sum / 3.0;
+    float step = floor(v);
+    precise float frac = v - step;
+    float level = step + (frac > dither + 1e-4 ? 1.0 : 0.0);
+    return saturate(level / 3.0);
+}
+
+// The ordered dither threshold (0..1) of screen pixel `position` (scene.rs dither_at, the colour dither's matrix).
+float DitherAt(float4 position)
+{
+    uint2 p = uint2(position.xy) & 3u;
+    return (float(kBayer4[p.y][p.x]) + 0.5) / 16.0;
+}
+
+// The sun's shadow on a surface point (n.l = ndl): hard, or soft over SunSoft.w (soft_sun).
+float SunShadow(float4 position, float3 pos, float3 n, float ndl)
+{
+    if (Shadow.x == 0.0) {
+        return 1.0;
+    }
+    float bias = SlopeBias(ndl);
+    if (SunSoft.w > 0.0) {
+        float3 none = float3(0.0, 0.0, 0.0);
+        return SoftShadow(pos, n, SunSoft.xyz, ShadowRight.xyz, ShadowUp.xyz, SunSoft.w, DitherAt(position), false,
+                          bias, none, none, 0u);
+    }
+    return SunTap(pos, pos, 0.0, bias);
 }
 
 // The shadow of point light `k` (at `lp`, distance d, n.l = ndl) on a surface point, as light_at_impl: pushed about one
 // texel at its distance along the normal (normal offset); a billboard (normal.w 1) looks up on its axis at the pixel's
 // height, about one texel towards the light (billboard_point_shadow), where its own caster stands.
-float PointShadow(uint k, float3 pos, float3 n, float4 normal, float2 axis, float3 lp, float d, float ndl)
+float PointShadow(uint k, float4 position, float3 pos, float3 n, float4 normal, float2 axis, float3 lp, float d,
+                  float ndl)
 {
     float row = Points[2u * k + 1u].w;
     if (row == 0.0) {
@@ -126,11 +232,23 @@ float PointShadow(uint k, float3 pos, float3 n, float4 normal, float2 axis, floa
         precise float3 hn = hl > 1e-6 ? h * (1.0 / hl) : float3(0.0, 0.0, 0.0);
         precise float texel = 2.0 * sqrt(Dot3(to, to)) / Shadow.w;
         precise float3 p = q + hn * (1.5 * texel);
-        return CubeShadow(p, lp, SlopeBias(1.0), r);
+        return CubeTap(p, p, lp, 0.0, SlopeBias(1.0), r);
+    }
+    float soft = asfloat(Counts.z);
+    if (soft > 0.0) {
+        // soft_point: the pattern across the direction from the light, the normal offset on every tap
+        precise float k3 = 3.0 * d / Shadow.w;
+        precise float3 off = n * k3;
+        precise float3 fwd = pos - lp;
+        float3 f = Normalized(fwd);
+        float3 ref = abs(f.y) > 0.99 ? float3(0.0, 0.0, 1.0) : float3(0.0, 1.0, 0.0);
+        float3 right = Normalized(Cross3(ref, f));
+        float3 up = Cross3(f, right);
+        return SoftShadow(pos, n, f, right, up, soft, DitherAt(position), true, SlopeBias(ndl), lp, off, r);
     }
     precise float texel = 2.0 * d / Shadow.w;
     precise float3 p = pos + n * (1.5 * texel);
-    return CubeShadow(p, lp, SlopeBias(ndl), r);
+    return CubeTap(p, p, lp, 0.0, SlopeBias(ndl), r);
 }
 
 // knorke_scene3d::light::falloff: (1 - (d/r)^2)^2 inside the radius, 0 outside.
@@ -193,7 +311,7 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light)
     if (SunDir.w != 0.0) {
         float ndl = max(-Dot3(n, SunDir.xyz), 0.0);
         if (ndl > 0.0) {
-            l += SunColor.rgb * ndl * SunShadow(pos, ndl);
+            l += SunColor.rgb * ndl * SunShadow(position, pos, n, ndl);
         }
     }
     for (uint k = 0u; k < Counts.x; k++) {
@@ -213,7 +331,7 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light)
         if (ndl <= 0.0) {
             continue;
         }
-        float shadow = PointShadow(k, pos, n, normal, axis, p.xyz, d, ndl);
+        float shadow = PointShadow(k, position, pos, n, normal, axis, p.xyz, d, ndl);
         l += Points[2u * k + 1u].rgb * ndl * fall * shadow;
     }
     precise float3 lit = l * light;

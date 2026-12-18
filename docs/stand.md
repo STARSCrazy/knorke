@@ -343,3 +343,20 @@ Hardware: AMD Radeon RX 6700 XT, Windows 11. Backends: Vulkan (SPIR-V) und D3D12
 
 Atlas bei `point_shadow_res` 128: 384 KiB Farbe plus 384 KiB Tiefe je Licht, bei 16 Lichtern 12 MiB. `LIT3D` unverändert (Toleranz 2, 4000 ppm). CPU-Goldens bitgleich, `no_alloc_render3d` grün mit bewegtem, schattenwerfendem Punktlicht (Würfel in jedem Frame neu). Weiche Schatten und Stipple fehlen noch (C4). Details: `docs/3d/3d-3-gpu-licht.md`, Abschnitt „Umsetzung (C3)“.
 
+## 3D-3 C4, 2026-12-18: Weiche Schatten und Stipple auf der GPU (Worktree `r3d-c4`)
+
+Hardware: AMD Radeon RX 6700 XT, Windows 11. Backends: Vulkan (SPIR-V) und D3D12 (DXIL), beide mit gleichen Zahlen. Release-Build. Gezählt sind Pixel über ±2 von 16 000 gegen das CPU-Licht.
+
+| Bild | Ausreißer | größte Abweichung |
+|---|---|---|
+| `soft_sun_shadow` | 8 (0,05 %) | 36 |
+| `soft_torch_shadow` | 8 | 14 |
+| `stipple_glass_wall` | 15 (0,09 %) | 48 |
+| `stipple_ghost_sprite` | 10 | 48 |
+| `gap_torch_billboard` | 8 | 139 |
+| Vergleichsszene mit Stipple, sechs Kameras × zwei Lichtstufen, die Bilder mit Lichtstufen weich | 0–67 (höchstens 0,42 %, look_up_turn weich) | 131 |
+| Gegenprobe: dieselben zwölf Bilder ohne GPU-Stipple | 21 706 zusammen | – |
+| Gegenprobe: die sechs weichen Bilder mit harten GPU-Kanten | 11 816 zusammen | – |
+
+`LIT3D` aus der Messung auf Toleranz 2, 5000 ppm (0,5 %) angehoben (vorher 4000). CPU-Goldens bitgleich, `no_alloc_render3d` grün mit weichen Kanten und Stipple. Kosten grob gemessen als Wandzeit pro Frame (prepare bis submit und warten) der Vergleichsszene bei 1280×800: hart 3,5–5,5 ms, weich 4,6–7,4 ms (near_clip 4,0–4,4 gegen 6,0–6,5 ms), Streuung etwa 1 ms, keine GPU-Timestamps. Details: `docs/3d/3d-3-gpu-licht.md`, Abschnitt „Umsetzung (C4)“.
+

@@ -38,6 +38,9 @@ pub(crate) fn lit_options3d(r: &LitRenderer) -> Options3d {
         shadow_half: r.shadow_half(),
         shadow_bias: o.shadow_bias,
         point_shadow_res: o.point_shadow_res as u32,
+        shadow_soft: o.shadow_soft,
+        point_shadow_soft: o.point_shadow_soft,
+        shadow_stipple: o.shadow_stipple,
         ..options3d(&o.render())
     }
 }

@@ -375,6 +375,25 @@ pub fn sun_box(sun: &Sun, eye: Vec3, half: f32, res: usize, y0: f32, y1: f32) ->
     })
 }
 
+/// Upper limit of the soft shadow width in world units (larger values, inf and NaN are clamped).
+pub const MAX_SOFT: f32 = 64.0;
+
+/// Soft shadow width from a `shadow_soft` option: 0 for zero, negative or NaN, at most
+/// [`MAX_SOFT`] (both light paths, 3D-3 C4).
+pub fn soft_width(soft: f32) -> f32 {
+    if soft > 0.0 { soft.min(MAX_SOFT) } else { 0.0 }
+}
+
+/// Light-space texel index of texel (0, 0) of a sun map of `res` texels over the box `[-half,
+/// half]` around `origin` (axes `right`, `up`): the anchor of the stipple pattern of see-through
+/// casters (both light paths, 3D-3 C4). The map moves in whole texels with the eye, so the
+/// pattern stays on the world, not on the map.
+pub fn stipple_origin(origin: Vec3, right: Vec3, up: Vec3, half: f32, res: usize) -> (i64, i64) {
+    let texel = 2.0 * half / res as f32;
+    let k = |v: f32| if v.is_finite() { v.round() as i64 } else { 0 };
+    (k(origin.dot(right) / texel), k(origin.dot(up) / texel))
+}
+
 /// Shadow bias for a surface: constant part plus a slope part that grows as the light grazes it.
 pub fn slope_bias(bias: f32, n_dot_l: f32) -> f32 {
     bias + 2.0 * bias * (1.0 - n_dot_l.clamp(0.0, 1.0))

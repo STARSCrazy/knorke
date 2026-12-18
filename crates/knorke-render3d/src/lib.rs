@@ -36,5 +36,5 @@ pub use renderer::{
     DEPTH_FORMAT, Frame3d, Options3d, RENDER3D_INVALID_TARGET, RENDER3D_NOT_PREPARED,
     RENDER3D_STALE_GRID, Renderer3d, SHADER_PACKS, SHADOW_FORMAT, Stats3d,
 };
-pub use shadow::{SunRows, billboard_caster, face_rows, sun_rows};
+pub use shadow::{SunRows, billboard_caster, face_anchor, face_rows, sun_anchor, sun_rows};
 pub use view::{ViewUniform, screen_sub, view_uniform};

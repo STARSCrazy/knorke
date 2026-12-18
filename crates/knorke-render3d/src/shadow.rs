@@ -6,7 +6,9 @@
 //! ([`knorke_scene3d::light::sun_box`], the same box both light paths build), linear in `R32F`,
 //! the nearest caster per texel. A surface looks it up with one `Load` at the texel its world
 //! point falls into and is in shadow if it lies deeper than the stored depth plus the sloped
-//! bias. Hard edges only; soft shadows and stippled see-through casters follow in C4.
+//! bias. Soft shadows (C4) look up the CPU's stepped 3x3 pattern (`soft_shadow`) the same way.
+//! See-through casters (alpha < 1, C4) write their depth only on the texels of a Bayer pattern
+//! ([`sun_anchor`], [`face_anchor`]), as the CPU's `stipple_keeps`.
 //!
 //! A point light has six 90 degree cube faces ([`face_rows`], the CPU's `cube_views`), depth =
 //! distance along the face's axis, side by side in one row of the cube atlas per light. The
@@ -14,7 +16,7 @@
 //! `light_at_impl`); a billboard looks up on its axis (`billboard_point_shadow`).
 
 use knorke_math::{Vec3, Vec3Ext};
-use knorke_scene3d::light::{SunBox, light_basis};
+use knorke_scene3d::light::{SunBox, light_basis, stipple_origin};
 use knorke_scene3d::sprite::{SPRITE_FLIP_X, Sprite};
 
 use crate::grid_chunks::GridQuad;
@@ -46,10 +48,32 @@ pub fn face_rows(pos: Vec3, face: usize) -> SunRows {
     [row(pos), row(right), row(up), row(fwd)]
 }
 
+/// The fragment uniform of the shadow programs: x plus a texel's column and y minus its row
+/// (texture texels), mod 4, give its place in the Bayer pattern of see-through casters
+/// as the CPU's `stipple_keeps(.., ox + px, oy - py)`. `(ox, oy)`: the pattern origin, `(vx, vy)`:
+/// where the map's viewport starts in its texture.
+fn anchor(ox: i64, oy: i64, vx: u32, vy: u32) -> [i32; 4] {
+    let x = (ox - vx as i64).rem_euclid(4) as i32;
+    let y = (oy + vy as i64).rem_euclid(4) as i32;
+    [x, y, 0, 0]
+}
+
+/// The stipple anchor of the sun map of `b` with `res` texels a side (the CPU's `pattern_origin`).
+pub fn sun_anchor(b: &SunBox, res: u32) -> [i32; 4] {
+    let (ox, oy) = stipple_origin(b.origin, b.right, b.up, b.half, res as usize);
+    anchor(ox, oy, 0, 0)
+}
+
+/// The stipple anchor of cube face `face` in atlas row `row` (faces of `res` texels): the CPU
+/// anchors the pattern at each face's texel (0, 0).
+pub fn face_anchor(face: u32, row: u32, res: u32) -> [i32; 4] {
+    anchor(0, 0, face * res, row * res)
+}
+
 /// The caster of billboard sprite `s` for a light in direction `to` from it (against the sun's
 /// direction, or towards a point light): the upright quad turned about the vertical axis towards
 /// the light, as the CPU's `draw_billboard` builds it (corners bottom left, bottom right, top
-/// right, top left). Texture id and coordinates unresolved: the grid shadow program applies
+/// right, top left), with the sprite's alpha as caster alpha in place of the light. Texture id and coordinates unresolved: the grid shadow program applies
 /// animation frame and scroll (a scrolling face repeats), as the CPU's caster does with
 /// `resolve_texture`.
 pub fn billboard_caster(s: &Sprite, to: Vec3) -> GridQuad {
@@ -75,7 +99,7 @@ pub fn billboard_caster(s: &Sprite, to: Vec3) -> GridQuad {
         corner(b + right + up, u1),
         corner(b - right + up, u0),
         [1.0, 1.0, 0.0, 0.0],
-        [1.0, f32::from_bits(s.texture as u32), 0.0, 0.0],
+        [s.alpha, f32::from_bits(s.texture as u32), 0.0, 0.0],
         [0.0; 4],
     ]
 }
@@ -126,6 +150,24 @@ mod tests {
                 .chain(&r[2][..3])
                 .all(|v| v.abs() == 1.0 || *v == 0.0)
         );
+    }
+
+    #[test]
+    fn anchors_place_texels_in_the_pattern() {
+        // a face's texel (0, 0) is the pattern's (0, 0): column plus x and y minus row, mod 4
+        let [x, y, ..] = face_anchor(1, 1, 6);
+        assert_eq!(((6 + x) % 4, (y - 6).rem_euclid(4)), (0, 0));
+        assert_eq!(face_anchor(0, 0, 128), [0; 4]);
+        let sun = Sun {
+            dir: Vec3::new(0.5, -0.45, 1.0),
+            color: knorke_math::Srgba8::WHITE,
+            strength: 1.0,
+            shadows: true,
+        };
+        let b = sun_box(&sun, Vec3::new(4.5, 1.6, 8.5), 8.0, 512, 0.0, 2.0).unwrap();
+        let (ox, oy) = stipple_origin(b.origin, b.right, b.up, b.half, 512);
+        let [x, y, ..] = sun_anchor(&b, 512);
+        assert_eq!((x as i64, y as i64), (ox.rem_euclid(4), oy.rem_euclid(4)));
     }
 
     #[test]

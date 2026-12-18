@@ -5,7 +5,9 @@
 //! transparent quads, sprites, meshes and particles sorted every frame (C6), and lit by a sun
 //! and flickering point lights (3D-3 C1: the light table is built every frame). The sun casts its
 //! shadow (C2) and the eye moves a little every frame, so the sun map is rebuilt in every frame;
-//! one point light casts (C3) and moves a little every frame, so its cube is rebuilt too.
+//! one point light casts (C3) and moves a little every frame, so its cube is rebuilt too. Both
+//! shadows have soft edges, and grid glass, an alpha blended mesh and billboard cast stippled
+//! shadows (C4).
 //! Command buffer acquire and submit are the host's and stay outside.
 //!
 //! Needs the feature `gpu` of this crate, a Vulkan device and the shader pack of
@@ -119,6 +121,14 @@ fn steady_state_render3d_allocates_nothing() {
                 ..MeshDraw::new(a, 1.0, false)
             },
         ));
+        list.push(DrawItem::Mesh(
+            mesh,
+            MeshDraw {
+                alpha: 0.5,
+                blend: BLEND_ALPHA,
+                ..MeshDraw::new(a, 1.0, false)
+            },
+        ));
         list.push(DrawItem::Emitters(Some(grid)));
         // the sprite faces are written anew every frame
         list.push(DrawItem::Sprite(Sprite {
@@ -183,6 +193,8 @@ fn steady_state_render3d_allocates_nothing() {
                         face_lod: true,
                         lighting: true,
                         light_levels: 6,
+                        shadow_soft: 0.2,
+                        point_shadow_soft: 0.2,
                         ..Options3d::default()
                     },
                 };
