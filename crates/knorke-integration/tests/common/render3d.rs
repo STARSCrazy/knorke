@@ -9,6 +9,7 @@ use knorke_gpu::sys::gpu::{
 };
 use knorke_gpu::test_support::{half_to_f32, read_texture, texture};
 use knorke_gpu::{CommandBuffer, Gpu, Texture};
+use knorke_integration::pixel::LitRenderer;
 use knorke_math::linear_to_srgb;
 use knorke_render::renderer::Options;
 use knorke_render3d::{Frame3d, Options3d, Renderer3d};
@@ -24,6 +25,19 @@ pub(crate) fn options3d(o: &Options) -> Options3d {
         lod_bias: o.lod_bias,
         lod_dither: o.lod_dither,
         face_lod: o.face_lod,
+        ..Options3d::default()
+    }
+}
+
+/// The GPU settings of a lit renderer: its renderer's, with the sun shadow box as the light
+/// pass gets it (`light_frame` sets `shadow_half` from the renderer).
+pub(crate) fn lit_options3d(r: &LitRenderer) -> Options3d {
+    let o = &r.options;
+    Options3d {
+        shadow_res: o.shadow_res as u32,
+        shadow_half: r.shadow_half(),
+        shadow_bias: o.shadow_bias,
+        ..options3d(&o.render())
     }
 }
 

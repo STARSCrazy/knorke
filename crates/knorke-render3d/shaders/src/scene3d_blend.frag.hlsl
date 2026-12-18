@@ -3,6 +3,7 @@
 // decoded texel times the light factor of scene3d_surface (pipeline SRC_ALPHA / ONE_MINUS_SRC_ALPHA); additive adds
 // the decoded texel times alpha and ignores light (pipeline ONE + ONE), as the CPU's blend_pixel.
 #define SCENE3D_FRAGMENT
+#define SCENE3D_SUN_SHADOW
 #include "scene3d.hlsli"
 #include "scene3d_texel.hlsli"
 #include "scene3d_light.hlsli"

@@ -1,7 +1,8 @@
-// The frame's light without shadows (3D-3 C1) in the surface programs, as the CPU light (knorke-lighting
-// light_at_impl) computes it per sample and the CPU renderer (shade.rs surface_h) applies it: ambient, the sun with
-// Lambert, the frame's point lights with Lambert and falloff (billboards as facing each light), times the draw light,
-// stepped by the light levels and clamped. Without lighting the unlit factor: the clamped draw light, stepped.
+// The frame's light (3D-3 C1) in the surface programs, as the CPU light (knorke-lighting light_at_impl) computes it
+// per sample and the CPU renderer (shade.rs surface_h) applies it: ambient, the sun with Lambert and its hard shadow
+// (C2, SunShadow), the frame's point lights with Lambert and falloff (billboards as facing each light), times the
+// draw light, stepped by the light levels and clamped. Without lighting the unlit factor: the clamped draw light,
+// stepped.
 #ifndef KNORKE_SCENE3D_LIGHT_HLSLI
 #define KNORKE_SCENE3D_LIGHT_HLSLI
 
@@ -19,14 +20,48 @@ cbuffer Light : register(b1, space3)
     float4 SunDir;       // normalized direction the light travels; w: 1 = sun
     float4 SunColor;     // colour times strength
     uint4 Counts;        // point lights, light levels
+    float4 ShadowOrigin; // sun shadow box (shadow.rs SunRows): origin xyz, half size
+    float4 ShadowRight;  // map x axis, near depth
+    float4 ShadowUp;     // map y axis, far depth
+    float4 Shadow;       // 1 = sun shadow on, bias, map size in texels; the depth axis is SunDir
     float4 Points[2 * MAX_LIGHTS]; // per light: position, radius; colour times flickered strength
 };
+
+// The sun shadow map (R32F, linear depth along SunDir), read with Load only.
+Texture2D<float> SunShadowMap : register(t0, space2);
 
 // Vec3::dot, left to right.
 float Dot3(float3 a, float3 b)
 {
     precise float d = a.x * b.x + a.y * b.y + a.z * b.z;
     return d;
+}
+
+// knorke-lighting shadow.rs lookup for the sun map: 1 lit, 0 in shadow; outside the map's area or depth range lit.
+// The bias is the CPU's slope_bias for n.l = ndl.
+float SunShadow(float3 pos, float ndl)
+{
+    if (Shadow.x == 0.0) {
+        return 1.0;
+    }
+    precise float3 d = pos - ShadowOrigin.xyz;
+    precise float lx = Dot3(d, ShadowRight.xyz);
+    precise float ly = Dot3(d, ShadowUp.xyz);
+    precise float lz = Dot3(d, SunDir.xyz);
+    if (lz < ShadowRight.w || lz > ShadowUp.w) {
+        return 1.0;
+    }
+    float halfSize = ShadowOrigin.w;
+    float n = Shadow.z;
+    precise float x = (lx / halfSize * 0.5 + 0.5) * n;
+    precise float y = (0.5 - ly / halfSize * 0.5) * n;
+    if (!(x >= 0.0 && y >= 0.0 && x < n && y < n)) {
+        return 1.0;
+    }
+    float blocker = SunShadowMap.Load(int3(int(x), int(y), 0));
+    precise float bias = Shadow.y + 2.0 * Shadow.y * (1.0 - saturate(ndl));
+    precise float behind = lz - bias;
+    return behind > blocker ? 0.0 : 1.0;
 }
 
 // knorke_scene3d::light::falloff: (1 - (d/r)^2)^2 inside the radius, 0 outside.
@@ -89,7 +124,7 @@ float3 SurfaceLight(float4 position, float4 normal, float light)
     if (SunDir.w != 0.0) {
         float ndl = max(-Dot3(n, SunDir.xyz), 0.0);
         if (ndl > 0.0) {
-            l += SunColor.rgb * ndl;
+            l += SunColor.rgb * ndl * SunShadow(pos, ndl);
         }
     }
     for (uint k = 0u; k < Counts.x; k++) {

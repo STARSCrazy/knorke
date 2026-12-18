@@ -38,9 +38,10 @@ SurfaceOut main(uint vertexId : SV_VertexID)
     uint corner = kCorner[vertexId % 6u];
     SurfaceOut o;
     uint tex = asuint(q.m.y);
-    // an id without a texture draws nothing, as on the CPU (the table holds at least one entry)
-    bool known = (tex & 0x7fffffffu) < asuint(Eye2.w);
-    uint id = known ? (tex & 0x7fffffffu) : 0u;
+    // an id without a texture draws nothing, as on the CPU (the table holds at least one entry); bit 30 only
+    // keeps a back face out of the shadow map
+    bool known = (tex & 0x3fffffffu) < asuint(Eye2.w);
+    uint id = known ? (tex & 0x3fffffffu) : 0u;
     Material mat = STORAGE_LOAD(Material, Materials, id);
     float2 uv = float2(q.p[corner].w, q.v[corner]);
     uint repeat = tex & 0x80000000u;

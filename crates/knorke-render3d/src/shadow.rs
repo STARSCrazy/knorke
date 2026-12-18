@@ -1,0 +1,112 @@
+//! The sun shadow map on the GPU (3D-3 C2), GPU-free parts: the map's box as the shadow programs
+//! and the lookup read it, and billboard casters turned towards the sun.
+//!
+//! The map mirrors the CPU's (`knorke-lighting` `shadow.rs`): an orthographic view of the
+//! casters, depth = distance along the sun direction from the box origin
+//! ([`knorke_scene3d::light::sun_box`], the same box both light paths build), linear in `R32F`,
+//! the nearest caster per texel. A surface looks it up with one `Load` at the texel its world
+//! point falls into and is in shadow if it lies deeper than the stored depth plus the sloped
+//! bias. Hard edges only; soft shadows and stippled see-through casters follow in C4.
+
+use knorke_math::{Vec3, Vec3Ext};
+use knorke_scene3d::light::SunBox;
+use knorke_scene3d::sprite::{SPRITE_FLIP_X, Sprite};
+
+use crate::grid_chunks::GridQuad;
+
+/// The box as `float4` rows: (origin, half), (right, near), (up, far), (depth axis, 0). The
+/// vertex uniform of the shadow programs; the light table takes the first three.
+pub type SunRows = [[f32; 4]; 4];
+
+/// The rows of `b`.
+pub fn sun_rows(b: &SunBox) -> SunRows {
+    let row = |v: Vec3, w: f32| [v.x, v.y, v.z, w];
+    [
+        row(b.origin, b.half),
+        row(b.right, b.near),
+        row(b.up, b.far),
+        row(b.fwd, 0.0),
+    ]
+}
+
+/// The caster of billboard sprite `s` for a sun travelling along `fwd`: the upright quad turned
+/// about the vertical axis towards the sun, as the CPU's `prepare_billboard` builds it (corners
+/// bottom left, bottom right, top right, top left). Texture id and coordinates unresolved: the
+/// grid shadow program applies animation frame and scroll (a scrolling face repeats), as the CPU's
+/// caster does with `resolve_texture`.
+pub fn billboard_caster(s: &Sprite, fwd: Vec3) -> GridQuad {
+    let to = -fwd;
+    let h = Vec3::new(to.x, 0.0, to.z);
+    // sun straight down: any fixed facing
+    let n = if h.length() > 1e-6 {
+        h.normalized()
+    } else {
+        Vec3::new(0.0, 0.0, 1.0)
+    };
+    let right = Vec3::new(n.z, 0.0, -n.x) * (s.width * 0.5);
+    let up = Vec3::new(0.0, s.height, 0.0);
+    let (u0, u1) = if s.flags & SPRITE_FLIP_X != 0 {
+        (1.0, 0.0)
+    } else {
+        (0.0, 1.0)
+    };
+    let b = s.position;
+    let corner = |p: Vec3, u: f32| [p.x, p.y, p.z, u];
+    [
+        corner(b - right, u0),
+        corner(b + right, u1),
+        corner(b + right + up, u1),
+        corner(b - right + up, u0),
+        [1.0, 1.0, 0.0, 0.0],
+        [1.0, f32::from_bits(s.texture as u32), 0.0, 0.0],
+        [0.0; 4],
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use knorke_scene3d::light::{Sun, sun_box};
+    use knorke_scene3d::sprite::SPRITE_BILLBOARD;
+
+    #[test]
+    fn billboard_faces_the_sun() {
+        let s = Sprite {
+            position: Vec3::new(1.0, 0.0, 2.0),
+            width: 1.0,
+            height: 2.0,
+            texture: 3,
+            flags: SPRITE_BILLBOARD,
+            yaw: 0.0,
+            light: 1.0,
+            tag: 0,
+            alpha: 1.0,
+            blend: 0,
+        };
+        // sun from +x: the quad spans z, faces +x
+        let q = billboard_caster(&s, Vec3::new(-1.0, -1.0, 0.0));
+        assert_eq!(q[0][..3], [1.0, 0.0, 2.5]);
+        assert_eq!(q[2][..3], [1.0, 2.0, 1.5]);
+        assert_eq!((q[0][3], q[1][3]), (0.0, 1.0));
+        assert_eq!(q[5][1].to_bits(), 3);
+        // straight down: the fixed facing, no NaN
+        let q = billboard_caster(&s, Vec3::new(0.0, -1.0, 0.0));
+        assert!(q.iter().flatten().all(|v| !v.is_nan()));
+    }
+
+    #[test]
+    fn rows_carry_the_box() {
+        let sun = Sun {
+            dir: Vec3::new(0.5, -0.45, 1.0),
+            color: knorke_math::Srgba8::WHITE,
+            strength: 1.0,
+            shadows: true,
+        };
+        let b = sun_box(&sun, Vec3::new(4.5, 1.6, 8.5), 8.0, 512, 0.0, 2.0).unwrap();
+        let r = sun_rows(&b);
+        assert_eq!(r[0], [b.origin.x, b.origin.y, b.origin.z, 8.0]);
+        assert_eq!((r[1][3], r[2][3]), (b.near, b.far));
+        assert_eq!(r[3][..3], [b.fwd.x, b.fwd.y, b.fwd.z]);
+        assert!(b.near < b.far);
+    }
+}

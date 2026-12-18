@@ -340,6 +340,22 @@ fn yard_camera() -> Camera {
     }
 }
 
+/// The billboard figure in the courtyard of `render_lit`.
+fn yard_figure(texture: i32) -> Sprite {
+    Sprite {
+        position: Vec3::new(4.5, 0.0, 4.0),
+        width: 1.0,
+        height: 2.0,
+        texture,
+        flags: renderer::SPRITE_BILLBOARD,
+        yaw: 0.0,
+        light: 1.0,
+        tag: 0,
+        alpha: 1.0,
+        blend: BLEND_NONE,
+    }
+}
+
 fn render_lit(
     name: &str,
     s: &mut common::Scene,
@@ -357,18 +373,7 @@ fn render_lit(
     r.begin(cam);
     r.draw_grid(&s.grid);
     if sprite {
-        r.draw_sprite(&Sprite {
-            position: Vec3::new(4.5, 0.0, 4.0),
-            width: 1.0,
-            height: 2.0,
-            texture: s.figure[0],
-            flags: renderer::SPRITE_BILLBOARD,
-            yaw: 0.0,
-            light: 1.0,
-            tag: 0,
-            alpha: 1.0,
-            blend: BLEND_NONE,
-        });
+        r.draw_sprite(&yard_figure(s.figure[0]));
     }
     r.end();
     let img = r.rgba().to_vec();
@@ -1482,7 +1487,14 @@ fn render_anim_shadow(s: &mut common::Scene, anim: i32, time: f64) -> Vec<u8> {
     let r = &mut s.renderer;
     r.begin(&yard_camera());
     r.draw_grid(&s.grid);
-    r.draw_sprite(&Sprite {
+    r.draw_sprite(&anim_shadow_sprite(anim));
+    r.end();
+    r.rgba().to_vec()
+}
+
+/// The animated billboard behind the camera of `render_anim_shadow`.
+fn anim_shadow_sprite(anim: i32) -> Sprite {
+    Sprite {
         position: Vec3::new(4.5, 0.0, 8.9),
         width: 1.0,
         height: 2.0,
@@ -1493,38 +1505,40 @@ fn render_anim_shadow(s: &mut common::Scene, anim: i32, time: f64) -> Vec<u8> {
         tag: 0,
         alpha: 1.0,
         blend: BLEND_NONE,
-    });
-    r.end();
-    r.rgba().to_vec()
+    }
+}
+
+/// Two frames with different alpha holes in the upper half (whose shadow falls into view).
+fn anim_shadow_frame(hole: bool) -> Texture {
+    let mut rgba = Vec::new();
+    for y in 0..16 {
+        for x in 0..8 {
+            let open = y < 8
+                && if hole {
+                    (2..6).contains(&x)
+                } else {
+                    x == 0 || x == 7
+                };
+            rgba.extend_from_slice(&[200, 180, 60, if open { 0 } else { 255 }]);
+        }
+    }
+    Texture::from_rgba(8, 16, &rgba).unwrap()
+}
+
+/// The courtyard of `render_anim_shadow` with its animation of both frames.
+fn anim_shadow_setup() -> (common::Scene, i32) {
+    let mut s = courtyard(false);
+    let frames = [
+        s.renderer.add_texture(anim_shadow_frame(false)),
+        s.renderer.add_texture(anim_shadow_frame(true)),
+    ];
+    let anim = s.renderer.add_texture_anim(&frames, 4.0);
+    (s, anim)
 }
 
 #[test]
 fn anim_texture_shadow_follows_frame() {
-    // two frames with different alpha holes in the upper half (whose shadow falls into view)
-    let frame = |hole: bool| {
-        let mut rgba = Vec::new();
-        for y in 0..16 {
-            for x in 0..8 {
-                let open = y < 8
-                    && if hole {
-                        (2..6).contains(&x)
-                    } else {
-                        x == 0 || x == 7
-                    };
-                rgba.extend_from_slice(&[200, 180, 60, if open { 0 } else { 255 }]);
-            }
-        }
-        Texture::from_rgba(8, 16, &rgba).unwrap()
-    };
-    let setup = || {
-        let mut s = courtyard(false);
-        let frames = [
-            s.renderer.add_texture(frame(false)),
-            s.renderer.add_texture(frame(true)),
-        ];
-        let anim = s.renderer.add_texture_anim(&frames, 4.0);
-        (s, anim)
-    };
+    let setup = anim_shadow_setup;
     let fresh = |time: f64| {
         let (mut s, anim) = setup();
         render_anim_shadow(&mut s, anim, time)
@@ -2215,12 +2229,8 @@ fn ramp_scene() -> common::Scene {
     s
 }
 
-#[test]
-fn ramp_golden() {
-    let mut s = ramp_scene();
-    common::render(&mut s, &ramp_cam(), 0.0);
-    check("ramp", s.renderer.rgba());
-    // Lit courtyard: a ramp up to a raised block, a diagonal slope beside it, sun shadows on the slopes.
+/// Lit courtyard: a ramp up to a raised block, a diagonal slope beside it, sun shadows on the slopes.
+fn ramp_lit_scene() -> common::Scene {
     let mut l = courtyard(false);
     let stone = l.stone;
     let g = &mut l.grid;
@@ -2234,6 +2244,15 @@ fn ramp_golden() {
     for z in 4..6 {
         g.cell_mut(3, z).unwrap().side_texture = stone;
     }
+    l
+}
+
+#[test]
+fn ramp_golden() {
+    let mut s = ramp_scene();
+    common::render(&mut s, &ramp_cam(), 0.0);
+    check("ramp", s.renderer.rgba());
+    let mut l = ramp_lit_scene();
     render_lit(
         "ramp_lit",
         &mut l,
@@ -4251,7 +4270,24 @@ fn hole_up_cam() -> Camera {
 /// underneath) and the street going on under it; from the deck, the street below.
 #[test]
 fn storey_bridge() {
-    let street = Camera {
+    storey_render(
+        "storey_bridge_street",
+        common::bridge(),
+        &bridge_street_cam(),
+        Some([0.3, -0.8, -0.4]),
+        1,
+    );
+    storey_render(
+        "storey_bridge_deck",
+        common::bridge(),
+        &bridge_deck_cam(),
+        Some([0.3, -0.8, -0.4]),
+        1,
+    );
+}
+
+fn bridge_street_cam() -> Camera {
+    Camera {
         position: Vec3::new(4.5, 0.6, 7.2),
         yaw: 0.0,
         pitch: 0.12,
@@ -4259,15 +4295,11 @@ fn storey_bridge() {
         near: 0.05,
         shift_x: 0.0,
         shift_y: 0.0,
-    };
-    storey_render(
-        "storey_bridge_street",
-        common::bridge(),
-        &street,
-        Some([0.3, -0.8, -0.4]),
-        1,
-    );
-    let deck = Camera {
+    }
+}
+
+fn bridge_deck_cam() -> Camera {
+    Camera {
         position: Vec3::new(4.5, 1.85, 4.2),
         yaw: std::f32::consts::PI,
         pitch: -0.5,
@@ -4275,14 +4307,25 @@ fn storey_bridge() {
         near: 0.05,
         shift_x: 0.0,
         shift_y: 0.0,
-    };
-    storey_render(
-        "storey_bridge_deck",
-        common::bridge(),
-        &deck,
-        Some([0.3, -0.8, -0.4]),
-        1,
-    );
+    }
+}
+
+/// The roof texture of the gable house, added to `s`.
+fn gable_roof(s: &mut common::Scene) -> i32 {
+    s.renderer
+        .add_texture(common::checker(16, 16, [170, 60, 40], [120, 40, 30], 4))
+}
+
+fn gable_cam() -> Camera {
+    Camera {
+        position: Vec3::new(7.6, 2.4, 7.9),
+        yaw: -0.75,
+        pitch: -0.3,
+        fov_y: 60.0,
+        near: 0.05,
+        shift_x: 0.0,
+        shift_y: 0.0,
+    }
 }
 
 /// Town house with a gable roof made of a second span: room below, sloped roof floor above, gable
@@ -4291,18 +4334,8 @@ fn storey_bridge() {
 #[test]
 fn storey_gable_house() {
     let mut s = common::scene(W, H);
-    let roof = s
-        .renderer
-        .add_texture(common::checker(16, 16, [170, 60, 40], [120, 40, 30], 4));
-    let cam = Camera {
-        position: Vec3::new(7.6, 2.4, 7.9),
-        yaw: -0.75,
-        pitch: -0.3,
-        fov_y: 60.0,
-        near: 0.05,
-        shift_x: 0.0,
-        shift_y: 0.0,
-    };
+    let roof = gable_roof(&mut s);
+    let cam = gable_cam();
     let mut images = Vec::new();
     for threads in [1, 2, 8] {
         s.grid = common::gable_house(roof);
@@ -4350,7 +4383,7 @@ mod gpu_goldens {
     use knorke_render::{DrawItem, DrawList, Mesh, MeshDraw, SceneGrid};
     use knorke_render3d::{Frame3d, Options3d, Renderer3d};
 
-    use common::render3d::{draw, draw_hdr, hdr_target};
+    use common::render3d::{draw, draw_hdr, hdr_target, lit_options3d};
 
     /// One picture: a renderer with its scene, the list drawn from it, camera and time.
     struct Shot {
@@ -4521,25 +4554,144 @@ mod gpu_goldens {
         let mut fire = shot(s, false, cam, 2.4);
         fire.list.push(DrawItem::Emitters(None));
         v.push(("campfire_sparks_smoke", W, vec![fire]));
+        // the hard sun shadow (3D-3 C2), as `render_lit` draws them
+        let yard = yard_camera();
+        let figure = |s: &common::Scene| Some(yard_figure(s.figure[0]));
+        let sun = |name, s: common::Scene, o, dir, ambient, cam, sprite: Option<Sprite>| {
+            (name, W, vec![lit(s, o, dir, ambient, cam, sprite, 0.0)])
+        };
+        v.push(sun(
+            "sun_wall_shadow",
+            courtyard(true),
+            lit_options(),
+            [0.5, -0.45, 1.0],
+            0.3,
+            yard,
+            None,
+        ));
+        v.push(sun(
+            "sun_moved",
+            courtyard(true),
+            lit_options(),
+            [-0.9, -0.5, 0.6],
+            0.3,
+            yard,
+            None,
+        ));
+        let s = courtyard(false);
+        let f = figure(&s);
+        v.push(sun(
+            "sprite_silhouette",
+            s,
+            lit_options(),
+            [0.0, -0.8, 1.0],
+            0.3,
+            yard,
+            f,
+        ));
+        let s = courtyard(true);
+        let f = figure(&s);
+        v.push(sun(
+            "sun_degenerate_down",
+            s,
+            lit_options(),
+            [0.0, -1.0, 0.0],
+            0.3,
+            yard,
+            f,
+        ));
+        let s = courtyard(true);
+        let f = figure(&s);
+        v.push(sun(
+            "sun_degenerate_side",
+            s,
+            lit_options(),
+            [1.0, 0.0, 0.0],
+            0.3,
+            yard,
+            f,
+        ));
+        v.push(sun(
+            "ramp_lit",
+            ramp_lit_scene(),
+            lit_options(),
+            [-0.7, -0.5, -0.4],
+            0.3,
+            yard,
+            None,
+        ));
+        for (name, time) in [("anim_shadow_f0", 0.0), ("anim_shadow_f1", 0.25)] {
+            let (s, anim) = anim_shadow_setup();
+            let sprite = Some(anim_shadow_sprite(anim));
+            let shot = lit(s, lit_options(), [0.0, -0.6, -1.0], 0.3, yard, sprite, time);
+            v.push((name, W, vec![shot]));
+        }
+        let storey = Options {
+            lighting: true,
+            shadow_size: 12.0,
+            ..Options::default()
+        };
+        let bridge_sun = [0.3, -0.8, -0.4];
+        for (name, cam) in [
+            ("storey_bridge_street", bridge_street_cam()),
+            ("storey_bridge_deck", bridge_deck_cam()),
+        ] {
+            let mut s = common::scene(W, H);
+            s.grid = common::bridge();
+            v.push(sun(name, s, storey, bridge_sun, 0.45, cam, None));
+        }
+        let mut s = common::scene(W, H);
+        let roof = gable_roof(&mut s);
+        s.grid = common::gable_house(roof);
+        v.push(sun(
+            "storey_gable_house",
+            s,
+            storey,
+            [0.5, -0.7, -0.35],
+            0.45,
+            gable_cam(),
+            None,
+        ));
         v
     }
 
-    /// The goldens lit by the GPU light, compared under `ParityBudget::LIT3D`.
-    const LIT: [&str; 2] = ["party_light_no_shadow", "campfire_sparks_smoke"];
-
-    /// The GPU settings of the renderer's options (those the GPU has so far).
-    fn options3d(o: &Options) -> Options3d {
-        Options3d {
-            lighting: o.lighting,
-            light_levels: o.light_levels,
-            background: o.background,
-            draw_distance: o.draw_distance,
-            texture_lod: o.texture_lod,
-            lod_bias: o.lod_bias,
-            lod_dither: o.lod_dither,
-            face_lod: o.face_lod,
+    /// The grid of `s` lit by the sun along `dir` with `ambient`, as `render_lit` draws it.
+    fn lit(
+        mut s: common::Scene,
+        o: Options,
+        dir: [f32; 3],
+        ambient: f32,
+        cam: Camera,
+        sprite: Option<Sprite>,
+        time: f64,
+    ) -> Shot {
+        s.renderer.options = o;
+        s.renderer.set_sun(Some(common::sun(dir, SUN)));
+        s.renderer
+            .set_ambient(Srgba8::rgb(0x80, 0x90, 0xb0), ambient);
+        let mut shot = shot(s, false, cam, time);
+        if let Some(sprite) = sprite {
+            shot.list.push(DrawItem::Sprite(sprite));
         }
+        shot
     }
+
+    /// The goldens lit by the GPU light, compared under `ParityBudget::LIT3D`.
+    const LIT: [&str; 13] = [
+        "party_light_no_shadow",
+        "campfire_sparks_smoke",
+        "sun_wall_shadow",
+        "sun_moved",
+        "sprite_silhouette",
+        "sun_degenerate_down",
+        "sun_degenerate_side",
+        "ramp_lit",
+        "anim_shadow_f0",
+        "anim_shadow_f1",
+        "storey_bridge_street",
+        "storey_bridge_deck",
+        "storey_gable_house",
+    ];
 
     /// `g` into the scene of `r` and a list drawing it.
     fn grid_list(r: &mut Renderer, g: &GridMap) -> DrawList {
@@ -4653,7 +4805,7 @@ mod gpu_goldens {
                         list: &s.list,
                         view: View::new(&s.cam, pw, H, s.r.options.snap),
                         time: s.time,
-                        options: options3d(&s.r.options),
+                        options: lit_options3d(&s.r),
                     };
                     got.push(draw(gpu, &mut r3, &frame, &target));
                 }

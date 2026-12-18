@@ -313,3 +313,17 @@ Hardware: AMD Radeon RX 6700 XT, Windows 11. Backends: Vulkan (SPIR-V) und D3D12
 | Gegenprobe: GPU ohne Licht gegen CPU mit Licht | 914–15 894 (6–99 %) | 167 |
 
 Ohne Licht hat look_up_turn 50 Ausreißer, also dieselben Einzelpixel an Texelkanten wie in 3D-2. `ParityBudget::LIT3D` = Toleranz 2, 4000 ppm. CPU-Goldens bitgleich (Debug und Release), `no_alloc_render3d` grün mit Licht. Details: `docs/3d/3d-3-gpu-licht.md`, Abschnitt „Umsetzung (C1)“.
+
+## 3D-3 C2, 2026-12-18: Sonnenschatten auf der GPU (Worktree `r3d-c2`)
+
+Hardware: AMD Radeon RX 6700 XT, Windows 11. Backends: Vulkan (SPIR-V) und D3D12 (DXIL), beide mit gleichen Zahlen. Release-Build. Gezählt sind Pixel über ±2 von 16 000 gegen das CPU-Licht.
+
+| Bild | Ausreißer | größte Abweichung |
+|---|---|---|
+| `sun_wall_shadow`, `sun_moved`, `sprite_silhouette`, `sun_degenerate_down`/`_side`, `ramp_lit`, `anim_shadow_f0`/`_f1`, `storey_gable_house` | je 8 (0,05 %) | 22–103 |
+| `storey_bridge_street` | 17 (0,11 %) | 83 |
+| `storey_bridge_deck` | 3 | 49 |
+| Vergleichsszene mit Sonnenschatten, sechs Kameras × zwei Lichtstufen | 0–56 (höchstens 0,35 %, look_up_turn) | 131 |
+| Gegenprobe: dieselben zwölf Bilder ohne GPU-Schatten | 19 358 zusammen | – |
+
+`LIT3D` unverändert (Toleranz 2, 4000 ppm). CPU-Goldens bitgleich, `no_alloc_render3d` grün mit Sonnenschatten und neu gezeichneter Karte in jedem Frame. Weiche Schatten, Stipple und Punktlicht-Schatten fehlen noch (C3, C4). Details: `docs/3d/3d-3-gpu-licht.md`, Abschnitt „Umsetzung (C2)“.

@@ -1,8 +1,9 @@
 // Opaque surface colour (3D-2 C3): the texel as TexelPool::sample reads it (nearest, repeat with rem_euclid or
 // clamp), the CPU's alpha test (alpha < 128 is a hole) and the colour of the CPU's shading: decoded sRGB times the
-// light factor (SurfaceLight: unlit, or lit without shadows, 3D-3 C1), written linear (0..1) into the HDR target.
+// light factor (SurfaceLight: unlit, or lit, 3D-3 C1, with the sun shadow, C2), written linear (0..1) into the HDR target.
 // With texture LOD (C7) the far level as the CPU picks it (SurfaceLevel).
 #define SCENE3D_FRAGMENT
+#define SCENE3D_SUN_SHADOW
 #include "scene3d.hlsli"
 #include "scene3d_texel.hlsli"
 #include "scene3d_light.hlsli"

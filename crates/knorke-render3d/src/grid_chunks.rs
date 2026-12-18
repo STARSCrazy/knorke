@@ -5,7 +5,7 @@
 //!
 //! GPU-free, so the upload decisions are tested without a device.
 
-use knorke_scene3d::grid::Quad;
+use knorke_scene3d::grid::{Part, Quad, SHADOW_SOLID};
 use knorke_scene3d::scene::SceneGrid;
 use knorke_types::{BitSet, Revision};
 
@@ -19,6 +19,14 @@ pub type GridQuad = [[f32; 4]; 7];
 
 /// Bit 31 of a quad's texture id: repeat the texture instead of clamping it.
 pub const REPEAT: u32 = 1 << 31;
+
+/// Bit 30 of a quad's texture id: drawn, but no shadow caster. A back face repeats its front's
+/// geometry, and the CPU records only the front (`draw_grid_column`).
+pub const NO_CAST: u32 = 1 << 30;
+
+/// Texture id (below the flag bits) of an untextured, opaque shadow-only blocker
+/// (`grid::SHADOW_SOLID`): no alpha test.
+pub const SOLID: u32 = NO_CAST - 1;
 
 /// Which chunks of one grid the GPU holds, by the column revisions they were built from.
 #[derive(Debug, Default)]
@@ -104,13 +112,49 @@ impl GridChunks {
                 // draw distance cuts the same columns; hence no GridFrame here.
                 let centre = [(x as f32 + 0.5) * s, (z as f32 + 0.5) * s];
                 for q in quads.iter().filter(|q| q.texture >= 0) {
+                    let mut g = grid_quad(q, centre);
+                    if q.part.contains(Part::BACK) {
+                        g[5][1] = f32::from_bits(g[5][1].to_bits() | NO_CAST);
+                    }
                     if q.alpha < 1.0 {
-                        glass.push((grid_quad(q, centre), q.alpha));
+                        glass.push((g, q.alpha));
                     } else {
-                        out.push(grid_quad(q, centre));
+                        out.push(g);
                     }
                 }
             }
+        }
+    }
+}
+
+/// Writes the shadow-only quads of chunk `chunk` (`GridMap::shadow_quads`, never drawn) into
+/// `out` (cleared first), in the CPU's column order; `opaque` tells which texture ids (at the
+/// frame's time) have no transparent texel, `scratch` is reused. Untextured blockers get the
+/// id [`SOLID`]. They depend on texture opacity, so they are rebuilt when that changes too.
+pub fn build_shadow(
+    grid: &SceneGrid,
+    chunk: usize,
+    opaque: &dyn Fn(i32) -> bool,
+    scratch: &mut Vec<Quad>,
+    out: &mut Vec<GridQuad>,
+) {
+    out.clear();
+    let g = &grid.map;
+    let per_row = GridChunks::per_row(g.width);
+    let (x0, z0) = ((chunk % per_row) * CHUNK, (chunk / per_row) * CHUNK);
+    let s = g.cell_size;
+    for z in z0..(z0 + CHUNK).min(g.depth) {
+        for x in x0..(x0 + CHUNK).min(g.width) {
+            scratch.clear();
+            g.shadow_quads(x, z, opaque, scratch);
+            let centre = [(x as f32 + 0.5) * s, (z as f32 + 0.5) * s];
+            out.extend(scratch.iter().map(|q| {
+                let mut r = grid_quad(q, centre);
+                if q.texture == SHADOW_SOLID {
+                    r[5][1] = f32::from_bits(SOLID);
+                }
+                r
+            }));
         }
     }
 }
@@ -212,7 +256,11 @@ mod tests {
                 let (quads, _) = grid.mesh().column(x, z).unwrap();
                 let centre = [x as f32 + 0.5, z as f32 + 0.5];
                 for q in quads.iter().filter(|q| q.texture >= 0 && q.alpha >= 1.0) {
-                    want.push(((z / CHUNK) * 2 + x / CHUNK, grid_quad(q, centre)));
+                    let mut g = grid_quad(q, centre);
+                    if q.part.contains(Part::BACK) {
+                        g[5][1] = f32::from_bits(g[5][1].to_bits() | NO_CAST);
+                    }
+                    want.push(((z / CHUNK) * 2 + x / CHUNK, g));
                 }
             }
         }

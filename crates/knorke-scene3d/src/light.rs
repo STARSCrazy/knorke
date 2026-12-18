@@ -297,6 +297,89 @@ pub fn pick_lights<'a>(
     len
 }
 
+/// Orthonormal `(right, up)` of a light looking along `fwd`; stable for straight down/up and
+/// horizontal. The axes of the sun shadow map and of the point lights' cube faces.
+pub fn light_basis(fwd: Vec3) -> (Vec3, Vec3) {
+    let f = fwd.normalized();
+    let reference = if f.y.abs() > 0.99 {
+        Vec3::new(0.0, 0.0, 1.0)
+    } else {
+        Vec3::new(0.0, 1.0, 0.0)
+    };
+    let right = reference.cross(f).normalized();
+    let up = f.cross(right);
+    (right, up)
+}
+
+/// The box of the orthographic sun shadow map (both light paths build it alike, 3D-3 C2): the
+/// map covers `[-half, half]` along `right` and `up` around `origin`, depth is the distance from
+/// `origin` along `fwd` (the normalized sun direction) within `[near, far]`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SunBox {
+    /// Centre of the map: the eye, snapped to whole texels in light space.
+    pub origin: Vec3,
+    /// Map x axis.
+    pub right: Vec3,
+    /// Map y axis.
+    pub up: Vec3,
+    /// Depth axis, the direction the light travels.
+    pub fwd: Vec3,
+    /// Half-size of the map in world units.
+    pub half: f32,
+    /// Depth range of everything that can block light.
+    pub near: f32,
+    /// See `near`.
+    pub far: f32,
+}
+
+/// The sun shadow box of a frame seen from `eye`, for a map of `res` texels (at least 1) with
+/// half-size `half`, around casters between the heights `y0` and `y1`. Snapping the origin to
+/// whole texels keeps the shadow from crawling as the eye moves. None for a sun that casts no
+/// shadow (off, no strength, no direction).
+pub fn sun_box(sun: &Sun, eye: Vec3, half: f32, res: usize, y0: f32, y1: f32) -> Option<SunBox> {
+    if !sun.shadows || !(sun.strength > 0.0) {
+        return None;
+    }
+    let fwd = sun.dir.normalized();
+    if fwd.length() == 0.0 {
+        return None;
+    }
+    let (right, up) = light_basis(fwd);
+    let texel = 2.0 * half / res as f32;
+    let snap = |v: f32| (v / texel).round() * texel;
+    let origin = right * snap(eye.dot(right)) + up * snap(eye.dot(up));
+    // the casters' height range plus a margin
+    let margin = 1.0;
+    let (y0, y1) = (y0 - margin, y1 + margin);
+    // depth range: corners of the box around the eye that holds all casters
+    let r = half * core::f32::consts::SQRT_2 + margin;
+    let (mut near, mut far) = (f32::INFINITY, f32::NEG_INFINITY);
+    for cx in [-r, r] {
+        for cy in [y0, y1] {
+            for cz in [-r, r] {
+                let d = (Vec3::new(eye.x + cx, cy, eye.z + cz) - origin).dot(fwd);
+                // only compared, never shown: det::min gives the same order as f32::min
+                near = knorke_math::det::min(near, d);
+                far = knorke_math::det::max(far, d);
+            }
+        }
+    }
+    Some(SunBox {
+        origin,
+        right,
+        up,
+        fwd,
+        half,
+        near,
+        far,
+    })
+}
+
+/// Shadow bias for a surface: constant part plus a slope part that grows as the light grazes it.
+pub fn slope_bias(bias: f32, n_dot_l: f32) -> f32 {
+    bias + 2.0 * bias * (1.0 - n_dot_l.clamp(0.0, 1.0))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

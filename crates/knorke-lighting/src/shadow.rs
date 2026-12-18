@@ -108,18 +108,8 @@ pub(crate) fn face_may_see(view: &LightView, centre: Vec3, rad: f32) -> bool {
     !(z - x < lim || z + x < lim || z - y < lim || z + y < lim)
 }
 
-/// Orthonormal `(right, up)` for a forward direction; stable for straight down/up and horizontal.
-pub(crate) fn basis(fwd: Vec3) -> (Vec3, Vec3) {
-    let f = fwd.normalized();
-    let reference = if f.y.abs() > 0.99 {
-        Vec3::new(0.0, 0.0, 1.0)
-    } else {
-        Vec3::new(0.0, 1.0, 0.0)
-    };
-    let right = reference.cross(f).normalized();
-    let up = f.cross(right);
-    (right, up)
-}
+/// Orthonormal `(right, up)` for a forward direction (shared with the GPU light, 3D-3 C2).
+pub(crate) use knorke_scene3d::light::light_basis as basis;
 
 /// Cube face for a direction from the light: largest axis, order +x -x +y -y +z -z.
 pub(crate) fn cube_face(d: Vec3) -> usize {

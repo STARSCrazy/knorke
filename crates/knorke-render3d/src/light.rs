@@ -1,4 +1,4 @@
-//! The frame's light without shadows (3D-3 C1): the light table the surface programs read and
+//! The frame's light (3D-3 C1, sun shadow C2): the light table the surface programs read and
 //! the light of particles, both from the scene's [`Lights`] as the CPU light computes them.
 //!
 //! Point lights are picked by `Lights::frame_lights` (the CPU's pick and flicker). The CPU picks
@@ -8,20 +8,22 @@
 
 use knorke_math::{Vec3, Vec3Ext};
 use knorke_scene3d::light::{
-    Lights, MAX_LIGHTS, color_scaled, light_point, point_base, step_light,
+    Lights, MAX_LIGHTS, SunBox, color_scaled, light_point, point_base, step_light,
 };
 use knorke_scene3d::particles::{PARTICLE_EMISSIVE, Particle};
 
+use crate::shadow::sun_rows;
 use crate::view::ViewUniform;
 
 /// Rows of [`LightUniform`] before the point lights.
-const HEAD: usize = 9;
+const HEAD: usize = 13;
 
 /// Fragment uniform of the lit surface programs (`scene3d_light.hlsli`), `float4` rows: eye,
 /// right, up, forward, projection (as [`ViewUniform`], for the world position of a pixel);
 /// ambient (rgb, w = 1 lighting on); sun direction (normalized, w = 1 sun on); sun colour times
-/// strength; (point light count, light levels) as bits; per point light (position, radius) and
-/// (colour times flickered strength, 0).
+/// strength; (point light count, light levels) as bits; the sun shadow map's box (origin, half),
+/// (right, near), (up, far) and (1 = shadow on, bias, map size in texels, 0), its depth axis is
+/// the sun direction; per point light (position, radius) and (colour times flickered strength, 0).
 pub type LightUniform = [[f32; 4]; HEAD + 2 * MAX_LIGHTS];
 
 /// The table before the first frame.
@@ -83,6 +85,14 @@ impl FrameLight {
             levels,
             on: lighting,
         }
+    }
+
+    /// Shadows the sun by the map of `sun` (`res` texels a side, `bias` as the CPU's
+    /// `shadow_bias`, sloped by `slope_bias`), read by the surface programs.
+    pub fn set_sun_shadow(&mut self, sun: &SunBox, res: u32, bias: f32) {
+        let rows = sun_rows(sun);
+        self.uniform[9..12].copy_from_slice(&rows[..3]);
+        self.uniform[12] = [1.0, bias, res as f32, 0.0];
     }
 
     /// The linear tint of particle `p` with its colour `tint`: lit ones (lighting on, not
