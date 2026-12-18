@@ -17,6 +17,8 @@ struct SurfaceOut
     nointerpolation float4 face : TEXCOORD4;
     // the light (3D-3 C1): front normal of the face, w = 1 for a billboard sprite
     nointerpolation float4 normal : TEXCOORD5;
+    // a billboard's axis x and z: point lights look up its shadow there (C3)
+    nointerpolation float2 axis : TEXCOORD6;
     float4 position : SV_Position;
 };
 

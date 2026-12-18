@@ -9,7 +9,7 @@ struct GridQuad
 {
     float4 p[4]; // corner xyz, u
     float4 v;    // v of the four corners
-    float4 m;    // light, texture id (bits; bit 31 = repeat), column centre x and z
+    float4 m;    // light, texture id (bits; bit 31 = repeat), column centre x and z (a billboard's axis)
     float4 n;    // front normal xyz, 1 = billboard sprite
 };
 
@@ -55,6 +55,7 @@ SurfaceOut main(uint vertexId : SV_VertexID)
     o.texture = mat.m.x | repeat;
     o.light = q.m.x;
     o.normal = q.n;
+    o.axis = q.m.zw;
     float3 p = ToView(q.p[corner].xyz);
     o.near = Proj.w;
     // the face's level inputs as the CPU's draw_quad: centre depth (at least near), first edge, its |du|

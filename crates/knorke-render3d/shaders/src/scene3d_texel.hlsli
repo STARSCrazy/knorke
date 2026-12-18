@@ -20,12 +20,12 @@ struct Decode
     float4 d; // linear value of four sRGB codes
 };
 
-// The lit surface programs read the sun shadow map as storage texture t0 (scene3d_light.hlsli); SDL binds storage
-// textures before storage buffers, so the pool moves up by one there.
+// The lit surface programs read the sun shadow map and the cube atlas as storage textures t0 and t1
+// (scene3d_light.hlsli); SDL binds storage textures before storage buffers, so the pool moves up by two there.
 #ifdef SCENE3D_SUN_SHADOW
-STORAGE_BUFFER(TexInfo, Infos, t1, space2);
-STORAGE_BUFFER(Texels, Pool, t2, space2);
-STORAGE_BUFFER(Decode, Srgb, t3, space2);
+STORAGE_BUFFER(TexInfo, Infos, t2, space2);
+STORAGE_BUFFER(Texels, Pool, t3, space2);
+STORAGE_BUFFER(Decode, Srgb, t4, space2);
 #else
 STORAGE_BUFFER(TexInfo, Infos, t0, space2);
 STORAGE_BUFFER(Texels, Pool, t1, space2);

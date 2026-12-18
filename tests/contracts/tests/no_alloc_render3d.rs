@@ -4,7 +4,8 @@
 //! particles of an emitter (whose count changes a little from frame to frame), and with
 //! transparent quads, sprites, meshes and particles sorted every frame (C6), and lit by a sun
 //! and flickering point lights (3D-3 C1: the light table is built every frame). The sun casts its
-//! shadow (C2) and the eye moves a little every frame, so the sun map is rebuilt in every frame.
+//! shadow (C2) and the eye moves a little every frame, so the sun map is rebuilt in every frame;
+//! one point light casts (C3) and moves a little every frame, so its cube is rebuilt too.
 //! Command buffer acquire and submit are the host's and stay outside.
 //!
 //! Needs the feature `gpu` of this crate, a Vulkan device and the shader pack of
@@ -94,7 +95,7 @@ fn steady_state_render3d_allocates_nothing() {
                 radius: 3.0,
                 flicker: 0.5,
                 seed: k,
-                shadows: false,
+                shadows: k == 0,
             });
         }
         let v = |x, y, z| Vertex {
@@ -162,8 +163,12 @@ fn steady_state_render3d_allocates_nothing() {
             let mut counted = 0;
             for _ in 0..n {
                 time += 0.13;
-                // the eye picks the casting columns: a new sun map every frame
+                // the eye picks the casting columns: a new sun map every frame; the shadowing
+                // light moves: a new cube
                 cam.position.x += 0.01;
+                let mut torch = *scene.lights.get(0).unwrap();
+                torch.pos.x += 0.01;
+                scene.lights.set(0, torch);
                 let mut cmd = CommandBuffer::acquire(gpu.device()).unwrap();
                 let before = allocations();
                 let frame = Frame3d {
@@ -182,7 +187,11 @@ fn steady_state_render3d_allocates_nothing() {
                     },
                 };
                 r.prepare(&frame, target.texture_ref()).unwrap();
-                assert_eq!(r.stats().shadow_maps_rebuilt, 1, "the sun map is drawn");
+                assert_eq!(
+                    r.stats().shadow_maps_rebuilt,
+                    2,
+                    "the sun map and the cube are drawn"
+                );
                 r.record(&mut cmd, target.texture_ref()).unwrap();
                 counted += allocations() - before;
                 cmd.submit_and_wait().unwrap();

@@ -4652,6 +4652,48 @@ mod gpu_goldens {
             gable_cam(),
             None,
         ));
+        // hard point light shadows (3D-3 C3), as `render_torch` draws them
+        let torch_shot = |sun: Option<[f32; 3]>, ambient, t: [f32; 3], flame: bool| {
+            let mut s = courtyard(true);
+            s.renderer.options = lit_options();
+            s.renderer.set_sun(sun.map(|d| common::sun(d, SUN)));
+            s.renderer
+                .set_ambient(Srgba8::rgb(0x80, 0x90, 0xb0), ambient);
+            s.renderer.create_light(torch(t, true));
+            let figure = s.figure[0];
+            let mut shot = shot(s, false, yard_camera(), 0.0);
+            if flame {
+                shot.list.push(DrawItem::Sprite(Sprite {
+                    position: Vec3::new(t[0], t[1], t[2]),
+                    width: 0.2,
+                    height: 0.3,
+                    texture: figure,
+                    flags: renderer::SPRITE_BILLBOARD | renderer::SPRITE_NO_SHADOW,
+                    yaw: 0.0,
+                    light: 1.0,
+                    tag: 0,
+                    alpha: 1.0,
+                    blend: BLEND_NONE,
+                }));
+            }
+            vec![shot]
+        };
+        let sun_dir = Some([0.5, -0.45, 1.0]);
+        v.push((
+            "torch_corridor",
+            W,
+            torch_shot(None, 0.3, [4.5, 1.0, 3.5], false),
+        ));
+        v.push((
+            "torch_in_sun_shadow",
+            W,
+            torch_shot(sun_dir, 0.3, [4.5, 0.5, 4.8], false),
+        ));
+        v.push((
+            "torch_on_wall_no_acne",
+            W,
+            torch_shot(None, 0.1, [4.5, 1.0, 4.1], true),
+        ));
         v
     }
 
@@ -4677,7 +4719,7 @@ mod gpu_goldens {
     }
 
     /// The goldens lit by the GPU light, compared under `ParityBudget::LIT3D`.
-    const LIT: [&str; 13] = [
+    const LIT: [&str; 16] = [
         "party_light_no_shadow",
         "campfire_sparks_smoke",
         "sun_wall_shadow",
@@ -4691,6 +4733,9 @@ mod gpu_goldens {
         "storey_bridge_street",
         "storey_bridge_deck",
         "storey_gable_house",
+        "torch_corridor",
+        "torch_in_sun_shadow",
+        "torch_on_wall_no_acne",
     ];
 
     /// `g` into the scene of `r` and a list drawing it.

@@ -9,7 +9,7 @@
 //! meshes, sprites and particles, opaque and transparent, the backdrop behind them
 //! ([`back_layers`]), with the CPU's texture LOD (3D-2 C3 to C7). Lit by the scene's lights
 //! (3D-3 C1): the frame's light table ([`FrameLight`]), the sun with its shadow map (C2,
-//! [`sun_rows`]).
+//! [`sun_rows`]), point lights with their cube faces (C3, [`face_rows`]).
 //!
 //! Coordinate space: world space of `knorke-scene3d` (x east, y up, z south); the view uniform
 //! carries the camera basis, the shader maps world to view space itself.
@@ -26,7 +26,7 @@ mod view;
 
 pub use backdrop::{BackLayer, back_layers};
 pub use grid_chunks::{
-    CHUNK, GridChunks, GridQuad, NO_CAST, REPEAT, SOLID, build_shadow, grid_quad,
+    CHUNK, GridChunks, GridQuad, NO_CAST, REPEAT, SOLID, SUN_ONLY, build_shadow, grid_quad,
 };
 pub use light::{FrameLight, LightUniform};
 pub use material::{Material, materials};
@@ -36,5 +36,5 @@ pub use renderer::{
     DEPTH_FORMAT, Frame3d, Options3d, RENDER3D_INVALID_TARGET, RENDER3D_NOT_PREPARED,
     RENDER3D_STALE_GRID, Renderer3d, SHADER_PACKS, SHADOW_FORMAT, Stats3d,
 };
-pub use shadow::{SunRows, billboard_caster, sun_rows};
+pub use shadow::{SunRows, billboard_caster, face_rows, sun_rows};
 pub use view::{ViewUniform, screen_sub, view_uniform};

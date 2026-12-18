@@ -1,7 +1,7 @@
 // Grid quads, shadow-only quads and sprite casters into the sun shadow map (3D-3 C2): six vertices per quad as
 // scene3d_grid.vert, the texture resolved through the material table (animation frame, scroll) as the CPU's caster
-// takes it. Back faces (bit 30) and unknown ids cast nothing; the draw distance per column as the CPU grid loop
-// records its casters.
+// takes it. Back faces (bit 30) and unknown ids cast nothing, shadow-only quads for the sun alone (normal w 2) only
+// into the sun map (C3); the draw distance per column as the CPU grid loop records its casters.
 #include "scene3d_shadow.hlsli"
 #include "storage.hlsli"
 
@@ -10,7 +10,7 @@ struct GridQuad
     float4 p[4]; // corner xyz, u
     float4 v;    // v of the four corners
     float4 m;    // light, texture id (bits; bit 31 = repeat, bit 30 = no caster), column centre x and z
-    float4 n;    // front normal xyz, 1 = billboard sprite
+    float4 n;    // front normal xyz, 1 = billboard sprite, 2 = sun only
 };
 
 struct Material
@@ -58,7 +58,7 @@ ShadowOut main(uint vertexId : SV_VertexID)
     precise float cx = q.m.z - Eye2.x;
     precise float cz = q.m.w - Eye2.y;
     precise float dist = sqrt(cx * cx + cz * cz);
-    bool cast = known && (tex & 0x40000000u) == 0u && !(dist > Eye2.z);
+    bool cast = known && (tex & 0x40000000u) == 0u && !(dist > Eye2.z) && !(CubeFace() && q.n.w == 2.0);
     o.position = cast ? clip : kDropped;
     return o;
 }

@@ -5,7 +5,7 @@
 //!
 //! GPU-free, so the upload decisions are tested without a device.
 
-use knorke_scene3d::grid::{Part, Quad, SHADOW_SOLID};
+use knorke_scene3d::grid::{Part, Quad, SHADOW_SOLID, SIDE_SUN_ONLY};
 use knorke_scene3d::scene::SceneGrid;
 use knorke_types::{BitSet, Revision};
 
@@ -14,8 +14,14 @@ pub const CHUNK: usize = 8;
 
 /// One grid quad as the grid vertex shader reads it (`scene3d_grid.vert`): per corner
 /// (x, y, z, u), then the four v, then (light, texture id bits with bit 31 = repeat, column
-/// centre x, column centre z), then (front normal xyz, 1 = billboard sprite).
+/// centre x, column centre z; a billboard sprite's axis x and z), then (front normal xyz, 1 =
+/// billboard sprite, [`SUN_ONLY`]).
 pub type GridQuad = [[f32; 4]; 7];
+
+/// The normal row's w of a shadow-only quad that only the sun map draws (roofs, caps and the outer
+/// parts of border boxes, `grid::SIDE_SUN_ONLY`); point lights leave it out, as the CPU's
+/// `sun_only` casters. Never drawn as a surface.
+pub const SUN_ONLY: f32 = 2.0;
 
 /// Bit 31 of a quad's texture id: repeat the texture instead of clamping it.
 pub const REPEAT: u32 = 1 << 31;
@@ -130,7 +136,8 @@ impl GridChunks {
 /// Writes the shadow-only quads of chunk `chunk` (`GridMap::shadow_quads`, never drawn) into
 /// `out` (cleared first), in the CPU's column order; `opaque` tells which texture ids (at the
 /// frame's time) have no transparent texel, `scratch` is reused. Untextured blockers get the
-/// id [`SOLID`]. They depend on texture opacity, so they are rebuilt when that changes too.
+/// id [`SOLID`], those for the sun alone [`SUN_ONLY`]. They depend on texture opacity, so they
+/// are rebuilt when that changes too.
 pub fn build_shadow(
     grid: &SceneGrid,
     chunk: usize,
@@ -152,6 +159,9 @@ pub fn build_shadow(
                 let mut r = grid_quad(q, centre);
                 if q.texture == SHADOW_SOLID {
                     r[5][1] = f32::from_bits(SOLID);
+                }
+                if q.side == SIDE_SUN_ONLY {
+                    r[6][3] = SUN_ONLY;
                 }
                 r
             }));

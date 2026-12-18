@@ -1,6 +1,6 @@
 # Schritt 3D-3: GPU-Licht in `knorke-render3d`
 
-Stand: 2026-12-18 (E1–E5 entschieden nach den Empfehlungen, Manuel 2026-12-18; ADR 0021 Schnitt 3D-3; C0 bis C2 erledigt) · Bezug: ADR 0021, ADR 0013, ADR 0014, ADR 0002, `docs/3d/3d-2-gpu-raster.md`, Plan 17.14
+Stand: 2026-12-18 (E1–E5 entschieden nach den Empfehlungen, Manuel 2026-12-18; ADR 0021 Schnitt 3D-3; C0 bis C3 erledigt) · Bezug: ADR 0021, ADR 0013, ADR 0014, ADR 0002, `docs/3d/3d-2-gpu-raster.md`, Plan 17.14
 
 ## Befunde
 
@@ -186,3 +186,27 @@ ADR 0021 nennt „physikalisch plausible Materialien“. Die CPU hat keine.
   - **Ohne Allokation:** `no_alloc_render3d` zeichnet mit schattenwerfender Sonne und bewegtem Auge, die Karte wird in jedem Frame neu gezeichnet. Der eingeschwungene Frame alloziert nichts.
 - **Offen für C3:** Die Schattenquader tragen ihr `SIDE_SUN_ONLY` noch nicht auf die GPU (für die Sonne gleich). Punktlichter dürfen nur die Quader mit Seite −1 zeichnen; dafür braucht `build_shadow` eine Markierung (zum Beispiel ein Bit oder eine getrennte Folge je Chunk). Würfelseiten im Atlas, Normalen-Versatz wie `light_at_impl`, Billboards je Licht gedreht, Billboard-Abgriff an der Achse (`billboard_point_shadow`).
 - **Nächster Schritt:** C3 – Punktlicht-Schatten.
+
+## Umsetzung (C3, 2026-12-18)
+
+- **Würfel-Atlas:** eine `R32F`-Textur mit linearer Tiefe, `6 × point_shadow_res` breit. Jedes schattenwerfende Punktlicht hat eine Zeile mit seinen sechs Seiten in der Reihenfolge der CPU (+x −x +y −y +z −z, `face_rows` = `cube_views`). Dazu kommt ein `D32`-Tiefenziel derselben Größe. Der Atlas wächst nur, auf so viele Zeilen wie höchstens gleichzeitig schattenwerfende Lichter da waren (bis 16). Wächst er, werden alle Zeilen neu gezeichnet. Ohne Punktlicht-Schatten hat er 1×1 Texel, weil die Flächenprogramme ihn binden (`t1`, der Texel-Pool rückt auf `t2` bis `t4`).
+- **Speicher:** Bei der Vorgabe 128 braucht eine Zeile 384 KiB Farbe und 384 KiB Tiefe. Bei 16 Lichtern sind das 12 MiB, bei 4 Lichtern 3 MiB. Eine Textur je Licht ging nicht: SDL-GPU bindet höchstens 8 Storage-Texturen pro Stufe.
+- **Zeichnen:** Die Würfelseiten nutzen dieselben Schattenprogramme wie die Sonne. Halbe Größe 0 in der Uniform heißt Würfelseite: Projektion `(x, y, z − 0,01, z)`. Der Tiefentest `LESS` auf `1 − 0,01/z` schneidet an der Nahebene der CPU (`PERSP_NEAR`). Die lineare Tiefe wird perspektivisch korrekt interpoliert, also wie auf der CPU. Ein Pass für alle neuen Zeilen: Farbe wird geladen, Tiefe einmal geleert, denn die Zeilen liegen getrennt. Jede neue Zeile wird mit dem kleinen Programm `scene3d_shadow_clear.frag` (auf `scene3d_backdrop.vert`) auf `f32::MAX` gesetzt, danach kommt jede Seite mit eigenem Viewport.
+- **Werfer wie auf der CPU:** dieselben Draws wie für die Sonne (`casting` sammelt jetzt auch ohne Sonnenschatten). Schattenquader mit `SIDE_SUN_ONLY` tragen `SUN_ONLY` (2) im w der Normalenzeile, das Gitter-Schattenprogramm lässt sie für Würfelseiten weg. Billboards dreht die CPU je Licht (`billboard_caster(s, licht − fuß)` wie `draw_billboard`) und hängt sie an den Werferpuffer, die Sonnen-Billboards sind ein eigener Draw. Pro Licht bleiben Chunks weg, deren Kasten (Zellen plus eine Zelle Rand für schwingende Türen, Höhen der Quader) weiter weg liegt als der Abstand, ab dem die CPU Werfer überspringt (`1,7321 · reach`).
+- **Abgriff** in `scene3d_light.hlsli` (`PointShadow`, `CubeShadow`): Normalen-Versatz `p = pos + n · 1,5 · 2d/res`, Seite und Lichtraum mit denselben Achsentauschen wie `cube_light`, ein `Load` in der Zeile des Lichts, Schatten bei `l.z − slope_bias > Tiefe`. Billboards (Normale w = 1) schauen auf ihrer Achse in Pixelhöhe nach, gut einen Texel zum Licht hin (`billboard_point_shadow`). Die Achse steht in den Feldern der Säulenmitte des Sprite-Quads (Sprites haben keine Sichtweite) und kommt als neue Varying `axis` in den Fragment-Shader. Die Lichttabelle trägt die Zeile + 1 im w der Lichtfarbe und die Seitengröße in `Shadow.w`.
+- **Nur bei neuem Schlüssel neu:** Jede Zeile hat ihren Schlüssel. Er enthält Position, Seitengröße, den Texturstand (wie bei der Sonne), die Draws in Reichweite des Lichts, seine gedrehten Billboards und die Sprite-Flächen. Das Auge kommt nur hinein, wenn die Sichtweite einen Chunk in Reichweite anschneidet. Flackern ändert den Schlüssel nicht, ein bewegtes Auge meist auch nicht. `Stats3d::shadow_maps_rebuilt` zählt jetzt wie die CPU: Sonnenkarte plus je neu gezeichnetem Würfel eins.
+- **Neues Feld** `Options3d::point_shadow_res` (Vorgabe 128 wie die CPU), die Testhilfe `lit_options3d` übernimmt es.
+- **Abweichungen von der CPU:**
+  - Meshes und Sprite-Flächen gehen in jeden Würfel und seinen Schlüssel ein, ohne Abstandstest. Ein bewegtes Mesh zeichnet darum alle Würfel neu. Das kostet Zeit, nicht Bildtreue.
+  - `face_may_see` braucht die GPU nicht: Die Hardware schneidet am Sichtkegel jeder Seite.
+  - Abdeckung der Texel nach der Top-Left-Regel, wie bei der Sonne in C2.
+  - Weiche Punktschatten (`point_shadow_soft > 0`) zeichnet die GPU hart, Stipple fehlt weiter (C4).
+- **Prüfung** (RX 6700 XT, Windows 11, Vulkan und D3D12 gleich, Release, 2026-12-18):
+  - **Vergleichsszene** `light_matches_the_cpu`: Mit Schatten werfen jetzt Sonne und drei der fünf Punktlichter (Feuer, blaues und weißes Licht). Das Feuer steht direkt neben einem Billboard. Höchstens 57 Ausreißer (0,36 %, look_up_turn mit vier Lichtstufen), größte Abweichung 131. Ohne Schatten sind es dort 51, die Schatten bringen also höchstens 6 dazu. Ein zweiter Frame mit gleichem Schlüssel zeichnet weder Sonnenkarte noch Würfel neu (`shadow_maps_rebuilt` = 0) und gibt dasselbe Bild.
+  - **Gegenprobe:** Dieselben zwölf Bilder ohne die GPU-Punktschatten (Sonne bleibt) haben zusammen 15 367 Ausreißer, ganz ohne GPU-Schatten 28 895. Der Test verlangt für beide mehr als 0,4 % je Bild.
+  - **Goldens mit harten Punktschatten** unter `LIT3D`: `torch_corridor` 8 Ausreißer (größte Abweichung 22), `torch_in_sun_shadow` 8 (36), `torch_on_wall_no_acne` 8 (14, Flammen-Billboard ohne Schatten an der Fackel). Damit laufen 16 beleuchtete Goldens auf der GPU.
+  - **`ParityBudget::LIT3D`** bleibt bei Toleranz 2 und 4000 ppm.
+  - **Ohne Allokation:** `no_alloc_render3d` hat jetzt ein schattenwerfendes Punktlicht, das sich in jedem Frame ein wenig bewegt. Sonnenkarte und Würfel werden in jedem Frame neu gezeichnet (`shadow_maps_rebuilt` = 2), der eingeschwungene Frame alloziert nichts.
+- **Offen für C4:** weiche Schatten (3×3 gestuft, Sonne und Punktlichter, `soft_sun`/`soft_point` mit `lookup_tap`/`lookup_cube_tap`) und Stipple durchsichtiger Werfer (Bayer im Schatten-Fragment, `pattern_origin` für die Sonne, 0 für Würfelseiten). Dafür braucht der Werferpuffer das Alpha je Quad. `soft_sun_shadow`, `soft_torch_shadow` und `stipple_*` laufen dann auf der GPU. `gap_torch_billboard` und `gap_torch_smoke` zeichnen im Sofortmodus und sind noch nicht im Golden-Satz der GPU.
+- **Nächster Schritt:** C4 – weiche Schatten und Stipple.
+
