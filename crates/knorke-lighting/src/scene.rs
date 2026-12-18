@@ -310,6 +310,29 @@ impl LightScene {
         self.lights.remove(&id).is_some()
     }
 
+    /// Takes sun, ambient light and point lights from `lights` (a scene's, `Scene3d::lights`):
+    /// lights keep their ids, so the pick and the shadow maps of lights that stay are those of
+    /// [`create_light`](Self::create_light) with the same ids. Allocates only for new lights.
+    pub fn sync(&mut self, lights: &Lights) {
+        self.sun = lights.sun;
+        self.ambient = lights.ambient;
+        self.lights.retain(|id, _| lights.get(*id).is_some());
+        for (id, l) in lights.iter() {
+            match self.lights.get_mut(&id) {
+                Some(slot) => slot.light = *l,
+                None => {
+                    self.lights.insert(
+                        id,
+                        LightSlot {
+                            light: *l,
+                            shadow: None,
+                        },
+                    );
+                }
+            }
+        }
+    }
+
     /// Light `id`, if it exists.
     pub fn light_of(&self, id: u32) -> Option<&PointLight> {
         self.lights.get(&id).map(|s| &s.light)
@@ -558,33 +581,16 @@ impl LightScene {
     /// upward-facing surface (no shadow) and the frame's point lights with their falloff, as if
     /// facing each light (no shadow). Writes one value per position into `out` (as many as fit).
     pub fn light_points(&self, positions: impl Column<Vec3>, mut out: impl ColumnMut<[f32; 3]>) {
-        let ambient = color_scaled(self.ambient.0, self.ambient.1);
-        let sun = self.sun.filter(|s| s.strength > 0.0).map(|sun| {
-            let lam = (-sun.dir.normalized().y).max(0.0);
-            color_scaled(sun.color, sun.strength).map(|c| c * lam)
-        });
+        let base = point_base(self.ambient, self.sun);
         for i in 0..positions.len().min(out.len()) {
             let (Some(&p), Some(o)) = (positions.get(i), out.get_mut(i)) else {
                 break;
             };
-            let mut l = ambient;
-            if let Some(c) = sun {
-                for (l, c) in l.iter_mut().zip(c) {
-                    *l += c;
-                }
-            }
-            for &(id, c) in &self.picked {
-                let Some(slot) = self.lights.get(&id) else {
-                    continue;
-                };
-                let fall = falloff((slot.light.pos - p).length(), slot.light.radius);
-                if fall > 0.0 {
-                    for (l, c) in l.iter_mut().zip(c) {
-                        *l += c * fall;
-                    }
-                }
-            }
-            *o = l;
+            let lights = self
+                .picked
+                .iter()
+                .filter_map(|&(id, c)| self.lights.get(&id).map(|s| (&s.light, c)));
+            *o = light_point(base, lights, p);
         }
     }
 
@@ -662,10 +668,8 @@ impl LightScene {
             &mut ids,
         );
         for &id in &ids[..n] {
-            let l = &self.lights[&id].light;
-            let strength = flickered_strength(l, self.time);
-            if strength > 0.0 {
-                self.picked.push((id, color_scaled(l.color, strength)));
+            if let Some(c) = frame_color(&self.lights[&id].light, self.time) {
+                self.picked.push((id, c));
             }
         }
     }

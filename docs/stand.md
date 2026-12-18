@@ -299,3 +299,17 @@ Worktree `sound-studio`, ADR 0041, Doku [`musik.md`](musik.md). MANNI-PC (i7-127
 **Ausklang.** Der Player berücksichtigt jetzt die Hallfahne bis zur gewählten Nachlaufgrenze. Das Klavier klingt rund 0,58 s länger aus. Bei Rock und Orchester begrenzt das Beispiel den Nachlauf weiterhin auf drei Sekunden.
 
 **Bitgleichheit.** Je Stück stimmten die SHA-256-Prüfsummen von zwei Release-Läufen und einem Debug-Lauf überein. Die Präfixe sind `734cd0ae` für Orchester, `c6256d31` für Rock und `7e9ac9e7` für Klavier.
+
+## 3D-3 C1, 2026-12-18: GPU-Licht ohne Schatten (Worktree `r3d-c1`)
+
+Hardware: AMD Radeon RX 6700 XT, Windows 11. Backends: Vulkan (SPIR-V) und D3D12 (DXIL), beide mit gleichen Zahlen. Release-Build. Gemessen wird gegen das CPU-Licht (`LitRenderer`), gezählt sind Pixel mit einer Abweichung über ±2 von 16 000.
+
+| Bild | Ausreißer | größte Abweichung |
+|---|---|---|
+| Vergleichsszene, sechs Kameras, glatt | 0–51 (höchstens 0,32 %, look_up_turn) | 138 |
+| dieselben mit vier Lichtstufen | 0–51 (0,32 %) | 133 |
+| Golden `party_light_no_shadow` | 8 (0,05 %) | 18 |
+| Golden `campfire_sparks_smoke` | 7 (0,04 %) | 56 |
+| Gegenprobe: GPU ohne Licht gegen CPU mit Licht | 914–15 894 (6–99 %) | 167 |
+
+Ohne Licht hat look_up_turn 50 Ausreißer, also dieselben Einzelpixel an Texelkanten wie in 3D-2. `ParityBudget::LIT3D` = Toleranz 2, 4000 ppm. CPU-Goldens bitgleich (Debug und Release), `no_alloc_render3d` grün mit Licht. Details: `docs/3d/3d-3-gpu-licht.md`, Abschnitt „Umsetzung (C1)“.

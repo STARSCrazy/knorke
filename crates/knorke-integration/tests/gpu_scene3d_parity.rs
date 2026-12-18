@@ -24,6 +24,11 @@
 //! (dithered and not), one level per face, and a bias that pulls the far levels close; and a long
 //! floor whose levels are flat colours (any wrong pick shows), seen along its length.
 //!
+//! 3D-3 C1 adds light without shadows (`light_matches_the_cpu`): the scene above lit by ambient
+//! light, a slanted sun and five point lights (two flickering, one clipping, an id gap), smooth
+//! and in four light levels, against the CPU light (`LitRenderer`, the lights in its scene), under
+//! `ParityBudget::LIT3D`.
+//!
 //! Needs a Vulkan device and the packs of `cargo xtask shaders`; skips without them (a failure
 //! with `KNORKE_REQUIRE_GPU=1`).
 #![cfg(all(feature = "gpu", feature = "pixel"))]
@@ -31,9 +36,11 @@
 
 mod common;
 
-use knorke_contract_tests::parity::{ParityBudget, compare_rgba8};
+use knorke_contract_tests::parity::{ParityBudget, ParityReport, compare_rgba8};
 use knorke_gpu::CommandBuffer;
 use knorke_gpu::test_support::{gpu_required, on_each_backend, read_texture};
+use knorke_integration::pixel::{self, LitRenderer};
+use knorke_lighting::{PointLight, Sun};
 use knorke_math::{Srgba8, det};
 use knorke_render::GridMap;
 use knorke_render::camera::View;
@@ -52,12 +59,18 @@ use common::render3d::{draw, encode, hdr_target, options3d};
 const W: usize = common::W;
 const H: usize = common::H;
 
-/// The image test scene (`common::scene`) as a `Scene3d`: its textures and grid, the pyramid of
-/// `common::render` as a mesh plus an open fan drawn from both sides, sprites, no sky. The
-/// platform side animates, the door scrolls.
+/// [`build`] into a new scene.
 fn scene() -> (Scene3d, DrawList) {
-    let s = common::scene(W, H);
     let mut scene = Scene3d::new();
+    let list = build(&mut scene);
+    (scene, list)
+}
+
+/// The image test scene (`common::scene`) into `scene`: its textures and grid, the pyramid of
+/// `common::render` as a mesh plus an open fan drawn from both sides, sprites, no sky. The
+/// platform side animates, the door scrolls. Returns the list drawing it.
+fn build(scene: &mut Scene3d) -> DrawList {
+    let s = common::scene(W, H);
     scene.textures = s.renderer.scene().textures.clone();
     let floor = 0;
     let anim = scene.textures.add_anim(&[s.stone, floor], 2.0);
@@ -320,7 +333,7 @@ fn scene() -> (Scene3d, DrawList) {
     ));
     list.push(see_through(Vec3::new(2.9, 0.2, 1.9), anim, 0.6, BLEND_ADD));
     list.push(DrawItem::Emitters(Some(g)));
-    (scene, list)
+    list
 }
 
 fn cpu(scene: &Scene3d, list: &DrawList, cam: &Camera, time: f64) -> Vec<u8> {
@@ -622,5 +635,114 @@ fn texture_lod_matches_the_cpu() {
     assert!(!runs.is_empty() || !gpu_required(), "no backend ran");
     for (backend, over) in ["vulkan", "d3d12"].iter().zip(&runs) {
         assert!(over.is_empty(), "{backend}: over RASTER3D: {over:#?}");
+    }
+}
+
+/// The lights of the lit comparison: ambient, a slanted sun and five point lights without
+/// shadows, two of them flickering, one strong enough to clip; a destroyed light leaves an id gap.
+fn add_lights(scene: &mut Scene3d) {
+    let l = &mut scene.lights;
+    l.ambient = (Srgba8::rgb(0x80, 0x90, 0xb0), 0.25);
+    l.sun = Some(Sun {
+        dir: Vec3::new(0.5, -0.8, 0.4),
+        color: Srgba8::rgb(0xff, 0xf0, 0xd0),
+        strength: 0.8,
+        shadows: false,
+    });
+    let torch = |pos: [f32; 3], color, strength, radius, flicker, seed| PointLight {
+        pos: Vec3::new(pos[0], pos[1], pos[2]),
+        color,
+        strength,
+        radius,
+        flicker,
+        seed,
+        shadows: false,
+    };
+    let gone = l.create(torch([0.0; 3], Srgba8::WHITE, 1.0, 1.0, 0.0, 0));
+    assert!(l.destroy(gone));
+    let warm = Srgba8::rgb(0xff, 0xc0, 0x80);
+    l.create(torch([4.4, 0.4, 1.4], warm, 1.5, 3.0, 0.4, 7)); // the fire
+    l.create(torch(
+        [2.0, 0.8, 2.0],
+        Srgba8::rgb(0x80, 0xa0, 0xff),
+        1.2,
+        2.5,
+        0.0,
+        1,
+    ));
+    l.create(torch([3.0, 1.0, 5.0], Srgba8::WHITE, 2.0, 4.0, 0.0, 2)); // clips near it
+    l.create(torch(
+        [1.5, 0.3, 3.6],
+        Srgba8::rgb(0xff, 0x60, 0x60),
+        1.0,
+        1.5,
+        0.7,
+        3,
+    ));
+    l.create(torch(
+        [6.0, 0.5, 2.0],
+        Srgba8::rgb(0x60, 0xff, 0x60),
+        1.0,
+        2.0,
+        0.0,
+        4,
+    ));
+}
+
+#[test]
+fn light_matches_the_cpu() {
+    let budget = ParityBudget::LIT3D;
+    let runs = on_each_backend(|gpu, packs| {
+        // the CPU light reads the lights from its renderer's scene; the GPU draws that scene
+        let mut r = LitRenderer::new(W, H).unwrap();
+        let list = build(r.scene_mut());
+        add_lights(r.scene_mut());
+        let target = hdr_target(gpu, W, H);
+        let mut r3 = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+        let mut reports: Vec<(String, ParityReport)> = Vec::new();
+        for levels in [0, 4] {
+            r.options = pixel::Options {
+                lighting: true,
+                light_levels: levels,
+                ..pixel::Options::default()
+            };
+            for (name, cam, time) in cameras() {
+                r.set_time(time);
+                r.begin(&cam);
+                r.draw_list(&list);
+                r.end();
+                assert_eq!(r.stats().shadow_maps_rebuilt, 0, "no shadows here");
+                let want = r.rgba().to_vec();
+                let frame = Frame3d {
+                    scene: r.scene(),
+                    list: &list,
+                    view: View::new(&cam, W, H, r.options.snap),
+                    time,
+                    options: options3d(&r.options.render()),
+                };
+                let got = draw(gpu, &mut r3, &frame, &target);
+                if std::env::var_os("KNORKE_SAVE").is_some() {
+                    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+                    let file = |side: &str| format!("r3d_lit{levels}_{name}_{side}.png");
+                    common::save_png(&dir.join(file("gpu")), W, H, &got, 3);
+                    common::save_png(&dir.join(file("cpu")), W, H, &want, 3);
+                }
+                let report = compare_rgba8(&got, &want, W as u32, H as u32, &[], &budget);
+                let name = format!("{name} (levels {levels})");
+                reports.push((name, report.expect("same size")));
+            }
+        }
+        for (name, r) in &reports {
+            eprintln!("{}: {name}: {r:?}", gpu.device().adapter().driver);
+        }
+        reports
+            .into_iter()
+            .filter(|(_, r)| !r.within(&budget))
+            .map(|(name, r)| format!("{name}: {r:?}"))
+            .collect::<Vec<_>>()
+    });
+    assert!(!runs.is_empty() || !gpu_required(), "no backend ran");
+    for (backend, over) in ["vulkan", "d3d12"].iter().zip(&runs) {
+        assert!(over.is_empty(), "{backend}: over LIT3D: {over:#?}");
     }
 }

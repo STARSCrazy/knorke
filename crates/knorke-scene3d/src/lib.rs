@@ -36,7 +36,8 @@ pub use camera::{Camera, NearFade};
 pub use grid::{Cell, DoorMode, GridHit, GridMap, Part, Quad, Span, Wall};
 pub use grid_mesh::GridMesh;
 pub use light::{
-    MAX_LIGHTS, PointLight, Sun, color_scaled, falloff, flickered_strength, noise, pick_lights,
+    Lights, MAX_LIGHTS, PointLight, Sun, color_scaled, falloff, flickered_strength, frame_color,
+    light_point, noise, pick_lights, point_base, step_light,
 };
 pub use mesh::{Mesh, MeshDraw, face_normal};
 pub use particles::{Emitter, Particle, emit_one};

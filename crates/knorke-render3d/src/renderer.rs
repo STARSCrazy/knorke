@@ -13,6 +13,11 @@
 //! then the transparent ones (C6), depth tested but not written, sorted far to near per entry (a
 //! grid quad, a sprite, a mesh, a particle; at equal depth in list order). The CPU sorts per
 //! pixel instead, so intersecting transparent surfaces and large transparent meshes can differ.
+//!
+//! With `Options3d::lighting` the surfaces are lit by the scene's lights without shadows (3D-3
+//! C1, forward): the light table ([`FrameLight`]) is a fragment uniform, the surface programs
+//! add ambient, sun and point lights per pixel as the CPU light does per sample, particles get
+//! one light value each, additive surfaces stay unlit.
 
 use knorke_gpu::sys::gpu::{
     SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, SDL_GPU_COMPAREOP_ALWAYS, SDL_GPU_COMPAREOP_GREATER,
@@ -29,11 +34,13 @@ use knorke_scene3d::blend::{BLEND_ADD, BLEND_ALPHA};
 use knorke_scene3d::mesh::Mesh;
 use knorke_scene3d::particles::{Emitted, PARTICLE_ADDITIVE, PARTICLE_BUDGET, particle_rect};
 use knorke_scene3d::scene::{DrawItem, DrawList, Scene3d, SceneGrid};
+use knorke_scene3d::sprite::SPRITE_BILLBOARD;
 use knorke_scene3d::view::View;
 use knorke_types::{BitSet, Diagnostic, DiagnosticCode, Handle, HandleMap, Revision};
 
 use crate::backdrop::{BackLayer, back_layers};
 use crate::grid_chunks::{GridChunks, GridQuad, grid_quad};
+use crate::light::{FrameLight, LightUniform, NO_LIGHT};
 use crate::material::{Material, materials};
 use crate::pool::TexelPool;
 use crate::view::{ViewUniform, view_uniform};
@@ -190,7 +197,7 @@ fn quad_centre(q: &GridQuad) -> Vec3 {
     (c(0) + c(1) + c(2) + c(3)) * 0.25
 }
 
-/// Per-frame settings of the GPU renderer (the CPU renderer's `Options` that apply without light).
+/// Per-frame settings of the GPU renderer (the CPU renderer's `Options` the GPU has so far).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Options3d {
     /// Colour where nothing is drawn; alpha is ignored.
@@ -208,6 +215,11 @@ pub struct Options3d {
     pub lod_dither: bool,
     /// One level per grid face or sprite (clamped faces only) instead of per pixel.
     pub face_lod: bool,
+    /// Light the surfaces by the scene's lights (`Scene3d::lights`), without shadows for now;
+    /// off = the unlit picture (texel times draw light).
+    pub lighting: bool,
+    /// Light steps (toon look); 0 = smooth light.
+    pub light_levels: u32,
 }
 
 impl Default for Options3d {
@@ -219,6 +231,8 @@ impl Default for Options3d {
             lod_bias: 0.0,
             lod_dither: true,
             face_lod: false,
+            lighting: false,
+            light_levels: 0,
         }
     }
 }
@@ -364,7 +378,7 @@ enum Source {
     Particles,
 }
 
-/// One vertex as `scene3d_mesh.vert` reads it: (x, y, z, u), (v, unused).
+/// One vertex as `scene3d_mesh.vert` reads it: (x, y, z, u), (v, face normal xyz).
 type MeshVertex = [[f32; 4]; 2];
 
 #[derive(Clone, Copy, Debug)]
@@ -408,7 +422,7 @@ enum Upload {
     Mesh(Handle<Mesh>),
 }
 
-/// The GPU 3D renderer: draws a [`Frame3d`] as the CPU renderer does without light.
+/// The GPU 3D renderer: draws a [`Frame3d`] as the CPU renderer does (lit without shadows so far).
 ///
 /// One renderer belongs to one scene: it keeps GPU copies of grid chunks and meshes by handle and
 /// revision, and another `Scene3d` can repeat both, so its frames would show the stale copies.
@@ -433,6 +447,8 @@ pub struct Renderer3d<'d> {
     background: [f32; 4],
     /// Fragment uniform of the surface programs: texture LOD on, bias, dither, per face.
     lod: [f32; 4],
+    /// Fragment uniform of the surface programs: the frame's light table.
+    light: LightUniform,
     draws: Vec<Draw>,
     uploads: Vec<Upload>,
     stale: BitSet,
@@ -479,6 +495,7 @@ impl<'d> Renderer3d<'d> {
             view: [[0.0; 4]; 6],
             background: [0.0; 4],
             lod: [0.0; 4],
+            light: NO_LIGHT,
             draws: Vec::new(),
             uploads: Vec::new(),
             stale: BitSet::default(),
@@ -545,6 +562,14 @@ impl<'d> Renderer3d<'d> {
             flag(o.lod_dither),
             flag(o.face_lod),
         ];
+        let light = FrameLight::new(
+            &frame.scene.lights,
+            &self.view,
+            frame.time,
+            o.lighting,
+            o.light_levels,
+        );
+        self.light = light.uniform;
         let bg = frame.options.background.to_linear();
         self.background = [bg.r, bg.g, bg.b, 1.0];
 
@@ -716,8 +741,12 @@ impl<'d> Renderer3d<'d> {
                     // an unknown texture is culled in the shader; sprites have no draw distance
                     // (as on the CPU)
                     let face = s.quad(&frame.view);
+                    let mut quad = grid_quad(&face, [eye.x, eye.z]);
+                    // point lights light a billboard as facing them (the CPU's BILLBOARD samples)
+                    if s.flags & SPRITE_BILLBOARD != 0 {
+                        quad[6][3] = 1.0;
+                    }
                     if let Some(add) = blend_mode(s.blend) {
-                        let quad = grid_quad(&face, [eye.x, eye.z]);
                         let what = GlassKind::Quad {
                             quad,
                             cull: false,
@@ -738,7 +767,7 @@ impl<'d> Renderer3d<'d> {
                             params: params(f32::INFINITY, self.sprite_quads.len()),
                         }),
                     }
-                    self.sprite_quads.push(grid_quad(&face, [eye.x, eye.z]));
+                    self.sprite_quads.push(quad);
                 }
                 DrawItem::Emitters(grid) => {
                     if scene.emitters.is_empty() || particle_count >= PARTICLE_BUDGET {
@@ -772,13 +801,14 @@ impl<'d> Renderer3d<'d> {
                             u32::MAX
                         };
                         let t = p.color.to_linear();
+                        let t = light.particle(&scene.lights, p, [t.r, t.g, t.b]);
                         let near = frame.view.near;
                         let mode = if add { 1.0 } else { 0.0 };
                         let rec: GpuParticle = [
                             [r.x0, r.y0, r.x1, r.y1],
                             [r.left, r.top, r.width, r.height],
                             [near / r.z, f32::from_bits(id), p.alpha, mode],
-                            [t.r, t.g, t.b, 0.0],
+                            [t[0], t[1], t[2], 0.0],
                         ];
                         if blend {
                             push_glass(&mut self.glass, r.z, GlassKind::Particle(rec));
@@ -916,10 +946,12 @@ impl<'d> Renderer3d<'d> {
 
     fn write_mesh(&mut self, handle: Handle<Mesh>, mesh: &Mesh) -> Result<(), Diagnostic> {
         self.vertex_scratch.clear();
+        // one cached face normal per triangle, on each of its vertices
         self.vertex_scratch.extend(
             mesh.vertices()
                 .iter()
-                .map(|v| [[v.x, v.y, v.z, v.u], [v.v, 0.0, 0.0, 0.0]]),
+                .zip(mesh.normals().iter().flat_map(|n| [n; 3]))
+                .map(|(v, n)| [[v.x, v.y, v.z, v.u], [v.v, n.x, n.y, n.z]]),
         );
         if self.meshes.get(handle).is_none() {
             self.meshes.insert(
@@ -1019,6 +1051,7 @@ impl<'d> Renderer3d<'d> {
             self.srgb.buffer()?,
         ];
         let materials = self.materials.buffer()?;
+        let light: &[u8] = bytemuck::cast_slice(&self.light[..]);
         let pipeline = |p: ProgramIndex| {
             self.pipelines
                 .pipeline(p, format)
@@ -1075,9 +1108,10 @@ impl<'d> Renderer3d<'d> {
                     }
                 };
                 let surface: [[f32; 4]; 2] = [*blend, self.lod];
+                let surface = [bytemuck::cast_slice(&surface), light];
                 let blend: &[&[u8]] = match source {
                     Source::Particles => &[],
-                    _ => &[bytemuck::cast_slice(&surface)],
+                    _ => &surface,
                 };
                 pass.bind_program(
                     pipeline(program)?,
@@ -1161,7 +1195,7 @@ impl<'d> Renderer3d<'d> {
                     },
                     fragment: StageBindings {
                         storage_buffers: &fragment,
-                        uniforms: &[bytemuck::bytes_of(&self.lod)],
+                        uniforms: &[bytemuck::bytes_of(&self.lod), light],
                         ..Default::default()
                     },
                 },

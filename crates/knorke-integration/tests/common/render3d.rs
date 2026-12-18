@@ -13,9 +13,11 @@ use knorke_math::linear_to_srgb;
 use knorke_render::renderer::Options;
 use knorke_render3d::{Frame3d, Options3d, Renderer3d};
 
-/// The GPU settings of the CPU's `options` (those that apply without light).
+/// The GPU settings of the CPU's `options` (those the GPU has so far).
 pub(crate) fn options3d(o: &Options) -> Options3d {
     Options3d {
+        lighting: o.lighting,
+        light_levels: o.light_levels,
         background: o.background,
         draw_distance: o.draw_distance,
         texture_lod: o.texture_lod,

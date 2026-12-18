@@ -14,8 +14,8 @@ pub const CHUNK: usize = 8;
 
 /// One grid quad as the grid vertex shader reads it (`scene3d_grid.vert`): per corner
 /// (x, y, z, u), then the four v, then (light, texture id bits with bit 31 = repeat, column
-/// centre x, column centre z).
-pub type GridQuad = [[f32; 4]; 6];
+/// centre x, column centre z), then (front normal xyz, 1 = billboard sprite).
+pub type GridQuad = [[f32; 4]; 7];
 
 /// Bit 31 of a quad's texture id: repeat the texture instead of clamping it.
 pub const REPEAT: u32 = 1 << 31;
@@ -129,6 +129,7 @@ pub fn grid_quad(q: &Quad, centre: [f32; 2]) -> GridQuad {
         p(3),
         [q.uv[0][1], q.uv[1][1], q.uv[2][1], q.uv[3][1]],
         [q.light, f32::from_bits(tex), centre[0], centre[1]],
+        [q.normal.x, q.normal.y, q.normal.z, 0.0],
     ]
 }
 

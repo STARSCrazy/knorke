@@ -286,19 +286,8 @@ pub fn world_pos(view: &View, x: usize, y: usize, depth: f32) -> Vec3 {
     view.eye + r * (depth / r.dot(view.forward))
 }
 
-/// Step the light to `levels` steps by its strongest channel, keeping the hue. 0 levels = unchanged.
-pub(crate) fn step_light(l: [f32; 3], levels: u32) -> [f32; 3] {
-    if levels == 0 {
-        return l;
-    }
-    let m = l[0].max(l[1]).max(l[2]);
-    if !(m > 0.0) {
-        return [0.0; 3];
-    }
-    let n = levels as f32;
-    let s = (m * n).round() / n / m;
-    l.map(|v| v * s)
-}
+// Light steps (toon look) are shared with the GPU light.
+pub(crate) use knorke_scene3d::light::step_light;
 
 /// No light pass: an empty light column.
 const NO_LIGHT: FrameLight<&[[f32; 3]], &[[f32; 3]]> = FrameLight {
