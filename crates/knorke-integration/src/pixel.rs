@@ -357,7 +357,9 @@ impl LitRenderer {
         &self.lights
     }
 
-    /// The light scene, mutably.
+    /// The light scene, mutably, for its own settings (shadow cache, options). Its sun, ambient
+    /// light and point lights are overwritten from the scene at each `end`: change them through
+    /// [`set_sun`](Self::set_sun), [`create_light`](Self::create_light) and the like.
     pub fn lights_mut(&mut self) -> &mut LightScene {
         &mut self.lights
     }
