@@ -289,6 +289,7 @@ impl RendererCore {
                 let grid = grid.and_then(|h| scene.grids.get(h)).map(|g| &g.map);
                 self.draw_emitters(&scene.emitters, store, grid);
             }
+            DrawItem::Particle(p) => self.draw_particles(store, &[p]),
         }
     }
 
@@ -320,6 +321,11 @@ impl RendererCore {
             }
             None => false,
         }
+    }
+
+    /// The output palette as set, for a GPU renderer drawing the same frame.
+    pub fn palette(&self) -> Option<&Palette> {
+        self.palette.as_ref()
     }
 }
 

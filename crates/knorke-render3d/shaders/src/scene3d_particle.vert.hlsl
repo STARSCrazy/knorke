@@ -26,6 +26,7 @@ struct ParticleOut
     nointerpolation uint id : TEXCOORD1;
     nointerpolation float3 tint : TEXCOORD2;
     nointerpolation float2 blend : TEXCOORD3; // alpha, 1 = additive (scene3d_particle_blend)
+    nointerpolation float3 normal : TEXCOORD4; // -forward, as the CPU's particle normal (C6 outlines)
     float4 position : SV_Position;
 };
 
@@ -42,6 +43,7 @@ ParticleOut main(uint vertexId : SV_VertexID)
     o.id = asuint(p.m.y);
     o.tint = p.tint.rgb;
     o.blend = p.m.zw;
+    o.normal = -Forward.xyz;
     o.position = float4(px.x / Target.x * 2.0 - 1.0, 1.0 - px.y / Target.y * 2.0, p.m.x, 1.0);
     return o;
 }

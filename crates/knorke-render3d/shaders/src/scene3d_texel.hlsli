@@ -84,8 +84,6 @@ uint4 Level(uint4 info, float lod)
     return best;
 }
 
-static const uint kBayer4[4][4] = { { 0u, 8u, 2u, 10u }, { 12u, 4u, 14u, 6u }, { 3u, 11u, 1u, 9u }, { 15u, 7u, 13u, 5u } };
-
 // The level of a pixel as the CPU raster picks it (raster.rs): `l` between two levels takes the farther one where its
 // fraction beats the pixel's ordered-dither threshold (knorke_math::BAYER4), or 0.5 without dither.
 uint4 PickLevel(uint4 info, float l, float2 pixel, bool dither)

@@ -15,6 +15,7 @@ cbuffer Look : register(SCENE3D_LOOK, space3)
     float4 SkyTint;   // linear rgb
     float4 Luma;      // LUMA_709
     uint4 LookOn;     // x: grade on, y: sky tint on (lighting)
+    float4 LegacySun; // the CPU's sun_dir (normalized, the way the light travels); w: sun_strength, 0 = off (C6)
 };
 
 // The view depth of a fragment: depth is near / z (reverse-Z).
@@ -54,6 +55,23 @@ float3 Grade(float3 c)
     }
     precise float y = c.r * Luma.x + c.g * Luma.y + c.b * Luma.z;
     precise float3 o = (y + (c - y) * GradeTint.w) * GradeTint.rgb;
+    return o;
+}
+
+// The targets of an opaque program (C6): the colour and, for the outlines of the look pass, the face normal and the
+// view depth as the CPU's G-buffer holds them (depth 0 = nothing drawn). Passes without outlines have no second
+// target, and its write is dropped.
+struct OpaqueOut
+{
+    float4 color : SV_Target0;
+    float4 surface : SV_Target1;
+};
+
+OpaqueOut Opaque(float3 color, float3 normal, float4 position)
+{
+    OpaqueOut o;
+    o.color = float4(Grade(color), 1.0);
+    o.surface = float4(normal, ViewDepth(position));
     return o;
 }
 

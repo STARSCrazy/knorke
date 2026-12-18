@@ -27,19 +27,27 @@
 //! The look (C5, `look.rs`) is one uniform of every colour program: fog per fragment, sky
 //! gradient and tint in the backdrop program, and the colour grade on every output (linear, so
 //! the target's blend gives the CPU's graded pixel).
+//!
+//! The look pass (C6, `scene3d_look.frag`) does what the CPU does after shading: palette with
+//! Bayer dither and outlines from depth jumps and normal creases. With either on, the scene
+//! draws into a picture of its own (RGBA16F); with outlines the opaque draws write the face
+//! normal and view depth into a second target, and the transparent draws follow in a pass
+//! without it. The look pass then reads both and writes every pixel of the host's target once.
 
 use std::hash::{Hash, Hasher};
 
 use knorke_gpu::sys::gpu::{
     SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, SDL_GPU_COMPAREOP_ALWAYS, SDL_GPU_COMPAREOP_GREATER,
-    SDL_GPU_COMPAREOP_LESS, SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPU_TEXTUREFORMAT_R32_FLOAT,
-    SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ,
-    SDL_GPUTextureFormat, SDL_GPUTextureUsageFlags, SDL_GPUViewport,
+    SDL_GPU_COMPAREOP_LESS, SDL_GPU_TEXTUREFORMAT_D32_FLOAT,
+    SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, SDL_GPU_TEXTUREFORMAT_R32_FLOAT,
+    SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
+    SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ, SDL_GPUTextureFormat, SDL_GPUTextureUsageFlags,
+    SDL_GPUViewport,
 };
 use knorke_gpu::{
     Bindings, Blend, BufferRef, ColorTarget, CommandBuffer, Cull, DepthState, DepthTarget, Gpu,
-    Load, PipelineCache, ProgramDesc, ProgramIndex, RenderPass, ShaderLibrary, ShaderPacks,
-    StageBindings, Texture, TextureDesc, TextureRef, UploadBuffer,
+    Load, PipelineCache, ProgramDesc, ProgramIndex, RenderPass, SecondTarget, ShaderLibrary,
+    ShaderPacks, StageBindings, Texture, TextureDesc, TextureRef, UploadBuffer,
 };
 use knorke_math::{Srgba8, Vec3, Vec3Ext, bytemuck};
 use knorke_scene3d::backdrop::Layer;
@@ -48,7 +56,10 @@ use knorke_scene3d::grid::GridMap;
 use knorke_scene3d::light::{MAX_LIGHTS, SunBox, sun_box};
 use knorke_scene3d::look::Look;
 use knorke_scene3d::mesh::Mesh;
-use knorke_scene3d::particles::{Emitted, PARTICLE_ADDITIVE, PARTICLE_BUDGET, particle_rect};
+use knorke_scene3d::palette::Palette;
+use knorke_scene3d::particles::{
+    Emitted, PARTICLE_ADDITIVE, PARTICLE_BUDGET, Particle, particle_rect,
+};
 use knorke_scene3d::scene::{DrawItem, DrawList, Scene3d, SceneGrid};
 use knorke_scene3d::sprite::{SPRITE_BILLBOARD, SPRITE_NO_SHADOW, Sprite};
 use knorke_scene3d::view::View;
@@ -57,7 +68,9 @@ use knorke_types::{BitSet, Diagnostic, DiagnosticCode, Handle, HandleMap, Revisi
 use crate::backdrop::{BackLayer, back_layers};
 use crate::grid_chunks::{CHUNK, GridChunks, GridQuad, NO_CAST, build_shadow, grid_quad};
 use crate::light::{FrameLight, LightUniform, NO_LIGHT};
-use crate::look::{Fog, LookUniform, look_uniform};
+use crate::look::{
+    Fog, LookUniform, Outlines, PixelUniform, look_uniform, palette_table, pixel_uniform,
+};
 use crate::material::{Material, materials};
 use crate::pool::TexelPool;
 use crate::shadow::{SunRows, billboard_caster, face_anchor, face_rows, sun_anchor, sun_rows};
@@ -95,6 +108,17 @@ const SHADOW_QUADS: ProgramIndex = 16;
 const SHADOW_MESH: ProgramIndex = 17;
 /// Clears one row of the cube atlas.
 const SHADOW_CLEAR: ProgramIndex = 18;
+/// `program + NORMALS`: the opaque programs `GRID..=PARTICLES` with the second target the
+/// outlines read (3D-3 C6).
+const NORMALS: ProgramIndex = 19;
+/// The look pass: palette, dither and outlines into the host's target.
+const LOOK: ProgramIndex = 25;
+
+/// Format of the second target of the opaque programs with outlines: face normal and view depth
+/// in full floats, as the CPU's G-buffer compares them.
+const SURFACE_FORMAT: SDL_GPUTextureFormat = SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
+/// Format of the picture the scene draws into before the look pass: the linear HDR target's.
+const PICTURE_FORMAT: SDL_GPUTextureFormat = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 
 /// Format of the sun shadow map and the cube atlas: linear depth along the light's axis (3D-3 E2).
 pub const SHADOW_FORMAT: SDL_GPUTextureFormat = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
@@ -149,7 +173,7 @@ const fn blended(
 
 /// The CPU's front faces are clockwise on screen, the GPU's counter-clockwise: culling the CPU's
 /// back faces is `Cull::Front` here.
-const PROGRAMS: [ProgramDesc; 19] = [
+const SCENE_PROGRAMS: [ProgramDesc; NORMALS] = [
     ProgramDesc {
         cull: Cull::Front,
         depth: DEPTH,
@@ -231,6 +255,31 @@ const PROGRAMS: [ProgramDesc; 19] = [
     },
 ];
 
+/// The look pass: every pixel once, no depth.
+const LOOK_PROGRAM: ProgramDesc =
+    ProgramDesc::new("scene3d_backdrop.vert", "scene3d_look.frag", Blend::Opaque);
+
+/// The scene programs, the opaque ones again with the outlines' second target, the look pass.
+const PROGRAMS: [ProgramDesc; LOOK + 1] = {
+    let mut all = [LOOK_PROGRAM; LOOK + 1];
+    let mut i = 0;
+    while i < LOOK {
+        all[i] = if i < NORMALS {
+            SCENE_PROGRAMS[i]
+        } else {
+            ProgramDesc {
+                second: Some(SecondTarget {
+                    format: SURFACE_FORMAT,
+                    blend: Blend::Opaque,
+                }),
+                ..SCENE_PROGRAMS[i - NORMALS]
+            }
+        };
+        i += 1;
+    }
+    all
+};
+
 /// `Some(additive)` for a mode the CPU blends (`Blend::new`: BLEND_ALPHA or BLEND_ADD); any other
 /// mode draws opaque.
 fn blend_mode(mode: i32) -> Option<bool> {
@@ -299,6 +348,19 @@ pub struct Options3d {
     pub fog: Fog,
     /// Sky gradient and colour grade, as the CPU renderer's `look()`.
     pub look: Look,
+    /// Legacy directional shading by the face normal, unlit only: the direction the light
+    /// travels (the CPU's `sun_dir`).
+    pub sun_dir: [f32; 3],
+    /// Its strength 0..1, 0 = off (the CPU's `sun_strength`).
+    pub sun_strength: f32,
+    /// Reduce the colours to [`Frame3d::palette`] (the CPU's `quantize`); without a palette off.
+    pub quantize: bool,
+    /// Bayer dithering before the palette reduction (the CPU's `dither`).
+    pub dither: bool,
+    /// Dither strength in colour steps (0..255, the CPU's `dither_strength`).
+    pub dither_strength: f32,
+    /// Outlines from depth jumps and normal creases (the CPU's `outlines` and `outline_*`).
+    pub outlines: Option<Outlines>,
 }
 
 impl Default for Options3d {
@@ -321,6 +383,12 @@ impl Default for Options3d {
             shadow_stipple: true,
             fog: Fog::default(),
             look: Look::default(),
+            sun_dir: [0.0, -1.0, 0.0],
+            sun_strength: 0.0,
+            quantize: false,
+            dither: false,
+            dither_strength: 24.0,
+            outlines: None,
         }
     }
 }
@@ -339,6 +407,8 @@ pub struct Frame3d<'a> {
     pub time: f64,
     /// Settings.
     pub options: Options3d,
+    /// Output palette (the CPU renderer's `palette()`), used with `Options3d::quantize`.
+    pub palette: Option<&'a Palette>,
 }
 
 /// What the last `prepare` did.
@@ -732,6 +802,21 @@ pub struct Renderer3d<'d> {
     stats: Stats3d,
     /// Target format and size of the last prepare.
     target: Option<(SDL_GPUTextureFormat, u32, u32)>,
+    /// The look pass uniform of the frame (C6), Some with a palette to quantize to or outlines;
+    /// the scene then draws into `picture` (format [`PICTURE_FORMAT`]), else into the target.
+    pixel: Option<PixelUniform>,
+    outlines: bool,
+    /// Colour format the scene programs draw into this frame.
+    scene_format: SDL_GPUTextureFormat,
+    /// The picture before the look pass and the opaque surfaces the outlines read (1 x 1
+    /// without outlines: the look pass binds it); made again only for another size.
+    picture: Option<Texture<'d>>,
+    surface: Option<Texture<'d>>,
+    /// The palette tables (`palette_table`), the colours they were written for and their bytes.
+    palette: Buffer<'d>,
+    palette_colors: Vec<[u8; 3]>,
+    palette_bytes: Vec<u8>,
+    palette_pending: bool,
 }
 
 impl<'d> Renderer3d<'d> {
@@ -759,7 +844,7 @@ impl<'d> Renderer3d<'d> {
             clear: [0.0; 4],
             lod: [0.0; 4],
             light: NO_LIGHT,
-            look: [[0.0; 4]; 7],
+            look: [[0.0; 4]; 8],
             draws: Vec::new(),
             uploads: Vec::new(),
             stale: BitSet::default(),
@@ -797,6 +882,15 @@ impl<'d> Renderer3d<'d> {
             quad_cache: Vec::new(),
             stats: Stats3d::default(),
             target: None,
+            pixel: None,
+            outlines: false,
+            scene_format: PICTURE_FORMAT,
+            picture: None,
+            surface: None,
+            palette: Buffer::new(gpu, "palette tables"),
+            palette_colors: Vec::new(),
+            palette_bytes: Vec::new(),
+            palette_pending: false,
         })
     }
 
@@ -841,16 +935,23 @@ impl<'d> Renderer3d<'d> {
             self.depth = None;
             self.depth = Some(Texture::depth_target(self.gpu, w, h, DEPTH_FORMAT)?);
         }
-        for p in 0..PROGRAMS.len() {
-            let f = if p >= SHADOW_QUADS {
+        let o = &frame.options;
+        self.prepare_look(frame, (w, h), format)?;
+        for p in 0..LOOK {
+            if p >= NORMALS && !self.outlines {
+                break;
+            }
+            let f = if (SHADOW_QUADS..NORMALS).contains(&p) {
                 SHADOW_FORMAT
             } else {
-                format
+                self.scene_format
             };
             self.pipelines.get(&mut self.shaders, p, f)?;
         }
+        if self.pixel.is_some() {
+            self.pipelines.get(&mut self.shaders, LOOK, format)?;
+        }
         self.view = view_uniform(&frame.view, w, h);
-        let o = &frame.options;
         let flag = |b: bool| if b { 1.0 } else { 0.0 };
         self.lod = [
             flag(o.texture_lod),
@@ -869,7 +970,8 @@ impl<'d> Renderer3d<'d> {
         self.light = light.uniform;
         // with lighting the sky tint multiplies the background (and backdrops with BACKDROP_TINT)
         let tint = o.lighting.then(|| frame.scene.lights.sky_tint());
-        self.look = look_uniform(&o.fog, &o.look, tint, frame.view.near);
+        let legacy_sun = (o.sun_dir, if o.lighting { 0.0 } else { o.sun_strength });
+        self.look = look_uniform(&o.fog, &o.look, tint, frame.view.near, legacy_sun);
         let bg = frame.options.background.to_linear();
         let background = [bg.r, bg.g, bg.b, 1.0];
         // the clear colour is what the backdrop program gives a pixel without layers or gradient
@@ -1190,51 +1292,20 @@ impl<'d> Renderer3d<'d> {
                     scene
                         .emitters
                         .particles(frame.time, grid, &mut self.emitted);
-                    let first = self.particle_list.len();
-                    for e in &self.emitted {
+                    let emitted = std::mem::take(&mut self.emitted);
+                    for e in &emitted {
                         if particle_count >= PARTICLE_BUDGET {
                             break;
                         }
                         particle_count += 1;
-                        let p = &e.particle;
-                        let (w, h) = (w as usize, h as usize);
-                        let Some(r) = particle_rect(&frame.view, w, h, p, e.stretch) else {
-                            continue;
-                        };
-                        // as the CPU's draw_particle: additive by flag, else alpha below 1 mixes
-                        let add = p.flags & PARTICLE_ADDITIVE != 0;
-                        let blend = add || p.alpha < 1.0;
-                        let id = if p.texture >= 0 {
-                            let (tex, _) = scene.textures.resolve(p.texture, frame.time);
-                            if scene.textures.get(tex).is_none() {
-                                continue;
-                            }
-                            tex as u32
-                        } else {
-                            u32::MAX
-                        };
-                        let t = p.color.to_linear();
-                        let t = light.particle(&scene.lights, p, [t.r, t.g, t.b]);
-                        let near = frame.view.near;
-                        let mode = if add { 1.0 } else { 0.0 };
-                        let rec: GpuParticle = [
-                            [r.x0, r.y0, r.x1, r.y1],
-                            [r.left, r.top, r.width, r.height],
-                            [near / r.z, f32::from_bits(id), p.alpha, mode],
-                            [t[0], t[1], t[2], 0.0],
-                        ];
-                        if blend {
-                            push_glass(&mut self.glass, r.z, GlassKind::Particle(rec));
-                        } else {
-                            self.particle_list.push(rec);
-                        }
+                        self.push_particle(frame, &light, &e.particle, e.stretch, (w, h));
                     }
-                    let count = self.particle_list.len() - first;
-                    if count > 0 {
-                        self.draws.push(Draw::Particles {
-                            first: first as u32,
-                            count: count as u32,
-                        });
+                    self.emitted = emitted;
+                }
+                DrawItem::Particle(p) => {
+                    if particle_count < PARTICLE_BUDGET {
+                        particle_count += 1;
+                        self.push_particle(frame, &light, &p, 1.0, (w, h));
                     }
                 }
             }
@@ -1313,6 +1384,105 @@ impl<'d> Renderer3d<'d> {
         }
         self.stats.draws = self.draws.len() as u32;
         self.target = Some((format, w, h));
+        Ok(())
+    }
+
+    /// One particle as the CPU's draw_particle, `stretch` times taller than wide: opaque ones
+    /// into the frame's particle buffer (one draw per run), blended ones (additive by flag, else
+    /// alpha below 1) among the transparent entries. Lit once per particle by `light`.
+    fn push_particle(
+        &mut self,
+        frame: &Frame3d<'_>,
+        light: &FrameLight,
+        p: &Particle,
+        stretch: f32,
+        (w, h): (u32, u32),
+    ) {
+        let scene = frame.scene;
+        let Some(r) = particle_rect(&frame.view, w as usize, h as usize, p, stretch) else {
+            return;
+        };
+        let add = p.flags & PARTICLE_ADDITIVE != 0;
+        let blend = add || p.alpha < 1.0;
+        let id = if p.texture >= 0 {
+            let (tex, _) = scene.textures.resolve(p.texture, frame.time);
+            if scene.textures.get(tex).is_none() {
+                return;
+            }
+            tex as u32
+        } else {
+            u32::MAX
+        };
+        let t = p.color.to_linear();
+        let t = light.particle(&scene.lights, p, [t.r, t.g, t.b]);
+        let near = frame.view.near;
+        let mode = if add { 1.0 } else { 0.0 };
+        let rec: GpuParticle = [
+            [r.x0, r.y0, r.x1, r.y1],
+            [r.left, r.top, r.width, r.height],
+            [near / r.z, f32::from_bits(id), p.alpha, mode],
+            [t[0], t[1], t[2], 0.0],
+        ];
+        if blend {
+            push_glass(&mut self.glass, r.z, GlassKind::Particle(rec));
+            return;
+        }
+        let first = self.particle_list.len() as u32;
+        self.particle_list.push(rec);
+        match self.draws.last_mut() {
+            Some(Draw::Particles { count, .. }) => *count += 1,
+            _ => self.draws.push(Draw::Particles { first, count: 1 }),
+        }
+    }
+
+    /// The look pass of the frame (C6): its uniform, the picture and surface targets at the
+    /// target size `size`, and the palette tables when the palette changed. Without it the scene
+    /// draws into the target of format `format`.
+    fn prepare_look(
+        &mut self,
+        frame: &Frame3d<'_>,
+        size: (u32, u32),
+        format: SDL_GPUTextureFormat,
+    ) -> Result<(), Diagnostic> {
+        let o = &frame.options;
+        let palette = frame.palette.filter(|_| o.quantize);
+        let outlines = o.outlines.as_ref();
+        self.outlines = outlines.is_some();
+        self.pixel = None;
+        self.scene_format = format;
+        if palette.is_none() && outlines.is_none() {
+            return Ok(());
+        }
+        self.scene_format = PICTURE_FORMAT;
+        let usage = SDL_GPUTextureUsageFlags(
+            SDL_GPU_TEXTUREUSAGE_COLOR_TARGET.0 | SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ.0,
+        );
+        let surface = if self.outlines { size } else { (1, 1) };
+        for (t, (w, h), f) in [
+            (&mut self.picture, size, PICTURE_FORMAT),
+            (&mut self.surface, surface, SURFACE_FORMAT),
+        ] {
+            if t.as_ref()
+                .is_none_or(|t| (t.desc().width, t.desc().height) != (w, h))
+            {
+                *t = None;
+                *t = Some(Texture::new(self.gpu, TextureDesc::new(w, h, f, usage))?);
+            }
+        }
+        let colors = palette.map_or(&[][..], |p| p.colors());
+        if self.palette.bytes == 0 || self.palette_colors != colors {
+            match palette {
+                Some(p) => palette_table(p, &mut self.palette_bytes),
+                None => self.palette_bytes.clear(),
+            }
+            self.palette.write(&self.palette_bytes)?;
+            self.palette_colors.clear();
+            self.palette_colors.extend_from_slice(colors);
+            self.palette_pending = true;
+        }
+        let dither = o.dither.then_some(o.dither_strength);
+        let n = colors.len();
+        self.pixel = Some(pixel_uniform(n, dither, o.lighting, outlines));
         Ok(())
     }
 
@@ -1827,6 +1997,10 @@ impl<'d> Renderer3d<'d> {
                 self.srgb.upload(&mut copy)?;
                 self.srgb_pending = false;
             }
+            if self.palette_pending {
+                self.palette.upload(&mut copy)?;
+                self.palette_pending = false;
+            }
             self.materials.upload(&mut copy)?;
             if !self.sprite_quads.is_empty() {
                 self.sprites.upload(&mut copy)?;
@@ -1876,14 +2050,24 @@ impl<'d> Renderer3d<'d> {
             map_ref(&self.shadow_map, "the shadow map")?,
             map_ref(&self.cube_map, "the cube atlas")?,
         ];
-        let mut pass = cmd.render_pass_with_depth(
-            &[ColorTarget::new(target, Load::Clear(self.clear))],
-            DepthTarget {
-                texture: depth.texture_ref(),
-                clear: Some(0.0),
-                store: false,
-            },
-        )?;
+        // with the look pass the scene draws into the picture, the opaque surfaces with outlines
+        // into a second target; the transparent draws then get a pass without it
+        let (picture, surface) = match self.pixel {
+            Some(_) => (
+                map_ref(&self.picture, "the picture")?,
+                Some(map_ref(&self.surface, "the surface target")?),
+            ),
+            None => (target, None),
+        };
+        let split = if self.outlines {
+            let blend = |d: &Draw| matches!(d, Draw::Blend { .. });
+            self.draws
+                .iter()
+                .position(blend)
+                .unwrap_or(self.draws.len())
+        } else {
+            self.draws.len()
+        };
         let view = bytemuck::bytes_of(&self.view);
         let fragment = [
             self.infos.buffer()?,
@@ -1895,10 +2079,12 @@ impl<'d> Renderer3d<'d> {
         let look: &[u8] = bytemuck::cast_slice(&self.look[..]);
         let pipeline = |p: ProgramIndex| {
             self.pipelines
-                .pipeline(p, format)
+                .pipeline(p, self.scene_format)
                 .ok_or_else(|| not_prepared("a pipeline"))
         };
-        for d in &self.draws {
+        // the opaque programs with the outlines' second target
+        let opaque = if self.outlines { NORMALS } else { 0 };
+        let draw = |pass: &mut RenderPass<'_>, d: &Draw| -> Result<(), Diagnostic> {
             if let Draw::Backdrop { params } = d {
                 let storage = [
                     fragment[0],
@@ -1907,7 +2093,7 @@ impl<'d> Renderer3d<'d> {
                     self.backdrop.buffer()?,
                 ];
                 pass.bind_program(
-                    pipeline(BACKDROP)?,
+                    pipeline(BACKDROP + opaque)?,
                     &Bindings {
                         fragment: StageBindings {
                             storage_buffers: &storage,
@@ -1918,7 +2104,7 @@ impl<'d> Renderer3d<'d> {
                     },
                 )?;
                 pass.draw(3, 1, 0, 0)?;
-                continue;
+                return Ok(());
             }
             if let Draw::Blend {
                 program,
@@ -1971,12 +2157,12 @@ impl<'d> Renderer3d<'d> {
                     },
                 )?;
                 pass.draw(vertices, 1, 0, 0)?;
-                continue;
+                return Ok(());
             }
             if let Draw::Particles { first, count } = *d {
                 let first = [first, 0, 0, 0];
                 pass.bind_program(
-                    pipeline(PARTICLES)?,
+                    pipeline(PARTICLES + opaque)?,
                     &Bindings {
                         vertex: StageBindings {
                             storage_buffers: &[self.particles.buffer()?],
@@ -1991,7 +2177,7 @@ impl<'d> Renderer3d<'d> {
                     },
                 )?;
                 pass.draw(count * 6, 1, 0, 0)?;
-                continue;
+                return Ok(());
             }
             let (program, buffer, vertices, params) = match *d {
                 Draw::Grid {
@@ -2007,7 +2193,9 @@ impl<'d> Renderer3d<'d> {
                 Draw::Sprites { quads, ref params } => {
                     (QUADS, self.sprites.buffer()?, quads * 6, &params[..])
                 }
-                Draw::Backdrop { .. } | Draw::Particles { .. } | Draw::Blend { .. } => continue,
+                Draw::Backdrop { .. } | Draw::Particles { .. } | Draw::Blend { .. } => {
+                    return Ok(());
+                }
                 Draw::Mesh {
                     mesh,
                     vertices,
@@ -2029,7 +2217,7 @@ impl<'d> Renderer3d<'d> {
                 &grid_buffers[..1]
             };
             pass.bind_program(
-                pipeline(program)?,
+                pipeline(program + opaque)?,
                 &Bindings {
                     vertex: StageBindings {
                         storage_buffers: storage,
@@ -2045,9 +2233,62 @@ impl<'d> Renderer3d<'d> {
                 },
             )?;
             pass.draw(vertices, 1, 0, 0)?;
+            Ok(())
+        };
+        {
+            let targets = [
+                ColorTarget::new(picture, Load::Clear(self.clear)),
+                ColorTarget::new(surface.unwrap_or(picture), Load::Clear([0.0; 4])),
+            ];
+            let n = if self.outlines { 2 } else { 1 };
+            let mut pass = cmd.render_pass_with_depth(
+                &targets[..n],
+                DepthTarget {
+                    texture: depth.texture_ref(),
+                    clear: Some(0.0),
+                    store: split < self.draws.len(),
+                },
+            )?;
+            for d in &self.draws[..split] {
+                draw(&mut pass, d)?;
+            }
+        }
+        if split < self.draws.len() {
+            let mut pass = cmd.render_pass_with_depth(
+                &[ColorTarget::new(picture, Load::Load)],
+                DepthTarget {
+                    texture: depth.texture_ref(),
+                    clear: None,
+                    store: false,
+                },
+            )?;
+            for d in &self.draws[split..] {
+                draw(&mut pass, d)?;
+            }
+        }
+        if let (Some(pixel), Some(surface)) = (&self.pixel, surface) {
+            let look = self
+                .pipelines
+                .pipeline(LOOK, format)
+                .ok_or_else(|| not_prepared("a pipeline"))?;
+            let mut pass = cmd.render_pass(&[ColorTarget::new(target, Load::DontCare)])?;
+            pass.bind_program(
+                look,
+                &Bindings {
+                    fragment: StageBindings {
+                        storage_textures: &[picture, surface],
+                        storage_buffers: &[self.palette.buffer()?],
+                        uniforms: &[bytemuck::cast_slice(&pixel[..])],
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            )?;
+            pass.draw(3, 1, 0, 0)?;
         }
         Ok(())
     }
+
     /// Records the sun shadow pass: every caster of the frame into the map, nearest by the depth
     /// test (cleared to "nothing", as the CPU's infinite depth).
     fn record_shadow(&self, cmd: &mut CommandBuffer<'d>) -> Result<(), Diagnostic> {

@@ -65,7 +65,7 @@ impl RendererCore {
                 (m, self.palette.as_ref().map(|p| p.nearest(m)))
             };
             let px = match (&self.palette, idx, o.quantize) {
-                (Some(p), Some(k), true) => p.colors[k as usize],
+                (Some(p), Some(k), true) => p.colors()[k as usize],
                 _ => rgb,
             };
             self.rgba[i * 4..i * 4 + 4].copy_from_slice(&[px[0], px[1], px[2], 255]);

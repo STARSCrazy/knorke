@@ -36,35 +36,6 @@ fn wiz() -> Options {
 
 // ---- 1. Sun leaking into closed rooms ----
 
-/// `map` x `map` cells; the roofed room lo..=hi (ceiling 1, textured) is surrounded by solid cells
-/// (ceiling 0), optionally with textured walls all around.
-fn room(map: usize, lo: usize, hi: usize, walls: bool) -> common::Scene {
-    let mut s = common::scene(W, H);
-    let mut g = GridMap::new(map, map, 1.0);
-    for z in 0..map {
-        for x in 0..map {
-            let c = g.cell_mut(x, z).unwrap();
-            if !(x >= lo && x <= hi && z >= lo && z <= hi) {
-                c.ceiling_height = 0.0;
-                continue;
-            }
-            c.floor_texture = 0;
-            c.ceiling_texture = 1;
-            c.ceiling_height = 1.0;
-        }
-    }
-    if walls {
-        for i in lo..=hi {
-            g.cell_mut(i, lo).unwrap().walls[grid::NORTH].texture = 2;
-            g.cell_mut(i, hi).unwrap().walls[grid::SOUTH].texture = 2;
-            g.cell_mut(lo, i).unwrap().walls[grid::WEST].texture = 2;
-            g.cell_mut(hi, i).unwrap().walls[grid::EAST].texture = 2;
-        }
-    }
-    s.grid = g;
-    s
-}
-
 fn frame(s: &mut common::Scene, o: Options, sun_dir: Option<[f32; 3]>, cam: &Camera) -> Vec<u8> {
     s.renderer.options = o;
     s.renderer.set_sun(sun_dir.map(|d| common::sun(d, SUN)));
@@ -104,7 +75,7 @@ fn sun_leak(map: usize, lo: usize, hi: usize, walls: bool, o: Options, d: [f32; 
             shift_x: 0.0,
             shift_y: 0.0,
         };
-        let mut s = room(map, lo, hi, walls);
+        let mut s = common::room(map, lo, hi, walls);
         let dark = frame(&mut s, o, None, &cam);
         total += differing(&dark, &frame(&mut s, o, Some(d), &cam));
     }
@@ -153,16 +124,8 @@ fn roofed_room_closed_at_map_border() {
 /// The view of the Wizardry 7 report: wall top under the ceiling, steep sun from the room side.
 #[test]
 fn wall_ceiling_joint_golden() {
-    let cam = Camera {
-        position: Vec3::new(4.5, 0.5, 4.5),
-        yaw: 3.14,
-        pitch: 0.25,
-        fov_y: 70.0,
-        near: 0.05,
-        shift_x: 0.0,
-        shift_y: 0.0,
-    };
-    let mut s = room(9, 2, 6, true);
+    let cam = common::room_joint_cam();
+    let mut s = common::room(9, 2, 6, true);
     let dark = frame(&mut s, lit(), None, &cam);
     let img = frame(&mut s, lit(), Some([0.0, -1.0, 0.3]), &cam);
     assert_eq!(differing(&dark, &img), 0, "no sun line along the wall top");
@@ -190,26 +153,8 @@ fn open_door_into_rock_stays_dark() {
 /// the yard floor, image.
 fn block_yard(tall: f32) -> (usize, Vec<u8>) {
     let mut s = common::scene(W, H);
-    let mut g = GridMap::new(9, 9, 1.0);
-    for c in g.cells_mut().iter_mut() {
-        c.floor_texture = 0;
-        c.ceiling_height = 1.0;
-    }
-    for x in 3..6 {
-        let c = g.cell_mut(x, 3).unwrap();
-        c.ceiling_height = 0.0;
-        c.floor_height = tall;
-    }
-    s.grid = g;
-    let cam = Camera {
-        position: Vec3::new(4.5, 1.6, 8.5),
-        yaw: 0.0,
-        pitch: -0.35,
-        fov_y: 60.0,
-        near: 0.05,
-        shift_x: 0.0,
-        shift_y: 0.0,
-    };
+    s.grid = common::block_yard(tall);
+    let cam = common::block_yard_cam();
     let dark = frame(&mut s, lit(), None, &cam);
     let img = frame(&mut s, lit(), Some([0.2, -0.6, 1.0]), &cam);
     let shadowed = dark
@@ -540,19 +485,7 @@ fn night(torch_on: bool, o: Options, extra: &dyn Fn(&mut Renderer)) -> Vec<u8> {
 }
 
 fn smoke(alpha: f32) -> impl Fn(&mut Renderer) {
-    move |r: &mut Renderer| {
-        let ps: Vec<particles::Particle> = (0..5)
-            .map(|k| particles::Particle {
-                position: Vec3::new(4.3 + k as f32 * 0.1, 0.9, 5.5),
-                size: 0.15,
-                color: Srgba8::rgb(0xa0, 0xa0, 0xa0),
-                texture: -1,
-                flags: 0,
-                alpha,
-            })
-            .collect();
-        r.draw_particles(&ps);
-    }
+    move |r: &mut Renderer| r.draw_particles(&common::smoke_puffs(alpha))
 }
 
 /// Pixel at the screen point of world `p` (camera of `night`).

@@ -292,7 +292,7 @@ fn shade_rows_impl<const BLEND: bool, const PRELIT: bool, L: Column<[f32; 3]>>(
                 let idx = pal.nearest([q(c[0]), q(c[1]), q(c[2])]);
                 indexed[ly * w + x] = idx;
                 if o.quantize {
-                    let p = pal.colors[idx as usize];
+                    let p = pal.colors()[idx as usize];
                     out.copy_from_slice(&[p[0], p[1], p[2], 255]);
                     continue;
                 }

@@ -435,6 +435,7 @@ fn opaque_grids_and_meshes_match_the_cpu() {
                 view: View::new(&cam, W, H, 0.0),
                 time,
                 options: Options3d::default(),
+                palette: None,
             };
             let got = draw(gpu, &mut r, &frame, &target);
             let stats = r.stats();
@@ -500,6 +501,7 @@ fn high_res_shots() {
                     view: View::new(&cam, w, h, 0.0),
                     time,
                     options: Options3d::default(),
+                    palette: None,
                 };
                 // warm once, then time 20 frames (prepare + record + submit and wait)
                 let mut gpu_ms = 0.0;
@@ -615,6 +617,7 @@ fn texture_lod_matches_the_cpu() {
                     view: View::new(cam, W, H, 0.0),
                     time: *time,
                     options: options3d(&options),
+                    palette: None,
                 };
                 let got = draw(gpu, &mut r, &frame, &target);
                 let want = cpu_with(scene, list, cam, *time, options);
@@ -664,9 +667,15 @@ fn set_point_shadows(r: &mut LitRenderer, shadows: bool) {
 
 /// The look of the lit comparison's frames with light levels (3D-3 C5): distance fog, a sky
 /// gradient over a background of the fog colour (the legacy sky goes, so the background shows),
-/// sky tint, a colour grade, and fog on two backdrop layers; `on` false puts the plain look back.
+/// sky tint, a colour grade, and fog on two backdrop layers; and the look pass (C6): outlines and
+/// a dithered palette; `on` false puts the plain look back.
 fn set_look(r: &mut LitRenderer, on: bool) {
     let haze = Srgba8::rgb(0x50, 0x60, 0x78);
+    r.options.outlines = on;
+    r.options.quantize = on;
+    r.options.dither = on;
+    let palette = if on { common::palette16() } else { Vec::new() };
+    assert!(r.set_palette(&palette));
     let (fog, sky_texture) = if on {
         r.options.fog_start = 1.5;
         r.options.fog_end = 7.0;
@@ -758,8 +767,10 @@ fn light_matches_the_cpu() {
         // point lights' shadows, without the stippled see-through casters and (soft frames)
         // with hard edges
         let (mut unshadowed, mut no_points, mut no_stipple, mut hard) = (0, 0, 0, 0);
-        // and of the frames with the look drawn without fog, grade, sky gradient or sky tint
+        // and of the frames with the look drawn without fog, grade, sky gradient or sky tint,
+        // outlines, palette or dither
         let (mut no_fog, mut no_grade, mut no_gradient, mut no_tint) = (0, 0, 0, 0);
+        let (mut no_outlines, mut no_palette, mut no_dither) = (0, 0, 0);
         for shadows in [false, true] {
             set_sun_shadows(&mut r, shadows);
             set_point_shadows(&mut r, shadows);
@@ -790,6 +801,7 @@ fn light_matches_the_cpu() {
                         view: View::new(&cam, W, H, r.options.snap),
                         time,
                         options: lit_options3d(&r),
+                        palette: r.palette(),
                     };
                     let got = draw(gpu, &mut r3, &frame, &target);
                     if std::env::var_os("KNORKE_SAVE").is_some() {
@@ -851,6 +863,7 @@ fn light_matches_the_cpu() {
                                 view: View::new(&cam, W, H, r.options.snap),
                                 time,
                                 options: lit_options3d(&r),
+                                palette: r.palette(),
                             };
                             let bare = draw(gpu, &mut r3, &frame, &target);
                             let report =
@@ -875,6 +888,27 @@ fn light_matches_the_cpu() {
                             ),
                             (Options3d { look, ..full }, &mut no_grade),
                             (Options3d { look: flat, ..full }, &mut no_gradient),
+                            (
+                                Options3d {
+                                    outlines: None,
+                                    ..full
+                                },
+                                &mut no_outlines,
+                            ),
+                            (
+                                Options3d {
+                                    quantize: false,
+                                    ..full
+                                },
+                                &mut no_palette,
+                            ),
+                            (
+                                Options3d {
+                                    dither: false,
+                                    ..full
+                                },
+                                &mut no_dither,
+                            ),
                         ] {
                             let frame = Frame3d {
                                 scene: r.scene(),
@@ -882,6 +916,7 @@ fn light_matches_the_cpu() {
                                 view: View::new(&cam, W, H, r.options.snap),
                                 time,
                                 options,
+                                palette: r.palette(),
                             };
                             let bare = draw(gpu, &mut r3, &frame, &target);
                             let report =
@@ -896,6 +931,7 @@ fn light_matches_the_cpu() {
                             view: View::new(&cam, W, H, r.options.snap),
                             time,
                             options: lit_options3d(&r),
+                            palette: r.palette(),
                         };
                         let bare = draw(gpu, &mut r3, &frame, &target);
                         let report = compare_rgba8(&bare, &want, W as u32, H as u32, &[], &budget);
@@ -916,6 +952,10 @@ fn light_matches_the_cpu() {
             "without the GPU fog / grade / sky gradient / sky tint: {no_fog} / {no_grade} / \
              {no_gradient} / {no_tint} outliers in all"
         );
+        eprintln!(
+            "without the GPU outlines / palette / dither: {no_outlines} / {no_palette} / \
+             {no_dither} outliers in all"
+        );
         let mut over = reports
             .into_iter()
             .filter(|(_, r)| !r.within(&budget))
@@ -933,6 +973,9 @@ fn light_matches_the_cpu() {
             ("grade", no_grade, 12),
             ("sky gradient", no_gradient, 12),
             ("sky tint", no_tint, 12),
+            ("outlines", no_outlines, 12),
+            ("palette", no_palette, 12),
+            ("dither", no_dither, 12),
         ] {
             if n < frames * per_frame {
                 over.push(format!("the missing {missing} went unseen: {n} outliers"));

@@ -372,3 +372,25 @@ Hardware: AMD Radeon RX 6700 XT, Windows 11. Backends: Vulkan (SPIR-V) und D3D12
 
 Grading pro Fragment (linear, also gleich dem Grading des fertigen Pixels), kein eigener Pass. `LIT3D` unverändert (Toleranz 2, 5000 ppm). CPU-Goldens bitgleich, `no_alloc_render3d` grün mit Nebel, Verlauf, Tönung und Grading. Details: `docs/3d/3d-3-gpu-licht.md`, Abschnitt „Umsetzung (C5)“.
 
+## 3D-3 C6, 2026-12-18: Look-Pass auf der GPU, ganzer Golden-Satz (Worktree `r3d-c6`)
+
+Hardware: AMD Radeon RX 6700 XT, Windows 11. Backends: Vulkan (SPIR-V) und D3D12 (DXIL), beide mit gleichen Zahlen. Release-Build. Gezählt sind Pixel über ±2 von 16 000 gegen die CPU.
+
+| Bild | Ausreißer | größte Abweichung |
+|---|---|---|
+| `palette_dither` (Palette, Dither, altes Richtungslicht) | 12 (0,08 %) | 160 |
+| `outlines` | 12 | 133 |
+| `backdrop_behind_geometry` (Konturen) | 7 | 160 |
+| `dungeon_black` (Palette, Dither, Licht) | 0 | 0 |
+| `rain_town` | 10 | 74 |
+| `gap_torch_smoke` (`DrawItem::Particle`) | 7 | 139 |
+| `gap_wall_ceiling_joint` | 6 | 59 |
+| `gap_tall_block_shadow` | 8 | 41 |
+| alle 55 Goldens (30 unter `LIT3D`, 25 unter `RASTER3D`) | höchstens 29 (0,18 %, `look_up_turn`) | 170 |
+| Vergleichsszene, zwölf Bilder mit Look, Konturen und Palette mit Dither | 8–47 (höchstens 0,29 %) | 160 |
+| Gegenprobe `palette_dither` ohne Palette / Dither / altes Richtungslicht | 16 000 / 4 719 / 7 193 | – |
+| Gegenprobe `outlines` / `backdrop_behind_geometry` ohne Konturen | 890 / 518 | – |
+| Gegenprobe Vergleichsszene ohne Konturen / Palette / Dither | 12 955 / 178 134 / 36 454 zusammen | – |
+
+`LIT3D` unverändert (Toleranz 2, 5000 ppm), gemessen höchstens 0,35 % über alle Vergleichsbilder. CPU-Goldens bitgleich, `no_alloc_render3d` grün mit Palette, Dither, Konturen und einem Partikel des Hosts (eigenes Bild, Flächenziel, zwei Szenen-Pässe, Look-Pass). Kosten nicht gemessen. Details: `docs/3d/3d-3-gpu-licht.md`, Abschnitt „Umsetzung (C6)“.
+
