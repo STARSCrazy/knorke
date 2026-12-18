@@ -22,6 +22,10 @@ struct SurfaceOut
     float4 position : SV_Position;
 };
 
+// knorke_math::BAYER4: the ordered-dither thresholds of the texture levels, the soft shadows, the stipple and the
+// palette dither, indexed [y & 3][x & 3].
+static const uint kBayer4[4][4] = { { 0u, 8u, 2u, 10u }, { 12u, 4u, 14u, 6u }, { 3u, 11u, 1u, 9u }, { 15u, 7u, 13u, 5u } };
+
 // Rounds half away from zero, exactly as Rust's f32::round (HLSL's round leaves halves to the implementation).
 float RoundAway(float x)
 {

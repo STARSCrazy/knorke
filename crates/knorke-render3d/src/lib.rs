@@ -10,7 +10,8 @@
 //! ([`back_layers`]), with the CPU's texture LOD (3D-2 C3 to C7). Lit by the scene's lights
 //! (3D-3 C1): the frame's light table ([`FrameLight`]), the sun with its shadow map (C2,
 //! [`sun_rows`]), point lights with their cube faces (C3, [`face_rows`]); fog, sky and grade
-//! (C5, [`look_uniform`]).
+//! (C5, [`look_uniform`]); palette, dither and outlines in a look pass (C6, [`pixel_uniform`],
+//! [`palette_table`]).
 //!
 //! Coordinate space: world space of `knorke-scene3d` (x east, y up, z south); the view uniform
 //! carries the camera basis, the shader maps world to view space itself.
@@ -31,7 +32,9 @@ pub use grid_chunks::{
     CHUNK, GridChunks, GridQuad, NO_CAST, REPEAT, SOLID, SUN_ONLY, build_shadow, grid_quad,
 };
 pub use light::{FrameLight, LightUniform};
-pub use look::{Fog, LookUniform, look_uniform};
+pub use look::{
+    Fog, LookUniform, Outlines, PixelUniform, look_uniform, palette_table, pixel_uniform,
+};
 pub use material::{Material, materials};
 pub use pool::{TexInfo, TexelPool};
 #[cfg(feature = "gpu")]

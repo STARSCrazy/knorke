@@ -15,6 +15,7 @@ struct ParticleIn
     nointerpolation uint id : TEXCOORD1;
     nointerpolation float3 tint : TEXCOORD2;
     nointerpolation float2 blend : TEXCOORD3; // alpha, 1 = additive
+    nointerpolation float3 normal : TEXCOORD4; // -forward, as the CPU's particle normal (C6 outlines)
     float4 position : SV_Position;
 };
 

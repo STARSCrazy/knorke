@@ -14,7 +14,7 @@ use crate::grid::GridMap;
 use crate::grid_mesh::GridMesh;
 use crate::light::Lights;
 use crate::mesh::{Mesh, MeshDraw};
-use crate::particles::Emitters;
+use crate::particles::{Emitters, Particle};
 use crate::sprite::Sprite;
 use crate::textures::Textures;
 
@@ -84,6 +84,8 @@ pub enum DrawItem {
     Sprite(Sprite),
     /// The scene's emitters, with the grid that keeps rain and snow outdoors.
     Emitters(Option<Handle<SceneGrid>>),
+    /// One particle of the host's, as a particle list draws it (no stretch).
+    Particle(Particle),
 }
 
 /// What one frame draws, in order. Reused between frames (`clear` keeps the capacity).

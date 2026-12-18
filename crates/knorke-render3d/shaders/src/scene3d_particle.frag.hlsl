@@ -1,6 +1,7 @@
 // Opaque particle colour without light (3D-2 C4), as the CPU's draw_particle: the texel clamped to the texture
 // rectangle (a solid square without texture), alpha < 128 is a hole, the decoded texel times the particle's tint
-// (its light, 3D-3 C1), fogged as a pre-lit colour and graded (C5).
+// (its light, 3D-3 C1), fogged as a pre-lit colour and graded (C5); the second target takes the particle's normal
+// (towards the eye, as the CPU's) and view depth for the outlines (C6).
 #define SCENE3D_FRAGMENT
 #include "scene3d.hlsli"
 #include "scene3d_texel.hlsli"
@@ -13,10 +14,11 @@ struct ParticleIn
     nointerpolation uint id : TEXCOORD1;
     nointerpolation float3 tint : TEXCOORD2;
     nointerpolation float2 blend : TEXCOORD3; // alpha, 1 = additive (scene3d_particle_blend)
+    nointerpolation float3 normal : TEXCOORD4; // -forward, as the CPU's particle normal (C6 outlines)
     float4 position : SV_Position;
 };
 
-float4 main(ParticleIn i) : SV_Target0
+OpaqueOut main(ParticleIn i)
 {
     float3 c = i.tint;
     if (i.id != 0xffffffffu) {
@@ -30,5 +32,5 @@ float4 main(ParticleIn i) : SV_Target0
         }
         c = Decoded(texel) * i.tint;
     }
-    return float4(Grade(Fogged(c, ViewDepth(i.position))), 1.0);
+    return Opaque(Fogged(c, ViewDepth(i.position)), i.normal, i.position);
 }

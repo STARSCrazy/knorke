@@ -1,7 +1,8 @@
 //! 3D scene data of the Knorke Engine: the render input both 3D renderers read (CPU pixel
 //! renderer `knorke-render`, later a GPU renderer). Camera, grid rooms with their quads, sprites,
 //! triangle meshes with cached face normals, particles and emitters, backdrop layers, textures and
-//! the light model both light paths share ([`light`]) and the look of the final pass ([`look`]).
+//! the light model both light paths share ([`light`]) and the look of the final pass ([`look`],
+//! [`palette`]).
 //!
 //! Render input, not simulation state (ADR 0021, "Schnitt 3D-1"): no `Snapshot`; after a replay
 //! seek the host builds the scene again. A game copies its map into a [`GridMap`]; the simulation
@@ -24,6 +25,7 @@ pub mod grid_mesh;
 pub mod light;
 pub mod look;
 pub mod mesh;
+pub mod palette;
 pub mod particles;
 pub mod scene;
 pub mod sprite;
@@ -42,6 +44,7 @@ pub use light::{
     sun_box,
 };
 pub use mesh::{Mesh, MeshDraw, face_normal};
+pub use palette::Palette;
 pub use particles::{Emitter, Particle, emit_one};
 pub use scene::{DrawItem, DrawList, Scene3d, SceneGrid};
 pub use sprite::{Sprite, Vertex};

@@ -123,8 +123,9 @@ impl ParityBudget {
     /// above 2, the texel-edge pixels of `RASTER3D`; the light itself adds none. Hard shadows
     /// (C2, C3) stayed within 0.36 %. Soft shadows (C4: nine lookups per pixel, each can land on
     /// the other side of a texel edge) reach 0.42 % (67 pixels, look_up_turn with soft edges and
-    /// light levels). Tolerance 2, 5000 ppm (0.5 %), no hard limit below 255; fog and the look
-    /// pass measure again.
+    /// light levels). Tolerance 2, 5000 ppm (0.5 %), no hard limit below 255. With fog, grade,
+    /// palette, dither and outlines (C5, C6) the comparison scene stays within 0.35 % and every
+    /// golden on the GPU within 0.18 %; the budget is kept.
     pub const LIT3D: Self = Self {
         tolerance: 2,
         max_outlier_ppm: 5000,

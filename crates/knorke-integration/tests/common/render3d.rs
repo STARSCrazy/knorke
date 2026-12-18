@@ -12,9 +12,9 @@ use knorke_gpu::{CommandBuffer, Gpu, Texture};
 use knorke_integration::pixel::LitRenderer;
 use knorke_math::linear_to_srgb;
 use knorke_render::renderer::Options;
-use knorke_render3d::{Fog, Frame3d, Options3d, Renderer3d};
+use knorke_render3d::{Fog, Frame3d, Options3d, Outlines, Renderer3d};
 
-/// The GPU settings of the CPU's `options` (those the GPU has so far).
+/// The GPU settings of the CPU's `options`.
 pub(crate) fn options3d(o: &Options) -> Options3d {
     Options3d {
         lighting: o.lighting,
@@ -31,6 +31,17 @@ pub(crate) fn options3d(o: &Options) -> Options3d {
             min: o.fog_min,
             color: o.fog_color,
         },
+        sun_dir: o.sun_dir,
+        sun_strength: o.sun_strength,
+        quantize: o.quantize,
+        dither: o.dither,
+        dither_strength: o.dither_strength,
+        outlines: o.outlines.then_some(Outlines {
+            depth: o.outline_depth,
+            normal: o.outline_normal,
+            color: o.outline_color,
+            mix: o.outline_mix,
+        }),
         ..Options3d::default()
     }
 }

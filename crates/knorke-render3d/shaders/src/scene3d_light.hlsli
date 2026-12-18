@@ -336,7 +336,15 @@ float3 SurfaceColor(float3 base, float4 position, float4 normal, float2 axis, fl
     float z = ViewDepth(position);
     bool fogOn = FogColor.w != 0.0;
     if (Ambient.w == 0.0) {
-        float l = saturate(light);
+        // the legacy directional shading by the face normal, unlit only (C6)
+        float l = light;
+        if (LegacySun.w > 0.0) {
+            precise float lam = max(-Dot3(normal.xyz, LegacySun.xyz), 0.0);
+            precise float s = 1.0 - LegacySun.w + LegacySun.w * lam;
+            precise float ls = l * s;
+            l = ls;
+        }
+        l = saturate(l);
         float f = fogOn ? FogBlend(z) : 1.0;
         precise float lf = l * f;
         if (Counts.y > 0u) {

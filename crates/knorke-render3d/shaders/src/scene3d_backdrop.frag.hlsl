@@ -31,7 +31,7 @@ cbuffer Backdrop : register(b0, space3)
 
 static const float kTau = 6.28318548; // f32 TAU
 
-float4 main(float4 position : SV_Position) : SV_Target0
+OpaqueOut main(float4 position : SV_Position)
 {
     int x = int(position.x);
     int y = int(position.y);
@@ -111,5 +111,9 @@ float4 main(float4 position : SV_Position) : SV_Target0
             c = c * (1.0 - alpha) + v * alpha;
         }
     }
-    return float4(Grade(c), 1.0);
+    // nothing drawn for the outlines: depth 0
+    OpaqueOut o;
+    o.color = float4(Grade(c), 1.0);
+    o.surface = float4(0.0, 0.0, 0.0, 0.0);
+    return o;
 }

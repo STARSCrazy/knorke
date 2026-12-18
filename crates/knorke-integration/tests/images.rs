@@ -104,27 +104,36 @@ fn doom_light() {
     render("doom_light", o, false, common::camera(), 0.0);
 }
 
-#[test]
-fn palette_dither() {
-    let o = Options {
+/// Palette with dither and the legacy sun (`palette_dither`).
+fn palette_dither_options() -> Options {
+    Options {
         quantize: true,
         dither: true,
         dither_strength: 32.0,
         sun_dir: [0.4, -0.7, 0.6],
         sun_strength: 0.4,
         ..Options::default()
-    };
+    }
+}
+
+#[test]
+fn palette_dither() {
+    let o = palette_dither_options();
     render("palette_dither", o, true, common::camera(), 0.0);
+}
+
+/// Outlines with light levels (`outlines`).
+fn outline_options() -> Options {
+    Options {
+        outlines: true,
+        light_levels: 4,
+        ..Options::default()
+    }
 }
 
 #[test]
 fn outlines() {
-    let o = Options {
-        outlines: true,
-        light_levels: 4,
-        ..Options::default()
-    };
-    render("outlines", o, false, common::camera(), 0.0);
+    render("outlines", outline_options(), false, common::camera(), 0.0);
 }
 
 #[test]
@@ -434,10 +443,8 @@ fn sprite_silhouette() {
     );
 }
 
-/// Roofed room, slanted sun on, no ambient: everything inside is pure black (also where floor meets
-/// wall), even with palette and dithering.
-#[test]
-fn dungeon_black() {
+/// The roofed room of `dungeon_black` with palette and dither, its options and camera.
+fn dungeon() -> (common::Scene, Options, Camera) {
     let mut s = common::scene(W, H);
     s.renderer.set_palette(&common::palette16());
     s.renderer.set_sky(-1, 0.0);
@@ -455,11 +462,22 @@ fn dungeon_black() {
         pitch: -0.2,
         ..common::camera()
     };
+    (s, o, cam)
+}
+
+/// The slanted sun of `dungeon_black`.
+const DUNGEON_SUN: [f32; 3] = [0.0, -1.0, 0.3];
+
+/// Roofed room, slanted sun on, no ambient: everything inside is pure black (also where floor meets
+/// wall), even with palette and dithering.
+#[test]
+fn dungeon_black() {
+    let (mut s, o, cam) = dungeon();
     let img = render_lit(
         "dungeon_black",
         &mut s,
         o,
-        Some([0.0, -1.0, 0.3]),
+        Some(DUNGEON_SUN),
         0.0,
         &cam,
         false,
@@ -1913,7 +1931,7 @@ fn render_particles(
         threads,
         ..lit_options()
     };
-    s.renderer.set_sun(Some(common::sun([0.5, -0.8, 0.4], SUN)));
+    s.renderer.set_sun(Some(common::sun(RAIN_SUN, SUN)));
     s.renderer.set_ambient(Srgba8::rgb(0x80, 0x90, 0xb0), 0.35);
     s.renderer.set_time(time);
     let r = &mut s.renderer;
@@ -2105,10 +2123,14 @@ fn particle_budget_drops_by_index() {
     assert!(s.renderer.rgba() == full.as_slice());
 }
 
+/// Sun and time of `rain_town` (`render_particles`).
+const RAIN_SUN: [f32; 3] = [0.5, -0.8, 0.4];
+const RAIN_TIME: f64 = 1.75;
+
 #[test]
 fn rain_town() {
     let mut s = rain_scene(false, true);
-    let img = render_particles(&mut s, &yard_camera(), 1.75, 0, &[]);
+    let img = render_particles(&mut s, &yard_camera(), RAIN_TIME, 0, &[]);
     check("rain_town", &img);
 }
 
@@ -3694,21 +3716,27 @@ fn backdrop_layers() {
     assert!((0..W as i32).all(|x| p.pick(x, (H / 2) as i32).is_none()));
 }
 
-#[test]
-fn backdrop_behind_geometry() {
+/// The scene of `backdrop_behind_geometry` (outlines on, layers behind) and its camera above
+/// the map, looking south over it to the horizon.
+fn behind_geometry() -> (common::Scene, Camera) {
     let mut s = common::scene(W, H);
     s.renderer.options = Options {
         outlines: true,
         ..Options::default()
     };
     add_layers(&mut s.renderer);
-    // above the map, looking south over it to the horizon
     let cam = Camera {
         position: Vec3::new(3.5, 2.6, 0.5),
         yaw: std::f32::consts::PI + 0.2,
         pitch: -0.3,
         ..common::camera()
     };
+    (s, cam)
+}
+
+#[test]
+fn backdrop_behind_geometry() {
+    let (mut s, cam) = behind_geometry();
     common::render(&mut s, &cam, 0.0);
     check("backdrop_behind_geometry", s.renderer.rgba());
 }
@@ -4744,20 +4772,25 @@ mod gpu_goldens {
             ..yard_figure(t)
         };
         v.push(("stipple_ghost_sprite", W, white_sun(s, Some(ghost))));
-        // the billboard beside a shadowing torch at night (C3)
-        let mut s = courtyard(false);
-        s.renderer.options = lit_options();
-        s.renderer.set_ambient(Srgba8::rgb(0x80, 0x90, 0xb0), 0.15);
-        s.renderer.create_light(torch([5.3, 0.8, 5.5], true));
-        let t = s
-            .renderer
-            .add_texture(Texture::from_rgba(1, 1, &[200, 200, 200, 255]).unwrap());
-        let night = Camera {
+        // the night yard of light_gaps.rs: the billboard beside a shadowing torch (C3) and
+        // smoke puffs lit by it, drawn as a list of particles
+        let night = || {
+            let mut s = courtyard(false);
+            s.renderer.options = lit_options();
+            s.renderer.set_ambient(Srgba8::rgb(0x80, 0x90, 0xb0), 0.15);
+            s.renderer.create_light(torch([5.3, 0.8, 5.5], true));
+            s
+        };
+        let night_cam = Camera {
             position: Vec3::new(4.5, 0.8, 8.0),
             pitch: -0.1,
             ..yard
         };
-        let mut bb = shot(s, false, night, 0.0);
+        let mut s = night();
+        let t = s
+            .renderer
+            .add_texture(Texture::from_rgba(1, 1, &[200, 200, 200, 255]).unwrap());
+        let mut bb = shot(s, false, night_cam, 0.0);
         bb.list.push(DrawItem::Sprite(Sprite {
             position: Vec3::new(4.5, 0.0, 5.5),
             width: 0.6,
@@ -4765,7 +4798,55 @@ mod gpu_goldens {
             ..yard_figure(t)
         }));
         v.push(("gap_torch_billboard", W, vec![bb]));
+        let mut smoke = shot(night(), false, night_cam, 0.0);
+        for p in common::smoke_puffs(1.0) {
+            smoke.list.push(DrawItem::Particle(p));
+        }
+        v.push(("gap_torch_smoke", W, vec![smoke]));
+        // the other light gaps: white sun, ambient 0.3 (light_gaps.rs `frame`)
+        let joint = common::room(9, 2, 6, true);
+        let joint = white_sun_at(joint, [0.0, -1.0, 0.3], common::room_joint_cam());
+        v.push(("gap_wall_ceiling_joint", W, joint));
+        let mut s = common::scene(W, H);
+        s.grid = common::block_yard(3.0);
+        let block = white_sun_at(s, [0.2, -0.6, 1.0], common::block_yard_cam());
+        v.push(("gap_tall_block_shadow", W, block));
+        // rain kept out under the roofs, lit by the sun (render_particles)
+        let mut rain = lit(
+            rain_scene(false, true),
+            lit_options(),
+            RAIN_SUN,
+            0.35,
+            yard,
+            None,
+            RAIN_TIME,
+        );
+        let DrawItem::Grid(g) = rain.list.items()[0] else {
+            unreachable!("shot draws the grid first")
+        };
+        rain.list.push(DrawItem::Emitters(Some(g)));
+        v.push(("rain_town", W, vec![rain]));
+        // the look pass (3D-3 C6): palette, dither, legacy sun, outlines
+        let front = common::camera();
+        let mut s = common::scene(W, H);
+        s.renderer.set_palette(&common::palette16());
+        s.renderer.options = palette_dither_options();
+        v.push(("palette_dither", W, full(s, front, 0.0)));
+        let mut s = common::scene(W, H);
+        s.renderer.options = outline_options();
+        v.push(("outlines", W, full(s, front, 0.0)));
+        let (s, cam) = behind_geometry();
+        v.push(("backdrop_behind_geometry", W, full(s, cam, 0.0)));
+        let (s, o, cam) = dungeon();
+        v.push(sun("dungeon_black", s, o, DUNGEON_SUN, 0.0, cam, None));
         v
+    }
+
+    /// `s` lit as light_gaps.rs `frame` lights it: a white sun along `dir`, ambient 0.3.
+    fn white_sun_at(s: common::Scene, dir: [f32; 3], cam: Camera) -> Vec<Shot> {
+        let mut shot = lit(s, lit_options(), dir, 0.3, cam, None, 0.0);
+        shot.r.set_sun(Some(common::sun(dir, Srgba8::WHITE)));
+        vec![shot]
     }
 
     /// The yard of light_gaps.rs `stipple_yard`: the wall along z = 4 flat white with `alpha`.
@@ -4807,8 +4888,22 @@ mod gpu_goldens {
         shot
     }
 
-    /// The goldens lit or fogged by the GPU look (3D-3), compared under `ParityBudget::LIT3D`.
-    const LIT: [&str; 22] = [
+    /// Counter-checks of the look pass (3D-3 C6): the golden drawn on the GPU without one step
+    /// must miss its budget, so the comparison sees that step.
+    #[allow(clippy::type_complexity)]
+    const WITHOUT: [(&str, &str, fn(&mut Options3d)); 5] = [
+        ("palette_dither", "palette", |o| o.quantize = false),
+        ("palette_dither", "dither", |o| o.dither = false),
+        ("palette_dither", "legacy sun", |o| o.sun_strength = 0.0),
+        ("outlines", "outlines", |o| o.outlines = None),
+        ("backdrop_behind_geometry", "outlines", |o| {
+            o.outlines = None
+        }),
+    ];
+
+    /// The goldens lit, fogged or finished by the GPU look (3D-3), compared under
+    /// `ParityBudget::LIT3D`.
+    const LIT: [&str; 30] = [
         "doom_light",
         "party_light_no_shadow",
         "campfire_sparks_smoke",
@@ -4831,6 +4926,14 @@ mod gpu_goldens {
         "stipple_glass_wall",
         "stipple_ghost_sprite",
         "gap_torch_billboard",
+        "gap_torch_smoke",
+        "gap_wall_ceiling_joint",
+        "gap_tall_block_shadow",
+        "rain_town",
+        "palette_dither",
+        "dungeon_black",
+        "outlines",
+        "backdrop_behind_geometry",
     ];
 
     /// `g` into the scene of `r` and a list drawing it.
@@ -4883,6 +4986,7 @@ mod gpu_goldens {
             view: View::new(&s.cam, W, H, s.r.options.snap),
             time: s.time,
             options: Options3d::default(),
+            palette: None,
         };
         draw_hdr(gpu, &mut r3, &frame, &hdr);
         let out = texture(
@@ -4929,9 +5033,12 @@ mod gpu_goldens {
         };
         let runs = on_each_backend(|gpu, packs| {
             let mut reports: Vec<(&str, ParityReport)> = Vec::new();
+            let mut blind = Vec::new();
             for (name, pw, shots) in goldens() {
                 let target = hdr_target(gpu, pw, H);
                 let (mut cpu, mut got) = (Vec::new(), Vec::new());
+                let strips: Vec<_> = WITHOUT.iter().filter(|w| w.0 == name).collect();
+                let mut stripped = vec![Vec::new(); strips.len()];
                 for mut s in shots {
                     // each panel is its own scene: one renderer each
                     let mut r3 = Renderer3d::new(gpu, packs.clone()).expect("renderer");
@@ -4946,8 +5053,15 @@ mod gpu_goldens {
                         view: View::new(&s.cam, pw, H, s.r.options.snap),
                         time: s.time,
                         options: lit_options3d(&s.r),
+                        palette: s.r.palette(),
                     };
                     got.push(draw(gpu, &mut r3, &frame, &target));
+                    for (k, (_, _, strip)) in strips.iter().enumerate() {
+                        let mut options = frame.options;
+                        strip(&mut options);
+                        let frame = Frame3d { options, ..frame };
+                        stripped[k].push(draw(gpu, &mut r3, &frame, &target));
+                    }
                 }
                 // the list draws the golden on the CPU: both renderers get the same frame
                 let want = compose(cpu, pw);
@@ -4960,6 +5074,14 @@ mod gpu_goldens {
                 let budget = budget_of(name);
                 let report = compare_rgba8(&got, &want, W as u32, H as u32, ignore(name), &budget);
                 reports.push((name, report.expect("same size")));
+                for ((_, what, _), img) in strips.iter().zip(stripped) {
+                    let img = compose(img, pw);
+                    let r = compare_rgba8(&img, &want, W as u32, H as u32, &[], &budget).unwrap();
+                    eprintln!("counter-check {name} without {what}: {r:?}");
+                    if r.within(&budget) {
+                        blind.push(format!("{name} without {what} stays within: {r:?}"));
+                    }
+                }
             }
             let post = post_chain(gpu, packs);
             let plain = common::golden("plain_front");
@@ -4973,6 +5095,7 @@ mod gpu_goldens {
                 .into_iter()
                 .filter(|(name, r)| !r.within(&budget_of(name)))
                 .map(|(name, r)| format!("{name}: {r:?}"))
+                .chain(blind)
                 .collect::<Vec<_>>()
         });
         assert!(!runs.is_empty() || !gpu_required(), "no backend ran");

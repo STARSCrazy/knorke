@@ -1,16 +1,20 @@
 //! The look of a frame (3D-3 C5) as every colour program reads it (`scene3d_look.hlsli`):
 //! distance fog, colour grade, sky gradient and sky tint, with the values the CPU renderer
-//! takes (`Options::fog_*`, `knorke_scene3d::look::Look`, `Lights::sky_tint`).
+//! takes (`Options::fog_*`, `knorke_scene3d::look::Look`, `Lights::sky_tint`), and the legacy
+//! directional shading (`Options::sun_dir`, `sun_strength`). The look pass (C6,
+//! `scene3d_look.frag`) adds what the CPU does after shading: palette, dither and outlines.
 
-use knorke_math::{LUMA_709, Srgba8};
+use knorke_math::{LUMA_709, Srgba8, Vec3, Vec3Ext};
 use knorke_scene3d::look::Look;
+use knorke_scene3d::palette::Palette;
 
 /// Fragment uniform of the colour programs, `float4` rows: fog colour (linear, w = 1 fog on);
 /// fog start, end, the light left at the end (clamped to 0..1) and the near plane (the view
 /// depth of a fragment is near / depth); grade factor per channel and saturation; zenith colour
 /// (linear) and the sine of the gradient height (0 = no gradient); sky tint (rgb); luma weights
-/// of the grade (`LUMA_709`); switches as bits (grade on, sky tint on).
-pub type LookUniform = [[f32; 4]; 7];
+/// of the grade (`LUMA_709`); switches as bits (grade on, sky tint on); the legacy sun's
+/// normalized direction and strength (0 = off; the programs use it unlit only).
+pub type LookUniform = [[f32; 4]; 8];
 
 /// Distance fog: the CPU's `fog_start`, `fog_end`, `fog_min` and `fog_color`; off while the end
 /// is not beyond the start.
@@ -39,8 +43,15 @@ impl Default for Fog {
 }
 
 /// The uniform of a frame: `fog`, the grade and gradient of `look`, `sky_tint` (Some with
-/// lighting, as the CPU tints only then) and the view's `near` plane.
-pub fn look_uniform(fog: &Fog, look: &Look, sky_tint: Option<[f32; 3]>, near: f32) -> LookUniform {
+/// lighting, as the CPU tints only then), the view's `near` plane and the legacy sun (the CPU's
+/// `sun_dir` and `sun_strength`, off unless the strength is above 0).
+pub fn look_uniform(
+    fog: &Fog,
+    look: &Look,
+    sky_tint: Option<[f32; 3]>,
+    near: f32,
+    sun: ([f32; 3], f32),
+) -> LookUniform {
     let on = |b: bool| if b { 1.0 } else { 0.0 };
     let c = fog.color.to_linear();
     let fog_on = fog.end > fog.start;
@@ -51,6 +62,10 @@ pub fn look_uniform(fog: &Fog, look: &Look, sky_tint: Option<[f32; 3]>, near: f3
         .map_or(([0.0; 3], 0.0), |(z, t)| (z.map(|v| v / 255.0), t));
     let tint = sky_tint.unwrap_or([1.0; 3]);
     let bits = |v: u32| f32::from_bits(v);
+    let (dir, strength) = sun;
+    // the CPU's legacy_sun: the direction normalized once per frame
+    let dir = Vec3::new(dir[0], dir[1], dir[2]).normalized();
+    let strength = if strength > 0.0 { strength } else { 0.0 };
     [
         [c.r, c.g, c.b, on(fog_on)],
         [fog.start, fog.end, fog.min.clamp(0.0, 1.0), near],
@@ -64,7 +79,86 @@ pub fn look_uniform(fog: &Fog, look: &Look, sky_tint: Option<[f32; 3]>, near: f3
             0.0,
             0.0,
         ],
+        [dir.x, dir.y, dir.z, strength],
     ]
+}
+
+/// Outlines from depth jumps and normal creases, the CPU's `outline_*` options.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Outlines {
+    /// Relative depth jump that counts as an edge (0.1 = 10 %).
+    pub depth: f32,
+    /// Normal crease: edge if the dot product of two neighbour normals is below this.
+    pub normal: f32,
+    /// Outline colour; alpha is ignored.
+    pub color: Srgba8,
+    /// Share of `color` in an outline pixel (0..1); the rest is the pixel's own colour.
+    pub mix: f32,
+}
+
+impl Default for Outlines {
+    /// The CPU's defaults.
+    fn default() -> Self {
+        Self {
+            depth: 0.15,
+            normal: 0.5,
+            color: Srgba8::BLACK,
+            mix: 1.0,
+        }
+    }
+}
+
+/// Fragment uniform of the look pass, `float4` rows: switches as bits (quantize to the palette,
+/// dither, lighting, outlines); dither strength, outline depth, outline normal and outline mix
+/// (clamped to 0..1); outline colour (sRGB, 0..255) and the palette size (bits).
+pub type PixelUniform = [[f32; 4]; 3];
+
+/// The look pass uniform: `quantize` with a palette of `colors` entries (0 = none), the CPU's
+/// `dither` and `dither_strength`, `lighting` (pure black stays undithered) and `outlines`.
+pub fn pixel_uniform(
+    colors: usize,
+    dither: Option<f32>,
+    lighting: bool,
+    outlines: Option<&Outlines>,
+) -> PixelUniform {
+    let bits = |b: bool| f32::from_bits(b as u32);
+    let o = outlines.copied().unwrap_or_default();
+    [
+        [
+            bits(colors > 0),
+            bits(dither.is_some()),
+            bits(lighting),
+            bits(outlines.is_some()),
+        ],
+        [
+            dither.unwrap_or(0.0),
+            o.depth,
+            o.normal,
+            o.mix.clamp(0.0, 1.0),
+        ],
+        [
+            f32::from(o.color.r),
+            f32::from(o.color.g),
+            f32::from(o.color.b),
+            f32::from_bits(colors as u32),
+        ],
+    ]
+}
+
+/// Writes the words the look pass reads `palette`'s nearest colour from into `out` (cleared
+/// first; little-endian u32): 256 packed colours (r in the low byte), the index of each 6-bit
+/// cell (four per word), one bit per cell where a palette colour lies (32 per word).
+pub fn palette_table(palette: &Palette, out: &mut Vec<u8>) {
+    out.clear();
+    for k in 0..256 {
+        let c = palette.colors().get(k).copied().unwrap_or([0; 3]);
+        out.extend_from_slice(&[c[0], c[1], c[2], 0]);
+    }
+    let (cells, exact) = palette.tables();
+    out.extend_from_slice(cells);
+    for w in exact {
+        out.extend_from_slice(&w.to_le_bytes());
+    }
 }
 
 #[cfg(test)]
@@ -73,7 +167,13 @@ mod tests {
 
     #[test]
     fn off_by_default_and_on_as_set() {
-        let off = look_uniform(&Fog::default(), &Look::default(), None, 0.05);
+        let off = look_uniform(
+            &Fog::default(),
+            &Look::default(),
+            None,
+            0.05,
+            ([0.0; 3], 0.0),
+        );
         assert_eq!(off[0][3], 0.0, "no fog");
         assert_eq!(off[3][3], 0.0, "no gradient");
         assert_eq!((off[6][0].to_bits(), off[6][1].to_bits()), (0, 0));
@@ -86,12 +186,50 @@ mod tests {
             min: 2.0,
             color: Srgba8::WHITE,
         };
-        let u = look_uniform(&fog, &look, Some([0.5; 3]), 0.05);
+        let u = look_uniform(&fog, &look, Some([0.5; 3]), 0.05, ([0.0, -2.0, 0.0], 0.4));
         assert_eq!(u[0], [1.0, 1.0, 1.0, 1.0]);
         assert_eq!(u[1], [1.0, 5.0, 1.0, 0.05], "fog_min clamped");
         assert_eq!(u[2], [0.5, 0.5, 0.5, 0.0]);
         assert!((u[3][0] - 1.0).abs() < 1e-6 && (u[3][3] - 0.5).abs() < 1e-6);
         assert_eq!(u[4][..3], [0.5; 3]);
         assert_eq!((u[6][0].to_bits(), u[6][1].to_bits()), (1, 1));
+        assert_eq!(u[7], [0.0, -1.0, 0.0, 0.4], "legacy sun normalized");
+        assert_eq!(off[7][3], 0.0, "no legacy sun");
+    }
+
+    #[test]
+    fn palette_table_holds_what_nearest_reads() {
+        let p = Palette::new(&[10, 20, 30, 200, 100, 0]).unwrap();
+        let mut t = Vec::new();
+        palette_table(&p, &mut t);
+        let word = |i: usize| u32::from_le_bytes(t[i * 4..i * 4 + 4].try_into().unwrap());
+        assert_eq!(t.len(), (256 + 65536 + 8192) * 4);
+        assert_eq!(word(1), 200 | 100 << 8);
+        for c in [[10, 20, 30], [200, 100, 0], [12, 22, 31], [255, 255, 255]] {
+            let k = ((c[0] as usize >> 2) * 64 + (c[1] as usize >> 2)) * 64 + (c[2] as usize >> 2);
+            let exact = word(256 + 65536 + k / 32) >> (k % 32) & 1 != 0;
+            let cell = (word(256 + k / 4) >> ((k % 4) * 8) & 0xff) as u8;
+            // the shader's lookup: the first equal entry where the cell has one, else the cell's
+            let first = p.colors().iter().position(|e| *e == c).filter(|_| exact);
+            assert_eq!(first.map_or(cell, |i| i as u8), p.nearest(c), "{c:?}");
+        }
+    }
+
+    /// A palette entry written as the linear value of its code comes back to the code through
+    /// the 16-bit float target and the sRGB encode of the readback.
+    #[test]
+    fn codes_survive_the_half_float_target() {
+        for code in 0..=255u8 {
+            let l = knorke_math::srgb_to_linear(f32::from(code) / 255.0);
+            let half = half_round(l);
+            let back = (knorke_math::linear_to_srgb(half).clamp(0.0, 1.0) * 255.0).round();
+            assert_eq!(back as u8, code, "code {code}: {l} -> {half}");
+        }
+    }
+
+    /// `v` rounded to the nearest IEEE half (10 mantissa bits; every nonzero code is in the
+    /// normal range of a half).
+    fn half_round(v: f32) -> f32 {
+        f32::from_bits((v.to_bits() + 0x1000) & !0x1fff)
     }
 }

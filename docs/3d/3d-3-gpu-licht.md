@@ -1,6 +1,6 @@
 # Schritt 3D-3: GPU-Licht in `knorke-render3d`
 
-Stand: 2026-12-18 (E1–E5 entschieden nach den Empfehlungen, Manuel 2026-12-18; ADR 0021 Schnitt 3D-3; C0 bis C5 erledigt) · Bezug: ADR 0021, ADR 0013, ADR 0014, ADR 0002, `docs/3d/3d-2-gpu-raster.md`, Plan 17.14
+Stand: 2026-12-18 (E1–E5 entschieden nach den Empfehlungen, Manuel 2026-12-18; ADR 0021 Schnitt 3D-3; C0 bis C6 erledigt, C7 offen) · Bezug: ADR 0021, ADR 0013, ADR 0014, ADR 0002, `docs/3d/3d-2-gpu-raster.md`, Plan 17.14
 
 ## Befunde
 
@@ -260,3 +260,54 @@ ADR 0021 nennt „physikalisch plausible Materialien“. Die CPU hat keine.
   - **Ohne Allokation:** `no_alloc_render3d` zeichnet mit Nebel, Verlauf, Tönung und Grading. Der eingeschwungene Frame alloziert nichts.
 - **Offen für C6:** Look-Pass mit Konturen, Palette und Dither, dazu das alte Richtungslicht für `palette_dither`. Ob das Grading dorthin zieht, entscheidet C6; das Bild ändert sich dadurch nicht.
 - **Nächster Schritt:** C6 – Look-Pass.
+
+## Umsetzung (C6, 2026-12-18)
+
+- **Was nach dem Schattieren kommt, wie auf der CPU** (`shade_rows`, `apply_outlines`):
+  - **Palette:** sRGB-Wert plus Bayer-Dither (`BAYER4`, `dither_strength`), gerundet, dann der nächste Paletteneintrag. Mit Licht bleibt reines Schwarz ohne Dither.
+  - **Konturen:** Ein Pixel ist Rand, wenn ein Nachbar leer oder viel weiter weg ist (`outline_depth`), oder wenn rechts oder unten die Normalen bei etwa gleicher Tiefe knicken (`outline_normal`). Er bekommt die Konturfarbe, mit `outline_mix` in sRGB mit seiner eigenen Ausgabe gemischt, danach wieder den Paletteneintrag.
+  - **Altes Richtungslicht** (`sun_dir`/`sun_strength`, nur unbeleuchtet): eine neue Zeile im Look-Uniform, gerechnet im unbeleuchteten Zweig von `SurfaceColor` mit der Flächennormale.
+- **Eine Quelle:** Die Palette (`Palette`, bisher privat in `knorke-render`) liegt jetzt in `knorke_scene3d::palette`, mit derselben Suche: exakte Palettenfarben auf ihren ersten Index, alle anderen auf den Eintrag ihrer 6-Bit-Zelle. `RendererCore::palette()` gibt sie für die GPU heraus. `palette_table` schreibt ihre Tabellen für die GPU, 300 KiB: gepackte Farben, Index je Zelle, ein Bit je Zelle mit Palettenfarbe. Neu hochgeladen wird nur, wenn sich die Farben ändern. Die CPU-Goldens bleiben bitgleich.
+- **Neue Felder:** `Options3d::{sun_dir, sun_strength, quantize, dither, dither_strength, outlines}` mit den Vorgaben der CPU. `outlines` ist ein `Option<Outlines>` (Tiefe, Knick, Farbe, Mischung). Dazu kommt `Frame3d::palette`. Die Testhilfe `options3d` übernimmt alles vom CPU-Renderer.
+- **Look-Pass** (`scene3d_look.frag` auf `scene3d_backdrop.vert`), nur wenn eine Palette quantisiert oder Konturen an sind. Sonst zeichnet die Szene wie bisher direkt ins Ziel. Mit Look-Pass:
+  - Die Szene zeichnet in ein eigenes Bild (`RGBA16F`).
+  - Mit Konturen schreiben die opaken Programme als zweites Ziel (`RGBA32F`) Flächennormale und Sichttiefe, wie sie im G-Buffer der CPU stehen. Dafür gibt es die sechs opaken Programme ein zweites Mal mit diesem Ziel, der Backdrop schreibt dort 0, also „nichts gezeichnet“. Die transparenten Draws folgen in einem zweiten Pass ohne dieses Ziel, die Tiefe wird dafür gespeichert.
+  - Der Look-Pass liest Bild und Flächen als Storage-Texturen und die Tabellen als Storage-Buffer. Er schreibt jeden Pixel des Ziels einmal.
+  - Bild und Flächenziel wachsen nicht, sie folgen der Zielgröße. Ohne Konturen hat das Flächenziel 1×1 Texel, weil der Look-Pass es bindet.
+- **Ausgabe:** Geänderte Pixel schreibt der Look-Pass als linearen Wert ihres sRGB-Codes, alle anderen unverändert. Ein Test zeigt, dass `RGBA16F` jeden der 256 Codes über die sRGB-Kodierung beim Auslesen genau zurückgibt.
+- **Partikel** tragen für die Konturen ihre Normale (−Blickrichtung wie auf der CPU) als neue Varying.
+- **`DrawItem::Particle`:** Ein einzelner Partikel des Hosts in der Zeichenliste, gezeichnet wie `draw_particles`. Damit kommen Partikel im Sofortmodus auf die GPU. Die GPU legt opake Partikel in Folge in einen Draw.
+- **Abweichungen:**
+  - Grading bleibt pro Fragment (C5). Es ist linear, das Bild ist dasselbe, und der Look-Pass bleibt kleiner.
+  - Die sRGB-Kodierung vor der Palette rechnet die GPU mit der Kurve (`pow`), die CPU mit ihrer Tabelle (4097 Stützstellen, interpoliert). Der Unterschied liegt weit unter einem Farbschritt.
+  - Palettenindizes (`Renderer::indexed`) gibt die GPU nicht aus, nur Farben. Eine Palette ohne `quantize` ändert auf der CPU nur die Indizes, die GPU zeichnet dann ohne Look-Pass.
+- **Die fehlenden Goldens:**
+  - `backdrop_behind_geometry`, `outlines`, `palette_dither` und `dungeon_black` brauchten den Look-Pass.
+  - `rain_town`, `gap_tall_block_shadow` und `gap_wall_ceiling_joint` brauchten nichts Neues. Es fehlten nur Szenen mit Zeichenliste (Regen mit `DrawItem::Emitters(Some(grid))`). Ihre Bauteile liegen jetzt in `tests/common` und dienen CPU- und GPU-Test (`room`, `block_yard`, `smoke_puffs`).
+  - `gap_torch_smoke` brauchte `DrawItem::Particle`.
+
+  Damit laufen alle 55 Goldens auf der GPU.
+- **Prüfung** (RX 6700 XT, Windows 11, Vulkan und D3D12 gleich, Release, 2026-12-18):
+  - **Neue Goldens auf der GPU** unter `LIT3D`: `palette_dither` 12 Ausreißer (größte Abweichung 160), `outlines` 12 (133), `backdrop_behind_geometry` 7 (160), `dungeon_black` 0, `rain_town` 10 (74), `gap_torch_smoke` 7 (139), `gap_wall_ceiling_joint` 6 (59), `gap_tall_block_shadow` 8 (41).
+  - **Ganzer Satz:** Unter `LIT3D` liegen 30 Goldens, höchstens 17 Ausreißer (0,11 %, `storey_bridge_street`). Unter `RASTER3D` liegen 25, höchstens 29 (0,18 %, `look_up_turn`). Die Post-Kette bleibt bei `plain_front` gleich.
+  - **Vergleichsszene** `light_matches_the_cpu`: Die zwölf Bilder mit Lichtstufen haben jetzt zusätzlich Konturen und eine 16-Farben-Palette mit Dither, über Glas, Alpha-Sprites und Partikeln (also mit zweitem Pass). Höchstens 47 Ausreißer (0,29 %, look_up_turn), über alle 24 Bilder höchstens 56 (0,35 %).
+  - **Gegenproben:** `palette_dither` auf der GPU ohne Palette 16 000 Ausreißer, ohne Dither 4 719, ohne altes Richtungslicht 7 193. `outlines` ohne Konturen 890, `backdrop_behind_geometry` ohne Konturen 518. In der Vergleichsszene fehlen ohne Konturen / Palette / Dither zusammen 12 955 / 178 134 / 36 454 Ausreißer. Jede Gegenprobe liegt über dem Budget, die der Vergleichsszene über dem Budget aller zwölf Bilder zusammen.
+  - **`ParityBudget::LIT3D`** bleibt bei Toleranz 2 und 5000 ppm. Gemessen sind höchstens 0,35 %. Weil die Palette ganze Farbindizes kippen kann, bleibt das Budget, statt auf 4000 ppm zurückzugehen.
+  - **Ohne Allokation:** `no_alloc_render3d` zeichnet jetzt mit Palette, Dither, Konturen und einem `DrawItem::Particle`, also mit eigenem Bild, Flächenziel, zwei Szenen-Pässen und Look-Pass. Der eingeschwungene Frame alloziert nichts.
+  - **Kosten** wurden nicht gemessen.
+- **Offen für C7:** Materialien (Rauheit, Metall), standardmäßig aus, mit eigenem Test (E5). Sie gehören in `SurfaceLight` und brauchen eine Materialangabe je Fläche. Die Materialtabelle und die Mesh-Draws haben dafür noch keine Felder.
+- **Nächster Schritt:** C7 – Materialien.
+
+## Zusammenfassung C0–C6
+
+| # | Ergebnis |
+|---|---|
+| C0 | Lichtmodell in `knorke-scene3d` (E1 A), `knorke-lighting` nutzt es; CPU-Bilder bitgleich |
+| C1 | `Scene3d::lights` als eine Quelle; Licht ohne Schatten auf der GPU (Umgebung, Sonne, 16 Punktlichter, Flackern, Lichtstufen, Partikel-Licht) als Uniform |
+| C2 | Sonnenschatten in `R32F` mit linearer Tiefe, Box, Rasterung und Bias wie die CPU, Schattenquader, Karte nur bei neuem Schlüssel |
+| C3 | Punktlicht-Schatten im Würfel-Atlas, eine Zeile je Licht, Billboards je Licht gedreht |
+| C4 | Weiche Schatten (3×3 gestuft) und Stipple durchsichtiger Werfer |
+| C5 | Nebel, Himmelsverlauf, Himmelstönung, Grading (pro Fragment), `Look` in `knorke-scene3d` |
+| C6 | Look-Pass mit Palette, Dither und Konturen, altes Richtungslicht, `Palette` in `knorke-scene3d`, `DrawItem::Particle`; alle 55 Goldens auf der GPU |
+
+Gemessen auf RX 6700 XT, Vulkan und D3D12 gleich: alle Goldens höchstens 0,18 % Ausreißer über ±2, die Vergleichsszene mit Licht, Schatten und Look höchstens 0,35 %. `LIT3D` = Toleranz 2, 5000 ppm. Der eingeschwungene Frame alloziert nichts. Offen ist C7 (Materialien).

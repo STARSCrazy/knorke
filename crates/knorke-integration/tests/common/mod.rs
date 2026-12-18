@@ -608,3 +608,90 @@ pub(crate) fn save_png(
     enc.set_depth(::png::BitDepth::Eight);
     enc.write_header().unwrap().write_image_data(&big).unwrap();
 }
+
+/// `map` x `map` cells; the roofed room lo..=hi (ceiling 1, textured) is surrounded by solid cells
+/// (ceiling 0), optionally with textured walls all around.
+pub(crate) fn room(map: usize, lo: usize, hi: usize, walls: bool) -> Scene {
+    let mut s = scene(W, H);
+    let mut g = GridMap::new(map, map, 1.0);
+    for z in 0..map {
+        for x in 0..map {
+            let c = g.cell_mut(x, z).unwrap();
+            if !(x >= lo && x <= hi && z >= lo && z <= hi) {
+                c.ceiling_height = 0.0;
+                continue;
+            }
+            c.floor_texture = 0;
+            c.ceiling_texture = 1;
+            c.ceiling_height = 1.0;
+        }
+    }
+    if walls {
+        for i in lo..=hi {
+            g.cell_mut(i, lo).unwrap().walls[grid::NORTH].texture = 2;
+            g.cell_mut(i, hi).unwrap().walls[grid::SOUTH].texture = 2;
+            g.cell_mut(lo, i).unwrap().walls[grid::WEST].texture = 2;
+            g.cell_mut(hi, i).unwrap().walls[grid::EAST].texture = 2;
+        }
+    }
+    s.grid = g;
+    s
+}
+
+/// Open 9 x 9 yard of `light_gaps.rs` with a solid block of height `tall` (floor_height) at
+/// x 3..6, z 3.
+pub(crate) fn block_yard(tall: f32) -> GridMap {
+    let mut g = GridMap::new(9, 9, 1.0);
+    for c in g.cells_mut().iter_mut() {
+        c.floor_texture = 0;
+        c.ceiling_height = 1.0;
+    }
+    for x in 3..6 {
+        let c = g.cell_mut(x, 3).unwrap();
+        c.ceiling_height = 0.0;
+        c.floor_height = tall;
+    }
+    g
+}
+
+/// The camera over [`block_yard`], looking north at the block.
+pub(crate) fn block_yard_cam() -> Camera {
+    Camera {
+        position: Vec3::new(4.5, 1.6, 8.5),
+        yaw: 0.0,
+        pitch: -0.35,
+        fov_y: 60.0,
+        near: 0.05,
+        shift_x: 0.0,
+        shift_y: 0.0,
+    }
+}
+
+/// The view of the Wizardry 7 report in [`room`]`(9, 2, 6, true)`: the wall top under the
+/// ceiling.
+#[allow(clippy::approx_constant)] // the camera of the report, not pi
+pub(crate) fn room_joint_cam() -> Camera {
+    Camera {
+        position: Vec3::new(4.5, 0.5, 4.5),
+        yaw: 3.14,
+        pitch: 0.25,
+        fov_y: 70.0,
+        near: 0.05,
+        shift_x: 0.0,
+        shift_y: 0.0,
+    }
+}
+
+/// Five grey smoke puffs in a row beside the torch of `light_gaps.rs`' night yard.
+pub(crate) fn smoke_puffs(alpha: f32) -> Vec<particles::Particle> {
+    (0..5)
+        .map(|k| particles::Particle {
+            position: Vec3::new(4.3 + k as f32 * 0.1, 0.9, 5.5),
+            size: 0.15,
+            color: Srgba8::rgb(0xa0, 0xa0, 0xa0),
+            texture: -1,
+            flags: 0,
+            alpha,
+        })
+        .collect()
+}

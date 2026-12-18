@@ -2,7 +2,8 @@
 // clamp), the CPU's alpha test (alpha < 128 is a hole) and the colour of the CPU's shading: decoded sRGB times the
 // light factor (SurfaceLight: unlit, or lit, 3D-3 C1, with the sun shadow, C2, and point light shadows, C3), fogged
 // and graded (C5, SurfaceColor and Grade), written linear (0..1) into the HDR target.
-// With texture LOD (C7) the far level as the CPU picks it (SurfaceLevel).
+// With texture LOD (C7) the far level as the CPU picks it (SurfaceLevel). The second target takes the face normal
+// and view depth for the outlines (3D-3 C6).
 #define SCENE3D_FRAGMENT
 #define SCENE3D_SUN_SHADOW
 #include "scene3d.hlsli"
@@ -16,7 +17,7 @@ cbuffer SurfaceDraw : register(b0, space3)
     float4 Lod; // texture LOD: on, bias, dither, per face (SurfaceLevel)
 };
 
-float4 main(SurfaceOut i) : SV_Target0
+OpaqueOut main(SurfaceOut i)
 {
     bool repeat = (i.texture & 0x80000000u) != 0u;
     uint4 info = TextureInfo(i.texture & 0x7fffffffu);
@@ -25,5 +26,5 @@ float4 main(SurfaceOut i) : SV_Target0
     if ((texel >> 24) < 128u) {
         discard;
     }
-    return float4(Grade(SurfaceColor(Decoded(texel), i.position, i.normal, i.axis, i.light)), 1.0);
+    return Opaque(SurfaceColor(Decoded(texel), i.position, i.normal, i.axis, i.light), i.normal.xyz, i.position);
 }

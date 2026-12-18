@@ -7,7 +7,9 @@
 //! shadow (C2) and the eye moves a little every frame, so the sun map is rebuilt in every frame;
 //! one point light casts (C3) and moves a little every frame, so its cube is rebuilt too. Both
 //! shadows have soft edges, and grid glass, an alpha blended mesh and billboard cast stippled
-//! shadows (C4). Fog, a sky gradient, sky tint and a colour grade are on (C5).
+//! shadows (C4). Fog, a sky gradient, sky tint and a colour grade are on (C5). The look pass
+//! (C6) quantizes to a palette with dither and draws outlines, so the scene draws into its own
+//! picture in two passes; a particle of the host's rides in the list.
 //! Command buffer acquire and submit are the host's and stay outside.
 //!
 //! Needs the feature `gpu` of this crate, a Vulkan device and the shader pack of
@@ -26,12 +28,12 @@ use knorke_gpu::test_support::{texture, with_shader_packs};
 use knorke_integration::pixel::prelude::{PointLight, Sun};
 use knorke_math::Srgba8;
 use knorke_render::camera::View;
-use knorke_render::particles::{EMIT_SNOW, EMIT_SPARKS, Emitter};
+use knorke_render::particles::{EMIT_SNOW, EMIT_SPARKS, Emitter, Particle};
 use knorke_render::{
     BLEND_ADD, BLEND_ALPHA, BLEND_NONE, Camera, DrawItem, DrawList, GridMap, Mesh, MeshDraw,
-    SPRITE_BILLBOARD, Scene3d, SceneGrid, Sprite, Texture, Vec3, Vertex,
+    Palette, SPRITE_BILLBOARD, Scene3d, SceneGrid, Sprite, Texture, Vec3, Vertex,
 };
-use knorke_render3d::{Fog, Frame3d, Options3d, Renderer3d};
+use knorke_render3d::{Fog, Frame3d, Options3d, Outlines, Renderer3d};
 
 #[global_allocator]
 static GLOBAL: Counting = Counting;
@@ -134,6 +136,15 @@ fn steady_state_render3d_allocates_nothing() {
             },
         ));
         list.push(DrawItem::Emitters(Some(grid)));
+        list.push(DrawItem::Particle(Particle {
+            position: Vec3::new(6.5, 0.6, 6.0),
+            size: 0.2,
+            color: Srgba8::rgb(0xa0, 0xa0, 0xa0),
+            texture: -1,
+            flags: 0,
+            alpha: 1.0,
+        }));
+        let palette = Palette::new(&[0, 0, 0, 90, 40, 30, 200, 190, 170, 60, 100, 200]).unwrap();
         // the sprite faces are written anew every frame
         list.push(DrawItem::Sprite(Sprite {
             position: Vec3::new(6.0, 0.0, 6.0),
@@ -206,8 +217,12 @@ fn steady_state_render3d_allocates_nothing() {
                             color: Srgba8::rgb(0x40, 0x50, 0x60),
                         },
                         look,
+                        quantize: true,
+                        dither: true,
+                        outlines: Some(Outlines::default()),
                         ..Options3d::default()
                     },
+                    palette: Some(&palette),
                 };
                 r.prepare(&frame, target.texture_ref()).unwrap();
                 assert_eq!(
