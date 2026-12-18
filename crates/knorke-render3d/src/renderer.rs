@@ -20,6 +20,9 @@
 //! additive surfaces stay unlit. A shadowing sun reads its shadow map (C2, `shadow.rs`), drawn
 //! in a pass of its own before the scene, and only when its key changed: the box, the casters
 //! (grid revisions, shadow-only quads, meshes, sprites) and the textures they resolve to.
+//! Shadowing point lights (C3) read their six cube faces from one row each of the cube atlas;
+//! a row is drawn again only when its key changed: the light's position and the casters within
+//! its reach.
 
 use std::hash::{Hash, Hasher};
 
@@ -27,30 +30,31 @@ use knorke_gpu::sys::gpu::{
     SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, SDL_GPU_COMPAREOP_ALWAYS, SDL_GPU_COMPAREOP_GREATER,
     SDL_GPU_COMPAREOP_LESS, SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPU_TEXTUREFORMAT_R32_FLOAT,
     SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ,
-    SDL_GPUTextureFormat, SDL_GPUTextureUsageFlags,
+    SDL_GPUTextureFormat, SDL_GPUTextureUsageFlags, SDL_GPUViewport,
 };
 use knorke_gpu::{
     Bindings, Blend, BufferRef, ColorTarget, CommandBuffer, Cull, DepthState, DepthTarget, Gpu,
-    Load, PipelineCache, ProgramDesc, ProgramIndex, ShaderLibrary, ShaderPacks, StageBindings,
-    Texture, TextureDesc, TextureRef, UploadBuffer,
+    Load, PipelineCache, ProgramDesc, ProgramIndex, RenderPass, ShaderLibrary, ShaderPacks,
+    StageBindings, Texture, TextureDesc, TextureRef, UploadBuffer,
 };
 use knorke_math::{Srgba8, Vec3, Vec3Ext, bytemuck};
 use knorke_scene3d::backdrop::Layer;
 use knorke_scene3d::blend::{BLEND_ADD, BLEND_ALPHA};
-use knorke_scene3d::light::{SunBox, sun_box};
+use knorke_scene3d::grid::GridMap;
+use knorke_scene3d::light::{MAX_LIGHTS, SunBox, sun_box};
 use knorke_scene3d::mesh::Mesh;
 use knorke_scene3d::particles::{Emitted, PARTICLE_ADDITIVE, PARTICLE_BUDGET, particle_rect};
 use knorke_scene3d::scene::{DrawItem, DrawList, Scene3d, SceneGrid};
-use knorke_scene3d::sprite::{SPRITE_BILLBOARD, SPRITE_NO_SHADOW};
+use knorke_scene3d::sprite::{SPRITE_BILLBOARD, SPRITE_NO_SHADOW, Sprite};
 use knorke_scene3d::view::View;
 use knorke_types::{BitSet, Diagnostic, DiagnosticCode, Handle, HandleMap, Revision, StableHasher};
 
 use crate::backdrop::{BackLayer, back_layers};
-use crate::grid_chunks::{GridChunks, GridQuad, build_shadow, grid_quad};
+use crate::grid_chunks::{CHUNK, GridChunks, GridQuad, build_shadow, grid_quad};
 use crate::light::{FrameLight, LightUniform, NO_LIGHT};
 use crate::material::{Material, materials};
 use crate::pool::TexelPool;
-use crate::shadow::{SunRows, billboard_caster, sun_rows};
+use crate::shadow::{SunRows, billboard_caster, face_rows, sun_rows};
 use crate::view::{ViewUniform, view_uniform};
 
 /// The shader packs [`Renderer3d::new`] needs, by file stem (`<stem>.<format>.kpak`, ADR 0014 §3).
@@ -83,8 +87,10 @@ const BLEND_PARTICLES: ProgramIndex = 14;
 /// Into the sun shadow map: grid quads (chunks, shadow-only quads, sprite casters), meshes.
 const SHADOW_QUADS: ProgramIndex = 16;
 const SHADOW_MESH: ProgramIndex = 17;
+/// Clears one row of the cube atlas.
+const SHADOW_CLEAR: ProgramIndex = 18;
 
-/// Format of the sun shadow map: linear depth along the sun (3D-3 E2).
+/// Format of the sun shadow map and the cube atlas: linear depth along the light's axis (3D-3 E2).
 pub const SHADOW_FORMAT: SDL_GPUTextureFormat = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
 
 /// The shadow programs: nearest caster by the depth test, no culling (the CPU's shadow raster
@@ -137,7 +143,7 @@ const fn blended(
 
 /// The CPU's front faces are clockwise on screen, the GPU's counter-clockwise: culling the CPU's
 /// back faces is `Cull::Front` here.
-const PROGRAMS: [ProgramDesc; 18] = [
+const PROGRAMS: [ProgramDesc; 19] = [
     ProgramDesc {
         cull: Cull::Front,
         depth: DEPTH,
@@ -203,6 +209,20 @@ const PROGRAMS: [ProgramDesc; 18] = [
     ),
     shadow("scene3d_shadow_grid.vert"),
     shadow("scene3d_shadow_mesh.vert"),
+    // over one atlas row, under the casters: depth neither tested nor written
+    ProgramDesc {
+        cull: Cull::None,
+        depth: Some(DepthState {
+            format: DEPTH_FORMAT,
+            compare: SDL_GPU_COMPAREOP_ALWAYS,
+            write: false,
+        }),
+        ..ProgramDesc::new(
+            "scene3d_backdrop.vert",
+            "scene3d_shadow_clear.frag",
+            Blend::Opaque,
+        )
+    },
 ];
 
 /// `Some(additive)` for a mode the CPU blends (`Blend::new`: BLEND_ALPHA or BLEND_ADD); any other
@@ -245,8 +265,9 @@ pub struct Options3d {
     pub lod_dither: bool,
     /// One level per grid face or sprite (clamped faces only) instead of per pixel.
     pub face_lod: bool,
-    /// Light the surfaces by the scene's lights (`Scene3d::lights`), the sun with its hard shadow;
-    /// off = the unlit picture (texel times draw light).
+    /// Light the surfaces by the scene's lights (`Scene3d::lights`), the sun and the point lights
+    /// with their hard shadows; off = the unlit picture (texel times draw light). Soft shadows
+    /// (the CPU's `shadow_soft`, `point_shadow_soft`) are drawn hard until 3D-3 C4.
     pub lighting: bool,
     /// Light steps (toon look); 0 = smooth light.
     pub light_levels: u32,
@@ -259,6 +280,8 @@ pub struct Options3d {
     /// Shadow bias in world units; the slope term is 2x this scaled by 1 - n.l (the CPU's
     /// `shadow_bias`).
     pub shadow_bias: f32,
+    /// Point light shadow cube face size in texels (the CPU's `point_shadow_res`).
+    pub point_shadow_res: u32,
 }
 
 impl Default for Options3d {
@@ -275,6 +298,7 @@ impl Default for Options3d {
             shadow_res: 512,
             shadow_half: 32.0,
             shadow_bias: 0.02,
+            point_shadow_res: 128,
         }
     }
 }
@@ -304,7 +328,8 @@ pub struct Stats3d {
     pub mesh_uploads: u32,
     /// Draw calls of the frame.
     pub draws: u32,
-    /// Sun shadow maps the frame draws (0 or 1): its key changed.
+    /// Shadow maps the frame draws because their key changed, as the CPU counts them: the sun
+    /// map and each point light's cube (one each).
     pub shadow_maps_rebuilt: u32,
 }
 
@@ -345,6 +370,12 @@ impl<'d> Buffer<'d> {
             .buffer_ref()
             .ok_or_else(|| not_prepared("a buffer"))
     }
+}
+
+fn map_ref<'a>(t: &'a Option<Texture<'_>>, what: &str) -> Result<TextureRef<'a>, Diagnostic> {
+    t.as_ref()
+        .map(|t| t.texture_ref())
+        .ok_or_else(|| not_prepared(what))
 }
 
 fn not_prepared(what: &str) -> Diagnostic {
@@ -490,8 +521,13 @@ enum ShadowDraw {
         vertices: u32,
         farthest: f32,
     },
-    /// The frame's sprite casters.
-    Casters { vertices: u32 },
+    /// Sprite casters of the frame's caster buffer from quad `first`: sprite faces for every
+    /// light, or (`sun` true) the billboards turned towards the sun.
+    Casters {
+        first: u32,
+        vertices: u32,
+        sun: bool,
+    },
     Mesh {
         mesh: Handle<Mesh>,
         vertices: u32,
@@ -521,7 +557,73 @@ fn quad_heights(quads: &[GridQuad], h: &mut (f32, f32)) {
 
 const NO_HEIGHTS: (f32, f32) = (f32::INFINITY, f32::NEG_INFINITY);
 
-/// The GPU 3D renderer: draws a [`Frame3d`] as the CPU renderer does (lit, hard sun shadow only).
+/// Distance from `light` to the box of chunk `chunk` of `map` (its cells widened by one cell, as
+/// far as a swinging door reaches out, and the height range `heights`), and whether the draw
+/// distance `farthest` from `eye` keeps every column of the chunk: the grid shadow program's
+/// test at the corner columns, the farthest ones.
+fn chunk_reach(
+    map: &GridMap,
+    chunk: u32,
+    heights: (f32, f32),
+    light: Vec3,
+    eye: Vec3,
+    farthest: f32,
+) -> (f32, bool) {
+    let per_row = map.width.div_ceil(CHUNK);
+    let c = chunk as usize;
+    let (x0, z0) = ((c % per_row) * CHUNK, (c / per_row) * CHUNK);
+    let (x1, z1) = ((x0 + CHUNK).min(map.width), (z0 + CHUNK).min(map.depth));
+    let s = map.cell_size;
+    let edge = |i: usize, d: f32| (i as f32 + d) * s;
+    let gap = |v: f32, a: f32, b: f32| (a - v).max(v - b).max(0.0);
+    let d = Vec3::new(
+        gap(light.x, edge(x0, -1.0), edge(x1, 1.0)),
+        gap(light.y, heights.0, heights.1),
+        gap(light.z, edge(z0, -1.0), edge(z1, 1.0)),
+    );
+    // the column centres exactly as GridChunks::build; NaN keeps a column, as in the shader
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
+    let keeps = |x: usize, z: usize| {
+        let cx = (x as f32 + 0.5) * s - eye.x;
+        let cz = (z as f32 + 0.5) * s - eye.z;
+        !((cx * cx + cz * cz).sqrt() > farthest)
+    };
+    let corners = [(x0, z0), (x1 - 1, z0), (x0, z1 - 1), (x1 - 1, z1 - 1)];
+    let all = farthest == f32::INFINITY || corners.iter().all(|&(x, z)| keeps(x, z));
+    (d.length(), all)
+}
+
+/// A row of the cube atlas: the light drawn there and the key of its content (None: stale).
+#[derive(Clone, Copy, Debug)]
+struct CubeRow {
+    light: u32,
+    key: Option<u64>,
+}
+
+/// A point light whose cube the frame draws.
+#[derive(Clone, Copy, Debug)]
+struct CubeJob {
+    row: u32,
+    key: u64,
+    pos: Vec3,
+    /// Its draws: `cube_draws[draws.0..draws.1]` index `shadow_draws`.
+    draws: (u32, u32),
+    /// Its billboards turned towards it, in the caster buffer.
+    billboards: (u32, u32),
+}
+
+fn viewport(x: u32, y: u32, w: u32, h: u32) -> SDL_GPUViewport {
+    SDL_GPUViewport {
+        x: x as f32,
+        y: y as f32,
+        w: w as f32,
+        h: h as f32,
+        min_depth: 0.0,
+        max_depth: 1.0,
+    }
+}
+
+/// The GPU 3D renderer: draws a [`Frame3d`] as the CPU renderer does (lit, hard shadows only).
 ///
 /// One renderer belongs to one scene: it keeps GPU copies of grid chunks and meshes by handle and
 /// revision, and another `Scene3d` can repeat both, so its frames would show the stale copies.
@@ -577,6 +679,20 @@ pub struct Renderer3d<'d> {
     /// current or the sun casts no shadow).
     shadow_key: Option<u64>,
     shadow_pending: Option<u64>,
+    /// The frame's opaque billboard sprites: each light gets them turned towards it.
+    billboards: Vec<Sprite>,
+    /// The cube atlas, `6 * point_shadow_res` wide, one row of faces per shadowing point light
+    /// (1 x 1 without one: the surface programs bind it), and the depth target of its pass; both
+    /// grow only.
+    cube_map: Option<Texture<'d>>,
+    cube_depth: Option<Texture<'d>>,
+    /// Face size and rows of the atlas.
+    cube_size: (u32, u32),
+    cube_rows: [Option<CubeRow>; MAX_LIGHTS],
+    cube_jobs: Vec<CubeJob>,
+    cube_draws: Vec<u32>,
+    /// The caster buffer is written for this frame's shadow passes.
+    casters_pending: bool,
     /// Per texture id: no transparent texel at the frame's time (the shadow-only quads depend
     /// on it).
     opaque: Vec<bool>,
@@ -636,6 +752,14 @@ impl<'d> Renderer3d<'d> {
             sun: [[0.0; 4]; 4],
             shadow_key: None,
             shadow_pending: None,
+            billboards: Vec::new(),
+            cube_map: None,
+            cube_depth: None,
+            cube_size: (0, 0),
+            cube_rows: [None; MAX_LIGHTS],
+            cube_jobs: Vec::new(),
+            cube_draws: Vec::new(),
+            casters_pending: false,
             opaque: Vec::new(),
             opacity_gen: 0,
             quad_cache: Vec::new(),
@@ -665,6 +789,10 @@ impl<'d> Renderer3d<'d> {
         self.shadow_draws.clear();
         self.caster_quads.clear();
         self.shadow_pending = None;
+        self.billboards.clear();
+        self.cube_jobs.clear();
+        self.cube_draws.clear();
+        self.casters_pending = false;
         self.stats = Stats3d::default();
         let (w, h, format) = (target.width(), target.height(), target.format());
         if w == 0 || h == 0 {
@@ -716,7 +844,14 @@ impl<'d> Renderer3d<'d> {
             .sun
             .filter(|s| o.lighting && s.shadows && s.strength > 0.0 && s.dir.length() > 0.0);
         let sun_fwd = shadow_sun.map(|s| s.dir.normalized());
-        if shadow_sun.is_some() {
+        // casters are collected while anything casts: the sun or a picked point light
+        let casting = shadow_sun.is_some()
+            || (o.lighting
+                && light
+                    .picked()
+                    .iter()
+                    .any(|&(id, _)| scene.lights.get(id).is_some_and(|l| l.shadows)));
+        if casting {
             self.update_opacity(scene, frame.time);
         }
         let mut heights = NO_HEIGHTS;
@@ -800,7 +935,7 @@ impl<'d> Renderer3d<'d> {
                         );
                     }
                     let written = self.write_grid(handle, grid).and_then(|()| {
-                        if shadow_sun.is_some() {
+                        if casting {
                             self.write_shadow_quads(handle, grid)
                         } else {
                             Ok(())
@@ -830,7 +965,7 @@ impl<'d> Renderer3d<'d> {
                             });
                         }
                     }
-                    if shadow_sun.is_some() {
+                    if casting {
                         // the CPU grid loop records the casters of the columns it draws and of
                         // those within the shadow box; the shadow-only quads of the latter only
                         let s = grid.map.cell_size;
@@ -907,7 +1042,7 @@ impl<'d> Renderer3d<'d> {
                             params,
                             cull: d.cull,
                         });
-                        if shadow_sun.is_some() && d.cast {
+                        if casting && d.cast {
                             self.shadow_draws.push(ShadowDraw::Mesh {
                                 mesh: handle,
                                 vertices,
@@ -941,8 +1076,12 @@ impl<'d> Renderer3d<'d> {
                     // (as on the CPU)
                     let face = s.quad(&frame.view);
                     let mut quad = grid_quad(&face, [eye.x, eye.z]);
-                    // point lights light a billboard as facing them (the CPU's BILLBOARD samples)
+                    // point lights light a billboard as facing them and look up its shadow on its axis
+                    // (the CPU's BILLBOARD samples); sprites have no draw distance, so the axis takes
+                    // the column centre's place
                     if s.flags & SPRITE_BILLBOARD != 0 {
+                        quad[5][2] = s.position.x;
+                        quad[5][3] = s.position.z;
                         quad[6][3] = 1.0;
                     }
                     if let Some(add) = blend_mode(s.blend) {
@@ -960,20 +1099,16 @@ impl<'d> Renderer3d<'d> {
                         continue;
                     }
                     // an opaque sprite casts as the CPU's draw_sprite_body records it: a
-                    // billboard turned towards the sun, any other one its face
-                    if let Some(fwd) = sun_fwd
-                        && s.flags & SPRITE_NO_SHADOW == 0
-                        && s.texture >= 0
-                    {
-                        let caster = if s.flags & SPRITE_BILLBOARD != 0 {
+                    // billboard turned towards each light, any other one its face
+                    if casting && s.flags & SPRITE_NO_SHADOW == 0 && s.texture >= 0 {
+                        if s.flags & SPRITE_BILLBOARD != 0 {
                             widen(&mut heights, s.position.y);
                             widen(&mut heights, s.position.y + s.height);
-                            billboard_caster(&s, fwd)
+                            self.billboards.push(s);
                         } else {
                             quad_heights(&[quad], &mut heights);
-                            quad
-                        };
-                        self.caster_quads.push(caster);
+                            self.caster_quads.push(quad);
+                        }
                     }
                     match self.draws.last_mut() {
                         Some(Draw::Sprites { quads, .. }) => *quads += 1,
@@ -1044,7 +1179,21 @@ impl<'d> Renderer3d<'d> {
         self.sort_glass([eye.x, eye.z], material_count);
         if !self.caster_quads.is_empty() {
             self.shadow_draws.push(ShadowDraw::Casters {
+                first: 0,
                 vertices: self.caster_quads.len() as u32 * 6,
+                sun: false,
+            });
+        }
+        if let Some(fwd) = sun_fwd
+            && !self.billboards.is_empty()
+        {
+            let first = self.caster_quads.len() as u32;
+            let turned = self.billboards.iter().map(|s| billboard_caster(s, -fwd));
+            self.caster_quads.extend(turned);
+            self.shadow_draws.push(ShadowDraw::Casters {
+                first,
+                vertices: self.billboards.len() as u32 * 6,
+                sun: true,
             });
         }
         // the map always exists: the surface programs bind it
@@ -1074,12 +1223,20 @@ impl<'d> Renderer3d<'d> {
             let key = self.shadow_key_of(frame, &b, res);
             if self.shadow_key != Some(key) {
                 self.shadow_pending = Some(key);
-                if !self.caster_quads.is_empty() {
-                    self.casters
-                        .write(bytemuck::cast_slice(&self.caster_quads))?;
-                }
                 self.stats.shadow_maps_rebuilt = 1;
             }
+        }
+        if casting {
+            self.prepare_cubes(frame, &mut light)?;
+        }
+        self.ensure_cube_atlas()?;
+        self.stats.shadow_maps_rebuilt += self.cube_jobs.len() as u32;
+        if (self.shadow_pending.is_some() || !self.cube_jobs.is_empty())
+            && !self.caster_quads.is_empty()
+        {
+            self.casters
+                .write(bytemuck::cast_slice(&self.caster_quads))?;
+            self.casters_pending = true;
         }
         self.light = light.uniform;
         if !self.particle_list.is_empty() {
@@ -1266,8 +1423,7 @@ impl<'d> Renderer3d<'d> {
         }
     }
 
-    /// The key of the sun map's content: what the shadow programs read. Texture coordinates and
-    /// scroll offsets of opaque textures leave the map unchanged and stay out (as the CPU's key).
+    /// The key of the sun map's content: what the shadow programs read.
     fn shadow_key_of(&self, frame: &Frame3d<'_>, b: &SunBox, res: u32) -> u64 {
         let mut h = StableHasher::default();
         let mut f = |v: f32| h.write_u32(v.to_bits());
@@ -1281,56 +1437,233 @@ impl<'d> Renderer3d<'d> {
             f(v);
         }
         h.write_u32(res);
-        let scene = frame.scene;
+        h.write_u64(self.texture_key(frame.scene));
+        for d in &self.shadow_draws {
+            self.hash_draw(frame.scene, d, &mut h);
+        }
+        h.finish()
+    }
+
+    /// What the casters' textures look like to the shadow programs. Texture coordinates and
+    /// scroll offsets of opaque textures leave a map unchanged and stay out (as the CPU's key).
+    fn texture_key(&self, scene: &Scene3d) -> u64 {
+        let mut h = StableHasher::default();
         h.write_u64(scene.textures.revision().0);
-        let opaque = |id: u32| self.opaque.get(id as usize).copied().unwrap_or(false);
         for (id, m) in self.material_table.iter().enumerate() {
             h.write_u32(m[0]);
-            if !opaque(id as u32) {
+            if !self.is_opaque(id as u32) {
                 h.write_u32(m[1]);
                 h.write_u32(m[2]);
                 h.write_u32(m[3]);
             }
         }
         self.opaque.iter().for_each(|&o| h.write_u8(o as u8));
-        for d in &self.shadow_draws {
-            match *d {
-                ShadowDraw::Chunk {
+        h.finish()
+    }
+
+    fn is_opaque(&self, id: u32) -> bool {
+        self.opaque.get(id as usize).copied().unwrap_or(false)
+    }
+
+    /// Adds what draw `d` puts into a map to `h`.
+    fn hash_draw(&self, scene: &Scene3d, d: &ShadowDraw, h: &mut StableHasher) {
+        match *d {
+            ShadowDraw::Chunk {
+                grid,
+                chunk,
+                shadow_only,
+                farthest,
+                ..
+            } => {
+                grid.hash(h);
+                if let Some(g) = scene.grids.get(grid) {
+                    h.write_u64(g.mesh().revision().0);
+                }
+                h.write_u32(chunk);
+                h.write_u8(shadow_only as u8);
+                h.write_u32(farthest.to_bits());
+            }
+            ShadowDraw::Casters {
+                first, vertices, ..
+            } => self.hash_quads(first, vertices / 6, h),
+            ShadowDraw::Mesh { mesh, params, .. } => {
+                mesh.hash(h);
+                if let Some(m) = self.meshes.get(mesh) {
+                    h.write_u64(m.revision.0);
+                }
+                let tex = params[3].to_bits();
+                h.write_u32(tex);
+                if !self.is_opaque(tex) {
+                    h.write_u32(params[0].to_bits());
+                    h.write_u32(params[1].to_bits());
+                }
+            }
+        }
+    }
+
+    fn hash_quads(&self, first: u32, count: u32, h: &mut StableHasher) {
+        let quads = &self.caster_quads[first as usize..(first + count) as usize];
+        quads
+            .iter()
+            .flatten()
+            .flatten()
+            .for_each(|v| h.write_u32(v.to_bits()));
+    }
+
+    /// The cubes of the frame's shadowing point lights: an atlas row each (kept by light), the
+    /// draws that can reach the light, its billboards turned towards it and its key; a light
+    /// whose key changed gets a [`CubeJob`]. As the CPU's `update_shadow_maps`, casters beyond the
+    /// distance at which they can change no lookup stay out of a light's draws and key.
+    fn prepare_cubes(
+        &mut self,
+        frame: &Frame3d<'_>,
+        light: &mut FrameLight,
+    ) -> Result<(), Diagnostic> {
+        let scene = frame.scene;
+        let o = &frame.options;
+        let res = o.point_shadow_res.max(1);
+        if self.shadow_draws.is_empty() && self.billboards.is_empty() {
+            return Ok(());
+        }
+        let shadowing = |id: u32| scene.lights.get(id).filter(|l| l.shadows);
+        let mut ids = [0; MAX_LIGHTS];
+        let count = light.picked().len();
+        for (i, &(id, _)) in light.picked().iter().enumerate() {
+            ids[i] = id;
+        }
+        let ids = &ids[..count];
+        let casts = |id: u32| ids.contains(&id) && shadowing(id).is_some();
+        // rows of lights that no longer cast are free; a new face size or more lights than rows
+        // start the atlas anew
+        for row in self.cube_rows.iter_mut() {
+            if row.is_some_and(|r| !casts(r.light)) {
+                *row = None;
+            }
+        }
+        let need = ids.iter().filter(|&&id| casts(id)).count() as u32;
+        if need > 0 && (self.cube_size.0 != res || self.cube_size.1 < need) {
+            self.cube_map = None;
+            self.cube_depth = None;
+            let rows = need.max(self.cube_size.1);
+            let usage = SDL_GPUTextureUsageFlags(
+                SDL_GPU_TEXTUREUSAGE_COLOR_TARGET.0 | SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ.0,
+            );
+            let (w, h) = (6 * res, rows * res);
+            self.cube_map = Some(Texture::new(
+                self.gpu,
+                TextureDesc::new(w, h, SHADOW_FORMAT, usage),
+            )?);
+            self.cube_depth = Some(Texture::depth_target(self.gpu, w, h, DEPTH_FORMAT)?);
+            self.cube_size = (res, rows);
+            self.cube_rows = [None; MAX_LIGHTS];
+        }
+        let textures = self.texture_key(scene);
+        let eye = frame.view.eye;
+        for (k, &id) in ids.iter().enumerate() {
+            let Some(l) = shadowing(id) else {
+                continue;
+            };
+            let row = match self
+                .cube_rows
+                .iter()
+                .position(|r| r.is_some_and(|r| r.light == id))
+            {
+                Some(row) => row,
+                None => {
+                    let free = self.cube_rows[..self.cube_size.1 as usize]
+                        .iter()
+                        .position(Option::is_none)
+                        .ok_or_else(|| not_prepared("a cube atlas row"))?;
+                    self.cube_rows[free] = Some(CubeRow {
+                        light: id,
+                        key: None,
+                    });
+                    free
+                }
+            };
+            light.set_point_shadow(k, row as u32, res, o.shadow_bias);
+            // as the CPU: a lookup lies within radius * (1 + 3 / res) of the light with a bias of
+            // at most 3 |bias|; a blocker's depth on a face is at least its distance / sqrt(3)
+            let reach = l.radius * (1.0 + 3.0 / res as f32) + 3.0 * o.shadow_bias.abs();
+            let skip = 1.7321 * reach * 1.001 + 1e-3;
+            let mut h = StableHasher::default();
+            h.write_u64(textures);
+            h.write_u32(res);
+            [l.pos.x, l.pos.y, l.pos.z]
+                .iter()
+                .for_each(|v| h.write_u32(v.to_bits()));
+            let first = self.cube_draws.len() as u32;
+            for i in 0..self.shadow_draws.len() {
+                let d = self.shadow_draws[i];
+                if let ShadowDraw::Casters { sun: true, .. } = d {
+                    continue;
+                }
+                if let ShadowDraw::Chunk {
                     grid,
                     chunk,
                     shadow_only,
                     farthest,
                     ..
-                } => {
-                    grid.hash(&mut h);
-                    if let Some(g) = scene.grids.get(grid) {
-                        h.write_u64(g.mesh().revision().0);
+                } = d
+                {
+                    let (Some(sg), Some(g)) = (scene.grids.get(grid), self.grids.get(grid)) else {
+                        continue;
+                    };
+                    let heights = if shadow_only {
+                        g.shadow_heights[chunk as usize]
+                    } else {
+                        g.heights[chunk as usize]
+                    };
+                    let (near, all_cast) =
+                        chunk_reach(&sg.map, chunk, heights, l.pos, eye, farthest);
+                    if near > skip {
+                        continue;
                     }
-                    h.write_u32(chunk);
-                    h.write_u8(shadow_only as u8);
-                    h.write_u32(farthest.to_bits());
-                }
-                ShadowDraw::Casters { .. } => self
-                    .caster_quads
-                    .iter()
-                    .flatten()
-                    .flatten()
-                    .for_each(|v| h.write_u32(v.to_bits())),
-                ShadowDraw::Mesh { mesh, params, .. } => {
-                    mesh.hash(&mut h);
-                    if let Some(m) = self.meshes.get(mesh) {
-                        h.write_u64(m.revision.0);
-                    }
-                    let tex = params[3].to_bits();
-                    h.write_u32(tex);
-                    if !opaque(tex) {
-                        h.write_u32(params[0].to_bits());
-                        h.write_u32(params[1].to_bits());
+                    // the eye picks the casting columns only where the draw distance cuts the chunk
+                    if !all_cast {
+                        h.write_u32(eye.x.to_bits());
+                        h.write_u32(eye.z.to_bits());
                     }
                 }
+                self.hash_draw(scene, &d, &mut h);
+                self.cube_draws.push(i as u32);
             }
+            let draws = (first, self.cube_draws.len() as u32);
+            let first = self.caster_quads.len() as u32;
+            let turned = self
+                .billboards
+                .iter()
+                .map(|s| billboard_caster(s, l.pos - s.position));
+            self.caster_quads.extend(turned);
+            let billboards = (first, self.caster_quads.len() as u32);
+            self.hash_quads(first, billboards.1 - first, &mut h);
+            let key = h.finish();
+            if self.cube_rows[row].is_some_and(|r| r.key == Some(key)) {
+                continue;
+            }
+            self.cube_jobs.push(CubeJob {
+                row: row as u32,
+                key,
+                pos: l.pos,
+                draws,
+                billboards,
+            });
         }
-        h.finish()
+        Ok(())
+    }
+
+    /// The atlas always exists: the surface programs bind it.
+    fn ensure_cube_atlas(&mut self) -> Result<(), Diagnostic> {
+        if self.cube_map.is_none() {
+            let usage = SDL_GPUTextureUsageFlags(
+                SDL_GPU_TEXTUREUSAGE_COLOR_TARGET.0 | SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ.0,
+            );
+            self.cube_map = Some(Texture::new(
+                self.gpu,
+                TextureDesc::new(1, 1, SHADOW_FORMAT, usage),
+            )?);
+        }
+        Ok(())
     }
 
     fn write_mesh(&mut self, handle: Handle<Mesh>, mesh: &Mesh) -> Result<(), Diagnostic> {
@@ -1432,8 +1765,9 @@ impl<'d> Renderer3d<'d> {
                     }
                 }
             }
-            if self.shadow_pending.is_some() && !self.caster_quads.is_empty() {
+            if self.casters_pending {
                 self.casters.upload(&mut copy)?;
+                self.casters_pending = false;
             }
         }
         self.uploads.clear();
@@ -1441,12 +1775,19 @@ impl<'d> Renderer3d<'d> {
             self.record_shadow(cmd)?;
             self.shadow_key = Some(key);
         }
-        let shadow_map = self
-            .shadow_map
-            .as_ref()
-            .ok_or_else(|| not_prepared("the shadow map"))?
-            .texture_ref();
-        let shadow_map = [shadow_map];
+        if !self.cube_jobs.is_empty() {
+            self.record_cubes(cmd)?;
+            for j in &self.cube_jobs {
+                if let Some(r) = &mut self.cube_rows[j.row as usize] {
+                    r.key = Some(j.key);
+                }
+            }
+            self.cube_jobs.clear();
+        }
+        let shadow_map = [
+            map_ref(&self.shadow_map, "the shadow map")?,
+            map_ref(&self.cube_map, "the cube atlas")?,
+        ];
         let mut pass = cmd.render_pass_with_depth(
             &[ColorTarget::new(target, Load::Clear(self.background))],
             DepthTarget {
@@ -1639,86 +1980,147 @@ impl<'d> Renderer3d<'d> {
                 store: false,
             },
         )?;
-        let sun = bytemuck::cast_slice(&self.sun[..]);
+        for d in &self.shadow_draws {
+            self.draw_shadow(&mut pass, d, &self.sun)?;
+        }
+        Ok(())
+    }
+
+    /// Records the cube faces of the frame's [`CubeJob`]s into their atlas rows: each row is
+    /// cleared, then every face drawn with the light's draws and billboards. Other rows keep
+    /// their content.
+    fn record_cubes(&self, cmd: &mut CommandBuffer<'d>) -> Result<(), Diagnostic> {
+        let map = self
+            .cube_map
+            .as_ref()
+            .ok_or_else(|| not_prepared("the cube atlas"))?;
+        let depth = self
+            .cube_depth
+            .as_ref()
+            .ok_or_else(|| not_prepared("the cube depth"))?;
+        // rows lie apart, so one depth clear serves them all
+        let mut pass = cmd.render_pass_with_depth(
+            &[ColorTarget::new(map.texture_ref(), Load::Load)],
+            DepthTarget {
+                texture: depth.texture_ref(),
+                clear: Some(1.0),
+                store: false,
+            },
+        )?;
+        let clear = self
+            .pipelines
+            .pipeline(SHADOW_CLEAR, SHADOW_FORMAT)
+            .ok_or_else(|| not_prepared("a pipeline"))?;
+        let res = self.cube_size.0;
+        for j in &self.cube_jobs {
+            let y = j.row * res;
+            pass.set_viewport(&viewport(0, y, 6 * res, res));
+            pass.bind_program(clear, &Bindings::default())?;
+            pass.draw(3, 1, 0, 0)?;
+            let (first, end) = j.billboards;
+            let billboards = ShadowDraw::Casters {
+                first,
+                vertices: (end - first) * 6,
+                sun: false,
+            };
+            for face in 0..6 {
+                pass.set_viewport(&viewport(face * res, y, res, res));
+                let rows = face_rows(j.pos, face as usize);
+                for &i in &self.cube_draws[j.draws.0 as usize..j.draws.1 as usize] {
+                    self.draw_shadow(&mut pass, &self.shadow_draws[i as usize], &rows)?;
+                }
+                if end > first {
+                    self.draw_shadow(&mut pass, &billboards, &rows)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Draws `d` into a shadow map seen through `rows` (the sun's box or a cube face).
+    fn draw_shadow(
+        &self,
+        pass: &mut RenderPass<'_>,
+        d: &ShadowDraw,
+        rows: &SunRows,
+    ) -> Result<(), Diagnostic> {
         let fragment = [
             self.infos.buffer()?,
             self.texels.buffer()?,
             self.srgb.buffer()?,
         ];
         let materials = self.materials.buffer()?;
-        let count = f32::from_bits(self.material_table.len() as u32);
-        let pipeline = |p: ProgramIndex| {
-            self.pipelines
-                .pipeline(p, SHADOW_FORMAT)
-                .ok_or_else(|| not_prepared("a pipeline"))
+        let quads;
+        let one;
+        // eye x and z, farthest column, material count; first quad (bits)
+        let mut params: GridParams = [0.0; 8];
+        let (program, storage, vertices): (_, &[BufferRef<'_>], _) = match *d {
+            ShadowDraw::Chunk {
+                grid,
+                chunk,
+                shadow_only,
+                vertices,
+                farthest,
+            } => {
+                let g = self.grids.get(grid).ok_or_else(|| not_prepared("a grid"))?;
+                let b = if shadow_only {
+                    &g.shadow_buffers[chunk as usize]
+                } else {
+                    &g.buffers[chunk as usize]
+                };
+                quads = [b.buffer()?, materials];
+                params[2] = farthest;
+                (SHADOW_QUADS, &quads, vertices)
+            }
+            ShadowDraw::Casters {
+                first, vertices, ..
+            } => {
+                quads = [self.casters.buffer()?, materials];
+                params[2] = f32::INFINITY;
+                params[4] = f32::from_bits(first);
+                (SHADOW_QUADS, &quads, vertices)
+            }
+            ShadowDraw::Mesh {
+                mesh,
+                vertices,
+                params: p,
+            } => {
+                let m = self
+                    .meshes
+                    .get(mesh)
+                    .ok_or_else(|| not_prepared("a mesh"))?;
+                one = [m.buffer.buffer()?];
+                params[..4].copy_from_slice(&p);
+                (SHADOW_MESH, &one, vertices)
+            }
         };
-        for d in &self.shadow_draws {
-            let quads;
-            let one;
-            // eye x and z, farthest column, material count; first quad (bits)
-            let mut params: GridParams = [0.0; 8];
-            let (program, storage, vertices): (_, &[BufferRef<'_>], _) = match *d {
-                ShadowDraw::Chunk {
-                    grid,
-                    chunk,
-                    shadow_only,
-                    vertices,
-                    farthest,
-                } => {
-                    let g = self.grids.get(grid).ok_or_else(|| not_prepared("a grid"))?;
-                    let b = if shadow_only {
-                        &g.shadow_buffers[chunk as usize]
-                    } else {
-                        &g.buffers[chunk as usize]
-                    };
-                    quads = [b.buffer()?, materials];
-                    params[2] = farthest;
-                    (SHADOW_QUADS, &quads, vertices)
-                }
-                ShadowDraw::Casters { vertices } => {
-                    quads = [self.casters.buffer()?, materials];
-                    params[2] = f32::INFINITY;
-                    (SHADOW_QUADS, &quads, vertices)
-                }
-                ShadowDraw::Mesh {
-                    mesh,
-                    vertices,
-                    params: p,
-                } => {
-                    let m = self
-                        .meshes
-                        .get(mesh)
-                        .ok_or_else(|| not_prepared("a mesh"))?;
-                    one = [m.buffer.buffer()?];
-                    params[..4].copy_from_slice(&p);
-                    (SHADOW_MESH, &one, vertices)
-                }
-            };
-            let uniform: &[u8] = if program == SHADOW_QUADS {
-                let eye = &self.view[0];
-                params[0] = eye[0];
-                params[1] = eye[2];
-                params[3] = count;
-                bytemuck::cast_slice(&params)
-            } else {
-                bytemuck::cast_slice(&params[..4])
-            };
-            pass.bind_program(
-                pipeline(program)?,
-                &Bindings {
-                    vertex: StageBindings {
-                        storage_buffers: storage,
-                        uniforms: &[sun, uniform],
-                        ..Default::default()
-                    },
-                    fragment: StageBindings {
-                        storage_buffers: &fragment,
-                        ..Default::default()
-                    },
+        let uniform: &[u8] = if program == SHADOW_QUADS {
+            let eye = &self.view[0];
+            params[0] = eye[0];
+            params[1] = eye[2];
+            params[3] = f32::from_bits(self.material_table.len() as u32);
+            bytemuck::cast_slice(&params)
+        } else {
+            bytemuck::cast_slice(&params[..4])
+        };
+        let pipeline = self
+            .pipelines
+            .pipeline(program, SHADOW_FORMAT)
+            .ok_or_else(|| not_prepared("a pipeline"))?;
+        pass.bind_program(
+            pipeline,
+            &Bindings {
+                vertex: StageBindings {
+                    storage_buffers: storage,
+                    uniforms: &[bytemuck::cast_slice(&rows[..]), uniform],
+                    ..Default::default()
                 },
-            )?;
-            pass.draw(vertices, 1, 0, 0)?;
-        }
-        Ok(())
+                fragment: StageBindings {
+                    storage_buffers: &fragment,
+                    ..Default::default()
+                },
+            },
+        )?;
+        pass.draw(vertices, 1, 0, 0)
     }
 }

@@ -1,4 +1,4 @@
-//! The frame's light (3D-3 C1, sun shadow C2): the light table the surface programs read and
+//! The frame's light (3D-3 C1, sun shadow C2, point light shadows C3): the light table the surface programs read and
 //! the light of particles, both from the scene's [`Lights`] as the CPU light computes them.
 //!
 //! Point lights are picked by `Lights::frame_lights` (the CPU's pick and flicker). The CPU picks
@@ -22,8 +22,9 @@ const HEAD: usize = 13;
 /// right, up, forward, projection (as [`ViewUniform`], for the world position of a pixel);
 /// ambient (rgb, w = 1 lighting on); sun direction (normalized, w = 1 sun on); sun colour times
 /// strength; (point light count, light levels) as bits; the sun shadow map's box (origin, half),
-/// (right, near), (up, far) and (1 = shadow on, bias, map size in texels, 0), its depth axis is
-/// the sun direction; per point light (position, radius) and (colour times flickered strength, 0).
+/// (right, near), (up, far) and (1 = shadow on, bias, map size in texels, cube face size in
+/// texels), its depth axis is the sun direction; per point light (position, radius) and (colour
+/// times flickered strength, cube atlas row + 1 or 0 = no shadow).
 pub type LightUniform = [[f32; 4]; HEAD + 2 * MAX_LIGHTS];
 
 /// The table before the first frame.
@@ -92,7 +93,21 @@ impl FrameLight {
     pub fn set_sun_shadow(&mut self, sun: &SunBox, res: u32, bias: f32) {
         let rows = sun_rows(sun);
         self.uniform[9..12].copy_from_slice(&rows[..3]);
-        self.uniform[12] = [1.0, bias, res as f32, 0.0];
+        self.uniform[12][..3].copy_from_slice(&[1.0, bias, res as f32]);
+    }
+
+    /// The picked point lights: (id, colour times flickered strength), nearest to the eye first
+    /// up to [`MAX_LIGHTS`], in id order; table entry `k` is light `k` here.
+    pub fn picked(&self) -> &[(u32, [f32; 3])] {
+        &self.picked[..self.count]
+    }
+
+    /// Shadows picked light `k` by row `row` of the cube atlas (faces of `res` texels a side,
+    /// `bias` as for the sun).
+    pub fn set_point_shadow(&mut self, k: usize, row: u32, res: u32, bias: f32) {
+        self.uniform[HEAD + 2 * k + 1][3] = (row + 1) as f32;
+        self.uniform[12][1] = bias;
+        self.uniform[12][3] = res as f32;
     }
 
     /// The linear tint of particle `p` with its colour `tint`: lit ones (lighting on, not

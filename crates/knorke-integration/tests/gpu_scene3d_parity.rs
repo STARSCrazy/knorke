@@ -29,7 +29,9 @@
 //! and in four light levels, against the CPU light (`LitRenderer`, the lights in its scene), under
 //! `ParityBudget::LIT3D`. C2 lets the sun cast its hard shadow (the walls, the pyramid, the sprites
 //! and the meshes on the floor), without stippled see-through casters (C4); the same frames with
-//! the GPU shadow switched off must fail the budget, so the test sees a missing shadow.
+//! the GPU shadow switched off must fail the budget, so the test sees a missing shadow. C3 lets
+//! three of the point lights cast too (cube faces, the billboards turned towards each); the same
+//! frames with only the GPU's point light shadows switched off must fail the budget as well.
 //!
 //! Needs a Vulkan device and the packs of `cargo xtask shaders`; skips without them (a failure
 //! with `KNORKE_REQUIRE_GPU=1`).
@@ -648,6 +650,16 @@ fn set_sun_shadows(r: &mut LitRenderer, shadows: bool) {
     lights.sun = lights.sun.map(|s| Sun { shadows, ..s });
 }
 
+/// Lets the fire, the blue and the white light cast shadows or not (the other two never do).
+fn set_point_shadows(r: &mut LitRenderer, shadows: bool) {
+    let lights = &mut r.scene_mut().lights;
+    let ids: Vec<u32> = lights.iter().map(|(id, _)| id).take(3).collect();
+    for id in ids {
+        let l = *lights.get(id).unwrap();
+        lights.set(id, PointLight { shadows, ..l });
+    }
+}
+
 fn add_lights(scene: &mut Scene3d) {
     let l = &mut scene.lights;
     l.ambient = (Srgba8::rgb(0x80, 0x90, 0xb0), 0.25);
@@ -708,10 +720,12 @@ fn light_matches_the_cpu() {
         let target = hdr_target(gpu, W, H);
         let mut r3 = Renderer3d::new(gpu, packs.clone()).expect("renderer");
         let mut reports: Vec<(String, ParityReport)> = Vec::new();
-        // outliers of the shadowed frames drawn on the GPU without the sun shadow
-        let mut unshadowed = 0;
+        // outliers of the shadowed frames drawn on the GPU without any shadow, and without the
+        // point lights' shadows
+        let (mut unshadowed, mut no_points) = (0, 0);
         for shadows in [false, true] {
             set_sun_shadows(&mut r, shadows);
+            set_point_shadows(&mut r, shadows);
             for levels in [0, 4] {
                 r.options = pixel::Options {
                     lighting: true,
@@ -726,7 +740,7 @@ fn light_matches_the_cpu() {
                     r.draw_list(&list);
                     r.end();
                     let rebuilt = r.stats().shadow_maps_rebuilt;
-                    assert_eq!(rebuilt > 0, shadows, "the CPU draws the sun map");
+                    assert_eq!(rebuilt > 0, shadows, "the CPU draws the shadow maps");
                     let want = r.rgba().to_vec();
                     let frame = Frame3d {
                         scene: r.scene(),
@@ -748,28 +762,37 @@ fn light_matches_the_cpu() {
                         common::save_png(&dir.join(file("cpu")), W, H, &want, 3);
                     }
                     let report = compare_rgba8(&got, &want, W as u32, H as u32, &[], &budget);
-                    let shadow = ["", ", sun shadow"][shadows as usize];
+                    let shadow = ["", ", shadows"][shadows as usize];
                     let label = format!("{name} (levels {levels}{shadow})");
                     reports.push((label, report.expect("same size")));
                     if shadows {
-                        assert_eq!(r3.stats().shadow_maps_rebuilt, 1, "{name}: a new box");
+                        assert!(r3.stats().shadow_maps_rebuilt >= 1, "{name}: a new box");
                         let again = draw(gpu, &mut r3, &frame, &target);
-                        assert_eq!(r3.stats().shadow_maps_rebuilt, 0, "{name}: the map is kept");
-                        assert!(again == got, "{name}: the kept map draws the same");
-                        // the counter-check: the same frame without the GPU's sun shadow
+                        assert_eq!(
+                            r3.stats().shadow_maps_rebuilt,
+                            0,
+                            "{name}: the maps are kept"
+                        );
+                        assert!(again == got, "{name}: the kept maps draw the same");
+                        // the counter-checks: the same frame without the GPU's point light
+                        // shadows, and without any
                         let lights = r.scene().lights.clone();
-                        set_sun_shadows(&mut r, false);
-                        let frame = Frame3d {
-                            scene: r.scene(),
-                            list: &list,
-                            view: View::new(&cam, W, H, r.options.snap),
-                            time,
-                            options: lit_options3d(&r),
-                        };
-                        let bare = draw(gpu, &mut r3, &frame, &target);
+                        for (sun, count) in [(true, &mut no_points), (false, &mut unshadowed)] {
+                            set_point_shadows(&mut r, false);
+                            set_sun_shadows(&mut r, sun);
+                            let frame = Frame3d {
+                                scene: r.scene(),
+                                list: &list,
+                                view: View::new(&cam, W, H, r.options.snap),
+                                time,
+                                options: lit_options3d(&r),
+                            };
+                            let bare = draw(gpu, &mut r3, &frame, &target);
+                            let report =
+                                compare_rgba8(&bare, &want, W as u32, H as u32, &[], &budget);
+                            *count += report.expect("same size").outliers;
+                        }
                         r.scene_mut().lights = lights;
-                        let report = compare_rgba8(&bare, &want, W as u32, H as u32, &[], &budget);
-                        unshadowed += report.expect("same size").outliers;
                     }
                 }
             }
@@ -777,17 +800,18 @@ fn light_matches_the_cpu() {
         for (name, r) in &reports {
             eprintln!("{}: {name}: {r:?}", gpu.device().adapter().driver);
         }
-        eprintln!("without the GPU sun shadow: {unshadowed} outliers in all");
+        eprintln!("without the GPU shadows: {unshadowed} outliers in all");
+        eprintln!("without the GPU point light shadows: {no_points} outliers in all");
         let mut over = reports
             .into_iter()
             .filter(|(_, r)| !r.within(&budget))
             .map(|(name, r)| format!("{name}: {r:?}"))
             .collect::<Vec<_>>();
-        // twelve frames: without the shadow far more than the budget's 0.4 % of each
-        if unshadowed < 12 * 16_000 * 4 / 1000 {
-            over.push(format!(
-                "the missing shadow went unseen: {unshadowed} outliers"
-            ));
+        // twelve frames: without the shadows far more than the budget's 0.4 % of each
+        for (missing, n) in [("shadows", unshadowed), ("point light shadows", no_points)] {
+            if n < 12 * 16_000 * 4 / 1000 {
+                over.push(format!("the missing {missing} went unseen: {n} outliers"));
+            }
         }
         over
     });

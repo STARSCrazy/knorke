@@ -27,5 +27,5 @@ float4 main(SurfaceOut i) : SV_Target0
     if (Blend.y != 0.0) {
         return float4(Decoded(texel) * a, 1.0);
     }
-    return float4(Decoded(texel) * SurfaceLight(i.position, i.normal, i.light), a);
+    return float4(Decoded(texel) * SurfaceLight(i.position, i.normal, i.axis, i.light), a);
 }

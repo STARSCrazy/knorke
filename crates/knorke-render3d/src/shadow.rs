@@ -1,5 +1,5 @@
-//! The sun shadow map on the GPU (3D-3 C2), GPU-free parts: the map's box as the shadow programs
-//! and the lookup read it, and billboard casters turned towards the sun.
+//! The shadow maps on the GPU (3D-3 C2 sun, C3 point lights), GPU-free parts: the views as the
+//! shadow programs and the lookup read them, and billboard casters turned towards a light.
 //!
 //! The map mirrors the CPU's (`knorke-lighting` `shadow.rs`): an orthographic view of the
 //! casters, depth = distance along the sun direction from the box origin
@@ -7,15 +7,21 @@
 //! the nearest caster per texel. A surface looks it up with one `Load` at the texel its world
 //! point falls into and is in shadow if it lies deeper than the stored depth plus the sloped
 //! bias. Hard edges only; soft shadows and stippled see-through casters follow in C4.
+//!
+//! A point light has six 90 degree cube faces ([`face_rows`], the CPU's `cube_views`), depth =
+//! distance along the face's axis, side by side in one row of the cube atlas per light. The
+//! surface pushes its point about one texel along its normal before the lookup (the CPU's
+//! `light_at_impl`); a billboard looks up on its axis (`billboard_point_shadow`).
 
 use knorke_math::{Vec3, Vec3Ext};
-use knorke_scene3d::light::SunBox;
+use knorke_scene3d::light::{SunBox, light_basis};
 use knorke_scene3d::sprite::{SPRITE_FLIP_X, Sprite};
 
 use crate::grid_chunks::GridQuad;
 
 /// The box as `float4` rows: (origin, half), (right, near), (up, far), (depth axis, 0). The
-/// vertex uniform of the shadow programs; the light table takes the first three.
+/// vertex uniform of the shadow programs (half 0: a cube face, [`face_rows`]); the light table
+/// takes the first three.
 pub type SunRows = [[f32; 4]; 4];
 
 /// The rows of `b`.
@@ -29,13 +35,24 @@ pub fn sun_rows(b: &SunBox) -> SunRows {
     ]
 }
 
-/// The caster of billboard sprite `s` for a sun travelling along `fwd`: the upright quad turned
-/// about the vertical axis towards the sun, as the CPU's `prepare_billboard` builds it (corners
-/// bottom left, bottom right, top right, top left). Texture id and coordinates unresolved: the
-/// grid shadow program applies animation frame and scroll (a scrolling face repeats), as the CPU's
-/// caster does with `resolve_texture`.
-pub fn billboard_caster(s: &Sprite, fwd: Vec3) -> GridQuad {
-    let to = -fwd;
+/// Cube face `face` (order +x -x +y -y +z -z, the CPU's `cube_face`) of a point light at `pos`:
+/// (eye, 0), (right, 0), (up, 0), (depth axis, 0) with the CPU's `cube_views` axes.
+pub fn face_rows(pos: Vec3, face: usize) -> SunRows {
+    let mut fwd = [0.0; 3];
+    fwd[face / 2] = if face.is_multiple_of(2) { 1.0 } else { -1.0 };
+    let fwd = Vec3::new(fwd[0], fwd[1], fwd[2]);
+    let (right, up) = light_basis(fwd);
+    let row = |v: Vec3| [v.x, v.y, v.z, 0.0];
+    [row(pos), row(right), row(up), row(fwd)]
+}
+
+/// The caster of billboard sprite `s` for a light in direction `to` from it (against the sun's
+/// direction, or towards a point light): the upright quad turned about the vertical axis towards
+/// the light, as the CPU's `draw_billboard` builds it (corners bottom left, bottom right, top
+/// right, top left). Texture id and coordinates unresolved: the grid shadow program applies
+/// animation frame and scroll (a scrolling face repeats), as the CPU's caster does with
+/// `resolve_texture`.
+pub fn billboard_caster(s: &Sprite, to: Vec3) -> GridQuad {
     let h = Vec3::new(to.x, 0.0, to.z);
     // sun straight down: any fixed facing
     let n = if h.length() > 1e-6 {
@@ -84,14 +101,31 @@ mod tests {
             blend: 0,
         };
         // sun from +x: the quad spans z, faces +x
-        let q = billboard_caster(&s, Vec3::new(-1.0, -1.0, 0.0));
+        let q = billboard_caster(&s, Vec3::new(1.0, 1.0, 0.0));
         assert_eq!(q[0][..3], [1.0, 0.0, 2.5]);
         assert_eq!(q[2][..3], [1.0, 2.0, 1.5]);
         assert_eq!((q[0][3], q[1][3]), (0.0, 1.0));
         assert_eq!(q[5][1].to_bits(), 3);
         // straight down: the fixed facing, no NaN
-        let q = billboard_caster(&s, Vec3::new(0.0, -1.0, 0.0));
+        let q = billboard_caster(&s, Vec3::new(0.0, 1.0, 0.0));
         assert!(q.iter().flatten().all(|v| !v.is_nan()));
+    }
+
+    #[test]
+    fn faces_are_the_cube_views() {
+        let pos = Vec3::new(1.0, 2.0, 3.0);
+        let r = face_rows(pos, 1);
+        assert_eq!(r[0], [1.0, 2.0, 3.0, 0.0], "half 0: a cube face");
+        assert_eq!(r[3][..3], [-1.0, 0.0, 0.0]);
+        // up and down take the z reference
+        let r = face_rows(pos, 2);
+        assert_eq!(r[3][..3], [0.0, 1.0, 0.0]);
+        assert!(
+            r[1][..3]
+                .iter()
+                .chain(&r[2][..3])
+                .all(|v| v.abs() == 1.0 || *v == 0.0)
+        );
     }
 
     #[test]

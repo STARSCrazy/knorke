@@ -327,3 +327,19 @@ Hardware: AMD Radeon RX 6700 XT, Windows 11. Backends: Vulkan (SPIR-V) und D3D12
 | Gegenprobe: dieselben zwölf Bilder ohne GPU-Schatten | 19 358 zusammen | – |
 
 `LIT3D` unverändert (Toleranz 2, 4000 ppm). CPU-Goldens bitgleich, `no_alloc_render3d` grün mit Sonnenschatten und neu gezeichneter Karte in jedem Frame. Weiche Schatten, Stipple und Punktlicht-Schatten fehlen noch (C3, C4). Details: `docs/3d/3d-3-gpu-licht.md`, Abschnitt „Umsetzung (C2)“.
+
+## 3D-3 C3, 2026-12-18: Punktlicht-Schatten auf der GPU (Worktree `r3d-c3`)
+
+Hardware: AMD Radeon RX 6700 XT, Windows 11. Backends: Vulkan (SPIR-V) und D3D12 (DXIL), beide mit gleichen Zahlen. Release-Build. Gezählt sind Pixel über ±2 von 16 000 gegen das CPU-Licht.
+
+| Bild | Ausreißer | größte Abweichung |
+|---|---|---|
+| `torch_corridor` | 8 (0,05 %) | 22 |
+| `torch_in_sun_shadow` | 8 | 36 |
+| `torch_on_wall_no_acne` | 8 | 14 |
+| Vergleichsszene mit Sonne und drei schattenwerfenden Punktlichtern, sechs Kameras × zwei Lichtstufen | 0–57 (höchstens 0,36 %, look_up_turn) | 131 |
+| Gegenprobe: dieselben zwölf Bilder ohne GPU-Punktschatten | 15 367 zusammen | – |
+| Gegenprobe: dieselben zwölf Bilder ganz ohne GPU-Schatten | 28 895 zusammen | – |
+
+Atlas bei `point_shadow_res` 128: 384 KiB Farbe plus 384 KiB Tiefe je Licht, bei 16 Lichtern 12 MiB. `LIT3D` unverändert (Toleranz 2, 4000 ppm). CPU-Goldens bitgleich, `no_alloc_render3d` grün mit bewegtem, schattenwerfendem Punktlicht (Würfel in jedem Frame neu). Weiche Schatten und Stipple fehlen noch (C4). Details: `docs/3d/3d-3-gpu-licht.md`, Abschnitt „Umsetzung (C3)“.
+
