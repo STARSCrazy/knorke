@@ -1,7 +1,8 @@
 // The shadow map programs (3D-3 C2 sun, C3 cube faces): casters seen from a light as the CPU's shadow map
 // rasterizes them (knorke-lighting shadow.rs): the sun orthographic over the box `[-half, half]` around the origin, a
 // cube face as a 90 degree perspective from the light, linear depth along the view's axis (to_light), nearest caster
-// kept by the depth test, alpha test on the base level (alpha < 128 is a hole), no culling.
+// kept by the depth test, alpha test on the base level (alpha < 128 is a hole), no culling. See-through casters
+// (alpha < 1, C4) keep a Bayer pattern of their texels instead.
 #ifndef KNORKE_SCENE3D_SHADOW_HLSLI
 #define KNORKE_SCENE3D_SHADOW_HLSLI
 
@@ -13,6 +14,7 @@ struct ShadowOut
     float2 uv : TEXCOORD0;
     nointerpolation uint texture : TEXCOORD1; // resolved id, bit 31 = repeat
     float depth : TEXCOORD2;                  // light-space depth; linear on the map (orthographic)
+    nointerpolation float alpha : TEXCOORD3;  // caster alpha: 1 opaque, below 1 stippled
     float4 position : SV_Position;
 };
 

@@ -720,18 +720,22 @@ fn light_matches_the_cpu() {
         let target = hdr_target(gpu, W, H);
         let mut r3 = Renderer3d::new(gpu, packs.clone()).expect("renderer");
         let mut reports: Vec<(String, ParityReport)> = Vec::new();
-        // outliers of the shadowed frames drawn on the GPU without any shadow, and without the
-        // point lights' shadows
-        let (mut unshadowed, mut no_points) = (0, 0);
+        // outliers of the shadowed frames drawn on the GPU without any shadow, without the
+        // point lights' shadows, without the stippled see-through casters and (soft frames)
+        // with hard edges
+        let (mut unshadowed, mut no_points, mut no_stipple, mut hard) = (0, 0, 0, 0);
         for shadows in [false, true] {
             set_sun_shadows(&mut r, shadows);
             set_point_shadows(&mut r, shadows);
             for levels in [0, 4] {
+                // the frames with light levels have soft edges, sun and point lights (C4)
+                let soft = if levels > 0 { 0.2 } else { 0.0 };
                 r.options = pixel::Options {
                     lighting: true,
                     light_levels: levels,
-                    // stippled shadows of see-through casters come with C4
-                    shadow_stipple: false,
+                    shadow_soft: soft,
+                    point_shadow_soft: soft,
+                    shadow_stipple: true,
                     ..pixel::Options::default()
                 };
                 for (name, cam, time) in cameras() {
@@ -774,8 +778,31 @@ fn light_matches_the_cpu() {
                             "{name}: the maps are kept"
                         );
                         assert!(again == got, "{name}: the kept maps draw the same");
-                        // the counter-checks: the same frame without the GPU's point light
-                        // shadows, and without any
+                        // the counter-checks: the same frame without stipple, with hard edges
+                        let full = lit_options3d(&r);
+                        let mut changed = vec![(
+                            Options3d {
+                                shadow_stipple: false,
+                                ..full
+                            },
+                            &mut no_stipple,
+                        )];
+                        if soft > 0.0 {
+                            let hard_edges = Options3d {
+                                shadow_soft: 0.0,
+                                point_shadow_soft: 0.0,
+                                ..full
+                            };
+                            changed.push((hard_edges, &mut hard));
+                        }
+                        for (options, count) in changed {
+                            let frame = Frame3d { options, ..frame };
+                            let bare = draw(gpu, &mut r3, &frame, &target);
+                            let report =
+                                compare_rgba8(&bare, &want, W as u32, H as u32, &[], &budget);
+                            *count += report.expect("same size").outliers;
+                        }
+                        // and without the GPU's point light shadows, and without any
                         let lights = r.scene().lights.clone();
                         for (sun, count) in [(true, &mut no_points), (false, &mut unshadowed)] {
                             set_point_shadows(&mut r, false);
@@ -802,14 +829,23 @@ fn light_matches_the_cpu() {
         }
         eprintln!("without the GPU shadows: {unshadowed} outliers in all");
         eprintln!("without the GPU point light shadows: {no_points} outliers in all");
+        eprintln!("without the GPU stipple: {no_stipple} outliers in all");
+        eprintln!("hard instead of soft on the GPU: {hard} outliers in all");
         let mut over = reports
             .into_iter()
             .filter(|(_, r)| !r.within(&budget))
             .map(|(name, r)| format!("{name}: {r:?}"))
             .collect::<Vec<_>>();
-        // twelve frames: without the shadows far more than the budget's 0.4 % of each
-        for (missing, n) in [("shadows", unshadowed), ("point light shadows", no_points)] {
-            if n < 12 * 16_000 * 4 / 1000 {
+        // twelve shadowed frames, six of them soft: without each part far more outliers than the
+        // budget allows in all of them
+        let per_frame = 16_000 * u64::from(budget.max_outlier_ppm) / 1_000_000;
+        for (missing, n, frames) in [
+            ("shadows", unshadowed, 12),
+            ("point light shadows", no_points, 12),
+            ("stipple", no_stipple, 12),
+            ("soft edges", hard, 6),
+        ] {
+            if n < frames * per_frame {
                 over.push(format!("the missing {missing} went unseen: {n} outliers"));
             }
         }

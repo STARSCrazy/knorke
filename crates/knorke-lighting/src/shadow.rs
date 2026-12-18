@@ -337,11 +337,7 @@ pub(crate) fn pattern_origin(view: &LightView, res: usize) -> (i64, i64) {
             up,
             half,
             ..
-        } => {
-            let texel = 2.0 * half / res as f32;
-            let k = |v: f32| if v.is_finite() { v.round() as i64 } else { 0 };
-            (k(origin.dot(right) / texel), k(origin.dot(up) / texel))
-        }
+        } => knorke_scene3d::light::stipple_origin(origin, right, up, half, res),
         LightView::Persp { .. } => (0, 0),
     }
 }
@@ -1109,13 +1105,8 @@ pub(crate) fn lookup_tap(
     }
 }
 
-/// Upper limit of the soft shadow width in world units (larger values, inf and NaN are clamped).
-pub(crate) const MAX_SOFT: f32 = 64.0;
-
-/// Soft shadow width from `Options::shadow_soft`: 0 for zero, negative or NaN, at most `MAX_SOFT`.
-pub(crate) fn soft_width(soft: f32) -> f32 {
-    if soft > 0.0 { soft.min(MAX_SOFT) } else { 0.0 }
-}
+/// Soft shadow width from `Options::shadow_soft` (shared with the GPU light, 3D-3 C4).
+pub(crate) use knorke_scene3d::light::soft_width;
 
 /// Stepped soft shadow (0, 1/3, 2/3 or 1) at `pos` with surface normal `n` for light travelling
 /// along `fwd`. Nine taps on a 3x3 grid spanning `soft` (world units) across the light's view,

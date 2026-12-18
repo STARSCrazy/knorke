@@ -1,4 +1,4 @@
-//! The frame's light (3D-3 C1, sun shadow C2, point light shadows C3): the light table the surface programs read and
+//! The frame's light (3D-3 C1, sun shadow C2, point light shadows C3, soft shadows C4): the light table the surface programs read and
 //! the light of particles, both from the scene's [`Lights`] as the CPU light computes them.
 //!
 //! Point lights are picked by `Lights::frame_lights` (the CPU's pick and flicker). The CPU picks
@@ -8,7 +8,7 @@
 
 use knorke_math::{Vec3, Vec3Ext};
 use knorke_scene3d::light::{
-    Lights, MAX_LIGHTS, SunBox, color_scaled, light_point, point_base, step_light,
+    Lights, MAX_LIGHTS, SunBox, color_scaled, light_point, point_base, soft_width, step_light,
 };
 use knorke_scene3d::particles::{PARTICLE_EMISSIVE, Particle};
 
@@ -16,15 +16,17 @@ use crate::shadow::sun_rows;
 use crate::view::ViewUniform;
 
 /// Rows of [`LightUniform`] before the point lights.
-const HEAD: usize = 13;
+const HEAD: usize = 14;
 
 /// Fragment uniform of the lit surface programs (`scene3d_light.hlsli`), `float4` rows: eye,
 /// right, up, forward, projection (as [`ViewUniform`], for the world position of a pixel);
 /// ambient (rgb, w = 1 lighting on); sun direction (normalized, w = 1 sun on); sun colour times
-/// strength; (point light count, light levels) as bits; the sun shadow map's box (origin, half),
-/// (right, near), (up, far) and (1 = shadow on, bias, map size in texels, cube face size in
-/// texels), its depth axis is the sun direction; per point light (position, radius) and (colour
-/// times flickered strength, cube atlas row + 1 or 0 = no shadow).
+/// strength; (point light count, light levels as bits, point light soft width); the sun shadow
+/// map's box (origin, half), (right, near), (up, far) and (1 = shadow on, bias, map size in
+/// texels, cube face size in texels), its depth axis is the sun direction; (the sun direction
+/// normalized once more, the axis of the soft pattern as the CPU's `soft_shadow` takes it, sun
+/// soft width); per point light (position, radius) and (colour times flickered strength, cube
+/// atlas row + 1 or 0 = no shadow).
 pub type LightUniform = [[f32; 4]; HEAD + 2 * MAX_LIGHTS];
 
 /// The table before the first frame.
@@ -68,6 +70,8 @@ impl FrameLight {
                 let c = color_scaled(sun.color, sun.strength);
                 uniform[6] = [d.x, d.y, d.z, 1.0];
                 uniform[7] = [c[0], c[1], c[2], 0.0];
+                let f = d.normalized();
+                uniform[13] = [f.x, f.y, f.z, 0.0];
             }
             for (k, (id, c)) in picked[..count].iter().enumerate() {
                 if let Some(l) = lights.get(*id) {
@@ -94,6 +98,13 @@ impl FrameLight {
         let rows = sun_rows(sun);
         self.uniform[9..12].copy_from_slice(&rows[..3]);
         self.uniform[12][..3].copy_from_slice(&[1.0, bias, res as f32]);
+    }
+
+    /// Softens the shadows as the CPU's `shadow_soft` (sun) and `point_shadow_soft` (point
+    /// lights) do: the stepped 3x3 pattern of `soft_shadow` over this width; 0 = hard.
+    pub fn set_soft(&mut self, sun: f32, point: f32) {
+        self.uniform[13][3] = soft_width(sun);
+        self.uniform[8][2] = soft_width(point);
     }
 
     /// The picked point lights: (id, colour times flickered strength), nearest to the eye first

@@ -1,6 +1,6 @@
 # Schritt 3D-3: GPU-Licht in `knorke-render3d`
 
-Stand: 2026-12-18 (E1–E5 entschieden nach den Empfehlungen, Manuel 2026-12-18; ADR 0021 Schnitt 3D-3; C0 bis C3 erledigt) · Bezug: ADR 0021, ADR 0013, ADR 0014, ADR 0002, `docs/3d/3d-2-gpu-raster.md`, Plan 17.14
+Stand: 2026-12-18 (E1–E5 entschieden nach den Empfehlungen, Manuel 2026-12-18; ADR 0021 Schnitt 3D-3; C0 bis C4 erledigt) · Bezug: ADR 0021, ADR 0013, ADR 0014, ADR 0002, `docs/3d/3d-2-gpu-raster.md`, Plan 17.14
 
 ## Befunde
 
@@ -210,3 +210,27 @@ ADR 0021 nennt „physikalisch plausible Materialien“. Die CPU hat keine.
 - **Offen für C4:** weiche Schatten (3×3 gestuft, Sonne und Punktlichter, `soft_sun`/`soft_point` mit `lookup_tap`/`lookup_cube_tap`) und Stipple durchsichtiger Werfer (Bayer im Schatten-Fragment, `pattern_origin` für die Sonne, 0 für Würfelseiten). Dafür braucht der Werferpuffer das Alpha je Quad. `soft_sun_shadow`, `soft_torch_shadow` und `stipple_*` laufen dann auf der GPU. `gap_torch_billboard` und `gap_torch_smoke` zeichnen im Sofortmodus und sind noch nicht im Golden-Satz der GPU.
 - **Nächster Schritt:** C4 – weiche Schatten und Stipple.
 
+## Umsetzung (C4, 2026-12-18)
+
+- **Weiche Schatten wie die CPU** (`SoftShadow` in `scene3d_light.hlsli`): dasselbe 3×3-Muster wie `soft_shadow`, also Mitte und Ecken zuerst, bei Gleichstand fertig, sonst die vier Kanten. Jeder Abgriff wird entlang der Lichtrichtung auf die Empfängerebene geschoben, gestuft auf Drittel, dazwischen entscheidet der Bayer-Wert des Bildpunkts (`dither_at`). Die Abgriffe rechnen wie `lookup_tap` und `lookup_cube_tap` mit dem Kegel `TAP_CONE` und der näheren Tiefe von Abgriff und Mitte. Der harte Abgriff ist derselbe Code mit Seitenversatz 0.
+  - **Sonne:** Achsen der Sonnenbox, dazu die noch einmal normierte Sonnenrichtung (neue Kopfzeile 13 der Lichttabelle, w = Breite).
+  - **Punktlichter:** Basis je Bildpunkt aus Licht → Punkt wie `light_basis`, Normalen-Versatz `n · 3d/res` auf jedem Abgriff wie `soft_point`, Breite in `Counts.z`. Billboards bleiben hart, wie auf der CPU.
+- **Eine Quelle:** `soft_width` und `MAX_SOFT` sowie der Ursprung des Stipple-Musters (`stipple_origin`) liegen jetzt in `knorke_scene3d::light`. `knorke-lighting` ruft sie auf, die CPU-Goldens bleiben bitgleich.
+- **Stipple durchsichtiger Werfer** im Schatten-Fragment-Shader: Werfer mit Alpha < 1 behalten einen Texel nach `stipple_keeps`, also Zeichen-Alpha × Texel-Alpha in Achteln gegen `BAYER4`. Der Platz im Muster kommt aus einem neuen Fragment-Uniform (`sun_anchor`, `face_anchor`): Bei der Sonne ist er am Weltraster verankert (`pattern_origin`), bei Würfelseiten an Texel (0, 0) der Seite. Der Atlas-Versatz wird herausgerechnet.
+- **Werfer mit Alpha** wie `stipple_alpha` der CPU (Licht an, `shadow_stipple`, `BLEND_ALPHA`, Alpha > 0, höchstens 1):
+  - Glas des Gitters, auch Rückseiten, in den Spalten bis zur Schattenreichweite.
+  - Alpha-Sprites: Billboards je Licht gedreht, sonst ihre Fläche.
+  - Alpha-Meshes mit `cast`.
+
+  Quads im Werferpuffer tragen ihr Alpha statt des Lichts in `m.x` (ein Bit im Draw-Uniform sagt das dem Shader). Mesh-Draws tragen es statt des Lichts im Uniform. Alpha geht in den Schlüssel ein.
+- **Neue Felder** `Options3d::{shadow_soft, point_shadow_soft, shadow_stipple}` mit den Vorgaben der CPU (0, 0, an). Die Testhilfe `lit_options3d` übernimmt alle drei.
+- **Abweichungen:** keine neuen. Glas geht wie die Sprite-Flächen ohne Abstandstest in jeden Würfel ein (kostet Zeit, nicht Bildtreue, wie in C3).
+- **Prüfung** (RX 6700 XT, Windows 11, Vulkan und D3D12 gleich, Release, 2026-12-18):
+  - **Neue Goldens auf der GPU** unter `LIT3D`: `soft_sun_shadow` 8 Ausreißer (größte Abweichung 36), `soft_torch_shadow` 8 (14), `stipple_glass_wall` 15 (48), `stipple_ghost_sprite` 10 (48), dazu `gap_torch_billboard` 8 (139, harte Punktschatten aus C3, jetzt als Szene mit Zeichenliste nachgebaut). Damit laufen 21 beleuchtete Goldens auf der GPU. Die übrigen Goldens bleiben gleich.
+  - **Vergleichsszene** `light_matches_the_cpu` jetzt mit `shadow_stipple` an (Glas, Alpha-Sprites und -Meshes werfen), die Bilder mit vier Lichtstufen zusätzlich mit weichen Kanten (0,2) für Sonne und Punktlichter. Höchstens 67 Ausreißer (0,42 %, look_up_turn weich mit Lichtstufen), harte Bilder höchstens 56. Die neuen Ausreißer liegen einzeln verstreut: Jeder der neun Abgriffe kann wie der harte auf der anderen Seite einer Texelkante landen.
+  - **Gegenprobe:** Dieselben Bilder auf der GPU ohne Stipple haben zusammen 21 706 Ausreißer (zwölf Bilder), mit harten statt weichen Kanten 11 816 (sechs Bilder). Ohne Punktschatten sind es 36 155, ganz ohne Schatten 45 360. Der Test verlangt für jede Gegenprobe mehr Ausreißer, als das Budget in allen Bildern zusammen erlaubt. Auf der CPU unterscheiden sich `soft_sun_shadow` und `sun_wall_shadow` in 578 Pixeln. Die harte GPU-Sonne läge dort also weit über dem Budget.
+  - **`ParityBudget::LIT3D`** aus der Messung: Toleranz 2, jetzt 5000 ppm (0,5 %) statt 4000. Gemessen sind höchstens 0,42 %.
+  - **Ohne Allokation:** `no_alloc_render3d` zeichnet mit weichen Kanten für Sonne und Punktlicht und mit Stipple (Glas, Alpha-Billboard, neues Alpha-Mesh). Der eingeschwungene Frame alloziert nichts.
+  - **Kosten, grob:** Ein weicher Schatten kostet bis zu neun Lookups pro Licht und Bildpunkt statt einem. Wo Mitte und Ecken übereinstimmen, sind es fünf. Gemessen wurde die Wandzeit eines ganzen Frames (prepare, record, submit und warten, Karten behalten) der Vergleichsszene bei 1280×800, im Mittel über 40 Frames, mit einem Wegwerftest. Hart liegen die Kameras bei 3,5–5,5 ms, weich bei 4,6–7,4 ms. Am deutlichsten ist es bei near_clip: 4,0–4,4 ms hart gegen 6,0–6,5 ms weich, Vulkan und D3D12 ähnlich. Die Werte streuen um etwa 1 ms. Eine GPU-Zeitmessung (Timestamps) gibt es nicht.
+- **Offen für C5:** Nebel, Himmel, Grading und Backdrop-Tönung. `gap_torch_smoke` zeichnet Partikel im Sofortmodus (`draw_particles`) und hat keinen Zeichenlisten-Weg, es bleibt draußen, bis die Liste solche Partikel kennt.
+- **Nächster Schritt:** C5 – Nebel, Himmel, Grading.

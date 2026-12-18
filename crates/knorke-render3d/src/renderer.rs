@@ -22,7 +22,8 @@
 //! (grid revisions, shadow-only quads, meshes, sprites) and the textures they resolve to.
 //! Shadowing point lights (C3) read their six cube faces from one row each of the cube atlas;
 //! a row is drawn again only when its key changed: the light's position and the casters within
-//! its reach.
+//! its reach. Soft shadows and the stippled shadows of see-through casters (C4) follow the CPU:
+//! the casters' alpha rides in their quads (or a mesh draw's uniform) into the shadow programs.
 
 use std::hash::{Hash, Hasher};
 
@@ -50,11 +51,11 @@ use knorke_scene3d::view::View;
 use knorke_types::{BitSet, Diagnostic, DiagnosticCode, Handle, HandleMap, Revision, StableHasher};
 
 use crate::backdrop::{BackLayer, back_layers};
-use crate::grid_chunks::{CHUNK, GridChunks, GridQuad, build_shadow, grid_quad};
+use crate::grid_chunks::{CHUNK, GridChunks, GridQuad, NO_CAST, build_shadow, grid_quad};
 use crate::light::{FrameLight, LightUniform, NO_LIGHT};
 use crate::material::{Material, materials};
 use crate::pool::TexelPool;
-use crate::shadow::{SunRows, billboard_caster, face_rows, sun_rows};
+use crate::shadow::{SunRows, billboard_caster, face_anchor, face_rows, sun_anchor, sun_rows};
 use crate::view::{ViewUniform, view_uniform};
 
 /// The shader packs [`Renderer3d::new`] needs, by file stem (`<stem>.<format>.kpak`, ADR 0014 §3).
@@ -266,8 +267,7 @@ pub struct Options3d {
     /// One level per grid face or sprite (clamped faces only) instead of per pixel.
     pub face_lod: bool,
     /// Light the surfaces by the scene's lights (`Scene3d::lights`), the sun and the point lights
-    /// with their hard shadows; off = the unlit picture (texel times draw light). Soft shadows
-    /// (the CPU's `shadow_soft`, `point_shadow_soft`) are drawn hard until 3D-3 C4.
+    /// with their shadows; off = the unlit picture (texel times draw light).
     pub lighting: bool,
     /// Light steps (toon look); 0 = smooth light.
     pub light_levels: u32,
@@ -282,6 +282,14 @@ pub struct Options3d {
     pub shadow_bias: f32,
     /// Point light shadow cube face size in texels (the CPU's `point_shadow_res`).
     pub point_shadow_res: u32,
+    /// Width of the sun's soft shadow edges in world units, a stepped penumbra; 0 = hard (the
+    /// CPU's `shadow_soft`).
+    pub shadow_soft: f32,
+    /// The same for point light shadows (the CPU's `point_shadow_soft`).
+    pub point_shadow_soft: f32,
+    /// See-through casters (alpha blended sprites, meshes and grid glass) cast a stippled shadow
+    /// by their alpha; false = none (the CPU's `shadow_stipple`).
+    pub shadow_stipple: bool,
 }
 
 impl Default for Options3d {
@@ -299,6 +307,9 @@ impl Default for Options3d {
             shadow_half: 32.0,
             shadow_bias: 0.02,
             point_shadow_res: 128,
+            shadow_soft: 0.0,
+            point_shadow_soft: 0.0,
+            shadow_stipple: true,
         }
     }
 }
@@ -521,8 +532,8 @@ enum ShadowDraw {
         vertices: u32,
         farthest: f32,
     },
-    /// Sprite casters of the frame's caster buffer from quad `first`: sprite faces for every
-    /// light, or (`sun` true) the billboards turned towards the sun.
+    /// Casters of the frame's caster buffer from quad `first`: sprite faces and grid glass for
+    /// every light, or (`sun` true) the billboards turned towards the sun.
     Casters {
         first: u32,
         vertices: u32,
@@ -531,7 +542,7 @@ enum ShadowDraw {
     Mesh {
         mesh: Handle<Mesh>,
         vertices: u32,
-        /// as `Draw::Mesh`
+        /// as `Draw::Mesh`, the caster alpha in place of the light
         params: [f32; 4],
     },
 }
@@ -623,7 +634,7 @@ fn viewport(x: u32, y: u32, w: u32, h: u32) -> SDL_GPUViewport {
     }
 }
 
-/// The GPU 3D renderer: draws a [`Frame3d`] as the CPU renderer does (lit, hard shadows only).
+/// The GPU 3D renderer: draws a [`Frame3d`] as the CPU renderer does (lit, with its shadows).
 ///
 /// One renderer belongs to one scene: it keeps GPU copies of grid chunks and meshes by handle and
 /// revision, and another `Scene3d` can repeat both, so its frames would show the stale copies.
@@ -672,14 +683,19 @@ pub struct Renderer3d<'d> {
     shadow_depth: Option<Texture<'d>>,
     /// The frame's shadow pass: draws, sprite casters, the box as the shadow programs read it.
     shadow_draws: Vec<ShadowDraw>,
+    /// Sprite faces, grid glass, billboards turned towards each light: their caster alpha in
+    /// place of the light (1 = opaque, below 1 stippled).
     caster_quads: Vec<GridQuad>,
     casters: Buffer<'d>,
     sun: SunRows,
+    /// The stipple anchor of the sun map (`sun_anchor`).
+    sun_anchor: [i32; 4],
     /// Key of the map's content, and the key the frame draws the map for (None: the map is
     /// current or the sun casts no shadow).
     shadow_key: Option<u64>,
     shadow_pending: Option<u64>,
-    /// The frame's opaque billboard sprites: each light gets them turned towards it.
+    /// The frame's casting billboard sprites, their alpha the caster alpha: each light gets them
+    /// turned towards it.
     billboards: Vec<Sprite>,
     /// The cube atlas, `6 * point_shadow_res` wide, one row of faces per shadowing point light
     /// (1 x 1 without one: the surface programs bind it), and the depth target of its pass; both
@@ -750,6 +766,7 @@ impl<'d> Renderer3d<'d> {
             caster_quads: Vec::new(),
             casters: Buffer::new(gpu, "shadow casters"),
             sun: [[0.0; 4]; 4],
+            sun_anchor: [0; 4],
             shadow_key: None,
             shadow_pending: None,
             billboards: Vec::new(),
@@ -833,6 +850,7 @@ impl<'d> Renderer3d<'d> {
             o.lighting,
             o.light_levels,
         );
+        light.set_soft(o.shadow_soft, o.point_shadow_soft);
         self.light = light.uniform;
         let bg = frame.options.background.to_linear();
         self.background = [bg.r, bg.g, bg.b, 1.0];
@@ -854,6 +872,11 @@ impl<'d> Renderer3d<'d> {
         if casting {
             self.update_opacity(scene, frame.time);
         }
+        // the alpha of a see-through caster as the CPU's `stipple_alpha` (lighting is on while
+        // anything casts): alpha blended draws with some alpha, at most 1
+        let stipple = |alpha: f32| {
+            (o.shadow_stipple && alpha > 0.0).then_some(if alpha < 1.0 { alpha } else { 1.0 })
+        };
         let mut heights = NO_HEIGHTS;
         if self.pool.refresh(&scene.textures) {
             self.texels
@@ -993,6 +1016,23 @@ impl<'d> Renderer3d<'d> {
                             merge(&mut heights, g.heights[chunk]);
                             merge(&mut heights, g.shadow_heights[chunk]);
                         }
+                        // the CPU records every see-through quad of those columns, back faces
+                        // too, as a stippled caster
+                        for &(quad, alpha) in g.glass.iter().flatten() {
+                            let Some(alpha) = stipple(alpha) else {
+                                continue;
+                            };
+                            let cx = quad[5][2] - eye.x;
+                            let cz = quad[5][3] - eye.z;
+                            if (cx * cx + cz * cz).sqrt() > cast {
+                                continue;
+                            }
+                            let mut c = quad;
+                            c[5][0] = alpha;
+                            c[5][1] = f32::from_bits(c[5][1].to_bits() & !NO_CAST);
+                            quad_heights(&[c], &mut heights);
+                            self.caster_quads.push(c);
+                        }
                     }
                     for &(quad, alpha) in g.glass.iter().flatten() {
                         // the draw distance as the grid shader (and the CPU grid loop) applies it
@@ -1043,19 +1083,13 @@ impl<'d> Renderer3d<'d> {
                             cull: d.cull,
                         });
                         if casting && d.cast {
-                            self.shadow_draws.push(ShadowDraw::Mesh {
-                                mesh: handle,
-                                vertices,
-                                params,
-                            });
-                            let m = self
-                                .meshes
-                                .get(handle)
-                                .ok_or_else(|| not_prepared("a mesh"))?;
-                            merge(&mut heights, m.heights);
+                            self.cast_mesh(handle, vertices, params, 1.0, &mut heights)?;
                         }
                         continue;
                     };
+                    if let Some(alpha) = stipple(d.alpha).filter(|_| casting && d.cast && !add) {
+                        self.cast_mesh(handle, vertices, params, alpha, &mut heights)?;
+                    }
                     let centre = self
                         .meshes
                         .get(handle)
@@ -1084,7 +1118,32 @@ impl<'d> Renderer3d<'d> {
                         quad[5][3] = s.position.z;
                         quad[6][3] = 1.0;
                     }
-                    if let Some(add) = blend_mode(s.blend) {
+                    let blend = blend_mode(s.blend);
+                    // a sprite casts as the CPU's draw_sprite_body records it: a billboard turned
+                    // towards each light, any other one its face; opaque, or stippled when alpha
+                    // blended
+                    let alpha = match blend {
+                        None => Some(1.0),
+                        Some(false) => stipple(s.alpha),
+                        Some(true) => None,
+                    };
+                    if let Some(alpha) = alpha
+                        && casting
+                        && s.flags & SPRITE_NO_SHADOW == 0
+                        && s.texture >= 0
+                    {
+                        if s.flags & SPRITE_BILLBOARD != 0 {
+                            widen(&mut heights, s.position.y);
+                            widen(&mut heights, s.position.y + s.height);
+                            self.billboards.push(Sprite { alpha, ..s });
+                        } else {
+                            let mut c = quad;
+                            c[5][0] = alpha;
+                            quad_heights(&[c], &mut heights);
+                            self.caster_quads.push(c);
+                        }
+                    }
+                    if let Some(add) = blend {
                         let what = GlassKind::Quad {
                             quad,
                             cull: false,
@@ -1097,18 +1156,6 @@ impl<'d> Renderer3d<'d> {
                             what,
                         );
                         continue;
-                    }
-                    // an opaque sprite casts as the CPU's draw_sprite_body records it: a
-                    // billboard turned towards each light, any other one its face
-                    if casting && s.flags & SPRITE_NO_SHADOW == 0 && s.texture >= 0 {
-                        if s.flags & SPRITE_BILLBOARD != 0 {
-                            widen(&mut heights, s.position.y);
-                            widen(&mut heights, s.position.y + s.height);
-                            self.billboards.push(s);
-                        } else {
-                            quad_heights(&[quad], &mut heights);
-                            self.caster_quads.push(quad);
-                        }
                     }
                     match self.draws.last_mut() {
                         Some(Draw::Sprites { quads, .. }) => *quads += 1,
@@ -1220,6 +1267,7 @@ impl<'d> Renderer3d<'d> {
         if let Some(b) = sun_box {
             light.set_sun_shadow(&b, res, o.shadow_bias);
             self.sun = sun_rows(&b);
+            self.sun_anchor = sun_anchor(&b, res);
             let key = self.shadow_key_of(frame, &b, res);
             if self.shadow_key != Some(key) {
                 self.shadow_pending = Some(key);
@@ -1493,6 +1541,7 @@ impl<'d> Renderer3d<'d> {
                 }
                 let tex = params[3].to_bits();
                 h.write_u32(tex);
+                h.write_u32(params[2].to_bits()); // caster alpha
                 if !self.is_opaque(tex) {
                     h.write_u32(params[0].to_bits());
                     h.write_u32(params[1].to_bits());
@@ -1663,6 +1712,29 @@ impl<'d> Renderer3d<'d> {
                 TextureDesc::new(1, 1, SHADOW_FORMAT, usage),
             )?);
         }
+        Ok(())
+    }
+
+    /// Casts mesh `mesh` (written) with draw `params` and caster `alpha` into the frame's maps.
+    fn cast_mesh(
+        &mut self,
+        mesh: Handle<Mesh>,
+        vertices: u32,
+        params: [f32; 4],
+        alpha: f32,
+        heights: &mut (f32, f32),
+    ) -> Result<(), Diagnostic> {
+        let [du, dv, _, tex] = params;
+        self.shadow_draws.push(ShadowDraw::Mesh {
+            mesh,
+            vertices,
+            params: [du, dv, alpha, tex],
+        });
+        let m = self
+            .meshes
+            .get(mesh)
+            .ok_or_else(|| not_prepared("a mesh"))?;
+        merge(heights, m.heights);
         Ok(())
     }
 
@@ -1981,7 +2053,7 @@ impl<'d> Renderer3d<'d> {
             },
         )?;
         for d in &self.shadow_draws {
-            self.draw_shadow(&mut pass, d, &self.sun)?;
+            self.draw_shadow(&mut pass, d, &self.sun, self.sun_anchor)?;
         }
         Ok(())
     }
@@ -2026,23 +2098,26 @@ impl<'d> Renderer3d<'d> {
             for face in 0..6 {
                 pass.set_viewport(&viewport(face * res, y, res, res));
                 let rows = face_rows(j.pos, face as usize);
+                let anchor = face_anchor(face, j.row, res);
                 for &i in &self.cube_draws[j.draws.0 as usize..j.draws.1 as usize] {
-                    self.draw_shadow(&mut pass, &self.shadow_draws[i as usize], &rows)?;
+                    self.draw_shadow(&mut pass, &self.shadow_draws[i as usize], &rows, anchor)?;
                 }
                 if end > first {
-                    self.draw_shadow(&mut pass, &billboards, &rows)?;
+                    self.draw_shadow(&mut pass, &billboards, &rows, anchor)?;
                 }
             }
         }
         Ok(())
     }
 
-    /// Draws `d` into a shadow map seen through `rows` (the sun's box or a cube face).
+    /// Draws `d` into a shadow map seen through `rows` (the sun's box or a cube face) with the
+    /// stipple `anchor` of that map.
     fn draw_shadow(
         &self,
         pass: &mut RenderPass<'_>,
         d: &ShadowDraw,
         rows: &SunRows,
+        anchor: [i32; 4],
     ) -> Result<(), Diagnostic> {
         let fragment = [
             self.infos.buffer()?,
@@ -2052,7 +2127,8 @@ impl<'d> Renderer3d<'d> {
         let materials = self.materials.buffer()?;
         let quads;
         let one;
-        // eye x and z, farthest column, material count; first quad (bits)
+        // eye x and z, farthest column, material count; first quad (bits), 1 = caster alpha in
+        // the quads (bits)
         let mut params: GridParams = [0.0; 8];
         let (program, storage, vertices): (_, &[BufferRef<'_>], _) = match *d {
             ShadowDraw::Chunk {
@@ -2078,6 +2154,7 @@ impl<'d> Renderer3d<'d> {
                 quads = [self.casters.buffer()?, materials];
                 params[2] = f32::INFINITY;
                 params[4] = f32::from_bits(first);
+                params[5] = f32::from_bits(1);
                 (SHADOW_QUADS, &quads, vertices)
             }
             ShadowDraw::Mesh {
@@ -2117,6 +2194,7 @@ impl<'d> Renderer3d<'d> {
                 },
                 fragment: StageBindings {
                     storage_buffers: &fragment,
+                    uniforms: &[bytemuck::cast_slice(&anchor)],
                     ..Default::default()
                 },
             },

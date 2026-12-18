@@ -1,5 +1,5 @@
 // Meshes into the sun shadow map (3D-3 C2): the resolved texture and scroll offset of the draw, repeated, as the
-// CPU's draw_tris records its casters.
+// CPU's draw_tris records its casters, with the caster alpha of the draw (C4).
 #include "scene3d_shadow.hlsli"
 #include "storage.hlsli"
 
@@ -13,7 +13,7 @@ STORAGE_BUFFER(MeshVertex, Vertices, t0, space0);
 
 cbuffer MeshDraw : register(b1, space1)
 {
-    float4 Draw; // du, dv, light, texture id (bits)
+    float4 Draw; // du, dv, caster alpha, texture id (bits)
 };
 
 ShadowOut main(uint vertexId : SV_VertexID)
@@ -26,5 +26,6 @@ ShadowOut main(uint vertexId : SV_VertexID)
     float depth;
     o.position = SunClip(v.a.xyz, depth);
     o.depth = depth;
+    o.alpha = Draw.z;
     return o;
 }

@@ -120,11 +120,14 @@ impl ParityBudget {
     /// The GPU 3D light (`knorke-render3d`, plan 3D-3) against the CPU light. Measured for light
     /// without shadows (3D-3 C1) on the RX 6700 XT, Vulkan and D3D12 (2026-12-18) over two lit
     /// goldens and the twelve lit views of `gpu_scene3d_parity.rs`: at most 0.32 % of the pixels
-    /// above 2, the texel-edge pixels of `RASTER3D`; the light itself adds none. Tolerance 2,
-    /// 4000 ppm (0.4 %), no hard limit below 255; shadows, fog and the look pass measure again.
+    /// above 2, the texel-edge pixels of `RASTER3D`; the light itself adds none. Hard shadows
+    /// (C2, C3) stayed within 0.36 %. Soft shadows (C4: nine lookups per pixel, each can land on
+    /// the other side of a texel edge) reach 0.42 % (67 pixels, look_up_turn with soft edges and
+    /// light levels). Tolerance 2, 5000 ppm (0.5 %), no hard limit below 255; fog and the look
+    /// pass measure again.
     pub const LIT3D: Self = Self {
         tolerance: 2,
-        max_outlier_ppm: 4000,
+        max_outlier_ppm: 5000,
         hard_limit: 255,
     };
 }

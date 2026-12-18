@@ -4694,7 +4694,86 @@ mod gpu_goldens {
             W,
             torch_shot(None, 0.1, [4.5, 1.0, 4.1], true),
         ));
+        // soft shadows and stippled see-through casters (3D-3 C4), as `soft_sun_shadow`,
+        // `point_soft_is_separate` and light_gaps.rs draw them
+        v.push(sun(
+            "soft_sun_shadow",
+            courtyard(true),
+            soft_options(0.2),
+            [0.5, -0.45, 1.0],
+            0.3,
+            yard,
+            None,
+        ));
+        let mut s = courtyard(true);
+        s.renderer.options = Options {
+            point_shadow_soft: 0.2,
+            ..lit_options()
+        };
+        s.renderer.set_ambient(Srgba8::rgb(0x80, 0x90, 0xb0), 0.1);
+        s.renderer.create_light(torch([4.0, 1.2, 3.0], true));
+        v.push(("soft_torch_shadow", W, vec![shot(s, false, yard, 0.0)]));
+        // light_gaps.rs lights its yard with a white sun
+        let white_sun = |s, sprite| {
+            let dir = [0.5, -0.45, 1.0];
+            let mut shot = lit(s, lit_options(), dir, 0.3, yard, sprite, 0.0);
+            shot.r.set_sun(Some(common::sun(dir, Srgba8::WHITE)));
+            vec![shot]
+        };
+        v.push(("stipple_glass_wall", W, white_sun(glass_yard(0.5), None)));
+        let mut s = glass_yard(0.0);
+        let t = s
+            .renderer
+            .add_texture(Texture::from_rgba(1, 1, &[200, 220, 255, 255]).unwrap());
+        let ghost = Sprite {
+            position: Vec3::new(4.5, 0.0, 4.6),
+            width: 1.2,
+            height: 1.6,
+            alpha: 0.5,
+            blend: BLEND_ALPHA,
+            ..yard_figure(t)
+        };
+        v.push(("stipple_ghost_sprite", W, white_sun(s, Some(ghost))));
+        // the billboard beside a shadowing torch at night (C3)
+        let mut s = courtyard(false);
+        s.renderer.options = lit_options();
+        s.renderer.set_ambient(Srgba8::rgb(0x80, 0x90, 0xb0), 0.15);
+        s.renderer.create_light(torch([5.3, 0.8, 5.5], true));
+        let t = s
+            .renderer
+            .add_texture(Texture::from_rgba(1, 1, &[200, 200, 200, 255]).unwrap());
+        let night = Camera {
+            position: Vec3::new(4.5, 0.8, 8.0),
+            pitch: -0.1,
+            ..yard
+        };
+        let mut bb = shot(s, false, night, 0.0);
+        bb.list.push(DrawItem::Sprite(Sprite {
+            position: Vec3::new(4.5, 0.0, 5.5),
+            width: 0.6,
+            height: 1.4,
+            ..yard_figure(t)
+        }));
+        v.push(("gap_torch_billboard", W, vec![bb]));
         v
+    }
+
+    /// The yard of light_gaps.rs `stipple_yard`: the wall along z = 4 flat white with `alpha`.
+    fn glass_yard(alpha: f32) -> common::Scene {
+        let mut s = courtyard(false);
+        let white = s
+            .renderer
+            .add_texture(Texture::from_rgba(1, 1, &[230, 230, 230, 255]).unwrap());
+        for x in 3..6 {
+            for (z, side) in [(4, grid::NORTH), (3, grid::SOUTH)] {
+                s.grid.cell_mut(x, z).unwrap().walls[side] = Wall {
+                    texture: white,
+                    alpha,
+                    ..Wall::default()
+                };
+            }
+        }
+        s
     }
 
     /// The grid of `s` lit by the sun along `dir` with `ambient`, as `render_lit` draws it.
@@ -4719,7 +4798,7 @@ mod gpu_goldens {
     }
 
     /// The goldens lit by the GPU light, compared under `ParityBudget::LIT3D`.
-    const LIT: [&str; 16] = [
+    const LIT: [&str; 21] = [
         "party_light_no_shadow",
         "campfire_sparks_smoke",
         "sun_wall_shadow",
@@ -4736,6 +4815,11 @@ mod gpu_goldens {
         "torch_corridor",
         "torch_in_sun_shadow",
         "torch_on_wall_no_acne",
+        "soft_sun_shadow",
+        "soft_torch_shadow",
+        "stipple_glass_wall",
+        "stipple_ghost_sprite",
+        "gap_torch_billboard",
     ];
 
     /// `g` into the scene of `r` and a list drawing it.
