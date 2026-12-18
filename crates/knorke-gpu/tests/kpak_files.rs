@@ -77,9 +77,18 @@ fn full_packs(format: ShaderFormat) -> Option<ShaderPacks> {
 }
 
 fn r(samplers: u16, storage_buffers: u16, uniform_buffers: u16) -> Reflection {
+    rt(samplers, 0, storage_buffers, uniform_buffers)
+}
+
+fn rt(
+    samplers: u16,
+    storage_textures: u16,
+    storage_buffers: u16,
+    uniform_buffers: u16,
+) -> Reflection {
     Reflection {
         samplers,
-        storage_textures: 0,
+        storage_textures,
         storage_buffers,
         uniform_buffers,
     }
@@ -113,16 +122,24 @@ fn reflection_counts_match_the_shader_contracts() {
     // 3D scene (knorke-render3d): quads or vertices, material table; view and draw uniforms
     check("scene3d_grid.vert", V, r(0, 2, 2));
     check("scene3d_mesh.vert", V, r(0, 1, 2));
-    // texture table, texel pool, sRGB decode table; texture LOD uniform
-    check("scene3d_surface.frag", F, r(0, 3, 1));
+    // sun shadow map, point shadow atlas; texture table, texel pool, sRGB decode table;
+    // draw (texture LOD), light and look uniforms
+    check("scene3d_surface.frag", F, rt(0, 2, 3, 3));
     check("scene3d_backdrop.vert", V, r(0, 0, 0));
-    // the pool's three buffers and the layers; right, up, forward, projection, background
-    check("scene3d_backdrop.frag", F, r(0, 4, 1));
+    // the pool's three buffers and the layers; right, up, forward, projection, background; look
+    check("scene3d_backdrop.frag", F, r(0, 4, 2));
     check("scene3d_particle.vert", V, r(0, 1, 2)); // particles; view, first particle
-    check("scene3d_particle.frag", F, r(0, 3, 0));
-    // transparency: the pool's three buffers; blend uniform (alpha, mode, texture LOD) or none for particles
-    check("scene3d_blend.frag", F, r(0, 3, 1));
-    check("scene3d_particle_blend.frag", F, r(0, 3, 0));
+    check("scene3d_particle.frag", F, r(0, 3, 1)); // the pool's three buffers; look
+    // transparency: as the surface, with the blend uniform (alpha, mode, texture LOD)
+    check("scene3d_blend.frag", F, rt(0, 2, 3, 3));
+    check("scene3d_particle_blend.frag", F, r(0, 3, 1));
+    // look pass: picture and surface target; palette; pixel uniform
+    check("scene3d_look.frag", F, rt(0, 2, 1, 1));
+    // shadow casters: quads or vertices, material table; sun box and draw uniforms
+    check("scene3d_shadow_grid.vert", V, r(0, 2, 2));
+    check("scene3d_shadow_mesh.vert", V, r(0, 1, 2));
+    check("scene3d_shadow.frag", F, r(0, 3, 1)); // the pool's three buffers; stipple
+    check("scene3d_shadow_clear.frag", F, r(0, 0, 0));
     // bloom
     for n in ["bloom_prefilter.frag", "bloom_down.frag", "bloom_up.frag"] {
         check(n, F, r(1, 0, 1));
@@ -170,8 +187,11 @@ fn reflection_counts_match_the_shader_contracts() {
         "medium_polar",
         "medium_sun",
     ];
-    for p in pack.iter() {
+    // Only the 3D programs above read textures as storage; the 2D ones use samplers.
+    for p in pack.iter().filter(|p| !p.name.starts_with("scene3d")) {
         assert_eq!(p.reflection.storage_textures, 0, "{}", p.name);
+    }
+    for p in pack.iter() {
         assert!(!dropped.iter().any(|d| p.name.starts_with(d)), "{}", p.name);
     }
 }

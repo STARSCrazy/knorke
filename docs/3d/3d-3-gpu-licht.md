@@ -1,6 +1,6 @@
 # Schritt 3D-3: GPU-Licht in `knorke-render3d`
 
-Stand: 2026-12-18 (E1–E5 entschieden nach den Empfehlungen, Manuel 2026-12-18; ADR 0021 Schnitt 3D-3; C0 bis C6 erledigt, C7 offen) · Bezug: ADR 0021, ADR 0013, ADR 0014, ADR 0002, `docs/3d/3d-2-gpu-raster.md`, Plan 17.14
+Stand: 2026-12-18 (E1–E5 entschieden nach den Empfehlungen, Manuel 2026-12-18; ADR 0021 Schnitt 3D-3; C0 bis C6 erledigt, C7 vertagt; volle Abnahme 2026-12-18) · Bezug: ADR 0021, ADR 0013, ADR 0014, ADR 0002, `docs/3d/3d-2-gpu-raster.md`, Plan 17.14
 
 ## Befunde
 
@@ -125,7 +125,7 @@ ADR 0021 nennt „physikalisch plausible Materialien“. Die CPU hat keine.
 | C4 | Weiche Schatten (3×3 gestuft) und Stipple-Schatten |
 | C5 | Nebel, Himmel, Grading, Backdrop-Tönung |
 | C6 | Look-Pass: Konturen, Palette, Dither; `LIT3D` gemessen, ganzer Golden-Satz auf der GPU, Doku |
-| C7 | Materialien (Rauheit, Metall), standardmäßig aus; eigener Test |
+| C7 | Materialien (Rauheit, Metall), standardmäßig aus; eigener Test – vertagt 2026-12-18, bis ein Spiel Glanz, Rauheit oder Metall braucht (ADR 0040, ADR 0021 Schnitt 3D-3) |
 
 ## Nicht in 3D-3
 
@@ -295,8 +295,8 @@ ADR 0021 nennt „physikalisch plausible Materialien“. Die CPU hat keine.
   - **`ParityBudget::LIT3D`** bleibt bei Toleranz 2 und 5000 ppm. Gemessen sind höchstens 0,35 %. Weil die Palette ganze Farbindizes kippen kann, bleibt das Budget, statt auf 4000 ppm zurückzugehen.
   - **Ohne Allokation:** `no_alloc_render3d` zeichnet jetzt mit Palette, Dither, Konturen und einem `DrawItem::Particle`, also mit eigenem Bild, Flächenziel, zwei Szenen-Pässen und Look-Pass. Der eingeschwungene Frame alloziert nichts.
   - **Kosten** wurden nicht gemessen.
-- **Offen für C7:** Materialien (Rauheit, Metall), standardmäßig aus, mit eigenem Test (E5). Sie gehören in `SurfaceLight` und brauchen eine Materialangabe je Fläche. Die Materialtabelle und die Mesh-Draws haben dafür noch keine Felder.
-- **Nächster Schritt:** C7 – Materialien.
+- **C7 vertagt** (Manuel, 2026-12-18): Die CPU hat keine Materialien, also gibt es kein Vergleichsbild, und kein Spiel braucht sie. Wenn eines sie braucht: Materialien (Rauheit, Metall), standardmäßig aus, mit eigenem Test (E5). Sie gehören in `SurfaceLight` und brauchen eine Materialangabe je Fläche. Die Materialtabelle und die Mesh-Draws haben dafür noch keine Felder.
+- **Nächster Schritt:** 3D-3 ist abgeschlossen. Weiter mit 3D-5 oder einem Spiel, das das GPU-Licht nutzt (Plan 17.14, 17.19).
 
 ## Zusammenfassung C0–C6
 
@@ -310,4 +310,6 @@ ADR 0021 nennt „physikalisch plausible Materialien“. Die CPU hat keine.
 | C5 | Nebel, Himmelsverlauf, Himmelstönung, Grading (pro Fragment), `Look` in `knorke-scene3d` |
 | C6 | Look-Pass mit Palette, Dither und Konturen, altes Richtungslicht, `Palette` in `knorke-scene3d`, `DrawItem::Particle`; alle 55 Goldens auf der GPU |
 
-Gemessen auf RX 6700 XT, Vulkan und D3D12 gleich: alle Goldens höchstens 0,18 % Ausreißer über ±2, die Vergleichsszene mit Licht, Schatten und Look höchstens 0,35 %. `LIT3D` = Toleranz 2, 5000 ppm. Der eingeschwungene Frame alloziert nichts. Offen ist C7 (Materialien).
+Gemessen auf RX 6700 XT, Vulkan und D3D12 gleich: alle Goldens höchstens 0,18 % Ausreißer über ±2, die Vergleichsszene mit Licht, Schatten und Look höchstens 0,35 %. `LIT3D` = Toleranz 2, 5000 ppm. Der eingeschwungene Frame alloziert nichts. C7 (Materialien) ist vertagt.
+
+**Volle Abnahme** (RX 6700 XT, Windows 11, 2026-12-18): `xtask shaders`, `fmt`, `clippy --all-features` ohne Warnung, `deps` und `standalone` grün. `test --all-features` mit `KNORKE_REQUIRE_GPU=1` in Debug und Release je 2157 Tests, `--no-default-features` 1919 Tests. Ein Test fiel in allen drei Läufen aus: `reflection_counts_match_the_shader_contracts` in `knorke-gpu` kannte die Licht-Eingänge der 3D-Shader noch nicht (Schattenkarten, Look-Pass, Licht- und Look-Uniforms). Er prüft nur mit frischen Shader-Paketen und fiel deshalb in den Schritt-Prüfungen nicht auf. Er ist nachgezogen und grün, alle übrigen Tests liefen grün. Dauer: Debug 25 min, Release 44 min, ohne Features 13 min.
