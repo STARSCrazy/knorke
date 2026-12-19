@@ -22,6 +22,7 @@
 //! machine-gun effect ([`Play::limit`]), a filter per bus for underwater, radio or stunned
 //! ([`Command::Filter`]) and a bus that ducks under another one by itself ([`Command::Duck`]).
 
+pub mod acoustics;
 mod bus;
 pub mod chip;
 mod echo;

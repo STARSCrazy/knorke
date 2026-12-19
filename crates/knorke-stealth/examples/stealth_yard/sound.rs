@@ -6,12 +6,17 @@
 //! its alarm and the catch come from where the guard stands. The clips are files the scene
 //! names (`assets.rs`); they were rendered once from noise and the retro synthesizer
 //! (`knorke_audio::chip`, NES alarm, C64 catch).
+//!
+//! The walls shape the sound (`knorke_audio::acoustics`): rays through the yard give the
+//! intruder's room echo, and a guard's sound counts the walls in between or the cheaper way
+//! round them.
 
 use knorke_assets::Sound as File;
+use knorke_host::audio::acoustics::{self, Material, Rays, Walls};
 use knorke_host::audio::{Bus, Clip, Command, Config, Listener, Output, Play, SoundId, VoiceId};
 use knorke_integration::prelude::Cell;
-use knorke_math::{At, Vec2, World2};
-use knorke_stealth::{Beat, CAUGHT, Event, GuardId, Sim};
+use knorke_math::{At, GridFrame, IVec2, Tile, Vec2, World2};
+use knorke_stealth::{Beat, CAUGHT, Event, GuardId, Sim, World};
 use knorke_types::EventCursor;
 
 const RATE: u32 = 48_000;
@@ -22,6 +27,29 @@ const ALARM: SoundId = SoundId(2);
 const CATCH: SoundId = SoundId(3);
 /// The looping wind keeps its voice; one-shots count up from the next one.
 const WIND_VOICE: VoiceId = VoiceId(0);
+/// World point `(x, y)` is the centre of cell `(x, y)` (see [`at`]).
+const FRAME: GridFrame = GridFrame::square(Vec2::new(-0.5, -0.5), 1.0);
+/// A yard cell is about a stride wide.
+const RAYS: Rays = Rays {
+    count: 48,
+    bounces: 3,
+    reach: 24.0,
+    cell_m: 1.5,
+    merge_ms: 3.0,
+    keep: 6,
+};
+
+/// The yard's walls as the rays see them: stone; outside the yard is open air.
+struct Stone<'a>(&'a World);
+
+impl Walls for Stone<'_> {
+    fn material(&self, cell: At<Tile, IVec2>) -> Option<Material> {
+        let IVec2 { x, y } = cell.value;
+        let (w, h) = self.0.size();
+        let inside = (0..w).contains(&x) && (0..h).contains(&y);
+        (inside && !self.0.open(Cell::new(x, y, 0))).then_some(Material::STONE)
+    }
+}
 
 /// What the sound side remembers between frames.
 pub(crate) struct Sound {
@@ -92,9 +120,17 @@ impl Sound {
                 // The yard is y-down: north is -y, so the right of north is +x.
                 forward: Vec2::new(0.0, -1.0),
                 right: Vec2::new(1.0, 0.0),
-                ..Listener::default()
+                room: acoustics::room(
+                    &Stone(&sim.world),
+                    &FRAME,
+                    &Listener {
+                        at: at(self.intruder),
+                        ..Listener::default()
+                    },
+                    &RAYS,
+                ),
             }));
-            self.one_shot(STEP, None, 0.35, 1.0);
+            self.one_shot(sim, STEP, None, 0.35, 1.0);
         }
         for (h, g) in actors.guards.iter() {
             let Some(known) = self.guards.iter_mut().find(|k| k.0 == h) else {
@@ -102,7 +138,7 @@ impl Sound {
             };
             if known.1 != g.cell {
                 known.1 = g.cell;
-                self.one_shot(STEP, Some(g.cell), 0.6, 0.8);
+                self.one_shot(sim, STEP, Some(g.cell), 0.6, 0.8);
             }
         }
         // A cursor that fell behind retired events just skips them: missing a beep is fine.
@@ -111,26 +147,29 @@ impl Sound {
             match *e {
                 Event::Spotted { guard, .. } => {
                     let cell = actors.guards.get(guard).map(|g| g.cell);
-                    self.one_shot(ALARM, cell, 0.7, 1.0);
+                    self.one_shot(sim, ALARM, cell, 0.7, 1.0);
                 }
                 Event::State { guard, to, .. } if to == CAUGHT => {
                     let cell = actors.guards.get(guard).map(|g| g.cell);
-                    self.one_shot(CATCH, cell, 0.9, 1.0);
+                    self.one_shot(sim, CATCH, cell, 0.9, 1.0);
                 }
                 Event::State { .. } => {}
                 Event::Heist { beat, at } => match beat {
-                    Beat::Dash => self.one_shot(STEP, None, 0.6, 1.65),
-                    Beat::Pulse => self.one_shot(ALARM, None, 0.42, 0.73),
-                    Beat::Strike => self.one_shot(STEP, Some(at), 0.8, 0.57),
-                    Beat::Damage => self.one_shot(CATCH, None, 0.8, 0.9),
-                    Beat::Core => self.one_shot(ALARM, None, 0.82, 0.84),
-                    Beat::Escape => self.one_shot(ALARM, None, 0.55, 1.44),
+                    Beat::Dash => self.one_shot(sim, STEP, None, 0.6, 1.65),
+                    Beat::Pulse => self.one_shot(sim, ALARM, None, 0.42, 0.73),
+                    Beat::Strike => self.one_shot(sim, STEP, Some(at), 0.8, 0.57),
+                    Beat::Damage => self.one_shot(sim, CATCH, None, 0.8, 0.9),
+                    Beat::Core => self.one_shot(sim, ALARM, None, 0.82, 0.84),
+                    Beat::Escape => self.one_shot(sim, ALARM, None, 0.55, 1.44),
                 },
             }
         }
     }
 
-    fn one_shot(&mut self, sound: SoundId, from: Option<Cell>, gain: f32, pitch: f32) {
+    fn one_shot(&mut self, sim: &Sim, sound: SoundId, from: Option<Cell>, gain: f32, pitch: f32) {
+        let walls = from.map_or(0.0, |c| {
+            acoustics::walls(&Stone(&sim.world), &FRAME, at(c), at(self.intruder), &RAYS)
+        });
         let voice = VoiceId(self.next_voice);
         self.next_voice = self.next_voice.wrapping_add(1).max(1);
         self.send(Command::Play {
@@ -141,6 +180,7 @@ impl Sound {
                 gain,
                 pitch,
                 at: from.map(at),
+                walls,
                 priority: 100,
                 limit: 4,
                 ..Play::default()
