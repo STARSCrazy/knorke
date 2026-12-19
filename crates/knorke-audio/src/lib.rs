@@ -295,6 +295,9 @@ pub struct Room {
     pub level: f32,
     /// Left, right and late tap in milliseconds (each below 150).
     pub taps_ms: [u16; 3],
+    /// How long the room rings: share of the echo fed back every 67 ms, `0..=0.7`
+    /// (0.16 in the fixed rooms; hard walls more, soft ones less).
+    pub ring: f32,
 }
 
 impl Room {
@@ -302,21 +305,25 @@ impl Room {
     pub const NONE: Self = Self {
         level: 0.0,
         taps_ms: [0; 3],
+        ring: 0.0,
     };
     /// Small wooden room.
     pub const SMALL: Self = Self {
         level: 0.10,
         taps_ms: [13, 22, 34],
+        ring: 0.16,
     };
     /// Stone hall, masonry.
     pub const STONE: Self = Self {
         level: 0.17,
         taps_ms: [19, 32, 56],
+        ring: 0.16,
     };
     /// Cave.
     pub const CAVE: Self = Self {
         level: 0.22,
         taps_ms: [31, 54, 88],
+        ring: 0.16,
     };
 }
 

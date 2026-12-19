@@ -7,6 +7,8 @@ use crate::ramp::Ramp;
 const FEEDBACK_MS: u32 = 67;
 /// Longest tap a [`Room`] may use in milliseconds.
 const MAX_TAP_MS: u32 = 150;
+/// Highest [`Room::ring`]; more would build up instead of fading.
+const MAX_RING: f32 = 0.7;
 /// Fade between rooms in milliseconds.
 const FADE_MS: u32 = 50;
 
@@ -17,6 +19,8 @@ pub(crate) struct Echo {
     pos: usize,
     taps: [usize; 3],
     feedback: usize,
+    /// Share fed back from the feedback tap: how long the room rings.
+    ring: f32,
     input: f32,
     level: Ramp,
     next: Option<Room>,
@@ -33,6 +37,7 @@ impl Echo {
             pos: 0,
             taps: [0; 3],
             feedback: (rate * FEEDBACK_MS / 1000) as usize,
+            ring: 0.0,
             input: 0.0,
             level: Ramp::at(0.0),
             next: None,
@@ -61,6 +66,7 @@ impl Echo {
             self.taps = room
                 .taps_ms
                 .map(|t| self.frames(u32::from(t).min(MAX_TAP_MS)));
+            self.ring = room.ring.clamp(0.0, MAX_RING);
             self.level.to(room.level, self.frames(FADE_MS) as u32);
             self.next = None;
         }
@@ -80,7 +86,7 @@ impl Echo {
         let (pos, mask) = (self.pos, self.line.len() - 1);
         let tap = |line: &[f32], d: usize| line[pos.wrapping_sub(d) & mask];
         self.input += (send - self.input) * 0.18;
-        self.line[pos] = self.input + 0.16 * tap(&self.line, self.feedback);
+        self.line[pos] = self.input + self.ring * tap(&self.line, self.feedback);
         let level = self.level.next();
         let late = 0.40 * tap(&self.line, self.taps[2]);
         self.pos = (pos + 1) & mask;

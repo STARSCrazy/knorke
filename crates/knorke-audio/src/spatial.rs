@@ -45,6 +45,11 @@ pub(crate) fn unplaced(pan: f32) -> Ears {
     }
 }
 
+/// Level loss per wall, natural log: `exp(-1.15)` is -10 dB.
+const WALL_LOSS: f32 = 1.15;
+/// Brightness loss per wall, on top of distance.
+const WALL_DULL: f32 = 1.5;
+
 /// Largest ear delay, 0.65 ms (head width).
 const EAR_DELAY_S: f32 = 0.000_65;
 
@@ -69,8 +74,11 @@ pub(crate) fn placed(
     let pan = rel.dot(listener.right) / norm;
     let rear = det::max(0.0, -rel.dot(listener.forward) / norm);
     let walls = det::max(walls, 0.0);
-    let level = 1.0 / ((1.0 + cfg.rolloff * steps) * (1.0 + 0.6 * walls));
-    let bright = 1.0 / (1.0 + cfg.air * steps + 5.0 * walls + 0.55 * rear);
+    // A stone wall takes 10 dB and the highs above about 1 kHz, two take 20 dB (measured in
+    // the ray-traced audio devlog, Plan 17.6). Walls multiply onto distance, or a far sound,
+    // already dull from the air, would hardly change behind a wall.
+    let level = det::exp(-WALL_LOSS * walls) / (1.0 + cfg.rolloff * steps);
+    let bright = 1.0 / ((1.0 + cfg.air * steps + 0.55 * rear) * (1.0 + WALL_DULL * walls));
     let g = pan_gains(pan);
     let mut ears = Ears {
         gain: [g[0] * level, g[1] * level],

@@ -40,14 +40,14 @@ const HALL: &[&str] = &[
 type Scene = (&'static str, &'static [&'static str], [f32; 2], [f32; 2]);
 
 const SCENES: &[Scene] = &[
-    ("1_offen", &[], [2.5, 3.5], [8.5, 3.5]),
+    ("1_offen", &[], [2.5, 3.5], [6.5, 3.5]),
     (
         "2_kleiner_holzraum",
         &["wwwwwww", "w.....w", "w.....w", "w.....w", "wwwwwww"],
         [1.5, 2.5],
         [5.5, 2.5],
     ),
-    ("3_steinhalle", HALL, [2.5, 3.5], [8.5, 3.5]),
+    ("3_steinhalle", HALL, [2.5, 3.5], [6.5, 3.5]),
     (
         "4_metallraum",
         &["mmmmmmm", "m.....m", "m.....m", "m.....m", "mmmmmmm"],
@@ -58,85 +58,107 @@ const SCENES: &[Scene] = &[
         "5_hinter_steinwand",
         &[
             "############",
-            "#....#.....#",
-            "#....#.....#",
-            "#....#.....#",
-            "#....#.....#",
-            "#....#.....#",
+            "#...#......#",
+            "#...#......#",
+            "#...#......#",
+            "#...#......#",
+            "#...#......#",
             "############",
         ],
         [2.5, 3.5],
-        [8.5, 3.5],
+        [6.5, 3.5],
     ),
     (
         "6_hinter_zwei_steinwaenden",
         &[
             "############",
-            "#....##....#",
-            "#....##....#",
-            "#....##....#",
-            "#....##....#",
-            "#....##....#",
+            "#...##.....#",
+            "#...##.....#",
+            "#...##.....#",
+            "#...##.....#",
+            "#...##.....#",
             "############",
         ],
         [2.5, 3.5],
-        [8.5, 3.5],
+        [6.5, 3.5],
     ),
     (
         "7_hinter_metallwand",
         &[
             "############",
-            "#....m.....#",
-            "#....m.....#",
-            "#....m.....#",
-            "#....m.....#",
-            "#....m.....#",
+            "#...m......#",
+            "#...m......#",
+            "#...m......#",
+            "#...m......#",
+            "#...m......#",
             "############",
         ],
         [2.5, 3.5],
-        [8.5, 3.5],
+        [6.5, 3.5],
     ),
     (
         "8_um_die_ecke",
         &[
             "############",
             "#..........#",
-            "#....###...#",
-            "#....###...#",
-            "#....###...#",
+            "#...##.....#",
+            "#...##.....#",
+            "#...##.....#",
             "#..........#",
             "############",
         ],
         [2.5, 3.5],
-        [8.5, 3.5],
+        [6.5, 3.5],
     ),
 ];
 
-/// A thump: low sine with a short noise click, 0.3 s.
-fn thump() -> Vec<f32> {
+/// A clap: a burst of noise with a bright click, 0.25 s. Bright on purpose: walls take the
+/// highs, so a dark sound would hide what they do.
+fn clap() -> Vec<f32> {
     let mut seed = 0x9E37_79B9_u32;
-    (0..RATE * 3 / 10)
+    (0..RATE / 4)
         .map(|i| {
             let t = i as f32 / RATE as f32;
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             let noise = (seed >> 8) as f32 / (1 << 23) as f32 - 1.0;
-            let body = knorke_math::det::sin(t * 110.0 * core::f32::consts::TAU);
-            let env = knorke_math::det::exp(-t * 14.0);
-            (0.7 * body + 0.5 * noise * knorke_math::det::exp(-t * 60.0)) * env
+            let ping = knorke_math::det::sin(t * 1_760.0 * core::f32::consts::TAU);
+            0.8 * noise * knorke_math::det::exp(-t * 45.0)
+                + 0.3 * ping * knorke_math::det::exp(-t * 25.0)
         })
         .collect()
+}
+
+/// Level of the first clap, its share of highs and the echo tail after it, all in dB.
+fn measure(out: &[f32]) -> (f32, f32, f32) {
+    let mono: Vec<f32> = out.chunks(2).map(|f| 0.5 * (f[0] + f[1])).collect();
+    let (start, dry, end) = (
+        RATE as usize / 10,
+        RATE as usize * 22 / 100,
+        RATE as usize * 75 / 100,
+    );
+    let energy = |s: &[f32]| s.iter().map(|x| x * x).sum::<f32>();
+    let hit = &mono[start..dry];
+    let diff: f32 = hit.windows(2).map(|w| (w[1] - w[0]) * (w[1] - w[0])).sum();
+    let db = |x: f32| 10.0 * knorke_math::det::log10(x + 1e-12);
+    (
+        db(energy(hit) / hit.len() as f32),
+        db(diff / energy(hit)),
+        db(energy(&mono[dry..end]) / energy(hit)),
+    )
 }
 
 fn main() -> std::io::Result<()> {
     let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/ray_rooms");
     std::fs::create_dir_all(&dir)?;
-    let sound = thump();
+    let sound = clap();
     let sounds = [Pcm {
         samples: &sound,
         rate: RATE,
         stereo: false,
     }];
     let (frame, rays) = (GridFrame::UNIT, Rays::default());
+    let mut all = Vec::new();
+    println!("scene                          level  highs   tail  walls  room");
     for &(name, rows, l, s) in SCENES {
         let map = Map(rows);
         let at = |p: [f32; 2]| At::new(Vec2::new(p[0], p[1]));
@@ -146,7 +168,6 @@ fn main() -> std::io::Result<()> {
         };
         listener.room = acoustics::room(&map, &frame, &listener, &rays);
         let walls = acoustics::walls(&map, &frame, at(s), at(l), &rays);
-        println!("{name}: walls {walls:.2}, {:?}", listener.room);
 
         let mut mixer = Mixer::new(Config {
             rate: RATE,
@@ -167,8 +188,15 @@ fn main() -> std::io::Result<()> {
         }
         let mut out = vec![0.0; RATE as usize * 23 / 10 * 2];
         mixer.render(&sounds[..], &mut out);
+        let (level, highs, tail) = measure(&out);
+        println!(
+            "{name:30} {level:5.1}  {highs:5.1}  {tail:5.1}  {walls:5.2}  {:.2} {:?}",
+            listener.room.level, listener.room.taps_ms
+        );
         write_wav(&dir.join(format!("{name}.wav")), &out)?;
+        all.extend_from_slice(&out);
     }
+    write_wav(&dir.join("0_alle_nacheinander.wav"), &all)?;
     println!("{}", dir.display());
     Ok(())
 }

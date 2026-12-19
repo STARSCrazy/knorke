@@ -115,10 +115,13 @@ const SOUND_M_S: f32 = 343.0;
 /// Extra wall count of a bounce on top of what it loses (a detour is never free).
 const BOUNCE_COST: f32 = 0.25;
 /// Scales the returned share of the fan's sound to a [`Room::level`]: a closed stone room
-/// returns about 1.2 over three bounces and lands near [`Room::STONE`].
-const ROOM_GAIN: f32 = 0.145;
-/// Highest room level the rays may produce (cave level plus a little).
-const MAX_LEVEL: f32 = 0.3;
+/// returns about 1.2 over three bounces and lands at 0.5, well above the fixed
+/// [`Room::STONE`], or the rooms would hardly differ from open air (heard 2026-12-19).
+const ROOM_GAIN: f32 = 0.42;
+/// Scales the returned share per bounce to [`Room::ring`]: stone 0.28, metal 0.57.
+const RING_GAIN: f32 = 0.7;
+/// Highest room level the rays may produce (a closed metal room).
+const MAX_LEVEL: f32 = 1.0;
 /// The echo line holds taps below 150 ms.
 const MAX_TAP_MS: f32 = 149.0;
 /// Step back off a wall face so the next walk starts in the air cell.
@@ -328,6 +331,8 @@ fn to_room(merged: &[Echo], rays: &Rays) -> Room {
     Room {
         level: det::min(sum * ROOM_GAIN, MAX_LEVEL),
         taps_ms: [ms(side(true).delay_ms), ms(side(false).delay_ms), ms(late)],
+        // What came back per bounce: metal rings long, wood hardly.
+        ring: RING_GAIN * sum / f32::from(rays.bounces.max(1)),
     }
 }
 
