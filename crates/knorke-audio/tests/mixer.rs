@@ -1,7 +1,8 @@
 //! Behaviour of the mixer through its public API.
 
 use knorke_audio::{
-    BLOCK, Bus, Command, Config, Duck, Filter, Listener, Mixer, Pcm, Play, Room, SoundId, VoiceId,
+    BLOCK, Bus, Command, Config, Duck, Filter, Listener, Mixer, Muffle, Pcm, Play, Room, SoundId,
+    VoiceId,
 };
 use knorke_math::{At, Vec2};
 
@@ -182,7 +183,7 @@ fn right_is_right_behind_is_duller_walls_are_quieter() {
     );
     let wall = probe(Play {
         at: at(0.0, 2.0),
-        walls: 1.0,
+        walls: Muffle::walls(1.0),
         ..Play::default()
     });
     assert!(wall.0[0] < 0.5 * front.0[0], "{front:?} {wall:?}");
@@ -501,4 +502,46 @@ fn a_bus_ducks_under_another_and_comes_back() {
     });
     let back = *render(&mut m, &sounds, 9600).last().unwrap();
     assert!((back - alone).abs() < 0.002, "{back} vs {alone}");
+}
+
+#[test]
+fn a_source_in_its_own_room_rings_on_after_its_sound() {
+    let data = noise(RATE as usize / 10);
+    let sounds = [mono(&data, RATE)];
+    let hall = Room {
+        level: 0.8,
+        taps_ms: [20, 35, 90],
+        ring: 0.6,
+        bright: 0.4,
+    };
+    let after = |room: Room, source_rooms: usize| {
+        let mut m = Mixer::new(Config {
+            rate: RATE,
+            source_rooms,
+            ..Config::default()
+        });
+        play(
+            &mut m,
+            1,
+            Play {
+                at: at(0.0, 2.0),
+                walls: Muffle::walls(1.0),
+                room,
+                ..Play::default()
+            },
+        );
+        let out = render(&mut m, &sounds, RATE as usize / 2);
+        let tail = energy(&out[RATE as usize * 2 / 5..]).0[0];
+        (tail, m.stats().voices)
+    };
+    let (dry, _) = after(Room::NONE, 4);
+    let (wet, voices) = after(hall, 4);
+    let (no_line, _) = after(hall, 0);
+    assert_eq!(dry, 0.0);
+    assert!(
+        wet > 1e-4,
+        "the hall still rings 0.3 s after the sound: {wet}"
+    );
+    assert_eq!(voices, 1, "the voice waits for its echo");
+    assert_eq!(no_line, 0.0, "without a free echo line the voice plays dry");
 }

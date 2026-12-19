@@ -8,12 +8,15 @@
 //! (`knorke_audio::chip`, NES alarm, C64 catch).
 //!
 //! The walls shape the sound (`knorke_audio::acoustics`): rays through the yard give the
-//! intruder's room echo, and a guard's sound counts the walls in between or the cheaper way
-//! round them.
+//! intruder's room echo, a guard's sound loses what the walls in between or the cheaper way
+//! round them take (lows pass better than highs), and a guard out of sight echoes in its own
+//! part of the yard.
 
 use knorke_assets::Sound as File;
 use knorke_host::audio::acoustics::{self, Material, Rays, Walls};
-use knorke_host::audio::{Bus, Clip, Command, Config, Listener, Output, Play, SoundId, VoiceId};
+use knorke_host::audio::{
+    Bus, Clip, Command, Config, Listener, Muffle, Output, Play, Room, SoundId, VoiceId,
+};
 use knorke_integration::prelude::Cell;
 use knorke_math::{At, GridFrame, IVec2, Tile, Vec2, World2};
 use knorke_stealth::{Beat, CAUGHT, Event, GuardId, Sim, World};
@@ -167,8 +170,12 @@ impl Sound {
     }
 
     fn one_shot(&mut self, sim: &Sim, sound: SoundId, from: Option<Cell>, gain: f32, pitch: f32) {
-        let walls = from.map_or(0.0, |c| {
-            acoustics::walls(&Stone(&sim.world), &FRAME, at(c), at(self.intruder), &RAYS)
+        let (map, ear) = (Stone(&sim.world), at(self.intruder));
+        let (walls, room) = from.map_or((Muffle::NONE, Room::NONE), |c| {
+            (
+                acoustics::walls(&map, &FRAME, at(c), ear, &RAYS),
+                acoustics::source_room(&map, &FRAME, at(c), ear, &RAYS),
+            )
         });
         let voice = VoiceId(self.next_voice);
         self.next_voice = self.next_voice.wrapping_add(1).max(1);
@@ -181,6 +188,7 @@ impl Sound {
                 pitch,
                 at: from.map(at),
                 walls,
+                room,
                 priority: 100,
                 limit: 4,
                 ..Play::default()

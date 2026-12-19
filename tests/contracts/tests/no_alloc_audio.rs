@@ -1,11 +1,13 @@
 //! Contract: after `Mixer::new`, applying commands and rendering allocate nothing – the audio
 //! callback has a hard deadline (ADR 0020, ADR 0006). Covers placed and unplaced voices, voice
 //! replacement, fades, bus ducking, headphones, a room change, delayed starts, the cap per
-//! sound, bus filters and sidechain ducking.
+//! sound, bus filters, sidechain ducking, walls and source rooms.
 //! Own test binary with a single test, so the process-wide allocation counter is not disturbed
 //! by other tests.
 
-use knorke_audio::{Bus, Command, Config, Duck, Filter, Listener, Mixer, Pcm, Play, Room, VoiceId};
+use knorke_audio::{
+    Bus, Command, Config, Duck, Filter, Listener, Mixer, Muffle, Pcm, Play, Room, VoiceId,
+};
 use knorke_contract_tests::counting_alloc::{Counting, allocations};
 use knorke_math::{At, Vec2};
 
@@ -44,7 +46,8 @@ fn mixer_steady_state_allocates_nothing() {
             sound: knorke_audio::SoundId(tick % 2),
             bus: Bus((tick % 3) as u8),
             at: (tick % 2 == 0).then(|| At::new(Vec2::new((tick % 7) as f32 - 3.0, 2.0))),
-            walls: (tick % 3) as f32,
+            walls: Muffle::walls((tick % 3) as f32),
+            room: [Room::NONE, Room::CAVE, Room::STONE][(tick % 3) as usize],
             looped: tick % 5 == 0,
             priority: (tick % 4) as u8,
             fade_in: 100,
@@ -56,6 +59,11 @@ fn mixer_steady_state_allocates_nothing() {
         m.apply(Command::Place {
             voice: id,
             at: At::new(Vec2::new(1.0, (tick % 9) as f32)),
+        });
+        m.apply(Command::Occlude {
+            voice: VoiceId((tick + 3) % 12),
+            walls: Muffle::walls(1.0),
+            room: [Room::STONE, Room::NONE][(tick % 2) as usize],
         });
         m.apply(Command::Stop {
             voice: VoiceId((tick + 6) % 12),

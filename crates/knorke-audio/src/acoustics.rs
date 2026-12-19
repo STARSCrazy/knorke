@@ -1,16 +1,19 @@
 //! Ray-traced acoustics on a grid: what the walls of a map do to a sound (Plan 17.6).
 //!
-//! Two questions, both answered from rays through the cells of a [`GridFrame`]:
+//! Three questions, all answered from rays through the cells of a [`GridFrame`]:
 //!
-//! - [`walls`]: how much wall lies between a source and the listener, as the wall count that
-//!   [`Command::Occlude`](crate::Command::Occlude) and [`Play::walls`](crate::Play::walls) take.
-//!   Every wall cell on the straight line counts with its [`Material::pass`]; a way round the
-//!   wall over up to [`Rays::bounces`] reflections counts instead when it is cheaper ("the line
-//!   goes through, the echoes go round").
+//! - [`walls`]: what the walls between a source and the listener take away, as the
+//!   [`Muffle`] that [`Command::Occlude`](crate::Command::Occlude) and
+//!   [`Play::walls`](crate::Play::walls) take. Every wall cell on the straight line counts
+//!   with its [`Material`]; a way round the wall over up to [`Rays::bounces`] reflections
+//!   counts instead when it loses less, for lows and highs apart: the rumble goes through the
+//!   wall, the crack goes round it.
 //! - [`room`]: the [`Room`] echo at the listener. [`Rays::count`] rays leave the listener in all
 //!   directions and bounce off walls; every bounce point that sees the listener sends an echo
 //!   back. Echoes closer than [`Rays::merge_ms`] are merged, the strongest [`Rays::keep`] remain
-//!   and become the room's left, right and late tap.
+//!   and become the room's left, right and late tap. Hard walls ring longer and brighter.
+//! - [`source_room`]: the same for a source the listener cannot see, for
+//!   [`Play::room`](crate::Play::room).
 //!
 //! Model after an indie devlog on ray-traced audio (YouTube `J7v9CdburZk`): 48 rays, 3 bounces,
 //! merge within 3 ms, keep 6. Below 40 rays the result jumps between neighbouring positions.
@@ -21,43 +24,59 @@
 //! all math deterministic. Call them when the listener or a source moves to another cell, not
 //! per frame.
 
-use crate::{Listener, Room};
+use crate::{Listener, Muffle, Room};
 use knorke_math::{At, GridFrame, IVec2, Tile, Vec2, World2, det};
 
-/// What a wall cell is made of.
+/// What a wall cell is made of. Loss values are per cell; game values, louder than real walls
+/// (masonry takes 40 dB and more), so a sound next door stays audible.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Material {
-    /// Wall count of one cell when sound goes straight through it (stone = 1).
-    pub pass: f32,
+    /// Loss of the lows (below about 500 Hz) through one cell, in dB.
+    pub low_db: f32,
+    /// Loss of the highs through one cell, in dB.
+    pub high_db: f32,
     /// Share of the sound a bounce off this material keeps, `0..=1`.
     pub reflect: f32,
+    /// Share of the highs a bounce keeps on top of [`reflect`](Self::reflect), `0..=1`: how
+    /// bright a room of it rings.
+    pub bright: f32,
 }
 
 impl Material {
-    /// Masonry: the reference wall.
+    /// Masonry: the reference wall. The lows come through, the highs hardly.
     pub const STONE: Self = Self {
-        pass: 1.0,
+        low_db: 5.0,
+        high_db: 20.0,
         reflect: 0.6,
+        bright: 0.5,
     };
     /// Concrete: lets less through, reflects more.
     pub const CONCRETE: Self = Self {
-        pass: 1.4,
+        low_db: 8.0,
+        high_db: 28.0,
         reflect: 0.7,
+        bright: 0.55,
     };
-    /// Wood: thin and soft.
+    /// Wood: thin and soft; booms through, rings dull.
     pub const WOOD: Self = Self {
-        pass: 0.5,
+        low_db: 2.0,
+        high_db: 12.0,
         reflect: 0.35,
+        bright: 0.3,
     };
-    /// Metal plate: lets a fair share through and rings back almost everything.
+    /// Metal plate: tinny, lets a fair share of the highs through and rings back bright.
     pub const METAL: Self = Self {
-        pass: 0.6,
+        low_db: 4.0,
+        high_db: 9.0,
         reflect: 0.9,
+        bright: 0.9,
     };
     /// Glass: thin, hard.
     pub const GLASS: Self = Self {
-        pass: 0.3,
+        low_db: 3.0,
+        high_db: 6.0,
         reflect: 0.8,
+        bright: 0.85,
     };
 }
 
@@ -112,14 +131,17 @@ pub const MAX_KEEP: usize = 8;
 
 /// Speed of sound in air, metres per second.
 const SOUND_M_S: f32 = 343.0;
-/// Extra wall count of a bounce on top of what it loses (a detour is never free).
-const BOUNCE_COST: f32 = 0.25;
+/// Extra loss of a bounce in dB on top of what the material keeps (a detour is never free).
+const BOUNCE_DB: f32 = 2.0;
 /// Scales the returned share of the fan's sound to a [`Room::level`]: a closed stone room
 /// returns about 1.2 over three bounces and lands at 0.5, well above the fixed
 /// [`Room::STONE`], or the rooms would hardly differ from open air (heard 2026-12-19).
 const ROOM_GAIN: f32 = 0.42;
 /// Scales the returned share per bounce to [`Room::ring`]: stone 0.28, metal 0.57.
 const RING_GAIN: f32 = 0.7;
+/// Scales the returned highs to [`Room::bright`]: a stone room lands near the fixed rooms'
+/// 0.18, metal near 0.4, wood near 0.05.
+const BRIGHT_GAIN: f32 = 0.5;
 /// Highest room level the rays may produce (a closed metal room).
 const MAX_LEVEL: f32 = 1.0;
 /// The echo line holds taps below 150 ms.
@@ -134,30 +156,52 @@ struct Echo {
     /// Where it comes from: -1 left, 1 right.
     side: f32,
     gain: f32,
+    /// Share of highs left after its bounces.
+    bright: f32,
 }
 
-/// Wall count between `source` and `listener`: the straight line or the cheapest way round.
+/// A bounce point that sees the target.
+struct Hit {
+    point: Vec2,
+    /// Ray length to the target in cells.
+    path: f32,
+    /// The ray's share of the fan times what its bounces kept; distance is left to the delay,
+    /// since the echo line has no per-tap level.
+    gain: f32,
+    bright: f32,
+    /// What the way so far took away.
+    loss: Muffle,
+}
+
+/// Loss in dB of keeping `share` of the sound.
+fn db(share: f32) -> f32 {
+    -20.0 * det::log10(det::max(share, 1e-6))
+}
+
+/// What the walls between `source` and `listener` take away: per band the straight line or
+/// the way round that loses less.
 pub fn walls(
     map: &impl Walls,
     frame: &GridFrame,
     source: At<World2, Vec2>,
     listener: At<World2, Vec2>,
     rays: &Rays,
-) -> f32 {
+) -> Muffle {
     let (from, to) = (frame.tile(source).value, frame.tile(listener).value);
-    let mut direct = 0.0;
+    let mut best = Muffle::NONE;
     segment(from, to, |cell| {
         if let Some(m) = map.material(At::new(cell)) {
-            direct += m.pass;
+            best.low_db += m.low_db;
+            best.high_db += m.high_db;
         }
         false
     });
-    if direct == 0.0 {
-        return 0.0;
+    if best == Muffle::NONE {
+        return best;
     }
-    let mut best = direct;
-    fan(map, from, to, rays, |_, cost, _| {
-        best = det::min(best, cost)
+    fan(map, from, to, rays, |hit| {
+        best.low_db = det::min(best.low_db, hit.loss.low_db);
+        best.high_db = det::min(best.high_db, hit.loss.high_db);
     });
     best
 }
@@ -167,37 +211,49 @@ pub fn room(map: &impl Walls, frame: &GridFrame, listener: &Listener, rays: &Ray
     let at = frame.tile(listener.at).value;
     let mut echoes = [Echo::default(); MAX_RAYS * MAX_BOUNCES];
     let mut n = 0;
-    fan(map, at, at, rays, |point, _, (path, gain)| {
-        let rel = frame.world(At::new(point)).value - listener.at.value;
+    fan(map, at, at, rays, |hit| {
+        let rel = frame.world(At::new(hit.point)).value - listener.at.value;
         let side = rel.dot(listener.right) / det::max(rel.length(), 1e-6);
         echoes[n] = Echo {
-            delay_ms: path * rays.cell_m / SOUND_M_S * 1000.0,
+            delay_ms: hit.path * rays.cell_m / SOUND_M_S * 1000.0,
             side,
-            gain,
+            gain: hit.gain,
+            bright: hit.bright,
         };
         n += 1;
     });
     to_room(merge(&mut echoes[..n], rays), rays)
 }
 
-/// Casts the ray fan from `from`; for every bounce point that sees `to` calls
-/// `hit(point, wall_count, (path_in_cells, gain))`. The gain is the ray's share of the fan
-/// times what its bounces kept; distance is left to the delay, since the echo line has no
-/// per-tap level.
-fn fan(
+/// The room `source` sounds in, for [`Play::room`](crate::Play::room): [`Room::NONE`] when
+/// the listener sees the source (its own room covers it), else the room around the source.
+pub fn source_room(
     map: &impl Walls,
-    from: Vec2,
-    to: Vec2,
+    frame: &GridFrame,
+    source: At<World2, Vec2>,
+    listener: At<World2, Vec2>,
     rays: &Rays,
-    mut hit: impl FnMut(Vec2, f32, (f32, f32)),
-) {
+) -> Room {
+    if sees(map, frame.tile(source).value, frame.tile(listener).value) {
+        return Room::NONE;
+    }
+    let at = Listener {
+        at: source,
+        ..Listener::default()
+    };
+    room(map, frame, &at, rays)
+}
+
+/// Casts the ray fan from `from` and calls `hit` for every bounce point that sees `to`.
+fn fan(map: &impl Walls, from: Vec2, to: Vec2, rays: &Rays, mut hit: impl FnMut(Hit)) {
     let count = usize::from(rays.count).min(MAX_RAYS);
     let bounces = usize::from(rays.bounces).min(MAX_BOUNCES);
     for i in 0..count {
         let angle = (i as f32 + 0.5) * core::f32::consts::TAU / count as f32;
         let (s, c) = det::sin_cos(angle);
         let (mut p, mut d) = (from, Vec2::new(c, s));
-        let (mut travelled, mut energy, mut cost) = (0.0, 1.0, 0.0);
+        let (mut travelled, mut energy, mut bright) = (0.0, 1.0, 1.0);
+        let mut loss = Muffle::NONE;
         for _ in 0..bounces {
             let Some(((_, m), t, axis)) = march(p, d, rays.reach, |c| map.material(At::new(c)))
             else {
@@ -205,7 +261,9 @@ fn fan(
             };
             travelled += t;
             energy *= m.reflect;
-            cost += 1.0 - m.reflect + BOUNCE_COST;
+            bright *= m.bright;
+            loss.low_db += db(m.reflect) + BOUNCE_DB;
+            loss.high_db += db(m.reflect * m.bright) + BOUNCE_DB;
             p += d * (t - NUDGE);
             if axis == 0 {
                 d.x = -d.x;
@@ -213,8 +271,13 @@ fn fan(
                 d.y = -d.y;
             }
             if sees(map, p, to) {
-                let path = travelled + (to - p).length();
-                hit(p, cost, (path, energy / count as f32));
+                hit(Hit {
+                    point: p,
+                    path: travelled + (to - p).length(),
+                    gain: energy / count as f32,
+                    bright,
+                    loss,
+                });
             }
         }
     }
@@ -297,7 +360,8 @@ fn merge<'a>(echoes: &'a mut [Echo], rays: &Rays) -> &'a [Echo] {
             Some(g) if e.delay_ms - echoes[g].delay_ms < rays.merge_ms => {
                 let g = &mut echoes[g];
                 let sum = g.gain + e.gain;
-                g.side = (g.side * g.gain + e.side * e.gain) / det::max(sum, 1e-9);
+                let mix = |a: f32, b: f32| (a * g.gain + b * e.gain) / det::max(sum, 1e-9);
+                (g.side, g.bright) = (mix(g.side, e.side), mix(g.bright, e.bright));
                 g.gain = sum;
             }
             _ => {
@@ -313,7 +377,8 @@ fn merge<'a>(echoes: &'a mut [Echo], rays: &Rays) -> &'a [Echo] {
 }
 
 /// Left tap = strongest echo from the left, right tap = strongest from the right, late tap =
-/// the last of the strongest `keep`; level from the share of sound that came back at all.
+/// the last of the strongest `keep`; level from the share of sound that came back at all,
+/// brightness from the share of its highs.
 fn to_room(merged: &[Echo], rays: &Rays) -> Room {
     let Some(&first) = merged.first() else {
         return Room::NONE;
@@ -328,11 +393,13 @@ fn to_room(merged: &[Echo], rays: &Rays) -> Room {
     let late = kept.iter().fold(0.0, |m, e| det::max(m, e.delay_ms));
     let ms = |d: f32| det::min(d, MAX_TAP_MS).round() as u16;
     let sum: f32 = merged.iter().map(|e| e.gain).sum();
+    let highs: f32 = merged.iter().map(|e| e.gain * e.bright).sum();
     Room {
         level: det::min(sum * ROOM_GAIN, MAX_LEVEL),
         taps_ms: [ms(side(true).delay_ms), ms(side(false).delay_ms), ms(late)],
         // What came back per bounce: metal rings long, wood hardly.
         ring: RING_GAIN * sum / f32::from(rays.bounces.max(1)),
+        bright: BRIGHT_GAIN * highs / det::max(sum, 1e-9),
     }
 }
 
@@ -379,10 +446,11 @@ mod tests {
             ..Rays::default()
         };
         let w = |m: &Map, x| walls(m, &F, at(0.5, 1.5), at(x, 1.5), &r);
-        assert_eq!(w(&one, 4.5), 1.0);
-        assert_eq!(w(&two, 5.5), 2.0);
-        assert_eq!(w(&metal, 4.5), 0.6);
-        assert_eq!(w(&one, 1.5), 0.0, "same side");
+        assert_eq!(w(&one, 4.5), Muffle::walls(1.0));
+        assert_eq!(w(&two, 5.5), Muffle::walls(2.0));
+        let metal = w(&metal, 4.5);
+        assert_eq!((metal.low_db, metal.high_db), (4.0, 9.0));
+        assert_eq!(w(&one, 1.5), Muffle::NONE, "same side");
     }
 
     #[test]
@@ -406,10 +474,39 @@ mod tests {
             at(7.5, 3.5),
             &Rays { bounces: 0, ..r },
         );
-        assert_eq!(direct, 3.0);
+        assert_eq!(direct, Muffle::walls(3.0));
         assert!(
-            round < 1.5,
-            "two bounces round the block must beat three stones: {round}"
+            round.high_db < 0.5 * direct.high_db,
+            "the highs go round the block: {round:?}"
+        );
+        assert!(round.low_db <= direct.low_db, "{round:?}");
+    }
+
+    #[test]
+    fn lows_pass_a_wall_the_highs_go_round() {
+        // One stone wall with a gap above: through it the lows lose 5 dB, round it more.
+        let map = Map(&["#######", "#.....#", "#..#..#", "#..#..#", "#######"]);
+        let m = walls(&map, &F, at(1.5, 3.5), at(5.5, 3.5), &Rays::default());
+        assert_eq!(m.low_db, Material::STONE.low_db, "{m:?}");
+        assert!(m.high_db < Material::STONE.high_db, "{m:?}");
+    }
+
+    #[test]
+    fn a_source_in_view_has_no_room_of_its_own() {
+        let map = Map(&[
+            "#########",
+            "#...#mmm#",
+            "#...#m.m#",
+            "#...#mmm#",
+            "#########",
+        ]);
+        let r = Rays::default();
+        let here = source_room(&map, &F, at(1.5, 2.5), at(2.5, 2.5), &r);
+        assert_eq!(here, Room::NONE);
+        let next_door = source_room(&map, &F, at(6.5, 2.5), at(2.5, 2.5), &r);
+        assert!(
+            next_door.level > 0.5,
+            "a closed metal cell rings: {next_door:?}"
         );
     }
 
@@ -452,6 +549,7 @@ mod tests {
         let m = room(&metal, &F, &listener(2.5, 2.5), &r);
         let w = room(&wood, &F, &listener(2.5, 2.5), &r);
         assert!(m.level > w.level, "{m:?} {w:?}");
+        assert!(m.ring > w.ring && m.bright > 3.0 * w.bright, "{m:?} {w:?}");
     }
 
     #[test]

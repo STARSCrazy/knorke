@@ -10,7 +10,7 @@ use std::f32::consts::TAU;
 use std::thread::sleep;
 use std::time::Duration;
 
-use knorke_audio::{Bus, Command, Config, Filter, Listener, Play, Room, SoundId, VoiceId};
+use knorke_audio::{Bus, Command, Config, Filter, Listener, Muffle, Play, Room, SoundId, VoiceId};
 use knorke_audio_sdl::{Clip, Output};
 use knorke_math::det;
 use knorke_math::{At, Vec2};
@@ -93,7 +93,8 @@ fn main() {
     for walls in [0.0, 1.0, 2.0, 0.0] {
         send(Command::Occlude {
             voice: FOUNTAIN,
-            walls,
+            walls: Muffle::walls(walls),
+            room: Room::NONE,
         });
         wait(2.0);
     }

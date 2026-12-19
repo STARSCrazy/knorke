@@ -3,7 +3,7 @@
 use crate::bus::BusState;
 use crate::echo::Echo;
 use crate::voice::{Step, Voice};
-use crate::{BLOCK, Bus, Command, Config, Listener, Play, Sounds, VoiceId};
+use crate::{BLOCK, Bus, Command, Config, Listener, Play, Room, Sounds, VoiceId};
 use knorke_math::det;
 
 /// What the mixer did, for debug overlays and tests.
@@ -18,6 +18,10 @@ pub struct Stats {
     /// Largest output magnitude of the last [`Mixer::render`] call.
     pub peak: f32,
 }
+
+/// How long a one-shot voice with its own room runs on past its sound: at the highest ring
+/// the echo has fallen by about 46 dB.
+const TAIL_MS: u32 = 1_000;
 
 /// Output headroom and soft knee (Wizardry 7 rewrite, `output_sample`): loud overlaps bend
 /// instead of clipping, and stay below 1.0.
@@ -47,6 +51,8 @@ pub struct Mixer {
     mix: Vec<f32>,
     send: Vec<f32>,
     echo: Echo,
+    /// Echo lines for sources in another room ([`Play::room`]); a voice holds one by index.
+    rooms: Vec<Echo>,
     /// Frames rendered since start: the block grid.
     clock: u64,
     stats: Stats,
@@ -64,6 +70,7 @@ impl Mixer {
             mix: vec![0.0; cfg.buses * BLOCK * 2],
             send: vec![0.0; BLOCK],
             echo: Echo::new(cfg.rate),
+            rooms: (0..cfg.source_rooms).map(|_| Echo::new(cfg.rate)).collect(),
             clock: 0,
             stats: Stats::default(),
         }
@@ -143,9 +150,10 @@ impl Mixer {
                     v.at = Some(at.raw());
                 }
             }
-            Command::Occlude { voice, walls } => {
-                if let Some(v) = self.voice(voice) {
-                    v.walls = walls;
+            Command::Occlude { voice, walls, room } => {
+                if let Some(i) = self.find(voice) {
+                    self.voices[i].walls = walls;
+                    self.set_room(i, room);
                 }
             }
             Command::BusGain { bus, gain, fade } => {
@@ -178,6 +186,28 @@ impl Mixer {
                 }
             }
         }
+    }
+
+    /// Gives voice `i` the source room `room`: fades its echo line over, or takes a free line.
+    fn set_room(&mut self, i: usize, room: Room) {
+        let v = &self.voices[i];
+        if v.room == room || v.at.is_none() {
+            return;
+        }
+        match v.echo {
+            Some(e) => self.rooms[e].switch(room),
+            None if room.level > 0.0 => {
+                let free =
+                    (0..self.rooms.len()).find(|&e| self.voices.iter().all(|v| v.echo != Some(e)));
+                if let Some(e) = free {
+                    self.rooms[e].start(room);
+                    self.voices[i].echo = Some(e);
+                    self.voices[i].tail = self.cfg.frames(TAIL_MS);
+                }
+            }
+            None => {}
+        }
+        self.voices[i].room = room;
     }
 
     fn play(&mut self, id: VoiceId, play: &Play) {
@@ -223,8 +253,10 @@ impl Mixer {
             wait += (d / self.cfg.sound_speed * self.cfg.rate as f32) as u64;
         }
         let (listener, cfg, headphones) = (&self.listener, &self.cfg, self.headphones);
-        let v = Voice::new(id, play, wait, |v| v.ears(listener, cfg, headphones));
+        let mut v = Voice::new(id, play, wait, |v| v.ears(listener, cfg, headphones));
+        v.room = Room::NONE;
         self.voices.push(v);
+        self.set_room(self.voices.len() - 1, play.room);
     }
 
     /// Fills `out` (interleaved stereo; a trailing odd sample stays 0) with the next frames.
@@ -252,6 +284,9 @@ impl Mixer {
             v.retarget(v.ears(listener, cfg, headphones));
         }
         self.echo.settle();
+        for room in &mut self.rooms {
+            room.settle();
+        }
     }
 
     /// Mixes `n` frames from block offset `phase` into the bus mixes and the echo send.
@@ -260,6 +295,7 @@ impl Mixer {
             voices,
             mix,
             send,
+            rooms,
             cfg,
             stats,
             ..
@@ -286,7 +322,8 @@ impl Mixer {
                 }
                 Some(pcm) => {
                     let out = &mut mix[2 * (v.bus * BLOCK + skip)..2 * (v.bus * BLOCK + n)];
-                    v.render(&pcm, cfg.rate, phase + skip, out, &mut send[skip..n])
+                    let echo = v.echo.map(|e| &mut rooms[e]);
+                    v.render(&pcm, cfg.rate, phase + skip, out, &mut send[skip..n], echo)
                 }
             };
             stats.virtual_voices += usize::from(step == Step::Virtual);

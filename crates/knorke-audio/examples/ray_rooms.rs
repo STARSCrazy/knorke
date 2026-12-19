@@ -1,4 +1,4 @@
-//! Ray-traced acoustics to listen to: a clap and an explosion in eight places, one stereo
+//! Ray-traced acoustics to listen to: a clap and an explosion in ten places, one stereo
 //! WAV each, plus all scenes in one file per sound.
 //!
 //! `cargo run -p knorke-audio --example ray_rooms` writes `target/ray_rooms/{klatschen,explosion}/*.wav`.
@@ -111,6 +111,35 @@ const SCENES: &[Scene] = &[
         [2.5, 3.5],
         [6.5, 3.5],
     ),
+    (
+        "9_hinter_holzwand",
+        &[
+            "############",
+            "#...w......#",
+            "#...w......#",
+            "#...w......#",
+            "#...w......#",
+            "#...w......#",
+            "############",
+        ],
+        [2.5, 3.5],
+        [6.5, 3.5],
+    ),
+    (
+        // A small stone room; next door, behind stone, a metal hall with its own echo.
+        "10_metallhalle_nebenan",
+        &[
+            "##mmmmmmmmmm",
+            "#...#......m",
+            "#...#......m",
+            "#...#......m",
+            "#...#......m",
+            "#...#......m",
+            "##mmmmmmmmmm",
+        ],
+        [2.5, 3.5],
+        [6.5, 3.5],
+    ),
 ];
 
 /// A clap: a burst of noise with a bright click, 0.25 s. Bright on purpose: walls take the
@@ -155,8 +184,9 @@ fn explosion() -> Vec<f32> {
         .collect()
 }
 
-/// Level of the first 120 ms, its share of highs and what follows in the next 530 ms
-/// (echo tail for the clap; for the explosion mostly the sound itself), all in dB.
+/// Lows (below about 300 Hz) and highs (sample-to-sample change) of the first 120 ms, and
+/// what follows in the next 530 ms relative to them (echo tail for the clap; for the
+/// explosion mostly the sound itself), all in dB.
 fn measure(out: &[f32]) -> (f32, f32, f32) {
     let mono: Vec<f32> = out.chunks(2).map(|f| 0.5 * (f[0] + f[1])).collect();
     let (start, dry, end) = (
@@ -166,11 +196,21 @@ fn measure(out: &[f32]) -> (f32, f32, f32) {
     );
     let energy = |s: &[f32]| s.iter().map(|x| x * x).sum::<f32>();
     let hit = &mono[start..dry];
-    let diff: f32 = hit.windows(2).map(|w| (w[1] - w[0]) * (w[1] - w[0])).sum();
+    let mut lp = 0.0;
+    let low: f32 = mono[..dry]
+        .iter()
+        .enumerate()
+        .map(|(i, x)| {
+            lp += (x - lp) * 0.04;
+            if i >= start { lp * lp } else { 0.0 }
+        })
+        .sum();
+    let high: f32 = hit.windows(2).map(|w| (w[1] - w[0]) * (w[1] - w[0])).sum();
     let db = |x: f32| 10.0 * knorke_math::det::log10(x + 1e-12);
+    let n = hit.len() as f32;
     (
-        db(energy(hit) / hit.len() as f32),
-        db(diff / energy(hit)),
+        db(low / n),
+        db(high / n),
         db(energy(&mono[dry..end]) / energy(hit)),
     )
 }
@@ -192,7 +232,9 @@ fn main() -> std::io::Result<()> {
             stereo: false,
         }];
         let mut all = Vec::new();
-        println!("{take}\nscene                          level  highs   tail  walls  room");
+        println!(
+            "{take}\nscene                           tief   hoch   tail  wand dB tief/hoch  raum hörer | quelle"
+        );
         for &(name, rows, l, s) in SCENES {
             let map = Map(rows);
             let at = |p: [f32; 2]| At::new(Vec2::new(p[0], p[1]));
@@ -202,6 +244,7 @@ fn main() -> std::io::Result<()> {
             };
             listener.room = acoustics::room(&map, &frame, &listener, &rays);
             let walls = acoustics::walls(&map, &frame, at(s), at(l), &rays);
+            let room = acoustics::source_room(&map, &frame, at(s), at(l), &rays);
 
             let mut mixer = Mixer::new(Config {
                 rate: RATE,
@@ -215,6 +258,7 @@ fn main() -> std::io::Result<()> {
                         sound: SoundId(0),
                         at: Some(at(s)),
                         walls,
+                        room,
                         start: ((0.1 + gap * k as f32) * RATE as f32) as u64,
                         ..Play::default()
                     },
@@ -222,10 +266,10 @@ fn main() -> std::io::Result<()> {
             }
             let mut out = vec![0.0; (len * RATE as f32) as usize * 2];
             mixer.render(&sounds[..], &mut out);
-            let (level, highs, tail) = measure(&out);
+            let (lows, highs, tail) = measure(&out);
             println!(
-                "{name:30} {level:5.1}  {highs:5.1}  {tail:5.1}  {walls:5.2}  {:.2} {:?}",
-                listener.room.level, listener.room.taps_ms
+                "{name:30} {lows:5.1}  {highs:5.1}  {tail:5.1}  {:5.1}/{:5.1}  {:.2} {:?} | {:.2}",
+                walls.low_db, walls.high_db, listener.room.level, listener.room.taps_ms, room.level,
             );
             write_wav(&dir.join(format!("{name}.wav")), &out)?;
             all.extend_from_slice(&out);

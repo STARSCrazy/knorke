@@ -103,8 +103,13 @@ pub struct Play {
     pub pan: f32,
     /// World position; `None` for music, interface and other unplaced sounds.
     pub at: Option<At<World2, Vec2>>,
-    /// Walls between source and listener (fractions allowed, e.g. an open door).
-    pub walls: f32,
+    /// What the walls between source and listener take away.
+    pub walls: Muffle,
+    /// The room the source sounds in when it is not the listener's: heard through the wall
+    /// with its own echo (an explosion in the metal hall next door). [`Room::NONE`] when the
+    /// source shares the listener's room, whose echo covers it. Only for placed voices, at
+    /// most [`Config::source_rooms`] at once.
+    pub room: Room,
     /// Start again at the end instead of stopping.
     pub looped: bool,
     /// When all voices are busy, a voice of lower or equal priority is replaced.
@@ -128,7 +133,8 @@ impl Default for Play {
             pitch: 1.0,
             pan: 0.0,
             at: None,
-            walls: 0.0,
+            walls: Muffle::NONE,
+            room: Room::NONE,
             looped: false,
             priority: 0,
             fade_in: 0,
@@ -178,12 +184,15 @@ pub enum Command {
         /// New world position.
         at: At<World2, Vec2>,
     },
-    /// Sets the walls between `voice` and the listener (the game counts them, e.g. on its grid).
+    /// Sets the walls between `voice` and the listener and the room it sounds in, after the
+    /// source or the listener moved (see [`Play::walls`] and [`Play::room`]).
     Occlude {
         /// The voice.
         voice: VoiceId,
-        /// Wall count.
-        walls: f32,
+        /// What the walls take away.
+        walls: Muffle,
+        /// The source's own room.
+        room: Room,
     },
     /// Fades a bus to `gain` (mix states, ducking music under speech).
     BusGain {
@@ -221,6 +230,34 @@ pub enum Command {
         /// How, or `None` for no ducking.
         duck: Option<Duck>,
     },
+}
+
+/// What walls do to a placed voice: loss in dB below and above about 500 Hz. Lows pass a
+/// wall far better than highs, so an explosion behind a wall keeps its rumble and loses its
+/// crack. [`acoustics::walls`] works it out per material.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Muffle {
+    /// Loss of the lows in dB.
+    pub low_db: f32,
+    /// Loss of the highs in dB.
+    pub high_db: f32,
+}
+
+impl Muffle {
+    /// Nothing in between.
+    pub const NONE: Self = Self {
+        low_db: 0.0,
+        high_db: 0.0,
+    };
+
+    /// `n` stone walls (fractions allowed, e.g. an open door).
+    pub fn walls(n: f32) -> Self {
+        let stone = acoustics::Material::STONE;
+        Self {
+            low_db: stone.low_db * n,
+            high_db: stone.high_db * n,
+        }
+    }
 }
 
 /// Filter on a bus: two cutoffs, each 12 dB per octave. 0 Hz switches a side off.
@@ -298,6 +335,9 @@ pub struct Room {
     /// How long the room rings: share of the echo fed back every 67 ms, `0..=0.7`
     /// (0.16 in the fixed rooms; hard walls more, soft ones less).
     pub ring: f32,
+    /// How bright the echo is: coefficient of a one-pole low-pass on its input, `0.02..=1`
+    /// (0.18 in the fixed rooms, about 1.5 kHz; metal rings brighter, wood duller).
+    pub bright: f32,
 }
 
 impl Room {
@@ -306,24 +346,28 @@ impl Room {
         level: 0.0,
         taps_ms: [0; 3],
         ring: 0.0,
+        bright: 0.18,
     };
     /// Small wooden room.
     pub const SMALL: Self = Self {
         level: 0.10,
         taps_ms: [13, 22, 34],
         ring: 0.16,
+        bright: 0.18,
     };
     /// Stone hall, masonry.
     pub const STONE: Self = Self {
         level: 0.17,
         taps_ms: [19, 32, 56],
         ring: 0.16,
+        bright: 0.18,
     };
     /// Cave.
     pub const CAVE: Self = Self {
         level: 0.22,
         taps_ms: [31, 54, 88],
         ring: 0.16,
+        bright: 0.18,
     };
 }
 
@@ -349,6 +393,9 @@ pub struct Config {
     /// World units sound travels per second; a placed voice then starts late by its distance
     /// (lightning before thunder). 0 switches it off. Air: 343 m/s.
     pub sound_speed: f32,
+    /// Placed voices that may carry their own room echo at once ([`Play::room`]); a further
+    /// one plays without. Each takes a 64 KiB echo line, 0 switches it off.
+    pub source_rooms: usize,
 }
 
 impl Default for Config {
@@ -363,6 +410,7 @@ impl Default for Config {
             range: 12.0,
             headphones: false,
             sound_speed: 0.0,
+            source_rooms: 4,
         }
     }
 }

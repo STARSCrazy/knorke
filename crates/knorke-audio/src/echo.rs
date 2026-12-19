@@ -1,4 +1,5 @@
-//! Short stereo room echo on one delay line (Wizardry 7 rewrite, `mix_reflections`).
+//! Short stereo room echo on one delay line (Wizardry 7 rewrite, `mix_reflections`): the
+//! listener's room, and the own room of a source in another one ([`crate::Play::room`]).
 
 use crate::Room;
 use crate::ramp::Ramp;
@@ -21,6 +22,8 @@ pub(crate) struct Echo {
     feedback: usize,
     /// Share fed back from the feedback tap: how long the room rings.
     ring: f32,
+    /// Input low-pass coefficient: how bright the room sounds.
+    bright: f32,
     input: f32,
     level: Ramp,
     next: Option<Room>,
@@ -38,6 +41,7 @@ impl Echo {
             taps: [0; 3],
             feedback: (rate * FEEDBACK_MS / 1000) as usize,
             ring: 0.0,
+            bright: Room::NONE.bright,
             input: 0.0,
             level: Ramp::at(0.0),
             next: None,
@@ -47,6 +51,24 @@ impl Echo {
 
     fn frames(&self, ms: u32) -> usize {
         (self.rate * ms / 1000) as usize
+    }
+
+    /// Starts over in `room` at once, with an empty line (a source room taken by a new voice).
+    pub(crate) fn start(&mut self, room: Room) {
+        self.line.fill(0.0);
+        self.input = 0.0;
+        self.stale = false;
+        self.adopt(room);
+        self.level = Ramp::at(room.level);
+        self.next = None;
+    }
+
+    fn adopt(&mut self, room: Room) {
+        self.taps = room
+            .taps_ms
+            .map(|t| self.frames(u32::from(t).min(MAX_TAP_MS)));
+        self.ring = room.ring.clamp(0.0, MAX_RING);
+        self.bright = room.bright.clamp(0.02, 1.0);
     }
 
     /// Fades the current room out; [`Echo::settle`] then takes over `room`.
@@ -63,10 +85,7 @@ impl Echo {
                 self.input = 0.0;
                 self.stale = false;
             }
-            self.taps = room
-                .taps_ms
-                .map(|t| self.frames(u32::from(t).min(MAX_TAP_MS)));
-            self.ring = room.ring.clamp(0.0, MAX_RING);
+            self.adopt(room);
             self.level.to(room.level, self.frames(FADE_MS) as u32);
             self.next = None;
         }
@@ -85,7 +104,7 @@ impl Echo {
     pub(crate) fn frame(&mut self, send: f32) -> [f32; 2] {
         let (pos, mask) = (self.pos, self.line.len() - 1);
         let tap = |line: &[f32], d: usize| line[pos.wrapping_sub(d) & mask];
-        self.input += (send - self.input) * 0.18;
+        self.input += (send - self.input) * self.bright;
         self.line[pos] = self.input + self.ring * tap(&self.line, self.feedback);
         let level = self.level.next();
         let late = 0.40 * tap(&self.line, self.taps[2]);
