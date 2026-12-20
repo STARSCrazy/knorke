@@ -1,5 +1,6 @@
 //! The shooting range in a window. Walk with WASD, look with the mouse, shoot with the left
-//! button, stand the boards up again with R. Escape closes the window.
+//! button. The first shot wakes the guards, who shoot back. R starts over, Escape closes the
+//! window.
 //!
 //! `cargo run -p knorke-range --features window,sdl-build-static --example shooting_range -- [seconds]`
 //!

@@ -2,7 +2,9 @@
 //! boards and leave marks on the yard, and a recorded game replays (record, verify, seek).
 
 use knorke_math::{Vec2, Vec3, det};
-use knorke_range::{BOARDS, Command, EYE, IMPACTS, Sim, arena};
+use knorke_range::{
+    BOARDS, Command, EYE, GUARD_HEALTH, GUARD_STARTS, IMPACTS, PLAYER_HEALTH, Sim, arena,
+};
 use knorke_replay::{RecordOptions, Recorder, ReplayHeader, Simulation, seek, verify};
 use knorke_runtime::{FixedStep, Runtime};
 use knorke_types::{Seed, SnapshotBuf, Tick};
@@ -153,6 +155,106 @@ fn a_shot_over_the_wall_is_gone() {
     sim.world.player.pitch = 1.2;
     run(&mut sim, 0, 1, FIRE);
     assert_eq!((sim.world.shots, sim.world.impacts.len()), (1, 0));
+}
+
+#[test]
+fn guards_wake_at_a_shot_close_in_and_wear_the_player_down() {
+    let mut sim = Sim::new();
+    // Nothing happens while the yard is quiet: they are too far to notice the player.
+    let mut tick = run(&mut sim, 0, 120, Command::default());
+    assert!(sim.world.guards.iter().all(|g| !g.awake));
+    assert_eq!(sim.world.guards.map(|g| g.pos), GUARD_STARTS);
+
+    // A shot into the floor wakes all of them; they come nearer and start to hit.
+    sim.world.player.pitch = -1.0;
+    tick = run(&mut sim, tick, 1, FIRE);
+    assert!(sim.world.guards.iter().all(|g| g.awake));
+    let far = sim.world.guards[0].pos.distance(sim.world.player.pos);
+    tick = run(&mut sim, tick, 300, Command::default());
+    assert!(sim.world.guards[0].pos.distance(sim.world.player.pos) < far - 8.0);
+    assert_eq!(sim.world.health, PLAYER_HEALTH);
+    let mut first_hit = 0;
+    while sim.world.health > 0 {
+        tick = run(&mut sim, tick, 1, Command::default());
+        if sim.world.hurt != 0 && first_hit == 0 {
+            first_hit = tick;
+        }
+        assert!(tick < 60 * 240, "the guards never finish the player");
+    }
+    assert!(first_hit > 0);
+    // No guard walks into the player or a pillar.
+    for g in &sim.world.guards {
+        assert!(g.pos.distance(sim.world.player.pos) > 6.0, "{g:?}");
+        assert!(arena::clearance(knorke_math::Vec3::new(g.pos.x, 1.0, g.pos.y)) > 0.3);
+    }
+
+    // Dead: commands do nothing and the guards stop, until a reset.
+    let before = sim.world.clone();
+    let walk = Command {
+        walk: 1,
+        fire: true,
+        ..Command::default()
+    };
+    tick = run(&mut sim, tick, 60, walk);
+    assert_eq!(sim.world, before);
+    let reset = Command {
+        reset: true,
+        ..Command::default()
+    };
+    run(&mut sim, tick, 1, reset);
+    assert_eq!(sim.world.health, PLAYER_HEALTH);
+    assert_eq!(sim.world.guards.map(|g| g.pos), GUARD_STARTS);
+}
+
+#[test]
+fn two_hits_kill_a_guard_and_a_pillar_hides_the_player() {
+    let mut sim = Sim::new();
+    let mut tick = 0;
+    for hit in 1..=GUARD_HEALTH {
+        let g = sim.world.guards[0];
+        let (yaw, pitch) = aim(sim.world.player.pos, Vec3::new(g.pos.x, 1.0, g.pos.y));
+        sim.world.player.yaw = yaw;
+        sim.world.player.pitch = pitch;
+        tick = run(&mut sim, tick, 9, FIRE);
+        assert_eq!(sim.world.guards[0].health, GUARD_HEALTH - hit);
+    }
+    assert_eq!(sim.world.alive(), GUARD_STARTS.len() - 1);
+    // The dead one stays where it fell; shots pass through it to the wall.
+    let fell = sim.world.guards[0].pos;
+    tick = run(&mut sim, tick, 9, FIRE);
+    assert!(sim.world.impacts.last().unwrap().mark);
+    assert_eq!(sim.world.guards[0].pos, fell);
+
+    // Behind a pillar, seen from a guard standing still: it does not fire.
+    let pillar = arena::pillars().next().unwrap();
+    let mut sim = Sim::new();
+    sim.world.guards = sim.world.guards.map(|mut g| {
+        g.health = 0;
+        g
+    });
+    let guard = &mut sim.world.guards[0];
+    guard.health = GUARD_HEALTH;
+    guard.pos = pillar + Vec2::new(0.0, 6.0);
+    sim.world.player.pos = pillar + Vec2::new(0.0, -3.0);
+    sim.world.player.pitch = -1.0;
+    tick = run(&mut sim, tick, 1, FIRE);
+    let mut shots = 0;
+    for _ in 0..600 {
+        let was = sim.world.guards[0].fired;
+        tick = run(&mut sim, tick, 1, Command::default());
+        let g = sim.world.guards[0];
+        let line = sim.world.player.pos - g.pos;
+        let side = (pillar - g.pos).perp_dot(line.normalize_or_zero()).abs();
+        if g.fired != was {
+            shots += 1;
+            assert!(
+                side > arena::PILLAR_REACH - 0.05,
+                "shot through the pillar: {g:?}"
+            );
+        }
+    }
+    // It walks around the pillar and then does shoot.
+    assert!(shots > 0);
 }
 
 /// A made-up game: walk, turn, shoot.

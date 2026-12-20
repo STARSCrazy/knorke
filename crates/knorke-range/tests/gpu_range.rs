@@ -126,6 +126,15 @@ fn boards_marks_and_flash_show() {
         let (n, _) = changed(&start, &felled);
         assert!(n > 300, "the felled board changed {n} pixels");
 
+        // The guards are awake now and have come nearer: with one moved out of sight the
+        // picture differs where it stood.
+        assert!(sim.world.guards.iter().all(|g| g.awake));
+        let with = shot(&sim, 59.0, "guards");
+        let mut fewer = sim.clone();
+        fewer.world.guards[0].pos = knorke_math::Vec2::new(20.0, 26.0);
+        let (n, _) = changed(&with, &shot(&fewer, 59.0, "fewer"));
+        assert!(n > 20, "a guard covers {n} pixels");
+
         // Looking down at the floor: a shot leaves a small dark mark, a game without it none.
         sim.world.player.pitch = -0.45;
         let mut clean = sim.clone();

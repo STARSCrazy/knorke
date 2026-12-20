@@ -1,6 +1,7 @@
 //! The picture of the shooting range on the GPU 3D renderer: the yard as virtual geometry, lit
 //! by a sun with shadows, a glossy floor, the boards, bullet marks as small quads on the
-//! surface, sparks and a muzzle flash as particles, and a cross with one dot per board.
+//! surface, the guards as flat figures turned to the camera, sparks and muzzle flashes as
+//! particles, and a cross with one dot per board below and one per hit the player takes above.
 //!
 //! Reads the game and never changes it. No `Snapshot`: all of it is rebuilt from the [`World`].
 
@@ -15,14 +16,18 @@ use knorke_render3d::{
 };
 use knorke_scene3d::blend::BLEND_ALPHA;
 use knorke_scene3d::particles::{PARTICLE_ADDITIVE, PARTICLE_EMISSIVE, hash01};
+use knorke_scene3d::sprite::SPRITE_BILLBOARD;
 use knorke_scene3d::{
-    Camera, DrawItem, DrawList, Mesh, MeshDraw, Particle, PointLight, Scene3d, Sun, Texture,
-    Vertex, View as Projection,
+    Camera, DrawItem, DrawList, Mesh, MeshDraw, Particle, PointLight, Scene3d, Sprite, Sun,
+    Texture, Vertex, View as Projection,
 };
 use knorke_types::{Diagnostic, Handle};
 
 use crate::arena::{self, HALF, PANEL, PILLAR_HEIGHT, SIDES, WALL_HEIGHT, tangent};
-use crate::{BOARD_HEIGHT, BOARD_WIDTH, BOARDS, FALL_TICKS, Player, TICKS_PER_SECOND, World};
+use crate::{
+    BOARD_HEIGHT, BOARD_WIDTH, BOARDS, FALL_TICKS, GUARD_HEIGHT, PLAYER_HEALTH, Player,
+    TICKS_PER_SECOND, World,
+};
 
 /// The shader packs the view needs.
 pub use knorke_render3d::SHADER_PACKS;
@@ -100,6 +105,25 @@ fn hole() -> Texture {
             r if r < 6.5 => [46, 40, 36, 150],
             _ => [0, 0, 0, 0],
         }
+    })
+}
+
+/// A guard: helmet, face, coat, arms and legs on nothing.
+fn figure() -> Texture {
+    texture(32, 64, |x, y| {
+        let dx = (x as f32 - 15.5).abs();
+        let rgb = match y {
+            2..=7 if dx < 5.5 => [52, 60, 54],
+            8..=13 if dx < 4.5 => [214, 170, 132],
+            14..=38 if dx < 7.5 => [70, 84, 66],
+            16..=36 if dx < 11.5 => [58, 70, 56],
+            39..=41 if dx < 7.5 => [38, 34, 30],
+            42..=59 if (1.5..7.5).contains(&dx) => [48, 52, 60],
+            60..=63 if (1.0..8.5).contains(&dx) => [26, 24, 22],
+            _ => return [0, 0, 0, 0],
+        };
+        let [r, g, b] = rgb;
+        [r, g, b, 255]
     })
 }
 
@@ -271,8 +295,8 @@ pub struct View<'d> {
     floor: Handle<Mesh>,
     boards: Handle<Mesh>,
     marks: Handle<Mesh>,
-    /// Texture ids: masonry, slab, rings, hole, glow.
-    textures: [i32; 5],
+    /// Texture ids: masonry, slab, rings, hole, glow, figure.
+    textures: [i32; 6],
     flash: u32,
     /// What the board and mark meshes were built from.
     built: Option<([u8; BOARDS.len()], u32)>,
@@ -284,7 +308,8 @@ impl<'d> View<'d> {
     pub fn new(gpu: Gpu<'d>, packs: ShaderPacks) -> Result<Self, Diagnostic> {
         let mut renderer = Renderer3d::new(gpu, packs)?;
         let mut scene = Scene3d::new();
-        let textures = [masonry(), slab(), rings(), hole(), glow()].map(|t| scene.textures.add(t));
+        let textures =
+            [masonry(), slab(), rings(), hole(), glow(), figure()].map(|t| scene.textures.add(t));
         let gloss = |roughness| {
             Some(Surface {
                 roughness,
@@ -400,7 +425,7 @@ impl<'d> View<'d> {
             .lights
             .set(self.flash, Self::flash_light(muzzle, 2.5 * glow));
 
-        let [masonry, slab, rings, hole, soft] = self.textures;
+        let [masonry, slab, rings, hole, soft, figure] = self.textures;
         self.list.clear();
         let solid = |texture| MeshDraw::new(texture, 1.0, false);
         self.list.push(DrawItem::Mesh(self.yard, solid(masonry)));
@@ -411,6 +436,30 @@ impl<'d> View<'d> {
             draw.cast = false;
             draw.blend = BLEND_ALPHA;
             self.list.push(DrawItem::Mesh(self.marks, draw));
+        }
+        // The guards: upright while alive, bright for a moment when hit, sunk to a heap when dead.
+        for g in &world.guards {
+            let since_hit = match g.hit {
+                0 => f32::MAX,
+                hit => now - (hit - 1) as f32,
+            };
+            let sunk = if g.health > 0 {
+                0.0
+            } else {
+                (since_hit / 18.0).clamp(0.0, 1.0)
+            };
+            self.list.push(DrawItem::Sprite(Sprite {
+                position: Vec3::new(g.pos.x, 0.0, g.pos.y),
+                width: 0.9 + 0.5 * sunk,
+                height: GUARD_HEIGHT * (1.0 - 0.82 * sunk),
+                texture: figure,
+                flags: SPRITE_BILLBOARD,
+                yaw: 0.0,
+                light: if since_hit < 5.0 { 3.0 } else { 1.0 },
+                tag: 0,
+                alpha: 1.0,
+                blend: 0,
+            }));
         }
         let glowing = |position, size, color: u32, alpha, texture| {
             DrawItem::Particle(Particle {
@@ -442,6 +491,26 @@ impl<'d> View<'d> {
             self.list
                 .push(glowing(muzzle, 0.3 * glow, 0xff_e0_a0, glow, soft));
         }
+        // A guard's shot flashes at its chest, on the side towards the eye.
+        for g in world.guards.iter().filter(|g| g.fired != 0) {
+            let fade = 1.0 - (now - (g.fired - 1) as f32) / 6.0;
+            if fade > 0.0 {
+                let chest = Vec3::new(g.pos.x, 1.25, g.pos.y);
+                let position = chest + (view.eye - chest).normalized() * 0.5;
+                self.list
+                    .push(glowing(position, 0.8 * fade, 0xff_d0_80, fade, soft));
+            }
+        }
+        // Red over the picture when the player is hit; it stays while the player is dead.
+        let pain = match world.hurt {
+            0 => 0.0,
+            _ if world.health <= 0 => 0.45,
+            hurt => 0.45 * (1.0 - (now - (hurt - 1) as f32) / 20.0).clamp(0.0, 1.0),
+        };
+        if pain > 0.0 {
+            // One plain square, larger than the picture at this distance.
+            self.list.push(glowing(near, 1.0, 0xff_10_08, pain, -1));
+        }
         // The cross and, along the lower edge, one dot per board: red standing, green down.
         let dot = |position, size, color| {
             DrawItem::Particle(Particle {
@@ -459,6 +528,18 @@ impl<'d> View<'d> {
             let color = if down == 0 { 0xd0_30_28 } else { 0x40_d0_50 };
             self.list
                 .push(dot(near + view.right * x - view.up * 0.105, 0.005, color));
+        }
+
+        // Along the upper edge: one dot per hit the player still takes.
+        for i in 0..PLAYER_HEALTH {
+            let x = (f32::from(i) - 0.5 * f32::from(PLAYER_HEALTH - 1)) * 0.009;
+            let color = if i < world.health {
+                0xf0_f0_f0
+            } else {
+                0x30_30_30
+            };
+            self.list
+                .push(dot(near + view.right * x + view.up * 0.105, 0.005, color));
         }
 
         let mut options = Options3d {

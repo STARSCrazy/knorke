@@ -1,6 +1,7 @@
 //! The shooting range (3D-5, ADR 0031): a first-person game in a walled yard. The player
 //! walks with collision against walls and pillars ([`knorke_collision`]), looks around freely
-//! and shoots the boards down; a shot that misses leaves a mark where it lands.
+//! and shoots the boards down; a shot that misses leaves a mark where it lands. The first
+//! shot wakes the guards: they come for the player and shoot back.
 //!
 //! - [`arena`] is the yard as numbers, shared by the shots and the picture.
 //! - [`Sim`] is the game: [`Command`]s in, one tick of 1/60 s each ([`TICKS_PER_SECOND`]).
@@ -21,10 +22,11 @@ pub mod arena;
 pub mod view;
 
 use knorke_collision::{Body, Filter, GridWorld, Query, Shape};
-use knorke_math::{Circle, GridFrame, Vec2, Vec3, det};
+use knorke_math::{Circle, GridFrame, Ray2, Vec2, Vec3, det};
 use knorke_replay::Simulation;
 use knorke_types::{
-    Reader, Snapshot, SnapshotBuf, SnapshotError, Tick, Writer, by_fields, restore,
+    Reader, Snapshot, SnapshotBuf, SnapshotError, Tick, Writer, by_fields, restore, splitmix64,
+    unit_f32,
 };
 
 /// Ticks per second.
@@ -50,6 +52,49 @@ const REACH: f32 = 120.0;
 const PITCH_LIMIT: f32 = 1.5;
 /// Largest turn one command may ask for; more is a broken input, not a fast hand.
 const TURN_LIMIT: f32 = 1.0;
+
+/// Height of a guard.
+pub const GUARD_HEIGHT: f32 = 1.8;
+/// Hits a guard takes.
+pub const GUARD_HEALTH: i8 = 2;
+/// Hits the player takes.
+pub const PLAYER_HEALTH: i8 = 5;
+/// Where the guards start, as (x, z).
+pub const GUARD_STARTS: [Vec2; 4] = [
+    Vec2::new(-9.0, -22.0),
+    Vec2::new(9.0, -22.0),
+    Vec2::new(-18.0, -10.0),
+    Vec2::new(18.0, -10.0),
+];
+const GUARD_RADIUS: f32 = 0.4;
+const GUARD_SPEED: f32 = 2.6;
+/// A guard this near notices the player without a shot.
+const GUARD_SIGHT: f32 = 26.0;
+/// A guard closes in to this distance, then stands and shoots.
+const GUARD_KEEP: f32 = 8.0;
+/// Farthest a guard shoots.
+const GUARD_RANGE: f32 = 24.0;
+/// Ticks between two shots of a guard.
+const GUARD_COOLDOWN: u32 = 80;
+
+/// A guard: a flat figure that hunts the player once awake.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Guard {
+    /// Position as (x, z).
+    pub pos: Vec2,
+    /// Hits left; 0 is dead.
+    pub health: i8,
+    /// Hunting the player.
+    pub awake: bool,
+    /// The tick it may shoot from; set on waking, so the first shot takes a while.
+    pub ready: u32,
+    /// The tick of its last shot plus one, 0 before the first.
+    pub fired: u32,
+    /// Whether that shot hit the player.
+    pub struck: bool,
+    /// The tick it was last hit plus one, 0 never.
+    pub hit: u32,
+}
 
 /// A board to shoot down: where its foot stands (x, z) and the direction it faces.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -139,6 +184,7 @@ by_fields! {
     Player { pos, yaw, pitch };
     Command { walk, strafe, turn, tilt, fire, reset };
     Impact { pos, normal, tick, mark };
+    Guard { pos, health, awake, ready, fired, struck, hit };
 }
 
 /// Everything that changes during a game.
@@ -160,6 +206,12 @@ pub struct World {
     pub started: u32,
     /// Ticks from the first shot to the last board falling, 0 while boards stand.
     pub finished: u32,
+    /// The guards.
+    pub guards: [Guard; GUARD_STARTS.len()],
+    /// Hits the player still takes; at 0 the game is over until a reset.
+    pub health: i8,
+    /// The tick the player was last hit plus one, 0 never.
+    pub hurt: u32,
 }
 
 impl World {
@@ -178,7 +230,19 @@ impl World {
             fired: 0,
             started: 0,
             finished: 0,
+            guards: GUARD_STARTS.map(|pos| Guard {
+                pos,
+                health: GUARD_HEALTH,
+                ..Guard::default()
+            }),
+            health: PLAYER_HEALTH,
+            hurt: 0,
         }
+    }
+
+    /// Guards still alive.
+    pub fn alive(&self) -> usize {
+        self.guards.iter().filter(|g| g.health > 0).count()
     }
 
     /// Boards still standing.
@@ -224,11 +288,38 @@ impl World {
                 board = Some((t, i, towards));
             }
         }
+        // The nearest living guard on the ray: an upright cylinder.
+        let mut guard: Option<(f32, usize)> = None;
+        let flat = Vec2::new(dir.x, dir.z);
+        let a = flat.length_squared();
+        for (i, g) in self.guards.iter().enumerate() {
+            let to = Vec2::new(from.x, from.z) - g.pos;
+            let b = to.dot(flat);
+            let disc = b * b - a * (to.length_squared() - GUARD_RADIUS * GUARD_RADIUS);
+            if g.health <= 0 || a < 1e-9 || disc < 0.0 {
+                continue;
+            }
+            let t = (-b - disc.sqrt()) / a;
+            if t > 0.0
+                && guard.is_none_or(|(best, _)| t < best)
+                && (0.0..=GUARD_HEIGHT).contains(&(from.y + dir.y * t))
+            {
+                guard = Some((t, i));
+            }
+        }
+        if let (Some((t, ..)), Some((nearer, _))) = (board, guard) {
+            if nearer < t {
+                board = None;
+            } else {
+                guard = None;
+            }
+        }
+        let target = board.map(|b| b.0).or(guard.map(|g| g.0));
         let mut impact = Impact {
             tick,
             ..Impact::default()
         };
-        if let Some(t) = arena::cast(from, dir, board.map_or(REACH, |b| b.0)) {
+        if let Some(t) = arena::cast(from, dir, target.unwrap_or(REACH)) {
             impact.pos = from + dir * t;
             if impact.pos.y > arena::WALL_HEIGHT {
                 return;
@@ -245,6 +336,12 @@ impl World {
             if self.standing() == 0 {
                 self.finished = tick + 2 - self.started;
             }
+        } else if let Some((t, i)) = guard {
+            let g = &mut self.guards[i];
+            g.health -= 1;
+            g.hit = tick + 1;
+            impact.pos = from + dir * t;
+            impact.normal = Vec3::new(-flat.x, 0.0, -flat.y) * (1.0 / a.sqrt());
         } else {
             return;
         }
@@ -260,7 +357,7 @@ impl Default for World {
 
 impl Snapshot for World {
     const ID: &'static str = "knorke.range.world";
-    const VERSION: u16 = 1;
+    const VERSION: u16 = 2;
 
     fn save(&self, w: &mut Writer<'_>) {
         w.put(&self.player);
@@ -271,6 +368,9 @@ impl Snapshot for World {
         w.put(&self.fired);
         w.put(&self.started);
         w.put(&self.finished);
+        w.put(&self.guards);
+        w.put(&self.health);
+        w.put(&self.hurt);
     }
 
     fn restore(&mut self, _: u16, r: &mut Reader<'_>) -> Result<(), SnapshotError> {
@@ -282,10 +382,19 @@ impl Snapshot for World {
         self.fired = r.get()?;
         self.started = r.get()?;
         self.finished = r.get()?;
+        self.guards = r.get()?;
+        self.health = r.get()?;
+        self.hurt = r.get()?;
         let p = self.player;
-        if !(p.pos.x.is_finite() && p.pos.y.is_finite() && p.yaw.is_finite() && p.pitch.is_finite())
+        let finite = |v: Vec2| v.x.is_finite() && v.y.is_finite();
+        if !(finite(p.pos)
+            && p.yaw.is_finite()
+            && p.pitch.is_finite()
+            && self.guards.iter().all(|g| finite(g.pos)))
         {
-            return Err(SnapshotError::Invalid("knorke.range: player is not finite"));
+            return Err(SnapshotError::Invalid(
+                "knorke.range: a position is not finite",
+            ));
         }
         if self.impacts.len() > IMPACTS {
             return Err(SnapshotError::Invalid("knorke.range: too many impacts"));
@@ -323,11 +432,11 @@ impl Sim {
         }
     }
 
-    /// Moves the player by `step`, sliding along what is in the way.
-    fn walk(&mut self, mut step: Vec2) {
+    /// Where a body of `radius` at `pos` ends up when it moves by `step`, sliding along what
+    /// is in the way.
+    fn slide(&self, mut pos: Vec2, mut step: Vec2, radius: f32) -> Vec2 {
         // Stop this far short of a surface, so the next cast does not start inside it.
         const SKIN: f32 = 0.002;
-        let pos = &mut self.world.player.pos;
         // Slide at most twice: a wall, then the wall it meets in a corner.
         for _ in 0..3 {
             let len = step.length();
@@ -336,23 +445,76 @@ impl Sim {
             }
             let dir = step * (1.0 / len);
             let body = Shape::Circle(Circle {
-                center: *pos,
-                radius: BODY_RADIUS,
+                center: pos,
+                radius,
             });
             let Some(hit) = self.walls.shape_cast(&body, dir, len, &Filter::ALL) else {
-                *pos += step;
+                pos += step;
                 break;
             };
             let reached = det::max(hit.t - SKIN, 0.0);
-            *pos += dir * reached;
+            pos += dir * reached;
             let rest = step - dir * reached;
             step = rest - hit.normal * det::min(rest.dot(hit.normal), 0.0);
+        }
+        pos
+    }
+
+    /// The guards' turn: notice the player, close in, shoot.
+    fn guards(&mut self, tick: u32) {
+        let player = self.world.player.pos;
+        for i in 0..self.world.guards.len() {
+            let mut g = self.world.guards[i];
+            if g.health <= 0 || self.world.health <= 0 {
+                continue;
+            }
+            let to = player - g.pos;
+            let dist = to.length();
+            let dir = to.normalize_or_zero();
+            let sees = self
+                .walls
+                .raycast(&Ray2::new(g.pos, dir), dist, &Filter::ALL)
+                .is_none();
+            // Staggered by a few ticks each, so they do not fire as one.
+            let wait = GUARD_COOLDOWN + 7 * i as u32;
+            // A shot is heard everywhere in the yard; a hit wakes too.
+            if !g.awake && (self.world.shots > 0 || g.hit != 0 || (sees && dist < GUARD_SIGHT)) {
+                g.awake = true;
+                g.ready = tick + wait;
+            }
+            if g.awake {
+                if !sees {
+                    // Around what hides the player, each guard to its own side: straight at
+                    // a pillar it would stand still.
+                    let side = dir.perp() * if i % 2 == 0 { 1.0 } else { -1.0 };
+                    let way = (dir + side).normalize_or_zero();
+                    g.pos = self.slide(g.pos, way * (GUARD_SPEED * DT), GUARD_RADIUS);
+                } else if dist > GUARD_KEEP {
+                    g.pos = self.slide(g.pos, dir * (GUARD_SPEED * DT), GUARD_RADIUS);
+                }
+                if sees && dist < GUARD_RANGE && tick >= g.ready {
+                    // Likelier the nearer: 4 in 5 point blank, 1 in 6 at the edge of its range.
+                    let chance = (0.8 - 0.65 * dist / GUARD_RANGE).clamp(0.15, 0.8);
+                    let roll = unit_f32(splitmix64(u64::from(tick) << 8 | i as u64));
+                    g.ready = tick + wait;
+                    g.fired = tick + 1;
+                    g.struck = roll < chance;
+                    if g.struck {
+                        self.world.health -= 1;
+                        self.world.hurt = tick + 1;
+                    }
+                }
+            }
+            self.world.guards[i] = g;
         }
     }
 
     fn apply(&mut self, tick: u32, c: &Command) {
         if c.reset {
             self.world.reset();
+        }
+        if self.world.health <= 0 {
+            return;
         }
         let sane = |v: f32| {
             if v.is_finite() {
@@ -373,7 +535,9 @@ impl Sim {
         let (sy, cy) = det::sin_cos(p.yaw);
         let wish = Vec2::new(sy, -cy) * f32::from(c.walk.signum())
             + Vec2::new(cy, sy) * f32::from(c.strafe.signum());
-        self.walk(wish.normalize_or_zero() * (SPEED * DT));
+        let pos = p.pos;
+        self.world.player.pos =
+            self.slide(pos, wish.normalize_or_zero() * (SPEED * DT), BODY_RADIUS);
         let w = &mut self.world;
         if c.fire && (w.fired == 0 || tick >= w.fired - 1 + COOLDOWN) {
             if w.started == 0 {
@@ -410,5 +574,6 @@ impl Simulation for Sim {
         for c in commands {
             self.apply(tick.0 as u32, c);
         }
+        self.guards(tick.0 as u32);
     }
 }

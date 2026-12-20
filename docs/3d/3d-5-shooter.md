@@ -1,6 +1,6 @@
 # Schritt 3D-5: Shooter-Grundlagen und Schießstand
 
-Stand: 2026-12-20 (erster Schnitt erledigt: Schießstand ohne Gegner, Entscheidung Manuel 2026-12-20 für Weg A, Weg B danach) · Bezug: ADR 0021 Nr. 5, ADR 0031, ADR 0022, ADR 0026, Plan 17.14
+Stand: 2026-12-20 (Weg A erledigt: Schießstand; Weg B erledigt: Gegner als flache Bilder, Entscheidungen Manuel 2026-12-20) · Bezug: ADR 0021 Nr. 5, ADR 0031, ADR 0022, ADR 0026, Plan 17.14
 
 ## Entscheidung
 
@@ -11,6 +11,8 @@ Zur Wahl standen zwei Schnitte:
 
 Manuel hat A gewählt, B folgt darauf.
 
+Für B standen flache Bilder (Sprites) oder vorher Skelett-Animation zur Wahl. Manuel hat die flachen Bilder gewählt. Die 3D-Figuren können sie später ersetzen.
+
 ## Was es gibt
 
 Das Spiel ist die Crate `knorke-range` (ADR 0031).
@@ -19,8 +21,9 @@ Das Spiel ist die Crate `knorke-range` (ADR 0031).
 - **Spiel** (`Sim`): 60 Ticks je Sekunde, ein `Command` je Tick (Laufen, Drehen, Neigen, Schießen, Zurücksetzen). Deterministisch über `knorke_math::det`, mit `Snapshot`.
 - **Laufen:** Der Körper ist ein Kreis in `knorke-collision` (`GridWorld::shape_cast`). Er gleitet an Wänden und Säulen entlang. Das ist der erste 3D-Verbraucher der Kollisionsabfragen (Plan 17.8).
 - **Schießen:** Ein Strahl vom Auge. Scheiben werden als Rechtecke getroffen, der Hof durch Abtasten von `clearance` in Schritten von 4 cm und Halbieren. Eine getroffene Scheibe fällt vom Schützen weg. Ein Treffer am Hof hinterlässt eine Marke. Die 32 neuesten Einschläge bleiben.
-- **Bild** (Feature `view`): Hof als virtualisierte Geometrie (5 Modelle, 224 Instanzen), Sonne mit Schatten, glänzender Boden und glänzende Scheiben (3D-3 C7), Marken als kleine Flächen dicht über der Oberfläche, Funken und Mündungsfeuer als Partikel, Mündungslicht als Punktlicht, Fadenkreuz und ein Punkt je Scheibe.
-- **Fenster** (Beispiel `shooting_range`, Feature `window`): WASD, Maus, linke Maustaste, R stellt die Scheiben wieder auf, Esc beendet. Der Blick läuft der Maus zwischen zwei Ticks voraus, die Position wird zwischen zwei Ticks gemischt.
+- **Gegner:** Vier Wachen stehen im Norden. Der erste Schuss weckt alle, sonst bemerken sie den Spieler ab 26 m Sichtweite. Wach laufen sie auf 8 m heran und schießen alle 80 Ticks. Die Trefferchance sinkt mit der Entfernung (4 von 5 aus der Nähe, 1 von 6 am Rand der Reichweite von 24 m), der Wurf kommt aus Tick und Nummer der Wache. Eine Säule verdeckt den Spieler (`GridWorld::raycast`), dann läuft die Wache seitlich um sie herum. Zwei Treffer töten eine Wache. Der Spieler verträgt fünf Treffer, danach steht das Spiel bis zum Zurücksetzen.
+- **Bild** (Feature `view`): Hof als virtualisierte Geometrie (5 Modelle, 224 Instanzen), Sonne mit Schatten, glänzender Boden und glänzende Scheiben (3D-3 C7), Marken als kleine Flächen dicht über der Oberfläche, Funken und Mündungsfeuer als Partikel, Mündungslicht als Punktlicht, Fadenkreuz und ein Punkt je Scheibe. Die Wachen sind Billboards mit Schatten, hell beim Treffer, zusammengesunken nach dem Tod. Oben steht ein Punkt je Treffer, den der Spieler noch verträgt. Ein Treffer färbt das Bild kurz rot.
+- **Fenster** (Beispiel `shooting_range`, Feature `window`): WASD, Maus, linke Maustaste, R fängt neu an, Esc beendet. Der Blick läuft der Maus zwischen zwei Ticks voraus, die Position wird zwischen zwei Ticks gemischt.
 
 Neu im Host und in der Eingabe:
 
@@ -38,14 +41,17 @@ Eine Zahl am Ende beendet das Programm nach so vielen Sekunden.
 
 ## Tests
 
-- `crates/knorke-range/tests/range.rs`: Laufen endet an Wand und Säule, Schüsse fällen jede Scheibe, Marken an Wand, Boden und Säule mit passender Richtung, Schuss über die Mauer, Aufzeichnung mit `verify` und `seek`, kaputter Snapshot wird abgelehnt.
-- `crates/knorke-range/tests/gpu_range.rs`: Bilder auf Vulkan und D3D12. Die gefallene Scheibe, die Marke und das Mündungsfeuer ändern das Bild in der erwarteten Richtung. Mit `KNORKE_SAVE=1` liegen die Bilder unter `target/tmp/range_*.png`.
+- `crates/knorke-range/tests/range.rs`: Laufen endet an Wand und Säule, Schüsse fällen jede Scheibe, Marken an Wand, Boden und Säule mit passender Richtung, Schuss über die Mauer, Aufzeichnung mit `verify` und `seek`, kaputter Snapshot wird abgelehnt. Wachen: wachen beim Schuss auf, kommen näher, treffen den Spieler bis zum Ende, sterben nach zwei Treffern, schießen nicht durch eine Säule und laufen um sie herum.
+- `crates/knorke-range/tests/gpu_range.rs`: Bilder auf Vulkan und D3D12. Die gefallene Scheibe, eine Wache, die Marke und das Mündungsfeuer ändern das Bild in der erwarteten Richtung. Mit `KNORKE_SAVE=1` liegen die Bilder unter `target/tmp/range_*.png`.
 
 Gemessen am 2026-12-20 (AMD Radeon RX 6700 XT, Windows 11): Das Fenster braucht vom Aufruf bis zum Ende eines Laufs von 0,1 s etwa 5,5 s. Den Anteil von Geometrie-Aufbereitung und Shader-Aufbau habe ich nicht getrennt. Bildzeiten sind nicht gemessen.
 
 ## Grenzen
 
-- Keine Gegner, kein Ton, keine Waffe im Bild.
+- Kein Ton, keine Waffe im Bild.
+- Die Wachen suchen keinen Weg (`knorke-navigation` ist nicht angeschlossen). Im offenen Hof reicht Ausweichen um Säulen. Sie gehen nicht in Deckung und stehen ineinander, wenn sie sich treffen.
+- Die Wachen haben ein einziges Bild, ohne Lauf-Animation.
+- Die Werte der Wachen (Tempo, Trefferchance, Schusstakt) sind geschätzt und nicht ausgespielt.
 - Die Scheiben stehen fest im Code, es gibt kein Level-Format (offene Frage in ADR 0021).
 - Kein `Profile` für die CLI: Agenten können das Spiel nur über Rust-Tests bedienen.
 - Die Anzeige besteht aus Punkten. Text im 3D-Bild gibt es nicht.
@@ -55,4 +61,4 @@ Gemessen am 2026-12-20 (AMD Radeon RX 6700 XT, Windows 11): Das Fenster braucht 
 
 ## Nächster Schritt
 
-Weg B: Gegner im Hof. Offen ist, ob sie zuerst flache Bilder sind (Sprites, vorhanden) oder ob vorher die Skelett-Animation (Plan 17.4) entsteht. Wegsuche, Wahrnehmung und KI gibt es.
+Spielen und die Werte der Wachen danach einstellen. Danach nach Bedarf: Ton, Level-Format, Wegsuche und Deckung, Skelett-Animation (Plan 17.4) für 3D-Figuren.
