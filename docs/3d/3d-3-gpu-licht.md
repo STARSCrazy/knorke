@@ -1,6 +1,6 @@
 # Schritt 3D-3: GPU-Licht in `knorke-render3d`
 
-Stand: 2026-12-18 (E1–E5 entschieden nach den Empfehlungen, Manuel 2026-12-18; ADR 0021 Schnitt 3D-3; C0 bis C6 erledigt, C7 vertagt; volle Abnahme 2026-12-18) · Bezug: ADR 0021, ADR 0013, ADR 0014, ADR 0002, `docs/3d/3d-2-gpu-raster.md`, Plan 17.14
+Stand: 2026-12-18 (E1–E5 entschieden nach den Empfehlungen, Manuel 2026-12-18; ADR 0021 Schnitt 3D-3; C0 bis C6 erledigt, volle Abnahme 2026-12-18; C7 Materialien nachgezogen 2026-12-20) · Bezug: ADR 0021, ADR 0013, ADR 0014, ADR 0002, `docs/3d/3d-2-gpu-raster.md`, Plan 17.14
 
 ## Befunde
 
@@ -125,7 +125,7 @@ ADR 0021 nennt „physikalisch plausible Materialien“. Die CPU hat keine.
 | C4 | Weiche Schatten (3×3 gestuft) und Stipple-Schatten |
 | C5 | Nebel, Himmel, Grading, Backdrop-Tönung |
 | C6 | Look-Pass: Konturen, Palette, Dither; `LIT3D` gemessen, ganzer Golden-Satz auf der GPU, Doku |
-| C7 | Materialien (Rauheit, Metall), standardmäßig aus; eigener Test – vertagt 2026-12-18, bis ein Spiel Glanz, Rauheit oder Metall braucht (ADR 0040, ADR 0021 Schnitt 3D-3) |
+| C7 | Materialien (Rauheit, Metall), standardmäßig aus; eigener Test – erledigt 2026-12-20 auf Wunsch von Manuel, [Stand unten](#c7-materialien) |
 
 ## Nicht in 3D-3
 
@@ -295,7 +295,7 @@ ADR 0021 nennt „physikalisch plausible Materialien“. Die CPU hat keine.
   - **`ParityBudget::LIT3D`** bleibt bei Toleranz 2 und 5000 ppm. Gemessen sind höchstens 0,35 %. Weil die Palette ganze Farbindizes kippen kann, bleibt das Budget, statt auf 4000 ppm zurückzugehen.
   - **Ohne Allokation:** `no_alloc_render3d` zeichnet jetzt mit Palette, Dither, Konturen und einem `DrawItem::Particle`, also mit eigenem Bild, Flächenziel, zwei Szenen-Pässen und Look-Pass. Der eingeschwungene Frame alloziert nichts.
   - **Kosten** wurden nicht gemessen.
-- **C7 vertagt** (Manuel, 2026-12-18): Die CPU hat keine Materialien, also gibt es kein Vergleichsbild, und kein Spiel braucht sie. Wenn eines sie braucht: Materialien (Rauheit, Metall), standardmäßig aus, mit eigenem Test (E5). Sie gehören in `SurfaceLight` und brauchen eine Materialangabe je Fläche. Die Materialtabelle und die Mesh-Draws haben dafür noch keine Felder.
+- **C7** war am 2026-12-18 vertagt und ist am 2026-12-20 gebaut, siehe [C7 Materialien](#c7-materialien).
 - **Nächster Schritt:** 3D-3 ist abgeschlossen. Weiter mit 3D-5 oder einem Spiel, das das GPU-Licht nutzt (Plan 17.14, 17.19).
 
 ## Zusammenfassung C0–C6
@@ -310,6 +310,17 @@ ADR 0021 nennt „physikalisch plausible Materialien“. Die CPU hat keine.
 | C5 | Nebel, Himmelsverlauf, Himmelstönung, Grading (pro Fragment), `Look` in `knorke-scene3d` |
 | C6 | Look-Pass mit Palette, Dither und Konturen, altes Richtungslicht, `Palette` in `knorke-scene3d`, `DrawItem::Particle`; alle 55 Goldens auf der GPU |
 
-Gemessen auf RX 6700 XT, Vulkan und D3D12 gleich: alle Goldens höchstens 0,18 % Ausreißer über ±2, die Vergleichsszene mit Licht, Schatten und Look höchstens 0,35 %. `LIT3D` = Toleranz 2, 5000 ppm. Der eingeschwungene Frame alloziert nichts. C7 (Materialien) ist vertagt.
+Gemessen auf RX 6700 XT, Vulkan und D3D12 gleich: alle Goldens höchstens 0,18 % Ausreißer über ±2, die Vergleichsszene mit Licht, Schatten und Look höchstens 0,35 %. `LIT3D` = Toleranz 2, 5000 ppm. Der eingeschwungene Frame alloziert nichts.
+
+### C7 Materialien
+
+Stand 2026-12-20. Manuel hat Materialien wie in Unreal und glTF gewählt (Rauheit und Metall), vor der Shooter-Demo (3D-5).
+
+- **Angabe je Textur:** `Textures::set_surface(id, Some(Surface { roughness, metallic }))`. Ohne Angabe bleibt die Textur matt. Der Renderer schlägt unter der Textur nach, die er abtastet. Eine Animation nimmt also die Angabe ihres aktuellen Bilds. Billboards bleiben matt.
+- **Weg zur GPU:** Die Angaben hängen als weitere Einträge an der Texturtabelle des Texel-Pools. Die Licht-Uniform nennt den ersten Eintrag (`Counts.w`, 0 = keine Angabe in der Szene). Keine neue Bindung, kein neues Varying, die Vertex-Shader sind unverändert. Eine geänderte Angabe baut den Pool neu, die Schattenkarten bleiben.
+- **Formel** in `scene3d_light.hlsli`: GGX mit höhenkorreliertem Smith-Term und Schlick-Fresnel je Lampe. Das Umgebungslicht spiegelt über die Näherung von Karis (2014), damit Metall ohne Lampe nicht schwarz wird. Diffus bleibt `Farbe · (1 − Metall)`. Der Glanz läuft durch dieselben Lichtstufen wie das übrige Licht. Die Rauheit ist nach unten auf 0,045 begrenzt.
+- **Aus:** Ohne Angabe überspringt der Shader das Nachschlagen. Die 55 Goldens und der CPU-Vergleich bleiben im Budget `LIT3D`.
+- **Test** `gpu_scene3d_material.rs` (RX 6700 XT, Vulkan und D3D12): Boden unter einer Lampe. Glatter Boden zeigt einen Glanzfleck, rauer einen schwächeren, Metall hat unter der Lampe kein Streulicht, Lichtstufen behalten den Fleck, ohne Angabe entsteht bitgleich das matte Bild, beide Treiber liegen in `LIT3D`. Bilder mit `KNORKE_SAVE=1`.
+- **Grenzen:** Nur auf der GPU, das CPU-Bild bleibt matt. Ein Wert je Textur, keine Karten je Pixel. Keine Spiegelung der Umgebung. Die C-Schnittstelle (`knorke-pixel-c`) reicht die Angabe noch nicht durch. Kosten wurden nicht gemessen.
 
 **Volle Abnahme** (RX 6700 XT, Windows 11, 2026-12-18): `xtask shaders`, `fmt`, `deps` und `standalone` grün. `clippy --all-features` lief durch, meldete aber 5 Warnungen in `knorke-stealth` (aus `c3f1306`, nicht aus 3D-3); behoben am selben Tag mit dem GPU-Bild für Wizardry. `test --all-features` mit `KNORKE_REQUIRE_GPU=1` in Debug und Release je 2157 Tests, `--no-default-features` 1919 Tests. Ein Test fiel in allen drei Läufen aus: `reflection_counts_match_the_shader_contracts` in `knorke-gpu` kannte die Licht-Eingänge der 3D-Shader noch nicht (Schattenkarten, Look-Pass, Licht- und Look-Uniforms). Er prüft nur mit frischen Shader-Paketen und fiel deshalb in den Schritt-Prüfungen nicht auf. Er ist nachgezogen und grün, alle übrigen Tests liefen grün. Dauer: Debug 25 min, Release 44 min, ohne Features 13 min.

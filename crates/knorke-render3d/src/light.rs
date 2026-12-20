@@ -21,7 +21,8 @@ const HEAD: usize = 14;
 /// Fragment uniform of the lit surface programs (`scene3d_light.hlsli`), `float4` rows: eye,
 /// right, up, forward, projection (as [`ViewUniform`], for the world position of a pixel);
 /// ambient (rgb, w = 1 lighting on); sun direction (normalized, w = 1 sun on); sun colour times
-/// strength; (point light count, light levels as bits, point light soft width); the sun shadow
+/// strength; (point light count, light levels as bits, point light soft width, first surface
+/// entry of the texel pool as bits); the sun shadow
 /// map's box (origin, half), (right, near), (up, far) and (1 = shadow on, bias, map size in
 /// texels, cube face size in texels), its depth axis is the sun direction; (the sun direction
 /// normalized once more, the axis of the soft pattern as the CPU's `soft_shadow` takes it, sun
@@ -105,6 +106,12 @@ impl FrameLight {
     pub fn set_soft(&mut self, sun: f32, point: f32) {
         self.uniform[13][3] = soft_width(sun);
         self.uniform[8][2] = soft_width(point);
+    }
+
+    /// Lets the surface programs read the textures' surfaces from entry `first` of the texel
+    /// pool's table (`TexelPool::surfaces`; 0 = every texture is matte).
+    pub fn set_surfaces(&mut self, first: u32) {
+        self.uniform[8][3] = f32::from_bits(first);
     }
 
     /// The picked point lights: (id, colour times flickered strength), nearest to the eye first

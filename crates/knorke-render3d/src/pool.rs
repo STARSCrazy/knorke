@@ -8,8 +8,13 @@ use knorke_types::Revision;
 
 /// Table entry of one texture or level: first texel in the pool, width, height, and the entry
 /// of the next level (widest first; 0 = none). Entries 0..n are the textures by id, their levels
-/// follow, so 0 never names a level.
+/// follow, so 0 never names a level. If any texture has a [`Surface`](knorke_scene3d::textures::Surface),
+/// one more entry per texture id follows the levels: roughness and metallic as float bits
+/// (roughness 0 = matte), starting at [`TexelPool::surfaces`].
 pub type TexInfo = [u32; 4];
+
+/// Below this roughness the highlight of a point-sized light shrinks under a pixel.
+const MIN_ROUGHNESS: f32 = 0.045;
 
 /// All textures of a scene as one texel buffer and one table, rebuilt only when the store's
 /// levels revision changes. Buffers are reused, so a rebuild allocates only while they grow.
@@ -17,6 +22,7 @@ pub type TexInfo = [u32; 4];
 pub struct TexelPool {
     texels: Vec<[u8; 4]>,
     infos: Vec<TexInfo>,
+    surfaces: u32,
     revision: Option<Revision>,
 }
 
@@ -46,8 +52,24 @@ impl TexelPool {
                 prev = k;
             }
         }
+        self.surfaces = 0;
+        if store.surfaces().iter().any(Option::is_some) {
+            self.surfaces = self.infos.len() as u32;
+            self.infos.extend(store.surfaces().iter().map(|s| {
+                s.map_or([0; 4], |s| {
+                    let rough = s.roughness.clamp(MIN_ROUGHNESS, 1.0);
+                    [rough.to_bits(), s.metallic.clamp(0.0, 1.0).to_bits(), 0, 0]
+                })
+            }));
+        }
         self.revision = Some(store.levels_revision());
         true
+    }
+
+    /// The entry of texture 0's surface in [`infos`](Self::infos); 0 = no texture has one (the
+    /// surface programs then skip the lookup).
+    pub fn surfaces(&self) -> u32 {
+        self.surfaces
     }
 
     fn push(&mut self, t: &Texture) {
@@ -178,5 +200,23 @@ mod tests {
         // a mask changes only the levels: picked up as well
         assert!(store.contour_auto(4, 1.0));
         assert!(pool.refresh(&store));
+        // surfaces follow the levels, clamped; none = no entries
+        assert_eq!(pool.surfaces(), 0);
+        let n = pool.infos().len();
+        let s = knorke_scene3d::textures::Surface {
+            roughness: 0.0,
+            metallic: 2.0,
+        };
+        assert!(store.set_surface(2, Some(s)));
+        assert!(pool.refresh(&store));
+        assert_eq!(pool.surfaces() as usize, n);
+        assert_eq!(pool.infos().len(), n + store.len());
+        assert_eq!(pool.infos()[n + 1], [0; 4], "matte");
+        assert_eq!(
+            pool.infos()[n + 2],
+            [MIN_ROUGHNESS.to_bits(), 1f32.to_bits(), 0, 0]
+        );
+        assert!(store.set_surface(2, None) && pool.refresh(&store));
+        assert_eq!((pool.surfaces(), pool.infos().len()), (0, n));
     }
 }

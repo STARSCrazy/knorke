@@ -31,5 +31,5 @@ float4 main(SurfaceOut i) : SV_Target0
         precise float fade = a * FogFactor(ViewDepth(i.position));
         return float4(Grade(Decoded(texel) * fade), 1.0);
     }
-    return float4(Grade(SurfaceColor(Decoded(texel), i.position, i.normal, i.axis, i.light)), a);
+    return float4(Grade(SurfaceColor(Decoded(texel), i.position, i.normal, i.axis, i.light, i.texture & 0x7fffffffu)), a);
 }

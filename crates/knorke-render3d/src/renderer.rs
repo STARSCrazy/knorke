@@ -1067,6 +1067,7 @@ impl<'d> Renderer3d<'d> {
             self.infos.write(bytemuck::cast_slice(self.pool.infos()))?;
             self.pool_pending = true;
         }
+        light.set_surfaces(self.pool.surfaces());
         if self.srgb.bytes == 0 {
             let table: [f32; 256] =
                 std::array::from_fn(|c| Srgba8::new(c as u8, 0, 0, 255).to_linear().r);

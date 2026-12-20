@@ -11,7 +11,8 @@
 //! (3D-3 C1): the frame's light table ([`FrameLight`]), the sun with its shadow map (C2,
 //! [`sun_rows`]), point lights with their cube faces (C3, [`face_rows`]); fog, sky and grade
 //! (C5, [`look_uniform`]); palette, dither and outlines in a look pass (C6, [`pixel_uniform`],
-//! [`palette_table`]).
+//! [`palette_table`]). Textures with a [`Surface`] (C7) mirror the lights: metallic-roughness
+//! shading that only this renderer has, the CPU picture stays matte.
 //!
 //! Feature `virtual-geometry` adds a static mesh cooker and page reader. With `gpu`,
 //! `Renderer3d::insert_geometry` returns a regular scene mesh handle backed by
@@ -33,6 +34,9 @@ mod pool;
 mod renderer;
 mod shadow;
 mod view;
+
+/// The surface of a texture (3D-3 C7), set with `Textures::set_surface`.
+pub use knorke_scene3d::textures::Surface;
 
 pub use backdrop::{BackLayer, back_layers};
 pub use grid_chunks::{

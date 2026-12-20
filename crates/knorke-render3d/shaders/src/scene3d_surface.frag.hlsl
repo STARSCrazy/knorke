@@ -31,5 +31,5 @@ OpaqueOut main(SurfaceOut i)
     if ((texel >> 24) < 128u) {
         discard;
     }
-    return Opaque(SurfaceColor(Decoded(texel), i.position, i.normal, i.axis, i.light), i.normal.xyz, i.position);
+    return Opaque(SurfaceColor(Decoded(texel), i.position, i.normal, i.axis, i.light, i.texture & 0x7fffffffu), i.normal.xyz, i.position);
 }

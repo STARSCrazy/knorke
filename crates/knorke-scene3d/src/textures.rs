@@ -13,6 +13,17 @@ struct Anim {
     fps: f32,
 }
 
+/// How a texture's faces reflect light: metallic-roughness as in glTF. Only the GPU renderer
+/// (`knorke-render3d`) reads it; without one a texture stays matte (Lambert), as on the CPU.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Surface {
+    /// 0 = mirror-like highlight, 1 = fully rough. The renderer keeps it above 0.045.
+    pub roughness: f32,
+    /// 0 = non-metal (white highlight, 4 % reflectance), 1 = metal (highlight in the texel's
+    /// colour, no diffuse light).
+    pub metallic: f32,
+}
+
 /// Textures by id (`i32`, as the draw calls take them; negative = none).
 #[derive(Clone, Debug, Default)]
 pub struct Textures {
@@ -23,6 +34,8 @@ pub struct Textures {
     anims: Vec<Option<Anim>>,
     /// Per texture id: scroll speed in texture coordinates per second.
     scroll: Vec<[f32; 2]>,
+    /// Per texture id: its surface, if it is not matte.
+    surfaces: Vec<Option<Surface>>,
     /// Bumped on add, replace and new level; part of the light pass's shadow cache keys.
     revision: Revision,
     /// Bumped with `revision` and whenever far levels change without it (masks, falloff).
@@ -83,6 +96,7 @@ impl Textures {
         self.list.push(t);
         self.anims.push(None);
         self.scroll.push([0.0, 0.0]);
+        self.surfaces.push(None);
         self.bump();
         self.list.len() as i32 - 1
     }
@@ -130,6 +144,27 @@ impl Textures {
         }
         self.scroll[id as usize] = [du, dv];
         true
+    }
+
+    /// Gives texture `id` a [`Surface`] (`None` = matte again), which a replaced texture keeps.
+    /// The renderer looks it up by the texture it samples: an animation takes the surface of
+    /// its current frame, not its own. False for an unknown id or values that are not finite.
+    pub fn set_surface(&mut self, id: i32, surface: Option<Surface>) -> bool {
+        let finite = surface.is_none_or(|s| s.roughness.is_finite() && s.metallic.is_finite());
+        if id < 0 || id as usize >= self.list.len() || !finite {
+            return false;
+        }
+        if self.surfaces[id as usize] != surface {
+            self.surfaces[id as usize] = surface;
+            // the texel pool carries the surfaces; shadows do not depend on them
+            self.levels_revision.bump();
+        }
+        true
+    }
+
+    /// Per texture id its [`Surface`], `None` for matte.
+    pub fn surfaces(&self) -> &[Option<Surface>] {
+        &self.surfaces
     }
 
     /// Gives texture `id` a far level of its own (see [`Texture::add_level`]).
@@ -284,5 +319,33 @@ mod tests {
         assert!(!t.set_level_contour(id, 0, Some(&[1; 3])) && t.levels_revision() == l);
         t.add(tex(255));
         assert!(t.revision() > r && t.levels_revision() > l);
+    }
+
+    #[test]
+    fn surface_changes_only_the_levels_revision() {
+        let mut t = Textures::default();
+        let id = t.add(tex(255));
+        let (r, l) = (t.revision(), t.levels_revision());
+        let s = Surface {
+            roughness: 0.3,
+            metallic: 1.0,
+        };
+        assert!(t.set_surface(id, Some(s)));
+        assert_eq!(t.surfaces(), [Some(s)]);
+        assert!(t.revision() == r && t.levels_revision() > l);
+        let l = t.levels_revision();
+        assert!(
+            t.set_surface(id, Some(s)) && t.levels_revision() == l,
+            "same: no rebuild"
+        );
+        let nan = Surface {
+            roughness: f32::NAN,
+            ..s
+        };
+        assert!(
+            !t.set_surface(id, Some(nan)) && !t.set_surface(1, None) && !t.set_surface(-1, None)
+        );
+        assert!(t.replace(id, tex(0)) && t.surfaces() == [Some(s)]);
+        assert!(t.set_surface(id, None) && t.surfaces() == [None]);
     }
 }

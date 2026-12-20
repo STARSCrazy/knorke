@@ -3,7 +3,8 @@
 // (C2, SunShadow), the frame's point lights with Lambert, falloff and their hard shadow (C3, PointShadow; billboards
 // as facing each light), times the draw light, stepped by the light levels and clamped. Soft shadows (C4) take the
 // CPU's stepped 3x3 pattern (SoftShadow). Without lighting the unlit factor: the clamped draw light, stepped. Fog
-// (C5, SurfaceColor) needs scene3d_look.hlsli included first.
+// (C5, SurfaceColor) needs scene3d_look.hlsli included first. Materials (C7, no CPU counterpart) need
+// scene3d_texel.hlsli: a texture with a surface adds a specular term (Specular, AmbientSpecular).
 #ifndef KNORKE_SCENE3D_LIGHT_HLSLI
 #define KNORKE_SCENE3D_LIGHT_HLSLI
 
@@ -20,7 +21,8 @@ cbuffer Light : register(b1, space3)
     float4 Ambient;      // linear rgb; w: 1 = lighting on
     float4 SunDir;       // normalized direction the light travels; w: 1 = sun
     float4 SunColor;     // colour times strength
-    uint4 Counts;        // point lights, light levels, point light soft width (float bits)
+    uint4 Counts;        // point lights, light levels, point light soft width (float bits), first surface entry
+                         // of the texture table (0 = every texture is matte)
     float4 ShadowOrigin; // sun shadow box (shadow.rs SunRows): origin xyz, half size
     float4 ShadowRight;  // map x axis, near depth
     float4 ShadowUp;     // map y axis, far depth
@@ -280,9 +282,49 @@ float3 StepLight(float3 l, uint levels)
     return o;
 }
 
+// The surface of texture `id` (pool.rs, TexelPool::surfaces): roughness (0 = matte) and metallic.
+float2 SurfaceOf(uint id)
+{
+    if (Counts.w == 0u) {
+        return float2(0.0, 0.0);
+    }
+    return asfloat(STORAGE_LOAD(TexInfo, Infos, Counts.w + id).info.xy);
+}
+
+// What a surface (normal n, reflectance f0 at normal incidence, roughness) mirrors towards the eye (unit v) of light
+// from unit direction l with n.l = ndl > 0, as a factor on that light's Lambert term: GGX, height-correlated Smith
+// and Schlick, times pi because the Lambert term carries no 1/pi either.
+float3 Specular(float3 n, float3 v, float3 l, float ndl, float3 f0, float rough)
+{
+    float3 h = Normalized(v + l);
+    float ndv = max(Dot3(n, v), 1e-4);
+    float ndh = saturate(Dot3(n, h));
+    float vdh = saturate(Dot3(v, h));
+    float a = rough * rough;
+    float a2 = a * a;
+    float d = ndh * ndh * (a2 - 1.0) + 1.0;
+    float vis = 0.5 / (ndl * sqrt(ndv * ndv * (1.0 - a2) + a2) + ndv * sqrt(ndl * ndl * (1.0 - a2) + a2));
+    float w = 1.0 - vdh;
+    float w2 = w * w;
+    float3 f = f0 + (1.0 - f0) * (w2 * w2 * w);
+    return f * (a2 / (d * d) * vis);
+}
+
+// What the surface mirrors of the ambient light, taken as the same from every direction (Karis, "Physically Based
+// Shading on Mobile", 2014: a fit of the pre-integrated environment term). Keeps metals from going black where no
+// lamp reflects.
+float3 AmbientSpecular(float3 f0, float rough, float ndv)
+{
+    float4 r = rough * float4(-1.0, -0.0275, -0.572, 0.022) + float4(1.0, 0.0425, 1.04, -0.04);
+    float a004 = min(r.x * r.x, exp2(-9.28 * ndv)) * r.x + r.y;
+    float2 ab = float2(-1.04, 1.04) * a004 + r.zw;
+    return f0 * ab.x + ab.y;
+}
+
 // The light factor of a lit surface pixel (SV_Position `position`), with its front normal (xyz, w = 1 billboard), a
-// billboard's axis and the draw light.
-float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light)
+// billboard's axis and the draw light. With rough > 0 `spec` takes the mirrored light of a surface with reflectance
+// f0 (stepped and clamped like the factor, to add to the colour); else 0.
+float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, float3 f0, float rough, out float3 spec)
 {
     // the world position as the CPU's world_pos: the ray through the pixel centre (position.xy) to the view depth,
     // which is near / depth (reverse-Z)
@@ -299,10 +341,20 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light)
         n = -n;
     }
     precise float3 l = Ambient.rgb;
+    float3 v = float3(0.0, 0.0, 0.0);
+    float3 s = float3(0.0, 0.0, 0.0);
+    if (rough > 0.0) {
+        v = Normalized(LightEye.xyz - pos);
+        s = Ambient.rgb * AmbientSpecular(f0, rough, saturate(Dot3(n, v)));
+    }
     if (SunDir.w != 0.0) {
         float ndl = max(-Dot3(n, SunDir.xyz), 0.0);
         if (ndl > 0.0) {
-            l += SunColor.rgb * ndl * SunShadow(position, pos, n, ndl);
+            precise float3 e = SunColor.rgb * ndl * SunShadow(position, pos, n, ndl);
+            l += e;
+            if (rough > 0.0) {
+                s += e * Specular(n, v, -SunDir.xyz, ndl, f0, rough);
+            }
         }
     }
     for (uint k = 0u; k < Counts.x; k++) {
@@ -323,15 +375,22 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light)
             continue;
         }
         float shadow = PointShadow(k, position, pos, n, normal, axis, p.xyz, d, ndl);
-        l += Points[2u * k + 1u].rgb * ndl * fall * shadow;
+        precise float3 e = Points[2u * k + 1u].rgb * ndl * fall * shadow;
+        l += e;
+        if (rough > 0.0) {
+            s += e * Specular(n, v, to / d, ndl, f0, rough);
+        }
     }
     precise float3 lit = l * light;
+    spec = saturate(StepLight(s * light, Counts.y));
     return saturate(StepLight(lit, Counts.y));
 }
 
 // shade.rs surface_h: the colour of a surface pixel of linear colour `base` under the frame's light and fog (C5).
 // Unlit, the light levels step light times fog together, and the fog colour fills what the distance took away.
-float3 SurfaceColor(float3 base, float4 position, float4 normal, float2 axis, float light)
+// Lit, a texture (`id`) with a surface (C7) keeps base * (1 - metallic) for the diffuse light and adds what it
+// mirrors; billboards stay matte (they face every light, so they have no highlight).
+float3 SurfaceColor(float3 base, float4 position, float4 normal, float2 axis, float light, uint id)
 {
     float z = ViewDepth(position);
     bool fogOn = FogColor.w != 0.0;
@@ -358,8 +417,15 @@ float3 SurfaceColor(float3 base, float4 position, float4 normal, float2 axis, fl
         precise float3 c = base * lf + FogColor.rgb * fade;
         return c;
     }
-    float3 l = SurfaceLight(position, normal, axis, light);
+    float2 surface = normal.w != 0.0 ? float2(0.0, 0.0) : SurfaceOf(id);
+    float3 f0 = lerp(float3(0.04, 0.04, 0.04), base, surface.y);
+    float3 spec;
+    float3 l = SurfaceLight(position, normal, axis, light, f0, surface.x, spec);
     float f = fogOn ? FogBlend(z) : 1.0;
+    if (surface.x > 0.0) {
+        float3 m = saturate(base * (1.0 - surface.y) * l + spec);
+        return m * f + FogColor.rgb * (1.0 - f);
+    }
     precise float3 c = base * l * f + FogColor.rgb * (1.0 - f);
     return c;
 }
