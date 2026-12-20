@@ -1,0 +1,148 @@
+//! The picture of the shooting range: a felled board, a bullet mark and the flash of a shot
+//! show, on every backend. There is no reference picture; the test compares pictures of two
+//! games that differ in one thing.
+//!
+//! Needs a GPU device and the packs of `cargo xtask shaders`; skips without them (a failure
+//! with `KNORKE_REQUIRE_GPU=1`). `KNORKE_SAVE=1` writes the pictures to the target's tmp folder.
+#![cfg(feature = "view")]
+
+use knorke_gpu::sys::gpu::{
+    SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
+};
+use knorke_gpu::test_support::{half_to_f32, on_each_backend, read_texture, texture};
+use knorke_gpu::{CommandBuffer, Gpu, Texture};
+use knorke_math::linear_to_srgb;
+use knorke_range::view::View;
+use knorke_range::{Command, Sim};
+use knorke_replay::Simulation;
+use knorke_types::Tick;
+
+const W: usize = 640;
+const H: usize = 360;
+
+/// The picture of `sim` at `now` as RGBA8 sRGB. Drawn a few times first, so the yard's detail
+/// has streamed in.
+fn picture<'d>(
+    gpu: Gpu<'d>,
+    view: &mut View<'d>,
+    target: &Texture<'d>,
+    sim: &Sim,
+    now: f32,
+    name: &str,
+) -> Vec<u8> {
+    for _ in 0..12 {
+        let mut cmd = CommandBuffer::acquire(gpu.device()).unwrap();
+        view.draw_into(
+            &mut cmd,
+            target.texture_ref(),
+            &sim.world,
+            &sim.world.player,
+            now,
+        )
+        .expect("draw");
+        cmd.submit_and_wait().unwrap();
+    }
+    let rgba: Vec<u8> = read_texture(gpu, target.texture_ref())
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .flat_map(|px| {
+            let c = |i: usize| {
+                let v = half_to_f32(u16::from_le_bytes([px[2 * i], px[2 * i + 1]]));
+                (linear_to_srgb(v).clamp(0.0, 1.0) * 255.0).round() as u8
+            };
+            [c(0), c(1), c(2), 255]
+        })
+        .collect();
+    if std::env::var_os("KNORKE_SAVE").is_some() {
+        let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}.png"));
+        let file = std::io::BufWriter::new(std::fs::File::create(&path).unwrap());
+        let mut enc = png::Encoder::new(file, W as u32, H as u32);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.write_header().unwrap().write_image_data(&rgba).unwrap();
+        println!("saved {}", path.display());
+    }
+    rgba
+}
+
+/// Pixels that differ clearly, and the sum of `a`'s channels minus `b`'s over them.
+fn changed(a: &[u8], b: &[u8]) -> (usize, i64) {
+    let px = a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0);
+    px.fold((0, 0), |(n, sum), (p, q)| {
+        let d: i64 = (0..3).map(|i| i64::from(p[i]) - i64::from(q[i])).sum();
+        if (0..3).any(|i| p[i].abs_diff(q[i]) > 24) {
+            (n + 1, sum + d)
+        } else {
+            (n, sum)
+        }
+    })
+}
+
+fn run(sim: &mut Sim, first: u64, ticks: u64, fire: bool) -> u64 {
+    for t in first..first + ticks {
+        let command = Command {
+            fire: fire && t == first,
+            ..Command::default()
+        };
+        sim.step(Tick(t), &[command]);
+    }
+    first + ticks
+}
+
+#[test]
+fn boards_marks_and_flash_show() {
+    let runs = on_each_backend(|gpu, packs| {
+        let api = format!("{:?}", packs.format().unwrap());
+        let target = texture(
+            gpu,
+            (W as u32, H as u32),
+            SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
+            SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
+            None,
+        );
+        let mut view = View::new(gpu, packs.clone()).expect("view");
+        let mut shot = |sim: &Sim, now: f32, name: &str| {
+            picture(
+                gpu,
+                &mut view,
+                &target,
+                sim,
+                now,
+                &format!("range_{name}_{api}"),
+            )
+        };
+
+        // The start: boards ahead, the yard around them, not one flat colour.
+        let mut sim = Sim::new();
+        let start = shot(&sim, 0.0, "start");
+        let first = &start[..4];
+        assert!(start.as_chunks::<4>().0.iter().any(|p| p != first));
+
+        // A shot straight ahead fells the first board; a second later it lies.
+        let tick = run(&mut sim, 0, 60, true);
+        assert_eq!(sim.world.down[0], 1);
+        let felled = shot(&sim, 59.0, "felled");
+        let (n, _) = changed(&start, &felled);
+        assert!(n > 300, "the felled board changed {n} pixels");
+
+        // Looking down at the floor: a shot leaves a small dark mark, a game without it none.
+        sim.world.player.pitch = -0.45;
+        let mut clean = sim.clone();
+        let end = run(&mut sim, tick, 60, true);
+        run(&mut clean, tick, 60, false);
+        assert!(sim.world.impacts.last().unwrap().mark);
+        let now = end as f32 - 1.0;
+        let marked = shot(&sim, now, "mark");
+        let plain = shot(&clean, now, "plain");
+        let (n, sum) = changed(&marked, &plain);
+        assert!((8..4000).contains(&n) && sum < 0, "mark: {n} pixels, {sum}");
+
+        // Right after the shot the flash and the sparks add light.
+        let flash = shot(&sim, tick as f32 + 1.0, "flash");
+        let (n, sum) = changed(&flash, &marked);
+        assert!(n > 50 && sum > 0, "flash: {n} pixels, {sum}");
+        api
+    });
+    println!("backends: {runs:?}");
+}

@@ -24,6 +24,7 @@ use knorke_gpu::sys::gpu::{
 use knorke_gpu::sys::init::{
     SDL_INIT_GAMEPAD, SDL_INIT_VIDEO, SDL_InitSubSystem, SDL_QuitSubSystem,
 };
+use knorke_gpu::sys::mouse::SDL_SetWindowRelativeMouseMode;
 use knorke_gpu::sys::timer::SDL_GetTicksNS;
 use knorke_gpu::sys::video::{
     SDL_CreateWindow, SDL_DestroyWindow, SDL_WINDOW_RESIZABLE, SDL_Window,
@@ -176,6 +177,20 @@ impl Host {
         preferred_format(device_formats(self.gpu()))
     }
 
+    /// Holds the pointer in the window and hides it (mouse look): the mouse then reports
+    /// only its movement ([`InputEvent::MouseMove`]). `false` lets it go again.
+    pub fn capture_mouse(&self, on: bool) -> Result<(), Diagnostic> {
+        // SAFETY: the window is live for as long as the host.
+        if unsafe { SDL_SetWindowRelativeMouseMode(self.window.as_ptr(), on) } {
+            Ok(())
+        } else {
+            Err(Diagnostic::error(
+                DEVICE_UNAVAILABLE,
+                format!("holding the mouse: {}", sdl_error()),
+            ))
+        }
+    }
+
     /// Drains SDL's events, measures the time since the last frame and acquires a command
     /// buffer and the swapchain texture. The game must hand the frame back to
     /// [`Host::end_frame`].
@@ -301,6 +316,14 @@ fn poll_events(out: &mut Vec<InputEvent>) -> bool {
             unsafe { SDL_OpenGamepad(ev.gdevice.which) };
         } else if let Some(input) = translate(&ev) {
             out.push(input);
+            if kind == SDL_EVENT_MOUSE_MOTION {
+                // SAFETY: the event type says `motion` is the active field.
+                let m = unsafe { ev.motion };
+                out.push(InputEvent::MouseMove {
+                    dx: m.xrel,
+                    dy: m.yrel,
+                });
+            }
         }
     }
     quit

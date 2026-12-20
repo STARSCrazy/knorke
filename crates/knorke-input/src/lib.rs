@@ -27,6 +27,7 @@ impl Scancode {
     pub const D: Self = Self(7);
     /// E.
     pub const E: Self = Self(8);
+    pub const R: Self = Self(21);
     pub const S: Self = Self(22);
     pub const W: Self = Self(26);
     pub const RETURN: Self = Self(40);
@@ -126,6 +127,14 @@ pub enum InputEvent {
         /// Vertical position.
         y: f32,
     },
+    /// The mouse moved by this much, in window pixels. Also sent while the host holds the
+    /// pointer (mouse look), when the position no longer changes.
+    MouseMove {
+        /// To the right.
+        dx: f32,
+        /// Downwards.
+        dy: f32,
+    },
     /// New gamepad axis value.
     Axis {
         /// Which axis.
@@ -144,6 +153,7 @@ pub struct InputState {
     pressed: BitSet,
     released: BitSet,
     mouse: (f32, f32),
+    motion: (f32, f32),
     axes: [f32; PAD_AXES],
 }
 
@@ -161,6 +171,7 @@ impl InputState {
             pressed: BitSet::with_capacity(BUTTON_SLOTS),
             released: BitSet::with_capacity(BUTTON_SLOTS),
             mouse: (0.0, 0.0),
+            motion: (0.0, 0.0),
             axes: [0.0; PAD_AXES],
         }
     }
@@ -178,15 +189,19 @@ impl InputState {
                 }
             }
             InputEvent::MouseMotion { x, y } => self.mouse = (x, y),
+            InputEvent::MouseMove { dx, dy } => {
+                self.motion = (self.motion.0 + dx, self.motion.1 + dy);
+            }
             InputEvent::Axis { axis, value } => self.axes[axis as usize] = value,
         }
     }
 
-    /// Clears the edges. Call only after a tick consumed them, so a tap in a frame without a
-    /// due tick is not lost.
+    /// Clears the edges and the mouse movement. Call only after a tick consumed them, so a
+    /// tap in a frame without a due tick is not lost.
     pub fn end_tick(&mut self) {
         self.pressed.clear();
         self.released.clear();
+        self.motion = (0.0, 0.0);
     }
 
     /// Down right now.
@@ -207,6 +222,11 @@ impl InputState {
     /// Last mouse position in window pixels.
     pub fn mouse(&self) -> (f32, f32) {
         self.mouse
+    }
+
+    /// Mouse movement since the last tick in window pixels (right, down).
+    pub fn motion(&self) -> (f32, f32) {
+        self.motion
     }
 
     /// Last value of a gamepad axis.

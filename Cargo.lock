@@ -437,6 +437,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "knorke-range"
+version = "0.0.1"
+dependencies = [
+ "knorke-collision",
+ "knorke-gpu",
+ "knorke-host",
+ "knorke-input",
+ "knorke-math",
+ "knorke-render3d",
+ "knorke-replay",
+ "knorke-runtime",
+ "knorke-scene3d",
+ "knorke-types",
+ "png",
+]
+
+[[package]]
 name = "knorke-render"
 version = "0.0.1"
 dependencies = [

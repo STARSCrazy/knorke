@@ -1,0 +1,414 @@
+//! The shooting range (3D-5, ADR 0031): a first-person game in a walled yard. The player
+//! walks with collision against walls and pillars ([`knorke_collision`]), looks around freely
+//! and shoots the boards down; a shot that misses leaves a mark where it lands.
+//!
+//! - [`arena`] is the yard as numbers, shared by the shots and the picture.
+//! - [`Sim`] is the game: [`Command`]s in, one tick of 1/60 s each ([`TICKS_PER_SECOND`]).
+//! - Feature `view` adds the picture on the GPU 3D renderer ([`view::View`]); the window
+//!   program is the example `shooting_range`.
+//!
+//! Coordinate space: world space of `knorke-scene3d` (x east, y up, z south). Where the
+//! player stands is a [`Vec2`] of (x, z). Yaw 0 looks north (-z), positive turns right;
+//! positive pitch looks up, as the renderer's camera.
+//!
+//! Deterministic (ADR 0003, 0011): `knorke_math::det` only, time as [`Tick`]. The yard is
+//! fixed, so it is not part of the snapshot.
+
+pub mod arena;
+// The picture reads the game and never feeds it: it may use the platform's float functions.
+#[cfg(feature = "view")]
+#[allow(clippy::disallowed_methods)]
+pub mod view;
+
+use knorke_collision::{Body, Filter, GridWorld, Query, Shape};
+use knorke_math::{Circle, GridFrame, Vec2, Vec3, det};
+use knorke_replay::Simulation;
+use knorke_types::{
+    Reader, Snapshot, SnapshotBuf, SnapshotError, Tick, Writer, by_fields, restore,
+};
+
+/// Ticks per second.
+pub const TICKS_PER_SECOND: u64 = 60;
+/// Height of the eye above the floor.
+pub const EYE: f32 = 1.7;
+/// Width of a board.
+pub const BOARD_WIDTH: f32 = 0.9;
+/// Height of a board.
+pub const BOARD_HEIGHT: f32 = 1.9;
+/// Ticks a hit board takes to fall.
+pub const FALL_TICKS: u32 = 24;
+/// The newest impacts the game keeps; older ones make room.
+pub const IMPACTS: usize = 32;
+
+const DT: f32 = 1.0 / TICKS_PER_SECOND as f32;
+const SPEED: f32 = 6.0;
+const BODY_RADIUS: f32 = 0.35;
+/// Ticks between two shots.
+const COOLDOWN: u32 = 9;
+const REACH: f32 = 120.0;
+/// Steepest look up or down.
+const PITCH_LIMIT: f32 = 1.5;
+/// Largest turn one command may ask for; more is a broken input, not a fast hand.
+const TURN_LIMIT: f32 = 1.0;
+
+/// A board to shoot down: where its foot stands (x, z) and the direction it faces.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Board {
+    /// Middle of the foot.
+    pub base: Vec2,
+    /// Unit direction the front faces, as (x, z).
+    pub facing: Vec2,
+}
+
+const fn board(x: f32, z: f32, fx: f32, fz: f32) -> Board {
+    Board {
+        base: Vec2::new(x, z),
+        facing: Vec2::new(fx, fz),
+    }
+}
+
+/// The boards of the yard, near to far from the start.
+pub const BOARDS: [Board; 8] = [
+    board(0.0, 6.0, 0.0, 1.0),
+    board(-6.0, 9.0, 0.0, 1.0),
+    board(6.0, 9.0, 0.0, 1.0),
+    board(-12.0, -3.0, 0.6, 0.8),
+    board(12.0, -3.0, -0.6, 0.8),
+    board(-4.0, -13.0, 0.0, 1.0),
+    board(4.0, -13.0, 0.0, 1.0),
+    board(0.0, -21.0, 0.0, 1.0),
+];
+
+/// Where the player stands and looks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Player {
+    /// Position as (x, z).
+    pub pos: Vec2,
+    /// Turn in radians, 0 looks north.
+    pub yaw: f32,
+    /// Tilt in radians, positive looks up.
+    pub pitch: f32,
+}
+
+impl Player {
+    /// The direction the player looks.
+    pub fn aim(&self) -> Vec3 {
+        let (sy, cy) = det::sin_cos(self.yaw);
+        let (sp, cp) = det::sin_cos(self.pitch);
+        Vec3::new(sy * cp, sp, -cy * cp)
+    }
+
+    /// The eye in world space.
+    pub fn eye(&self) -> Vec3 {
+        Vec3::new(self.pos.x, EYE, self.pos.y)
+    }
+}
+
+/// The input of one tick, as meaning (ADR 0010): the window program turns keys and mouse
+/// into it, a test or an agent writes it directly.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Command {
+    /// Forward (1), back (-1) or neither.
+    pub walk: i8,
+    /// Right (1), left (-1) or neither.
+    pub strafe: i8,
+    /// Turn to the right in radians.
+    pub turn: f32,
+    /// Tilt upwards in radians.
+    pub tilt: f32,
+    /// Pull the trigger.
+    pub fire: bool,
+    /// Stand the boards up again and wipe the marks.
+    pub reset: bool,
+}
+
+/// Where a shot landed.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Impact {
+    /// The point hit.
+    pub pos: Vec3,
+    /// Out of the surface there.
+    pub normal: Vec3,
+    /// The tick of the shot.
+    pub tick: u32,
+    /// On the yard itself, where a mark stays; false on a board.
+    pub mark: bool,
+}
+
+by_fields! {
+    Player { pos, yaw, pitch };
+    Command { walk, strafe, turn, tilt, fire, reset };
+    Impact { pos, normal, tick, mark };
+}
+
+/// Everything that changes during a game.
+#[derive(Clone, Debug, PartialEq)]
+pub struct World {
+    /// The player.
+    pub player: Player,
+    /// Per board: 0 while it stands, else the tick it was hit plus one.
+    pub down: [u32; BOARDS.len()],
+    /// Per board: the side it falls to, along its facing (1) or against it (-1).
+    pub fell: [i8; BOARDS.len()],
+    /// The newest impacts, at most [`IMPACTS`], in no particular order.
+    pub impacts: Vec<Impact>,
+    /// Shots fired since the last reset; also where the next impact goes.
+    pub shots: u32,
+    /// The tick of the last shot plus one, 0 before the first.
+    pub fired: u32,
+    /// The tick of the first shot of the round plus one, 0 before it.
+    pub started: u32,
+    /// Ticks from the first shot to the last board falling, 0 while boards stand.
+    pub finished: u32,
+}
+
+impl World {
+    /// The start: at the south end of the yard, looking north at the boards.
+    pub fn new() -> Self {
+        Self {
+            player: Player {
+                pos: Vec2::new(0.0, 20.0),
+                yaw: 0.0,
+                pitch: 0.0,
+            },
+            down: [0; BOARDS.len()],
+            fell: [0; BOARDS.len()],
+            impacts: Vec::with_capacity(IMPACTS),
+            shots: 0,
+            fired: 0,
+            started: 0,
+            finished: 0,
+        }
+    }
+
+    /// Boards still standing.
+    pub fn standing(&self) -> usize {
+        self.down.iter().filter(|&&d| d == 0).count()
+    }
+
+    fn reset(&mut self) {
+        let player = self.player;
+        let impacts = core::mem::take(&mut self.impacts);
+        *self = Self::new();
+        self.player = player;
+        self.impacts = impacts;
+        self.impacts.clear();
+    }
+
+    fn land(&mut self, impact: Impact) {
+        if self.impacts.len() < IMPACTS {
+            self.impacts.push(impact);
+        } else {
+            self.impacts[self.shots as usize % IMPACTS] = impact;
+        }
+    }
+
+    fn shoot(&mut self, tick: u32) {
+        let (from, dir) = (self.player.eye(), self.player.aim());
+        // The nearest standing board on the ray, as (distance, board, facing · dir).
+        let mut board: Option<(f32, usize, f32)> = None;
+        for (i, b) in BOARDS.iter().enumerate() {
+            let n = Vec3::new(b.facing.x, 0.0, b.facing.y);
+            let foot = Vec3::new(b.base.x, 0.0, b.base.y);
+            let towards = dir.dot(n);
+            if self.down[i] != 0 || towards.abs() < 1e-6 {
+                continue;
+            }
+            let t = (foot - from).dot(n) / towards;
+            let p = from + dir * t;
+            if t > 0.0
+                && board.is_none_or(|(best, ..)| t < best)
+                && (p - foot).dot(arena::tangent(n)).abs() <= 0.5 * BOARD_WIDTH
+                && (0.0..=BOARD_HEIGHT).contains(&p.y)
+            {
+                board = Some((t, i, towards));
+            }
+        }
+        let mut impact = Impact {
+            tick,
+            ..Impact::default()
+        };
+        if let Some(t) = arena::cast(from, dir, board.map_or(REACH, |b| b.0)) {
+            impact.pos = from + dir * t;
+            if impact.pos.y > arena::WALL_HEIGHT {
+                return;
+            }
+            impact.normal = arena::normal(impact.pos);
+            impact.mark = true;
+        } else if let Some((t, i, towards)) = board {
+            let b = BOARDS[i];
+            // It falls away from the shooter.
+            self.fell[i] = if towards < 0.0 { -1 } else { 1 };
+            self.down[i] = tick + 1;
+            impact.pos = from + dir * t;
+            impact.normal = Vec3::new(b.facing.x, 0.0, b.facing.y) * -f32::from(self.fell[i]);
+            if self.standing() == 0 {
+                self.finished = tick + 2 - self.started;
+            }
+        } else {
+            return;
+        }
+        self.land(impact);
+    }
+}
+
+impl Default for World {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Snapshot for World {
+    const ID: &'static str = "knorke.range.world";
+    const VERSION: u16 = 1;
+
+    fn save(&self, w: &mut Writer<'_>) {
+        w.put(&self.player);
+        w.put(&self.down);
+        w.put(&self.fell);
+        w.put(&self.impacts);
+        w.put(&self.shots);
+        w.put(&self.fired);
+        w.put(&self.started);
+        w.put(&self.finished);
+    }
+
+    fn restore(&mut self, _: u16, r: &mut Reader<'_>) -> Result<(), SnapshotError> {
+        self.player = r.get()?;
+        self.down = r.get()?;
+        self.fell = r.get()?;
+        r.get_into_vec(&mut self.impacts)?;
+        self.shots = r.get()?;
+        self.fired = r.get()?;
+        self.started = r.get()?;
+        self.finished = r.get()?;
+        let p = self.player;
+        if !(p.pos.x.is_finite() && p.pos.y.is_finite() && p.yaw.is_finite() && p.pitch.is_finite())
+        {
+            return Err(SnapshotError::Invalid("knorke.range: player is not finite"));
+        }
+        if self.impacts.len() > IMPACTS {
+            return Err(SnapshotError::Invalid("knorke.range: too many impacts"));
+        }
+        Ok(())
+    }
+}
+
+/// The game: the world and the yard's walls for walking.
+#[derive(Clone, Debug)]
+pub struct Sim {
+    /// What changes; read it freely, change it only through commands.
+    pub world: World,
+    /// The yard for walking: its edge and the pillars. Fixed, so not in the snapshot.
+    walls: GridWorld,
+}
+
+impl Sim {
+    /// A new game.
+    pub fn new() -> Self {
+        // One-metre cells up to where a body still clears the reliefs; beyond the grid is wall.
+        let edge = (arena::HALF - 0.5) as i32;
+        let frame = GridFrame::square(Vec2::new(-edge as f32, -edge as f32), 1.0);
+        let mut walls = GridWorld::new(2 * edge, 2 * edge, frame);
+        for (i, center) in arena::pillars().enumerate() {
+            let pillar = Circle {
+                center,
+                radius: arena::PILLAR_REACH,
+            };
+            walls.insert(Body(i as u32), Shape::Circle(pillar), 2);
+        }
+        Self {
+            world: World::new(),
+            walls,
+        }
+    }
+
+    /// Moves the player by `step`, sliding along what is in the way.
+    fn walk(&mut self, mut step: Vec2) {
+        // Stop this far short of a surface, so the next cast does not start inside it.
+        const SKIN: f32 = 0.002;
+        let pos = &mut self.world.player.pos;
+        // Slide at most twice: a wall, then the wall it meets in a corner.
+        for _ in 0..3 {
+            let len = step.length();
+            if len < 1e-6 {
+                break;
+            }
+            let dir = step * (1.0 / len);
+            let body = Shape::Circle(Circle {
+                center: *pos,
+                radius: BODY_RADIUS,
+            });
+            let Some(hit) = self.walls.shape_cast(&body, dir, len, &Filter::ALL) else {
+                *pos += step;
+                break;
+            };
+            let reached = det::max(hit.t - SKIN, 0.0);
+            *pos += dir * reached;
+            let rest = step - dir * reached;
+            step = rest - hit.normal * det::min(rest.dot(hit.normal), 0.0);
+        }
+    }
+
+    fn apply(&mut self, tick: u32, c: &Command) {
+        if c.reset {
+            self.world.reset();
+        }
+        let sane = |v: f32| {
+            if v.is_finite() {
+                v.clamp(-TURN_LIMIT, TURN_LIMIT)
+            } else {
+                0.0
+            }
+        };
+        let p = &mut self.world.player;
+        p.yaw += sane(c.turn);
+        // Kept within one turn, so the angle stays exact however long the game runs.
+        if p.yaw > core::f32::consts::PI {
+            p.yaw -= core::f32::consts::TAU;
+        } else if p.yaw < -core::f32::consts::PI {
+            p.yaw += core::f32::consts::TAU;
+        }
+        p.pitch = (p.pitch + sane(c.tilt)).clamp(-PITCH_LIMIT, PITCH_LIMIT);
+        let (sy, cy) = det::sin_cos(p.yaw);
+        let wish = Vec2::new(sy, -cy) * f32::from(c.walk.signum())
+            + Vec2::new(cy, sy) * f32::from(c.strafe.signum());
+        self.walk(wish.normalize_or_zero() * (SPEED * DT));
+        let w = &mut self.world;
+        if c.fire && (w.fired == 0 || tick >= w.fired - 1 + COOLDOWN) {
+            if w.started == 0 {
+                w.started = tick + 1;
+            }
+            w.fired = tick + 1;
+            w.shoot(tick);
+            w.shots += 1;
+        }
+    }
+}
+
+impl Default for Sim {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Simulation for Sim {
+    type Command = Command;
+
+    fn save(&self, out: &mut SnapshotBuf) {
+        out.save(&self.world);
+    }
+
+    fn restore(&mut self, bytes: &[u8]) -> Result<(), SnapshotError> {
+        let mut r = Reader::new(bytes);
+        restore(&mut r, &mut self.world)?;
+        r.finish("knorke.range")
+    }
+
+    fn step(&mut self, tick: Tick, commands: &[Command]) {
+        // Ticks beyond u32 are 2 years of play; the game's clocks wrap there.
+        for c in commands {
+            self.apply(tick.0 as u32, c);
+        }
+    }
+}

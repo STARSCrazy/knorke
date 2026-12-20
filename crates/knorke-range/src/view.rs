@@ -1,0 +1,488 @@
+//! The picture of the shooting range on the GPU 3D renderer: the yard as virtual geometry, lit
+//! by a sun with shadows, a glossy floor, the boards, bullet marks as small quads on the
+//! surface, sparks and a muzzle flash as particles, and a cross with one dot per board.
+//!
+//! Reads the game and never changes it. No `Snapshot`: all of it is rebuilt from the [`World`].
+
+use std::io::Cursor;
+
+use knorke_gpu::kpak::ShaderPacks;
+use knorke_gpu::{CommandBuffer, Gpu, TextureRef};
+use knorke_math::{Srgba8, Vec3, Vec3Ext};
+use knorke_render3d::geometry::{Geometry, cook};
+use knorke_render3d::{
+    Frame3d, GeometryBudget, GeometryDetail, GeometryInstance, Options3d, Renderer3d, Surface,
+};
+use knorke_scene3d::blend::BLEND_ALPHA;
+use knorke_scene3d::particles::{PARTICLE_ADDITIVE, PARTICLE_EMISSIVE, hash01};
+use knorke_scene3d::{
+    Camera, DrawItem, DrawList, Mesh, MeshDraw, Particle, PointLight, Scene3d, Sun, Texture,
+    Vertex, View as Projection,
+};
+use knorke_types::{Diagnostic, Handle};
+
+use crate::arena::{self, HALF, PANEL, PILLAR_HEIGHT, SIDES, WALL_HEIGHT, tangent};
+use crate::{BOARD_HEIGHT, BOARD_WIDTH, BOARDS, FALL_TICKS, Player, TICKS_PER_SECOND, World};
+
+/// The shader packs the view needs.
+pub use knorke_render3d::SHADER_PACKS;
+
+const UP: Vec3 = Vec3::new(0.0, 1.0, 0.0);
+const SKY: u32 = 0x8f_b8_d8;
+/// Squares per panel edge; the renderer picks coarser levels by distance.
+const DETAIL: usize = 64;
+const BOARD_DEPTH: f32 = 0.06;
+const MARK_RADIUS: f32 = 0.045;
+/// Seconds a spark lives.
+const SPARK_LIFE: f32 = 0.4;
+const SPARKS: i64 = 10;
+/// Distance of the cross and the dots from the eye: nearer than a body gets to anything.
+const HUD: f32 = 0.2;
+
+/// A texture from a function of the pixel.
+fn texture(w: usize, h: usize, pixel: impl Fn(usize, usize) -> [u8; 4]) -> Texture {
+    let rgba: Vec<u8> = (0..w * h).flat_map(|i| pixel(i % w, i / w)).collect();
+    Texture::from_rgba(w, h, &rgba).expect("texture size")
+}
+
+/// Bricks for the walls (left half) and sandstone for the pillars (right half).
+fn masonry() -> Texture {
+    texture(256, 128, |x, y| {
+        let grain = ((x * 213 + y * 97 + x * y * 7) % 13) as u8;
+        let [r, g, b] = if x < 128 {
+            if y % 16 == 0 || (x + 16 * (y / 16 % 2)) % 32 == 0 {
+                [125, 92, 67]
+            } else {
+                [192 + grain, 130 + grain, 88 + grain]
+            }
+        } else if y % 32 < 2 {
+            [118, 82, 45]
+        } else {
+            [227 + grain, 210 + grain, 173 + grain]
+        };
+        [r, g, b, 255]
+    })
+}
+
+/// One polished slab with a joint around it.
+fn slab() -> Texture {
+    texture(64, 64, |x, y| {
+        let grain = ((x * 31 + y * 57 + x * y * 3) % 9) as u8;
+        if x == 0 || y == 0 {
+            [58, 60, 64, 255]
+        } else {
+            [112 + grain, 120 + grain, 126 + grain, 255]
+        }
+    })
+}
+
+/// A board: red rings on white around a point in the upper half, a dark edge.
+fn rings() -> Texture {
+    texture(64, 128, |x, y| {
+        let (dx, dy) = (x as f32 - 31.5, y as f32 - 84.0);
+        let ring = ((dx * dx + dy * dy).sqrt() / 7.0) as u32;
+        if !(2..62).contains(&x) || !(2..126).contains(&y) {
+            [40, 36, 34, 255]
+        } else if ring < 4 && ring.is_multiple_of(2) {
+            [200, 36, 30, 255]
+        } else {
+            [232, 228, 216, 255]
+        }
+    })
+}
+
+/// A bullet mark: a dark hole with a scorched rim, nothing around it.
+fn hole() -> Texture {
+    texture(16, 16, |x, y| {
+        let (dx, dy) = (x as f32 - 7.5, y as f32 - 7.5);
+        match (dx * dx + dy * dy).sqrt() {
+            r if r < 3.5 => [12, 11, 10, 255],
+            r if r < 6.5 => [46, 40, 36, 150],
+            _ => [0, 0, 0, 0],
+        }
+    })
+}
+
+/// A soft round glow for the muzzle flash.
+fn glow() -> Texture {
+    texture(32, 32, |x, y| {
+        let (dx, dy) = (x as f32 - 15.5, y as f32 - 15.5);
+        let core = (1.0 - (dx * dx + dy * dy).sqrt() / 16.0).clamp(0.0, 1.0);
+        [255, 255, 255, (core * core * 255.0) as u8]
+    })
+}
+
+/// Appends the face `origin + du * u + dv * v` (`u`, `v` in `0..=1`) as two triangles, lit
+/// from the side `du × dv` points to; the texture spans `uv` = `[u0, v0, u1, v1]`.
+fn quad(out: &mut Vec<Vertex>, origin: Vec3, du: Vec3, dv: Vec3, uv: [f32; 4]) {
+    let at = |p: Vec3, u: f32, v: f32| Vertex {
+        x: p.x,
+        y: p.y,
+        z: p.z,
+        u,
+        v,
+    };
+    let [u0, v0, u1, v1] = uv;
+    let (a, b) = (at(origin, u0, v0), at(origin + du, u1, v0));
+    let (c, d) = (at(origin + du + dv, u1, v1), at(origin + dv, u0, v1));
+    out.extend([a, c, b, a, d, c]);
+}
+
+/// A surface of `n` × `n` squares over `point(u, v)`, textured from the atlas tile `tile` of 2.
+fn surface(tile: usize, n: usize, point: impl Fn(f32, f32) -> Vec3) -> Mesh {
+    let at = |i: usize, j: usize| {
+        let (u, v) = (i as f32 / n as f32, j as f32 / n as f32);
+        let p = point(u, v);
+        Vertex {
+            x: p.x,
+            y: p.y,
+            z: p.z,
+            // One texel in from the tile's edge, so the neighbour tile does not bleed in.
+            u: (tile as f32 + (1.0 + 126.0 * u) / 128.0) / 2.0,
+            v,
+        }
+    };
+    let mut verts = Vec::with_capacity(n * n * 6);
+    for j in 0..n {
+        for i in 0..n {
+            let (a, b, c, d) = (at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1));
+            verts.extend([a, c, b, a, d, c]);
+        }
+    }
+    Mesh::new(&verts)
+}
+
+/// The yard's models (one wall panel per side, one pillar) and where they stand.
+fn yard() -> (Vec<Mesh>, Vec<GeometryInstance>) {
+    let mut models = Vec::new();
+    let mut instances = Vec::new();
+    for (model, n) in SIDES.into_iter().enumerate() {
+        let t = tangent(n);
+        models.push(surface(0, DETAIL, |u, v| {
+            t * (PANEL * u) + UP * (PANEL * v) + n * arena::relief(u, v)
+        }));
+        let panels = (2.0 * HALF / PANEL) as usize;
+        for level in 0..(WALL_HEIGHT / PANEL) as usize {
+            for i in 0..panels {
+                instances.push(GeometryInstance {
+                    model,
+                    offset: t * (PANEL * i as f32 - HALF) + UP * (PANEL * level as f32) - n * HALF,
+                });
+            }
+        }
+    }
+    models.push(surface(1, DETAIL, |u, v| {
+        let angle = u * std::f32::consts::TAU;
+        let r = arena::pillar_radius(angle, v);
+        Vec3::new(r * angle.sin(), PILLAR_HEIGHT * v, r * angle.cos())
+    }));
+    instances.extend(arena::pillars().map(|at| GeometryInstance {
+        model: SIDES.len(),
+        offset: Vec3::new(at.x, 0.0, at.y),
+    }));
+    (models, instances)
+}
+
+/// The floor: one slab per two metres.
+fn floor() -> Mesh {
+    const SLAB: f32 = 2.0;
+    let n = (2.0 * HALF / SLAB) as usize;
+    let mut verts = Vec::with_capacity(n * n * 6);
+    for j in 0..n {
+        for i in 0..n {
+            let origin = Vec3::new(SLAB * i as f32 - HALF, 0.0, SLAB * j as f32 - HALF);
+            let (east, south) = (Vec3::new(SLAB, 0.0, 0.0), Vec3::new(0.0, 0.0, SLAB));
+            quad(&mut verts, origin, south, east, [0.0, 0.0, 1.0, 1.0]);
+        }
+    }
+    Mesh::new(&verts)
+}
+
+/// How far each board has fallen at `now` (in ticks), 0 standing to 1 lying, in steps so the
+/// mesh is rebuilt only while one moves.
+fn fall(world: &World, now: f32) -> [u8; BOARDS.len()] {
+    std::array::from_fn(|i| match world.down[i] {
+        0 => 0,
+        hit => {
+            let age = ((now - (hit - 1) as f32) / FALL_TICKS as f32).clamp(0.0, 1.0);
+            (age * age * 255.0) as u8
+        }
+    })
+}
+
+/// The boards as boxes, each turned about its foot by its fall.
+fn boards(world: &World, fall: &[u8; BOARDS.len()], out: &mut Vec<Vertex>) {
+    out.clear();
+    for (i, b) in BOARDS.iter().enumerate() {
+        let n = Vec3::new(b.facing.x, 0.0, b.facing.y);
+        let x = tangent(n);
+        let angle = f32::from(fall[i]) / 255.0 * std::f32::consts::FRAC_PI_2;
+        let (s, c) = angle.sin_cos();
+        // The side it falls to; a standing board has none yet.
+        let to = n * f32::from(world.fell[i]);
+        // Up the board and through it, turned together; `x × y = z` keeps the faces outward.
+        let y = UP * c + to * s;
+        let z = (n * c - UP * (s * f32::from(world.fell[i]))).normalized();
+        let (w, d) = (0.5 * BOARD_WIDTH, 0.5 * BOARD_DEPTH);
+        // Lifted as it tips, so it comes to lie on the floor instead of half in it.
+        let foot = Vec3::new(b.base.x, d * s, b.base.y);
+        let p = |sx: f32, h: f32, sz: f32| foot + x * (sx * w) + y * h + z * (sz * d);
+        let (wide, tall, deep) = (x * (2.0 * w), y * BOARD_HEIGHT, z * (2.0 * d));
+        let face = [0.0, 0.0, 1.0, 1.0];
+        let edge = [0.01; 4];
+        quad(out, p(-1.0, 0.0, 1.0), wide, tall, face);
+        quad(out, p(1.0, 0.0, -1.0), wide * -1.0, tall, face);
+        quad(out, p(1.0, 0.0, 1.0), deep * -1.0, tall, edge);
+        quad(out, p(-1.0, 0.0, -1.0), deep, tall, edge);
+        quad(out, p(-1.0, BOARD_HEIGHT, -1.0), deep, wide, edge);
+        quad(out, p(-1.0, 0.0, -1.0), wide, deep, edge);
+    }
+}
+
+/// Two directions across a surface with the normal `n`, with `a × b = n`.
+fn across(n: Vec3) -> (Vec3, Vec3) {
+    let other = if n.y.abs() < 0.9 {
+        UP
+    } else {
+        Vec3::new(1.0, 0.0, 0.0)
+    };
+    let a = other.cross(n).normalized();
+    (a, n.cross(a))
+}
+
+/// The marks as quads just above the surface they are on.
+fn marks(world: &World, out: &mut Vec<Vertex>) {
+    out.clear();
+    for i in world.impacts.iter().filter(|i| i.mark) {
+        let (a, b) = across(i.normal);
+        // Above the bulge of the relief under a quad this wide.
+        let origin = i.pos + i.normal * 0.015 - (a + b) * MARK_RADIUS;
+        let side = 2.0 * MARK_RADIUS;
+        quad(out, origin, a * side, b * side, [0.0, 0.0, 1.0, 1.0]);
+    }
+}
+
+/// The picture of a game.
+pub struct View<'d> {
+    renderer: Renderer3d<'d>,
+    scene: Scene3d,
+    list: DrawList,
+    yard: Handle<Mesh>,
+    floor: Handle<Mesh>,
+    boards: Handle<Mesh>,
+    marks: Handle<Mesh>,
+    /// Texture ids: masonry, slab, rings, hole, glow.
+    textures: [i32; 5],
+    flash: u32,
+    /// What the board and mark meshes were built from.
+    built: Option<([u8; BOARDS.len()], u32)>,
+    scratch: Vec<Vertex>,
+}
+
+impl<'d> View<'d> {
+    /// Builds the yard: cooks its models into virtual geometry and uploads the first level.
+    pub fn new(gpu: Gpu<'d>, packs: ShaderPacks) -> Result<Self, Diagnostic> {
+        let mut renderer = Renderer3d::new(gpu, packs)?;
+        let mut scene = Scene3d::new();
+        let textures = [masonry(), slab(), rings(), hole(), glow()].map(|t| scene.textures.add(t));
+        let gloss = |roughness| {
+            Some(Surface {
+                roughness,
+                metallic: 0.0,
+            })
+        };
+        scene.textures.set_surface(textures[1], gloss(0.3));
+        scene.textures.set_surface(textures[2], gloss(0.45));
+
+        let (models, instances) = yard();
+        let mut assets = Vec::with_capacity(models.len());
+        for m in &models {
+            assets.push(Geometry::open(Cursor::new(cook(m)?))?);
+        }
+        let budget = GeometryBudget {
+            bytes: 8 * 1024 * 1024,
+            loads: 16,
+            pixels: 1.0,
+        };
+        let yard = renderer.insert_geometry_scene(&mut scene, assets, &instances, budget)?;
+        renderer.set_geometry_fade(yard, true)?;
+        renderer.set_geometry_detail(
+            yard,
+            GeometryDetail {
+                shadow_texels: Some(0.75),
+                stable: true,
+            },
+        )?;
+        let floor = scene.meshes.insert(floor());
+        let boards = scene.meshes.insert(Mesh::default());
+        let marks = scene.meshes.insert(Mesh::default());
+
+        scene.lights.ambient = (Srgba8::WHITE, 0.35);
+        scene.lights.sun = Some(Sun {
+            // From behind the start, to the right: the boards' fronts are lit and their
+            // shadows fall where the player sees them.
+            dir: Vec3::new(-0.6, -0.7, -0.35),
+            color: Srgba8::from_rgb_u32(0xff_ec_c9),
+            strength: 1.15,
+            shadows: true,
+        });
+        let flash = scene.lights.create(Self::flash_light(Vec3::default(), 0.0));
+        Ok(Self {
+            renderer,
+            scene,
+            list: DrawList::new(),
+            yard,
+            floor,
+            boards,
+            marks,
+            textures,
+            flash,
+            built: None,
+            scratch: Vec::new(),
+        })
+    }
+
+    fn flash_light(pos: Vec3, strength: f32) -> PointLight {
+        PointLight {
+            pos,
+            color: Srgba8::from_rgb_u32(0xff_d0_90),
+            strength,
+            radius: 9.0,
+            flicker: 0.0,
+            seed: 0,
+            shadows: false,
+        }
+    }
+
+    /// Records the picture of `world` into `cmd`, drawing into `target`: seen by `eye` (the
+    /// game's player, or one blended between two ticks) at `now`, the game's time in ticks
+    /// (the last tick run plus the part of the next one the host is into).
+    pub fn draw_into(
+        &mut self,
+        cmd: &mut CommandBuffer<'d>,
+        target: TextureRef<'_>,
+        world: &World,
+        eye: &Player,
+        now: f32,
+    ) -> Result<(), Diagnostic> {
+        let fall = fall(world, now);
+        // Shots and resets change the impacts; both show in `shots` and `fired`.
+        let key = (fall, world.shots ^ world.fired.rotate_left(16));
+        if self.built != Some(key) {
+            boards(world, &fall, &mut self.scratch);
+            let mesh = self.scene.meshes.get_mut(self.boards).expect("boards");
+            mesh.set_vertices(&self.scratch);
+            marks(world, &mut self.scratch);
+            let mesh = self.scene.meshes.get_mut(self.marks).expect("marks");
+            mesh.set_vertices(&self.scratch);
+            self.built = Some(key);
+        }
+
+        let camera = Camera {
+            position: eye.eye(),
+            yaw: eye.yaw,
+            pitch: eye.pitch,
+            fov_y: 65.0,
+            ..Camera::default()
+        };
+        let (w, h) = (target.width() as usize, target.height() as usize);
+        let view = Projection::new(&camera, w, h, 0.0);
+        let near = view.eye + view.forward * HUD;
+
+        // The muzzle flash: a short light and a glow low on the right, where a gun would be.
+        let since_shot = match world.fired {
+            0 => f32::MAX,
+            fired => now - (fired - 1) as f32,
+        };
+        let glow = (1.0 - since_shot / 4.0).clamp(0.0, 1.0);
+        let muzzle = view.eye + view.forward * 0.6 + view.right * 0.14 - view.up * 0.11;
+        self.scene
+            .lights
+            .set(self.flash, Self::flash_light(muzzle, 2.5 * glow));
+
+        let [masonry, slab, rings, hole, soft] = self.textures;
+        self.list.clear();
+        let solid = |texture| MeshDraw::new(texture, 1.0, false);
+        self.list.push(DrawItem::Mesh(self.yard, solid(masonry)));
+        self.list.push(DrawItem::Mesh(self.floor, solid(slab)));
+        self.list.push(DrawItem::Mesh(self.boards, solid(rings)));
+        if world.impacts.iter().any(|i| i.mark) {
+            let mut draw = solid(hole);
+            draw.cast = false;
+            draw.blend = BLEND_ALPHA;
+            self.list.push(DrawItem::Mesh(self.marks, draw));
+        }
+        let glowing = |position, size, color: u32, alpha, texture| {
+            DrawItem::Particle(Particle {
+                position,
+                size,
+                color: Srgba8::from_rgb_u32(color),
+                texture,
+                flags: PARTICLE_EMISSIVE | PARTICLE_ADDITIVE,
+                alpha,
+            })
+        };
+        for i in &world.impacts {
+            let age = (now - i.tick as f32) / TICKS_PER_SECOND as f32;
+            if !(0.0..SPARK_LIFE).contains(&age) {
+                continue;
+            }
+            let (a, b) = across(i.normal);
+            for k in 0..SPARKS {
+                let r = |channel| hash01(i.tick, k, channel);
+                let speed =
+                    i.normal * (1.0 + 2.5 * r(0)) + (a * (r(1) - 0.5) + b * (r(2) - 0.5)) * 4.0;
+                let position = i.pos + i.normal * 0.02 + speed * age - UP * (4.9 * age * age);
+                let left = 1.0 - age / SPARK_LIFE;
+                self.list
+                    .push(glowing(position, 0.04 * left, 0xff_c8_60, left, -1));
+            }
+        }
+        if glow > 0.0 {
+            self.list
+                .push(glowing(muzzle, 0.3 * glow, 0xff_e0_a0, glow, soft));
+        }
+        // The cross and, along the lower edge, one dot per board: red standing, green down.
+        let dot = |position, size, color| {
+            DrawItem::Particle(Particle {
+                position,
+                size,
+                color: Srgba8::from_rgb_u32(color),
+                texture: -1,
+                flags: PARTICLE_EMISSIVE,
+                alpha: 1.0,
+            })
+        };
+        self.list.push(dot(near, 0.002, 0xff_ff_ff));
+        for (i, &down) in world.down.iter().enumerate() {
+            let x = (i as f32 - 0.5 * (BOARDS.len() - 1) as f32) * 0.009;
+            let color = if down == 0 { 0xd0_30_28 } else { 0x40_d0_50 };
+            self.list
+                .push(dot(near + view.right * x - view.up * 0.105, 0.005, color));
+        }
+
+        let mut options = Options3d {
+            background: Srgba8::from_rgb_u32(SKY),
+            texture_lod: true,
+            lighting: true,
+            shadow_res: 2048,
+            shadow_half: 32.0,
+            shadow_soft: 0.035,
+            ..Options3d::default()
+        };
+        options
+            .look
+            .set_sky_gradient(Srgba8::from_rgb_u32(0x3c_6c_b4), 60.0);
+        let frame = Frame3d {
+            scene: &self.scene,
+            list: &self.list,
+            view,
+            time: f64::from(now) / TICKS_PER_SECOND as f64,
+            options,
+            palette: None,
+        };
+        self.renderer.prefetch_geometry_lit(self.yard, &frame)?;
+        self.renderer.prepare(&frame, target)?;
+        self.renderer.record(cmd, target)
+    }
+}

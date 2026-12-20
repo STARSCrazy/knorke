@@ -32,6 +32,7 @@ members = [
     "crates/knorke-physics",
     "crates/knorke-game",
     "crates/knorke-stealth",
+    "crates/knorke-range",
     "bindings/knorke-pixel-c",
     "bindings/knorke-nav-c",
     "crates/knorke-report",
