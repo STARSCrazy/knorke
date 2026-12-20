@@ -36,6 +36,11 @@
 
 use std::hash::{Hash, Hasher};
 
+#[cfg(feature = "virtual-geometry")]
+mod occlusion;
+#[cfg(feature = "virtual-geometry")]
+pub(crate) mod stream;
+
 use knorke_gpu::sys::gpu::{
     SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, SDL_GPU_COMPAREOP_ALWAYS, SDL_GPU_COMPAREOP_GREATER,
     SDL_GPU_COMPAREOP_LESS, SDL_GPU_TEXTUREFORMAT_D32_FLOAT,
@@ -559,6 +564,13 @@ enum Source {
 /// One vertex as `scene3d_mesh.vert` reads it: (x, y, z, u), (v, face normal xyz).
 type MeshVertex = [[f32; 4]; 2];
 
+fn mesh_vertices(mesh: &Mesh) -> impl Iterator<Item = MeshVertex> + '_ {
+    mesh.vertices()
+        .iter()
+        .zip(mesh.normals().iter().flat_map(|n| [n; 3]))
+        .map(|(v, n)| [[v.x, v.y, v.z, v.u], [v.v, n.x, n.y, n.z]])
+}
+
 #[derive(Clone, Copy, Debug)]
 enum Draw {
     Grid {
@@ -623,6 +635,8 @@ enum ShadowDraw {
     Mesh {
         mesh: Handle<Mesh>,
         vertices: u32,
+        #[cfg(feature = "virtual-geometry")]
+        virtual_pages: bool,
         /// as `Draw::Mesh`, the caster alpha in place of the light
         params: [f32; 4],
     },
@@ -736,6 +750,22 @@ pub struct Renderer3d<'d> {
     srgb_pending: bool,
     grids: HandleMap<SceneGrid, GpuGrid<'d>>,
     meshes: HandleMap<Mesh, GpuMesh<'d>>,
+    #[cfg(feature = "virtual-geometry")]
+    streams: HandleMap<Mesh, stream::Stream<'d>>,
+    #[cfg(feature = "virtual-geometry")]
+    active_streams: Vec<Handle<Mesh>>,
+    #[cfg(feature = "virtual-geometry")]
+    pyramid: Option<Box<occlusion::DepthPyramid<'d>>>,
+    #[cfg(feature = "virtual-geometry")]
+    occlusion: Option<Box<occlusion::Occlusion<'d>>>,
+    #[cfg(feature = "virtual-geometry")]
+    selector: Option<knorke_gpu::Compute64<'d>>,
+    #[cfg(feature = "virtual-geometry")]
+    indices: UploadBuffer<'d>,
+    #[cfg(feature = "virtual-geometry")]
+    indices_pending: bool,
+    #[cfg(feature = "virtual-geometry")]
+    selection_view: Option<View>,
     view: ViewUniform,
     /// Clear colour of the target: the background, tinted and graded.
     clear: [f32; 4],
@@ -840,6 +870,27 @@ impl<'d> Renderer3d<'d> {
             srgb_pending: false,
             grids: HandleMap::new(),
             meshes: HandleMap::new(),
+            #[cfg(feature = "virtual-geometry")]
+            streams: HandleMap::new(),
+            #[cfg(feature = "virtual-geometry")]
+            active_streams: Vec::new(),
+            #[cfg(feature = "virtual-geometry")]
+            pyramid: None,
+            #[cfg(feature = "virtual-geometry")]
+            occlusion: None,
+            #[cfg(feature = "virtual-geometry")]
+            selector: None,
+            #[cfg(feature = "virtual-geometry")]
+            indices: UploadBuffer::new(
+                gpu,
+                knorke_gpu::sys::gpu::SDL_GPU_BUFFERUSAGE_INDEX,
+                4096,
+                "geometry indices",
+            ),
+            #[cfg(feature = "virtual-geometry")]
+            indices_pending: false,
+            #[cfg(feature = "virtual-geometry")]
+            selection_view: None,
             view: [[0.0; 4]; 6],
             clear: [0.0; 4],
             lod: [0.0; 4],
@@ -907,6 +958,14 @@ impl<'d> Renderer3d<'d> {
         target: TextureRef<'_>,
     ) -> Result<(), Diagnostic> {
         self.target = None;
+        #[cfg(feature = "virtual-geometry")]
+        if let Some(p) = self.pyramid.as_mut() {
+            p.split = 0;
+        }
+        #[cfg(feature = "virtual-geometry")]
+        if let Some(o) = self.occlusion.as_mut() {
+            o.active = false;
+        }
         self.draws.clear();
         self.uploads.clear();
         self.sprite_quads.clear();
@@ -1039,6 +1098,16 @@ impl<'d> Renderer3d<'d> {
 
         self.grids.retain_live(|h| scene.grids.contains(h));
         self.meshes.retain_live(|h| scene.meshes.contains(h));
+        #[cfg(feature = "virtual-geometry")]
+        {
+            for h in self.active_streams.drain(..) {
+                if let Some(s) = self.streams.get_mut(h) {
+                    s.active = false;
+                }
+            }
+            self.streams.retain_live(|h| scene.meshes.contains(h));
+            self.selection_view = Some(frame.view);
+        }
         let eye = frame.view.eye;
         let limit = frame.options.draw_distance;
         // the CPU's frame budget counts every particle handed to drawing, drawn or not
@@ -1179,14 +1248,36 @@ impl<'d> Renderer3d<'d> {
                     let Some(mesh) = scene.meshes.get(handle) else {
                         continue;
                     };
+                    #[cfg(feature = "virtual-geometry")]
+                    if self
+                        .streams
+                        .get(handle)
+                        .is_some_and(|s| s.revision != mesh.revision())
+                    {
+                        self.streams.remove(handle);
+                    }
                     let (tex, off) = scene.textures.resolve(d.texture, frame.time);
                     if scene.textures.get(tex).is_none() || mesh.vertices().is_empty() {
                         continue;
                     }
-                    if self
-                        .meshes
-                        .get(handle)
-                        .is_none_or(|m| m.revision != mesh.revision())
+                    // The proxy can be much larger than the pool for repeated instances.
+                    // Only upload it when a non-virtual pass actually consumes it.
+                    #[cfg(feature = "virtual-geometry")]
+                    let needs_proxy = self.streams.get(handle).is_none()
+                        || blend_mode(d.blend).is_some()
+                        || (casting
+                            && d.cast
+                            && self
+                                .streams
+                                .get(handle)
+                                .is_some_and(|s| s.detail.shadow_texels.is_none()));
+                    #[cfg(not(feature = "virtual-geometry"))]
+                    let needs_proxy = true;
+                    if needs_proxy
+                        && self
+                            .meshes
+                            .get(handle)
+                            .is_none_or(|m| m.revision != mesh.revision())
                     {
                         self.write_mesh(handle, mesh)?;
                     }
@@ -1194,6 +1285,13 @@ impl<'d> Renderer3d<'d> {
                     let vertices = mesh.vertices().len() as u32;
                     let params = [du, dv, d.light, f32::from_bits(tex as u32)];
                     let Some(add) = blend_mode(d.blend) else {
+                        #[cfg(feature = "virtual-geometry")]
+                        if let Some(stream) = self.streams.get_mut(handle)
+                            && !stream.active
+                        {
+                            self.active_streams.push(handle);
+                            stream.prepare(&frame.view)?;
+                        }
                         self.draws.push(Draw::Mesh {
                             mesh: handle,
                             vertices,
@@ -1201,6 +1299,27 @@ impl<'d> Renderer3d<'d> {
                             cull: d.cull,
                         });
                         if casting && d.cast {
+                            #[cfg(feature = "virtual-geometry")]
+                            if let Some(s) = self
+                                .streams
+                                .get(handle)
+                                .filter(|s| s.detail.shadow_texels.is_some())
+                            {
+                                for b in &s.batches {
+                                    let root = &s.records[b.first as usize];
+                                    merge(
+                                        &mut heights,
+                                        (root[0][1] - root[1][1], root[0][1] + root[1][1]),
+                                    );
+                                }
+                                self.shadow_draws.push(ShadowDraw::Mesh {
+                                    mesh: handle,
+                                    vertices,
+                                    params: [du, dv, 1., params[3]],
+                                    virtual_pages: true,
+                                });
+                                continue;
+                            }
                             self.cast_mesh(handle, vertices, params, 1.0, &mut heights)?;
                         }
                         continue;
@@ -1720,7 +1839,18 @@ impl<'d> Renderer3d<'d> {
             ShadowDraw::Casters {
                 first, vertices, ..
             } => self.hash_quads(first, vertices / 6, h),
-            ShadowDraw::Mesh { mesh, params, .. } => {
+            ShadowDraw::Mesh {
+                mesh,
+                params,
+                #[cfg(feature = "virtual-geometry")]
+                virtual_pages,
+                ..
+            } => {
+                #[cfg(feature = "virtual-geometry")]
+                if virtual_pages && let Some(s) = self.streams.get(mesh) {
+                    h.write_u64(s.generation);
+                    h.write_u32(s.detail.shadow_texels.unwrap_or_default().to_bits());
+                }
                 mesh.hash(h);
                 if let Some(m) = self.meshes.get(mesh) {
                     h.write_u64(m.revision.0);
@@ -1915,6 +2045,8 @@ impl<'d> Renderer3d<'d> {
             mesh,
             vertices,
             params: [du, dv, alpha, tex],
+            #[cfg(feature = "virtual-geometry")]
+            virtual_pages: false,
         });
         let m = self
             .meshes
@@ -1927,12 +2059,7 @@ impl<'d> Renderer3d<'d> {
     fn write_mesh(&mut self, handle: Handle<Mesh>, mesh: &Mesh) -> Result<(), Diagnostic> {
         self.vertex_scratch.clear();
         // one cached face normal per triangle, on each of its vertices
-        self.vertex_scratch.extend(
-            mesh.vertices()
-                .iter()
-                .zip(mesh.normals().iter().flat_map(|n| [n; 3]))
-                .map(|(v, n)| [[v.x, v.y, v.z, v.u], [v.v, n.x, n.y, n.z]]),
-        );
+        self.vertex_scratch.extend(mesh_vertices(mesh));
         if self.meshes.get(handle).is_none() {
             self.meshes.insert(
                 handle,
@@ -2031,6 +2158,37 @@ impl<'d> Renderer3d<'d> {
                 self.casters.upload(&mut copy)?;
                 self.casters_pending = false;
             }
+            #[cfg(feature = "virtual-geometry")]
+            if self.indices_pending {
+                copy.upload_to_buffer(&self.indices, self.indices.capacity())?;
+                self.indices_pending = false;
+            }
+            #[cfg(feature = "virtual-geometry")]
+            for &h in &self.active_streams {
+                self.streams
+                    .get(h)
+                    .ok_or_else(|| not_prepared("geometry"))?
+                    .upload(&mut copy)?;
+            }
+        }
+        #[cfg(feature = "virtual-geometry")]
+        let pyramid = self.pyramid.as_deref().filter(|p| p.split > 0);
+        #[cfg(feature = "virtual-geometry")]
+        for &h in &self.active_streams[..pyramid.map_or(self.active_streams.len(), |p| p.skip)] {
+            self.streams
+                .get(h)
+                .ok_or_else(|| not_prepared("geometry"))?
+                .select(
+                    cmd,
+                    self.selector
+                        .as_ref()
+                        .ok_or_else(|| not_prepared("selector"))?,
+                    self.occlusion.as_deref_mut().filter(|o| o.active),
+                    None,
+                    self.selection_view
+                        .as_ref()
+                        .ok_or_else(|| not_prepared("view"))?,
+                )?;
         }
         self.uploads.clear();
         if let Some(key) = self.shadow_pending.take() {
@@ -2179,6 +2337,8 @@ impl<'d> Renderer3d<'d> {
                 pass.draw(count * 6, 1, 0, 0)?;
                 return Ok(());
             }
+            #[cfg(feature = "virtual-geometry")]
+            let mut indirect = None;
             let (program, buffer, vertices, params) = match *d {
                 Draw::Grid {
                     grid,
@@ -2202,12 +2362,24 @@ impl<'d> Renderer3d<'d> {
                     ref params,
                     cull,
                 } => {
-                    let m = self
-                        .meshes
-                        .get(mesh)
-                        .ok_or_else(|| not_prepared("a mesh"))?;
                     let p = if cull { MESH_CULL } else { MESH };
-                    (p, m.buffer.buffer()?, vertices, &params[..])
+                    let proxy = || {
+                        self.meshes
+                            .get(mesh)
+                            .ok_or_else(|| not_prepared("a mesh"))?
+                            .buffer
+                            .buffer()
+                    };
+                    #[cfg(feature = "virtual-geometry")]
+                    let buffer = if let Some(stream) = self.streams.get(mesh) {
+                        indirect = Some(stream);
+                        stream.pool.buffer()
+                    } else {
+                        proxy()?
+                    };
+                    #[cfg(not(feature = "virtual-geometry"))]
+                    let buffer = proxy()?;
+                    (p, buffer, vertices, &params[..])
                 }
             };
             let grid_buffers = [buffer, materials];
@@ -2216,40 +2388,142 @@ impl<'d> Renderer3d<'d> {
             } else {
                 &grid_buffers[..1]
             };
-            pass.bind_program(
-                pipeline(program + opaque)?,
-                &Bindings {
-                    vertex: StageBindings {
-                        storage_buffers: storage,
-                        uniforms: &[view, bytemuck::cast_slice(params)],
-                        ..Default::default()
+            let bind = |pass: &mut RenderPass<'_>, view: &[u8]| {
+                pass.bind_program(
+                    pipeline(program + opaque)?,
+                    &Bindings {
+                        vertex: StageBindings {
+                            storage_buffers: storage,
+                            uniforms: &[view, bytemuck::cast_slice(params)],
+                            ..Default::default()
+                        },
+                        fragment: StageBindings {
+                            storage_textures: &shadow_map,
+                            storage_buffers: &fragment,
+                            uniforms: &[bytemuck::bytes_of(&self.lod), light, look],
+                            ..Default::default()
+                        },
                     },
-                    fragment: StageBindings {
-                        storage_textures: &shadow_map,
-                        storage_buffers: &fragment,
-                        uniforms: &[bytemuck::bytes_of(&self.lod), light, look],
-                        ..Default::default()
-                    },
-                },
-            )?;
-            pass.draw(vertices, 1, 0, 0)?;
-            Ok(())
+                )
+            };
+            #[cfg(feature = "virtual-geometry")]
+            if let Some(stream) = indirect {
+                let indices = self
+                    .indices
+                    .buffer_ref()
+                    .ok_or_else(|| not_prepared("geometry indices"))?;
+                for batch in &stream.batches {
+                    // Mesh vertices stay local. Fragment lighting still uses the world camera.
+                    let mut local = self.view;
+                    local[0][0] -= batch.offset.x;
+                    local[0][1] -= batch.offset.y;
+                    local[0][2] -= batch.offset.z;
+                    let mut first = batch.first;
+                    let end = first + batch.count;
+                    while first < end {
+                        let mut next = end;
+                        if stream.fade {
+                            let mask = |i: u32| stream::ranks(stream.records[i as usize][1][3]);
+                            let (lo, hi) = mask(first);
+                            if lo == hi {
+                                first += 1;
+                                continue;
+                            }
+                            next = first + 1;
+                            while next < end {
+                                let (a, b) = mask(next);
+                                if a != b && (a, b) != (lo, hi) {
+                                    break;
+                                }
+                                next += 1;
+                            }
+                            local[5][2] = lo as f32;
+                            local[5][3] = if (lo, hi) == (0, 16) { 0. } else { hi as f32 };
+                        }
+                        bind(pass, bytemuck::bytes_of(&local))?;
+                        pass.draw_indexed_indirect_range(
+                            indices,
+                            stream.indirect.buffer(),
+                            first,
+                            next - first,
+                        )?;
+                        first = next;
+                    }
+                }
+                return Ok(());
+            }
+            bind(pass, view)?;
+            pass.draw(vertices, 1, 0, 0)
         };
-        {
+        #[cfg(feature = "virtual-geometry")]
+        let start = pyramid.map_or(0, |p| p.split);
+        #[cfg(not(feature = "virtual-geometry"))]
+        let start = 0;
+        #[cfg(feature = "virtual-geometry")]
+        if let Some(p) = pyramid {
             let targets = [
                 ColorTarget::new(picture, Load::Clear(self.clear)),
-                ColorTarget::new(surface.unwrap_or(picture), Load::Clear([0.0; 4])),
+                ColorTarget::new(surface.unwrap_or(picture), Load::Clear([0.; 4])),
+            ];
+            let mut pass = cmd.render_pass_with_depth(
+                &targets[..if self.outlines { 2 } else { 1 }],
+                DepthTarget {
+                    texture: depth.texture_ref(),
+                    clear: Some(0.),
+                    store: true,
+                },
+            )?;
+            for d in &self.draws[..start] {
+                draw(&mut pass, d)?;
+            }
+            drop(pass);
+            let camera = self
+                .selection_view
+                .as_ref()
+                .ok_or_else(|| not_prepared("view"))?;
+            p.build(cmd, depth.texture_ref(), camera.near)?;
+            for &mesh in &self.active_streams[p.skip..] {
+                self.streams
+                    .get(mesh)
+                    .ok_or_else(|| not_prepared("geometry"))?
+                    .select(
+                        cmd,
+                        &p.select,
+                        None,
+                        Some((p.levels.buffer(), [w as f32, h as f32])),
+                        camera,
+                    )?;
+            }
+        }
+        {
+            let targets = [
+                ColorTarget::new(
+                    picture,
+                    if start == 0 {
+                        Load::Clear(self.clear)
+                    } else {
+                        Load::Load
+                    },
+                ),
+                ColorTarget::new(
+                    surface.unwrap_or(picture),
+                    if start == 0 {
+                        Load::Clear([0.0; 4])
+                    } else {
+                        Load::Load
+                    },
+                ),
             ];
             let n = if self.outlines { 2 } else { 1 };
             let mut pass = cmd.render_pass_with_depth(
                 &targets[..n],
                 DepthTarget {
                     texture: depth.texture_ref(),
-                    clear: Some(0.0),
+                    clear: (start == 0).then_some(0.0),
                     store: split < self.draws.len(),
                 },
             )?;
-            for d in &self.draws[..split] {
+            for d in &self.draws[start..split] {
                 draw(&mut pass, d)?;
             }
         }
@@ -2285,6 +2559,13 @@ impl<'d> Renderer3d<'d> {
                 },
             )?;
             pass.draw(3, 1, 0, 0)?;
+        }
+        #[cfg(feature = "virtual-geometry")]
+        for &mesh in &self.active_streams {
+            self.streams
+                .get_mut(mesh)
+                .ok_or_else(|| not_prepared("geometry"))?
+                .uploaded();
         }
         Ok(())
     }
@@ -2420,7 +2701,55 @@ impl<'d> Renderer3d<'d> {
                 mesh,
                 vertices,
                 params: p,
+                #[cfg(feature = "virtual-geometry")]
+                virtual_pages,
             } => {
+                #[cfg(feature = "virtual-geometry")]
+                if virtual_pages {
+                    let s = self
+                        .streams
+                        .get(mesh)
+                        .ok_or_else(|| not_prepared("shadow stream"))?;
+                    let res = if rows[0][3] == 0. {
+                        self.cube_size.0
+                    } else {
+                        self.shadow_map
+                            .as_ref()
+                            .ok_or_else(|| not_prepared("sun map"))?
+                            .desc()
+                            .width
+                    };
+                    let limit = s
+                        .detail
+                        .shadow_texels
+                        .ok_or_else(|| not_prepared("shadow detail"))?;
+                    let pipeline = self
+                        .pipelines
+                        .pipeline(SHADOW_MESH, SHADOW_FORMAT)
+                        .ok_or_else(|| not_prepared("shadow mesh"))?;
+                    for (page, count) in s.shadow_pages(rows, res, limit) {
+                        pass.bind_program(
+                            pipeline,
+                            &Bindings {
+                                vertex: StageBindings {
+                                    storage_buffers: &[s.pool.buffer()],
+                                    uniforms: &[
+                                        bytemuck::cast_slice(&rows[..]),
+                                        bytemuck::bytes_of(&[p, page]),
+                                    ],
+                                    ..Default::default()
+                                },
+                                fragment: StageBindings {
+                                    storage_buffers: &fragment,
+                                    uniforms: &[bytemuck::cast_slice(&anchor)],
+                                    ..Default::default()
+                                },
+                            },
+                        )?;
+                        pass.draw(count, 1, 0, 0)?;
+                    }
+                    return Ok(());
+                }
                 let m = self
                     .meshes
                     .get(mesh)
@@ -2430,15 +2759,13 @@ impl<'d> Renderer3d<'d> {
                 (SHADOW_MESH, &one, vertices)
             }
         };
-        let uniform: &[u8] = if program == SHADOW_QUADS {
+        if program == SHADOW_QUADS {
             let eye = &self.view[0];
             params[0] = eye[0];
             params[1] = eye[2];
             params[3] = f32::from_bits(self.material_table.len() as u32);
-            bytemuck::cast_slice(&params)
-        } else {
-            bytemuck::cast_slice(&params[..4])
-        };
+        }
+        let uniform: &[u8] = bytemuck::cast_slice(&params);
         let pipeline = self
             .pipelines
             .pipeline(program, SHADOW_FORMAT)

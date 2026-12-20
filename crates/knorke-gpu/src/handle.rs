@@ -29,6 +29,7 @@
 use core::ffi::CStr;
 use core::marker::PhantomData;
 use core::ptr::NonNull;
+use sdl3_sys::gpu::{SDL_GPUComputePipeline, SDL_ReleaseGPUComputePipeline};
 
 use knorke_types::{Diagnostic, DiagnosticCode};
 use sdl3_sys::error::SDL_GetError;
@@ -254,6 +255,7 @@ gpu_object! {
     SDL_GPUSampler => SDL_ReleaseGPUSampler,
     SDL_GPUShader => SDL_ReleaseGPUShader,
     SDL_GPUGraphicsPipeline => SDL_ReleaseGPUGraphicsPipeline,
+    SDL_GPUComputePipeline => SDL_ReleaseGPUComputePipeline,
     SDL_GPUTransferBuffer => SDL_ReleaseGPUTransferBuffer,
     SDL_GPUBuffer => SDL_ReleaseGPUBuffer,
 }

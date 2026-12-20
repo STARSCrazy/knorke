@@ -17,12 +17,15 @@ knorke-physics = { workspace = true }
 png = { workspace = true }
 
 [features]
+virtual-geometry = ["gpu", "knorke-host/sdl", "knorke-render3d/virtual-geometry"]
 # GPU contracts (no_alloc_pass_plan, no_alloc_sprites, no_alloc_surface, no_alloc_render3d): need a Vulkan device and the shader pack.
 gpu = ["knorke-gpu/sdl", "knorke-light2d/gpu", "knorke-integration/gpu", "knorke-render3d/gpu"]
 # `gpu` with SDL3 built from source and linked statically (needs CMake), as in knorke-gpu.
 sdl-build-static = ["gpu", "knorke-gpu/sdl-build-static"]
 
 [dev-dependencies]
+knorke-scene3d = { workspace = true }
+knorke-host = { workspace = true }
 knorke-observe = { workspace = true, features = ["std"] }
 knorke-exec = { workspace = true }
 knorke-runtime = { workspace = true }
@@ -54,6 +57,11 @@ all = { level = "warn", priority = -1 }
 
 [[bench]]
 name = "foundations"
+harness = false
+
+[[bench]]
+name = "geometry"
+required-features = ["virtual-geometry"]
 harness = false
 
 [[bench]]

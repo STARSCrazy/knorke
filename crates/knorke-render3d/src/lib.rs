@@ -13,10 +13,17 @@
 //! (C5, [`look_uniform`]); palette, dither and outlines in a look pass (C6, [`pixel_uniform`],
 //! [`palette_table`]).
 //!
+//! Feature `virtual-geometry` adds a static mesh cooker and page reader. With `gpu`,
+//! `Renderer3d::insert_geometry` returns a regular scene mesh handle backed by
+//! GPU selection and a bounded cache. See `tests/contracts/benches/geometry.rs`
+//! for asynchronous loading, capture and a comparison with the full mesh.
+//!
 //! Coordinate space: world space of `knorke-scene3d` (x east, y up, z south); the view uniform
 //! carries the camera basis, the shader maps world to view space itself.
 
 mod backdrop;
+#[cfg(feature = "virtual-geometry")]
+pub mod geometry;
 mod grid_chunks;
 mod light;
 mod look;
@@ -37,6 +44,10 @@ pub use look::{
 };
 pub use material::{Material, materials};
 pub use pool::{TexInfo, TexelPool};
+#[cfg(all(feature = "gpu", feature = "virtual-geometry"))]
+pub use renderer::stream::{
+    GeometryBudget, GeometryDetail, GeometryInstance, GeometryLoader, Residency,
+};
 #[cfg(feature = "gpu")]
 pub use renderer::{
     DEPTH_FORMAT, Frame3d, Options3d, RENDER3D_INVALID_TARGET, RENDER3D_NOT_PREPARED,

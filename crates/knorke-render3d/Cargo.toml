@@ -9,12 +9,15 @@ publish.workspace = true
 
 [features]
 default = []
+# Offline hierarchy builder and page codec; add gpu for streaming and indirect draws.
+virtual-geometry = ["dep:meshopt-pure"]
 # The raster passes on knorke-gpu (SDL3 GPU).
 gpu = ["dep:knorke-gpu", "knorke-gpu/sdl"]
 # `gpu` with SDL3 built from source and linked statically (needs CMake), as in knorke-gpu.
 sdl-build-static = ["gpu", "knorke-gpu/sdl-build-static"]
 
 [dependencies]
+meshopt-pure = { workspace = true, optional = true }
 knorke-types = { workspace = true }
 knorke-math = { workspace = true }
 knorke-scene3d = { workspace = true }

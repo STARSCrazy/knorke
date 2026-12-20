@@ -58,6 +58,11 @@ pub use live::{LiveCounter, global_live_gpu_objects};
 #[cfg(feature = "sdl")]
 mod binding;
 #[cfg(feature = "sdl")]
+#[allow(unsafe_code)]
+mod compute;
+#[cfg(feature = "sdl")]
+pub use compute::{Compute64, ComputeInput, Storage};
+#[cfg(feature = "sdl")]
 pub mod formats;
 #[cfg(feature = "sdl")]
 #[allow(unsafe_code)]
@@ -100,7 +105,7 @@ pub use render_target::{RENDER_TARGET_CREATE_FAILED, RENDER_TARGET_ZERO_SIZE, Re
 #[cfg(feature = "sdl")]
 pub use resource::{
     BufferRef, DOWNLOAD_FAILED, DownloadBuffer, SamplerRef, TEXTURE_CREATE_FAILED,
-    TEXTURE_UNSUPPORTED, Texture, TextureDesc, TextureRef,
+    TEXTURE_UNSUPPORTED, Texture, TextureDesc, TextureRef, half_to_f32,
 };
 #[cfg(feature = "sdl")]
 pub use samplers::{Filter, SAMPLER_CREATE_FAILED, Samplers};

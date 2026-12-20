@@ -14,17 +14,18 @@ STORAGE_BUFFER(MeshVertex, Vertices, t0, space0);
 cbuffer MeshDraw : register(b1, space1)
 {
     float4 Draw; // du, dv, caster alpha, texture id (bits)
+    float4 Page; // translation xyz, first vertex (bits), all zero for ordinary meshes
 };
 
 ShadowOut main(uint vertexId : SV_VertexID)
 {
-    MeshVertex v = STORAGE_LOAD(MeshVertex, Vertices, vertexId);
+    MeshVertex v = STORAGE_LOAD(MeshVertex, Vertices, vertexId + asuint(Page.w));
     ShadowOut o;
     precise float2 uv = float2(v.a.w, v.b.x) + Draw.xy;
     o.uv = uv;
     o.texture = asuint(Draw.w) | 0x80000000u;
     float depth;
-    o.position = SunClip(v.a.xyz, depth);
+    o.position = SunClip(v.a.xyz + Page.xyz, depth);
     o.depth = depth;
     o.alpha = Draw.z;
     return o;

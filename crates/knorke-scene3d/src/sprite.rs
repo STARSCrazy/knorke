@@ -75,7 +75,7 @@ impl Sprite {
 }
 
 /// Mesh vertex.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[repr(C)]
 pub struct Vertex {
     /// Position x.

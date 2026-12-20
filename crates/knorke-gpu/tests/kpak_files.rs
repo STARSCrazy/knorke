@@ -122,6 +122,7 @@ fn reflection_counts_match_the_shader_contracts() {
     // 3D scene (knorke-render3d): quads or vertices, material table; view and draw uniforms
     check("scene3d_grid.vert", V, r(0, 2, 2));
     check("scene3d_mesh.vert", V, r(0, 1, 2));
+    check("scene3d_select.comp", Stage::Compute, r(0, 1, 1));
     // sun shadow map, point shadow atlas; texture table, texel pool, sRGB decode table;
     // draw (texture LOD), light and look uniforms
     check("scene3d_surface.frag", F, rt(0, 2, 3, 3));

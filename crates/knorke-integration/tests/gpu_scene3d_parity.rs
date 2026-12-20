@@ -60,7 +60,8 @@ use knorke_render::{
 };
 use knorke_render3d::{Fog, Frame3d, Options3d, Renderer3d};
 
-use common::render3d::{draw, encode, hdr_target, lit_options3d, options3d};
+use common::render3d::{draw, encode, hdr_target};
+use knorke_integration::pixel::options3d;
 
 const W: usize = common::W;
 const H: usize = common::H;
@@ -800,7 +801,7 @@ fn light_matches_the_cpu() {
                         list: &list,
                         view: View::new(&cam, W, H, r.options.snap),
                         time,
-                        options: lit_options3d(&r),
+                        options: r.options3d(),
                         palette: r.palette(),
                     };
                     let got = draw(gpu, &mut r3, &frame, &target);
@@ -829,7 +830,7 @@ fn light_matches_the_cpu() {
                         );
                         assert!(again == got, "{name}: the kept maps draw the same");
                         // the counter-checks: the same frame without stipple, with hard edges
-                        let full = lit_options3d(&r);
+                        let full = r.options3d();
                         let mut changed = vec![(
                             Options3d {
                                 shadow_stipple: false,
@@ -862,7 +863,7 @@ fn light_matches_the_cpu() {
                                 list: &list,
                                 view: View::new(&cam, W, H, r.options.snap),
                                 time,
-                                options: lit_options3d(&r),
+                                options: r.options3d(),
                                 palette: r.palette(),
                             };
                             let bare = draw(gpu, &mut r3, &frame, &target);
@@ -873,7 +874,7 @@ fn light_matches_the_cpu() {
                         r.scene_mut().lights = lights;
                     }
                     if levels > 0 {
-                        let full = lit_options3d(&r);
+                        let full = r.options3d();
                         let mut look = full.look;
                         look.grade = None;
                         let mut flat = full.look;
@@ -930,7 +931,7 @@ fn light_matches_the_cpu() {
                             list: &list,
                             view: View::new(&cam, W, H, r.options.snap),
                             time,
-                            options: lit_options3d(&r),
+                            options: r.options3d(),
                             palette: r.palette(),
                         };
                         let bare = draw(gpu, &mut r3, &frame, &target);

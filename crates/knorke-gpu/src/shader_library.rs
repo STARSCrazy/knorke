@@ -210,6 +210,7 @@ impl<'d> ShaderLibrary<'d> {
             stage: match program.stage {
                 Stage::Vertex => SDL_GPU_SHADERSTAGE_VERTEX,
                 Stage::Fragment => SDL_GPU_SHADERSTAGE_FRAGMENT,
+                Stage::Compute => return Err(fail("compute requires a compute pipeline".into())),
             },
             num_samplers: u32::from(r.samplers),
             num_storage_textures: u32::from(r.storage_textures),

@@ -923,6 +923,60 @@ impl RenderPass<'_> {
         Ok(())
     }
 
+    /// Execute tightly packed SDL_GPUIndexedIndirectDrawCommand records from a compute pass.
+    pub fn draw_indexed_indirect(
+        &mut self,
+        indices: BufferRef<'_>,
+        commands: BufferRef<'_>,
+        count: u32,
+    ) -> Result<(), Diagnostic> {
+        self.draw_indexed_indirect_range(indices, commands, 0, count)
+    }
+
+    /// Draw a contiguous range in a buffer of 20-byte indexed commands.
+    pub fn draw_indexed_indirect_range(
+        &mut self,
+        indices: BufferRef<'_>,
+        commands: BufferRef<'_>,
+        first: u32,
+        count: u32,
+    ) -> Result<(), Diagnostic> {
+        use sdl3_sys::gpu::{
+            SDL_BindGPUIndexBuffer, SDL_DrawGPUIndexedPrimitivesIndirect,
+            SDL_GPU_BUFFERUSAGE_INDEX, SDL_GPU_INDEXELEMENTSIZE_32BIT, SDL_GPUBufferBinding,
+        };
+        self.check_draw()?;
+        self.same_device(commands.device_ptr(), "indirect commands")?;
+        self.same_device(indices.device_ptr(), "index buffer")?;
+        if indices.usage().0 & SDL_GPU_BUFFERUSAGE_INDEX.0 == 0
+            || commands.usage().0 & sdl3_sys::gpu::SDL_GPU_BUFFERUSAGE_INDIRECT.0 == 0
+            || count == 0
+            || first
+                .checked_add(count)
+                .is_none_or(|end| end > commands.size() / 20)
+        {
+            return Err(Diagnostic::error(
+                RECORD_USAGE,
+                "invalid indirect draw buffer or count",
+            ));
+        }
+        let binding = SDL_GPUBufferBinding {
+            buffer: indices.as_ptr(),
+            offset: 0,
+        };
+        // SAFETY: the live pass is bound, the buffer has indirect usage and the range fits.
+        unsafe {
+            SDL_BindGPUIndexBuffer(self.raw.as_ptr(), &binding, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+            SDL_DrawGPUIndexedPrimitivesIndirect(
+                self.raw.as_ptr(),
+                commands.as_ptr(),
+                first * 20,
+                count,
+            );
+        }
+        Ok(())
+    }
+
     /// One fullscreen triangle (3 vertices, `fullscreen.vert`).
     pub fn draw_fullscreen(&mut self) -> Result<(), Diagnostic> {
         self.draw(3, 1, 0, 0)
@@ -1002,6 +1056,70 @@ impl CopyPass<'_> {
         // SAFETY: the pass is open; both buffers are live objects of this device (`src` is
         // borrowed, so it is neither mapped nor released) and the region lies within them.
         unsafe { SDL_UploadToGPUBuffer(self.raw.as_ptr(), &from, &to, true) };
+        Ok(())
+    }
+
+    /// Host-requested inspection of a prefix of a GPU buffer. Read after submission completes.
+    pub fn download_buffer(
+        &mut self,
+        src: BufferRef<'_>,
+        dst: &DownloadBuffer<'_>,
+        bytes: u32,
+    ) -> Result<(), Diagnostic> {
+        self.same_device(src.device_ptr(), "source buffer")?;
+        self.same_device(dst.device_ptr(), "download buffer")?;
+        if bytes == 0 || bytes > src.size() || bytes > dst.size() {
+            return Err(out_of_range("invalid download range".into()));
+        }
+        let from = SDL_GPUBufferRegion {
+            buffer: src.as_ptr(),
+            offset: 0,
+            size: bytes,
+        };
+        let to = SDL_GPUTransferBufferLocation {
+            transfer_buffer: dst.raw(),
+            offset: 0,
+        };
+        // SAFETY: checked device and ranges, live copy pass and buffers.
+        unsafe { sdl3_sys::gpu::SDL_DownloadFromGPUBuffer(self.raw.as_ptr(), &from, &to) };
+        Ok(())
+    }
+
+    /// Update one region of persistent storage. Do not cycle away the other regions.
+    pub fn upload_region(
+        &mut self,
+        src: &UploadBuffer<'_>,
+        offset: u32,
+        dst: BufferRef<'_>,
+        at: u32,
+        bytes: u32,
+    ) -> Result<(), Diagnostic> {
+        self.same_device(src.device_ptr(), "transfer")?;
+        self.same_device(dst.device_ptr(), "destination")?;
+        if bytes == 0
+            || bytes > src.capacity().saturating_sub(offset)
+            || bytes > dst.size().saturating_sub(at)
+            || dst.usage().0 & SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ.0 == 0
+        {
+            return Err(Diagnostic::error(
+                RECORD_OUT_OF_RANGE,
+                "invalid storage upload range or usage",
+            ));
+        }
+        let transfer_buffer = src
+            .transfer()
+            .ok_or_else(|| out_of_range("unreserved transfer".into()))?;
+        let from = SDL_GPUTransferBufferLocation {
+            transfer_buffer,
+            offset,
+        };
+        let to = SDL_GPUBufferRegion {
+            buffer: dst.as_ptr(),
+            offset: at,
+            size: bytes,
+        };
+        // SAFETY: same device, live unmapped buffers and checked regions. Preserve other pages.
+        unsafe { SDL_UploadToGPUBuffer(self.raw.as_ptr(), &from, &to, false) };
         Ok(())
     }
 

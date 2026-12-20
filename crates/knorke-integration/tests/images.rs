@@ -4411,7 +4411,7 @@ mod gpu_goldens {
     use knorke_render::{DrawItem, DrawList, Mesh, MeshDraw, SceneGrid};
     use knorke_render3d::{Frame3d, Options3d, Renderer3d};
 
-    use common::render3d::{draw, draw_hdr, hdr_target, lit_options3d};
+    use common::render3d::{draw, draw_hdr, hdr_target};
 
     /// One picture: a renderer with its scene, the list drawn from it, camera and time.
     struct Shot {
@@ -5052,7 +5052,7 @@ mod gpu_goldens {
                         list: &s.list,
                         view: View::new(&s.cam, pw, H, s.r.options.snap),
                         time: s.time,
-                        options: lit_options3d(&s.r),
+                        options: s.r.options3d(),
                         palette: s.r.palette(),
                     };
                     got.push(draw(gpu, &mut r3, &frame, &target));

@@ -22,6 +22,11 @@ OpaqueOut main(SurfaceOut i)
     bool repeat = (i.texture & 0x80000000u) != 0u;
     uint4 info = TextureInfo(i.texture & 0x7fffffffu);
     info = SurfaceLevel(info, i.uv, i.position, i.near, i.face, repeat, Lod);
+    if (i.face.w < 0.0) {
+        uint2 pixel = uint2(i.position.xy) & 3u;
+        uint rank = kBayer4[pixel.y][pixel.x];
+        if (rank < i.face.z || rank >= -i.face.w) discard;
+    }
     uint texel = Sample(info, i.uv, repeat);
     if ((texel >> 24) < 128u) {
         discard;

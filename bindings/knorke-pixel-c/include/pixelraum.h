@@ -412,6 +412,13 @@ PR_API const uint8_t *pr_pixels_indexed(PR_Renderer *r); /* palette index per pi
 PR_API const float *pr_depth(PR_Renderer *r);            /* view depth per pixel; +infinity where empty */
 PR_API const float *pr_normals(PR_Renderer *r);          /* world normal x, y, z per pixel; 0 where empty */
 
+/* GPU picture (Knorke, library built with feature gpu): on = 1 has knorke-render3d draw each frame on the
+   library's own GPU device too; pr_pixels_rgba / pr_pixels_indexed then return its picture, depth, normals
+   and picks stay the CPU's. Needs SDL video initialised (SDL_Init). Returns 1 if it is on afterwards; 0
+   without the feature or a usable GPU. A failing GPU frame keeps the CPU picture and switches it off. */
+PR_API int32_t pr_set_gpu(PR_Renderer *r, int32_t on);
+PR_API int32_t pr_gpu_active(PR_Renderer *r);           /* 1 while the GPU picture is on */
+
 /* Picking: what the last frame drew under pixel (x, y). Needs PR_Options.pick = 1 for that frame. */
 #define PR_PICK_NONE   0
 #define PR_PICK_GRID   1 /* cell_x, cell_z, side (PR_NORTH .. PR_WEST, PR_SIDE_*) are set, else -1 */

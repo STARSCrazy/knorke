@@ -85,8 +85,11 @@ pub(super) fn actors(look: &mut Look) {
         "................",
     ];
     let paint = |rows: [&str; 16], dst: &mut [u8]| {
-        for (row, pixels) in rows.iter().zip(dst.chunks_exact_mut(PX as usize * 4)) {
-            for (p, shade) in pixels.chunks_exact_mut(4).zip(row.bytes()) {
+        for (row, pixels) in rows
+            .iter()
+            .zip(dst.as_chunks_mut::<{ PX as usize * 4 }>().0)
+        {
+            for (p, shade) in pixels.as_chunks_mut::<4>().0.iter_mut().zip(row.bytes()) {
                 let rgba = match shade {
                     b'k' => [14, 25, 39, 255],
                     b'b' => [54, 92, 113, 255],

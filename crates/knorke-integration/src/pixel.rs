@@ -462,6 +462,60 @@ impl LitRenderer {
     }
 }
 
+#[cfg(feature = "gpu")]
+impl LitRenderer {
+    /// The GPU renderer's settings for what this renderer draws (3D-3): its options, sky
+    /// gradient and grade, and the sun shadow box the light pass uses, so `knorke-render3d`
+    /// draws the same picture from the same scene.
+    pub fn options3d(&self) -> knorke_render3d::Options3d {
+        let o = &self.options;
+        knorke_render3d::Options3d {
+            shadow_res: o.shadow_res as u32,
+            shadow_half: self.shadow_half(),
+            shadow_bias: o.shadow_bias,
+            point_shadow_res: o.point_shadow_res as u32,
+            shadow_soft: o.shadow_soft,
+            point_shadow_soft: o.point_shadow_soft,
+            shadow_stipple: o.shadow_stipple,
+            look: self.look(),
+            ..options3d(&o.render())
+        }
+    }
+}
+
+/// The GPU renderer's settings for the CPU renderer's `o` (no shadows, default look).
+#[cfg(feature = "gpu")]
+pub fn options3d(o: &render::renderer::Options) -> knorke_render3d::Options3d {
+    knorke_render3d::Options3d {
+        lighting: o.lighting,
+        light_levels: o.light_levels,
+        background: o.background,
+        draw_distance: o.draw_distance,
+        texture_lod: o.texture_lod,
+        lod_bias: o.lod_bias,
+        lod_dither: o.lod_dither,
+        face_lod: o.face_lod,
+        fog: knorke_render3d::Fog {
+            start: o.fog_start,
+            end: o.fog_end,
+            min: o.fog_min,
+            color: o.fog_color,
+        },
+        sun_dir: o.sun_dir,
+        sun_strength: o.sun_strength,
+        quantize: o.quantize,
+        dither: o.dither,
+        dither_strength: o.dither_strength,
+        outlines: o.outlines.then_some(knorke_render3d::Outlines {
+            depth: o.outline_depth,
+            normal: o.outline_normal,
+            color: o.outline_color,
+            mix: o.outline_mix,
+        }),
+        ..knorke_render3d::Options3d::default()
+    }
+}
+
 impl Deref for LitRenderer {
     type Target = Renderer;
     fn deref(&self) -> &Renderer {

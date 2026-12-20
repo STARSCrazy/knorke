@@ -56,7 +56,7 @@ cbuffer View : register(b0, space1)
     float4 Up;      // xyz
     float4 Forward; // xyz
     float4 Proj;    // cx, cy, focal, near (pixels)
-    float4 Target;  // width, height (pixels), unused
+    float4 Target;  // width, height (pixels), optional mesh coverage interval
 };
 
 // View space of a world point: x right, y up, z depth (View::to_view, dot products left to right).

@@ -412,3 +412,15 @@ impl<'d> DownloadBuffer<'d> {
         Ok(())
     }
 }
+
+/// An IEEE half float as `f32` (the dumps and readbacks of `R16G16B16A16_FLOAT` targets);
+/// infinities are kept, NaNs are not expected.
+pub fn half_to_f32(h: u16) -> f32 {
+    let sign = if h & 0x8000 != 0 { -1.0 } else { 1.0 };
+    let (e, m) = (i32::from((h >> 10) & 0x1F), f32::from(h & 0x3FF));
+    match e {
+        0 => sign * m * f32::from_bits((127 - 24) << 23),
+        31 => sign * f32::INFINITY,
+        _ => sign * (1.0 + m / 1024.0) * f32::from_bits(((e - 15 + 127) as u32) << 23),
+    }
+}

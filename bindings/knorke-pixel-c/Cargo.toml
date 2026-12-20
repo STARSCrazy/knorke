@@ -10,8 +10,38 @@ publish.workspace = true
 [lib]
 crate-type = ["staticlib", "rlib"]
 
+[features]
+default = []
+# The GPU picture (`pr_set_gpu`): knorke-render3d draws the frame on the library's own SDL3 GPU
+# device. Links the SDL3 import library the host provides (`SDL3.lib` / `libSDL3.dll.a` on the
+# linker search path, Wizardry 7 links its SDL3), as knorke-gpu does. Without it `pr_set_gpu`
+# reports 0 and the library needs no SDL3.
+gpu = [
+    "knorke-integration/gpu",
+    "dep:knorke-render3d",
+    "dep:knorke-gpu",
+    "dep:knorke-scene3d",
+    "dep:knorke-math",
+    "dep:knorke-types",
+]
+# Tests only: SDL3 built from source and linked statically (needs CMake), as in knorke-gpu.
+sdl-build-static = ["gpu", "knorke-gpu/sdl-build-static"]
+
 [dependencies]
 knorke-integration = { workspace = true, default-features = false, features = ["pixel"] }
+knorke-render3d = { workspace = true, features = ["gpu"], optional = true }
+knorke-gpu = { workspace = true, features = ["sdl"], optional = true }
+knorke-scene3d = { workspace = true, optional = true }
+knorke-math = { workspace = true, optional = true }
+knorke-types = { workspace = true, optional = true }
+
+[dev-dependencies]
+knorke-gpu = { workspace = true, features = ["test-support"] }
+knorke-contract-tests = { path = "../../tests/contracts" }
+
+[build-dependencies]
+# The shader pack writer (`kpak`), which needs no SDL.
+knorke-gpu = { workspace = true }
 
 # Own lint table instead of `workspace = true`: identical, except that `unsafe_code` is
 # `deny` (FFI boundary, ADR 0005/0024); the FFI module allows it locally. Every unsafe

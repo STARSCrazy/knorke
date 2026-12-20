@@ -29,7 +29,7 @@ SurfaceOut main(uint vertexId : SV_VertexID)
     o.axis = float2(0.0, 0.0);
     float3 p = ToView(v.a.xyz);
     o.near = Proj.w;
-    o.face = float4(0.0, 0.0, 0.0, 0.0); // meshes pick per pixel, as the CPU's draw_tris
+    o.face = float4(0.0, 0.0, Target.z, -Target.w); // meshes pick per pixel, as the CPU's draw_tris
     o.position = ClipPosition(p);
     return o;
 }

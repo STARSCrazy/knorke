@@ -394,3 +394,178 @@ Hardware: AMD Radeon RX 6700 XT, Windows 11. Backends: Vulkan (SPIR-V) und D3D12
 
 `LIT3D` unverändert (Toleranz 2, 5000 ppm), gemessen höchstens 0,35 % über alle Vergleichsbilder. CPU-Goldens bitgleich, `no_alloc_render3d` grün mit Palette, Dither, Konturen und einem Partikel des Hosts (eigenes Bild, Flächenziel, zwei Szenen-Pässe, Look-Pass). Kosten nicht gemessen. Details: `docs/3d/3d-3-gpu-licht.md`, Abschnitt „Umsetzung (C6)“.
 
+## GPU-Bild für Wizardry 7 (2026-12-18)
+
+RX 6700 XT, Windows 11, Wizardry 7 `revised` auf Branch `knorke-gpu` (Release-Bibliothek, MinGW), Stadt-Testspielstand, `W7_3DTIME=1`, Zeit je 3D-Bild in ms (Median über einen Lauf mit fünf Schritten):
+
+| Modus | CPU | CPU + GPU-Bild (`W7_GPU=1`) |
+|---|---|---|
+| 176 × 112 | 38 | 45 |
+| Ultrawide-Testfenster 1716 × 720 (3D-Bild 2× aufgelöst) | 87 | 107 |
+| erstes Bild | 216–265 | 1012–1795 |
+
+Das GPU-Bild kommt bisher zusätzlich zum CPU-Bild (Weg 1), deshalb ist es langsamer. Bildvergleich im Spiel: zwei CPU-Läufe weichen schon um 500–3300 Pixel voneinander ab (Zeit und Animationen nach echter Uhr), CPU gegen GPU in derselben Größenordnung, kräftig (über 40) höchstens 21 Pixel. Genauer Vergleich desselben Bildes: `cargo test -p knorke-pixel-c --features sdl-build-static --test gpu`.
+
+## Virtualisierte Geometrie, 18.12.2026 (knorke-1)
+
+Windows 11, Core i7-12700F, Radeon RX 6700 XT, Treiber 32.0.21045.35002. [Messprogramm und Reproduktion](3d/virtualisierte-geometrie.md). Drei Durchläufe von `cargo bench -p knorke-contract-tests --all-features --bench geometry` mit `KNORKE_REQUIRE_GPU=1`. Ein Durchlauf je Grafik-API umfasst vier Kamerafahrten an derselben beleuchteten Reliefwand, 1280 × 720, jeweils 110 Bilder mit seitlicher Bewegung. Erst vollständiges Modell, dann virtualisiertes Modell. Die Entfernungen betragen 64, 4, 16 und erneut 64 Welteinheiten.
+
+Gemessen wird die Bildzeit des Testhosts inklusive Übergabe an den Hintergrundlader, Vorbereitung, Aufzeichnung, Submit und Warten auf die GPU. Der Lader liest parallel aus einer Datei. Aufbereitung, Geräteaufbau, Bildvergleich und Auslesen der indirekten Befehle liegen außerhalb der Messung. Die Werte sind keine Spiel-FPS. Das Betriebssystem kann Dateidaten zwischenspeichern. Andere Builds und Tests liefen zeitweise parallel.
+
+### Zeit und Geometrie
+
+Alle Zeiten in Millisekunden. Pro Fahrt zählen die letzten 100 Bilder. Die Tabelle zeigt den mittleren der drei Mediane und den mittleren der drei P95-Werte. Die Spanne erfasst die drei Mediane des neuen Pfads. Die letzte Spalte zählt die tatsächlich ausgewählten Dreiecke im Schlussbild anhand der GPU-Befehle. Der bisherige Pfad zeichnet jeweils 2.097.152 Dreiecke.
+
+| API | Ansicht | Median voll | Median neu | Spanne neu | P95 voll | P95 neu | Dreiecke neu |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Vulkan | fern | 0,646 | 0,281 | 0,279–0,293 | 0,862 | 0,521 | 32.780 |
+| Vulkan | nah | 0,726 | 0,433 | 0,216–0,444 | 1,018 | 0,583 | 25.600 |
+| Vulkan | mittel | 0,666 | 0,396 | 0,386–0,409 | 0,887 | 0,526 | 32.780 |
+| Vulkan | fern, zurück | 0,649 | 0,278 | 0,273–0,289 | 0,841 | 0,345 | 32.780 |
+| D3D12 | fern | 0,666 | 0,307 | 0,264–0,310 | 0,916 | 0,459 | 32.780 |
+| D3D12 | nah | 0,760 | 0,486 | 0,401–0,493 | 1,005 | 0,642 | 25.600 |
+| D3D12 | mittel | 0,701 | 0,471 | 0,335–0,475 | 1,084 | 0,675 | 32.780 |
+| D3D12 | fern, zurück | 0,730 | 0,324 | 0,268–0,327 | 1,638 | 0,416 | 32.780 |
+
+Das erste Bild des neuen Pfads dauerte 0,980–1,247 ms auf Vulkan und 2,441–3,154 ms auf D3D12. Die letzte Fernfahrt kam in allen sechs Messungen ohne neue Geometrieübertragung aus. Die asynchrone Bereitstellung ändert den Zeitpunkt einzelner Verfeinerungen. Bei der Nahfahrt wurden je nach Lauf 7,82–8,31 MB übertragen. Die Schlussbilder waren dennoch gleich. Der Gewinn hängt von der Last ab. Ein Vorversuch mit 524.288 Dreiecken und synchronem Nachladen zeigte auch langsamere Ansichten.
+
+### Speicher und Bildqualität
+
+- Die Quelldaten umfassen 125.829.120 Byte ohne Normalen. Die Datei enthält alle Stufen und belegt 90.401.251 Byte. Beim Öffnen liest der Host das Verzeichnis und eine Wurzel mit 4.098 Dreiecken. 127 von 8.191 Seiten passen gleichzeitig in den Puffer. Pro Übergabe lädt der Host bis zu acht Seiten. Die Fehlerschätzung steht auf 0,6 Pixel.
+- Das vollständige Modell benötigt 201.326.592 Byte an Vertexdaten einschließlich Normalen. Der neue Seitenpuffer reserviert 49.962.816 Byte. Hinzu kommen für diesen Versuch 6.245.352 Byte gemeinsame Indizes, 6.096 Byte Metadaten, 2.544 Byte indirekte Befehle, die grobe Darstellung und Transferpuffer. Die Zahlen beschreiben Nutzdaten oder angeforderte Puffergrößen. Treiberreserven und der gesamte VRAM-Verbrauch wurden nicht gemessen.
+- Für jeden bedeckten Pixel des Bildpaars wurde die größte absolute Abweichung der drei sRGB-Kanäle (0–255) ermittelt. Im Schlussbild lag der Mittelwert nah bei 0,93, mittig bei 3,94 und fern bei 4,36. Über 16 Stufen lagen jeweils 0,07 %, 1,10 % und 1,67 %. In der Nähe sind auf der vereinfachten Oberfläche einzelne Facetten sichtbar. Die PNG-Paare beider Grafik-APIs waren je Entfernung bytegleich.
+- Der separate GPU-Vertrag mit 32.768 Dreiecken prüft bei voller Auflösung identische HDR-Bilder, auch mit Linsenversatz, schrägem Blick und Nahschnitt. Die Silhouette blieb über zwölf Distanzen gleich. 28 Bilder mit wechselnder Kamera, neun Plätzen und einer neuen Seite je Bild hatten keine Löcher. Der warme Pfad brauchte keine Rust-Heap-Allokationen und keine neuen GPU-Objekte.
+- Der erste Versuch mit einem Vertex-Startwert ungleich null wich auf D3D12 bei 46.525 Pixeln ab. Indizierte indirekte Befehle mit Basisvertex null haben das behoben. Nur der korrigierte Weg geht in die Tabelle ein. Ein Vergleich mit Epic Nanite und eine Prüfung auf weiteren Grafikkarten stehen aus.
+
+### C1 Seitenpuffer
+
+18.12.2026, Windows 11, Core i7-12700F, Radeon RX 6700 XT, Treiber 32.0.21045.35002. Gleiche Reliefwand, Kamerafahrten, Messmethode und 0,6 Pixel wie oben. Zwei Kontrollläufe vor der Änderung. Danach je drei Messläufe mit `cargo bench -p knorke-contract-tests --all-features --bench geometry` bei ursprünglicher Grenze und mit `KNORKE_GEOMETRY_MIB=22`. Die Tabelle zeigt je Fahrt den mittleren Median und das mittlere P95 in ms. Die Vollgeometrie wurde jeweils direkt vor der virtualisierten Variante gemessen.
+
+| API | Blick | Voll bei Standard | C1 Standard | Voll bei 22 MiB | C1 22 MiB |
+|---|---|---:|---:|---:|---:|
+| Vulkan | fern, Start | 0,694 / 0,956 | 0,292 / 0,446 | 0,670 / 0,938 | 0,288 / 0,419 |
+| Vulkan | nah | 0,712 / 0,910 | 0,454 / 0,613 | 0,727 / 1,027 | 0,458 / 0,606 |
+| Vulkan | mittel | 0,681 / 1,002 | 0,381 / 0,484 | 0,665 / 0,897 | 0,380 / 0,440 |
+| Vulkan | fern, zurück | 0,711 / 1,253 | 0,319 / 0,544 | 0,688 / 0,916 | 0,324 / 0,407 |
+| D3D12 | fern, Start | 0,723 / 1,059 | 0,301 / 0,402 | 0,668 / 0,831 | 0,283 / 0,396 |
+| D3D12 | nah | 0,778 / 0,994 | 0,460 / 0,601 | 0,738 / 0,980 | 0,446 / 0,533 |
+| D3D12 | mittel | 0,737 / 0,976 | 0,386 / 0,439 | 0,704 / 0,915 | 0,411 / 0,567 |
+| D3D12 | fern, zurück | 0,655 / 0,861 | 0,296 / 0,355 | 0,654 / 0,729 | 0,318 / 0,387 |
+
+**Speicher und Bild.** Bei 49.962.816 Byte Grenze reserviert C1 49.961.280 Byte für 936 Plätze. Bei 22 MiB sind es 23.019.456 Byte für 390 Plätze. Die Fahrt belegte am Ende 351 Seiten. Die gespeicherten Bildpaare für nah, mittel und die Rückkehr waren für beide Budgets und Grafik-APIs je Entfernung bytegleich. Die Speicherersparnis von rund 54 % bezieht sich allein auf den Vertexpuffer bei der kleineren Grenze. Die Metadaten und indirekten Befehle wachsen mit der Zahl der Plätze.
+
+| Blick | Dreiecke vorher → C1 | Mittlere größte Kanalabweichung vorher → C1 | Anteil über 16 vorher → C1 |
+|---|---:|---:|---:|
+| nah | 25.600 → 36.864 | 0,93 → 0,70 | 0,07 % → 0,03 % |
+| mittel | 32.780 → 65.536 | 3,94 → 1,07 | 1,10 % → 0,10 % |
+| fern, zurück | 32.780 → 65.536 | 4,36 → 1,71 | 1,67 % → 0,98 % |
+
+**Kosten.** Bei der Rückkehr zeichnete C1 fast doppelt so viele Dreiecke wie die erste Fassung. Der Median stieg bei Standardbudget auf Vulkan von 0,276–0,298 auf 0,319 ms und auf D3D12 von 0,271–0,277 auf 0,296 ms. Gegenüber der Vollgeometrie lag er in allen acht Ansichten mit beiden Budgets niedriger. Diese Werte betreffen eine Wand, ein Gerät und einen Testhost.
+
+**Nachladen.** Das erste Bild benötigte 1,042–1,618 ms auf Vulkan und 2,347–3,230 ms auf D3D12. Die erste Fernfahrt übertrug 15,24–16,32 MB Geometrie, zuvor 10,03 MB. Bei drei der zwölf ersten Fernfahrten fehlten nach 110 Bildern noch Details. Die mittlere größte Kanalabweichung erreichte dort bis zu 2,13. Über die vier Fahrten zusammen übertrug C1 jeweils 21,04 MB gegenüber 22,32–22,47 MB zuvor. Die Rückkehr kam immer ohne weitere Übertragung aus. In einem zusätzlichen Vorlauf parallel zum Workspace-Build lag der Wert nach der ersten Fernfahrt bei 2,62. Bei C2 daher die Zeit bis zur vollständigen Verfeinerung separat messen.
+
+**Belastungstest.** Eine zweite Wand mit 131.072 Dreiecken und einem Budget für vormals 32 Seiten belegte mehr als 48 Seiten. Auf Vulkan und D3D12 blieben alle Pixel über 60 Bilder mit zwei Kamerawechseln bedeckt. Vier anschließende Bilder mit gleicher Sicht brauchten keine erneute Übertragung von Geometrie und keine Rust-Heap-Allokationen.
+
+### C2 Innenhof
+
+Am 19.12.2026 auf einer Radeon RX 6700 XT unter Windows mit 1280 × 720 Pixeln gemessen. Der [Hof](3d/virtualisierte-geometrie.md#innenhof-starten) enthält 160 Wandteile, 56 Säulen und 784 Bodenplatten aus vier Modellen mit gemeinsamem Texturatlas. Die kleineren Läufe verwenden jeweils die ersten Platzierungen. Die Kamera springt zwischen fünf festen Stationen. Das ist ein Test für statische Verschiebungen ohne Schatten und ohne Verdeckungsprüfung. Ein Vergleich mit Unreal steht aus.
+
+| Grafikpfad | Instanzen | CPU ms | Bild ms Median | Bild ms P95 | 3D ms/Bild | 3D aktiv |
+|---|---:|---:|---:|---:|---:|---:|
+| Vulkan | 1 | 0,015 | 0,200 | 0,424 | 0,180 | 76 % |
+| Vulkan | 100 | 0,095 | 0,659 | 1,020 | 0,396 | 71 % |
+| Vulkan | 1.000 | 0,514 | 1,573 | 2,012 | 0,973 | 58 % |
+| D3D12 | 1 | 0,017 | 0,208 | 0,412 | 0,172 | 67 % |
+| D3D12 | 100 | 0,068 | 0,605 | 0,878 | 0,384 | 74 % |
+| D3D12 | 1.000 | 0,441 | 1,496 | 1,987 | 0,932 | 60 % |
+
+Release-Benchmark mit 30 Bildern je Station, davon die letzten 20 gewertet. CPU ist der Median bis zum Abschicken einschließlich synchronem Nachladen aus dem Arbeitsspeicher. Die Bildzeit umfasst auch das Warten auf die GPU. Die beiden letzten Spalten stammen aus 500 zusätzlichen Bildern an Station eins. Windows zählt die aktive Zeit der 3D-Engines dieses Prozesses. Das ist ein Mittelwert ohne Aufschlüsselung nach Shadern. Rohdaten lokal in `target/c2-counters.log`.
+
+**Speicher und Bild.** Ein Pixel geschätzter Fehler, acht neue Detailseiten je Bild. Unter der Grenze von 2 MiB reserviert der Hof 2.064.384 Byte für 42 Seiten, einschließlich vier dauerhafter Wurzeln. Hinzu kommen Indizes, Metadaten, Befehle, Transferpuffer, Texturen und die grobe CPU-Geometrie je Kopie. Letztere wird nur bei Bedarf für Schatten oder Transparenz hochgeladen. Die erste Ansicht nutzt 38 Seiten. Von 3.144 indirekten Befehlen zeichnen 140 zusammen 71.680 Dreiecke. Gegenüber demselben Renderpfad mit Originaldreiecken und ausreichendem Budget beträgt die mittlere größte RGB-Kanalabweichung 2,39 von 255. Bei 1,57 % aller Pixel übersteigt sie 16. Diese Bildmessung gilt für die erste Ansicht auf beiden Grafikpfaden.
+
+**Nachladen.** Die Einrichtung der 1.000 Platzierungen mit bereits aufbereiteten Modellen dauerte 30,4 ms auf Vulkan und 32,0 ms auf D3D12. Im separaten Lauf `target/c2-refined.log` waren an der ersten Station nach fünf Bildern alle angeforderten Verfeinerungen verfügbar (15,1 bzw. 49,4 ms inklusive erstem Bild). Beim Schwenk an Station drei blieben nach 30 Bildern sechs Verfeinerungen offen. Nach dem Sprung an die Seitenwand reichten vier Bilder, bei der Rückkehr fünf. Insgesamt wurden 110 Seiten verdrängt und 68 erneut geladen. Die Rückkehr übertrug 1.671.168 Byte an Vertices. Metadaten kommen hinzu.
+
+**Prüfung.** Der GPU-Vertrag prüft gemeinsame Seitenadressen, unterschiedliche Detailstufen nah und fern, warme Bilder ohne Rust-Heap-Allokationen und Sprünge zwischen zwei Wänden bei einem Budget nur für die Wurzeln. Alle Pixel der Nahansichten blieben bedeckt. Der Fensterlauf endete nach 60 Bildern regulär. Die freie Kamera hat keine Kollision. Für C3 ist zu prüfen, wie viele der ausgewählten Gruppen hinter anderen Flächen liegen.
+
+### C3 Verdeckung
+
+19.12.2026, Radeon RX 6700 XT, Windows, 1280 × 720, 1.000 Platzierungen im [C2-Hof](#c2-innenhof) und je nach Test ein zusätzliches Hindernis. [Aufruf und Grenzen](3d/virtualisierte-geometrie.md#verdeckung-prüfen). Release-Benchmark mit zehn Vorlaufbildern und 100 Messungen je Einstellung. Reihenfolge in jedem Bildpaar gewechselt. Zeiten in ms einschließlich CPU-Vorbereitung und Warten auf die GPU. Jeweils aus → an. Dreiecke zählen nur die indirekt gezeichneten Gruppen.
+
+| Ansicht | Dreiecke | Vulkan Median | Vulkan P95 | D3D12 Median | D3D12 P95 |
+|---|---:|---:|---:|---:|---:|
+| Tür geschlossen | 71.680 → 2.048 | 1,803 → 1,330 | 1,920 → 1,475 | 1,722 → 1,291 | 1,870 → 1,415 |
+| Tür offen | 71.680 → 71.680 | 1,752 → 1,736 | 2,074 → 2,165 | 1,435 → 1,435 | 1,533 → 1,589 |
+| Gitter mit Öffnungen | 71.680 → 65.024 | 1,738 → 1,734 | 2,140 → 2,851 | 1,329 → 1,315 | 1,447 → 1,425 |
+| Schräger Blick mit Linsenversatz | 108.544 → 53.248 | 1,904 → 1,612 | 2,214 → 1,808 | 1,750 → 1,448 | 1,936 → 1,676 |
+
+Die geschlossene Tür füllt hier fast das ganze Bild. Sie spart 97,1 % der virtuellen Dreiecke und rund ein Viertel der Bildzeit. Beim Gitter sinkt der Median kaum und das Vulkan-P95 steigt. Daraus folgt keine allgemeine Beschleunigung. Die CPU baut die Pyramide nur aus einfachen Vierecken. Die GPU entscheidet pro Gruppe. Die Auswahl ist optional.
+
+Der erste und letzte HDR-Bildpuffer jeder Ansicht waren mit und ohne Prüfung bytegleich, auch bei einer alpha-maskierten Fläche, einer Drehung um 180 Grad, einem Sprung zur Seitenwand und einer Tür innerhalb der Nahgrenze. Die maskierte Fläche wurde als Sichtschutz ausgelassen. Der GPU-Vertrag prüft außerdem zweimaliges Öffnen und Schließen sowie warme Bilder ohne Rust-Heap-Allokationen. Rohwerte lokal in `target/c3-bench.log`.
+
+### C3 GPU-Tiefenpyramide
+
+19.12.2026, Windows, Radeon RX 6700 XT, 1280 × 720, Release. [Ablauf und Start](3d/virtualisierte-geometrie.md#gpu-tiefenpyramide). Im Gegensatz zur ersten C3-Messung steht das Hindernis bei beiden Varianten vor dem Hof. Der normale Tiefentest spart damit bereits Arbeit. Die Zeiten sind nur innerhalb der jeweiligen Zeile direkt vergleichbar. Die 1.000 Platzierungen des Hofs bleiben gleich. Die Dreieckszahl erfasst den Hof ohne das Hindernis. Zeiten in ms ohne → mit GPU-Tiefenpyramide einschließlich Warten auf die GPU. Je zehn Vorlaufbilder und 100 gewertete Bilder pro Einstellung mit abwechselnder Reihenfolge.
+
+| Ansicht | Dreiecke | Vulkan Median | Vulkan P95 | D3D12 Median | D3D12 P95 |
+|---|---:|---:|---:|---:|---:|
+| Blick quer über den Hof hinter Relief | 347.648 → 2.048 | 1,789 → 1,588 | 3,183 → 2,444 | 1,932 → 1,852 | 2,601 → 2,449 |
+| Relief mit 32.768 Dreiecken | 71.680 → 2.048 | 1,622 → 1,486 | 2,375 → 1,993 | 1,612 → 1,537 | 1,972 → 2,153 |
+| Dasselbe Relief virtualisiert | 71.680 → 2.048 | 1,498 → 1,527 | 1,902 → 1,926 | 1,847 → 1,898 | 3,228 → 3,197 |
+| Textur mit ausgesparter Hälfte | 71.680 → 38.912 | 1,680 → 1,774 | 2,721 → 2,725 | 1,432 → 1,518 | 1,755 → 1,990 |
+| Tür offen, kein Vordergrund | 71.680 → 71.680 | 1,563 → 1,556 | 1,778 → 1,826 | 1,549 → 1,552 | 2,108 → 2,422 |
+| Schwenk, Tür hinter Kamera | 347.648 → 347.648 | 1,566 → 1,630 | 2,330 → 2,306 | 1,770 → 1,850 | 2,216 → 2,351 |
+
+Beim Blick quer über den Hof spart die Prüfung 99,4 % der Hintergrunddreiecke und im Median 11,2 % bzw. 4,1 % Bildzeit. Bei der virtualisierten Tür und beim Gitter überwiegen die Zusatzkosten. Die GPU-Prüfung bleibt deshalb optional. Sie belegt 4.768 Byte für die beiden logischen Compute-Puffer zusätzlich zum abtastbaren Tiefenbild. Sie ändert weder Nachladen noch Schatten.
+
+Der erste und letzte HDR-Puffer jeder der elf Ansichten waren auf beiden Grafikpfaden bytegleich gegenüber ausgeschalteter Prüfung. Im ersten Versuch verwarf eine Tür innerhalb der Nahgrenze trotz gleicher Bilder sämtliche 43.008 Hintergrunddreiecke. Seit der Korrektur gelten Reverse-Z-Werte ab 0,999 als offen. Alle 43.008 bleiben erhalten. Der GPU-Vertrag prüft außerdem eine etwa einen Pixel breite Öffnung auf vier Feldgrenzen bei 385 × 217 Pixeln, Wiederöffnen und warme Bilder ohne Rust-Heap-Allokation. Lokale Rohdaten in `target/c3-depth-final.log`.
+
+### C4 Schatten und Bewegung
+
+19.12.2026 auf Radeon RX 6700 XT unter Windows, 1280 × 720, Release. [Start und Einbindung](3d/virtualisierte-geometrie.md#schatten-und-detailwechsel). Vulkan und D3D12 lieferten dieselben unten angegebenen Qualitätswerte. Lokales Messprotokoll in `target/c4-motion.log`.
+
+**Schatten.** Eine gewellte Fläche aus 32.768 Dreiecken liegt 16 Welteinheiten seitlich vom Ursprung außerhalb der Kamerasicht. Der Test fordert im Farbpass null Dreiecke für diesen Werfer. Sein Schatten fällt im Streiflicht auf einen sichtbaren Boden. Zwölf Positionen je Lichtquelle, Richtung der Sonne bzw. Position der Punktlampe ändern sich. Messgröße ist der über das gesamte Bild und alle zwölf Aufnahmen gemittelte größte absolute RGB-Kanalfehler gegenüber dem Originalmodell auf einer Skala von 0 bis 255. Die Messung gilt für diese Szene.
+
+| Lichtquelle | Grobe Grundform | Auswahl aus Lichtsicht | Seiten am Ende |
+|---|---:|---:|---:|
+| Sonne, 1024 × 1024 | 10,06382 | 0,09555 | 31 von 127 |
+| Punktlicht, sechs Flächen mit je 512 × 512 | 12,53064 | 0,11015 | 47 von 127 |
+
+Der Grenzwert lag bei einem halben Schattentexel. Das Seitenbudget von 8 MiB reichte in beiden Fällen für alle 127 Plätze mit zusammen 6.242.304 Byte. Ein getrennter GPU-Test mit zwei Modellen, zwei Ladungen je Bild und nur vier zusätzlichen Plätzen prüft den Vorrang der Kamera. Mit und ohne Lichtanfragen blieb die finale Zahl der Kameradreiecke gleich. Geladene Seiten lösten einen Neuaufbau der Schattenkarte aus. Warme Bilder mit unbewegtem Licht brauchten weder einen Neuaufbau noch Rust-Heap-Allokationen. Die gemessenen Bildzeiten schwankten während paralleler Builds stark. Daraus lässt sich keine Beschleunigung ableiten.
+
+**Detailwechsel.** Der erste Versuch bei Abstand 15 traf keine Detailgrenze. Der Benchmark sucht deshalb bei vollständig sichtbarer Reliefwand in Schritten von vier Prozent den ersten Wechsel. Um den gefundenen Abstand 23,375 pendelt die Kamera fünfmal um ±8 % über 40 Bilder. Ohne Hysterese änderte sich die Menge der gezeichneten Gruppen bei 20 von 39 Bildübergängen, mit Hysterese bei keinem. Der mittlere RGB-Fehler gegenüber der Vollgeometrie sank von 0,2966 auf 0,2784. Die feinere Stufe bleibt länger aktiv. Bei einer größeren Fahrt gibt es weiterhin einzelne sichtbare Wechsel. Das Verfahren blendet die Geometrie nicht über.
+
+**Hof.** Der Fensterlauf mit 1.000 Platzierungen, gerichteter Sonne und eigener Relief-Tür schloss und öffnete die Tür automatisch innerhalb von 90 Bildern. Die Lichtauswahl läuft auf der CPU und zeichnet die ausgewählten Seiten aus dem vorhandenen GPU-Puffer. Kosten pro Gruppe und Licht sowie häufige Wechsel bei knappem Seitenbudget brauchen weitere Messungen.
+
+## C4 Detailübergänge
+
+Am 19.12.2026 auf der Radeon RX 6700 XT mit Vulkan und DirectX 12. Der Modus `motion` vergleicht Hysterese allein mit Hysterese und Überblendung auf derselben Reliefwand. 96 Ansichten bei 384×216, Abstand 2,5 bis 9,5. Bei den zwei kleineren Budgets bewegt sich die Kamera zusätzlich seitlich um ±5. Beide APIs lieferten auf fünf Dezimalstellen dieselben Fehlerwerte.
+
+| Budget | Verdrängt / erneut geladen | Bilder mit Unterschied | Bildfehler vorher → nachher | Größte Änderung des Fehlers vorher → nachher |
+|---|---:|---:|---:|---:|
+| 8 MiB | 0 / 0 | 24 | 1,83967 → 1,84544 | 2,81867 → 2,69650 |
+| 1,5 MiB | 72 / 56 | 25 | 1,69710 → 1,67289 | 3,06112 → 2,92161 |
+| 512 KiB | 10 / 5 | 0 | 2,29759 → 2,29759 | 3,89111 → 3,89111 |
+
+Der Bildfehler mittelt die jeweils größte absolute Kanalabweichung je Pixel von der vollständigen Wand über alle Bilder. Für die zeitliche Messung wird das jeweilige Referenzbild vorzeichenbehaftet abgezogen. Dann wird die absolute Änderung dieser Differenz zum vorigen Bild über alle Kanäle und Pixel gemittelt. Die Tabelle zeigt das Maximum der 95 Übergänge. Das Maß enthält auch Bewegung und Texturänderungen. Es bewertet die Sichtbarkeit einzelner Sprünge nur näherungsweise.
+
+Die Spitze sank um 4,3 bzw. 4,6 %. Bei 8 MiB stieg der mittlere Bildfehler leicht. Mit nur zehn Plätzen im kleinsten Puffer ergab sich kein messbarer Vorteil. Kein belegtes Referenzpixel wurde schwarz. Der GPU-Vertrag prüft zusätzlich Belegung, Rückkehr zum identischen Bild beim Abschalten und den allokationsfreien Zeichenpfad. Der begehbare Hof lief 90 Bilder mit beiden überblendeten Handles. Das 4×4-Muster ist optional. Bei Kamerasprüngen, anderer Silhouette oder Seitenverlust bleiben sichtbare Übergänge möglich.
+
+## C5 Innenhof
+
+Knorke, 19.12.2026, Radeon RX 6700 XT. [Eingaben, Einstellungen und Reproduktion](3d/virtualisierte-geometrie.md#vergleichsdaten-für-unreal). Der abschließende Release-Lauf nach den Builds umfasst 2.100 Bilder in 70 Reihen. Je Variante gehen fünf Positionen mit je 20 warmen Bildern nach je zehn Anlaufbildern ein. Median und P95 beziehen sich auf alle 100 warmen Einzelzeiten einschließlich CPU, Übermittlung und Warten auf die GPU. Der Fehler ist der Mittelwert der fünf Bildvergleiche gegen die volle Geometrie, in sRGB-Stufen von 0 bis 255, jeweils der größte absolute Kanalunterschied pro Pixel.
+
+| Variante | Vulkan Median / P95 in ms | DirectX 12 Median / P95 in ms | Bildfehler |
+|---|---:|---:|---:|
+| 720p, 1 Instanz | 0,209 / 0,500 | 0,255 / 0,572 | 0,2485 |
+| 720p, 100 Instanzen | 0,619 / 0,989 | 0,724 / 0,932 | 1,2867 |
+| 720p, 1.000 Instanzen | 1,800 / 2,138 | 1,598 / 2,825 | 1,4793 |
+| 720p, 1.000, Viertel der Ausgangsdreiecke | 1,665 / 2,241 | 1,403 / 1,931 | 0,0690 |
+| 720p, 1.000, ohne Textur-LOD | 1,538 / 1,961 | 1,406 / 1,797 | 1,4325 |
+| 1080p, 1.000 | 2,145 / 2,932 | 2,122 / 2,906 | 0,9468 |
+| 2160p, 1.000 | 1,713 / 5,386 | 1,607 / 3,067 | 0,8751 |
+
+Für 1.000 Instanzen und das feinere Ausgangsgitter reservierte der Vertexpuffer 2.064.384 Byte von 2 MiB. In keinem warmen Bild wurden weitere Vertexdaten hochgeladen. Die erste Einrichtung mit 1.000 Instanzen bei 720p dauerte 37,18 / 44,40 ms, das erste Bild 10,50 / 46,49 ms (Vulkan / DirectX 12). Beim allerersten Durchgang mit nur einem Objekt dauerte das erste Bild 337,04 / 386,24 ms. Diese Werte enthalten einmalige Kosten und erlauben keine Aussage über den Kaltstart eines Spiels. Die mittlere Position der Zeitverteilung bei 2160p liegt in diesem Durchgang unter 1080p, das P95 darüber. Szenenabhängigkeit und Schwankungen begrenzen die Aussagekraft eines einzelnen Laufs.
+
+Der Vergleich verwendet die diskrete Basisauswahl. Der Fehler bezieht sich jeweils auf die eigene Ausgangsgeometrie der Variante. Ein kleiner Fehler beim gröberen Gitter belegt daher keine höhere Bildqualität. Die fünf Kamerapositionen sind feste Schnitte. Eine fortlaufende Spielfahrt, der Prozesskaltstart, reine GPU-Zeiten, Gesamt-VRAM und die Gegenmessung mit Unreal fehlen. Auf diesem Rechner ist kein Unreal Editor installiert. Gleichwertigkeit mit Nanite bleibt offen.
+
+Geprüft mit Workspace-Build, 1.047 Bibliothekstests, 51 Abhängigkeitsregeln, GPU-Vertrag, drei Paritätstests und gesondertem hochauflösendem Bildlauf. Die Warnung zum gleichen Dateinamen der beiden Light2D-Bibliotheken bleibt bestehen.

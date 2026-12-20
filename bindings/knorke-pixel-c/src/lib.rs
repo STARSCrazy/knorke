@@ -45,6 +45,9 @@ use knorke_integration::pixel::prelude::{
 };
 use std::slice;
 
+#[cfg(feature = "gpu")]
+mod gpu;
+
 /// Version of the C API (`PR_VERSION` in the header): 0x00MMmmpp.
 pub const VERSION: u32 = px::PIXELRAUM_VERSION;
 
@@ -299,11 +302,20 @@ pub struct PR_GridHit {
     pub level: i32,
 }
 
-/// The renderer, whether a frame is open (between pr_begin and pr_end) and whether a palette is
-/// set (knorke-render keeps that private; pixelraum asked `Renderer::has_palette`).
-/// The last field is `DayCycle::min_elevation` for `pr_set_daylight`, set by
-/// `pr_set_day_min_elevation`; it lives here because `PR_DayCycle` is frozen (ADR 0024).
-pub struct PR_Renderer(Renderer, bool, bool, f32);
+pub struct PR_Renderer {
+    r: Renderer,
+    /// A frame is open (between pr_begin and pr_end).
+    frame_open: bool,
+    /// A palette is set (knorke-render keeps that private; pixelraum asked
+    /// `Renderer::has_palette`).
+    has_palette: bool,
+    /// `DayCycle::min_elevation` for `pr_set_daylight`, set by `pr_set_day_min_elevation`; it
+    /// lives here because `PR_DayCycle` is frozen (ADR 0024).
+    min_elevation: f32,
+    /// The GPU picture, while `pr_set_gpu` has it on.
+    #[cfg(feature = "gpu")]
+    gpu: Option<Box<gpu::GpuPath>>,
+}
 pub struct PR_Grid(GridMap);
 
 /// The renderer behind `p`, or None for NULL.
@@ -313,7 +325,7 @@ pub struct PR_Grid(GridMap);
 /// `p` is NULL or a live renderer that nothing else uses for `'a` (contract points 1 and 5).
 unsafe fn r<'a>(p: *mut PR_Renderer) -> Option<&'a mut Renderer> {
     // SAFETY: guaranteed by the caller, see above.
-    unsafe { p.as_mut() }.map(|x| &mut x.0)
+    unsafe { p.as_mut() }.map(|x| &mut x.r)
 }
 
 #[unsafe(no_mangle)]
@@ -332,7 +344,14 @@ pub extern "C" fn pr_renderer_create(
         return std::ptr::null_mut();
     }
     match Renderer::new(width as usize, height as usize) {
-        Some(x) => Box::into_raw(Box::new(PR_Renderer(x, false, false, 0.0))),
+        Some(r) => Box::into_raw(Box::new(PR_Renderer {
+            r,
+            frame_open: false,
+            has_palette: false,
+            min_elevation: 0.0,
+            #[cfg(feature = "gpu")]
+            gpu: None,
+        })),
         None => std::ptr::null_mut(),
     }
 }
@@ -401,8 +420,8 @@ pub unsafe extern "C" fn pr_set_palette(p: *mut PR_Renderer, rgb: *const u8, cou
         return 0;
     };
     if rgb.is_null() || count <= 0 {
-        pr.2 = false;
-        return pr.0.set_palette(&[]) as i32;
+        pr.has_palette = false;
+        return pr.r.set_palette(&[]) as i32;
     }
     if count > 256 {
         return 0;
@@ -410,9 +429,9 @@ pub unsafe extern "C" fn pr_set_palette(p: *mut PR_Renderer, rgb: *const u8, cou
     // SAFETY: `rgb` is not NULL and 1 <= count <= 256; it points to `count * 3` bytes
     // (contract point 4).
     let ok =
-        pr.0.set_palette(unsafe { slice::from_raw_parts(rgb, count as usize * 3) });
+        pr.r.set_palette(unsafe { slice::from_raw_parts(rgb, count as usize * 3) });
     // a rejected palette leaves the old one in place, as in knorke-render
-    pr.2 |= ok;
+    pr.has_palette |= ok;
     ok as i32
 }
 
@@ -654,8 +673,8 @@ pub unsafe extern "C" fn pr_begin(p: *mut PR_Renderer, cam: *const PR_Camera) {
     // SAFETY: `p` is NULL or a live renderer, `cam` is NULL or initialised (contract points 1, 2
     // and 5).
     if let (Some(pr), Some(c)) = (unsafe { p.as_mut() }, unsafe { cam.as_ref() }) {
-        pr.1 = true;
-        pr.0.begin(&Camera {
+        pr.frame_open = true;
+        let cam = Camera {
             position: Vec3::new(c.x, c.y, c.z),
             yaw: c.yaw,
             pitch: c.pitch,
@@ -663,15 +682,24 @@ pub unsafe extern "C" fn pr_begin(p: *mut PR_Renderer, cam: *const PR_Camera) {
             near: c.near_clip,
             shift_x: c.shift_x,
             shift_y: c.shift_y,
-        });
+        };
+        pr.r.begin(&cam);
+        #[cfg(feature = "gpu")]
+        if let Some(g) = pr.gpu.as_mut() {
+            g.begin(cam);
+        }
     }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pr_draw_grid(p: *mut PR_Renderer, g: *const PR_Grid) {
     // SAFETY: `p` is NULL or a live renderer, `g` is NULL or a live grid (contract points 1 and 5).
-    if let (Some(x), Some(g)) = (unsafe { r(p) }, unsafe { g.as_ref() }) {
-        x.draw_grid(&g.0);
+    if let (Some(pr), Some(g)) = (unsafe { p.as_mut() }, unsafe { g.as_ref() }) {
+        pr.r.draw_grid(&g.0);
+        #[cfg(feature = "gpu")]
+        if let Some(gp) = pr.gpu.as_mut().filter(|_| pr.frame_open) {
+            gp.draw_grid(pr.r.scene_mut(), &g.0);
+        }
     }
 }
 
@@ -679,8 +707,8 @@ pub unsafe extern "C" fn pr_draw_grid(p: *mut PR_Renderer, g: *const PR_Grid) {
 pub unsafe extern "C" fn pr_draw_sprite(p: *mut PR_Renderer, s: *const PR_Sprite) {
     // SAFETY: `p` is NULL or a live renderer, `s` is NULL or initialised (contract points 1, 2 and
     // 5).
-    if let (Some(x), Some(s)) = (unsafe { r(p) }, unsafe { s.as_ref() }) {
-        x.draw_sprite(&Sprite {
+    if let (Some(pr), Some(s)) = (unsafe { p.as_mut() }, unsafe { s.as_ref() }) {
+        let s = Sprite {
             position: Vec3::new(s.x, s.y, s.z),
             width: s.width,
             height: s.height,
@@ -691,7 +719,12 @@ pub unsafe extern "C" fn pr_draw_sprite(p: *mut PR_Renderer, s: *const PR_Sprite
             tag: s.tag,
             alpha: s.alpha,
             blend: s.blend,
-        });
+        };
+        pr.r.draw_sprite(&s);
+        #[cfg(feature = "gpu")]
+        if let Some(g) = pr.gpu.as_mut().filter(|_| pr.frame_open) {
+            g.draw_sprite(s);
+        }
     }
 }
 
@@ -705,17 +738,18 @@ pub unsafe extern "C" fn pr_draw_triangles(
     cull: i32,
 ) {
     // SAFETY: `p` is NULL or a live renderer (contract points 1 and 5).
-    if let Some(x) = unsafe { r(p) }
+    if let Some(pr) = unsafe { p.as_mut() }
         && !verts.is_null()
         && count > 0
     {
-        x.draw_triangles(
-            // SAFETY: `verts` is not NULL and points to `count` > 0 vertices (contract point 4).
-            unsafe { slice::from_raw_parts(verts, count as usize) },
-            texture,
-            light,
-            cull != 0,
-        );
+        // SAFETY: `verts` is not NULL and points to `count` > 0 vertices (contract point 4).
+        let verts = unsafe { slice::from_raw_parts(verts, count as usize) };
+        pr.r.draw_triangles(verts, texture, light, cull != 0);
+        #[cfg(feature = "gpu")]
+        if let Some(g) = pr.gpu.as_mut().filter(|_| pr.frame_open) {
+            let d = px::MeshDraw::new(texture, light, cull != 0);
+            g.draw_triangles(pr.r.scene_mut(), verts, d);
+        }
     }
 }
 
@@ -854,11 +888,11 @@ pub unsafe extern "C" fn pr_set_daylight(
         return -1.0;
     };
     let light = DayCycle {
-        min_elevation: x.3,
+        min_elevation: x.min_elevation,
         ..DayCycle::from(c)
     }
     .at(minute);
-    light.apply(&mut x.0);
+    light.apply(&mut x.r);
     light.day
 }
 
@@ -868,7 +902,7 @@ pub unsafe extern "C" fn pr_set_daylight(
 pub unsafe extern "C" fn pr_set_day_min_elevation(p: *mut PR_Renderer, radians: f32) {
     // SAFETY: `p` is NULL or a live renderer (contract points 1 and 5).
     if let Some(x) = unsafe { p.as_mut() } {
-        x.3 = radians;
+        x.min_elevation = radians;
     }
 }
 
@@ -1017,7 +1051,9 @@ pub unsafe extern "C" fn pr_draw_particles(
     count: i32,
 ) {
     // SAFETY: `p` is NULL or a live renderer (contract points 1 and 5).
-    let Some(x) = (unsafe { r(p) }) else { return };
+    let Some(pr) = (unsafe { p.as_mut() }) else {
+        return;
+    };
     if list.is_null() || count <= 0 {
         return;
     }
@@ -1035,7 +1071,11 @@ pub unsafe extern "C" fn pr_draw_particles(
             alpha: q.alpha,
         })
         .collect();
-    x.draw_particles(&ps);
+    pr.r.draw_particles(&ps);
+    #[cfg(feature = "gpu")]
+    if let Some(g) = pr.gpu.as_mut().filter(|_| pr.frame_open) {
+        g.draw_particles(&ps);
+    }
 }
 
 /// Persistent emitter; id >= 0, or -1 on a bad pointer or when ids are used up.
@@ -1077,9 +1117,14 @@ pub unsafe extern "C" fn pr_emitter_destroy(p: *mut PR_Renderer, id: i32) -> i32
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pr_draw_emitters(p: *mut PR_Renderer, g: *const PR_Grid) {
     // SAFETY: `p` is NULL or a live renderer (contract points 1 and 5).
-    if let Some(x) = unsafe { r(p) } {
+    if let Some(pr) = unsafe { p.as_mut() } {
         // SAFETY: `g` is NULL or a live grid (contract points 1 and 5).
-        x.draw_emitters(unsafe { g.as_ref() }.map(|g| &g.0));
+        let g = unsafe { g.as_ref() }.map(|g| &g.0);
+        pr.r.draw_emitters(g);
+        #[cfg(feature = "gpu")]
+        if let Some(gp) = pr.gpu.as_mut().filter(|_| pr.frame_open) {
+            gp.draw_emitters(pr.r.scene_mut(), g);
+        }
     }
 }
 
@@ -1144,21 +1189,27 @@ pub unsafe extern "C" fn pr_draw_triangles_ex(
     blend: i32,
 ) {
     // SAFETY: `p` is NULL or a live renderer (contract points 1 and 5).
-    if let Some(x) = unsafe { r(p) }
+    if let Some(pr) = unsafe { p.as_mut() }
         && !verts.is_null()
         && count > 0
     {
-        x.draw_triangles_ex(
-            // SAFETY: `verts` is not NULL and points to `count` > 0 vertices (contract point 4).
-            unsafe { slice::from_raw_parts(verts, count as usize) },
-            texture,
-            light,
-            cull != 0,
-            cast_shadow != 0,
-            tag,
-            alpha,
-            blend,
-        );
+        // SAFETY: `verts` is not NULL and points to `count` > 0 vertices (contract point 4).
+        let verts = unsafe { slice::from_raw_parts(verts, count as usize) };
+        let (cull, cast) = (cull != 0, cast_shadow != 0);
+        pr.r.draw_triangles_ex(verts, texture, light, cull, cast, tag, alpha, blend);
+        #[cfg(feature = "gpu")]
+        if let Some(g) = pr.gpu.as_mut().filter(|_| pr.frame_open) {
+            let d = px::MeshDraw {
+                texture,
+                light,
+                cull,
+                cast,
+                tag,
+                alpha,
+                blend,
+            };
+            g.draw_triangles(pr.r.scene_mut(), verts, d);
+        }
     }
 }
 
@@ -1166,22 +1217,90 @@ pub unsafe extern "C" fn pr_draw_triangles_ex(
 pub unsafe extern "C" fn pr_end(p: *mut PR_Renderer) {
     // SAFETY: `p` is NULL or a live renderer (contract points 1 and 5).
     if let Some(pr) = unsafe { p.as_mut() } {
-        pr.0.end();
-        pr.1 = false;
+        pr.r.end();
+        #[cfg(feature = "gpu")]
+        if pr.frame_open
+            && let Some(g) = pr.gpu.as_mut()
+            && g.end(&mut pr.r).is_err()
+        {
+            // the CPU picture of this frame stands; `pr_gpu_active` reports the switch-off
+            pr.gpu = None;
+        }
+        pr.frame_open = false;
+    }
+}
+
+/// Switches the GPU picture on (1) or off (0); returns 1 if it is on afterwards. On, the
+/// frames are drawn by `knorke-render3d` on the library's own GPU device too, and
+/// `pr_pixels_rgba` / `pr_pixels_indexed` return its picture; depth, normals and picks stay
+/// the CPU's. Needs a build with feature `gpu` and an initialised SDL video subsystem;
+/// otherwise, or without a usable GPU, it stays off. Switching on between `pr_begin` and
+/// `pr_end` takes effect with the next frame.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pr_set_gpu(p: *mut PR_Renderer, on: i32) -> i32 {
+    // SAFETY: `p` is NULL or a live renderer (contract points 1 and 5).
+    let Some(pr) = (unsafe { p.as_mut() }) else {
+        return 0;
+    };
+    #[cfg(feature = "gpu")]
+    {
+        if on == 0 {
+            pr.gpu = None;
+        } else if pr.gpu.is_none() {
+            pr.gpu = gpu::GpuPath::new().ok().map(Box::new);
+        }
+        pr.gpu.is_some() as i32
+    }
+    #[cfg(not(feature = "gpu"))]
+    {
+        let _ = (pr, on);
+        0
+    }
+}
+
+/// 1 while the GPU picture is on; 0 after `pr_set_gpu(r, 0)` or a GPU failure (the frame of
+/// the failure keeps the CPU picture), or in a build without feature `gpu`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pr_gpu_active(p: *mut PR_Renderer) -> i32 {
+    // SAFETY: `p` is NULL or a live renderer (contract points 1 and 5).
+    let Some(pr) = (unsafe { p.as_mut() }) else {
+        return 0;
+    };
+    #[cfg(feature = "gpu")]
+    {
+        pr.gpu.is_some() as i32
+    }
+    #[cfg(not(feature = "gpu"))]
+    {
+        let _ = pr;
+        0
     }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pr_pixels_rgba(p: *mut PR_Renderer) -> *const u8 {
     // SAFETY: `p` is NULL or a live renderer (contract points 1 and 5).
-    unsafe { r(p) }.map_or(std::ptr::null(), |x| x.rgba().as_ptr())
+    match unsafe { p.as_mut() } {
+        #[cfg(feature = "gpu")]
+        Some(PR_Renderer { gpu: Some(g), .. }) if g.rgba().is_some() => {
+            g.rgba().map_or(std::ptr::null(), <[u8]>::as_ptr)
+        }
+        Some(pr) => pr.r.rgba().as_ptr(),
+        None => std::ptr::null(),
+    }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pr_pixels_indexed(p: *mut PR_Renderer) -> *const u8 {
     // SAFETY: `p` is NULL or a live renderer (contract points 1 and 5).
     match unsafe { p.as_mut() } {
-        Some(pr) if pr.2 => pr.0.indexed().as_ptr(),
+        #[cfg(feature = "gpu")]
+        Some(PR_Renderer {
+            gpu: Some(g),
+            has_palette: true,
+            ..
+        }) if g.indexed().is_some() => g.indexed().map_or(std::ptr::null(), <[u8]>::as_ptr),
+        Some(pr) if pr.has_palette => pr.r.indexed().as_ptr(),
         _ => std::ptr::null(),
     }
 }

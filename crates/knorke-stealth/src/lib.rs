@@ -37,6 +37,9 @@ use knorke_types::{EventCursor, Handle, Slots};
 use serde_json::{Value, json};
 
 #[cfg(feature = "view")]
+// Display only (pulsing glow, rotated sprites): never feeds back into the simulation, so the
+// platform-dependent `f32` trigonometry is allowed here (CLAUDE.md, mixed crates).
+#[allow(clippy::disallowed_methods)]
 pub mod view;
 
 /// A scene needs exactly one yard.

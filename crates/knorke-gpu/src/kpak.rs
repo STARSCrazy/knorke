@@ -31,7 +31,7 @@
 //! | 4 | 4 | name length (non-zero) |
 //! | 8 | 4 | entry point offset (into the string table) |
 //! | 12 | 4 | entry point length (non-zero) |
-//! | 16 | 1 | stage ([`Stage`]: 0 vertex, 1 fragment) |
+//! | 16 | 1 | stage ([`Stage`]: 0 vertex, 1 fragment, 2 compute) |
 //! | 17 | 3 | reserved, zero |
 //! | 20 | 2 | samplers |
 //! | 22 | 2 | storage textures |
@@ -156,6 +156,8 @@ pub enum Stage {
     Vertex = 0,
     /// Fragment shader.
     Fragment = 1,
+    /// Compute shader. Storage counts describe read-only inputs.
+    Compute = 2,
 }
 
 impl Stage {
@@ -163,6 +165,7 @@ impl Stage {
         match v {
             0 => Some(Self::Vertex),
             1 => Some(Self::Fragment),
+            2 => Some(Self::Compute),
             _ => None,
         }
     }
@@ -718,6 +721,85 @@ pub fn dir_source_checksum(dirs: &[PathBuf]) -> Result<u64, Diagnostic> {
     Ok(source_checksum(
         files.iter().map(|(n, b)| (n.as_str(), b.as_slice())),
     ))
+}
+
+/// The committed compiled shader directories of `crate_name` (`shaders/compiled`,
+/// `shaders/chiaro/compiled`) that exist.
+pub fn repo_compiled_dirs(workspace: &Path, crate_name: &str) -> Vec<PathBuf> {
+    let own = workspace.join("crates").join(crate_name).join("shaders");
+    let mut dirs = vec![own.join("compiled"), own.join("chiaro/compiled")];
+    dirs.retain(|d| d.is_dir());
+    dirs
+}
+
+/// The pack of `crate_name` in `format` from its committed blobs ([`repo_compiled_dirs`]),
+/// with the checksum of [`repo_source_dirs`]: the same bytes `cargo xtask shaders` writes to
+/// `target/shaders`. For build scripts that embed packs in a library, so that it runs without
+/// files beside it. Programs without a blob of `format` are left out.
+/// [`SHADER_PACK_IO`] if a file cannot be read or a reflection file lacks a count.
+pub fn repo_pack(
+    workspace: &Path,
+    crate_name: &str,
+    format: ShaderFormat,
+) -> Result<Vec<u8>, Diagnostic> {
+    let io = |p: &Path, m: String| Diagnostic::error(SHADER_PACK_IO, m).at(p.display().to_string());
+    let mut programs = Vec::new();
+    for dir in repo_compiled_dirs(workspace, crate_name) {
+        let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+            .map_err(|e| io(&dir, format!("reading shader dir failed: {e}")))?
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .collect();
+        files.sort();
+        for json in files {
+            let Some(name) = json
+                .file_name()
+                .and_then(|n| n.to_str())
+                .and_then(|n| n.strip_suffix(".json"))
+            else {
+                continue; // blobs, sources.sum
+            };
+            let blob = dir.join(format!("{name}.{}", format.blob_extension()));
+            if !blob.is_file() {
+                continue;
+            }
+            let text = std::fs::read_to_string(&json)
+                .map_err(|e| io(&json, format!("reading reflection failed: {e}")))?;
+            let count = |key: &str| -> Result<u16, Diagnostic> {
+                let at = text
+                    .find(&format!("\"{key}\""))
+                    .ok_or_else(|| io(&json, format!("no '{key}'")))?;
+                let digits: String = text[at + key.len() + 2..]
+                    .chars()
+                    .skip_while(|c| !c.is_ascii_digit())
+                    .take_while(char::is_ascii_digit)
+                    .collect();
+                digits
+                    .parse()
+                    .map_err(|_| io(&json, format!("bad '{key}'")))
+            };
+            programs.push(ProgramSource {
+                name: name.to_owned(),
+                stage: if name.ends_with(".vert") {
+                    Stage::Vertex
+                } else if name.ends_with(".comp") {
+                    Stage::Compute
+                } else {
+                    Stage::Fragment
+                },
+                entry_point: format.default_entry_point().to_owned(),
+                reflection: Reflection {
+                    samplers: count("samplers")?,
+                    storage_textures: count("storage_textures")?,
+                    storage_buffers: count("storage_buffers")?,
+                    uniform_buffers: count("uniform_buffers")?,
+                },
+                code: std::fs::read(&blob)
+                    .map_err(|e| io(&blob, format!("reading blob failed: {e}")))?,
+            });
+        }
+    }
+    let checksum = dir_source_checksum(&repo_source_dirs(workspace, crate_name))?;
+    write_pack(format, checksum, &programs)
 }
 
 fn bad_magic() -> Diagnostic {

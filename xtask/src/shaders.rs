@@ -2,7 +2,7 @@
 //! blobs and their reflection JSON, and compiles Knorke's own HLSL with DXC.
 //!
 //! Input directory layout (what shadercross writes): `<name>.<stage>.json` plus
-//! `<name>.<stage>.spv|msl|dxil` per program, stage `vert` or `frag`. Several `--src`
+//! `<name>.<stage>.spv|msl|dxil` per program, stage `vert`, `frag` or `comp`. Several `--src`
 //! directories go into one pack named `--name`. Without `--src`, plain `cargo xtask shaders`
 //! builds one pack per crate with shaders ([`CRATES`], ADR 0014 §3) from
 //! `crates/<crate>/shaders/compiled` and `…/chiaro/compiled`. Output:
@@ -14,7 +14,7 @@
 //! `--src`, every file of `--sources`, default `<src>/../src` and `<src>/../shared` of each
 //! `--src` that has them; without sources over the inputs themselves.
 //!
-//! `--compile <dir>` compiles every `<dir>/src/<name>.<vert|frag>.hlsl` into
+//! `--compile <dir>` compiles every `<dir>/src/<name>.<vert|frag|comp>.hlsl` into
 //! `<dir>/compiled/<name>.<stage>.spv` and `.dxil` with DXC (`--dxc <exe>`, else the
 //! environment variable `KNORKE_DXC`, else `dxc` on the PATH; it must be a build with SPIR-V
 //! support, the one of the Windows SDK has none), with `<dir>/shared` (the crate's includes,
@@ -210,9 +210,11 @@ fn build_pack(
             Stage::Vertex
         } else if name.ends_with(".frag") {
             Stage::Fragment
+        } else if name.ends_with(".comp") {
+            Stage::Compute
         } else {
             return Err(format!(
-                "{fname}: unsupported stage (expected .vert or .frag)"
+                "{fname}: unsupported stage (expected .vert, .frag or .comp)"
             ));
         };
         programs.push((name.to_owned(), stage, reflection(&path)?, dir));
@@ -289,7 +291,7 @@ fn build_pack(
     Ok(())
 }
 
-/// Compiles `<dir>/src/*.{vert,frag}.hlsl` into `<dir>/compiled` as SPIR-V and DXIL.
+/// Compiles `<dir>/src/*.{vert,frag,comp}.hlsl` into `<dir>/compiled` as SPIR-V and DXIL.
 fn compile(dir: &Path, dxc: Option<&Path>) -> Result<(), String> {
     let dxc = dxc
         .map(Path::to_path_buf)
@@ -309,9 +311,11 @@ fn compile(dir: &Path, dxc: Option<&Path>) -> Result<(), String> {
             "vs_6_0"
         } else if name.ends_with(".frag") {
             "ps_6_0"
+        } else if name.ends_with(".comp") {
+            "cs_6_0"
         } else {
             return Err(format!(
-                "{fname}: expected <name>.vert.hlsl or <name>.frag.hlsl"
+                "{fname}: expected <name>.vert.hlsl, <name>.frag.hlsl or <name>.comp.hlsl"
             ));
         };
         // `-spirv` alone is what shadercross passes: Chiaro's blobs come out byte for byte.

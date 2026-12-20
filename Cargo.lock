@@ -211,6 +211,7 @@ dependencies = [
  "knorke-collision",
  "knorke-exec",
  "knorke-gpu",
+ "knorke-host",
  "knorke-input",
  "knorke-integration",
  "knorke-light2d",
@@ -225,6 +226,7 @@ dependencies = [
  "knorke-replay",
  "knorke-runtime",
  "knorke-scene",
+ "knorke-scene3d",
  "knorke-stealth",
  "knorke-text",
  "knorke-types",
@@ -415,7 +417,13 @@ dependencies = [
 name = "knorke-pixel-c"
 version = "0.0.1"
 dependencies = [
+ "knorke-contract-tests",
+ "knorke-gpu",
  "knorke-integration",
+ "knorke-math",
+ "knorke-render3d",
+ "knorke-scene3d",
+ "knorke-types",
 ]
 
 [[package]]
@@ -445,6 +453,7 @@ dependencies = [
  "knorke-math",
  "knorke-scene3d",
  "knorke-types",
+ "meshopt-pure",
 ]
 
 [[package]]
@@ -562,6 +571,12 @@ name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
+
+[[package]]
+name = "meshopt-pure"
+version = "1.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "442047e34b8a2b5bde280628982846bb867daafd034257a8bf12f83d3f64bacb"
 
 [[package]]
 name = "miniz_oxide"

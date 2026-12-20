@@ -25,6 +25,7 @@ Rust-first, agent-native, kompositionelle Game Engine. Fachmodule (Rendering, Be
 | `knorke-perception` | Wahrnehmung: Sichtkegel, exakte Sichtlinien mit Nebel und Licht, Hören, Aufmerksamkeit, `Awareness`, `Contagion` |
 | `knorke-ai` | Entscheidungen: Utility-`Decider`, `StateMachine`, Gedächtnis (`Knowledge`, `Alertness`, `GoalGuess`), Missionen, Gruppen (`Crew`, `Squad`) |
 | `knorke-render` | CPU-Software-Renderer im Pixel-Look (aus pixelraum): Raster, Kamera, Gitter, Texturen, Sprites, Picking, Palette, Blending; liefert G-Buffer-Samples ans Licht, sRGB-Ausgabe einmal am Ende |
+| `knorke-render3d` | GPU-Renderer für `Scene3d` mit Licht, Schatten und Pixel-Look. Für große statische Meshes bieten `gpu` und `virtual-geometry` zusammen [automatische Detailauswahl und Nachladen](docs/3d/virtualisierte-geometrie.md). |
 | `knorke-lighting` | CPU-Licht und Schatten für `knorke-render` (Punktlichter, Sonne, Schattenkarten), linear gerechnet; eingefroren, neues Licht entsteht auf der GPU (ADR 0014) |
 | `knorke-gpu` | Sichere Hülle um SDL3 GPU: Handles mit Leck-Zähler, Render-Ziele, Sampler, Upload-Puffer, Shader-Pakete (`kpak`, `ShaderPacks`: je Crate ein Paket, eigenes mit `fullscreen.vert` und `common.hlsli`); der Host besitzt Gerät, Swapchain und Submit (ADR 0002, 0014). Ohne Feature `sdl` nur GPU-freie Logik |
 | `knorke-light2d` | 2D-Licht aus Chiaro auf der GPU (ADR 0014, 0019): Licht-Store mit Handles und Snapshots, Projektion, Codecs, Lichtmathematik; mit Feature `gpu` Licht aus Schatten-Zeilen (Punkt, Spot, Linie, Fläche, Sonne, Medium) |
