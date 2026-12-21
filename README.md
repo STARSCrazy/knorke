@@ -33,7 +33,7 @@ Rust-first, agent-native, kompositionelle Game Engine. Fachmodule (Rendering, Be
 | `knorke-integration` | Verbindungscode zwischen den Modulen: `ai` (Wahrnehmung → Gedächtnis → Navigation), `pixel` (Renderer + Licht), `gpu` (2D-Licht + Nachbearbeitung, Sprites, Medium, Flächen; eigenes Shader-Paket); Prelude, Szenario- und Bildtests |
 | `knorke-game` | Profil-Vertrag zwischen einem Spiel und Werkzeugen, die es nicht kennen: `Profile` (Szenenregeln, Aufbau, Aufträge, Berichte, Bild), `Timed`, Replay-Kopf mit Szenen-Prüfsumme (ADR 0031) |
 | `knorke-stealth` | Erstes Spiel: der Stealth-Hof (Wachen in `Slots`, Eindringling), Profil `stealth`, Bild mit 2D-Licht (Feature `view`), Fenster-Programm (Beispiel `stealth_yard`, Feature `window`) (ADR 0031) |
-| `knorke-range` | Zweites Spiel: der Schießstand in der Ich-Ansicht (Laufen mit Kollision, Mausblick, Scheiben, Einschussmarken, Wachen, die zurückschießen), Bild auf dem GPU-3D-Renderer (Feature `view`), Fenster-Programm (Beispiel `shooting_range`, Feature `window`) ([3D-5](docs/3d/3d-5-shooter.md)) |
+| `knorke-range` | Zweites Spiel: der Schießstand in der Ich-Ansicht (Laufen mit Kollision, Mausblick, Scheiben, Einschussmarken, Wachen mit Skelett-Animation, die zurückschießen), Bild auf dem GPU-3D-Renderer (Feature `view`), Fenster-Programm (Beispiel `shooting_range`, Feature `window`) ([3D-5](docs/3d/3d-5-shooter.md)) |
 | `knorke-runtime` | Laufzeit: fester Tick aus Host-Zeit (`FixedStep`), Frame-Ablauf um eine `Simulation` mit Commands am Tick-Anfang (`Runtime`), Systeme als Tabelle in fester Reihenfolge (ADR 0009) |
 | `knorke-scene` | Authoring: Szene als Text (`knorke.scene/1`), Komponenten als Rust-Typen mit JSON Schema, Änderungen nur als Change-Set (ganz oder gar nicht, mit Undo) (ADR 0018) |
 | `knorke-agent` | Agenten-Ebene, generisch über `Profile`: `discover`, `inspect`, `validate`, `mutate`, `execute`, `render` (PNG, Feature `gpu`) als Funktionen und als Kommandozeile `knorke` für den Stealth-Hof, Antworten in JSON (ADR 0018, 0031) |
@@ -43,6 +43,7 @@ Rust-first, agent-native, kompositionelle Game Engine. Fachmodule (Rendering, Be
 | `knorke-input` | Geräteneutrale Eingabe: Tastatur, Maus, Gamepad, Flanken pro Tick und Bindung Eingabe → Aktion (ADR 0022) |
 | `knorke-assets` | Kleines Asset-System: Bilder (PNG), Klänge (WAV) und Meshes (`knorke-mesh/1`) über groß-/kleinschreibungsgenaue IDs aus einem Ordner (ADR 0023, 0028) |
 | `knorke-text` | Text: Bitmap- und TrueType-Schrift in einer Atlas-Form, Layout ohne Allokation, Zeichnen auf der CPU, kleine Oberfläche (ADR 0025) |
+| `knorke-animation` | Skelett-Animation: Skelett, Clips aus Schlüsselbildern, Überblenden zwischen Clips, Skinning auf der CPU; kennt keinen Renderer (Plan 17.4) |
 | `knorke-collision` | Kollisionsabfragen: Raycast, Shape-Cast und Überlappung gegen Rasterwände und Körper hinter einem Abfrage-Vertrag (ADR 0026) |
 | `knorke-replay` | Replays: Aufzeichnung, Verifikation mit abweichendem Tick und Modul, Sprung zu Tick, Flight Recorder, Minimierung fehlerauslösender Commands |
 | `knorke-exec` | Executoren für `Parallel` auf Host-Seite: `Rayon` (Work-Stealing, Standard), `ScopedThreads` (ohne Abhängigkeit, nur für grobe Arbeit) |

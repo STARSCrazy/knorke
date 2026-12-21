@@ -135,6 +135,17 @@ fn boards_marks_and_flash_show() {
         let (n, _) = changed(&with, &shot(&fewer, 59.0, "fewer"));
         assert!(n > 20, "a guard covers {n} pixels");
 
+        // A guard that dies falls over: lying, the picture differs from the moment it was hit
+        // and from the one in which it stood.
+        let mut dead = sim.clone();
+        dead.world.guards[1].health = 0;
+        let falling = shot(&dead, 59.0, "falling");
+        let lying = shot(&dead, 99.0, "lying");
+        let (n, _) = changed(&falling, &lying);
+        assert!(n > 20, "falling moved {n} pixels");
+        let (n, _) = changed(&with, &lying);
+        assert!(n > 20, "a dead guard differs in {n} pixels");
+
         // Looking down at the floor: a shot leaves a small dark mark, a game without it none.
         sim.world.player.pitch = -0.45;
         let mut clean = sim.clone();

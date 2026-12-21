@@ -1,6 +1,6 @@
 [package]
 name = "knorke-range"
-description = "The shooting range, a first-person game on the Knorke Engine (3D-5): a walled yard to walk with mouse look, boards to shoot down, bullet marks and sparks; its picture on the GPU 3D renderer (feature `view`) and the window program (example `shooting_range`) (ADR 0031)."
+description = "The shooting range, a first-person game on the Knorke Engine (3D-5): a walled yard to walk with mouse look, boards to shoot down, bullet marks and sparks, guards that shoot back; its picture on the GPU 3D renderer (feature `view`) and the window program (example `shooting_range`) (ADR 0031)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -16,10 +16,12 @@ knorke-collision = { workspace = true }
 knorke-gpu = { workspace = true, optional = true }
 knorke-scene3d = { workspace = true, optional = true }
 knorke-render3d = { workspace = true, optional = true, features = ["virtual-geometry"] }
+# The guards' bodies and motions, part of the picture.
+knorke-animation = { workspace = true, optional = true }
 
 [features]
 # The yard as a picture: needs a GPU device and the shader pack of knorke-render3d.
-view = ["dep:knorke-gpu", "knorke-gpu/sdl", "dep:knorke-scene3d", "dep:knorke-render3d", "knorke-render3d/gpu"]
+view = ["dep:knorke-gpu", "knorke-gpu/sdl", "dep:knorke-scene3d", "dep:knorke-render3d", "knorke-render3d/gpu", "dep:knorke-animation"]
 # `view` with SDL3 built from source and linked statically (needs CMake), as in knorke-gpu.
 sdl-build-static = ["view", "knorke-gpu/sdl-build-static"]
 # The window program `shooting_range` on the window host (dev-dependency, ADR 0022).

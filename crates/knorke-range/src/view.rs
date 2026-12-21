@@ -1,33 +1,37 @@
 //! The picture of the shooting range on the GPU 3D renderer: the yard as virtual geometry, lit
 //! by a sun with shadows, a glossy floor, the boards, bullet marks as small quads on the
-//! surface, the guards as flat figures turned to the camera, sparks and muzzle flashes as
-//! particles, and a cross with one dot per board below and one per hit the player takes above.
+//! surface, the guards as jointed bodies that stand, walk, aim, shoot and fall
+//! (`knorke-animation`), sparks and muzzle flashes as particles, and a cross with one dot per board below and one per hit the player takes above.
 //!
-//! Reads the game and never changes it. No `Snapshot`: all of it is rebuilt from the [`World`].
+//! Reads the game and never changes it. No `Snapshot`: all of it is rebuilt from the [`World`],
+//! except which motion a guard is in and how far; after a jump in time that settles within a
+//! fraction of a second.
 
 use std::io::Cursor;
 
+use knorke_animation::{Animator, Xform};
 use knorke_gpu::kpak::ShaderPacks;
 use knorke_gpu::{CommandBuffer, Gpu, TextureRef};
-use knorke_math::{Srgba8, Vec3, Vec3Ext};
+use knorke_math::{Quat, Srgba8, Vec2, Vec3, Vec3Ext, det};
 use knorke_render3d::geometry::{Geometry, cook};
 use knorke_render3d::{
     Frame3d, GeometryBudget, GeometryDetail, GeometryInstance, Options3d, Renderer3d, Surface,
 };
 use knorke_scene3d::blend::BLEND_ALPHA;
 use knorke_scene3d::particles::{PARTICLE_ADDITIVE, PARTICLE_EMISSIVE, hash01};
-use knorke_scene3d::sprite::SPRITE_BILLBOARD;
 use knorke_scene3d::{
-    Camera, DrawItem, DrawList, Mesh, MeshDraw, Particle, PointLight, Scene3d, Sprite, Sun,
-    Texture, Vertex, View as Projection,
+    Camera, DrawItem, DrawList, Mesh, MeshDraw, Particle, PointLight, Scene3d, Sun, Texture,
+    Vertex, View as Projection,
 };
 use knorke_types::{Diagnostic, Handle};
 
 use crate::arena::{self, HALF, PANEL, PILLAR_HEIGHT, SIDES, WALL_HEIGHT, tangent};
 use crate::{
-    BOARD_HEIGHT, BOARD_WIDTH, BOARDS, FALL_TICKS, GUARD_HEIGHT, PLAYER_HEALTH, Player,
+    BOARD_HEIGHT, BOARD_WIDTH, BOARDS, FALL_TICKS, GUARD_STARTS, PLAYER_HEALTH, Player,
     TICKS_PER_SECOND, World,
 };
+
+mod figure;
 
 /// The shader packs the view needs.
 pub use knorke_render3d::SHADER_PACKS;
@@ -105,25 +109,6 @@ fn hole() -> Texture {
             r if r < 6.5 => [46, 40, 36, 150],
             _ => [0, 0, 0, 0],
         }
-    })
-}
-
-/// A guard: helmet, face, coat, arms and legs on nothing.
-fn figure() -> Texture {
-    texture(32, 64, |x, y| {
-        let dx = (x as f32 - 15.5).abs();
-        let rgb = match y {
-            2..=7 if dx < 5.5 => [52, 60, 54],
-            8..=13 if dx < 4.5 => [214, 170, 132],
-            14..=38 if dx < 7.5 => [70, 84, 66],
-            16..=36 if dx < 11.5 => [58, 70, 56],
-            39..=41 if dx < 7.5 => [38, 34, 30],
-            42..=59 if (1.5..7.5).contains(&dx) => [48, 52, 60],
-            60..=63 if (1.0..8.5).contains(&dx) => [26, 24, 22],
-            _ => return [0, 0, 0, 0],
-        };
-        let [r, g, b] = rgb;
-        [r, g, b, 255]
     })
 }
 
@@ -286,6 +271,27 @@ fn marks(world: &World, out: &mut Vec<Vertex>) {
     }
 }
 
+/// What the picture remembers of one guard between two frames.
+#[derive(Clone, Copy)]
+struct Puppet {
+    mesh: Handle<Mesh>,
+    animator: Animator,
+    /// Where it stood in the last picture and the `now` it last moved at.
+    pos: Vec2,
+    moved: f32,
+    /// The way it looks, as a turn about the up axis; 0 looks along +z.
+    yaw: f32,
+}
+
+impl Puppet {
+    fn place(&self) -> Xform {
+        Xform::new(
+            Vec3::new(self.pos.x, 0.0, self.pos.y),
+            Quat::from_axis_angle(UP, self.yaw),
+        )
+    }
+}
+
 /// The picture of a game.
 pub struct View<'d> {
     renderer: Renderer3d<'d>,
@@ -295,8 +301,12 @@ pub struct View<'d> {
     floor: Handle<Mesh>,
     boards: Handle<Mesh>,
     marks: Handle<Mesh>,
-    /// Texture ids: masonry, slab, rings, hole, glow, figure.
+    /// Texture ids: masonry, slab, rings, hole, glow, the guards' colours.
     textures: [i32; 6],
+    figure: figure::Figure,
+    guards: [Puppet; GUARD_STARTS.len()],
+    /// The `now` of the last picture.
+    drawn: f32,
     flash: u32,
     /// What the board and mark meshes were built from.
     built: Option<([u8; BOARDS.len()], u32)>,
@@ -308,8 +318,8 @@ impl<'d> View<'d> {
     pub fn new(gpu: Gpu<'d>, packs: ShaderPacks) -> Result<Self, Diagnostic> {
         let mut renderer = Renderer3d::new(gpu, packs)?;
         let mut scene = Scene3d::new();
-        let textures =
-            [masonry(), slab(), rings(), hole(), glow(), figure()].map(|t| scene.textures.add(t));
+        let textures = [masonry(), slab(), rings(), hole(), glow(), figure::colors()]
+            .map(|t| scene.textures.add(t));
         let gloss = |roughness| {
             Some(Surface {
                 roughness,
@@ -341,6 +351,13 @@ impl<'d> View<'d> {
         let floor = scene.meshes.insert(floor());
         let boards = scene.meshes.insert(Mesh::default());
         let marks = scene.meshes.insert(Mesh::default());
+        let guards = GUARD_STARTS.map(|pos| Puppet {
+            mesh: scene.meshes.insert(Mesh::default()),
+            animator: Animator::default(),
+            pos,
+            moved: f32::MIN,
+            yaw: 0.0,
+        });
 
         scene.lights.ambient = (Srgba8::WHITE, 0.35);
         scene.lights.sun = Some(Sun {
@@ -361,6 +378,9 @@ impl<'d> View<'d> {
             boards,
             marks,
             textures,
+            figure: figure::Figure::new(),
+            guards,
+            drawn: 0.0,
             flash,
             built: None,
             scratch: Vec::new(),
@@ -437,29 +457,47 @@ impl<'d> View<'d> {
             draw.blend = BLEND_ALPHA;
             self.list.push(DrawItem::Mesh(self.marks, draw));
         }
-        // The guards: upright while alive, bright for a moment when hit, sunk to a heap when dead.
-        for g in &world.guards {
-            let since_hit = match g.hit {
+        // The guards: each picks its motion from the game and fades into it.
+        let seconds = ((now - self.drawn) / TICKS_PER_SECOND as f32).clamp(0.0, 0.1);
+        self.drawn = now;
+        for (g, puppet) in world.guards.iter().zip(&mut self.guards) {
+            let since = |tick: u32| match tick {
                 0 => f32::MAX,
-                hit => now - (hit - 1) as f32,
+                tick => now - (tick - 1) as f32,
             };
-            let sunk = if g.health > 0 {
-                0.0
+            if g.pos != puppet.pos {
+                puppet.pos = g.pos;
+                puppet.moved = now;
+            }
+            // Positions change once per tick, pictures come more often.
+            let walking = (0.0..2.5).contains(&(now - puppet.moved));
+            let (clip, fade) = if g.health <= 0 {
+                (figure::DEAD, 0.05)
+            } else if since(g.fired) < 0.3 * TICKS_PER_SECOND as f32 {
+                (figure::FIRE, 0.04)
+            } else if walking {
+                (figure::WALK, 0.2)
+            } else if g.awake {
+                (figure::AIM, 0.25)
             } else {
-                (since_hit / 18.0).clamp(0.0, 1.0)
+                (figure::IDLE, 0.3)
             };
-            self.list.push(DrawItem::Sprite(Sprite {
-                position: Vec3::new(g.pos.x, 0.0, g.pos.y),
-                width: 0.9 + 0.5 * sunk,
-                height: GUARD_HEIGHT * (1.0 - 0.82 * sunk),
-                texture: figure,
-                flags: SPRITE_BILLBOARD,
-                yaw: 0.0,
-                light: if since_hit < 5.0 { 3.0 } else { 1.0 },
-                tag: 0,
-                alpha: 1.0,
-                blend: 0,
-            }));
+            puppet.animator.play(clip, fade);
+            puppet.animator.advance(seconds);
+            if g.awake && g.health > 0 {
+                let to = world.player.pos - g.pos;
+                puppet.yaw = det::atan2(to.x, to.y);
+            }
+            self.figure
+                .vertices(&puppet.animator, puppet.place(), &mut self.scratch);
+            let mesh = self.scene.meshes.get_mut(puppet.mesh).expect("guard");
+            mesh.set_vertices(&self.scratch);
+            // Bright for a moment when hit.
+            let light = if since(g.hit) < 5.0 { 3.0 } else { 1.0 };
+            self.list.push(DrawItem::Mesh(
+                puppet.mesh,
+                MeshDraw::new(figure, light, true),
+            ));
         }
         let glowing = |position, size, color: u32, alpha, texture| {
             DrawItem::Particle(Particle {
@@ -491,12 +529,14 @@ impl<'d> View<'d> {
             self.list
                 .push(glowing(muzzle, 0.3 * glow, 0xff_e0_a0, glow, soft));
         }
-        // A guard's shot flashes at its chest, on the side towards the eye.
-        for g in world.guards.iter().filter(|g| g.fired != 0) {
-            let fade = 1.0 - (now - (g.fired - 1) as f32) / 6.0;
+        // A guard's shot flashes at the mouth of its gun.
+        for (g, puppet) in world.guards.iter().zip(&self.guards) {
+            let fade = match g.fired {
+                0 => 0.0,
+                fired => 1.0 - (now - (fired - 1) as f32) / 6.0,
+            };
             if fade > 0.0 {
-                let chest = Vec3::new(g.pos.x, 1.25, g.pos.y);
-                let position = chest + (view.eye - chest).normalized() * 0.5;
+                let position = puppet.place().apply(figure::MUZZLE);
                 self.list
                     .push(glowing(position, 0.8 * fade, 0xff_d0_80, fade, soft));
             }

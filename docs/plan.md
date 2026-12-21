@@ -582,7 +582,8 @@ Details in den ADRs unter `docs/adr/`, Inventuren unter `docs/inventory/`. **Aus
 | `knorke-render3d` (knorke-1, C3, 2026-12-19) – optionale Verdeckungsprüfung mit einfacher Flächenprüfung oder GPU-Tiefenpyramide | [Tür, Relief und Gitter](stand.md#c3-gpu-tiefenpyramide) | 0042 |
 | `knorke-render3d` (knorke-1, C2, 2026-12-19) – statische Instanzen mit gemeinsamem Seitenbudget und Detailauswahl je Platzierung | [Innenhof mit 1.000 Instanzen](stand.md#c2-innenhof) | 0042 |
 | Materialien im 3D-Renderer (3D-3 C7, 2026-12-20): Rauheit und Metall je Textur (`Textures::set_surface`), Glanz nach GGX mit Lichtstufen, nur GPU, ohne Angabe unverändert | [Stand und Test](3d/3d-3-gpu-licht.md#c7-materialien) | 0021 |
-| Schießstand als zweites Spiel (3D-5 Weg A und B, 2026-12-20): `knorke-range` mit Laufen, Mausblick, Schüssen, Marken und Funken im Hof aus virtualisierter Geometrie, Wachen als Billboards, die zurückschießen; `Host::capture_mouse`, `InputEvent::MouseMove` | [Stand und Test](3d/3d-5-shooter.md) | 0021, 0031 |
+| Skelett-Animation (2026-12-21): `knorke-animation` mit Skelett, Clips, Überblenden und CPU-Skinning; die Wachen im Schießstand stehen, laufen, zielen, schießen und fallen damit | [17.4](#174-animation), [Stand und Test](3d/3d-5-shooter.md) | – |
+| Schießstand als zweites Spiel (3D-5 Weg A und B, 2026-12-20): `knorke-range` mit Laufen, Mausblick, Schüssen, Marken und Funken im Hof aus virtualisierter Geometrie, Wachen, die zurückschießen; `Host::capture_mouse`, `InputEvent::MouseMove` | [Stand und Test](3d/3d-5-shooter.md) | 0021, 0031 |
 
 Entscheidungen aus Gesprächen:
 - Sagax und Chiaro werden **erst nach den Grundlagen** umgebaut.
@@ -690,9 +691,12 @@ Zwei Modelle, beide brauchen dieselben Grundlagen:
 | Thema | Status | Bemerkung |
 |---|---|---|
 | Zeit: Tick + Interpolationsfaktor pro Frame | vorbereitet (`FixedStep::alpha`, `Frame::alpha`) | ADR 0003/0009; Animation läuft in „Render vorbereiten“ |
-| Sprite-/Frame-Animation, Kurven, Easing | offen | Modul `knorke-animation`; deterministisch, wenn Gameplay davon abhängt |
+| Sprite-/Frame-Animation, Kurven, Easing | offen | deterministisch, wenn Gameplay davon abhängt; erst bei einem Verbraucher |
 | Gameplay-Ereignisse aus Animationen (Treffer-Frame, Schritt) | vorbereitet | als `EventQueue`-Events |
-| Skelett-Animation (2D-Bones), Blending | offen | nach Sprite-Animation |
+| Skelett-Animation in 3D, Überblenden | erledigt 2026-12-21 (Manuel: vor dem Licht) | Crate `knorke-animation`: `Skeleton`, `Clip`, `Animator` mit Überblenden, `skin` (bis vier Gelenke je Punkt) auf der CPU in ein `Mesh`. Ein Weg für CPU- und GPU-Renderer und für Schatten. Rechnet mit `knorke_math::det`. Verbraucher: die Wachen in `knorke-range` |
+| Skelett und Clips aus GLB laden | offen | `knorke-assets` lehnt `skinning` und `gltf_animation` heute ab (ADR 0028). Nötig für Figuren aus der 3D-Pipeline |
+| Skinning im Shader, Skalierung in Gelenken, Inverse Kinematik, Animationen zwischen Figuren übertragen | offen | erst bei einem Spiel mit vielen oder feinen Figuren; ohne Messung kein Bedarf |
+| Skelett-Animation in 2D (Bones für Sprites) | offen | erst bei einem Verbraucher |
 | Integrationsprofil `character.motion.animation` | geplant | Abschnitt 4.2 |
 
 ### 17.5 Ingame-KI
@@ -971,7 +975,7 @@ Web-Recherche durch einen Subagenten, Quellen 2025–2026. **Nicht von mir einze
 | Materialien mit Rauheit und Metall | erledigt 2026-12-20 (3D-3 C7) |
 | Decals | vorbereitet – Einschussmarken im Schießstand sind Flächen über der Oberfläche, kein allgemeines Decal |
 | Partikel-Effekte | vorbereitet – Funken und Mündungsfeuer im Schießstand über `DrawItem::Particle` |
-| Skelett-Animation | offen – Plan 17.4, nötig für Gegner als 3D-Figuren |
+| Skelett-Animation | erledigt 2026-12-21 – Plan 17.4 |
 | Shader-Cache gegen den langsamen ersten Aufbau (Wizardry: erstes Bild 1,4 bis 1,8 s) | offen |
 | Diagnose-Ansichten (Tiefe, Normalen, Detailstufen) | offen |
 | Textur-Streaming, volumetrische Wolken, Spiegelungen, einfaches indirektes Licht | offen – erst bei einem Spiel, das es braucht |
@@ -981,7 +985,7 @@ Web-Recherche durch einen Subagenten, Quellen 2025–2026. **Nicht von mir einze
 
 | Funktion in Unity | Status in Knorke |
 |---|---|
-| Animator mit Zustandsautomat und Überblenden, Übertragen von Animationen zwischen Figuren | offen – Plan 17.4; der Schießstand hat Figuren mit einem einzigen Bild |
+| Animator mit Zustandsautomat und Überblenden, Übertragen von Animationen zwischen Figuren | Überblenden erledigt 2026-12-21 (`knorke-animation`, Plan 17.4); den Zustand wählt das Spiel; Übertragen offen |
 | Lichtsonden und Adaptive Probe Volumes (indirektes Licht für bewegte Figuren), gebackenes Licht | offen – Knorke hat nur direktes Licht plus Umgebungswert |
 | Reflexionssonden | offen – die Materialien (3D-3 C7) haben nichts, was sich in Metall spiegelt |
 | Decal-Projektor | vorbereitet – wie in der Unreal-Tabelle |
@@ -1043,7 +1047,7 @@ Ziel (Manuel, 2026-11-27): pixelraum (`knorke-render` + `knorke-lighting`) wird 
 | 3D-3 | GPU-Licht mit Schattenkarten, Materialien, Nebel, Pixel-Look auf der GPU | erledigt 2026-12-18 bis auf Materialien: E1–E5 entschieden 2026-12-18 (Empfehlungen, ADR 0021 Schnitt 3D-3); C0 (Lichtmodell nach `knorke-scene3d`) erledigt 2026-12-18; C1 (`Scene3d::lights` als eine Quelle für CPU und GPU, Licht ohne Schatten auf der GPU mit Umgebung, Sonne, Punktlichtern, Flackern, Lichtstufen und Partikel-Licht, `LIT3D` = 0,4 %, gemessen höchstens 0,32 %, 2 beleuchtete Goldens auf der GPU) erledigt 2026-12-18; C2 (Sonnenschatten auf der GPU: Karte in `R32F` mit linearer Tiefe, Box und Bias wie die CPU, Schattenquader mit `SIDE_SUN_ONLY`, Karte nur bei neuem Schlüssel; 11 Goldens mit harter Sonne auf der GPU, höchstens 17 Ausreißer, Vergleichsszene höchstens 0,35 %, `LIT3D` unverändert) erledigt 2026-12-18; C3 (Punktlicht-Schatten auf der GPU: Würfelseiten im `R32F`-Atlas, eine Zeile je Licht, Normalen-Versatz, Billboards je Licht gedreht und an der Achse abgefragt, Schlüssel je Licht; 3 Goldens mit Fackelschatten auf der GPU, je 8 Ausreißer, Vergleichsszene höchstens 0,36 %, `LIT3D` unverändert) erledigt 2026-12-18; C4 (weiche Schatten im 3×3-Muster der CPU für Sonne und Punktlichter, Stipple durchsichtiger Werfer im Schatten-Shader: Glas, Alpha-Sprites und -Meshes; 5 Goldens neu auf der GPU, zusammen 21 beleuchtete; Vergleichsszene mit Stipple und weichen Kanten höchstens 0,42 %, `LIT3D` gemessen auf 0,5 %) erledigt 2026-12-18; C5 (Nebel, Himmelsverlauf, Himmelstönung, Grading und Backdrop-Tönung auf der GPU, Tönung in `Scene3d::lights`, `Look` in `knorke-scene3d`; `doom_light` auf der GPU, Vergleichsszene mit Look höchstens 0,41 %, `LIT3D` unverändert) erledigt 2026-12-18; C6 (Look-Pass mit Palette, Dither und Konturen, altes Richtungslicht, `Palette` in `knorke-scene3d`, `DrawItem::Particle`; alle 55 Goldens auf der GPU, höchstens 0,18 % Ausreißer, Vergleichsszene mit Look-Pass höchstens 0,35 %, `LIT3D` unverändert) erledigt 2026-12-18; volle Abnahme 2026-12-18 grün. C7 Materialien (Rauheit und Metall je Textur, `Textures::set_surface`, nur GPU, standardmäßig aus) erledigt 2026-12-20 auf Wunsch von Manuel. Nächster Schritt: 3D-5 (Manuel 2026-12-20: nach den Materialien) – Details [3D-3](3d/3d-3-gpu-licht.md) |
 | 3D-4 | Wizardry 7 auf Knorke (C-ABI `knorke-abi`, 17.1) | erledigt 2026-11-28 über `knorke-pixel-c` (ADR 0024); `knorke-abi` offen |
 | 3D-4b | Wizardry 7 mit GPU-Bild | Weg 1 erledigt 2026-12-18 (Manuel: erst das Bild, die CPU liefert weiter Tiefe und Picking): `pr_set_gpu`, Test `bindings/knorke-pixel-c/tests/gpu.rs` (Wizardry-Szene mit Licht, Schatten, Nebel, Blending und Palette, höchstens 0,34 % Ausreißer, `LIT3D`; ohne Wände 48 %), im Spiel mit `W7_GPU=1` auf Branch `knorke-gpu` von Wizardry gleich aussehend, auch Ultrawide. Langsamer, weil beide zeichnen: Median 38 → 45 ms je Bild bei 176 × 112, 87 → 107 ms bei Ultrawide 1716 × 720, erstes Bild 1,4–1,8 s (Gerät und Pipelines). Weg 2 (Tiefe und Picking von der GPU, CPU-Raster aus) offen – nur wenn Wizardry schneller werden soll ([stand.md](stand.md)) |
-| 3D-5 | Shooter-Grundlagen (Kollision 17.8, Sichtbarkeit, Animation 17.4, Maus), Demo | in Arbeit: Weg A (Schießstand) und Weg B (Wachen als flache Bilder, die aufwachen, herankommen und zurückschießen) erledigt 2026-12-20 nach Manuels Entscheidungen – Crate `knorke-range` mit Laufen über `knorke-collision`, Mausblick (`Host::capture_mouse`, `InputEvent::MouseMove`), Schüssen auf Scheiben, Marken und Funken, Hof als virtualisierte Geometrie; Tests ohne Fenster und Bildtest auf Vulkan und D3D12. Offen: Spieltest und Werte der Wachen, Sichtbarkeit, Skelett-Animation, Level-Format, Wegsuche, `Profile` – Details [3D-5](3d/3d-5-shooter.md) |
+| 3D-5 | Shooter-Grundlagen (Kollision 17.8, Sichtbarkeit, Animation 17.4, Maus), Demo | in Arbeit: Weg A (Schießstand) und Weg B (Wachen, die aufwachen, herankommen und zurückschießen) erledigt 2026-12-20 nach Manuels Entscheidungen, Wachen als Körper mit Skelett-Animation 2026-12-21 – Crate `knorke-range` mit Laufen über `knorke-collision`, Mausblick (`Host::capture_mouse`, `InputEvent::MouseMove`), Schüssen auf Scheiben, Marken und Funken, Hof als virtualisierte Geometrie; Tests ohne Fenster und Bildtest auf Vulkan und D3D12. Offen: Spieltest und Werte der Wachen, Sichtbarkeit, Level-Format, Wegsuche, `Profile` – Details [3D-5](3d/3d-5-shooter.md) |
 | knorke-1 | Virtualisierte Geometrie nach dem Vorbild von Nanite ([17.11](#1711-aktuell-diskutierte-und-erforschte-konzepte-recherche-2026-11-23)) | Ziel C von Manuel (2026-12-18), erste Fassung umgesetzt. Automatische Detailstufen innerhalb eines Modells, GPU-Auswahl, Kompression und Nachladen unter Speicherlimit. [Ausbau und Prüfkriterien](3d/virtualisierte-geometrie.md#ausbau-nach-ziel-c), [ADR 0042](adr/0042-virtualisierte-geometrie.md). |
 | C1 | Seitenpuffer nach tatsächlichen Geometriegrößen aufteilen | erledigt 2026-12-18 – [Messung](stand.md#c1-seitenpuffer) mit zwei Speichergrenzen, Kamerawechsel auf Vulkan und D3D12 |
 | C2 | Mehrere Modelle und Instanzen in einer begehbaren Szene unter gemeinsamem Speicherbudget | erledigt 2026-12-19 für statische Verschiebungen und eine gemeinsame Textur – [Messung](stand.md#c2-innenhof) und [Start](3d/virtualisierte-geometrie.md#innenhof-starten) |

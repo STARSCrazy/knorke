@@ -168,6 +168,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "knorke-animation"
+version = "0.0.1"
+dependencies = [
+ "knorke-math",
+ "knorke-types",
+]
+
+[[package]]
 name = "knorke-assets"
 version = "0.0.1"
 dependencies = [
@@ -440,6 +448,7 @@ dependencies = [
 name = "knorke-range"
 version = "0.0.1"
 dependencies = [
+ "knorke-animation",
  "knorke-collision",
  "knorke-gpu",
  "knorke-host",

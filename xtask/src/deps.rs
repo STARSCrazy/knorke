@@ -116,6 +116,14 @@ const RULES: &[Rule] = &[
         through: &[],
         why: "knorke-scene3d is render input on knorke-types and knorke-math only; closed dependency list (ADR 0021)",
     },
+    // Plan 17.4: animation knows no renderer; the host carries poses to its vertices.
+    Rule {
+        from: &["knorke-animation"],
+        to: &["*"],
+        except: &["knorke-types", "knorke-math", "bytemuck", "mint", "libm"],
+        through: &[],
+        why: "knorke-animation is poses and skinning on knorke-types and knorke-math only; closed dependency list (plan 17.4)",
+    },
     // ADR 0021: the GPU 3D renderer reads the same scene; it shares nothing with the CPU path.
     Rule {
         from: &["knorke-render3d"],

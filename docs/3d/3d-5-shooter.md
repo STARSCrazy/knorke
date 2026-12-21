@@ -1,6 +1,6 @@
 # Schritt 3D-5: Shooter-Grundlagen und Schießstand
 
-Stand: 2026-12-20 (Weg A erledigt: Schießstand; Weg B erledigt: Gegner als flache Bilder, Entscheidungen Manuel 2026-12-20) · Bezug: ADR 0021 Nr. 5, ADR 0031, ADR 0022, ADR 0026, Plan 17.14
+Stand: 2026-12-21 (Weg A erledigt: Schießstand; Weg B erledigt: Gegner, erst als flache Bilder, seit 2026-12-21 als Körper mit Skelett-Animation; Entscheidungen Manuel 2026-12-20 und 2026-12-21) · Bezug: ADR 0021 Nr. 5, ADR 0031, ADR 0022, ADR 0026, Plan 17.14
 
 ## Entscheidung
 
@@ -11,7 +11,7 @@ Zur Wahl standen zwei Schnitte:
 
 Manuel hat A gewählt, B folgt darauf.
 
-Für B standen flache Bilder (Sprites) oder vorher Skelett-Animation zur Wahl. Manuel hat die flachen Bilder gewählt. Die 3D-Figuren können sie später ersetzen.
+Für B standen flache Bilder (Sprites) oder vorher Skelett-Animation zur Wahl. Manuel hat die flachen Bilder gewählt. Am 2026-12-21 hat Manuel die Skelett-Animation als nächsten Schritt gewählt. Die flachen Bilder sind seitdem durch Körper ersetzt.
 
 ## Was es gibt
 
@@ -22,7 +22,7 @@ Das Spiel ist die Crate `knorke-range` (ADR 0031).
 - **Laufen:** Der Körper ist ein Kreis in `knorke-collision` (`GridWorld::shape_cast`). Er gleitet an Wänden und Säulen entlang. Das ist der erste 3D-Verbraucher der Kollisionsabfragen (Plan 17.8).
 - **Schießen:** Ein Strahl vom Auge. Scheiben werden als Rechtecke getroffen, der Hof durch Abtasten von `clearance` in Schritten von 4 cm und Halbieren. Eine getroffene Scheibe fällt vom Schützen weg. Ein Treffer am Hof hinterlässt eine Marke. Die 32 neuesten Einschläge bleiben.
 - **Gegner:** Vier Wachen stehen im Norden. Der erste Schuss weckt alle, sonst bemerken sie den Spieler ab 26 m Sichtweite. Wach laufen sie auf 8 m heran und schießen alle 80 Ticks. Die Trefferchance sinkt mit der Entfernung (4 von 5 aus der Nähe, 1 von 6 am Rand der Reichweite von 24 m), der Wurf kommt aus Tick und Nummer der Wache. Eine Säule verdeckt den Spieler (`GridWorld::raycast`), dann läuft die Wache seitlich um sie herum. Zwei Treffer töten eine Wache. Der Spieler verträgt fünf Treffer, danach steht das Spiel bis zum Zurücksetzen.
-- **Bild** (Feature `view`): Hof als virtualisierte Geometrie (5 Modelle, 224 Instanzen), Sonne mit Schatten, glänzender Boden und glänzende Scheiben (3D-3 C7), Marken als kleine Flächen dicht über der Oberfläche, Funken und Mündungsfeuer als Partikel, Mündungslicht als Punktlicht, Fadenkreuz und ein Punkt je Scheibe. Die Wachen sind Billboards mit Schatten, hell beim Treffer, zusammengesunken nach dem Tod. Oben steht ein Punkt je Treffer, den der Spieler noch verträgt. Ein Treffer färbt das Bild kurz rot.
+- **Bild** (Feature `view`): Hof als virtualisierte Geometrie (5 Modelle, 224 Instanzen), Sonne mit Schatten, glänzender Boden und glänzende Scheiben (3D-3 C7), Marken als kleine Flächen dicht über der Oberfläche, Funken und Mündungsfeuer als Partikel, Mündungslicht als Punktlicht, Fadenkreuz und ein Punkt je Scheibe. Die Wachen sind Körper aus 17 Quadern an 11 Gelenken (`view/figure.rs`). `knorke-animation` bewegt sie: stehen, laufen, zielen, Rückstoß beim Schuss, umfallen. Zwischen den Bewegungen wird weich übergeblendet. Welche Bewegung läuft, liest das Bild aus dem Spielstand; die Spielregeln kennen die Animation nicht. Die Körper werfen Schatten und werden beim Treffer kurz hell. Oben steht ein Punkt je Treffer, den der Spieler noch verträgt. Ein Treffer färbt das Bild kurz rot.
 - **Fenster** (Beispiel `shooting_range`, Feature `window`): WASD, Maus, linke Maustaste, R fängt neu an, Esc beendet. Der Blick läuft der Maus zwischen zwei Ticks voraus, die Position wird zwischen zwei Ticks gemischt.
 
 Neu im Host und in der Eingabe:
@@ -42,7 +42,7 @@ Eine Zahl am Ende beendet das Programm nach so vielen Sekunden.
 ## Tests
 
 - `crates/knorke-range/tests/range.rs`: Laufen endet an Wand und Säule, Schüsse fällen jede Scheibe, Marken an Wand, Boden und Säule mit passender Richtung, Schuss über die Mauer, Aufzeichnung mit `verify` und `seek`, kaputter Snapshot wird abgelehnt. Wachen: wachen beim Schuss auf, kommen näher, treffen den Spieler bis zum Ende, sterben nach zwei Treffern, schießen nicht durch eine Säule und laufen um sie herum.
-- `crates/knorke-range/tests/gpu_range.rs`: Bilder auf Vulkan und D3D12. Die gefallene Scheibe, eine Wache, die Marke und das Mündungsfeuer ändern das Bild in der erwarteten Richtung. Mit `KNORKE_SAVE=1` liegen die Bilder unter `target/tmp/range_*.png`.
+- `crates/knorke-range/tests/gpu_range.rs`: Bilder auf Vulkan und D3D12. Die gefallene Scheibe, eine Wache, ihr Umfallen, die Marke und das Mündungsfeuer ändern das Bild in der erwarteten Richtung. Mit `KNORKE_SAVE=1` liegen die Bilder unter `target/tmp/range_*.png`.
 
 Gemessen am 2026-12-20 (AMD Radeon RX 6700 XT, Windows 11): Das Fenster braucht vom Aufruf bis zum Ende eines Laufs von 0,1 s etwa 5,5 s. Den Anteil von Geometrie-Aufbereitung und Shader-Aufbau habe ich nicht getrennt. Bildzeiten sind nicht gemessen.
 
@@ -50,15 +50,16 @@ Gemessen am 2026-12-20 (AMD Radeon RX 6700 XT, Windows 11): Das Fenster braucht 
 
 - Kein Ton, keine Waffe im Bild.
 - Die Wachen suchen keinen Weg (`knorke-navigation` ist nicht angeschlossen). Im offenen Hof reicht Ausweichen um Säulen. Sie gehen nicht in Deckung und stehen ineinander, wenn sie sich treffen.
-- Die Wachen haben ein einziges Bild, ohne Lauf-Animation.
+- Die Wachen sind Klötzchen-Figuren, im Code gebaut. Figuren aus einer Modell-Datei gehen noch nicht, weil der GLB-Leser Skelette ablehnt (Plan 17.4).
+- Getroffen wird weiter ein Zylinder, nicht der Körper. Arme und Kopf außerhalb zählen nicht.
 - Die Werte der Wachen (Tempo, Trefferchance, Schusstakt) sind geschätzt und nicht ausgespielt.
 - Die Scheiben stehen fest im Code, es gibt kein Level-Format (offene Frage in ADR 0021).
 - Kein `Profile` für die CLI: Agenten können das Spiel nur über Rust-Tests bedienen.
 - Die Anzeige besteht aus Punkten. Text im 3D-Bild gibt es nicht.
 - Die Kollision beim Laufen ist 2D. Springen und Höhenstufen gibt es nicht.
-- Sichtbarkeit und Skelett-Animation aus 3D-5 fehlen. Der Hof braucht beides nicht.
+- Sichtbarkeit aus 3D-5 fehlt. Der Hof braucht sie nicht.
 - Von Hand gespielt habe ich nicht. Geprüft sind die Tests, die Bilder und ein kurzer Fensterlauf ohne Eingabe.
 
 ## Nächster Schritt
 
-Spielen und die Werte der Wachen danach einstellen. Danach nach Bedarf: Ton, Level-Format, Wegsuche und Deckung, Skelett-Animation (Plan 17.4) für 3D-Figuren.
+Spielen und die Werte der Wachen danach einstellen. Danach nach Bedarf: Ton, Level-Format, Wegsuche und Deckung, Figuren aus GLB-Dateien (Plan 17.4).

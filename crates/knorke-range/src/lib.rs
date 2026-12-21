@@ -77,7 +77,7 @@ const GUARD_RANGE: f32 = 24.0;
 /// Ticks between two shots of a guard.
 const GUARD_COOLDOWN: u32 = 80;
 
-/// A guard: a flat figure that hunts the player once awake.
+/// A guard: hunts the player once awake.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Guard {
     /// Position as (x, z).
