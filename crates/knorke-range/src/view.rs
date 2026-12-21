@@ -15,7 +15,8 @@ use knorke_gpu::{CommandBuffer, Gpu, TextureRef};
 use knorke_math::{Quat, Srgba8, Vec2, Vec3, Vec3Ext, det};
 use knorke_render3d::geometry::{Geometry, cook};
 use knorke_render3d::{
-    Frame3d, GeometryBudget, GeometryDetail, GeometryInstance, Options3d, Renderer3d, Surface,
+    Environment, Frame3d, GeometryBudget, GeometryDetail, GeometryInstance, Options3d, Renderer3d,
+    Surface,
 };
 use knorke_scene3d::blend::BLEND_ALPHA;
 use knorke_scene3d::particles::{PARTICLE_ADDITIVE, PARTICLE_EMISSIVE, hash01};
@@ -586,6 +587,13 @@ impl<'d> View<'d> {
             background: Srgba8::from_rgb_u32(SKY),
             texture_lod: true,
             lighting: true,
+            // The yard is open: blue from the sky, a warm bounce from the sunlit floor.
+            environment: Some(Environment {
+                zenith: Srgba8::from_rgb_u32(0x80_a8_dc),
+                horizon: Srgba8::from_rgb_u32(0xc0_d8_ec),
+                ground: Srgba8::from_rgb_u32(0x9a_90_80),
+                strength: 0.6,
+            }),
             shadow_res: 2048,
             shadow_half: 32.0,
             shadow_soft: 0.035,

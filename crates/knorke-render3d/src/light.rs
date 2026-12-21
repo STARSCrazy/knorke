@@ -6,7 +6,7 @@
 //! takes every light, nearest to the eye first. The same lights reach the picture unless more
 //! than [`MAX_LIGHTS`] are in range: a light the CPU leaves out reaches no drawn sample.
 
-use knorke_math::{Vec3, Vec3Ext};
+use knorke_math::{Srgba8, Vec3, Vec3Ext};
 use knorke_scene3d::light::{
     Lights, MAX_LIGHTS, SunBox, color_scaled, light_point, point_base, soft_width, step_light,
 };
@@ -16,7 +16,9 @@ use crate::shadow::sun_rows;
 use crate::view::ViewUniform;
 
 /// Rows of [`LightUniform`] before the point lights.
-const HEAD: usize = 14;
+const HEAD: usize = 17;
+/// Row of the environment's zenith; horizon and ground follow.
+const ENVIRONMENT: usize = 14;
 
 /// Fragment uniform of the lit surface programs (`scene3d_light.hlsli`), `float4` rows: eye,
 /// right, up, forward, projection (as [`ViewUniform`], for the world position of a pixel);
@@ -26,9 +28,30 @@ const HEAD: usize = 14;
 /// map's box (origin, half), (right, near), (up, far) and (1 = shadow on, bias, map size in
 /// texels, cube face size in texels), its depth axis is the sun direction; (the sun direction
 /// normalized once more, the axis of the soft pattern as the CPU's `soft_shadow` takes it, sun
-/// soft width); per point light (position, radius) and (colour times flickered strength, cube
+/// soft width); the environment's zenith (colour times strength, w = 1 environment on),
+/// horizon and ground; per point light (position, radius) and (colour times flickered strength, cube
 /// atlas row + 1 or 0 = no shadow).
 pub type LightUniform = [[f32; 4]; HEAD + 2 * MAX_LIGHTS];
+
+/// Light from the surroundings in place of the flat ambient light: the sky above, the horizon
+/// around and the ground below, each lit as the host sees fit (the ground colour is what
+/// bounces back from it). Surfaces take a soft mix of the three by the way they face, so the
+/// underside of a thing is lit by the ground and its top by the sky. A texture with a
+/// `Surface` mirrors them: sharp when smooth, washed out when rough.
+///
+/// Only the GPU renderer knows it and only for surfaces; particles keep the ambient light.
+/// The colours do not depend on the place: a room mirrors the sky as the yard does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Environment {
+    /// Straight up.
+    pub zenith: Srgba8,
+    /// Level with the eye.
+    pub horizon: Srgba8,
+    /// Below the horizon.
+    pub ground: Srgba8,
+    /// Factor on all three.
+    pub strength: f32,
+}
 
 /// The table before the first frame.
 pub(crate) const NO_LIGHT: LightUniform = [[0.0; 4]; HEAD + 2 * MAX_LIGHTS];
@@ -106,6 +129,15 @@ impl FrameLight {
     pub fn set_soft(&mut self, sun: f32, point: f32) {
         self.uniform[13][3] = soft_width(sun);
         self.uniform[8][2] = soft_width(point);
+    }
+
+    /// Lights the surfaces by `environment` in place of the ambient light.
+    pub fn set_environment(&mut self, environment: &Environment) {
+        let e = environment;
+        for (k, color) in [e.zenith, e.horizon, e.ground].into_iter().enumerate() {
+            let c = color_scaled(color, e.strength);
+            self.uniform[ENVIRONMENT + k] = [c[0], c[1], c[2], 1.0];
+        }
     }
 
     /// Lets the surface programs read the textures' surfaces from entry `first` of the texel
@@ -195,6 +227,18 @@ mod tests {
         let lit = f.particle(&lights, &p, [0.5, 0.5, 0.5]);
         let want = (0.25 + 0.5 + c[0]).clamp(0.0, 1.0) * 0.5;
         assert!((lit[0] - want).abs() < 1e-6, "{lit:?} {want}");
+        assert_eq!(f.uniform[ENVIRONMENT], [0.0; 4], "no environment");
+        let mut g = f.clone();
+        g.set_environment(&Environment {
+            zenith: Srgba8::WHITE,
+            horizon: Srgba8::new(0, 0, 0, 255),
+            ground: Srgba8::WHITE,
+            strength: 0.5,
+        });
+        assert_eq!(g.uniform[ENVIRONMENT], [0.5, 0.5, 0.5, 1.0]);
+        assert_eq!(g.uniform[ENVIRONMENT + 1], [0.0, 0.0, 0.0, 1.0]);
+        assert_eq!(g.uniform[ENVIRONMENT + 2], [0.5, 0.5, 0.5, 1.0]);
+        assert_eq!(g.uniform[HEAD + 1], f.uniform[HEAD + 1]);
         let glow = Particle {
             flags: PARTICLE_EMISSIVE,
             ..p

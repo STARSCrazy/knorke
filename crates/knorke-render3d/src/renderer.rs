@@ -328,6 +328,9 @@ pub struct Options3d {
     /// Light the surfaces by the scene's lights (`Scene3d::lights`), the sun and the point lights
     /// with their shadows; off = the unlit picture (texel times draw light).
     pub lighting: bool,
+    /// With `lighting`: light from sky, horizon and ground in place of the ambient light, and
+    /// their mirror image on textures with a surface. `None` = the ambient light, as the CPU.
+    pub environment: Option<crate::light::Environment>,
     /// Light steps (toon look); 0 = smooth light.
     pub light_levels: u32,
     /// Sun shadow map size in texels (the CPU's `shadow_res`).
@@ -394,6 +397,7 @@ impl Default for Options3d {
             dither: false,
             dither_strength: 24.0,
             outlines: None,
+            environment: None,
         }
     }
 }
@@ -1026,6 +1030,9 @@ impl<'d> Renderer3d<'d> {
             o.light_levels,
         );
         light.set_soft(o.shadow_soft, o.point_shadow_soft);
+        if let Some(environment) = o.environment.filter(|_| o.lighting) {
+            light.set_environment(&environment);
+        }
         self.light = light.uniform;
         // with lighting the sky tint multiplies the background (and backdrops with BACKDROP_TINT)
         let tint = o.lighting.then(|| frame.scene.lights.sky_tint());

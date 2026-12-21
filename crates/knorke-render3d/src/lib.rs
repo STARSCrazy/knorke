@@ -42,7 +42,7 @@ pub use backdrop::{BackLayer, back_layers};
 pub use grid_chunks::{
     CHUNK, GridChunks, GridQuad, NO_CAST, REPEAT, SOLID, SUN_ONLY, build_shadow, grid_quad,
 };
-pub use light::{FrameLight, LightUniform};
+pub use light::{Environment, FrameLight, LightUniform};
 pub use look::{
     Fog, LookUniform, Outlines, PixelUniform, look_uniform, palette_table, pixel_uniform,
 };

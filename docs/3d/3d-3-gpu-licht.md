@@ -1,6 +1,6 @@
 # Schritt 3D-3: GPU-Licht in `knorke-render3d`
 
-Stand: 2026-12-18 (E1–E5 entschieden nach den Empfehlungen, Manuel 2026-12-18; ADR 0021 Schnitt 3D-3; C0 bis C6 erledigt, volle Abnahme 2026-12-18; C7 Materialien nachgezogen 2026-12-20) · Bezug: ADR 0021, ADR 0013, ADR 0014, ADR 0002, `docs/3d/3d-2-gpu-raster.md`, Plan 17.14
+Stand: 2026-12-18 (E1–E5 entschieden nach den Empfehlungen, Manuel 2026-12-18; ADR 0021 Schnitt 3D-3; C0 bis C6 erledigt, volle Abnahme 2026-12-18; C7 Materialien nachgezogen 2026-12-20, C8 Umgebungslicht 2026-12-21) · Bezug: ADR 0021, ADR 0013, ADR 0014, ADR 0002, `docs/3d/3d-2-gpu-raster.md`, Plan 17.14
 
 ## Befunde
 
@@ -322,5 +322,18 @@ Stand 2026-12-20. Manuel hat Materialien wie in Unreal und glTF gewählt (Rauhei
 - **Aus:** Ohne Angabe überspringt der Shader das Nachschlagen. Die 55 Goldens und der CPU-Vergleich bleiben im Budget `LIT3D`.
 - **Test** `gpu_scene3d_material.rs` (RX 6700 XT, Vulkan und D3D12): Boden unter einer Lampe. Glatter Boden zeigt einen Glanzfleck, rauer einen schwächeren, Metall hat unter der Lampe kein Streulicht, Lichtstufen behalten den Fleck, ohne Angabe entsteht bitgleich das matte Bild, beide Treiber liegen in `LIT3D`. Bilder mit `KNORKE_SAVE=1`.
 - **Grenzen:** Nur auf der GPU, das CPU-Bild bleibt matt. Ein Wert je Textur, keine Karten je Pixel. Keine Spiegelung der Umgebung. Die C-Schnittstelle (`knorke-pixel-c`) reicht die Angabe noch nicht durch. Kosten wurden nicht gemessen.
+
+### C8 Umgebungslicht
+
+Stand 2026-12-21. Manuel hat nach der Skelett-Animation besseres Licht gewählt (indirektes Licht und Spiegelungen, Vorbild Unity). Gebaut ist der erste Schritt ohne neue GPU-Fähigkeiten.
+
+- **Angabe:** `Options3d::environment = Some(Environment { zenith, horizon, ground, strength })`. Drei Farben: Himmel oben, Horizont, Boden. Die Bodenfarbe steht für das Licht, das vom Boden zurückkommt.
+- **Streulicht:** Statt des festen Umgebungswerts bekommt eine Fläche eine Mischung nach ihrer Richtung. Oberseiten sehen den Himmel, Unterseiten den Boden, Wände die Hälfte von beidem (`EnvAround`).
+- **Spiegelung:** Eine Textur mit `Surface` spiegelt die drei Farben in Blickrichtung (`EnvAlong`). Je rauer, desto verwaschener. Die Stärke folgt weiter der Näherung von Karis: flach angesehen spiegelt eine Fläche stärker.
+- **Weg zur GPU:** Drei Zeilen mehr in der Licht-Uniform vor den Punktlichtern. Keine neue Textur, kein neuer Pass.
+- **Aus:** Ohne Angabe rechnet der Shader wie bisher. `gpu_scene3d_material.rs` prüft, dass das Bild dann Bit für Bit gleich bleibt.
+- **Test** `the_environment_lights_and_mirrors` (RX 6700 XT, Vulkan und D3D12): Der Boden wird vom Himmel hell und von der Bodenfarbe nicht. Ein glatter Boden spiegelt den Himmel, in der Ferne mehr als doppelt so stark wie nah am Auge. Beide Backends im Budget `LIT3D`.
+- **Grenzen:** Die Farben hängen nicht vom Ort ab. Ein Raum spiegelt denselben Himmel wie ein Hof, deshalb ist es nur für offene Szenen gedacht. Gespiegelt werden nur die drei Farben, keine Wände und Figuren. Verdeckung in Ecken (SSAO) fehlt. Partikel nehmen weiter den festen Umgebungswert. Nur GPU.
+- **Nächster Schritt** dafür sind Sonden: ein Rundum-Bild der Szene an einem Punkt, das Streulicht und Spiegelung liefert. `knorke-gpu` kann heute weder Würfel-Texturen noch Detailstufen einer Textur, und der Renderer zeichnet nur eine Ansicht je Bild. Beides wäre vorher zu bauen ([Plan 17.11](../plan.md#1711-aktuell-diskutierte-und-erforschte-konzepte-recherche-2026-11-23)).
 
 **Volle Abnahme** (RX 6700 XT, Windows 11, 2026-12-18): `xtask shaders`, `fmt`, `deps` und `standalone` grün. `clippy --all-features` lief durch, meldete aber 5 Warnungen in `knorke-stealth` (aus `c3f1306`, nicht aus 3D-3); behoben am selben Tag mit dem GPU-Bild für Wizardry. `test --all-features` mit `KNORKE_REQUIRE_GPU=1` in Debug und Release je 2157 Tests, `--no-default-features` 1919 Tests. Ein Test fiel in allen drei Läufen aus: `reflection_counts_match_the_shader_contracts` in `knorke-gpu` kannte die Licht-Eingänge der 3D-Shader noch nicht (Schattenkarten, Look-Pass, Licht- und Look-Uniforms). Er prüft nur mit frischen Shader-Paketen und fiel deshalb in den Schritt-Prüfungen nicht auf. Er ist nachgezogen und grün, alle übrigen Tests liefen grün. Dauer: Debug 25 min, Release 44 min, ohne Features 13 min.

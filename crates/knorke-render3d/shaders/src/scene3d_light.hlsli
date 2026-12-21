@@ -4,7 +4,9 @@
 // as facing each light), times the draw light, stepped by the light levels and clamped. Soft shadows (C4) take the
 // CPU's stepped 3x3 pattern (SoftShadow). Without lighting the unlit factor: the clamped draw light, stepped. Fog
 // (C5, SurfaceColor) needs scene3d_look.hlsli included first. Materials (C7, no CPU counterpart) need
-// scene3d_texel.hlsli: a texture with a surface adds a specular term (Specular, AmbientSpecular).
+// scene3d_texel.hlsli: a texture with a surface adds a specular term (Specular, AmbientSpecular). An environment
+// (Environment of light.rs, no CPU counterpart either) takes the place of the ambient light: EnvAround for the
+// diffuse light, EnvAlong for what a surface mirrors.
 #ifndef KNORKE_SCENE3D_LIGHT_HLSLI
 #define KNORKE_SCENE3D_LIGHT_HLSLI
 
@@ -28,6 +30,9 @@ cbuffer Light : register(b1, space3)
     float4 ShadowUp;     // map y axis, far depth
     float4 Shadow;       // 1 = sun shadow on, bias, map size, cube face size (texels); the depth axis is SunDir
     float4 SunSoft;      // SunDir normalized once more (the soft pattern's axis), sun soft width
+    float4 EnvZenith;    // linear rgb times strength; w: 1 = environment on
+    float4 EnvHorizon;   // linear rgb times strength
+    float4 EnvGround;    // linear rgb times strength
     float4 Points[2 * MAX_LIGHTS]; // per light: position, radius; colour times flickered strength, cube atlas row + 1
 };
 
@@ -321,6 +326,24 @@ float3 AmbientSpecular(float3 f0, float rough, float ndv)
     return f0 * ab.x + ab.y;
 }
 
+// The environment seen along unit direction d: from the horizon up to the zenith, most of the change near the
+// horizon as in a real sky, and the ground a little below the horizon.
+float3 EnvAlong(float3 d)
+{
+    if (d.y >= 0.0) {
+        return lerp(EnvHorizon.rgb, EnvZenith.rgb, sqrt(d.y));
+    }
+    return lerp(EnvHorizon.rgb, EnvGround.rgb, saturate(-8.0 * d.y));
+}
+
+// The environment's light on a matte surface facing unit direction n, also what a fully rough surface mirrors
+// along n: the ground from below, the mean sky from above, half of each sideways.
+float3 EnvAround(float3 n)
+{
+    float3 sky = 0.5 * (EnvZenith.rgb + EnvHorizon.rgb);
+    return lerp(EnvGround.rgb, sky, 0.5 * n.y + 0.5);
+}
+
 // The light factor of a lit surface pixel (SV_Position `position`), with its front normal (xyz, w = 1 billboard), a
 // billboard's axis and the draw light. With rough > 0 `spec` takes the mirrored light of a surface with reflectance
 // f0 (stepped and clamped like the factor, to add to the colour); else 0.
@@ -340,12 +363,23 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
     if (Dot3(n, pos - LightEye.xyz) > 0.0) {
         n = -n;
     }
+    bool env = EnvZenith.w != 0.0;
     precise float3 l = Ambient.rgb;
+    if (env) {
+        l = EnvAround(n);
+    }
     float3 v = float3(0.0, 0.0, 0.0);
     float3 s = float3(0.0, 0.0, 0.0);
     if (rough > 0.0) {
         v = Normalized(LightEye.xyz - pos);
-        s = Ambient.rgb * AmbientSpecular(f0, rough, saturate(Dot3(n, v)));
+        float ndv = Dot3(n, v);
+        float3 around = Ambient.rgb;
+        if (env) {
+            // the mirrored view direction; a rough surface gathers light from all around it
+            float3 r = n * (2.0 * ndv) - v;
+            around = lerp(EnvAlong(r), EnvAround(r), rough);
+        }
+        s = around * AmbientSpecular(f0, rough, saturate(ndv));
     }
     if (SunDir.w != 0.0) {
         float ndl = max(-Dot3(n, SunDir.xyz), 0.0);

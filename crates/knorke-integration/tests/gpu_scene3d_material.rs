@@ -3,6 +3,8 @@
 //! checks what the shading must do on a floor under a lamp: a glossy floor shows a highlight a
 //! rough one spreads out, a metal keeps no diffuse light, light levels keep the highlight, a
 //! surface taken away gives the matte picture bit for bit, and both backends agree.
+//! With an `Environment` the floor is lit by the sky and not by the ground, and a glossy
+//! floor mirrors the sky most where the eye looks along it.
 //!
 //! Needs a Vulkan device and the packs of `cargo xtask shaders`; skips without them (a failure
 //! with `KNORKE_REQUIRE_GPU=1`). `KNORKE_SAVE=1` writes the pictures to the target's tmp folder.
@@ -17,7 +19,7 @@ use knorke_math::Srgba8;
 use knorke_render::camera::View;
 use knorke_render::texture::Texture;
 use knorke_render::{Camera, DrawItem, DrawList, Mesh, MeshDraw, Scene3d, Vec3, Vertex};
-use knorke_render3d::{Frame3d, Options3d, Renderer3d, Surface};
+use knorke_render3d::{Environment, Frame3d, Options3d, Renderer3d, Surface};
 
 use common::render3d::{draw, hdr_target};
 
@@ -142,6 +144,107 @@ fn surfaces_mirror_the_lamp() {
             (&vulkan.2, &d3d12.2),
         ];
         for (k, (a, b)) in pairs.into_iter().enumerate() {
+            let report = compare_rgba8(a, b, W as u32, H as u32, &[], &ParityBudget::LIT3D);
+            let report = report.expect("same size");
+            assert!(
+                report.within(&ParityBudget::LIT3D),
+                "picture {k}: Vulkan and D3D12 differ: {report:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_environment_lights_and_mirrors() {
+    let color = Srgba8::from_rgb_u32;
+    let sky = Environment {
+        zenith: color(0x40_70_ff),
+        horizon: color(0xff_ff_ff),
+        ground: color(0x00_00_00),
+        strength: 1.0,
+    };
+    let runs = on_each_backend(|gpu, packs| {
+        let (mut scene, list, cam, tex) = scene();
+        // only the environment lights the floor
+        scene.lights = Default::default();
+        scene.lights.ambient = (Srgba8::WHITE, 0.1);
+        let target = hdr_target(gpu, W, H);
+        let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+        let mut shot = |name: &str, surface: Option<Surface>, environment| {
+            assert!(scene.textures.set_surface(tex, surface));
+            let frame = Frame3d {
+                scene: &scene,
+                list: &list,
+                view: View::new(&cam, W, H, 0.0),
+                time: 0.0,
+                options: Options3d {
+                    lighting: true,
+                    environment,
+                    ..Options3d::default()
+                },
+                palette: None,
+            };
+            let got = draw(gpu, &mut r, &frame, &target);
+            if std::env::var_os("KNORKE_SAVE").is_some() {
+                let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+                common::save_png(
+                    &dir.join(format!("r3d_environment_{name}.png")),
+                    W,
+                    H,
+                    &got,
+                    4,
+                );
+            }
+            got
+        };
+        let glossy = Some(Surface {
+            roughness: 0.15,
+            metallic: 0.0,
+        });
+        let total = |rgba: &[u8]| sums(rgba).iter().map(|&s| i64::from(s)).sum::<i64>();
+        let ambient = shot("ambient", None, None);
+        let lit = shot("sky", None, Some(sky));
+        // the floor faces the sky: bright under it, dark with the colours swapped
+        let swapped = Environment {
+            zenith: sky.ground,
+            horizon: sky.ground,
+            ground: sky.zenith,
+            ..sky
+        };
+        let below = shot("below", None, Some(swapped));
+        // the pictures are sRGB: five times the light is about twice the value
+        assert!(
+            2 * total(&lit) > 3 * total(&ambient),
+            "the sky lights the floor"
+        );
+        assert!(
+            total(&lit) > 20 * total(&below).max(1),
+            "the ground does not"
+        );
+        // off again: the ambient picture bit for bit
+        assert_eq!(shot("ambient", None, None), ambient);
+
+        // a glossy floor mirrors the sky; far away, seen along the floor, more than near the eye
+        let mirror = shot("mirror", glossy, Some(sky));
+        let (m, l) = (sums(&mirror), sums(&lit));
+        let floor: Vec<usize> = (0..l.len()).filter(|&k| l[k] > 0).collect();
+        let (far, near) = (floor[W / 2], floor[floor.len() - W / 2]);
+        let gain = |k: usize| m[k] - l[k];
+        assert!(floor.iter().all(|&k| gain(k) >= -1), "it only adds light");
+        assert!(gain(far) >= 40, "the far floor mirrors: {}", gain(far));
+        assert!(
+            gain(far) > 2 * gain(near),
+            "{} to {}",
+            gain(far),
+            gain(near)
+        );
+        (lit, mirror)
+    });
+    if let [vulkan, d3d12] = &runs[..] {
+        for (k, (a, b)) in [(&vulkan.0, &d3d12.0), (&vulkan.1, &d3d12.1)]
+            .into_iter()
+            .enumerate()
+        {
             let report = compare_rgba8(a, b, W as u32, H as u32, &[], &ParityBudget::LIT3D);
             let report = report.expect("same size");
             assert!(
