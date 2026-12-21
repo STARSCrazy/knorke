@@ -449,6 +449,7 @@ name = "knorke-range"
 version = "0.0.1"
 dependencies = [
  "knorke-animation",
+ "knorke-assets",
  "knorke-collision",
  "knorke-gpu",
  "knorke-host",

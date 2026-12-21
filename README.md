@@ -43,7 +43,7 @@ Rust-first, agent-native, kompositionelle Game Engine. Fachmodule (Rendering, Be
 | `knorke-input` | Geräteneutrale Eingabe: Tastatur, Maus, Gamepad, Flanken pro Tick und Bindung Eingabe → Aktion (ADR 0022) |
 | `knorke-assets` | Kleines Asset-System: Bilder (PNG), Klänge (WAV) und Meshes (`knorke-mesh/1`) über groß-/kleinschreibungsgenaue IDs aus einem Ordner (ADR 0023, 0028) |
 | `knorke-text` | Text: Bitmap- und TrueType-Schrift in einer Atlas-Form, Layout ohne Allokation, Zeichnen auf der CPU, kleine Oberfläche (ADR 0025) |
-| `knorke-animation` | Skelett-Animation: Skelett, Clips aus Schlüsselbildern, Überblenden zwischen Clips, Skinning auf der CPU; kennt keinen Renderer (Plan 17.4) |
+| `knorke-animation` | Skelett-Animation: Skelett, Clips aus Schlüsselbildern, Überblenden zwischen Clips, Skinning auf der CPU; kennt keinen Renderer und kein Dateiformat – Skelett und Clips aus GLB liest `knorke-assets` (Plan 17.4) |
 | `knorke-collision` | Kollisionsabfragen: Raycast, Shape-Cast und Überlappung gegen Rasterwände und Körper hinter einem Abfrage-Vertrag (ADR 0026) |
 | `knorke-replay` | Replays: Aufzeichnung, Verifikation mit abweichendem Tick und Modul, Sprung zu Tick, Flight Recorder, Minimierung fehlerauslösender Commands |
 | `knorke-exec` | Executoren für `Parallel` auf Host-Seite: `Rayon` (Work-Stealing, Standard), `ScopedThreads` (ohne Abhängigkeit, nur für grobe Arbeit) |

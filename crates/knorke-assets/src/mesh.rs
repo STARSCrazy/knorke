@@ -1,4 +1,7 @@
-//! Own GLB reader for the subset `knorke-mesh/1` (ADR 0028): meshes in parts, no `gltf` crate.
+//! Own GLB reader for the subset `knorke-mesh/2` (ADR 0028): meshes in parts, with a skeleton
+//! and its motions if the file has a skin; no `gltf` crate.
+
+mod rig;
 
 use crate::image::{self, Image};
 use crate::json::{self, Json};
@@ -54,11 +57,78 @@ pub struct MeshPart {
     pub base_color: [f32; 4],
     /// Animation kind, `None` for a static part.
     pub anim: Option<Anim>,
+    /// The joints of [`Mesh::rig`] each vertex hangs on; `None` for a part that does not move
+    /// with the skeleton.
+    pub skin: Option<Skin>,
 }
 
-/// A mesh asset: its parts in scene order. Format `knorke-mesh/1` (ADR 0028):
+/// Per vertex up to four joints of a [`Rig`] and how much each one pulls. The weights of a
+/// vertex add up to 1, the heaviest comes first, and a weight of 0 ends the list.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Skin {
+    /// Indices into [`Rig::joints`].
+    pub joints: Vec<[u16; 4]>,
+    /// One weight per joint.
+    pub weights: Vec<[f32; 4]>,
+}
+
+/// The skeleton of a mesh and its motions. Joints move rigidly: a translation and a unit
+/// quaternion `[x, y, z, w]` relative to the parent joint, in model units.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Rig {
+    /// Parents before children.
+    pub joints: Vec<RigJoint>,
+    /// The animations of the file, in file order.
+    pub clips: Vec<RigClip>,
+}
+
+/// One joint of a [`Rig`] in the rest pose, the pose the positions of the parts are in.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RigJoint {
+    /// Node name, else `joint<i>`.
+    pub name: String,
+    /// Index of the parent joint, which comes earlier; `None` for a root.
+    pub parent: Option<u16>,
+    /// Relative to the parent joint (a root: to the model).
+    pub translation: [f32; 3],
+    /// Relative to the parent joint.
+    pub rotation: [f32; 4],
+}
+
+/// One animation of a [`Rig`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct RigClip {
+    /// Animation name, else `clip<i>`.
+    pub name: String,
+    /// The time of the last key in seconds.
+    pub duration: f32,
+    /// One track per moving joint, in joint order.
+    pub tracks: Vec<RigTrack>,
+}
+
+/// The key frames of one joint, in order of time; between two keys the motion is linear.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RigTrack {
+    /// Index into [`Rig::joints`].
+    pub joint: u16,
+    /// At least one key.
+    pub keys: Vec<RigKey>,
+}
+
+/// One key frame: the joint relative to its parent joint at `time`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RigKey {
+    /// Seconds from the start of the clip.
+    pub time: f32,
+    /// Like [`RigJoint::translation`].
+    pub translation: [f32; 3],
+    /// Like [`RigJoint::rotation`].
+    pub rotation: [f32; 4],
+}
+
+/// A mesh asset: its parts in scene order. Format `knorke-mesh/2` (ADR 0028):
 ///
-/// | glTF feature | knorke-mesh/1 |
+/// | glTF feature | knorke-mesh/2 |
 /// |---|---|
 /// | Container | binary `.glb` (version 2), JSON chunk + one BIN chunk; all data in the BIN chunk |
 /// | Part | every node with a `mesh` in the scene (`scene`, else `scenes[0]`, else all root nodes); name = node name, else mesh name, else `node<i>` |
@@ -71,10 +141,16 @@ pub struct MeshPart {
 /// | `TEXCOORD_0` + `baseColorTexture` | `VEC2` f32 or normalized u8/u16, one PNG in the BIN chunk → [`Surface::Texture`] |
 /// | `baseColorFactor` | [`MeshPart::base_color`]; the drawer multiplies it |
 /// | `extras` on the node | `{"knorke.anim": "uv_scroll", "speed": [u, v]}` or `{"knorke.anim": "ripple", "amplitude": a, "frequency": f}`; unknown kind → warning `knorke.assets.anim` in [`Mesh::notes`], part static |
+/// | Skin | at most one; joints move rigidly (the same scale on all axes, never animated) → [`Mesh::rig`], parents first |
+/// | `JOINTS_0` + `WEIGHTS_0` | on a node with `skin`: u8/u16 joints, f32 or normalized weights → [`MeshPart::skin`]; positions and normals arrive in the rest pose in model space |
+/// | Mesh below a joint, without `skin` | hangs rigidly on that joint |
+/// | Animations | with a skin only: `translation` and `rotation` of joints, `LINEAR` → [`Rig::clips`] |
 /// | Ignored | metallic/roughness, normal, occlusion and emissive textures; cameras; `extras` elsewhere; `TEXCOORD_0` without base texture |
 ///
 /// Everything else is `knorke.assets.decode`, and the message names the reason in
-/// backticks: `not_glb`, `json`, `webp`, `skinning`, `morph_targets`, `gltf_animation`,
+/// backticks: `not_glb`, `json`, `webp`, `skinning` (a second skin, uneven or mirrored scale
+/// at a joint, more than four joints per vertex), `morph_targets`, `gltf_animation` (without
+/// a skin, on a node that is no joint, a changing scale, `STEP` or `CUBICSPLINE`),
 /// `external_uri`, `sparse`, `extension`, `mode`, `accessor`, `color_and_texture`,
 /// `texture`, `multiple_materials`, `nodes`, `anim`. Nothing outside the subset is dropped
 /// silently. There are no triangle limits here; the consumer sets them (ADR 0028, 5).
@@ -84,6 +160,8 @@ pub struct Mesh {
     pub parts: Vec<MeshPart>,
     /// Warnings that did not stop loading (e.g. unknown animation kind).
     pub notes: Vec<Diagnostic>,
+    /// The skeleton and its motions, if the file has a skin.
+    pub rig: Option<Rig>,
 }
 
 /// Unknown animation kind in `extras`; the part stays static.
@@ -98,7 +176,17 @@ fn fail(reason: &str, detail: impl std::fmt::Display) -> String {
     format!("GLB `{reason}`: {detail}")
 }
 
-/// Decodes a GLB file in the subset `knorke-mesh/1`; `id` only names the asset in notes.
+/// The nodes of the scene: where each one is and what it hangs on.
+struct Tree {
+    /// Node to model space; `None` for a node outside the scene.
+    world: Vec<Option<Mat>>,
+    /// The parent node.
+    above: Vec<Option<usize>>,
+    /// The nodes of the scene, depth first in file order.
+    order: Vec<usize>,
+}
+
+/// Decodes a GLB file in the subset `knorke-mesh/2`; `id` only names the asset in notes.
 pub(crate) fn decode(bytes: &[u8], id: &str) -> Result<Mesh, String> {
     let (doc, bin) = container(bytes)?;
     let doc = Doc { j: &doc, bin };
@@ -131,25 +219,39 @@ pub(crate) fn decode(bytes: &[u8], id: &str) -> Result<Mesh, String> {
         }
         _ => (0..nodes.len()).filter(|&i| !parents[i]).collect(),
     };
+    let mut tree = Tree {
+        world: vec![None; nodes.len()],
+        above: vec![None; nodes.len()],
+        order: Vec::new(),
+    };
+    // Depth first in file order; the stack holds (node, parent).
+    let mut stack: Vec<(usize, Option<usize>)> = roots.iter().rev().map(|&r| (r, None)).collect();
+    while let Some((n, parent)) = stack.pop() {
+        if tree.world[n].is_some() {
+            return Err(fail("nodes", format!("node {n} is reached twice")));
+        }
+        let up = parent.and_then(|p| tree.world[p]).unwrap_or(IDENTITY);
+        tree.world[n] = Some(mul(&up, &local(&nodes[n])?));
+        tree.above[n] = parent;
+        tree.order.push(n);
+        for c in doc.list_of(&nodes[n], "children").iter().rev() {
+            stack.push((index(c, nodes.len(), "nodes", "child")?, Some(n)));
+        }
+    }
+    if !has_scene && tree.world.contains(&None) {
+        return Err(fail("nodes", "the node graph has a cycle"));
+    }
+    let bones = rig::read(&doc, &tree)?;
     let mut out = Mesh {
         parts: Vec::new(),
         notes: Vec::new(),
+        rig: None,
     };
     let mut images = vec![None; doc.list("images").len()];
-    let mut seen = vec![false; nodes.len()];
-    // Depth first in file order; the stack holds (node, parent transform).
-    let mut stack: Vec<(usize, Mat)> = roots.iter().rev().map(|&r| (r, IDENTITY)).collect();
-    while let Some((n, parent)) = stack.pop() {
-        if std::mem::replace(&mut seen[n], true) {
-            return Err(fail("nodes", format!("node {n} is reached twice")));
-        }
+    for &n in &tree.order {
         let node = &nodes[n];
-        let world = mul(&parent, &local(node)?);
-        for c in doc.list_of(node, "children").iter().rev() {
-            stack.push((index(c, nodes.len(), "nodes", "child")?, world));
-        }
         if let Some(m) = node.get("mesh") {
-            let part = doc.part(n, node, m, &world, &mut images)?;
+            let part = doc.part(n, node, m, &tree, bones.as_ref(), &mut images)?;
             let anim = anim(node).map_err(|e| fail("anim", format!("node {n}: {e}")))?;
             let anim = match anim {
                 Ok(a) => a,
@@ -167,9 +269,7 @@ pub(crate) fn decode(bytes: &[u8], id: &str) -> Result<Mesh, String> {
             out.parts.push(MeshPart { anim, ..part });
         }
     }
-    if !has_scene && seen.contains(&false) {
-        return Err(fail("nodes", "the node graph has a cycle"));
-    }
+    out.rig = bones.map(|b| b.rig);
     Ok(out)
 }
 
@@ -249,9 +349,15 @@ fn local(node: &Json) -> Result<Mat, String> {
     if let Some(m) = node.get("matrix") {
         return floats(Some(m), IDENTITY, "matrix");
     }
-    let [tx, ty, tz] = floats(node.get("translation"), [0.0; 3], "translation")?;
-    let [x, y, z, w] = floats(node.get("rotation"), [0.0, 0.0, 0.0, 1.0], "rotation")?;
-    let [sx, sy, sz] = floats(node.get("scale"), [1.0; 3], "scale")?;
+    Ok(trs(
+        floats(node.get("translation"), [0.0; 3], "translation")?,
+        floats(node.get("rotation"), [0.0, 0.0, 0.0, 1.0], "rotation")?,
+        floats(node.get("scale"), [1.0; 3], "scale")?,
+    ))
+}
+
+/// Scale, then rotate by the unit quaternion, then move.
+fn trs([tx, ty, tz]: [f32; 3], [x, y, z, w]: [f32; 4], s: [f32; 3]) -> Mat {
     // Rotation matrix of the unit quaternion, columns scaled.
     let r = [
         [
@@ -270,7 +376,6 @@ fn local(node: &Json) -> Result<Mat, String> {
             1.0 - 2.0 * (x * x + y * y),
         ],
     ];
-    let s = [sx, sy, sz];
     let mut m = IDENTITY;
     for c in 0..3 {
         for row in 0..3 {
@@ -280,7 +385,7 @@ fn local(node: &Json) -> Result<Mat, String> {
     m[12] = tx;
     m[13] = ty;
     m[14] = tz;
-    Ok(m)
+    m
 }
 
 fn mul(a: &Mat, b: &Mat) -> Mat {
@@ -363,15 +468,6 @@ impl<'a> Doc<'a> {
                 format!("required extension {}", e.as_str().unwrap_or("?")),
             ));
         }
-        if !self.list("skins").is_empty() {
-            return Err(fail("skinning", "the file has skins"));
-        }
-        if !self.list("animations").is_empty() {
-            return Err(fail(
-                "gltf_animation",
-                "glTF animations; use `extras[\"knorke.anim\"]`",
-            ));
-        }
         for b in self.list("buffers") {
             if b.get("uri").is_some() {
                 return Err(fail(
@@ -396,12 +492,23 @@ impl<'a> Doc<'a> {
         n: usize,
         node: &Json,
         m: &Json,
-        world: &Mat,
+        tree: &Tree,
+        bones: Option<&rig::Bones>,
         images: &mut [Option<Image>],
     ) -> Result<MeshPart, String> {
-        if node.get("skin").is_some() {
-            return Err(fail("skinning", format!("node {n} has a skin")));
-        }
+        let skinned = match node.get("skin") {
+            Some(s) => {
+                let bones = bones.ok_or_else(|| {
+                    fail(
+                        "skinning",
+                        format!("node {n} has a skin, the file has none"),
+                    )
+                })?;
+                index(s, self.list("skins").len(), "skins", "node skin")?;
+                Some(bones)
+            }
+            None => None,
+        };
         if node.get("weights").is_some() {
             return Err(fail("morph_targets", format!("node {n} has morph weights")));
         }
@@ -425,6 +532,7 @@ impl<'a> Doc<'a> {
             surface: Surface::Plain,
             base_color: [1.0; 4],
             anim: None,
+            skin: None,
         };
         let mut material = None;
         for (p, prim) in self.list_of(mesh, "primitives").iter().enumerate() {
@@ -439,8 +547,11 @@ impl<'a> Doc<'a> {
                 .get("attributes")
                 .ok_or_else(|| fail("accessor", format!("{at}: no attributes")))?;
             for key in ["JOINTS_0", "WEIGHTS_0"] {
-                if attrs.get(key).is_some() {
-                    return Err(fail("skinning", format!("{at}: {key}")));
+                if skinned.is_none() && attrs.get(key).is_some() {
+                    return Err(fail(
+                        "skinning",
+                        format!("{at}: {key} on a node without skin"),
+                    ));
                 }
             }
             let mat = prim.get("material").and_then(Json::as_f64);
@@ -451,13 +562,24 @@ impl<'a> Doc<'a> {
                 ));
             }
             material = mat;
-            let positions = self.vec3(
+            let mut positions = self.vec3(
                 attrs
                     .get("POSITION")
                     .ok_or_else(|| fail("accessor", format!("{at}: no POSITION")))?,
                 &at,
                 true,
             )?;
+            let mut normals = attrs
+                .get("NORMAL")
+                .map(|a| self.vec3(a, &at, false))
+                .transpose()?;
+            if let Some(bones) = skinned {
+                // Into the rest pose in model space; the node's own transform does not count.
+                let skin = bones.weigh(self, attrs, &at, &mut positions, normals.as_deref_mut())?;
+                let all = part.skin.get_or_insert_default();
+                all.joints.extend(skin.joints);
+                all.weights.extend(skin.weights);
+            }
             let count = positions.len();
             let base = part.positions.len() as u32;
             let local_indices = match prim.get("indices") {
@@ -472,10 +594,6 @@ impl<'a> Doc<'a> {
             }
             part.indices.extend(local_indices.iter().map(|i| i + base));
             part.positions.extend(positions);
-            let normals = attrs
-                .get("NORMAL")
-                .map(|a| self.vec3(a, &at, false))
-                .transpose()?;
             match (p, normals, &mut part.normals) {
                 (0, n, slot) => *slot = n,
                 (_, Some(n), Some(all)) => all.extend(n),
@@ -526,7 +644,17 @@ impl<'a> Doc<'a> {
                 "baseColorFactor",
             )?;
         }
-        transform(&mut part, world);
+        if skinned.is_none() {
+            transform(&mut part, &tree.world[n].unwrap_or(IDENTITY));
+            // A plain mesh below a joint goes where the joint goes.
+            if let Some(joint) = bones.and_then(|b| b.carrier(tree, n)) {
+                let count = part.positions.len();
+                part.skin = Some(Skin {
+                    joints: vec![[joint, 0, 0, 0]; count],
+                    weights: vec![[1.0, 0.0, 0.0, 0.0]; count],
+                });
+            }
+        }
         Ok(part)
     }
 
@@ -676,6 +804,7 @@ impl<'a> Doc<'a> {
             "SCALAR" => 1,
             "VEC2" => 2,
             "VEC3" => 3,
+            "MAT4" => 16,
             _ => 4,
         };
         let comp = num(acc.get("componentType"), 0.0);
@@ -1154,7 +1283,7 @@ pub(crate) mod tests {
             (variant(r#","skin":0"#, "", "", ""), "skinning"),
             (variant("", "", r#","JOINTS_0":0"#, ""), "skinning"),
             (
-                variant("", "", "", r#","skins":[{"joints":[0]}]"#),
+                variant("", "", "", r#","skins":[{"joints":[0]},{"joints":[0]}]"#),
                 "skinning",
             ),
             (

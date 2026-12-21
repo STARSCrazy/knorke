@@ -1,6 +1,6 @@
 # ADR 0028: Meshes als Assets – GLB-Teilmenge aus RelicForge
 
-Status: angenommen, Schritte 1–2 umgesetzt (2026-11-29) · Datum: 2026-11-29 · Bezug: ADR 0001, 0006, 0021, 0023, Plan 17.4 (Animation), Plan 17.14 (3D, Schritt 3D-1), Plan 17.16
+Status: angenommen, Schritte 1–2 umgesetzt (2026-11-29), `knorke-mesh/2` umgesetzt (2026-12-21) · Datum: 2026-11-29 · Bezug: ADR 0001, 0006, 0021, 0023, Plan 17.4 (Animation), Plan 17.14 (3D, Schritt 3D-1), Plan 17.16
 
 ## Kontext
 
@@ -28,7 +28,7 @@ Damit beide zusammenarbeiten, braucht es ein festes Austauschformat und einen Le
 - Ein Austauschformat, gegen das beide Seiten testen können; Knorke bleibt ohne Abhängigkeit zu RelicForge.
 - Animation ist am Asset beschrieben, aber erst mit Plan 17.4 sichtbar; bis dahin statisch.
 - Andere Werkzeuge (Blender-Export) funktionieren, solange sie in der Teilmenge bleiben.
-- Rigging/Skinning bleibt außen vor, bis Animation (17.4) es braucht – dann neue Version `knorke-mesh/2`.
+- Rigging/Skinning bleibt außen vor, bis Animation (17.4) es braucht – dann neue Version `knorke-mesh/2` (umgesetzt 2026-12-21, siehe unten).
 
 ## Umsetzungsplan
 
@@ -47,6 +47,19 @@ Damit beide zusammenarbeiten, braucht es ein festes Austauschformat und einen Le
 - Testdateien entstehen im Test (`Glb`-Bauhelfer), keine Binärdateien im Repo.
 - Praxistest (nicht im Repo): RelicForge `brunnen_ki_mehrbild.glb` als `models/wandbrunnen` → 2 Teile, `Koerper` 94 668 Ecken / 138 389 Dreiecke, `Wasser` 2 477 Ecken / 4 584 Dreiecke, beide UV + PNG 2048×2048, ohne Normalen; ~53 ms im Release-Build.
 - Offen: Schritt 3 (Szene/Renderer) mit 3D-1; Animation mit Plan 17.4.
+
+## knorke-mesh/2: Skelett und Animationen (2026-12-21)
+
+Plan 17.4 braucht Figuren aus Dateien (Entscheidung Manuel, 2026-12-21). `knorke-mesh/2` erweitert die Teilmenge; jede Datei in `knorke-mesh/1` bleibt gültig und ergibt dasselbe.
+
+- **Skin:** höchstens einer. `Mesh::rig` enthält die Gelenke (Eltern vor Kindern, Name, Verschiebung und Drehung zum Elterngelenk in Modelleinheiten) und die Animationen als Clips.
+- **Starre Gelenke:** Ein Gelenk dreht und verschiebt, es skaliert nicht. Eine Skalierung über dem Skelett (Armatur in Zentimetern) muss auf allen Achsen gleich sein; der Leser rechnet sie in die Verschiebungen und in die Ruhelage der Ecken ein. Ungleiche oder gespiegelte Skalierung → `skinning`.
+- **Ecken:** `JOINTS_0` (u8/u16) und `WEIGHTS_0` (f32 oder normalisiert) an einem Knoten mit `skin` → `MeshPart::skin`, Gewichte auf Summe 1 gebracht, schwerstes zuerst. Positionen und Normalen stehen in der Ruhelage im Modellraum; die eigene Transformation des Knotens zählt nicht (wie in glTF). `JOINTS_1` → `skinning`.
+- **Mesh unter einem Gelenk ohne `skin`** (Waffe am Handknochen): hängt starr an diesem Gelenk.
+- **Animationen:** nur mit Skin, nur `translation` und `rotation` von Gelenken, nur `LINEAR`. Getrennte Kanäle werden je Gelenk auf gemeinsame Zeitpunkte gelegt. `scale`-Kanäle sind erlaubt, solange sie die Skalierung nicht ändern. Alles andere → `gltf_animation` (Knoten ohne Gelenk, `STEP`, `CUBICSPLINE`, sich ändernde Skalierung) oder `morph_targets`.
+- **Abhängigkeiten bleiben:** `knorke-assets` liefert einfache Zahlenfelder und kennt `knorke-animation` nicht. Die Umrechnung in `Skeleton`, `Clip` und `Binding` macht das Spiel (`Xform::from_parts`).
+- **Praxistest (nicht im Repo, 2026-12-21):** Khronos-Beispiele `Fox` (24 Gelenke, 3 Clips, PNG-Textur), `RiggedFigure` (19 Gelenke) und `RiggedSimple` laden und laufen als Wachen im Schießstand auf Vulkan und D3D12. `CesiumMan` wird wegen JPEG abgelehnt (`texture`), `BrainStem` wegen Animation auf Knoten ohne Gelenk (`gltf_animation`).
+- **Offen:** JPEG-Texturen, mehrere Skins, Morph Targets, Skinning in der GPU.
 
 ## Entschiedene Fragen (Manuel, 2026-11-29)
 

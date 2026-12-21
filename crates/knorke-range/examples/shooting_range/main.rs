@@ -7,16 +7,24 @@
 //! `seconds` ends the run after that long (for smoke runs). The shader pack comes from
 //! `cargo xtask shaders` (`KNORKE_SHADER_DIR`, else `shaders/` next to the program).
 //!
+//! The guards are the built-in figures of boxes, unless the asset folder (`KNORKE_RANGE_ASSETS`,
+//! else `assets/` in this crate) holds `models/guard.glb`: a skinned mesh in `knorke-mesh/2`
+//! (ADR 0028), about 1.8 units tall, looking along +z, with animations named `idle`, `walk`,
+//! `aim`, `fire` and `dead` (see `model.rs`).
+//!
 //! The game owns the loop: SDL events → one [`Command`] per tick → [`Sim::step`] →
 //! [`View::draw_into`] the swapchain texture → the host presents. Real time never reaches the
 //! game, only commands per tick do.
 
-use std::path::Path;
+mod model;
 
+use std::path::{Path, PathBuf};
+
+use knorke_assets::{Folder, MISSING};
 use knorke_gpu::kpak::{dir_source_checksum, repo_source_dirs};
 use knorke_host::{Host, HostConfig, ShaderPackSpec};
 use knorke_input::{Button, InputState, MouseButton, Scancode};
-use knorke_range::view::{SHADER_PACKS, View};
+use knorke_range::view::{Model, SHADER_PACKS, View};
 use knorke_range::{BOARDS, Command, Player, Sim, TICKS_PER_SECOND};
 use knorke_replay::Simulation;
 use knorke_runtime::FixedStep;
@@ -46,6 +54,24 @@ fn shown(d: Diagnostic) -> String {
     format!("{}: {}", d.code, d.message)
 }
 
+/// The guard from the asset folder, or the built-in one if the folder has none.
+fn figure() -> Result<Model, String> {
+    let root = std::env::var_os("KNORKE_RANGE_ASSETS").map_or_else(
+        || Path::new(env!("CARGO_MANIFEST_DIR")).join("assets"),
+        PathBuf::from,
+    );
+    match Folder::new(root).mesh("models/guard") {
+        Ok(mesh) => {
+            for note in &mesh.notes {
+                eprintln!("{}: {}", note.code, note.message);
+            }
+            model::model(&mesh).map_err(|e| format!("models/guard: {e}"))
+        }
+        Err(d) if d.code == MISSING => Ok(Model::guard()),
+        Err(d) => Err(shown(d)),
+    }
+}
+
 fn main() -> Result<(), String> {
     let limit_nanos = match std::env::args().nth(1) {
         Some(s) => {
@@ -60,7 +86,8 @@ fn main() -> Result<(), String> {
         ..HostConfig::default()
     })
     .map_err(shown)?;
-    let mut view = View::new(host.gpu(), host.shader_packs().clone()).map_err(shown)?;
+    let mut view =
+        View::with_figure(host.gpu(), host.shader_packs().clone(), figure()?).map_err(shown)?;
     host.capture_mouse(true).map_err(shown)?;
 
     let mut sim = Sim::new();

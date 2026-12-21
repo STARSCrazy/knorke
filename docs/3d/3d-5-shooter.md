@@ -50,7 +50,7 @@ Gemessen am 2026-12-20 (AMD Radeon RX 6700 XT, Windows 11): Das Fenster braucht 
 
 - Kein Ton, keine Waffe im Bild.
 - Die Wachen suchen keinen Weg (`knorke-navigation` ist nicht angeschlossen). Im offenen Hof reicht Ausweichen um Säulen. Sie gehen nicht in Deckung und stehen ineinander, wenn sie sich treffen.
-- Die Wachen sind Klötzchen-Figuren, im Code gebaut. Figuren aus einer Modell-Datei gehen noch nicht, weil der GLB-Leser Skelette ablehnt (Plan 17.4).
+- Die eingebauten Wachen sind Klötzchen-Figuren. Eine eigene Figur kommt aus `models/guard.glb` (siehe unten); im Repo liegt keine, weil es noch kein eigenes Modell mit Skelett gibt.
 - Getroffen wird weiter ein Zylinder, nicht der Körper. Arme und Kopf außerhalb zählen nicht.
 - Die Werte der Wachen (Tempo, Trefferchance, Schusstakt) sind geschätzt und nicht ausgespielt.
 - Die Scheiben stehen fest im Code, es gibt kein Level-Format (offene Frage in ADR 0021).
@@ -62,4 +62,15 @@ Gemessen am 2026-12-20 (AMD Radeon RX 6700 XT, Windows 11): Das Fenster braucht 
 
 ## Nächster Schritt
 
-Spielen und die Werte der Wachen danach einstellen. Danach nach Bedarf: Ton, Level-Format, Wegsuche und Deckung, Figuren aus GLB-Dateien (Plan 17.4).
+Spielen und die Werte der Wachen danach einstellen. Danach nach Bedarf: Ton, Level-Format, Wegsuche und Deckung, ein eigenes Wachen-Modell mit Skelett (Plan 17.4).
+
+## Eigene Figur aus einer Modell-Datei
+
+Das Fensterprogramm sucht `models/guard.glb` im Asset-Ordner (`KNORKE_RANGE_ASSETS`, sonst `crates/knorke-range/assets`). Fehlt die Datei, bleiben die eingebauten Wachen. Die Datei muss das Format `knorke-mesh/2` einhalten (ADR 0028):
+
+- ein Skin, Texturen als PNG oder eine einfache Farbe je Teil,
+- etwa 1,8 Einheiten hoch, steht auf dem Boden, schaut nach +z,
+- Animationen mit den Namen `idle`, `walk`, `aim`, `fire`, `dead` (Groß- und Kleinschreibung egal); fehlt eine, bleibt die Wache in der Grundhaltung,
+- optional ein Gelenk `muzzle` an der Mündung, dort blitzt der Schuss.
+
+Die Umrechnung steht in `examples/shooting_range/model.rs`; das Bild nimmt die Figur über `View::with_figure(…, Model)` an und kennt keine Dateien. Was nicht passt, meldet das Programm beim Start mit dem Grund.

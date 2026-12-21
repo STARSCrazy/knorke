@@ -6,13 +6,15 @@
 //! with `KNORKE_REQUIRE_GPU=1`). `KNORKE_SAVE=1` writes the pictures to the target's tmp folder.
 #![cfg(feature = "view")]
 
+use knorke_animation::{Binding, Clip, Joint, Key, Track, Xform};
 use knorke_gpu::sys::gpu::{
     SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
 };
 use knorke_gpu::test_support::{half_to_f32, on_each_backend, read_texture, texture};
 use knorke_gpu::{CommandBuffer, Gpu, Texture};
 use knorke_math::linear_to_srgb;
-use knorke_range::view::View;
+use knorke_math::{Quat, Vec3};
+use knorke_range::view::{FIGURE, Model, ModelPart, View};
 use knorke_range::{Command, Sim};
 use knorke_replay::Simulation;
 use knorke_types::Tick;
@@ -162,6 +164,128 @@ fn boards_marks_and_flash_show() {
         let flash = shot(&sim, tick as f32 + 1.0, "flash");
         let (n, sum) = changed(&flash, &marked);
         assert!(n > 50 && sum > 0, "flash: {n} pixels, {sum}");
+        api
+    });
+    println!("backends: {runs:?}");
+}
+
+/// A red post on one joint that tips over when it dies: a figure a host could have loaded.
+fn post() -> Model {
+    let corner = |x: f32, y: f32, z: f32| knorke_scene3d::Vertex {
+        x,
+        y,
+        z,
+        u: 0.5,
+        v: 0.5,
+    };
+    let mut vertices = Vec::new();
+    // Four sides, each seen from outside.
+    for [(ax, az), (bx, bz)] in [
+        [(-0.3, 0.3), (0.3, 0.3)],
+        [(0.3, 0.3), (0.3, -0.3)],
+        [(0.3, -0.3), (-0.3, -0.3)],
+        [(-0.3, -0.3), (-0.3, 0.3)],
+    ] {
+        let (a, b) = (corner(ax, 0.0, az), corner(bx, 0.0, bz));
+        let (c, d) = (corner(bx, 2.4, bz), corner(ax, 2.4, az));
+        vertices.extend([a, c, b, a, d, c]);
+    }
+    let fall = Clip {
+        duration: 0.5,
+        looped: false,
+        tracks: vec![Track {
+            joint: 0,
+            keys: vec![Key {
+                time: 0.0,
+                xform: Xform::new(
+                    Vec3::new(0.0, 0.3, 0.0),
+                    Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), -1.5),
+                ),
+            }],
+        }],
+    };
+    Model {
+        joints: vec![Joint {
+            parent: None,
+            rest: Xform::IDENTITY,
+        }],
+        clips: [None, None, None, None, Some(fall)],
+        parts: vec![ModelPart {
+            bindings: vec![Binding::rigid(0); vertices.len()],
+            vertices,
+            texture: knorke_scene3d::Texture::from_rgba(1, 1, &[220, 30, 20, 255]).unwrap(),
+        }],
+        muzzle: Some(0),
+    }
+}
+
+#[test]
+fn another_figure_replaces_the_guards() {
+    let runs = on_each_backend(|gpu, packs| {
+        let api = format!("{:?}", packs.format().unwrap());
+        let target = texture(
+            gpu,
+            (W as u32, H as u32),
+            SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
+            SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
+            None,
+        );
+        let mut sim = Sim::new();
+        run(&mut sim, 0, 60, true);
+        let mut guards = View::new(gpu, packs.clone()).expect("view");
+        let built_in = picture(
+            gpu,
+            &mut guards,
+            &target,
+            &sim,
+            59.0,
+            &format!("range_builtin_{api}"),
+        );
+        drop(guards);
+
+        let mut posts = View::with_figure(gpu, packs.clone(), post()).expect("view");
+        let mut shot = |sim: &Sim, now: f32, name: &str| {
+            picture(
+                gpu,
+                &mut posts,
+                &target,
+                sim,
+                now,
+                &format!("range_{name}_{api}"),
+            )
+        };
+        let standing = shot(&sim, 59.0, "posts");
+        let (n, sum) = changed(&standing, &built_in);
+        // The posts are taller than the guards and red.
+        assert!(n > 100, "the posts change {n} pixels");
+        let red = |p: &[u8]| -> i64 {
+            p.as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|c| c[0] > 150 && c[1] < 90 && c[2] < 90)
+                .count() as i64
+        };
+        assert!(
+            red(&standing) > red(&built_in) + 100,
+            "red: {} then {}, {sum}",
+            red(&built_in),
+            red(&standing)
+        );
+        // Its own clip plays: a dead post lies.
+        let mut dead = sim.clone();
+        dead.world.guards[1].health = 0;
+        shot(&dead, 59.0, "post_falling");
+        let (n, _) = changed(&standing, &shot(&dead, 99.0, "post_lying"));
+        assert!(n > 20, "a fallen post differs in {n} pixels");
+        drop(posts);
+
+        // A part on a joint the model does not have is refused before anything is drawn.
+        let mut broken = post();
+        broken.parts[0].bindings[0] = Binding::rigid(3);
+        let refused = View::with_figure(gpu, packs.clone(), broken)
+            .err()
+            .expect("refused");
+        assert_eq!(refused.code, FIGURE);
         api
     });
     println!("backends: {runs:?}");

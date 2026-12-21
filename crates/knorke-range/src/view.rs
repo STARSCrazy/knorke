@@ -34,6 +34,8 @@ use crate::{
 
 mod figure;
 
+pub use figure::{FIGURE, MOTIONS, Model, ModelPart};
+
 /// The shader packs the view needs.
 pub use knorke_render3d::SHADER_PACKS;
 
@@ -273,15 +275,17 @@ fn marks(world: &World, out: &mut Vec<Vertex>) {
 }
 
 /// What the picture remembers of one guard between two frames.
-#[derive(Clone, Copy)]
 struct Puppet {
-    mesh: Handle<Mesh>,
+    /// One mesh per part of the figure.
+    meshes: Vec<Handle<Mesh>>,
     animator: Animator,
     /// Where it stood in the last picture and the `now` it last moved at.
     pos: Vec2,
     moved: f32,
     /// The way it looks, as a turn about the up axis; 0 looks along +z.
     yaw: f32,
+    /// Where the mouth of its gun was in the last picture.
+    muzzle: Vec3,
 }
 
 impl Puppet {
@@ -302,8 +306,8 @@ pub struct View<'d> {
     floor: Handle<Mesh>,
     boards: Handle<Mesh>,
     marks: Handle<Mesh>,
-    /// Texture ids: masonry, slab, rings, hole, glow, the guards' colours.
-    textures: [i32; 6],
+    /// Texture ids: masonry, slab, rings, hole, glow.
+    textures: [i32; 5],
     figure: figure::Figure,
     guards: [Puppet; GUARD_STARTS.len()],
     /// The `now` of the last picture.
@@ -315,12 +319,23 @@ pub struct View<'d> {
 }
 
 impl<'d> View<'d> {
-    /// Builds the yard: cooks its models into virtual geometry and uploads the first level.
+    /// Builds the yard with the built-in guards.
     pub fn new(gpu: Gpu<'d>, packs: ShaderPacks) -> Result<Self, Diagnostic> {
+        Self::with_figure(gpu, packs, Model::guard())
+    }
+
+    /// Builds the yard: cooks its models into virtual geometry and uploads the first level.
+    /// The guards get the body and the motions of `figure`; fails with [`FIGURE`] if its
+    /// parts do not fit its joints.
+    pub fn with_figure(
+        gpu: Gpu<'d>,
+        packs: ShaderPacks,
+        figure: Model,
+    ) -> Result<Self, Diagnostic> {
         let mut renderer = Renderer3d::new(gpu, packs)?;
         let mut scene = Scene3d::new();
-        let textures = [masonry(), slab(), rings(), hole(), glow(), figure::colors()]
-            .map(|t| scene.textures.add(t));
+        let textures = [masonry(), slab(), rings(), hole(), glow()].map(|t| scene.textures.add(t));
+        let figure = figure::Figure::new(figure, |t| scene.textures.add(t))?;
         let gloss = |roughness| {
             Some(Surface {
                 roughness,
@@ -353,11 +368,15 @@ impl<'d> View<'d> {
         let boards = scene.meshes.insert(Mesh::default());
         let marks = scene.meshes.insert(Mesh::default());
         let guards = GUARD_STARTS.map(|pos| Puppet {
-            mesh: scene.meshes.insert(Mesh::default()),
+            meshes: figure
+                .textures()
+                .map(|_| scene.meshes.insert(Mesh::default()))
+                .collect(),
             animator: Animator::default(),
             pos,
             moved: f32::MIN,
             yaw: 0.0,
+            muzzle: Vec3::default(),
         });
 
         scene.lights.ambient = (Srgba8::WHITE, 0.35);
@@ -379,7 +398,7 @@ impl<'d> View<'d> {
             boards,
             marks,
             textures,
-            figure: figure::Figure::new(),
+            figure,
             guards,
             drawn: 0.0,
             flash,
@@ -446,7 +465,7 @@ impl<'d> View<'d> {
             .lights
             .set(self.flash, Self::flash_light(muzzle, 2.5 * glow));
 
-        let [masonry, slab, rings, hole, soft, figure] = self.textures;
+        let [masonry, slab, rings, hole, soft] = self.textures;
         self.list.clear();
         let solid = |texture| MeshDraw::new(texture, 1.0, false);
         self.list.push(DrawItem::Mesh(self.yard, solid(masonry)));
@@ -489,16 +508,18 @@ impl<'d> View<'d> {
                 let to = world.player.pos - g.pos;
                 puppet.yaw = det::atan2(to.x, to.y);
             }
-            self.figure
-                .vertices(&puppet.animator, puppet.place(), &mut self.scratch);
-            let mesh = self.scene.meshes.get_mut(puppet.mesh).expect("guard");
-            mesh.set_vertices(&self.scratch);
+            puppet.muzzle = self.figure.pose(&puppet.animator, puppet.place());
             // Bright for a moment when hit.
             let light = if since(g.hit) < 5.0 { 3.0 } else { 1.0 };
-            self.list.push(DrawItem::Mesh(
-                puppet.mesh,
-                MeshDraw::new(figure, light, true),
-            ));
+            for (part, &handle) in puppet.meshes.iter().enumerate() {
+                self.figure.part(part, &mut self.scratch);
+                let mesh = self.scene.meshes.get_mut(handle).expect("guard");
+                mesh.set_vertices(&self.scratch);
+            }
+            for (&handle, texture) in puppet.meshes.iter().zip(self.figure.textures()) {
+                self.list
+                    .push(DrawItem::Mesh(handle, MeshDraw::new(texture, light, true)));
+            }
         }
         let glowing = |position, size, color: u32, alpha, texture| {
             DrawItem::Particle(Particle {
@@ -537,9 +558,8 @@ impl<'d> View<'d> {
                 fired => 1.0 - (now - (fired - 1) as f32) / 6.0,
             };
             if fade > 0.0 {
-                let position = puppet.place().apply(figure::MUZZLE);
                 self.list
-                    .push(glowing(position, 0.8 * fade, 0xff_d0_80, fade, soft));
+                    .push(glowing(puppet.muzzle, 0.8 * fade, 0xff_d0_80, fade, soft));
             }
         }
         // Red over the picture when the player is hit; it stays while the player is dead.

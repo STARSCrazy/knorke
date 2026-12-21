@@ -36,6 +36,12 @@ impl Xform {
         }
     }
 
+    /// From plain numbers, as files hold them: a translation and a quaternion `[x, y, z, w]`.
+    pub const fn from_parts(translation: [f32; 3], [x, y, z, w]: [f32; 4]) -> Self {
+        let [tx, ty, tz] = translation;
+        Self::new(Vec3::new(tx, ty, tz), Quat::from_xyzw(x, y, z, w))
+    }
+
     /// Only a move.
     pub const fn at(translation: Vec3) -> Self {
         Self::new(translation, Quat::IDENTITY)

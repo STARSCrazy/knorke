@@ -36,6 +36,8 @@ required-features = ["window"]
 knorke-host = { workspace = true }
 knorke-input = { workspace = true }
 knorke-runtime = { workspace = true }
+# The window program reads a guard's mesh from the asset folder (ADR 0023, 0028).
+knorke-assets = { workspace = true }
 knorke-gpu = { workspace = true, features = ["test-support"] }
 png = { workspace = true }
 

@@ -1,11 +1,41 @@
-//! The guard as a jointed body of boxes, moved by `knorke-animation`: the skeleton, its clips
-//! and the skinned vertices for one pose.
+//! The guard as a jointed body, moved by `knorke-animation`: a [`Model`] (the built-in one of
+//! boxes, or one a host loaded from a file), its clips and the skinned vertices for one pose.
 
 use knorke_animation::{Animator, Binding, Clip, Joint, Key, Skeleton, Track, Xform, skin};
 use knorke_math::{Quat, Vec3};
 use knorke_scene3d::{Texture, Vertex};
+use knorke_types::{Diagnostic, DiagnosticCode};
 
 use super::{quad, texture};
+
+/// The motions of a guard, in the order of [`Model::clips`].
+pub const MOTIONS: [&str; 5] = ["idle", "walk", "aim", "fire", "dead"];
+
+/// A model whose parts do not fit its joints.
+pub const FIGURE: DiagnosticCode = DiagnosticCode::new("knorke.range.figure");
+
+/// A guard's body and motions as plain data. It stands on the floor at the origin of its own
+/// space, is about 1.8 units tall and looks along +z.
+pub struct Model {
+    /// The skeleton, parents before children.
+    pub joints: Vec<Joint>,
+    /// One clip per entry of [`MOTIONS`]; without one the guard holds its rest pose.
+    pub clips: [Option<Clip>; 5],
+    /// What is drawn.
+    pub parts: Vec<ModelPart>,
+    /// The joint at the mouth of the gun, where a shot flashes; `None` for a fixed place.
+    pub muzzle: Option<u16>,
+}
+
+/// One part of a [`Model`] with its own texture.
+pub struct ModelPart {
+    /// Triangles in the rest pose, three vertices each, clockwise seen from outside.
+    pub vertices: Vec<Vertex>,
+    /// The joints each vertex hangs on.
+    pub bindings: Vec<Binding>,
+    /// Its colours.
+    pub texture: Texture,
+}
 
 /// Standing still, asleep.
 pub(super) const IDLE: u32 = 0;
@@ -19,7 +49,7 @@ pub(super) const FIRE: u32 = 3;
 pub(super) const DEAD: u32 = 4;
 
 /// Where the gun's mouth is while aiming, in the figure's own space (it looks along +z).
-pub(super) const MUZZLE: Vec3 = Vec3::new(-0.29, 1.43, 0.92);
+const MUZZLE: Vec3 = Vec3::new(-0.29, 1.43, 0.92);
 
 const HIPS: u16 = 0;
 const CHEST: u16 = 1;
@@ -69,7 +99,7 @@ const BOXES: [(u16, [f32; 3], [f32; 3], usize); 17] = [
 ];
 
 /// Coat, sleeves, skin, helmet, trousers, boots, belt, gun: eight plain tiles in a row.
-pub(super) fn colors() -> Texture {
+fn colors() -> Texture {
     const TILES: [[u8; 3]; 8] = [
         [70, 84, 66],
         [58, 70, 56],
@@ -91,28 +121,30 @@ fn pitch(angle: f32) -> Quat {
     Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), angle)
 }
 
+struct Part {
+    /// The vertices in the rest pose and the joints each one hangs on.
+    rest: Vec<Vertex>,
+    points: Vec<Vec3>,
+    bindings: Vec<Binding>,
+    texture: i32,
+}
+
 /// The guard's body and motions; one for all guards.
 pub(super) struct Figure {
     skeleton: Skeleton,
     clips: Vec<Clip>,
-    /// The vertices in the rest pose and the joint each one hangs on.
-    rest: Vec<Vertex>,
-    points: Vec<Vec3>,
-    bindings: Vec<Binding>,
+    parts: Vec<Part>,
+    /// The muzzle's joint and where that joint is in the rest pose.
+    muzzle: Option<(u16, Vec3)>,
+    /// The palette of the pose last asked for, already placed in the yard.
     pose: Vec<Xform>,
     scratch: Vec<Xform>,
     skinned: Vec<Vec3>,
 }
 
-impl Default for Figure {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl Figure {
-    /// Builds the skeleton, the boxes and the clips.
-    pub(super) fn new() -> Self {
+impl Model {
+    /// The built-in guard: boxes on eleven joints.
+    pub fn guard() -> Self {
         let offset = |i: usize| match JOINTS[i].0 {
             Some(parent) => JOINTS[i].1 - JOINTS[usize::from(parent)].1,
             None => JOINTS[i].1,
@@ -123,7 +155,6 @@ impl Figure {
                 rest: Xform::at(offset(i)),
             })
             .collect();
-        let skeleton = Skeleton::new(joints).expect("parents come first");
 
         let mut rest = Vec::new();
         let mut bindings = Vec::new();
@@ -145,7 +176,6 @@ impl Figure {
             quad(&mut rest, low, dx, dz, uv);
             bindings.resize(rest.len(), Binding::rigid(joint));
         }
-        let points = rest.iter().map(|v| Vec3::new(v.x, v.y, v.z)).collect();
 
         // A track of turns about x at the joint's place, as (time, angle).
         let turns = |joint: u16, keys: &[(f32, f32)]| Track {
@@ -203,7 +233,7 @@ impl Figure {
             keys.push((0.8, keys[0].1));
             turns(joint, &keys)
         };
-        let clips = vec![
+        let clips = [
             Clip {
                 duration: 2.4,
                 looped: true,
@@ -264,19 +294,89 @@ impl Figure {
             },
         ];
         Self {
-            skeleton,
-            clips,
-            rest,
-            points,
-            bindings,
-            pose: Vec::new(),
-            scratch: Vec::new(),
-            skinned: Vec::new(),
+            joints,
+            clips: clips.map(Some),
+            parts: vec![ModelPart {
+                vertices: rest,
+                bindings,
+                texture: colors(),
+            }],
+            muzzle: None,
         }
     }
+}
 
-    /// The figure in the pose of `animator`, placed by `place`, as triangles into `out`.
-    pub(super) fn vertices(&mut self, animator: &Animator, place: Xform, out: &mut Vec<Vertex>) {
+impl Figure {
+    /// Takes a model over; `add` puts a texture into the scene and returns its id. Fails with
+    /// [`FIGURE`] if a part or the muzzle names a joint the model does not have or a part's
+    /// vertices and bindings differ in number, and like [`Skeleton::new`].
+    pub(super) fn new(
+        model: Model,
+        mut add: impl FnMut(Texture) -> i32,
+    ) -> Result<Self, Diagnostic> {
+        let joints = model.joints.len();
+        let known = |joint: u16| usize::from(joint) < joints;
+        let fits = model.parts.iter().all(|p| {
+            p.vertices.len() == p.bindings.len()
+                && p.bindings
+                    .iter()
+                    .all(|b| b.joints.iter().all(|&j| known(j)))
+        });
+        if !fits || !model.muzzle.is_none_or(known) {
+            return Err(Diagnostic::error(
+                FIGURE,
+                format!("a part or the muzzle does not fit the model's {joints} joints"),
+            ));
+        }
+        let skeleton = Skeleton::new(model.joints)?;
+        let mut pose = Vec::new();
+        skeleton.rest_pose(&mut pose);
+        for (i, joint) in skeleton.joints().iter().enumerate() {
+            if let Some(parent) = joint.parent {
+                pose[i] = pose[usize::from(parent)].then(pose[i]);
+            }
+        }
+        let still = Clip {
+            duration: 0.0,
+            looped: false,
+            tracks: Vec::new(),
+        };
+        Ok(Self {
+            muzzle: model.muzzle.map(|j| (j, pose[usize::from(j)].translation)),
+            skeleton,
+            clips: model
+                .clips
+                .into_iter()
+                .map(|c| c.unwrap_or_else(|| still.clone()))
+                .collect(),
+            parts: model
+                .parts
+                .into_iter()
+                .map(|p| Part {
+                    points: p
+                        .vertices
+                        .iter()
+                        .map(|v| Vec3::new(v.x, v.y, v.z))
+                        .collect(),
+                    rest: p.vertices,
+                    bindings: p.bindings,
+                    texture: add(p.texture),
+                })
+                .collect(),
+            pose,
+            scratch: Vec::new(),
+            skinned: Vec::new(),
+        })
+    }
+
+    /// The texture of each part.
+    pub(super) fn textures(&self) -> impl Iterator<Item = i32> + '_ {
+        self.parts.iter().map(|p| p.texture)
+    }
+
+    /// Takes the pose of `animator`, placed by `place`, for the calls of [`Figure::part`] that
+    /// follow. Returns where the gun's mouth is.
+    pub(super) fn pose(&mut self, animator: &Animator, place: Xform) -> Vec3 {
         animator.pose(
             &self.skeleton,
             &self.clips,
@@ -287,12 +387,21 @@ impl Figure {
         for joint in &mut self.pose {
             *joint = place.then(*joint);
         }
-        skin(&self.points, &self.bindings, &self.pose, &mut self.skinned);
+        match self.muzzle {
+            Some((joint, rest)) => self.pose[usize::from(joint)].apply(rest),
+            None => place.apply(MUZZLE),
+        }
+    }
+
+    /// Part `part` in the pose last taken, as triangles into `out`.
+    pub(super) fn part(&mut self, part: usize, out: &mut Vec<Vertex>) {
+        let p = &self.parts[part];
+        skin(&p.points, &p.bindings, &self.pose, &mut self.skinned);
         out.clear();
-        out.extend(self.rest.iter().zip(&self.skinned).map(|(v, p)| Vertex {
-            x: p.x,
-            y: p.y,
-            z: p.z,
+        out.extend(p.rest.iter().zip(&self.skinned).map(|(v, s)| Vertex {
+            x: s.x,
+            y: s.y,
+            z: s.z,
             ..*v
         }));
     }
