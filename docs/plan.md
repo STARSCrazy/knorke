@@ -976,7 +976,8 @@ Web-Recherche durch einen Subagenten, Quellen 2025–2026. **Nicht von mir einze
 
 | Funktion | Status in Knorke |
 |---|---|
-| Virtualisierte Geometrie, Schattenkarten, Nebel, Himmel, Grading, Bloom, Verdeckung, Ortho-Kamera | vorhanden |
+| Virtualisierte Geometrie, Schattenkarten, Nebel, Himmel, Grading, Bloom, Verdeckung | vorhanden |
+| Orthografische Kamera | offen im 3D-Renderer – Korrektur 2026-12-21: Die Projektion gibt es in `knorke-math`, `knorke-scene3d::Camera` kennt nur die Perspektive |
 | Materialien mit Rauheit und Metall | erledigt 2026-12-20 (3D-3 C7) |
 | Decals | vorbereitet – Einschussmarken im Schießstand sind Flächen über der Oberfläche, kein allgemeines Decal |
 | Partikel-Effekte | vorbereitet – Funken und Mündungsfeuer im Schießstand über `DrawItem::Particle` |
@@ -986,6 +987,8 @@ Web-Recherche durch einen Subagenten, Quellen 2025–2026. **Nicht von mir einze
 | Textur-Streaming, volumetrische Wolken | offen – erst bei einem Spiel, das es braucht |
 | Spiegelungen, einfaches indirektes Licht | erledigt 2026-12-21 für feste Szenen: Umgebungslicht aus drei Farben (3D-3 C8) und eine Sonde mit Bildern der Szene ([3D-3 C9](3d/3d-3-gpu-licht.md#c9-sonde)). Offen: Spiegelbild für Bewegtes (Spiegelung aus dem fertigen Bild, in Unreal und Unity „Screen Space Reflections“, oder ebene Spiegel) – erst wenn ein Spiel es braucht |
 | Lumen, Raytracing, Path Tracer, TSR, Substrate, Film-Rendering, Mobil-Renderer | verworfen – zu groß für den Nutzen im Pixel-Look |
+
+**Nachtrag 2026-12-21 (Primärquelle, 19 Unterseiten von Unreal 5.9 gelesen):** Die Übersichtsseite nennt fast nur Überschriften. Deshalb per Subagent gelesen und in eigenen Worten zusammengefasst: `features-and-properties-of-lights`, `shadowing`, `reflections-environment`, `global-illumination`, `environmental-light-with-fog-clouds-sky-and-atmosphere`, `light-types-and-their-mobility`, `post-process-effects`, `anti-aliasing-and-upscaling`, `rendering-components`, `physically-based-materials`, `unreal-engine-materials`, `forward-shading-renderer`, `optimizing-and-debugging-projects-for-realtime-rendering`, `visibility-and-occlusion-culling`, `creating-and-using-lods`, `fshadercache`, `mesh-distance-fields`, `virtual-texturing` und `texture-streaming` (jeweils `https://dev.epicgames.com/documentation/unreal-engine/<name>-in-unreal-engine`, die Material-Seite ohne den Zusatz). Die vollständige Arbeitsliste daraus steht in [17.20](#1720-grafik-arbeitsliste-aus-der-unreal-liste-2026-12-21). Befund für Knorke, weil auch Knorke vorwärts zeichnet: Unreals Forward-Renderer kann laut seiner Seite MSAA, mehrere gemischte Reflexionssonden mit Parallaxe-Korrektur, ebene Spiegel, Decals, Licht-Masken und Kapsel-Schatten, und er sortiert Lichter und Sonden in ein Raster. Er kann keine Verfahren aus dem fertigen Bild (SSR, SSAO, Kontaktschatten). Nicht gelesen sind die Unterseiten der einzelnen Effekte und die Karten zu Lumen, Nanite, Substrate, Path Tracer, Texturen, Skelett-Meshes, Niagara, Gelände, Lightmaps, Mobil, den Werkzeugen und der Grafik-Programmierung.
 
 **Unity-Übersicht (2026-12-21, Primärquelle, drei Handbuchseiten gelesen):** Per Subagent gelesen wurden der [Vergleich der Render-Pipelines](https://docs.unity.com/en-us/engine/6000.0/manual/render-pipelines/choose-a-render-pipeline/feature-comparison), die [Handbuch-Startseite](https://docs.unity.com/en-us/engine/6000.0/manual) und die [Animationsseite](https://docs.unity.com/en-us/engine/6000.0/manual/animation-section) von Unity 6. Die Seiten zu Grafik-Übersicht und Navigation lieferten 404. Navigation, LOD, ECS, Timeline und Werkzeuge sind deshalb nicht aus der Quelle belegt. Die Einordnung ist meine Einschätzung, keine Messung. Manuel hat noch nicht entschieden, was davon gebaut wird.
 
@@ -1230,3 +1233,77 @@ Befund 2026-12-15: Der Autopilot (`SYNDICATE_AUTOPLAY`, `docs/autoplay.md` in Sy
 - **Auswerten.** Zeit bis zur spielbaren Version, Aufwand einer identischen Regeländerung und Fehlersuche, Bauzeiten, stabile Figurenanzahl beim vereinbarten Tickbudget, neue Abhängigkeiten und zu pflegenden Code erfassen. Datum, Hardware, Toolchain, Browser, Messverfahren und Grenzen in [stand.md](stand.md) angeben. An einem zweiten Spiel prüfen, was sich unverändert übernehmen lässt und welche Anpassungen Zeit kosten.
 - **Entscheiden.** Für kleine Webspiele den direkten Weg wählen, wenn der gemeinsame Kern keinen Vorteil bringt. Einen dauerhaften Browser-Host nur bei belegtem Nutzen für ein konkretes Spiel und tragbarer Pflege per neuer ADR beschließen. Bei unklarem Ergebnis bleibt nativ der Standard.
 - **Ergebnis 2026-12-15** – Simulationsschritt im echten Browser bitgleich zu nativ, 1,5- bis 2-mal langsamer, 162 kB gzip, ohne Änderung am bestehenden Code. Vergleich an einer Ortschaft mit Tagesablauf ([stand.md](stand.md)): direkter Weg A etwa zehnmal schneller fertig bei einem Drittel des Codes, Laufzeit gleichwertig. **Entscheidung:** kleine Webspiele direkt bauen. Kein dauerhafter Browser-Host, keine neue ADR. Knorke im Browser nur, wenn ein konkretes Spiel bitgleiche Simulation mit nativ, Replay-Fehlersuche oder vorhandene Knorke-Module braucht; die Probe (`knorke-wasm-probe`) zeigt, dass der Weg dann offen ist. Nativ bleibt Standard. Offen: Prüfung an einem zweiten Spiel, sobald eines in Frage kommt.
+
+### 17.20 Grafik-Arbeitsliste aus der Unreal-Liste (2026-12-21)
+
+**Zweck (Manuel, 2026-12-21):** Alles aufschreiben, was aus Unreals Grafik-Liste sinnvoll in Knorke gehört, damit nichts vergessen wird und die Punkte der Reihe nach abgearbeitet werden. Quelle und gelesene Seiten stehen in [17.11](#1711-aktuell-diskutierte-und-erforschte-konzepte-recherche-2026-11-23). Einordnung, Reihenfolge und Aufwand sind meine Einschätzung, keine Messung. Die Reihenfolge entscheidet Manuel.
+
+**Regeln:** [17.19](#1719-arbeitsreihenfolge) bleibt der Einstieg bei offenem Auftrag. Nach [ADR 0040](adr/0040-spiele-zuerst.md) bekommt jeder Punkt vor dem Bau Abnehmer, Problem und Abnahmetest. Ist ein Punkt fertig, wandert er nach Abschnitt 16 und bekommt hier den Status „erledigt“ mit Datum.
+
+**Lesehilfe:** Aufwand klein ≈ ein Schritt wie das Umgebungslicht (3D-3 C8), mittel ≈ wie die Sonde (3D-3 C9), groß = mehrere solche Schritte. Abnehmer: S = Schießstand (`knorke-range`), W = Wizardry 7.
+
+**A – Empfohlene Reihenfolge:**
+
+| Nr | Funktion (Name bei Unreal) | Was es bringt | Abnehmer | Aufwand | Status |
+|---|---|---|---|---|---|
+| 1 | Dunkle Ecken (Ambient Occlusion) | Ecken, Fugen und Standflächen werden dunkler; Dinge wirken nicht mehr aufgeklebt | S, W | mittel | in Arbeit (3D-3 C10) |
+| 2 | Diagnose-Ansichten und Zähler (View Modes, Stat Commands, GPUDump Viewer) | Tiefe, Normalen, Detailstufen, Licht ohne Textur, Schattenkarten und Zwischenbilder eines Bildes als Datei; mehr Zähler je Bild; Auswahl-Kamera einfrieren. Agenten finden Bildfehler schneller | alle | klein bis mittel | offen |
+| 3 | Kegel-Licht (Spot Light) mit Schatten | Taschenlampe, Lampen, Scheinwerfer; eine Schattenkarte je Licht statt sechs | S, W | mittel | offen – heute Sonne und Punktlichter |
+| 4 | Decals (Decal Component) | Einschusslöcher, Blut und Schmutz auf beliebigen Flächen, auch über Kanten | S | mittel | vorbereitet – Marken im Schießstand sind einzelne Flächen |
+| 5 | Kantenglättung (FXAA, MSAA) | Treppenkanten verschwinden; im Pixel-Look aus. Erst FXAA als Nachbearbeitung, MSAA nur, wenn das nicht reicht | S | klein (FXAA), mittel (MSAA) | offen |
+| 6 | Höhennebel (Exponential Height Fog) | Nebel liegt am Boden und wird nach oben dünner | W, S | klein | offen – Entfernungsnebel ist da |
+| 7 | Pipelines vorab bauen (FShaderCache) | Kein langes erstes Bild und kein Ruckeln beim ersten Auftritt eines Effekts (Wizardry: erstes Bild 1,4 bis 1,8 s) | W, S | klein bis mittel | offen |
+| 8 | Lichtstrahlen (Light Shafts) | Sichtbare Strahlen der Sonne durch Lücken | W, S | klein bis mittel | offen |
+| 9 | Automatische Belichtung (Exposure) | Das Bild passt sich zwischen dunklem Raum und hellem Hof an; heute ein fester Wert in `knorke-post` | S, W | klein bis mittel | offen |
+| 10 | Linsen-Effekte (Film Grain, Chromatic Aberration, Dirt Mask, Lens Flare) | Filmkorn, Farbsäume, Schmutz auf der Linse, Linsenreflexe | S | je klein, Linsenreflexe mittel | offen – Vignette und CRT sind da |
+| 11 | Mehrere Sonden mit Überblenden (Reflection Capture Actors) | Jeder Raum bekommt sein eigenes Licht und Spiegelbild; Figuren nehmen das Licht ihres Ortes an | S | mittel | offen – eine Sonde je Szene ist da (3D-3 C9) |
+| 12 | Spiegelbild für Bewegtes (Screen Space Reflections, Planar Reflections) | Wachen und Scheiben spiegeln sich im Boden | S | mittel bis groß | offen |
+| 13 | Kaskaden-Schatten (Cascaded Shadow Maps) | Scharfe Schatten in der Nähe, Schatten auch weit weg; heute eine Karte um die Kamera | S | mittel | offen |
+| 14 | Licht-Masken (Light Functions, IES Light Profiles) | Muster im Licht: Fenstergitter, Kegel einer Taschenlampe, ziehende Wolkenschatten | S, W | klein bis mittel, nach Nr. 3 | offen |
+| 15 | Partikel ausbauen (Niagara) | Leuchtspuren und Bänder, Rauch, der Licht annimmt, sehr viele Teilchen auf der GPU | S | mittel | vorbereitet – Funken und Mündungsfeuer über `DrawItem::Particle`. Einzelheiten aus meinem Wissen, Unterseite nicht gelesen |
+| 16 | Weitere Material-Eingänge (Material Inputs, Bump Mapping) | Normal-Maps für feine Unebenheit ohne mehr Dreiecke; Flächen, die selbst leuchten (Lampen, Bildschirme) | S | mittel | offen – Rauheit und Metall sind da (3D-3 C7). Einzelheiten aus meinem Wissen, Unterseite nicht gelesen |
+
+**B – Später, erst wenn ein Spiel es braucht:**
+
+| Funktion (Name bei Unreal) | Was es bringt | Aufwand | Status |
+|---|---|---|---|
+| Tiefenunschärfe (Depth of Field) | Unscharfer Hinter- oder Vordergrund für Zwischenszenen, Menüs und Zielen | mittel | offen |
+| Bewegungsunschärfe (Motion Blur) | Verwischen bei schneller Bewegung; braucht ein Bild der Geschwindigkeiten | mittel bis groß | offen – im Pixel-Look fraglich |
+| Farb-Tabellen (Color Grading mit LUT) | Ein fertiger Farb-Look aus einer Tabelle statt einzelner Regler | klein | offen – Sättigung, Kontrast und Tönung sind da |
+| Eigene Bild-Effekte je Spiel (Post Process Materials) | Das Spiel hängt einen eigenen Schritt in die Nachbearbeitung | mittel | offen |
+| Dynamische Auflösung und Hochskalieren (Dynamic Resolution, Screen Percentage, TAAU, FSR, DLSS, XeSS) | Hält die Bildrate, indem kleiner gezeichnet und vergrößert wird | mittel bis groß | offen – festes Skalieren kann `knorke-post`; erst wenn ein Spiel die Bildrate nicht hält |
+| Bild in eine Textur (Scene Capture 2D) | Überwachungsmonitor, Spiegel, Karte: eine zweite Ansicht als Textur auf einer Fläche | mittel bis groß | offen – Flächen lesen Texturen heute aus dem Texel-Pool, nicht aus Bildern der GPU |
+| Text in der Welt (Text Render Component) | Schilder und Schadenszahlen im Raum | klein bis mittel | offen – `knorke-text` gibt es für 2D |
+| Viele gleiche Meshes (Instanced Static Mesh), Gras und Laub | Tausende Kopien billig | mittel | offen – Instanzen gibt es für virtualisierte Geometrie; erst bei einem Spiel im Freien |
+| Mesh entlang einer Kurve (Spline Mesh) | Rohre, Kabel, Wege | mittel | offen |
+| Kontaktschatten (Contact Shadows) | Feine Schatten genau an Berührstellen | mittel | offen – braucht die Tiefe schon beim Beleuchten; Unreals Forward-Renderer bietet es nicht |
+| Volumetrischer Nebel, lokale Nebel-Volumen (Volumetric Fog, Local Fog Volumes) | Licht wird im Nebel sichtbar; Nebel nur an einer Stelle | groß | offen |
+| Flächenlicht (Rect Light) | Weiches Licht aus Fenstern und Leuchtröhren | mittel bis groß | offen |
+| Licht-Kanäle (Lighting Channels) | Ein Licht trifft nur ausgewählte Dinge | klein | offen |
+| Viele Lichter (Licht-Raster des Forward-Renderers) | Mehr als 16 Punktlichter je Bild | mittel bis groß | offen – heute die 16 nächsten (`MAX_LIGHTS`) |
+| Gebackenes Licht (Lightmass, Volumetric Lightmaps) | Indirektes Licht einmal vorab rechnen, zur Laufzeit ohne Kosten | groß | offen – erst wenn Sonden nicht reichen |
+| Weniger zeichnen (Precomputed Visibility, Cull Distance Volumes, View Frustum) | Vorberechnete Sichtbarkeit für Innenräume, Sichtweite nach Größe, Sichtkegel-Test für Chunks und einfache Meshes (im Code nicht gefunden) | mittel | offen – steht für den Shooter schon in 3D-5 („Sichtbarkeit“); nur nach Messung |
+| Kapsel-Schatten (Capsule Shadows) | Sehr weicher Schatten unter Figuren ohne Schattenkarte | klein bis mittel | offen |
+| Skinning auf der GPU (Skeletal Mesh Rendering Paths) | Viele animierte Figuren gleichzeitig | mittel | offen – heute auf der CPU (Plan 17.4). Unterseite nicht gelesen |
+| Gelände (Landscape Materials) | Große Außenflächen mit gemischten Böden | groß | offen – erst bei einem Spiel im Freien |
+| Textur-Streaming, Virtual Texturing | Große Texturen nur dort laden, wo sie gebraucht werden | groß | offen – Knorkes Texturen sind klein |
+| Himmel aus Physik, HDR-Himmelsbild (Sky Atmosphere, HDRI Backdrop) | Himmel und Dunst nach Sonnenstand berechnet; Himmelsbild als Lichtquelle | mittel | offen – Verlauf, Himmelsbilder und Tageszeit-Licht sind da |
+| Lichtbrechung (Refraction) | Glas und Wasser verzerren, was dahinter liegt | mittel | offen |
+| Orthografische Kamera im 3D-Renderer (Orthographic Camera) | Ansicht ohne Fluchtpunkt für Karten und Iso-Spiele | klein bis mittel | offen |
+| GPU-Speicherübersicht (Render Resource Viewer) | Liste, welche Textur und welcher Puffer wie viel Speicher belegt | klein | offen |
+
+**C – Schon da** (Name bei Unreal in Klammern): virtualisierte Geometrie (Nanite) mit Tiefenpyramide gegen Verdecktes (Hierarchical Z-Buffer Occlusion); Schattenkarten für Sonne und Punktlichter, weich und gestippelt, neu gezeichnet nur bei Änderung (Shadow Mapping); Entfernungsnebel; Himmel als Verlauf und als ziehende Himmelsbilder, Tageszeit-Licht (Sun and Sky); Streulicht und Spiegelung aus Umgebung und Sonde (Sky Light, Reflection Capture, Ambient Cubemap); Rauheit und Metall (Physically Based Materials); Bloom, Belichtung von Hand, Tonemapping, Sättigung, Kontrast, Tönung, Vignette, CRT und Skalieren in `knorke-post` (Post Process Effects); Sprites, die zur Kamera zeigen (Billboard); Partikel von der CPU; Skelett-Animation; Glas, Alpha und additiv, sortiert und beleuchtet (Lit Translucency); Detailstufen für Texturen; Sichtweite (Distance Culling). Ohne Vorbild bei Unreal: Palette, Dither, Umrisse und Lichtstufen für den Pixel-Look. RenderDoc sollte von außen gehen, das ist nicht geprüft.
+
+**D – Nicht übernehmen (verworfen):**
+
+| Funktion bei Unreal | Grund |
+|---|---|
+| Lumen, Hardware-Raytracing (Schatten, Spiegelung, AO, Durchsichtiges, GI), Path Tracer, MegaLights, Screen Space Global Illumination | Zu groß für den Nutzen im Pixel-Look; indirektes Licht kommt aus Sonden |
+| Virtual Shadow Maps, Mesh Distance Fields (Distance Field Shadows und AO, Global Distance Field) | Zu groß; Kaskaden-Schatten (A 13) und dunkle Ecken (A 1) decken den Bedarf |
+| Substrate, Material-Editor (Instances, Functions, Layered Materials, Expressions, Analyzer) | Shader schreibt bei Knorke der Agent als Text; mehr Flächen-Modelle erst bei einem Spiel, das sie zeigt |
+| Temporal Super Resolution, Thin Geometry Detection | Braucht Bewegungsbilder und passt nicht zum Pixel-Look |
+| Volumetrische Wolken, Heterogeneous Volumes, Sparse Volume Textures | Zu groß; Wolken gehen als ziehende Himmelsbilder |
+| Detailstufen von Hand je Mesh (LODs), Hardware Occlusion Queries | Ersetzt durch virtualisierte Geometrie und Tiefenpyramide |
+| Physical Lighting Units, Large World Coordinates | Kein Spiel braucht echte Einheiten oder Welten über die Genauigkeit von `f32` hinaus |
+| Qualitäts-Stufen als Schalter der Engine (Scalability) | Optionen setzt das Spiel (`Options3d`); schneller ohne sichtbaren Unterschied wird fest eingebaut, ohne Schalter |
+| Movie Render Queue, Mobil-Renderer und Vorschau, VR-Funktionen (Round Robin Occlusion, Instanced Stereo), Neural Network Engine, Editor-Fenster (Light Mixer, UV Editor) | Kein Abnehmer |
