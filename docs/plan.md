@@ -977,6 +977,23 @@ Web-Recherche durch einen Subagenten, Quellen 2025–2026. **Nicht von mir einze
 | Textur-Streaming, volumetrische Wolken, Spiegelungen, einfaches indirektes Licht | offen – erst bei einem Spiel, das es braucht |
 | Lumen, Raytracing, Path Tracer, TSR, Substrate, Film-Rendering, Mobil-Renderer | verworfen – zu groß für den Nutzen im Pixel-Look |
 
+**Unity-Übersicht (2026-12-21, Primärquelle, drei Handbuchseiten gelesen):** Per Subagent gelesen wurden der [Vergleich der Render-Pipelines](https://docs.unity.com/en-us/engine/6000.0/manual/render-pipelines/choose-a-render-pipeline/feature-comparison), die [Handbuch-Startseite](https://docs.unity.com/en-us/engine/6000.0/manual) und die [Animationsseite](https://docs.unity.com/en-us/engine/6000.0/manual/animation-section) von Unity 6. Die Seiten zu Grafik-Übersicht und Navigation lieferten 404. Navigation, LOD, ECS, Timeline und Werkzeuge sind deshalb nicht aus der Quelle belegt. Die Einordnung ist meine Einschätzung, keine Messung. Manuel hat noch nicht entschieden, was davon gebaut wird.
+
+| Funktion in Unity | Status in Knorke |
+|---|---|
+| Animator mit Zustandsautomat und Überblenden, Übertragen von Animationen zwischen Figuren | offen – Plan 17.4; der Schießstand hat Figuren mit einem einzigen Bild |
+| Lichtsonden und Adaptive Probe Volumes (indirektes Licht für bewegte Figuren), gebackenes Licht | offen – Knorke hat nur direktes Licht plus Umgebungswert |
+| Reflexionssonden | offen – die Materialien (3D-3 C7) haben nichts, was sich in Metall spiegelt |
+| Decal-Projektor | vorbereitet – wie in der Unreal-Tabelle |
+| VFX Graph (Partikel auf der GPU) | vorbereitet – Partikel über `DrawItem::Particle`, auf der CPU erzeugt |
+| GPU Resident Drawer, GPU-Verdeckung, SRP Batcher | vorhanden in anderer Form (virtualisierte Geometrie, Tiefenpyramide) |
+| Kaskaden-Schatten, weiche Schatten | vorhanden mit einer Karte für die Sonne; Kaskaden offen |
+| Nachbearbeitung: Bloom, Grading, Tonemapping | vorhanden (`knorke-post`); SSAO, Tiefenunschärfe, Bewegungsunschärfe offen |
+| Hochskalieren (STP, FSR) und TAA | offen – erst bei einem Spiel, das die Bildrate nicht hält |
+| Gelände mit Bäumen und Details | offen – erst bei einem Spiel im Freien |
+| Rendering Debugger, GPU-Profiler | offen – wie „Diagnose-Ansichten“ oben |
+| Shader Graph, Raytracing, Path Tracing, Wasser-Simulation, volumetrische Wolken, DLSS | verworfen – zu groß für den Nutzen, Shader schreibt bei Knorke der Agent als Text |
+
 ### 17.12 Chiaro-Port nach Rust und Integration (vorgesehen 2026-11-23)
 
 Status: **erledigt** 2026-11-27 (Port abgeschlossen, C++-Chiaro archiviert, ADR 0014, 0015; ADR 0017 angenommen). Abschnitt archiviert: [`docs/archiv/17-12-chiaro-port.md`](archiv/17-12-chiaro-port.md); laufender Stand der Pakete in `docs/chiaro-port/ABLAUF.md`.
