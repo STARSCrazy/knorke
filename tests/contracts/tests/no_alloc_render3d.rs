@@ -9,7 +9,8 @@
 //! shadows have soft edges, and grid glass, an alpha blended mesh and billboard cast stippled
 //! shadows (C4). Fog, a sky gradient, sky tint and a colour grade are on (C5). The look pass
 //! (C6) quantizes to a palette with dither and draws outlines, so the scene draws into its own
-//! picture in two passes; a particle of the host's rides in the list.
+//! picture in two passes; a particle of the host's rides in the list. A probe taken once before
+//! (C9) lights every frame.
 //! Command buffer acquire and submit are the host's and stay outside.
 //!
 //! Needs the feature `gpu` of this crate, a Vulkan device and the shader pack of
@@ -33,7 +34,7 @@ use knorke_render::{
     BLEND_ADD, BLEND_ALPHA, BLEND_NONE, Camera, DrawItem, DrawList, GridMap, Mesh, MeshDraw,
     Palette, SPRITE_BILLBOARD, Scene3d, SceneGrid, Sprite, Texture, Vec3, Vertex,
 };
-use knorke_render3d::{Fog, Frame3d, Options3d, Outlines, Renderer3d};
+use knorke_render3d::{Fog, Frame3d, Options3d, Outlines, Probe, Renderer3d};
 
 #[global_allocator]
 static GLOBAL: Counting = Counting;
@@ -183,6 +184,21 @@ fn steady_state_render3d_allocates_nothing() {
             position: Vec3::new(6.0, 0.5, 9.0),
             ..Camera::default()
         };
+        // the probe's pictures are the host's to take, once; the frames only read them
+        let mut cmd = CommandBuffer::acquire(gpu.device()).unwrap();
+        let around = Frame3d {
+            scene: &scene,
+            list: &list,
+            view: View::new(&cam, 64, 48, 0.0),
+            time: 0.0,
+            options: Options3d {
+                lighting: true,
+                ..Options3d::default()
+            },
+            palette: None,
+        };
+        r.take_probe(&mut cmd, &around, 16).unwrap();
+        cmd.submit_and_wait().unwrap();
         let mut time = 0.0;
         let mut frames = |n: u32| -> u64 {
             let mut counted = 0;
@@ -220,6 +236,10 @@ fn steady_state_render3d_allocates_nothing() {
                         quantize: true,
                         dither: true,
                         outlines: Some(Outlines::default()),
+                        probe: Some(Probe {
+                            room: None,
+                            strength: 1.0,
+                        }),
                         ..Options3d::default()
                     },
                     palette: Some(&palette),

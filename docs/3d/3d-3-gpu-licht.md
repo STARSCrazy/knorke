@@ -1,6 +1,6 @@
 # Schritt 3D-3: GPU-Licht in `knorke-render3d`
 
-Stand: 2026-12-18 (E1–E5 entschieden nach den Empfehlungen, Manuel 2026-12-18; ADR 0021 Schnitt 3D-3; C0 bis C6 erledigt, volle Abnahme 2026-12-18; C7 Materialien nachgezogen 2026-12-20, C8 Umgebungslicht 2026-12-21) · Bezug: ADR 0021, ADR 0013, ADR 0014, ADR 0002, `docs/3d/3d-2-gpu-raster.md`, Plan 17.14
+Stand: 2026-12-18 (E1–E5 entschieden nach den Empfehlungen, Manuel 2026-12-18; ADR 0021 Schnitt 3D-3; C0 bis C6 erledigt, volle Abnahme 2026-12-18; C7 Materialien nachgezogen 2026-12-20, C8 Umgebungslicht und C9 Sonde 2026-12-21) · Bezug: ADR 0021, ADR 0013, ADR 0014, ADR 0002, `docs/3d/3d-2-gpu-raster.md`, Plan 17.14
 
 ## Befunde
 
@@ -334,6 +334,40 @@ Stand 2026-12-21. Manuel hat nach der Skelett-Animation besseres Licht gewählt 
 - **Aus:** Ohne Angabe rechnet der Shader wie bisher. `gpu_scene3d_material.rs` prüft, dass das Bild dann Bit für Bit gleich bleibt.
 - **Test** `the_environment_lights_and_mirrors` (RX 6700 XT, Vulkan und D3D12): Der Boden wird vom Himmel hell und von der Bodenfarbe nicht. Ein glatter Boden spiegelt den Himmel, in der Ferne mehr als doppelt so stark wie nah am Auge. Beide Backends im Budget `LIT3D`.
 - **Grenzen:** Die Farben hängen nicht vom Ort ab. Ein Raum spiegelt denselben Himmel wie ein Hof, deshalb ist es nur für offene Szenen gedacht. Gespiegelt werden nur die drei Farben, keine Wände und Figuren. Verdeckung in Ecken (SSAO) fehlt. Partikel nehmen weiter den festen Umgebungswert. Nur GPU.
-- **Nächster Schritt** dafür sind Sonden: ein Rundum-Bild der Szene an einem Punkt, das Streulicht und Spiegelung liefert. `knorke-gpu` kann heute weder Würfel-Texturen noch Detailstufen einer Textur, und der Renderer zeichnet nur eine Ansicht je Bild. Beides wäre vorher zu bauen ([Plan 17.11](../plan.md#1711-aktuell-diskutierte-und-erforschte-konzepte-recherche-2026-11-23)).
+- **Nächster Schritt** dafür war die Sonde: ein Rundum-Bild der Szene an einem Punkt, das Streulicht und Spiegelung liefert. Gebaut als C9, ohne Würfel-Texturen und Detailstufen in `knorke-gpu`.
+
+### C9 Sonde
+
+Stand 2026-12-21. Manuel hat nach dem Umgebungslicht echte Spiegelungen und Licht aus der Szene gewählt (Sonden, Vorbild Unity).
+
+- **Aufnahme:** `Renderer3d::take_probe(cmd, &frame, size)` zeichnet Szene und Liste des Frames sechsmal rund um sein Auge, je 90° breit und `size` Texel groß (Zweierpotenz bis 512). Gezeichnet wird wie jedes Bild, nur ohne Grading, Palette und Konturen. Die Aufnahme liegt im geliehenen Command Buffer und liest nichts zurück (ADR 0002). Eine neue Aufnahme ersetzt die alte.
+- **Angabe:** `Options3d::probe = Some(Probe { room, strength })`. Vor der ersten Aufnahme ändert die Angabe nichts.
+- **Streulicht:** Eine matte Fläche bekommt statt Grundwert oder Umgebungslicht das Licht der sechs Bilder: 55,4 % von der Seite, auf die sie schaut, und je 11,15 % von den vier Seiten daneben (`ProbeAround`). Das sind die Anteile, die eine Fläche in der Mitte eines Würfels von seinen Seiten erhält.
+- **Spiegelung:** Eine Textur mit `Surface` spiegelt die Bilder (`ProbeAlong`). Glatt spiegelt scharf, rau verwaschen: Die Tabelle hält jedes Bild in allen halbierten Größen bis 1×1, die Rauheit wählt die Größe (Kurve wie in Unity). Zwischen den vier nächsten Texeln und zwischen zwei Größen wird gemischt, auch über die Kanten der sechs Bilder hinweg, damit keine Naht entsteht.
+- **Raum:** `room` nennt den Quader, auf dem die Bilder liegen, meist Wände, Boden und Decke. Der Shader verfolgt den gespiegelten Strahl bis zu diesem Quader und schlägt in der Richtung vom Aufnahmeort zum Treffpunkt nach (`ProbeDir`). So steht das Spiegelbild einer Wand dort, wo die Wand ist, egal wo der Spiegel liegt. Ohne `room` gilt die Szene als weit weg. Das stimmt dann nur nahe am Aufnahmeort.
+- **Weg zur GPU:** `knorke-gpu` kann weder Würfel-Texturen noch Detailstufen, und die Flächenshader tasten keine Textur ab, sie lesen Storage-Buffer. Die Sonde ist deshalb ein weiterer Buffer. Die sechs Bilder werden in einen Streifen kopiert. Ein Compute-Pass (`scene3d_probe.comp`) packt ihn in die Tabelle: je Texel 10 Bit je Kanal (Wurzel der linearen Farbe), am Ende sechs Einträge mit dem Streulicht je Seite. Dazu kommen drei Zeilen in der Licht-Uniform. Neu in `knorke-gpu` ist nur `Storage::computed` (Compute schreibt, Grafik liest).
+- **Aus:** Ohne Angabe rechnet der Shader wie bisher. Der Test prüft, dass das Bild dann Bit für Bit gleich bleibt. Die Goldens und der CPU-Vergleich bleiben im Budget `LIT3D`.
+- **Test** `gpu_scene3d_probe.rs` (RX 6700 XT, Vulkan und D3D12): Würfelraum mit vierfarbigen Wänden. Der matte Boden hat die Farbe aus der Formel (±3 von 255). Ein Spiegelboden zeigt das Bild einer Kamera unter dem Boden (mittlere Abweichung höchstens 12 von 255; die seitenverkehrte Gegenprobe ist mehr als sechsmal schlechter). Ein rauer Boden zeigt weniger als ein Drittel der Farbunterschiede des Spiegelbodens und keine Kanten. Eine zweite Aufnahme ersetzt die erste. Aufnahme und Bild in einem Command Buffer ergeben dasselbe wie in zwei. Eine falsche Größe meldet `knorke.render3d.probe.size`. Beide Backends liegen in `LIT3D`. Bilder mit `KNORKE_SAVE=1`. Der Vertragstest `no_alloc_render3d` zeichnet seine Bilder jetzt mit Sonde und alloziert weiter nichts. `gpu_range` prüft, dass der Boden des Schießstands vor der Mauer die Mauer und nah am Spieler den Himmel spiegelt.
+- **Messung** (RX 6700 XT, Windows 11, 2026-12-21, Release): Schießstand mit Sonde 256, Blick vom Start leicht nach unten, 2000 Bilder abwechselnd mit und ohne Sonde, je Bild `submit_and_wait`. Die Zahl ist der Median der Zeit von der Abgabe bis die GPU fertig ist, aus zwei Läufen. Das Aufzeichnen auf der CPU bleibt gleich (0,4 bis 0,6 ms in 1920×1080).
+
+  | | ohne Sonde | mit Sonde | Aufschlag |
+  |---|---|---|---|
+  | Vulkan 1920×1080 | 1,20 / 1,59 ms | 1,34 / 1,77 ms | 11 % |
+  | Vulkan 3840×2160 | 2,68 / 2,72 ms | 3,15 / 3,21 ms | 18 % |
+  | D3D12 1920×1080 | 1,10 / 1,11 ms | 1,22 / 1,24 ms | 11 bis 12 % |
+  | D3D12 3840×2160 | 2,51 / 2,61 ms | 2,99 / 3,10 ms | 19 % |
+
+  Die erste Fassung kostete in derselben Messung 15 bis 39 % (bei anderer Last auf dem Rechner, deshalb nur das Verhältnis). Zwei Änderungen ohne sichtbaren Unterschied haben das gesenkt: Liegen alle vier Texel in einem Bild, entfällt der Weg über die Nachbarbilder. Und das Streulicht je Seite steht fertig in der Tabelle, statt je Pixel aus sechs Texeln gerechnet zu werden. Die Aufnahme selbst kostet einmalig 13 bis 21 ms über einem normalen Bild. Bei dieser einen Messung lief nebenher ein Spiel auf dem Rechner, der Wert ist deshalb eher zu hoch.
+- **Grenzen:**
+  - Es gibt eine Sonde je Renderer, sie gilt für die ganze Szene. Mehrere Räume brauchen mehrere Sonden.
+  - Was im Raum steht und nicht auf dem Quader liegt (Säulen, Tafeln), spiegelt sich versetzt.
+  - Was sich bewegt, gehört nicht in die Aufnahme. Es hat dann kein Spiegelbild.
+  - Die Bilder werden auf 1 geklemmt (kein HDR). Eine sehr helle Lampe spiegelt nicht heller als Weiß.
+  - Die Schärfe hängt an der Bildgröße: Dieselbe Rauheit spiegelt mit 256 Texeln schärfer als mit 128.
+  - Billboards und Backdrop-Layer werden je Ansicht gezeichnet und können an den Kanten der sechs Bilder brechen. Der Himmelsverlauf nicht.
+  - Raue Flächen nehmen am Wandfuß etwas Bodenfarbe mit, weil die groben Größen weit mitteln.
+  - Virtualisierte Geometrie erscheint mit den Seiten, die bei der Aufnahme geladen sind. Der Schießstand nimmt im ersten Bild auf, also mit den groben. Ein Vergleich mit einer Aufnahme nach 240 Bildern mit Rundumblick zeigte im Spiegelbild keinen Unterschied, der auffällt (eigener Augenschein an vergrößerten Ausschnitten, kein Test).
+  - Jede Aufnahme zeichnet die Schattenkarte der Sonne neu. Partikel nehmen weiter den festen Umgebungswert. Nur GPU. Die C-Schnittstelle reicht die Angabe nicht durch.
+- **Nächste Schritte** stehen in [Plan 17.11](../plan.md#1711-aktuell-diskutierte-und-erforschte-konzepte-recherche-2026-11-23): ein Spiegelbild für Bewegtes (Spiegelung aus dem fertigen Bild oder ebene Spiegel), mehrere Sonden mit Überblenden, dunkle Ecken (SSAO).
 
 **Volle Abnahme** (RX 6700 XT, Windows 11, 2026-12-18): `xtask shaders`, `fmt`, `deps` und `standalone` grün. `clippy --all-features` lief durch, meldete aber 5 Warnungen in `knorke-stealth` (aus `c3f1306`, nicht aus 3D-3); behoben am selben Tag mit dem GPU-Bild für Wizardry. `test --all-features` mit `KNORKE_REQUIRE_GPU=1` in Debug und Release je 2157 Tests, `--no-default-features` 1919 Tests. Ein Test fiel in allen drei Läufen aus: `reflection_counts_match_the_shader_contracts` in `knorke-gpu` kannte die Licht-Eingänge der 3D-Shader noch nicht (Schattenkarten, Look-Pass, Licht- und Look-Uniforms). Er prüft nur mit frischen Shader-Paketen und fiel deshalb in den Schritt-Prüfungen nicht auf. Er ist nachgezogen und grün, alle übrigen Tests liefen grün. Dauer: Debug 25 min, Release 44 min, ohne Features 13 min.

@@ -6,9 +6,12 @@
 // (C5, SurfaceColor) needs scene3d_look.hlsli included first. Materials (C7, no CPU counterpart) need
 // scene3d_texel.hlsli: a texture with a surface adds a specular term (Specular, AmbientSpecular). An environment
 // (Environment of light.rs, no CPU counterpart either) takes the place of the ambient light: EnvAround for the
-// diffuse light, EnvAlong for what a surface mirrors.
+// diffuse light, EnvAlong for what a surface mirrors. A probe (Probe of light.rs, renderer/probe.rs) takes the place
+// of both with pictures of the scene itself: ProbeAround and ProbeAlong.
 #ifndef KNORKE_SCENE3D_LIGHT_HLSLI
 #define KNORKE_SCENE3D_LIGHT_HLSLI
+
+#include "storage.hlsli"
 
 #define MAX_LIGHTS 16
 
@@ -33,6 +36,9 @@ cbuffer Light : register(b1, space3)
     float4 EnvZenith;    // linear rgb times strength; w: 1 = environment on
     float4 EnvHorizon;   // linear rgb times strength
     float4 EnvGround;    // linear rgb times strength
+    float4 ProbeAt;      // where the probe was taken; w: its strength, 0 = no probe
+    float4 ProbeMin;     // lower corner of the box its pictures lie on; w: texels a side of a face on level 0
+    float4 ProbeMax;     // upper corner (not above the lower one: no box); w: levels
     float4 Points[2 * MAX_LIGHTS]; // per light: position, radius; colour times flickered strength, cube atlas row + 1
 };
 
@@ -41,6 +47,15 @@ Texture2D<float> SunShadowMap : register(t0, space2);
 // The cube atlas (R32F): per shadowing point light a row of its six faces, +x -x +y -y +z -z, linear depth along
 // each face's axis.
 Texture2D<float> CubeShadowMap : register(t1, space2);
+
+// The probe's table (scene3d_probe.comp.hlsl): the scene around ProbeAt as six pictures, +x -x +y -y +z -z, level
+// after level of half the size down to one texel a face, then per side the light of a matte surface facing it.
+// After the texel pool's three buffers.
+struct ProbeTexel
+{
+    uint t; // 10 bits per channel of the square root of the linear colour, r lowest
+};
+STORAGE_BUFFER(ProbeTexel, Probe, t5, space2);
 
 // Vec3::dot, left to right.
 float Dot3(float3 a, float3 b)
@@ -344,6 +359,140 @@ float3 EnvAround(float3 n)
     return lerp(EnvGround.rgb, sky, 0.5 * n.y + 0.5);
 }
 
+// The views the probe's pictures were taken with (renderer/probe.rs FACES): forward, right and up of each face.
+static const float3 ProbeForward[6] = {
+    float3(1.0, 0.0, 0.0), float3(-1.0, 0.0, 0.0), float3(0.0, 1.0, 0.0),
+    float3(0.0, -1.0, 0.0), float3(0.0, 0.0, 1.0), float3(0.0, 0.0, -1.0)
+};
+static const float3 ProbeRight[6] = {
+    float3(0.0, 0.0, 1.0), float3(0.0, 0.0, -1.0), float3(1.0, 0.0, 0.0),
+    float3(1.0, 0.0, 0.0), float3(-1.0, 0.0, 0.0), float3(1.0, 0.0, 0.0)
+};
+static const float3 ProbeUp[6] = {
+    float3(0.0, 1.0, 0.0), float3(0.0, 1.0, 0.0), float3(0.0, 0.0, 1.0),
+    float3(0.0, 0.0, -1.0), float3(0.0, 1.0, 0.0), float3(0.0, 1.0, 0.0)
+};
+
+// The face of the probe direction d (any length) runs through.
+uint ProbeFace(float3 d)
+{
+    float3 a = abs(d);
+    if (a.x >= a.y && a.x >= a.z) {
+        return d.x > 0.0 ? 0u : 1u;
+    }
+    if (a.y >= a.z) {
+        return d.y > 0.0 ? 2u : 3u;
+    }
+    return d.z > 0.0 ? 4u : 5u;
+}
+
+// Where d crosses `face` (its own), in texels of a level with n a side from the picture's top left corner: the pixel
+// of the face's view, right of and below its centre, as SurfaceLight turns a pixel into a ray.
+float2 ProbeSpot(float3 d, uint face, float n)
+{
+    float depth = max(Dot3(d, ProbeForward[face]), 1e-20);
+    return (float2(Dot3(d, ProbeRight[face]), -Dot3(d, ProbeUp[face])) * (0.5 / depth) + 0.5) * n;
+}
+
+// Entry k of the probe's table as linear colour.
+float3 ProbeColor(uint k)
+{
+    uint t = STORAGE_LOAD(ProbeTexel, Probe, k).t;
+    float3 c = float3(float(t & 1023u), float((t >> 10u) & 1023u), float((t >> 20u) & 1023u)) * (1.0 / 1023.0);
+    return c * c;
+}
+
+// The probe's picture along d on one level: the four texels around the spot, mixed. A texel beyond an edge of the
+// face is the neighbouring face's, so the pictures join without a seam; beyond a corner there is none (three faces
+// meet there) and the other three share its part.
+float3 ProbeLevel(float3 d, uint level)
+{
+    uint face = ProbeFace(d);
+    uint whole = uint(ProbeMin.w);
+    int n = int(whole >> level);
+    // the levels before this one hold 6 * (whole^2 + (whole/2)^2 + ...) texels; a level goes face after face, row
+    // after row
+    uint first = 8u * (whole * whole - uint(n * n));
+    float2 t = ProbeSpot(d, face, float(n)) - 0.5;
+    float2 f = floor(t);
+    float2 w = t - f;
+    int2 p = int2(f);
+    if (p.x >= 0 && p.y >= 0 && p.x < n - 1 && p.y < n - 1) {
+        // all four in this face, as nearly always
+        uint k = first + uint((int(face) * n + p.y) * n + p.x);
+        float3 top = lerp(ProbeColor(k), ProbeColor(k + 1u), w.x);
+        float3 bottom = lerp(ProbeColor(k + uint(n)), ProbeColor(k + uint(n) + 1u), w.x);
+        return lerp(top, bottom, w.y);
+    }
+    float3 sum = float3(0.0, 0.0, 0.0);
+    float total = 0.0;
+    for (int c = 0; c < 4; c++) {
+        float2 corner = float2(float(c & 1), float(c >> 1));
+        int2 q = p + int2(c & 1, c >> 1);
+        bool beyondX = q.x < 0 || q.x >= n;
+        bool beyondY = q.y < 0 || q.y >= n;
+        if (beyondX && beyondY) {
+            continue;
+        }
+        float2 part = lerp(1.0 - w, w, corner);
+        uint from = face;
+        if (beyondX || beyondY) {
+            // through the texel's centre, which lies on the plane of this face beside it
+            float2 s = (float2(q) + 0.5) * (2.0 / float(n)) - 1.0;
+            float3 through = ProbeForward[face] + ProbeRight[face] * s.x - ProbeUp[face] * s.y;
+            from = ProbeFace(through);
+            q = clamp(int2(floor(ProbeSpot(through, from, float(n)))), 0, n - 1);
+        }
+        sum += ProbeColor(first + uint((int(from) * n + q.y) * n + q.x)) * (part.x * part.y);
+        total += part.x * part.y;
+    }
+    return sum / total;
+}
+
+// What a surface of roughness `rough` mirrors of the probe along d: the rougher, the higher the level and the wider
+// the blur (the curve is Unity's for a chain of halved levels).
+float3 ProbeAlong(float3 d, float rough)
+{
+    float last = ProbeMax.w - 1.0;
+    float level = rough * (1.7 - 0.7 * rough) * last;
+    uint l0 = min(uint(level), uint(last));
+    uint l1 = min(l0 + 1u, uint(last));
+    return lerp(ProbeLevel(d, l0), ProbeLevel(d, l1), saturate(level - float(l0))) * ProbeAt.w;
+}
+
+// The probe's light on a matte surface facing unit direction n: the table ends with that light for the six sides
+// (scene3d_probe.comp.hlsl), and the squares of n mix the three sides the surface faces.
+float3 ProbeAround(float3 n)
+{
+    uint whole = uint(ProbeMin.w);
+    uint first = 8u * whole * whole - 2u;
+    float3 w = n * n;
+    float3 c = ProbeColor(first + (n.x > 0.0 ? 0u : 1u)) * w.x
+        + ProbeColor(first + (n.y > 0.0 ? 2u : 3u)) * w.y
+        + ProbeColor(first + (n.z > 0.0 ? 4u : 5u)) * w.z;
+    return c * ProbeAt.w;
+}
+
+// Where to look the probe up for a ray from `pos` along unit direction r: towards the point where the ray leaves
+// the probe's box, seen from where the probe was taken. So the mirror image of a wall on the box sits where the
+// wall is, wherever the mirror is. A surface on a wall of the box or beyond it mirrors as the nearest point of the
+// box. Without a box r itself: the scene is far away.
+float3 ProbeDir(float3 pos, float3 r)
+{
+    float3 lo = ProbeMin.xyz;
+    float3 hi = ProbeMax.xyz;
+    if (any(hi <= lo)) {
+        return r;
+    }
+    float3 from = clamp(pos, lo, hi);
+    float3 wall = float3(r.x > 0.0 ? hi.x : lo.x, r.y > 0.0 ? hi.y : lo.y, r.z > 0.0 ? hi.z : lo.z);
+    float3 t = float3(
+        abs(r.x) > 1e-6 ? (wall.x - from.x) / r.x : 3.0e38,
+        abs(r.y) > 1e-6 ? (wall.y - from.y) / r.y : 3.0e38,
+        abs(r.z) > 1e-6 ? (wall.z - from.z) / r.z : 3.0e38);
+    return from + r * min(t.x, min(t.y, t.z)) - ProbeAt.xyz;
+}
+
 // The light factor of a lit surface pixel (SV_Position `position`), with its front normal (xyz, w = 1 billboard), a
 // billboard's axis and the draw light. With rough > 0 `spec` takes the mirrored light of a surface with reflectance
 // f0 (stepped and clamped like the factor, to add to the colour); else 0.
@@ -364,8 +513,11 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
         n = -n;
     }
     bool env = EnvZenith.w != 0.0;
+    bool probe = ProbeAt.w != 0.0;
     precise float3 l = Ambient.rgb;
-    if (env) {
+    if (probe) {
+        l = ProbeAround(n);
+    } else if (env) {
         l = EnvAround(n);
     }
     float3 v = float3(0.0, 0.0, 0.0);
@@ -374,7 +526,9 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
         v = Normalized(LightEye.xyz - pos);
         float ndv = Dot3(n, v);
         float3 around = Ambient.rgb;
-        if (env) {
+        if (probe) {
+            around = ProbeAlong(ProbeDir(pos, n * (2.0 * ndv) - v), rough);
+        } else if (env) {
             // the mirrored view direction; a rough surface gathers light from all around it
             float3 r = n * (2.0 * ndv) - v;
             around = lerp(EnvAlong(r), EnvAround(r), rough);

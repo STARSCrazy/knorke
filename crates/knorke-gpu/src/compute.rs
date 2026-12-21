@@ -33,6 +33,17 @@ impl<'d> Storage<'d> {
             ),
         )
     }
+    /// A table a compute pass writes whole and graphics programs read.
+    pub fn computed(gpu: Gpu<'d>, bytes: u32) -> Result<Self, Diagnostic> {
+        Self::new(
+            gpu,
+            bytes,
+            SDL_GPUBufferUsageFlags(
+                SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE.0
+                    | SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ.0,
+            ),
+        )
+    }
     /// Tightly packed, compute-generated indexed draw commands.
     pub fn indirect(gpu: Gpu<'d>, count: u32) -> Result<Self, Diagnostic> {
         Self::new(

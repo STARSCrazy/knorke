@@ -38,6 +38,7 @@ use std::hash::{Hash, Hasher};
 
 #[cfg(feature = "virtual-geometry")]
 mod occlusion;
+mod probe;
 #[cfg(feature = "virtual-geometry")]
 pub(crate) mod stream;
 
@@ -93,6 +94,8 @@ pub const RENDER3D_INVALID_TARGET: DiagnosticCode =
 /// `record` without a successful `prepare`, or a resource of the frame is gone.
 pub const RENDER3D_NOT_PREPARED: DiagnosticCode =
     DiagnosticCode::new("knorke.render3d.frame.not_prepared");
+/// `take_probe` got a picture size that is no power of two or too large.
+pub const RENDER3D_PROBE_SIZE: DiagnosticCode = DiagnosticCode::new("knorke.render3d.probe.size");
 /// A grid's quad cache is older than its map: `Scene3d::prepare` was not called after a change.
 pub const RENDER3D_STALE_GRID: DiagnosticCode = DiagnosticCode::new("knorke.render3d.grid.stale");
 
@@ -331,6 +334,9 @@ pub struct Options3d {
     /// With `lighting`: light from sky, horizon and ground in place of the ambient light, and
     /// their mirror image on textures with a surface. `None` = the ambient light, as the CPU.
     pub environment: Option<crate::light::Environment>,
+    /// With `lighting`: light from the pictures [`Renderer3d::take_probe`] took of the scene,
+    /// in place of ambient light and environment. `None`, or no pictures taken yet = without.
+    pub probe: Option<crate::light::Probe>,
     /// Light steps (toon look); 0 = smooth light.
     pub light_levels: u32,
     /// Sun shadow map size in texels (the CPU's `shadow_res`).
@@ -398,6 +404,7 @@ impl Default for Options3d {
             dither_strength: 24.0,
             outlines: None,
             environment: None,
+            probe: None,
         }
     }
 }
@@ -851,6 +858,8 @@ pub struct Renderer3d<'d> {
     palette_colors: Vec<[u8; 3]>,
     palette_bytes: Vec<u8>,
     palette_pending: bool,
+    /// The probe's pictures and table, from the first `take_probe` on.
+    probe: Option<Box<probe::ProbeMaps<'d>>>,
 }
 
 impl<'d> Renderer3d<'d> {
@@ -946,6 +955,7 @@ impl<'d> Renderer3d<'d> {
             palette_colors: Vec::new(),
             palette_bytes: Vec::new(),
             palette_pending: false,
+            probe: None,
         })
     }
 
@@ -1032,6 +1042,11 @@ impl<'d> Renderer3d<'d> {
         light.set_soft(o.shadow_soft, o.point_shadow_soft);
         if let Some(environment) = o.environment.filter(|_| o.lighting) {
             light.set_environment(&environment);
+        }
+        if let Some(p) = o.probe.filter(|_| o.lighting)
+            && let Some((at, size)) = self.probe.as_ref().and_then(|maps| maps.taken())
+        {
+            light.set_probe(&p, at, size);
         }
         self.light = light.uniform;
         // with lighting the sky tint multiplies the background (and backdrops with BACKDROP_TINT)
@@ -2235,11 +2250,16 @@ impl<'d> Renderer3d<'d> {
             self.draws.len()
         };
         let view = bytemuck::bytes_of(&self.view);
-        let fragment = [
+        let srgb = self.srgb.buffer()?;
+        // the lit programs bind the probe's table after the pool; without one any buffer does
+        let probe = self.probe.as_ref().and_then(|maps| maps.table());
+        let lit = [
             self.infos.buffer()?,
             self.texels.buffer()?,
-            self.srgb.buffer()?,
+            srgb,
+            probe.unwrap_or(srgb),
         ];
+        let fragment = &lit[..3];
         let materials = self.materials.buffer()?;
         let light: &[u8] = bytemuck::cast_slice(&self.light[..]);
         let look: &[u8] = bytemuck::cast_slice(&self.look[..]);
@@ -2302,9 +2322,10 @@ impl<'d> Renderer3d<'d> {
                 };
                 let surface: [[f32; 4]; 2] = [*blend, self.lod];
                 let surface = [bytemuck::cast_slice(&surface), light, look];
-                let (blend, textures): (&[&[u8]], &[TextureRef<'_>]) = match source {
-                    Source::Particles => (&surface[2..], &[]),
-                    _ => (&surface, &shadow_map),
+                type Fragment<'a> = (&'a [&'a [u8]], &'a [TextureRef<'a>], &'a [BufferRef<'a>]);
+                let (blend, textures, buffers): Fragment<'_> = match source {
+                    Source::Particles => (&surface[2..], &[], fragment),
+                    _ => (&surface, &shadow_map, &lit),
                 };
                 pass.bind_program(
                     pipeline(program)?,
@@ -2316,7 +2337,7 @@ impl<'d> Renderer3d<'d> {
                         },
                         fragment: StageBindings {
                             storage_textures: textures,
-                            storage_buffers: &fragment,
+                            storage_buffers: buffers,
                             uniforms: blend,
                             ..Default::default()
                         },
@@ -2336,7 +2357,7 @@ impl<'d> Renderer3d<'d> {
                             ..Default::default()
                         },
                         fragment: StageBindings {
-                            storage_buffers: &fragment,
+                            storage_buffers: fragment,
                             uniforms: &[look],
                             ..Default::default()
                         },
@@ -2407,7 +2428,7 @@ impl<'d> Renderer3d<'d> {
                         },
                         fragment: StageBindings {
                             storage_textures: &shadow_map,
-                            storage_buffers: &fragment,
+                            storage_buffers: &lit,
                             uniforms: &[bytemuck::bytes_of(&self.lod), light, look],
                             ..Default::default()
                         },

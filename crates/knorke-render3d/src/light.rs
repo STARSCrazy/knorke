@@ -16,9 +16,11 @@ use crate::shadow::sun_rows;
 use crate::view::ViewUniform;
 
 /// Rows of [`LightUniform`] before the point lights.
-const HEAD: usize = 17;
+const HEAD: usize = 20;
 /// Row of the environment's zenith; horizon and ground follow.
 const ENVIRONMENT: usize = 14;
+/// Row of the probe's place; the corners of its room follow.
+const PROBE: usize = 17;
 
 /// Fragment uniform of the lit surface programs (`scene3d_light.hlsli`), `float4` rows: eye,
 /// right, up, forward, projection (as [`ViewUniform`], for the world position of a pixel);
@@ -29,7 +31,9 @@ const ENVIRONMENT: usize = 14;
 /// texels, cube face size in texels), its depth axis is the sun direction; (the sun direction
 /// normalized once more, the axis of the soft pattern as the CPU's `soft_shadow` takes it, sun
 /// soft width); the environment's zenith (colour times strength, w = 1 environment on),
-/// horizon and ground; per point light (position, radius) and (colour times flickered strength, cube
+/// horizon and ground; where the probe's pictures were taken (w = its strength, 0 = no probe),
+/// the lower corner of its room (w = texels a side of a picture) and the upper (w = levels of
+/// its table); per point light (position, radius) and (colour times flickered strength, cube
 /// atlas row + 1 or 0 = no shadow).
 pub type LightUniform = [[f32; 4]; HEAD + 2 * MAX_LIGHTS];
 
@@ -50,6 +54,24 @@ pub struct Environment {
     /// Below the horizon.
     pub ground: Srgba8,
     /// Factor on all three.
+    pub strength: f32,
+}
+
+/// Light from the scene itself in place of the ambient light and the [`Environment`]: what
+/// `Renderer3d::take_probe` saw all around one place. Matte surfaces are lit by the mean colour
+/// of the scene on each side of them, and a texture with a `Surface` mirrors the pictures:
+/// sharp when smooth, blurred when rough.
+///
+/// Only the GPU renderer knows it and only for surfaces; particles keep the ambient light.
+/// Before pictures are taken it changes nothing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Probe {
+    /// Lower and upper corner of the box the pictures lie on, usually the walls, floor and
+    /// ceiling around the place they were taken at: a mirror anywhere inside shows a wall where
+    /// the wall is, and one outside mirrors as the nearest point of the box. `None`: the scene
+    /// is far away, which is right only near that place.
+    pub room: Option<(Vec3, Vec3)>,
+    /// Factor on the probe's light; not above 0 = no probe.
     pub strength: f32,
 }
 
@@ -138,6 +160,20 @@ impl FrameLight {
             let c = color_scaled(color, e.strength);
             self.uniform[ENVIRONMENT + k] = [c[0], c[1], c[2], 1.0];
         }
+    }
+
+    /// Lights the surfaces by `probe` in place of ambient light and environment: its pictures
+    /// were taken at `at`, `size` texels a side (a power of two; the table holds every halved
+    /// size down to one texel).
+    pub fn set_probe(&mut self, probe: &Probe, at: Vec3, size: u32) {
+        if probe.strength.is_nan() || probe.strength <= 0.0 {
+            return;
+        }
+        let (lo, hi) = probe.room.unwrap_or_default();
+        let levels = size.trailing_zeros() + 1;
+        self.uniform[PROBE] = [at.x, at.y, at.z, probe.strength];
+        self.uniform[PROBE + 1] = [lo.x, lo.y, lo.z, size as f32];
+        self.uniform[PROBE + 2] = [hi.x, hi.y, hi.z, levels as f32];
     }
 
     /// Lets the surface programs read the textures' surfaces from entry `first` of the texel
@@ -238,6 +274,30 @@ mod tests {
         assert_eq!(g.uniform[ENVIRONMENT], [0.5, 0.5, 0.5, 1.0]);
         assert_eq!(g.uniform[ENVIRONMENT + 1], [0.0, 0.0, 0.0, 1.0]);
         assert_eq!(g.uniform[ENVIRONMENT + 2], [0.5, 0.5, 0.5, 1.0]);
+        assert_eq!(g.uniform[HEAD + 1], f.uniform[HEAD + 1]);
+        assert_eq!(f.uniform[PROBE], [0.0; 4], "no probe");
+        let room = Some((Vec3::new(-1.0, 0.0, -2.0), Vec3::new(1.0, 3.0, 2.0)));
+        let at = Vec3::new(0.0, 1.0, 0.5);
+        g.set_probe(
+            &Probe {
+                room,
+                strength: 0.0,
+            },
+            at,
+            64,
+        );
+        assert_eq!(g.uniform[PROBE], [0.0; 4], "no strength, no probe");
+        g.set_probe(
+            &Probe {
+                room,
+                strength: 0.5,
+            },
+            at,
+            64,
+        );
+        assert_eq!(g.uniform[PROBE], [0.0, 1.0, 0.5, 0.5]);
+        assert_eq!(g.uniform[PROBE + 1], [-1.0, 0.0, -2.0, 64.0]);
+        assert_eq!(g.uniform[PROBE + 2], [1.0, 3.0, 2.0, 7.0], "64 down to 1");
         assert_eq!(g.uniform[HEAD + 1], f.uniform[HEAD + 1]);
         let glow = Particle {
             flags: PARTICLE_EMISSIVE,

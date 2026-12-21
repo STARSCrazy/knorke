@@ -1,7 +1,8 @@
 //! The picture of the shooting range on the GPU 3D renderer: the yard as virtual geometry, lit
-//! by a sun with shadows, a glossy floor, the boards, bullet marks as small quads on the
-//! surface, the guards as jointed bodies that stand, walk, aim, shoot and fall
-//! (`knorke-animation`), sparks and muzzle flashes as particles, and a cross with one dot per board below and one per hit the player takes above.
+//! by a sun with shadows, a glossy floor that mirrors the walls and the sky (a probe), the
+//! boards, bullet marks as small quads on the surface, the guards as jointed bodies that stand,
+//! walk, aim, shoot and fall (`knorke-animation`), sparks and muzzle flashes as particles, and
+//! a cross with one dot per board below and one per hit the player takes above.
 //!
 //! Reads the game and never changes it. No `Snapshot`: all of it is rebuilt from the [`World`],
 //! except which motion a guard is in and how far; after a jump in time that settles within a
@@ -15,8 +16,8 @@ use knorke_gpu::{CommandBuffer, Gpu, TextureRef};
 use knorke_math::{Quat, Srgba8, Vec2, Vec3, Vec3Ext, det};
 use knorke_render3d::geometry::{Geometry, cook};
 use knorke_render3d::{
-    Environment, Frame3d, GeometryBudget, GeometryDetail, GeometryInstance, Options3d, Renderer3d,
-    Surface,
+    Environment, Frame3d, GeometryBudget, GeometryDetail, GeometryInstance, Options3d, Probe,
+    Renderer3d, Surface,
 };
 use knorke_scene3d::blend::BLEND_ALPHA;
 use knorke_scene3d::particles::{PARTICLE_ADDITIVE, PARTICLE_EMISSIVE, hash01};
@@ -50,6 +51,10 @@ const SPARK_LIFE: f32 = 0.4;
 const SPARKS: i64 = 10;
 /// Distance of the cross and the dots from the eye: nearer than a body gets to anything.
 const HUD: f32 = 0.2;
+/// Where the probe's pictures of the yard are taken: its middle, at eye height.
+const PROBE_AT: Vec3 = Vec3::new(0.0, 1.6, 0.0);
+/// Texels a side of a probe picture.
+const PROBE_SIZE: u32 = 256;
 
 /// A texture from a function of the pixel.
 fn texture(w: usize, h: usize, pixel: impl Fn(usize, usize) -> [u8; 4]) -> Texture {
@@ -316,6 +321,8 @@ pub struct View<'d> {
     /// What the board and mark meshes were built from.
     built: Option<([u8; BOARDS.len()], u32)>,
     scratch: Vec<Vertex>,
+    /// The probe's pictures of the yard are taken.
+    probed: bool,
 }
 
 impl<'d> View<'d> {
@@ -342,7 +349,7 @@ impl<'d> View<'d> {
                 metallic: 0.0,
             })
         };
-        scene.textures.set_surface(textures[1], gloss(0.3));
+        scene.textures.set_surface(textures[1], gloss(0.1));
         scene.textures.set_surface(textures[2], gloss(0.45));
 
         let (models, instances) = yard();
@@ -404,6 +411,7 @@ impl<'d> View<'d> {
             flash,
             built: None,
             scratch: Vec::new(),
+            probed: false,
         })
     }
 
@@ -461,16 +469,60 @@ impl<'d> View<'d> {
         };
         let glow = (1.0 - since_shot / 4.0).clamp(0.0, 1.0);
         let muzzle = view.eye + view.forward * 0.6 + view.right * 0.14 - view.up * 0.11;
-        self.scene
-            .lights
-            .set(self.flash, Self::flash_light(muzzle, 2.5 * glow));
+        // After the probe's pictures (below), which show the yard without it.
+        let flash = Self::flash_light(muzzle, 2.5 * glow);
+
+        let mut options = Options3d {
+            background: Srgba8::from_rgb_u32(SKY),
+            texture_lod: true,
+            lighting: true,
+            // The yard is open: blue from the sky, a warm bounce from the sunlit floor. This
+            // lights the probe's pictures; the frame takes its light from them.
+            environment: Some(Environment {
+                zenith: Srgba8::from_rgb_u32(0x80_a8_dc),
+                horizon: Srgba8::from_rgb_u32(0xc0_d8_ec),
+                ground: Srgba8::from_rgb_u32(0x9a_90_80),
+                strength: 0.6,
+            }),
+            probe: Some(Probe {
+                // The walls and the floor; no lid, the sky is far away.
+                room: Some((Vec3::new(-HALF, 0.0, -HALF), Vec3::new(HALF, 1.0e4, HALF))),
+                strength: 1.0,
+            }),
+            shadow_res: 2048,
+            shadow_half: 32.0,
+            shadow_soft: 0.035,
+            ..Options3d::default()
+        };
+        options
+            .look
+            .set_sky_gradient(Srgba8::from_rgb_u32(0x3c_6c_b4), 60.0);
+        let time = f64::from(now) / TICKS_PER_SECOND as f64;
 
         let [masonry, slab, rings, hole, soft] = self.textures;
         self.list.clear();
         let solid = |texture| MeshDraw::new(texture, 1.0, false);
         self.list.push(DrawItem::Mesh(self.yard, solid(masonry)));
         self.list.push(DrawItem::Mesh(self.floor, solid(slab)));
+        if !self.probed {
+            // Once, of what never moves: the walls, the pillars and the floor under the sky.
+            let middle = Camera {
+                position: PROBE_AT,
+                ..Camera::default()
+            };
+            let frame = Frame3d {
+                scene: &self.scene,
+                list: &self.list,
+                view: Projection::new(&middle, 1, 1, 0.0),
+                time,
+                options,
+                palette: None,
+            };
+            self.renderer.take_probe(cmd, &frame, PROBE_SIZE)?;
+            self.probed = true;
+        }
         self.list.push(DrawItem::Mesh(self.boards, solid(rings)));
+        self.scene.lights.set(self.flash, flash);
         if world.impacts.iter().any(|i| i.mark) {
             let mut draw = solid(hole);
             draw.cast = false;
@@ -603,30 +655,11 @@ impl<'d> View<'d> {
                 .push(dot(near + view.right * x + view.up * 0.105, 0.005, color));
         }
 
-        let mut options = Options3d {
-            background: Srgba8::from_rgb_u32(SKY),
-            texture_lod: true,
-            lighting: true,
-            // The yard is open: blue from the sky, a warm bounce from the sunlit floor.
-            environment: Some(Environment {
-                zenith: Srgba8::from_rgb_u32(0x80_a8_dc),
-                horizon: Srgba8::from_rgb_u32(0xc0_d8_ec),
-                ground: Srgba8::from_rgb_u32(0x9a_90_80),
-                strength: 0.6,
-            }),
-            shadow_res: 2048,
-            shadow_half: 32.0,
-            shadow_soft: 0.035,
-            ..Options3d::default()
-        };
-        options
-            .look
-            .set_sky_gradient(Srgba8::from_rgb_u32(0x3c_6c_b4), 60.0);
         let frame = Frame3d {
             scene: &self.scene,
             list: &self.list,
             view,
-            time: f64::from(now) / TICKS_PER_SECOND as f64,
+            time,
             options,
             palette: None,
         };

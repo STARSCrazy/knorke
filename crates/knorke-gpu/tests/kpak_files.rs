@@ -123,16 +123,18 @@ fn reflection_counts_match_the_shader_contracts() {
     check("scene3d_grid.vert", V, r(0, 2, 2));
     check("scene3d_mesh.vert", V, r(0, 1, 2));
     check("scene3d_select.comp", Stage::Compute, r(0, 1, 1));
-    // sun shadow map, point shadow atlas; texture table, texel pool, sRGB decode table;
+    // the probe's six pictures; its size
+    check("scene3d_probe.comp", Stage::Compute, r(1, 0, 1));
+    // sun shadow map, point shadow atlas; texture table, texel pool, sRGB decode table, probe;
     // draw (texture LOD), light and look uniforms
-    check("scene3d_surface.frag", F, rt(0, 2, 3, 3));
+    check("scene3d_surface.frag", F, rt(0, 2, 4, 3));
     check("scene3d_backdrop.vert", V, r(0, 0, 0));
     // the pool's three buffers and the layers; right, up, forward, projection, background; look
     check("scene3d_backdrop.frag", F, r(0, 4, 2));
     check("scene3d_particle.vert", V, r(0, 1, 2)); // particles; view, first particle
     check("scene3d_particle.frag", F, r(0, 3, 1)); // the pool's three buffers; look
     // transparency: as the surface, with the blend uniform (alpha, mode, texture LOD)
-    check("scene3d_blend.frag", F, rt(0, 2, 3, 3));
+    check("scene3d_blend.frag", F, rt(0, 2, 4, 3));
     check("scene3d_particle_blend.frag", F, r(0, 3, 1));
     // look pass: picture and surface target; palette; pixel uniform
     check("scene3d_look.frag", F, rt(0, 2, 1, 1));

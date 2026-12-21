@@ -1,0 +1,62 @@
+// The probe of knorke-render3d (renderer/probe.rs), one thread per entry of its table. Faces holds six pictures of
+// the scene side by side, +x -x +y -y +z -z, each Face texels square: level 0. Every further level halves them, down
+// to one texel a face; a texel is the mean of the texels of level 0 below it, so a higher level is a wider blur.
+// Six more entries follow, one per side: the light of a matte surface that faces it. From the middle of a cube such
+// a surface gets 0.554 of its light from the side it faces and 0.1115 from each of the four around it (their shares
+// of the cosine-weighted half space).
+// An entry holds 10 bits per channel of the square root of the linear colour (clamped to 1); the levels go face
+// after face, row after row, as ProbeLevel of scene3d_light.hlsli reads them.
+Texture2D<float4> Faces : register(t0, space0);
+SamplerState LinearClamp : register(s0, space0);
+RWByteAddressBuffer Probe : register(u0, space1);
+cbuffer Size : register(b0, space2) { uint Face; uint Levels; uint2 Pad; };
+
+// Mean of the `block` x `block` texels of the strip from texel `origin` on.
+float3 Mean(float2 origin, uint block)
+{
+    // a linear tap between four texels takes their mean, so half as many taps a side do
+    uint taps = max(block / 2, 1);
+    float pitch = float(block) / float(taps);
+    float3 sum = float3(0.0, 0.0, 0.0);
+    for (uint y = 0; y < taps; y++) {
+        for (uint x = 0; x < taps; x++) {
+            float2 at = origin + (float2(x, y) + 0.5) * pitch;
+            sum += Faces.SampleLevel(LinearClamp, at / float2(6 * Face, Face), 0).rgb;
+        }
+    }
+    return sum / float(taps * taps);
+}
+
+[numthreads(64,1,1)]
+void main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
+    uint index = group.x * 64 + lane;
+    uint k = index;
+    uint n = Face;
+    uint level = 0;
+    for (; level < Levels; level++) {
+        uint count = 6 * n * n;
+        if (k < count) {
+            break;
+        }
+        k -= count;
+        n >>= 1;
+    }
+    float3 color;
+    if (level < Levels) {
+        uint block = Face / n;
+        color = Mean(float2((k / (n * n)) * Face + (k % n) * block, ((k / n) % n) * block), block);
+    } else if (k < 6) {
+        float3 around = float3(0.0, 0.0, 0.0);
+        for (uint side = 0; side < 6; side++) {
+            if (side / 2 != k / 2) {
+                around += Mean(float2(side * Face, 0), Face);
+            }
+        }
+        color = Mean(float2(k * Face, 0), Face) * 0.554 + around * 0.1115;
+    } else {
+        // the last group reaches past the table
+        return;
+    }
+    uint3 q = uint3(sqrt(saturate(color)) * 1023.0 + 0.5);
+    Probe.Store(index * 4, q.x | (q.y << 10) | (q.z << 20));
+}

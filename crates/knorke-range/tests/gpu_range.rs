@@ -120,6 +120,20 @@ fn boards_marks_and_flash_show() {
         let start = shot(&sim, 0.0, "start");
         let first = &start[..4];
         assert!(start.as_chunks::<4>().0.iter().any(|p| p != first));
+        // The floor mirrors what the probe saw of the yard: the brown wall in the stretch before
+        // it, the blue sky near the player. Mean of red minus blue over a patch.
+        let warmth = |xs: std::ops::Range<usize>, ys: std::ops::Range<usize>| {
+            let n = (xs.len() * ys.len()) as i64;
+            let px = ys.flat_map(|y| xs.clone().map(move |x| 4 * (y * W + x)));
+            px.map(|i| i64::from(start[i]) - i64::from(start[i + 2]))
+                .sum::<i64>()
+                / n
+        };
+        let (wall, sky) = (warmth(260..380, 215..235), warmth(40..200, 300..350));
+        assert!(
+            wall > 0 && sky < -10,
+            "the floor mirrors wall {wall}, sky {sky}"
+        );
 
         // A shot straight ahead fells the first board; a second later it lies.
         let tick = run(&mut sim, 0, 60, true);

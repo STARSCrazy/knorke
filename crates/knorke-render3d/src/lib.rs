@@ -12,7 +12,9 @@
 //! [`sun_rows`]), point lights with their cube faces (C3, [`face_rows`]); fog, sky and grade
 //! (C5, [`look_uniform`]); palette, dither and outlines in a look pass (C6, [`pixel_uniform`],
 //! [`palette_table`]). Textures with a [`Surface`] (C7) mirror the lights: metallic-roughness
-//! shading that only this renderer has, the CPU picture stays matte.
+//! shading that only this renderer has, the CPU picture stays matte. They take their light from
+//! sky, horizon and ground ([`Environment`], C8) or from pictures of the scene itself
+//! ([`Probe`], C9).
 //!
 //! Feature `virtual-geometry` adds a static mesh cooker and page reader. With `gpu`,
 //! `Renderer3d::insert_geometry` returns a regular scene mesh handle backed by
@@ -42,7 +44,7 @@ pub use backdrop::{BackLayer, back_layers};
 pub use grid_chunks::{
     CHUNK, GridChunks, GridQuad, NO_CAST, REPEAT, SOLID, SUN_ONLY, build_shadow, grid_quad,
 };
-pub use light::{Environment, FrameLight, LightUniform};
+pub use light::{Environment, FrameLight, LightUniform, Probe};
 pub use look::{
     Fog, LookUniform, Outlines, PixelUniform, look_uniform, palette_table, pixel_uniform,
 };
@@ -55,7 +57,7 @@ pub use renderer::stream::{
 #[cfg(feature = "gpu")]
 pub use renderer::{
     DEPTH_FORMAT, Frame3d, Options3d, RENDER3D_INVALID_TARGET, RENDER3D_NOT_PREPARED,
-    RENDER3D_STALE_GRID, Renderer3d, SHADER_PACKS, SHADOW_FORMAT, Stats3d,
+    RENDER3D_PROBE_SIZE, RENDER3D_STALE_GRID, Renderer3d, SHADER_PACKS, SHADOW_FORMAT, Stats3d,
 };
 pub use shadow::{SunRows, billboard_caster, face_anchor, face_rows, sun_anchor, sun_rows};
 pub use view::{ViewUniform, screen_sub, view_uniform};
