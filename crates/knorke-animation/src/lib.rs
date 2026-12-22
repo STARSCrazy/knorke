@@ -20,7 +20,7 @@ mod cloth;
 mod swing;
 
 pub use cloth::{Cloth, Fabric, Garment};
-pub use swing::{Capsule, Chain, Swing};
+pub use swing::{Around, Capsule, Chain, Swing};
 
 /// A rigid motion: rotate, then move.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

@@ -6,7 +6,7 @@
 //! with `KNORKE_REQUIRE_GPU=1`). `KNORKE_SAVE=1` writes the pictures to the target's tmp folder.
 #![cfg(feature = "view")]
 
-use knorke_animation::{Binding, Clip, Joint, Key, Track, Xform};
+use knorke_animation::{Binding, Clip, Fabric, Joint, Key, Track, Xform};
 use knorke_gpu::sys::gpu::{
     SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
 };
@@ -14,7 +14,7 @@ use knorke_gpu::test_support::{half_to_f32, on_each_backend, read_texture, textu
 use knorke_gpu::{CommandBuffer, Gpu, Texture};
 use knorke_math::linear_to_srgb;
 use knorke_math::{Quat, Vec2, Vec3};
-use knorke_range::view::{FIGURE, Model, ModelPart, View};
+use knorke_range::view::{FIGURE, Loose, Model, ModelPart, View};
 use knorke_range::{Command, Sim};
 use knorke_render3d::Inspect;
 use knorke_replay::Simulation;
@@ -230,8 +230,11 @@ fn post() -> Model {
             vertices,
             normals: Vec::new(),
             texture: knorke_scene3d::Texture::from_rgba(1, 1, &[220, 30, 20, 255]).unwrap(),
+            loose: None,
         }],
         muzzle: Some(0),
+        chains: Vec::new(),
+        capsules: Vec::new(),
     }
 }
 
@@ -302,6 +305,100 @@ fn another_figure_replaces_the_guards() {
             .err()
             .expect("refused");
         assert_eq!(refused.code, FIGURE);
+        api
+    });
+    println!("backends: {runs:?}");
+}
+
+/// A green flag at the post: loose cloth of a model shows, moves with the wind and hangs without.
+#[test]
+fn a_flag_on_the_post_blows_in_the_wind() {
+    let flag = || {
+        let mut model = post();
+        let at = |u: usize, v: usize| Vec3::new(0.35 + 0.1 * u as f32, 2.3 - 0.1 * v as f32, 0.0);
+        let mut vertices = Vec::new();
+        let mut freedom = Vec::new();
+        for (u, v) in (0..8).flat_map(|u| (0..8).map(move |v| (u, v))) {
+            for (u, v) in
+                [(0, 0), (1, 0), (1, 1), (0, 0), (1, 1), (0, 1)].map(|(a, b)| (u + a, v + b))
+            {
+                let Vec3 { x, y, z } = at(u, v);
+                vertices.push(knorke_scene3d::Vertex {
+                    x,
+                    y,
+                    z,
+                    u: 0.5,
+                    v: 0.5,
+                });
+                freedom.push(if v == 0 { 0.0 } else { f32::INFINITY });
+            }
+        }
+        model.parts.push(ModelPart {
+            bindings: vec![Binding::rigid(0); vertices.len()],
+            vertices,
+            normals: Vec::new(),
+            texture: knorke_scene3d::Texture::from_rgba(1, 1, &[20, 200, 40, 255]).unwrap(),
+            loose: Some(Loose {
+                freedom,
+                fabric: Fabric::default(),
+                cut: Vec::new(),
+                over: Vec::new(),
+            }),
+        });
+        model
+    };
+    let runs = on_each_backend(|gpu, packs| {
+        let api = format!("{:?}", packs.format().unwrap());
+        let target = texture(
+            gpu,
+            (W as u32, H as u32),
+            SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
+            SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
+            None,
+        );
+        let mut sim = Sim::new();
+        sim.world.guards[0].pos = sim.world.player.pos + Vec2::new(0.0, -4.0);
+        sim.world.player.yaw = 0.0;
+        let mut view = View::with_figure(gpu, packs.clone(), flag()).expect("view");
+        let mut after = |ticks: std::ops::Range<u32>, name: &str| {
+            let mut last = Vec::new();
+            for t in ticks.step_by(6) {
+                last = picture(
+                    gpu,
+                    &mut view,
+                    &target,
+                    &sim,
+                    t as f32,
+                    &format!("flag_{name}_{api}"),
+                );
+            }
+            last
+        };
+        let hanging = after(6..60, "hangs");
+        let green = |p: &[u8]| {
+            let is = |c: &&[u8; 4]| c[1] > 60 && c[0] < c[1] / 2 && c[2] < c[1] / 2;
+            p.as_chunks::<4>().0.iter().filter(is).count()
+        };
+        assert!(green(&hanging) > 50, "{} green pixels", green(&hanging));
+        let (still, _) = changed(&hanging, &after(60..66, "still"));
+        // against its face: along the flat cloth there is nothing to push
+        view.wind = Vec3::new(5.0, 0.0, 6.0);
+        let mut blown = Vec::new();
+        for t in (66..120).step_by(6) {
+            blown = picture(
+                gpu,
+                &mut view,
+                &target,
+                &sim,
+                t as f32,
+                &format!("flag_blown_{api}"),
+            );
+        }
+        let (moved, _) = changed(&hanging, &blown);
+        assert!(
+            moved > still + 50,
+            "wind changes {moved} pixels, a moment {still}"
+        );
         api
     });
     println!("backends: {runs:?}");

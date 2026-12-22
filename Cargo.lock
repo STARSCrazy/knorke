@@ -215,6 +215,7 @@ name = "knorke-contract-tests"
 version = "0.0.1"
 dependencies = [
  "knorke-ai",
+ "knorke-animation",
  "knorke-audio",
  "knorke-collision",
  "knorke-exec",
@@ -462,6 +463,8 @@ dependencies = [
  "knorke-scene3d",
  "knorke-types",
  "png",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

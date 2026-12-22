@@ -24,6 +24,7 @@ gpu = ["knorke-gpu/sdl", "knorke-light2d/gpu", "knorke-integration/gpu", "knorke
 sdl-build-static = ["gpu", "knorke-gpu/sdl-build-static"]
 
 [dev-dependencies]
+knorke-animation = { workspace = true }
 knorke-scene3d = { workspace = true }
 knorke-host = { workspace = true }
 knorke-observe = { workspace = true, features = ["std"] }

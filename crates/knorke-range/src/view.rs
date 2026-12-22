@@ -35,7 +35,8 @@ use crate::{
 
 mod figure;
 
-pub use figure::{FIGURE, MOTIONS, Model, ModelPart};
+use figure::Shape;
+pub use figure::{FIGURE, Loose, MOTIONS, Model, ModelPart};
 
 /// The shader packs the view needs.
 pub use knorke_render3d::SHADER_PACKS;
@@ -280,10 +281,14 @@ fn marks(world: &World, out: &mut Vec<Vertex>) {
     }
 }
 
+/// Clothes of guards further away than this do not swing.
+const CLOTH_REACH: f32 = 12.0;
+
 /// What the picture remembers of one guard between two frames.
 struct Puppet {
     /// One mesh per part of the figure.
     meshes: Vec<Handle<Mesh>>,
+    wear: figure::Wear,
     animator: Animator,
     /// Where it stood in the last picture and the `now` it last moved at.
     pos: Vec2,
@@ -332,6 +337,8 @@ pub struct View<'d> {
     pub inspect: Option<Inspect>,
     /// Moonlight in place of the sun.
     pub night: bool,
+    /// Speed of the air that moves hair and clothes.
+    pub wind: Vec3,
     /// A flashlight in the player's hand: a cone of light that casts shadows.
     pub flashlight: bool,
     /// Keeps the yard's detail as picked for the picture in which this became true.
@@ -389,11 +396,8 @@ impl<'d> View<'d> {
         let boards = scene.meshes.insert(Mesh::default());
         let marks = scene.meshes.insert(Mesh::default());
         let guards = GUARD_STARTS.map(|pos| Puppet {
-            meshes: figure
-                .parts()
-                .iter()
-                .map(|p| scene.meshes.insert(Mesh::posed(p.body)))
-                .collect(),
+            meshes: figure.meshes(&mut scene),
+            wear: figure.wear(),
             animator: Animator::default(),
             pos,
             moved: f32::MIN,
@@ -423,6 +427,7 @@ impl<'d> View<'d> {
             ambient_occlusion: Some(AmbientOcclusion::default()),
             inspect: None,
             night: false,
+            wind: Vec3::default(),
             flashlight: false,
             hold_detail: false,
             held: None,
@@ -634,15 +639,25 @@ impl<'d> View<'d> {
                 let to = world.player.pos - g.pos;
                 puppet.yaw = det::atan2(to.x, to.y);
             }
-            puppet.muzzle = self.figure.pose(&puppet.animator, puppet.place());
+            let place = puppet.place();
+            puppet.muzzle = self.figure.pose(
+                &puppet.animator,
+                place,
+                &mut puppet.wear,
+                seconds,
+                self.wind,
+                (g.pos - eye.pos).length() > CLOTH_REACH,
+            );
             // Bright for a moment when hit.
             let light = if since(g.hit) < 5.0 { 3.0 } else { 1.0 };
-            for (&handle, part) in puppet.meshes.iter().zip(self.figure.parts()) {
+            for (i, part) in self.figure.parts().iter().enumerate() {
+                let handle = puppet.meshes[i];
                 let mesh = self.scene.meshes.get_mut(handle).expect("guard");
-                mesh.set_pose(self.figure.joints());
+                self.figure.show(i, &puppet.wear, mesh);
                 self.list.push(DrawItem::Mesh(
                     handle,
-                    MeshDraw::new(part.texture, light, true),
+                    // cloth shows its lining
+                    MeshDraw::new(part.texture, light, matches!(part.shape, Shape::Body(_))),
                 ));
             }
         }

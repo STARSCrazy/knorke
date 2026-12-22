@@ -48,6 +48,9 @@ knorke-runtime = { workspace = true }
 knorke-assets = { workspace = true }
 knorke-gpu = { workspace = true, features = ["test-support"] }
 png = { workspace = true }
+# What a figure file cannot say about its clothes.
+serde = { workspace = true }
+serde_json = { workspace = true }
 
 [lints]
 workspace = true

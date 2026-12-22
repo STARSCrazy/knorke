@@ -1,9 +1,8 @@
 //! Chains that swing: a plait on a head and a skirt of four strips.
 
-use knorke_animation::{Capsule, Chain, Joint, Skeleton, Swing, Xform};
+use knorke_animation::{Around, Capsule, Chain, Joint, Skeleton, Swing, Xform};
 use knorke_math::{Quat, Vec3, det};
 
-const DOWN: Vec3 = Vec3::new(0.0, -9.81, 0.0);
 const STILL: Vec3 = Vec3::new(0.0, 0.0, 0.0);
 const FRAME: f32 = 1.0 / 60.0;
 
@@ -29,6 +28,7 @@ fn plait(capsules: Vec<Capsule>, stiffness: f32) -> (Skeleton, Swing) {
         link: None,
         stiffness,
         damping: 1.0,
+        air: 0.5,
     };
     let swing = Swing::new(&skeleton, vec![chain], capsules, 0.01).unwrap();
     (skeleton, swing)
@@ -38,7 +38,11 @@ fn plait(capsules: Vec<Capsule>, stiffness: f32) -> (Skeleton, Swing) {
 fn frame(skeleton: &Skeleton, swing: &mut Swing, place: Xform, dt: f32, wind: Vec3) -> Vec<Vec3> {
     let mut pose = Vec::new();
     skeleton.rest_pose(&mut pose);
-    swing.step(skeleton, &mut pose, place, dt, DOWN, wind);
+    let around = Around {
+        wind,
+        ..Around::default()
+    };
+    swing.step(skeleton, &mut pose, place, dt, &around);
     let mut world: Vec<Xform> = Vec::new();
     for (j, x) in skeleton.joints().iter().zip(&pose) {
         let parent = j.parent.map_or(place, |p| world[usize::from(p)]);
@@ -151,6 +155,7 @@ fn linked_strips_hold_together() {
             link: None,
             stiffness: 0.0,
             damping: 0.5,
+            air: 0.5,
         });
         let mut chains = chains.to_vec();
         chains[1].link = link;
@@ -176,6 +181,7 @@ fn what_is_no_chain_says_so() {
         link,
         stiffness: 1.0,
         damping: 1.0,
+        air: 0.5,
     };
     for (chain, joint) in [
         (chain(vec![1], None), 0),

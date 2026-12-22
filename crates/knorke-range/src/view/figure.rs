@@ -1,7 +1,10 @@
 //! The guard as a jointed body, moved by `knorke-animation`: a [`Model`] (the built-in one of
 //! boxes, or one a host loaded from a file) and its clips; the renderer bends the body.
 
-use knorke_animation::{Animator, Binding, Clip, Joint, Key, Skeleton, Track, Xform};
+use knorke_animation::{
+    Animator, Around, Binding, Capsule, Chain, Clip, Cloth, Fabric, Garment, Joint, Key, Skeleton,
+    Swing, Track, Xform,
+};
 use knorke_math::{Quat, Vec3};
 use knorke_scene3d::{JointMotion, Mesh, Scene3d, Skin, Texture, Vertex};
 use knorke_types::{Diagnostic, DiagnosticCode, Handle};
@@ -25,6 +28,10 @@ pub struct Model {
     pub parts: Vec<ModelPart>,
     /// The joint at the mouth of the gun, where a shot flashes; `None` for a fixed place.
     pub muzzle: Option<u16>,
+    /// Joints that swing by themselves: hair, straps.
+    pub chains: Vec<Chain>,
+    /// The body as chains and clothes feel it.
+    pub capsules: Vec<Capsule>,
 }
 
 /// One part of a [`Model`] with its own texture.
@@ -37,6 +44,22 @@ pub struct ModelPart {
     pub bindings: Vec<Binding>,
     /// Its colours.
     pub texture: Texture,
+    /// How loose clothes hang; `None` for the body and what sits on it as a second skin.
+    pub loose: Option<Loose>,
+}
+
+/// Loose clothes, see [`Garment`].
+pub struct Loose {
+    /// Per vertex how far it may leave the body.
+    pub freedom: Vec<f32>,
+    /// What it is made of.
+    pub fabric: Fabric,
+    /// Per vertex where it is in the shape the cloth is cut from (see [`Garment::with_cut`]);
+    /// empty: as modelled.
+    pub cut: Vec<Vec3>,
+    /// What it lies over besides the body: cloth does not feel other cloth, so a cloak needs
+    /// the rough shape of the skirt below it.
+    pub over: Vec<Capsule>,
 }
 
 /// Standing still, asleep.
@@ -124,16 +147,34 @@ fn pitch(angle: f32) -> Quat {
 }
 
 pub(super) struct Part {
-    /// In the rest pose, with its skin.
-    pub(super) body: Handle<Mesh>,
+    pub(super) shape: Shape,
     pub(super) texture: i32,
 }
+
+pub(super) enum Shape {
+    /// In the rest pose, with its skin.
+    Body(Handle<Mesh>),
+    /// Loose clothes, and the texture coordinates of the corners.
+    Cloth(Box<Garment>, Vec<[f32; 2]>),
+}
+
+/// How the hair and the clothes of one guard hang.
+pub(super) struct Wear {
+    swing: Option<Swing>,
+    /// One per part, unused for a body.
+    cloths: Vec<Cloth>,
+}
+
+/// Half the thickness of a strand of hair.
+const STRAND: f32 = 0.012;
 
 /// The guard's body and motions; one for all guards.
 pub(super) struct Figure {
     skeleton: Skeleton,
     clips: Vec<Clip>,
     parts: Vec<Part>,
+    /// The hair as modelled.
+    swing: Option<Swing>,
     /// The muzzle's joint and where that joint is in the rest pose.
     muzzle: Option<(u16, Vec3)>,
     /// The palette of the pose last asked for, already placed in the yard.
@@ -300,8 +341,11 @@ impl Model {
                 normals: Vec::new(),
                 bindings,
                 texture: colors(),
+                loose: None,
             }],
             muzzle: None,
+            chains: Vec::new(),
+            capsules: Vec::new(),
         }
     }
 }
@@ -309,7 +353,8 @@ impl Model {
 impl Figure {
     /// Puts the model's bodies and textures into `scene`. Fails with
     /// [`FIGURE`] if a part or the muzzle names a joint the model does not have or a part's
-    /// vertices and bindings differ in number, and like [`Skeleton::new`].
+    /// vertices and bindings differ in number, and like [`Skeleton::new`], [`Swing::new`] and
+    /// [`Garment::new`].
     pub(super) fn new(model: Model, scene: &mut Scene3d) -> Result<Self, Diagnostic> {
         let joints = model.joints.len();
         let known = |joint: u16| usize::from(joint) < joints;
@@ -339,7 +384,48 @@ impl Figure {
             looped: false,
             tracks: Vec::new(),
         };
+        let swing = if model.chains.is_empty() {
+            None
+        } else {
+            let capsules = model.capsules.clone();
+            Some(Swing::new(&skeleton, model.chains, capsules, STRAND)?)
+        };
+        let mut parts = Vec::with_capacity(model.parts.len());
+        for p in model.parts {
+            let shape = if let Some(loose) = p.loose {
+                let corners: Vec<_> = p
+                    .vertices
+                    .iter()
+                    .map(|v| Vec3::new(v.x, v.y, v.z))
+                    .collect();
+                let mut capsules = model.capsules.clone();
+                capsules.extend(loose.over);
+                let (freedom, fabric) = (&loose.freedom, loose.fabric);
+                let mut garment =
+                    Garment::new(&skeleton, &corners, &p.bindings, freedom, capsules, fabric)?;
+                if !loose.cut.is_empty() {
+                    garment = garment.with_cut(&loose.cut);
+                }
+                Shape::Cloth(
+                    Box::new(garment),
+                    p.vertices.iter().map(|v| [v.u, v.v]).collect(),
+                )
+            } else {
+                let (joints, weights) = p.bindings.iter().map(|b| (b.joints, b.weights)).unzip();
+                let mut body = Mesh::new(&p.vertices).with_skin(Skin::new(joints, weights));
+                if !p.normals.is_empty() {
+                    body = body.with_vertex_normals(p.normals);
+                }
+                Shape::Body(scene.meshes.insert(body))
+            };
+            parts.push(Part {
+                shape,
+                texture: scene.textures.add(p.texture),
+            });
+        }
         Ok(Self {
+            swing,
+            parts,
             muzzle: model.muzzle.map(|j| (j, pose[usize::from(j)].translation)),
             skeleton,
             clips: model
@@ -347,43 +433,73 @@ impl Figure {
                 .into_iter()
                 .map(|c| c.unwrap_or_else(|| still.clone()))
                 .collect(),
-            parts: model
-                .parts
-                .into_iter()
-                .map(|p| {
-                    let (joints, weights) =
-                        p.bindings.iter().map(|b| (b.joints, b.weights)).unzip();
-                    let mut body = Mesh::new(&p.vertices).with_skin(Skin::new(joints, weights));
-                    if !p.normals.is_empty() {
-                        body = body.with_vertex_normals(p.normals);
-                    }
-                    Part {
-                        body: scene.meshes.insert(body),
-                        texture: scene.textures.add(p.texture),
-                    }
-                })
-                .collect(),
             pose,
             scratch: Vec::new(),
         })
     }
 
-    /// Its body and its texture for each part.
+    /// The hair and the clothes of one more guard.
+    pub(super) fn wear(&self) -> Wear {
+        Wear {
+            swing: self.swing.clone(),
+            cloths: self.parts.iter().map(|_| Cloth::default()).collect(),
+        }
+    }
+
+    /// An empty mesh for each part of one more guard, for [`Figure::show`].
+    pub(super) fn meshes(&self, scene: &mut Scene3d) -> Vec<Handle<Mesh>> {
+        let mesh = |p: &Part| match p.shape {
+            Shape::Body(body) => Mesh::posed(body),
+            Shape::Cloth(..) => Mesh::default(),
+        };
+        let meshes = self.parts.iter().map(mesh);
+        meshes.map(|m| scene.meshes.insert(m)).collect()
+    }
+
+    /// Shape and texture of each part.
     pub(super) fn parts(&self) -> &[Part] {
         &self.parts
     }
 
-    /// Takes the pose of `animator`, placed by `place`, for [`Figure::joints`]. Returns where the gun's mouth is.
-    pub(super) fn pose(&mut self, animator: &Animator, place: Xform) -> Vec3 {
+    /// Takes the pose of `animator`, placed by `place`, for [`Figure::show`], and moves hair
+    /// and clothes on by `seconds`; `far` away the clothes just follow the body. Returns where
+    /// the gun's mouth is.
+    pub(super) fn pose(
+        &mut self,
+        animator: &Animator,
+        place: Xform,
+        wear: &mut Wear,
+        seconds: f32,
+        wind: Vec3,
+        far: bool,
+    ) -> Vec3 {
+        let around = Around {
+            wind,
+            ..Around::default()
+        };
         animator.pose(
             &self.skeleton,
             &self.clips,
             &mut self.pose,
             &mut self.scratch,
         );
+        if let Some(swing) = &mut wear.swing {
+            swing.step(&self.skeleton, &mut self.pose, place, seconds, &around);
+        }
         self.skeleton.palette(&mut self.pose);
         for joint in &mut self.pose {
             *joint = place.then(*joint);
+        }
+        for (part, cloth) in self.parts.iter().zip(&mut wear.cloths) {
+            if let Shape::Cloth(garment, _) = &part.shape {
+                let (skeleton, pose) = (&self.skeleton, &self.pose);
+                let mut seconds = seconds;
+                if far {
+                    cloth.restart();
+                    seconds = 0.0;
+                }
+                cloth.step(garment, skeleton, pose, seconds, &around);
+            }
         }
         match self.muzzle {
             Some((joint, rest)) => self.pose[usize::from(joint)].apply(rest),
@@ -391,11 +507,20 @@ impl Figure {
         }
     }
 
-    /// The joints of the pose last taken, for [`Mesh::set_pose`].
-    pub(super) fn joints(&self) -> impl Iterator<Item = JointMotion> + '_ {
-        self.pose.iter().map(|x| {
-            let (q, t) = (x.rotation, x.translation);
-            [[q.x, q.y, q.z, q.w], [t.x, t.y, t.z, 0.0]]
-        })
+    /// Brings the `mesh` of part `i` into the pose last taken.
+    pub(super) fn show(&self, i: usize, wear: &Wear, mesh: &mut Mesh) {
+        match &self.parts[i].shape {
+            Shape::Body(_) => mesh.set_pose(self.pose.iter().map(|x| -> JointMotion {
+                let (q, t) = (x.rotation, x.translation);
+                [[q.x, q.y, q.z, q.w], [t.x, t.y, t.z, 0.0]]
+            })),
+            Shape::Cloth(garment, uv) => {
+                let corners = wear.cloths[i].corners(garment).zip(uv);
+                mesh.set_round(corners.map(|((p, n), &[u, v])| {
+                    let (x, y, z) = (p.x, p.y, p.z);
+                    (Vertex { x, y, z, u, v }, n)
+                }));
+            }
+        }
     }
 }

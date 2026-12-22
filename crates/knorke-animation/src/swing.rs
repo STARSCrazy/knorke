@@ -39,6 +39,28 @@ pub struct Capsule {
     pub radius: f32,
 }
 
+/// What pulls and pushes on hair and clothes, in the space the figure stands in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Around {
+    /// Acceleration of a falling point.
+    pub gravity: Vec3,
+    /// Speed of the air.
+    pub wind: Vec3,
+    /// Height of the flat floor nothing falls through.
+    pub floor: f32,
+}
+
+impl Default for Around {
+    /// Metres, y up, still air, the floor at 0.
+    fn default() -> Self {
+        Self {
+            gravity: Vec3::new(0.0, -9.81, 0.0),
+            wind: Vec3::default(),
+            floor: 0.0,
+        }
+    }
+}
+
 /// One strip that swings.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Chain {
@@ -48,8 +70,10 @@ pub struct Chain {
     pub link: Option<u16>,
     /// Pull back to the modelled shape per second: 0 hangs limp, 20 is stiff.
     pub stiffness: f32,
-    /// Speed lost per second, relative to the air.
+    /// How fast it comes to rest on the body: speed lost per second.
     pub damping: f32,
+    /// How much the air pushes it: 0 none, 1 loose hair.
+    pub air: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -77,6 +101,7 @@ pub struct Swing {
     gaps: Vec<f32>,
     /// Ends of the capsules, in the frame before and in this one.
     ends: Vec<[[Vec3; 2]; 2]>,
+    radius: f32,
     frames: Vec<Xform>,
     started: bool,
 }
@@ -149,6 +174,7 @@ impl Swing {
             first: Vec::new(),
             gaps: Vec::new(),
             ends: vec![[[Vec3::default(); 2]; 2]; capsules.len()],
+            radius,
             frames: Vec::new(),
             started: false,
             chains,
@@ -234,7 +260,7 @@ impl Swing {
 
     /// Moves the chains on by `dt` seconds and turns their joints in `pose` (relative to the
     /// parents, as `Animator::pose` leaves it, before [`Skeleton::palette`]). `place` is where
-    /// the figure stands, `gravity` and `wind` (the speed of the air) are in that space.
+    /// the figure stands.
     ///
     /// # Panics
     /// If `pose` has not one entry per joint of the skeleton the chains were made for.
@@ -244,8 +270,7 @@ impl Swing {
         pose: &mut [Xform],
         place: Xform,
         dt: f32,
-        gravity: Vec3,
-        wind: Vec3,
+        around: &Around,
     ) {
         assert_eq!(pose.len(), skeleton.joints().len(), "one entry per joint");
         self.aim(skeleton, pose, place);
@@ -266,13 +291,18 @@ impl Swing {
         let dt = dt.clamp(0.0, LONGEST);
         let steps = (dt / STEP).ceil();
         for k in 0..steps as u32 {
-            self.substep(dt / steps, (k + 1) as f32 / steps, gravity, wind);
+            self.substep(dt / steps, 1.0 / steps, (k + 1) as f32 / steps, around);
         }
         self.turn(skeleton, pose, place);
     }
 
-    /// One step of `h` seconds; the body is `t` of the way through the frame.
-    fn substep(&mut self, h: f32, t: f32, gravity: Vec3, wind: Vec3) {
+    /// One step of `h` seconds, `share` of the frame; the body is `t` of the way through it.
+    fn substep(&mut self, h: f32, share: f32, t: f32, around: &Around) {
+        let Around {
+            gravity,
+            wind,
+            floor,
+        } = *around;
         for i in 0..self.chains.len() {
             let (first, count) = self.row(i);
             let c = &self.chains[i];
@@ -284,7 +314,9 @@ impl Swing {
             row[0].pos = mix(row[0].target, t);
             for p in &mut row[1..] {
                 // `speed` holds the old place until the end of the step
-                let speed = wind + (p.speed + gravity * h - wind) * keep;
+                let body = (p.target[1] - p.target[0]) * (share / h);
+                let push = gravity + (wind - p.speed) * c.air;
+                let speed = body + (p.speed + push * h - body) * keep;
                 p.speed = p.pos;
                 p.pos += speed * h;
                 p.pos += (mix(p.target, t) - p.pos) * pull;
@@ -317,6 +349,7 @@ impl Swing {
                             pos = on + off * (gap / len);
                         }
                     }
+                    pos.y = det::max(pos.y, floor + self.radius);
                     // the length last: a strip may graze a limb but never stretches
                     let before = self.points[k - 1].pos;
                     let along = pos - before;

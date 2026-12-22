@@ -15,13 +15,15 @@ use std::collections::BTreeMap;
 use knorke_math::{Vec3, Vec3Ext, det};
 use knorke_types::Diagnostic;
 
-use crate::swing::{Capsule, JUMP, LONGEST, mix, nearest};
+use crate::swing::{Around, Capsule, JUMP, LONGEST, mix, nearest};
 use crate::{Binding, Skeleton, Xform, code, skin};
 
-/// Longest step in seconds; a frame takes as many as it needs.
-const STEP: f32 = 1.0 / 300.0;
-/// Points that may leave the body no further than this stay on its outside.
-const SNUG: f32 = 0.15;
+/// Longest step in seconds, for a loose piece and for a snug one; a frame takes as many as it
+/// needs.
+const STEP: [f32; 2] = [1.0 / 300.0, 1.0 / 100.0];
+/// A piece no point of which may leave the body further than this is snug: it cannot stretch
+/// far, and the body's outside keeps it off the limbs, so it needs fewer steps and no capsules.
+const SNUG: f32 = 0.08;
 /// How far the nearer end of a thread gives way against the farther one.
 const NEARER: f32 = 0.9;
 /// How far a limb may come within one frame and still be seen in time.
@@ -32,11 +34,11 @@ const REACH: f32 = 0.06;
 pub struct Fabric {
     /// How easily it folds: 0 is a board, 1 silk.
     pub soft: f32,
-    /// Speed lost per second.
+    /// How fast it comes to rest on the body: speed lost per second.
     pub damping: f32,
     /// How much the air pushes it: 0 none, 1 a light skirt.
     pub air: f32,
-    /// Grip on the body, 0 to 1.
+    /// Grip on the body: 0 slides off, 0.3 is silk, with 1 it stays on a slope of 45 degrees.
     pub friction: f32,
     /// How far it stays off the body, in units.
     pub thickness: f32,
@@ -46,8 +48,8 @@ impl Default for Fabric {
     fn default() -> Self {
         Self {
             soft: 0.7,
-            damping: 0.6,
-            air: 0.5,
+            damping: 3.0,
+            air: 0.25,
             friction: 0.3,
             thickness: 0.012,
         }
@@ -80,7 +82,11 @@ pub struct Garment {
     capsules: Vec<Capsule>,
     /// Per point and capsule: how near it may come. What is modelled inside may stay there.
     gaps: Vec<f32>,
+    /// Per point: how far it may go towards the body, which is as far as it was modelled off it.
+    inward: Vec<f32>,
     fabric: Fabric,
+    /// Seconds.
+    step: f32,
 }
 
 impl Garment {
@@ -114,15 +120,18 @@ impl Garment {
                 "a corner or a capsule hangs on a joint that is not there",
             ));
         }
+        let snug = freedom.iter().all(|&f| f <= SNUG);
         let mut garment = Self {
             points: Vec::new(),
             bindings: Vec::new(),
             freedom: Vec::new(),
             corners: Vec::with_capacity(corners.len()),
             edges: Vec::new(),
-            capsules,
+            capsules: if snug { Vec::new() } else { capsules },
             gaps: Vec::new(),
+            inward: Vec::new(),
             fabric,
+            step: STEP[usize::from(snug)],
         };
         let mut places = BTreeMap::new();
         for ((p, b), &f) in corners.iter().zip(bindings).zip(freedom) {
@@ -141,12 +150,19 @@ impl Garment {
         }
         garment.sew();
         for &p in &garment.points {
+            let mut inward = f32::INFINITY;
             for c in &garment.capsules {
                 let frame = skeleton.rest(c.joint);
                 let off = p - nearest(p, [frame.apply(c.a), frame.apply(c.b)]);
                 let gap = det::min(c.radius + garment.fabric.thickness, off.length());
                 garment.gaps.push(gap);
+                inward = det::min(inward, off.length() - c.radius);
             }
+            // without capsules nothing is known: as far as the cloth is thick
+            if inward == f32::INFINITY {
+                inward = 0.0;
+            }
+            garment.inward.push(det::max(inward, fabric.thickness));
         }
         Ok(garment)
     }
@@ -217,10 +233,47 @@ impl Garment {
                 give,
             })
             .collect();
-        self.edges.sort_by_key(|e| {
+        let level = |e: &Edge| {
             let [a, b] = e.ends.map(|i| far[i as usize]);
-            (a.min(b), a.max(b), e.ends)
-        });
+            (a.min(b), a.max(b))
+        };
+        self.edges.sort_by_key(|e| (level(e), e.ends));
+        // Within a level, rounds in which no two edges share a point: the processor then works
+        // on several at once instead of waiting for the one before.
+        let mut round = vec![0; self.edges.len()];
+        let mut taken: BTreeMap<u32, u64> = BTreeMap::new();
+        for (i, e) in self.edges.iter().enumerate() {
+            if i > 0 && level(e) != level(&self.edges[i - 1]) {
+                taken.clear();
+            }
+            let used = e.ends.map(|p| taken.get(&p).copied().unwrap_or(0));
+            round[i] = (used[0] | used[1]).trailing_ones().min(63);
+            for p in e.ends {
+                *taken.entry(p).or_default() |= 1 << round[i];
+            }
+        }
+        let mut order: Vec<_> = self.edges.drain(..).zip(round).collect();
+        order.sort_by_key(|(e, round)| (level(e), *round));
+        self.edges = order.into_iter().map(|(e, _)| e).collect();
+    }
+
+    /// Cuts the piece from `corners` instead of its modelled shape, one for each corner given to
+    /// [`Garment::new`]: cut wider than it is modelled it lies in folds and has cloth to spare
+    /// for a squat.
+    ///
+    /// # Panics
+    /// If there is not one for each corner.
+    pub fn with_cut(mut self, corners: &[Vec3]) -> Self {
+        assert_eq!(corners.len(), self.corners.len(), "one per corner");
+        let mut cut = self.points.clone();
+        for (&i, &p) in self.corners.iter().zip(corners) {
+            cut[i as usize] = p;
+        }
+        for e in &mut self.edges {
+            let [a, b] = e.ends.map(|i| cut[i as usize]);
+            e.length = (a - b).length();
+        }
+        self
     }
 
     /// Points that move on their own; the rest follow the body.
@@ -264,6 +317,17 @@ fn normals(points: &[Vec3], corners: &[u32], out: &mut Vec<Vec3>) {
     }
 }
 
+/// The part of a move along a surface with normal `n` that grip takes back, at most `grip`.
+fn held(moved: Vec3, n: Vec3, grip: f32) -> Vec3 {
+    let slide = moved - n * moved.dot(n);
+    let far = slide.length();
+    if far > grip {
+        slide * (grip / far)
+    } else {
+        slide
+    }
+}
+
 impl Cloth {
     /// Lets the piece hang as modelled at the next step, for a figure put somewhere else or
     /// one that was not stepped for a while.
@@ -272,7 +336,7 @@ impl Cloth {
     }
 
     /// Moves the piece on by `dt` seconds on a body in `palette` (of [`Skeleton::palette`],
-    /// placed in the world). `gravity` and `wind` (the speed of the air) are in the world.
+    /// placed in the world).
     ///
     /// # Panics
     /// If `palette` is not of the skeleton the garment was made for.
@@ -282,8 +346,7 @@ impl Cloth {
         skeleton: &Skeleton,
         palette: &[Xform],
         dt: f32,
-        gravity: Vec3,
-        wind: Vec3,
+        around: &Around,
     ) {
         let g = garment;
         self.targets.swap(0, 1);
@@ -307,19 +370,25 @@ impl Cloth {
             self.ends.iter_mut().for_each(|e| e[0] = e[1]);
         }
         let dt = dt.clamp(0.0, LONGEST);
-        let steps = (dt / STEP).ceil();
+        let steps = (dt / g.step).ceil();
         if steps > 0.0 {
-            self.blow(g, gravity, wind);
+            self.blow(g, around);
             self.look(g);
             for k in 0..steps as u32 {
-                self.substep(g, dt / steps, 1.0 / steps, (k + 1) as f32 / steps);
+                self.substep(
+                    g,
+                    dt / steps,
+                    1.0 / steps,
+                    (k + 1) as f32 / steps,
+                    around.floor,
+                );
             }
         }
         normals(&self.points, &g.corners, &mut self.normals);
     }
 
     /// The push on each point for this frame: gravity, and the air against each triangle.
-    fn blow(&mut self, g: &Garment, gravity: Vec3, wind: Vec3) {
+    fn blow(&mut self, g: &Garment, around: &Around) {
         self.push.clear();
         self.push.resize(self.points.len(), Vec3::default());
         for t in g.corners.as_chunks::<3>().0 {
@@ -327,13 +396,13 @@ impl Cloth {
             let [a, b, c] = t.map(|i| self.points[i]);
             let speed = (self.speeds[t[0]] + self.speeds[t[1]] + self.speeds[t[2]]) * (1.0 / 3.0);
             let n = (c - a).cross(b - a).normalized();
-            let force = n * (n.dot(wind - speed) * g.fabric.air);
+            let force = n * (n.dot(around.wind - speed) * g.fabric.air);
             for i in t {
                 self.push[i] += force;
             }
         }
         for p in &mut self.push {
-            *p += gravity;
+            *p += around.gravity;
         }
     }
 
@@ -347,7 +416,8 @@ impl Cloth {
             }
             for (c, ends) in self.ends.iter().enumerate() {
                 let gap = g.gaps[i * count + c] + REACH;
-                if (*p - nearest(*p, ends[1])).length_squared() < gap * gap {
+                let touches = |e: [Vec3; 2]| (*p - nearest(*p, e)).length_squared() < gap * gap;
+                if touches(ends[1]) || touches(ends[0]) {
                     self.near.push((i as u32, c as u32));
                 }
             }
@@ -355,7 +425,7 @@ impl Cloth {
     }
 
     /// One step of `h` seconds, `share` of the frame; the body is `t` of the way through it.
-    fn substep(&mut self, g: &Garment, h: f32, share: f32, t: f32) {
+    fn substep(&mut self, g: &Garment, h: f32, share: f32, t: f32, floor: f32) {
         let keep = 1.0 / (1.0 + g.fabric.damping * h);
         let target = |i: usize| mix([self.targets[0][i], self.targets[1][i]], t);
         self.old.clone_from(&self.points);
@@ -363,7 +433,9 @@ impl Cloth {
             *p = if g.freedom[i] <= 0.0 {
                 target(i)
             } else {
-                *p + (self.speeds[i] + self.push[i] * h) * (keep * h)
+                // calmed towards the body's own motion, so it does not drag when walking
+                let body = (self.targets[1][i] - self.targets[0][i]) * (share / h);
+                *p + (body + (self.speeds[i] + self.push[i] * h - body) * keep) * h
             };
         }
         // there and back: one way only leaves a pull to one side, and the cloth trembles
@@ -385,11 +457,13 @@ impl Cloth {
             }
             let at = target(i);
             let mut off = *p - at;
-            if freedom < SNUG {
-                let depth = off.dot(self.outward[i]) + g.fabric.thickness;
-                if depth < 0.0 {
-                    off -= self.outward[i] * depth;
-                }
+            let depth = off.dot(self.outward[i]) + g.inward[i];
+            if depth < 0.0 {
+                off -= self.outward[i] * depth;
+                // it lies on the body there: grip, or it slides off a raised thigh
+                let carried = (self.targets[1][i] - self.targets[0][i]) * share;
+                let moved = at + off - self.old[i] - carried;
+                off -= held(moved, self.outward[i], g.fabric.friction * -depth);
             }
             let len = off.length();
             *p = if len > freedom {
@@ -403,27 +477,50 @@ impl Cloth {
             let (i, c) = (i as usize, c as usize);
             let [from, to] = self.ends[c];
             let p = self.points[i];
-            let on = nearest(p, [mix([from[0], to[0]], t), mix([from[1], to[1]], t)]);
+            let limb = [mix([from[0], to[0]], t), mix([from[1], to[1]], t)];
+            let on = nearest(p, limb);
             let (off, gap) = (p - on, g.gaps[i * count + c]);
             let len = off.length();
             if len >= gap || len < 1e-6 {
                 continue;
             }
-            let n = off * (1.0 / len);
-            let out = n * (gap - len);
-            // grip: the limb takes the point along as far as it presses
-            let limb = (mix(to, 0.5) - mix(from, 0.5)) * share;
-            let slide = p + out - self.old[i] - limb;
-            let slide = slide - n * slide.dot(n);
-            let far = slide.length();
-            let held = if far > 1e-9 {
-                slide * det::min(g.fabric.friction * (gap - len) / far, 1.0)
+            // a limb that shot past pushes the point back to the side it belongs on
+            let side = target(i) - nearest(target(i), limb);
+            let n = if g.freedom[i] < f32::INFINITY && off.dot(side) < 0.0 {
+                side.normalized()
             } else {
-                slide
+                off * (1.0 / len)
             };
-            self.points[i] = p + out - held;
+            let out = on + n * gap - p;
+            // grip: the limb takes the point along as far as it presses
+            let carried = (mix(to, 0.5) - mix(from, 0.5)) * share;
+            let held = held(
+                p + out - self.old[i] - carried,
+                n,
+                g.fabric.friction * out.length(),
+            );
+            // a limb never tears a point off its place: rather a little skin shows
+            let at = target(i);
+            let off = p + out - held - at;
+            let far = off.length();
+            self.points[i] = if far > g.freedom[i] {
+                at + off * (g.freedom[i] / far)
+            } else {
+                at + off
+            };
         }
-        for ((s, p), old) in self.speeds.iter_mut().zip(&self.points).zip(&self.old) {
+        let floor = floor + g.fabric.thickness * 0.5;
+        for (((s, p), old), free) in self
+            .speeds
+            .iter_mut()
+            .zip(&mut self.points)
+            .zip(&self.old)
+            .zip(&g.freedom)
+        {
+            if p.y < floor && *free > 0.0 {
+                // it lies where it fell
+                *p = Vec3::new(old.x, floor, old.z);
+            }
             *s = (*p - *old) * (1.0 / h);
         }
     }

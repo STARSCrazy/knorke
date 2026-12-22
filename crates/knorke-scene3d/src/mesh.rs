@@ -217,6 +217,30 @@ impl Mesh {
         self.revision.bump();
     }
 
+    /// [`Mesh::set_vertices`] with a unit normal each, as [`Mesh::with_vertex_normals`] takes
+    /// them: for cloth, which changes in every frame.
+    pub fn set_round(&mut self, verts: impl IntoIterator<Item = (Vertex, Vec3)>) {
+        let mut verts_new = core::mem::take(&mut self.verts);
+        let mut smooth = self.smooth.take().unwrap_or_default();
+        verts_new.clear();
+        smooth.clear();
+        for (v, n) in verts {
+            verts_new.push(v);
+            smooth.push(n);
+        }
+        let whole = verts_new.len() - verts_new.len() % 3;
+        verts_new.truncate(whole);
+        smooth.truncate(whole);
+        self.normals.clear();
+        self.normals
+            .extend(verts_new.as_chunks::<3>().0.iter().map(face_normal));
+        self.verts = verts_new;
+        self.smooth = Some(smooth);
+        self.skin = None;
+        self.pose = None;
+        self.revision.bump();
+    }
+
     /// Changes with every change of the mesh (also with [`Mesh::new`]).
     pub fn revision(&self) -> Revision {
         self.revision
@@ -345,5 +369,24 @@ mod tests {
         assert_ne!(m.revision(), first);
         assert_eq!(m.triangle_count(), 0);
         assert!(m.vertices().is_empty());
+    }
+
+    #[test]
+    fn set_round_replaces_vertices_normals_and_revision() {
+        let v = |x: f32, y: f32| Vertex {
+            x,
+            y,
+            z: 0.0,
+            u: 0.0,
+            v: 0.0,
+        };
+        let up = Vec3::new(0.0, 0.0, -1.0);
+        let mut mesh = Mesh::default();
+        let before = mesh.revision();
+        // the fourth makes no triangle
+        mesh.set_round([v(0.0, 0.0), v(0.0, 1.0), v(1.0, 0.0), v(5.0, 5.0)].map(|v| (v, up)));
+        assert_eq!((mesh.triangle_count(), mesh.normals().len()), (1, 1));
+        assert_eq!(mesh.vertex_normals(), Some(&[up; 3][..]));
+        assert_ne!(mesh.revision(), before);
     }
 }

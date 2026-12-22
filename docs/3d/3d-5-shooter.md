@@ -87,3 +87,24 @@ Eine bekleidete Figur aus dem Projekt Figure (MPFB2/MakeHuman, CC0): 50 626 Punk
 - **Geht:** Laden ohne Meldung, Haltungen, Überblenden, Textur und Schatten. In den 14 Bildern reißt die Haut nirgends.
 - **Kanten und Tempo:** Zuerst sah man nah die einzelnen Dreiecke, und vier Figuren kosteten 22 ms CPU je Bild. Beides ist mit [3D-3 C13](3d-3-gpu-licht.md#c13-figuren) behoben (Messwerte dort).
 - **Nicht geprüft:** `fire` (fehlt in der Datei), das Fensterprogramm und Direct3D 12.
+
+### Kleidung und Haare (2026-12-22)
+
+Die Figur aus dem Projekt Figure gibt es auch mit langen Haaren, Rock und Umhang (`stoff.glb`, 169 Gelenke). Beides rechnet `knorke-animation`, nur für das Bild: Die Bewegung hängt von der Bildrate ab und darf nicht in die Simulation zurück.
+
+- **Haare** (`Swing`): Ketten aus Gelenken, die kein Clip bewegt. Sie fallen, hängen nach, werden sanft in die modellierte Form gezogen und rutschen an Kapseln um den Körper ab. Nachbarketten halten sich.
+- **Kleidung** (`Garment` = Schnitt, `Cloth` = wie er gerade hängt): Jeder Punkt weiß, wo der Körper ihn hintrüge, und wie weit er davon weg darf (`freedom`).
+  - 0 = hauteng. Solche Teile laufen als normales Netz über die GPU und kosten keine Stoffrechnung.
+  - ein paar Zentimeter = lockeres Shirt.
+  - wächst vom Bund zum Saum = Rock. Vorn folgt er den Oberschenkeln, hinten der Hüfte, direkt unter dem Bund der Haut darunter. So liegt er in der Hocke vorn über den Beinen und hinten auf dem Boden.
+  - unendlich = Umhang.
+- **Zuschnitt** (`Garment::with_cut`): Ein Teil darf weiter geschnitten sein, als es modelliert ist. Dann wirft es Falten und hat Stoff übrig. Der Rock ist am Saum um die Hälfte weiter, sonst reicht er nicht über gespreizte Knie.
+- **Ruhe:** Gedämpft wird gegen die Bewegung des Körpers, nicht gegen die Welt. Haare und Stoff laufen beim Gehen mit und kommen beim Anhalten schnell zur Ruhe.
+- **Reibung** (`Fabric::friction`) gilt auch auf der gedachten Fläche am Körper (`freedom` nach innen). Ohne sie rutschte der Rock in der Hocke von den schrägen Oberschenkeln zum Bauch.
+- **Modell:** Neben `models/guard.glb` liegt `models/guard.json` mit `pinned` (angenähte Punkte je Netz) und `chains` (Gelenknamen je Kette). Die Teile heißen `Rock`, `Umhang`, `Haare`. Die Kapseln misst `examples/shooting_range/dress.rs` am Körper aus, die `colliders` der Datei bleiben ungenutzt.
+- **Ohne eigenes Modell:** `figure_pictures … rock` oder `… umhang` schneidert der Figur Kleidung und Haare zum Ausprobieren.
+- **Kapseln stehen im Raum ihres Gelenks**, und die Gelenke dieser Figur sind gedreht. Ohne die Drehung standen die Beine schief, und der Rock blieb daran hängen.
+
+**Kosten** (Rock 1 300 und Umhang 765 Punkte je Figur, 30 Bilder je Sekunde, RX 6700 XT, Vulkan, Release, 2026-12-22, `figure_pictures`): im Mittel 3,3 ms CPU je Bild, 95 % unter 9,2 ms; ohne Kleidung 0,7 ms. Vier Wachen stehen im Hof; ab 12 Einheiten Abstand folgt die Kleidung nur dem Körper und wird nicht gerechnet. Bis zu einer Korrektur am selben Tag rechneten ferne Wachen trotzdem mit, daher die früheren 7,4 ms. Die Schritte sind fest (300 je Sekunde), bei 60 Bildern je Sekunde ist es je Bild also etwa die Hälfte (gerechnet, nicht gemessen).
+
+**Grenzen:** Ein Vorhang von 1 m hängt etwa 2 cm durch; davon kommt rund 1 cm daher, dass die Fäden für mehr Tempo umsortiert sind (Fadenrechnung 98 → 57 µs je Schritt). Stoff spürt anderen Stoff nicht; für den Umhang steht der Rock als grobe Kapseln da (`Loose::over`). Der selbst geschneiderte kurze Rock (`… rock`) rutscht in der Hocke vorn noch etwas hoch. Alles läuft auf einem Thread.

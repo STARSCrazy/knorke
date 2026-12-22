@@ -17,6 +17,8 @@
 //! [`View::draw_into`] the swapchain texture → the host presents. Real time never reaches the
 //! game, only commands per tick do.
 
+#[allow(dead_code, reason = "the trial clothes are for `figure_pictures`")]
+mod dress;
 mod model;
 
 use std::path::{Path, PathBuf};
@@ -62,12 +64,22 @@ fn figure() -> Result<Model, String> {
         || Path::new(env!("CARGO_MANIFEST_DIR")).join("assets"),
         PathBuf::from,
     );
-    match Folder::new(root).mesh("models/guard") {
+    let assets = Folder::new(root);
+    match assets.mesh("models/guard") {
         Ok(mesh) => {
             for note in &mesh.notes {
                 eprintln!("{}: {}", note.code, note.message);
             }
-            model::model(&mesh).map_err(|e| format!("models/guard: {e}"))
+            let model = || {
+                let mut model = model::model(&mesh)?;
+                match assets.bytes("models/guard", "json") {
+                    Ok(notes) => dress::wear(&mut model, &mesh, &notes)?,
+                    Err(d) if d.code == MISSING => {}
+                    Err(d) => return Err(shown(d)),
+                }
+                Ok(model)
+            };
+            model().map_err(|e| format!("models/guard: {e}"))
         }
         Err(d) if d.code == MISSING => Ok(Model::guard()),
         Err(d) => Err(shown(d)),

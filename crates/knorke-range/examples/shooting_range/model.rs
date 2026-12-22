@@ -135,6 +135,7 @@ pub(crate) fn model(mesh: &Mesh) -> Result<Model, String> {
             normals,
             bindings,
             texture,
+            loose: None,
         });
     }
     Ok(Model {
@@ -146,5 +147,7 @@ pub(crate) fn model(mesh: &Mesh) -> Result<Model, String> {
             .iter()
             .position(|j| j.name.eq_ignore_ascii_case("muzzle"))
             .map(|j| j as u16),
+        chains: Vec::new(),
+        capsules: Vec::new(),
     })
 }
