@@ -1,0 +1,82 @@
+# Figurenformat: Körper, Kleidung und Haare als getrennte Dateien
+
+Status: `knorke-figur/1`, mit dem Projekt Figure abgestimmt (2026-12-22). **Der Leser in Knorke ist noch nicht gebaut.** Bis dahin liest der Schießstand eine einzige `guard.glb` mit `stoff/1`-Begleitdatei.
+
+## Dateien
+
+```
+figur.glb            Teile Koerper, Augen, Mund; Gesichtsformen; Grundkleidung als Farbe auf der Haut
+figur.json           Stoßkörper, Kennung
+kleidung/<name>.glb  ein Kleidungsstück, dazu <name>.json
+haare/<name>.glb     eine Frisur, dazu <name>.json
+bewegungen.glb       gemeinsam für alle Figuren
+```
+
+- Jede GLB ist eine Datei nach `knorke-mesh/3` ([ADR 0028](../adr/0028-meshes-als-assets-aus-relicforge.md)): Meter, höchstens ein Skin, PNG-Texturen.
+- **Ein Grundskelett.** Jedes Stück bringt die Gelenke mit, an denen es hängt, samt Eltern bis zur Wurzel, mit denselben Namen und derselben Ruhehaltung wie in `figur.glb`. Zusammengeführt wird nach Namen. Unbekannte Namen sind neue Gelenke (Haarsträhnen); ihr Elterngelenk muss bekannt sein.
+- **Gesicht:** 52 ARKit-Formen und 15 Viseme als Morph Targets am Teil `Koerper`, die am `Mund` mit denselben Namen; Gelenke `eye_l` und `eye_r` unter `head`.
+- Ein Stück gilt für die Körperform, mit der es exportiert wurde.
+
+## `figur.json`
+
+```json
+{
+  "format": "knorke-figur/1",
+  "figure": { "points": 47277, "triangles": 91838, "form": "9f2c…" },
+  "colliders": [{ "joint": "head", "a": [0, 0.11, 0], "b": [0, 0.11, 0], "radius": 0.09 }]
+}
+```
+
+- `points`, `triangles`: Zahl der Punkte und Dreiecke des Teils `Koerper`.
+- `form`: beliebige Kennung der Körperform, etwa eine Prüfsumme der `POSITION`-Daten. Punkt- und Dreieckszahl allein reichen nicht: Sie bleiben gleich, wenn man am Regler die Figur breiter macht, das Kleid passt dann aber nicht mehr.
+- `colliders`: Kapseln im Raum ihres Gelenks; `a` = `b` ist eine Kugel.
+
+## `<name>.json` eines Stücks
+
+```json
+{
+  "format": "knorke-stueck/1",
+  "figure": { "points": 47277, "triangles": 91838, "form": "9f2c…" },
+  "slot": "unten",
+  "layer": 1,
+  "license": "CC0-1.0",
+  "source": "eigen",
+  "hides": [[1200, 340], [2010, 12]],
+  "parts": {
+    "Rock": {
+      "kind": "lose",
+      "pinned": [0, 1, 2],
+      "fabric": { "soft": 0.7, "damping": 3.0, "air": 0.25, "friction": 0.3, "thickness": 0.012 }
+    }
+  },
+  "chains": [["haar_01_01", "haar_01_02"]]
+}
+```
+
+| Feld | Bedeutung |
+|---|---|
+| `figure` | muss zu `figur.json` passen. Andere Punkt- oder Dreieckszahl: `hides` gilt nicht, das Stück wird abgelehnt. Andere `form`: Warnung |
+| `slot` | `kopf`, `oben`, `unten`, `ganz`, `fuesse`, `haende`, `umhang`, `haare`. Je Platz ein Stück; `ganz` belegt `oben` und `unten` |
+| `layer` | 0 innen; höhere Schichten liegen darüber |
+| `license`, `source` | SPDX-Kürzel und Herkunft (Adresse, Autor). Pflicht, auch bei eigenen Stücken |
+| `hides` | verdeckte Dreiecke des Teils `Koerper` als `[erstes, Anzahl]`, in Index-Reihenfolge der `figur.glb`, aufsteigend. Am Rand des Stoffs etwa 1 cm Haut stehen lassen |
+| `parts` | je Teil der GLB: `kind` = `eng` (folgt nur dem Skelett) oder `lose` (Stoffphysik). Fehlt ein Teil, ist er `eng` |
+| `pinned` | nur `lose`: angenähte Punkte, Nummern wie in der GLB |
+| `fabric` | nur `lose`, jedes Feld darf fehlen; Vorgaben wie im Beispiel. `soft` 0 Brett … 1 Seide; `damping` wie schnell es zur Ruhe kommt; `air` Wind; `friction` Haftung am Körper; `thickness` Abstand in Metern |
+| `chains` | Gelenkreihen, die schwingen, von der Wurzel zur Spitze. Nachbarn stehen nebeneinander |
+
+## Texturen und Größen
+
+- **Basisfarbe:** PNG, ja. **Alpha:** nur Loch oder kein Loch, Grenze 128 von 255. Halb durchsichtig gibt es bei Figuren nicht.
+- **Normalentextur:** wird überlesen, nicht gezeichnet. Falten gehören vorerst in Netz oder Farbe.
+- **Innenseite:** Knorke zeichnet jedes Dreieck einer Figur von beiden Seiten. Stoff also einfach liefern, nicht doppelt.
+- **Gelenke:** im Format bis 65 535, vier je Punkt. Es gibt keine feste Grenze je Stück; vernünftig sind bis etwa 150 Gelenke für eine ganze Figur.
+- **Dreiecke** (Schätzung, nicht gemessen): eng bis 10 000, Frisur bis 30 000, lose bis 3 000. Lose zählt am meisten, denn der Stoff wird auf dem Prozessor gerechnet. Belegt ist der Rock mit 1300 Punkten.
+
+## Fertige Kleidung von MakeHuman
+
+Probe vom 2026-12-22: `toigo_basic_tucked_t-shirt` und `toigo_wool_pants` (beide CC0) an der Figur aus Figure, in Knorke gezeichnet im Stehen, Gehen und Hocken.
+
+- **Es geht.** Eine `.mhclo`-Datei hängt jeden Stoffpunkt an drei Punkte des Grundkörpers. 13 358 der 13 380 Grundpunkte finden sich über `TEXCOORD_0` im Netz von Figure wieder, die Hautgewichte kommen von denselben drei Punkten. In der Ruhehaltung lagen 2,4 % der Shirtpunkte unter der Haut (höchstens 3,5 mm) und 0,1 % der Hosenpunkte.
+- **In Bewegung** stechen einzelne Hautstellen durch, etwa am Unterschenkel. Verdeckte Haut war dabei noch nicht ausgeblendet, denn diese zwei Stücke nennen keine (`delete_verts` fehlt bei 7 von 14 geprüften). Sie muss dann ausgerechnet werden.
+- **Lizenz je Datei prüfen, nicht je Webseite:** `skalldyrssuppe_tube_top_funky_colors` steht auf der [Paketseite](https://static.makehumancommunity.org/assets/assetpacks/shirts01.html) als CC0, in der Datei als AGPL3. Die übrigen 13 Stücke der Pakete shirts01 und pants01 nennen auch in der Datei CC0.
