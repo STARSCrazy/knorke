@@ -153,4 +153,4 @@ cargo run --release -p knorke-range --features window,sdl-build-static --example
   - Am Boden erschlaffen die Muskeln. Danach führt `Limp::hold` sie zurück in die fertige Bewegung.
 - **Stoff über Stoff:** Der Umhang liegt auf dem Rock, wie er gerade hängt. Vorher kam der Rock beim Rennen durch.
 - **Grenzen:** Finger und Handflächen passen sich dem Boden nicht an. Gelenke haben keine genauen Winkelgrenzen, ein Knie kann im Liegen seltsam stehen. Hände greifen beim Klettern nur bei Kisten von etwa 1 m genau an die Kante.
-- **Kleidung wechseln** (K): Figur, Kleidung und Haare aus einzelnen Dateien unter `figur/`, siehe [Figurenformat](figurenformat.md). An der Hose sticht beim Rennen die Wade durch, die Haare hängen noch starr am Kopf; beides braucht neue Dateien.
+- **Kleidung wechseln** (K): Figur, Kleidung und Haare aus einzelnen Dateien unter `figur/`, siehe [Figurenformat](figurenformat.md). Was ganz unter einem engen Stück mit höherer `layer` liegt, wird nicht gezeichnet (`covered` in `wardrobe.rs`), sonst kommt die Socke am gebeugten Knie durch die Hose. Gegen durchstechende Haut hilft `hides` aus dem Editor.

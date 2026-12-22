@@ -3,14 +3,16 @@
 
 use std::collections::BTreeMap;
 
-use knorke_assets::{Folder, Mesh};
-use knorke_math::det;
+use knorke_assets::{Folder, Mesh, MeshPart};
+use knorke_math::{Vec3, Vec3Ext, det};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 use crate::dress::{self, Notes};
 
 const BODY: &str = "figur/figur";
+/// How far tight clothes stand off what is below them at most: wide trouser legs.
+const LOOSE: f32 = 0.12;
 
 /// What the figure can put on, below `figur/`.
 pub(crate) const OUTFITS: [&[&str]; 2] = [
@@ -78,6 +80,35 @@ pub(crate) fn has_parts(assets: &Folder) -> bool {
     assets.bytes(BODY, "json").is_ok()
 }
 
+/// The triangles of `part`.
+fn corners(part: &MeshPart) -> Vec<[Vec3; 3]> {
+    let triangles = part.indices.as_chunks::<3>().0.iter();
+    triangles
+        .map(|t| t.map(|i| part.positions[i as usize].into()))
+        .collect()
+}
+
+/// Whether `cover` lies over the triangle `t`, also as seen from obliquely above and below: a
+/// hem leaves what one sees by looking into it.
+fn covered(t: [Vec3; 3], cover: &[[Vec3; 3]]) -> bool {
+    let from = (t[0] + t[1] + t[2]) * (1.0 / 3.0);
+    let out = (t[1] - t[0]).cross(t[2] - t[0]).normalized();
+    let up = Vec3::new(0.0, 1.0, 0.0);
+    [out, out + up, out - up]
+        .iter()
+        .all(|way| cover.iter().any(|c| hits(from, way.normalized(), c)))
+}
+
+/// Whether the ray meets the triangle within [`LOOSE`] (Möller and Trumbore 1997).
+fn hits(from: Vec3, way: Vec3, [a, b, c]: &[Vec3; 3]) -> bool {
+    let (ab, ac, to) = (*b - *a, *c - *a, from - *a);
+    let p = way.cross(ac);
+    let q = to.cross(ab);
+    let per = 1.0 / ab.dot(p);
+    let (u, v, far) = (to.dot(p) * per, way.dot(q) * per, ac.dot(q) * per);
+    u >= 0.0 && v >= 0.0 && u + v <= 1.0 && (0.0..LOOSE).contains(&far)
+}
+
 /// The figure in `pieces`.
 pub(crate) fn clothed(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
     let mut whole = assets.mesh(BODY).map_err(|d| d.message)?;
@@ -95,6 +126,8 @@ pub(crate) fn clothed(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes),
     // the layers of the parts after the body, and a skirt's with the height of its belt
     let bare = whole.parts.len();
     let (mut layers, mut skirt) = (Vec::new(), None);
+    // the tight pieces with their layer
+    let mut tight: Vec<(u8, usize)> = Vec::new();
     for name in pieces {
         let id = format!("figur/{name}");
         let piece: Piece = notes(assets, &id)?;
@@ -167,12 +200,29 @@ pub(crate) fn clothed(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes),
                 }
                 out.pinned.insert(part.name.clone(), pinned);
             }
+            if known.is_none() {
+                tight.push((piece.layer, whole.parts.len()));
+            }
             layers.push(piece.layer);
             whole.parts.push(part);
         }
         if piece.slot == "haare" {
             out.chains.insert("Haare".to_owned(), piece.chains);
         }
+    }
+
+    // A sock under trousers comes through as soon as the knee bends, so it is not drawn.
+    for &(layer, under) in &tight {
+        let above = tight.iter().filter(|(l, _)| *l > layer);
+        let cover: Vec<[Vec3; 3]> = above.flat_map(|&(_, i)| corners(&whole.parts[i])).collect();
+        let hidden: Vec<bool> = (corners(&whole.parts[under]).iter())
+            .map(|t| covered(*t, &cover))
+            .collect();
+        let part = &mut whole.parts[under];
+        let triangles = part.indices.as_chunks::<3>().0.iter().zip(&hidden);
+        part.indices = (triangles.filter(|(_, h)| !**h))
+            .flat_map(|(t, _)| *t)
+            .collect();
     }
 
     // What is tucked into a skirt would come through at the belt, for cloth feels no other cloth.
