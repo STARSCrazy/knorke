@@ -10,7 +10,7 @@ use knorke_types::Revision;
 /// of the next level (widest first; 0 = none). Entries 0..n are the textures by id, their levels
 /// follow, so 0 never names a level. If any texture has a [`Surface`](knorke_scene3d::textures::Surface),
 /// one more entry per texture id follows the levels: roughness and metallic as float bits
-/// (roughness 0 = matte), starting at [`TexelPool::surfaces`]. The height of a
+/// (roughness 0 = matte) and the finish, starting at [`TexelPool::surfaces`]. The height of a
 /// [smooth](Texture::smooth) texture has its top bit set.
 pub type TexInfo = [u32; 4];
 
@@ -62,7 +62,12 @@ impl TexelPool {
             self.infos.extend(store.surfaces().iter().map(|s| {
                 s.map_or([0; 4], |s| {
                     let rough = s.roughness.clamp(MIN_ROUGHNESS, 1.0);
-                    [rough.to_bits(), s.metallic.clamp(0.0, 1.0).to_bits(), 0, 0]
+                    [
+                        rough.to_bits(),
+                        s.metallic.clamp(0.0, 1.0).to_bits(),
+                        s.finish as u32,
+                        0,
+                    ]
                 })
             }));
         }
@@ -211,6 +216,7 @@ mod tests {
         let s = knorke_scene3d::textures::Surface {
             roughness: 0.0,
             metallic: 2.0,
+            finish: knorke_scene3d::textures::Finish::Hair,
         };
         assert!(store.set_surface(2, Some(s)));
         assert!(pool.refresh(&store));
@@ -219,7 +225,7 @@ mod tests {
         assert_eq!(pool.infos()[n + 1], [0; 4], "matte");
         assert_eq!(
             pool.infos()[n + 2],
-            [MIN_ROUGHNESS.to_bits(), 1f32.to_bits(), 0, 0]
+            [MIN_ROUGHNESS.to_bits(), 1f32.to_bits(), 2, 0]
         );
         assert!(store.set_surface(2, None) && pool.refresh(&store));
         assert_eq!((pool.surfaces(), pool.infos().len()), (0, n));

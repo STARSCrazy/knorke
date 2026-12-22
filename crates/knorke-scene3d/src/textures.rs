@@ -15,13 +15,29 @@ struct Anim {
 
 /// How a texture's faces reflect light: metallic-roughness as in glTF. Only the GPU renderer
 /// (`knorke-render3d`) reads it; without one a texture stays matte (Lambert), as on the CPU.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Surface {
     /// 0 = mirror-like highlight, 1 = fully rough. The renderer keeps it above 0.045.
     pub roughness: f32,
     /// 0 = non-metal (white highlight, 4 % reflectance), 1 = metal (highlight in the texel's
     /// colour, no diffuse light).
     pub metallic: f32,
+    /// What it is made of, where roughness and metallic do not tell.
+    pub finish: Finish,
+}
+
+/// Materials that light does not treat like paint or metal. Only meshes with a normal per
+/// vertex show them, any other keeps [`Finish::Plain`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Finish {
+    /// Metallic-roughness alone.
+    #[default]
+    Plain = 0,
+    /// Light seeps in: towards the shadow it fades later in red than in blue.
+    Skin = 1,
+    /// Strands along the texture's v axis: the highlight is a band across them, broken up by
+    /// how bright each strand is in the texture.
+    Hair = 2,
 }
 
 /// Textures by id (`i32`, as the draw calls take them; negative = none).
@@ -329,6 +345,7 @@ mod tests {
         let s = Surface {
             roughness: 0.3,
             metallic: 1.0,
+            ..Surface::default()
         };
         assert!(t.set_surface(id, Some(s)));
         assert_eq!(t.surfaces(), [Some(s)]);

@@ -4,13 +4,17 @@
 //! The file needs a skin. Its animations are taken by name ([`MOTIONS`], any case); one that
 //! is missing leaves the guard in its rest pose. A joint named `muzzle` marks the mouth of
 //! the gun. Every part hangs on the skeleton and has a texture, one plain colour or a colour
-//! per vertex; of the last each triangle keeps the mean of its corners.
+//! per vertex; of the last each triangle keeps the mean of its corners. Parts called `body`,
+//! `hair` and `eyes` (or `koerper`, `haare`, `augen`) take the light as such.
 
 use knorke_animation::{Binding, Clip, Form, Joint, Key, Look, Track, Xform};
 use knorke_assets::{Mesh, MeshShape, Rig, RigClip, RigJoint, RigKey, RigTrack, Surface};
-use knorke_math::{LinearRgba, Vec3};
+use knorke_math::{LinearRgba, Vec3, det};
 use knorke_range::view::{MOTIONS, Model, ModelPart};
+use knorke_scene3d::textures::{Finish, Surface as Finished};
 use knorke_scene3d::{Texture, Vertex};
+use knorke_types::{splitmix64, unit_f32};
+use std::f32::consts::TAU;
 
 /// Texels a row of the texture made from vertex colours.
 const COLOR_ROW: usize = 64;
@@ -40,6 +44,63 @@ pub(crate) fn clip_of(clip: &RigClip) -> Clip {
     }
 }
 
+fn finish(roughness: f32, finish: Finish) -> Option<Finished> {
+    Some(Finished {
+        roughness,
+        finish,
+        ..Finished::default()
+    })
+}
+
+/// Strands along v, `color` (linear) in the mean, for [`comb`].
+fn strands(color: [f32; 3]) -> Texture {
+    const SIZE: usize = 256;
+    let seed = |k: usize| unit_f32(splitmix64(k as u64));
+    // per column how bright a strand is and where along it light and dark change
+    let texel = |i: usize| {
+        let (x, y) = (i % SIZE, i / SIZE);
+        let lock = seed(1000 + x / 8);
+        let wave = det::sin(TAU * (y as f32 / SIZE as f32 + seed(2000 + x)));
+        let light = 0.45 + 0.75 * seed(x) + 0.25 * lock + 0.1 * wave;
+        let [r, g, b] = color.map(|c| c * light);
+        let c = LinearRgba::new(r, g, b, 1.0).to_srgba8();
+        [c.r, c.g, c.b, 255]
+    };
+    let rgba: Vec<u8> = (0..SIZE * SIZE).flat_map(texel).collect();
+    let texture = Texture::from_rgba(SIZE, SIZE, &rgba).expect("texture size");
+    texture.smoothed()
+}
+
+/// Lays [`strands`] over hair that has no texture coordinates: they run from the crown outwards
+/// and down, side by side around the head's upright axis.
+fn comb(vertices: &mut [Vertex]) {
+    /// Times the texture goes round the head: a strand is about half a millimetre wide.
+    const ROUND: f32 = 4.0;
+    let top = vertices.iter().map(|v| v.y).fold(f32::MIN, det::max);
+    // the middle of the head: of the hair near the top, the lengths hang behind it
+    let (sum, count) = (vertices.iter().filter(|v| v.y > top - 0.12))
+        .fold((0.0, 0.0), |(sum, count), v| (sum + v.z, count + 1.0));
+    let middle = sum / count;
+    for corners in vertices.as_chunks_mut::<3>().0 {
+        let mut first = 0.0;
+        for (k, v) in corners.iter_mut().enumerate() {
+            let (x, z) = (v.x, v.z - middle);
+            let round = (x * x + z * z).sqrt();
+            v.v = round - v.y;
+            v.u = det::atan2(x, z) / TAU;
+            // a triangle across the seam goes on past it
+            if k == 0 {
+                first = v.u;
+            }
+            v.u = (v.u - (v.u - first).round()) * ROUND;
+            // Lengths that point away from the head's axis keep the angle: there the way to the
+            // side tells the strands apart. Behind the head it runs against the angle.
+            let hanging = ((top - 0.15 - v.y) / 0.15).clamp(0.0, 1.0);
+            v.u += hanging * x * z / det::max(round, 1e-3) * ROUND / (TAU * 0.12);
+        }
+    }
+}
+
 /// The guard in `mesh`, or what keeps the file from being one.
 pub(crate) fn model(mesh: &Mesh) -> Result<Model, String> {
     let rig = mesh.rig.as_ref().ok_or("the file has no skin")?;
@@ -59,6 +120,8 @@ pub(crate) fn model(mesh: &Mesh) -> Result<Model, String> {
     }
     let mut parts = Vec::with_capacity(mesh.parts.len());
     for part in &mesh.parts {
+        let is = |names: &[&str]| names.iter().any(|n| part.name.eq_ignore_ascii_case(n));
+        let hair = is(&["hair", "haare"]);
         let skin = part
             .skin
             .as_ref()
@@ -73,6 +136,12 @@ pub(crate) fn model(mesh: &Mesh) -> Result<Model, String> {
                 let [r, g, b, a] = part.base_color;
                 let c = LinearRgba::new(r, g, b, a).to_srgba8();
                 (None, Texture::from_rgba(1, 1, &[c.r, c.g, c.b, c.a]))
+            }
+            Surface::Colors(colors) if hair => {
+                let n = colors.len().max(1) as f32;
+                let mean =
+                    |c: usize| colors.iter().map(|k| k[c]).sum::<f32>() / n * part.base_color[c];
+                (None, Some(strands([0, 1, 2].map(mean))))
             }
             Surface::Colors(colors) => {
                 // one texel per triangle, in rows of 64
@@ -91,7 +160,7 @@ pub(crate) fn model(mesh: &Mesh) -> Result<Model, String> {
             }
         };
         let texture = texture.ok_or_else(|| format!("part `{}`: empty texture", part.name))?;
-        let per_triangle = matches!(part.surface, Surface::Colors(_));
+        let per_triangle = !hair && matches!(part.surface, Surface::Colors(_));
         let height = texture.height as f32;
         let corner = |(triangle, i): (usize, u32)| {
             let i = i as usize;
@@ -144,17 +213,29 @@ pub(crate) fn model(mesh: &Mesh) -> Result<Model, String> {
         };
         let forms = part.shapes.iter().map(form).collect();
         let mut normals = Vec::new();
-        let (vertices, bindings) = corners
+        let (mut vertices, bindings) = corners
             .map(|(normal, vertex, binding)| {
                 normals.extend(normal);
                 (vertex, binding)
             })
-            .unzip();
+            .unzip::<_, _, Vec<_>, _>();
+        if hair {
+            comb(&mut vertices);
+        }
         parts.push(ModelPart {
             vertices,
             normals,
             bindings,
             texture,
+            surface: if hair {
+                finish(0.6, Finish::Hair)
+            } else if is(&["body", "koerper"]) {
+                finish(0.5, Finish::Skin)
+            } else if is(&["eyes", "augen"]) {
+                finish(0.12, Finish::Plain)
+            } else {
+                None
+            },
             loose: None,
             forms,
         });

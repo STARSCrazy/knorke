@@ -351,6 +351,43 @@ float2 SurfaceOf(uint id)
     return asfloat(STORAGE_LOAD(TexInfo, Infos, Counts.w + id).info.xy);
 }
 
+#ifdef SCENE3D_SMOOTH
+// `Finish` of knorke-scene3d. The program sets both before SurfaceColor; Strand is the direction in the world in
+// which the texture's v grows (any length).
+static const uint kSkin = 1u;
+static const uint kHair = 2u;
+static uint Finish = 0u;
+static float3 Strand = float3(0.0, 1.0, 0.0);
+
+uint FinishOf(uint id)
+{
+    return Counts.w == 0u ? 0u : STORAGE_LOAD(TexInfo, Infos, Counts.w + id).info.z;
+}
+
+// The highlight of strands along unit vector t (Kajiya and Kay, "Rendering Fur with Three Dimensional Textures",
+// 1989), in two bands as Marschner et al. measured them ("Light Scattering from Human Hair Fibers", 2003): a white one
+// off the outside, and further along the strand a wider one that went through and took on the hair's colour.
+float3 HairSpecular(float3 n, float3 v, float3 l, float3 base)
+{
+    float3 h = Normalized(v + l);
+    float3 t = Normalized(Strand - n * Dot3(n, Strand));
+    // each strand lies a little differently; how bright it is beside the others tells them apart, in any colour
+    float turn = 0.08 * sin(3.0 * log2(max(base.g, 1e-4)));
+    float a = Dot3(Normalized(t + n * (turn + 0.08)), h);
+    float b = Dot3(Normalized(t + n * (turn - 0.12)), h);
+    float outer = pow(saturate(1.0 - a * a), 60.0);
+    float inner = pow(saturate(1.0 - b * b), 10.0);
+    return float3(0.10, 0.10, 0.10) * outer + base * (2.5 * inner);
+}
+
+// Factor on a Lambert term n.l = ndl > 0 of skin: light that seeps through it, red the furthest, fills the slope
+// towards the shadow. It ends with the Lambert term, so the shadow maps need no exception.
+float3 SkinLight(float ndl)
+{
+    return pow(max(ndl, 1e-3), float3(-0.24, -0.10, -0.06));
+}
+#endif
+
 // What a surface (normal n, reflectance f0 at normal incidence, roughness) mirrors towards the eye (unit v) of light
 // from unit direction l with n.l = ndl > 0, as a factor on that light's Lambert term: GGX, height-correlated Smith
 // and Schlick, times pi because the Lambert term carries no 1/pi either.
@@ -368,6 +405,27 @@ float3 Specular(float3 n, float3 v, float3 l, float ndl, float3 f0, float rough)
     float w2 = w * w;
     float3 f = f0 + (1.0 - f0) * (w2 * w2 * w);
     return f * (a2 / (d * d) * vis);
+}
+
+// A light's Lambert term `e` = light * ndl and what of it is mirrored (Specular), by the Finish.
+float3 Diffuse(float3 e, float ndl)
+{
+#ifdef SCENE3D_SMOOTH
+    if (Finish == kSkin) {
+        return e * SkinLight(ndl);
+    }
+#endif
+    return e;
+}
+
+float3 Mirrored(float3 n, float3 v, float3 l, float ndl, float3 f0, float rough)
+{
+#ifdef SCENE3D_SMOOTH
+    if (Finish == kHair) {
+        return HairSpecular(n, v, l, f0);
+    }
+#endif
+    return Specular(n, v, l, ndl, f0, rough);
 }
 
 // What the surface mirrors of the ambient light, taken as the same from every direction (Karis, "Physically Based
@@ -580,14 +638,19 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
             around = lerp(EnvAlong(r), EnvAround(r), rough);
         }
         s = around * AmbientSpecular(f0, rough, saturate(ndv));
+#ifdef SCENE3D_SMOOTH
+        if (Finish == kHair) {
+            s *= 0.4; // strands shade each other
+        }
+#endif
     }
     if (SunDir.w != 0.0) {
         float ndl = max(-Dot3(n, SunDir.xyz), 0.0);
         if (ndl > 0.0) {
             precise float3 e = SunColor.rgb * ndl * SunShadow(position, pos, n, ndl);
-            l += e;
+            l += Diffuse(e, ndl);
             if (rough > 0.0) {
-                s += e * Specular(n, v, -SunDir.xyz, ndl, f0, rough);
+                s += e * Mirrored(n, v, -SunDir.xyz, ndl, f0, rough);
             }
         }
     }
@@ -614,9 +677,9 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
         }
         float shadow = PointShadow(k, position, pos, n, normal, axis, p.xyz, d, ndl);
         precise float3 e = Points[2u * k + 1u].rgb * ndl * fall * shadow;
-        l += e;
+        l += Diffuse(e, ndl);
         if (rough > 0.0) {
-            s += e * Specular(n, v, to / d, ndl, f0, rough);
+            s += e * Mirrored(n, v, to / d, ndl, f0, rough);
         }
     }
     precise float3 lit = l * light;
@@ -657,6 +720,11 @@ float3 SurfaceColor(float3 base, float4 position, float4 normal, float2 axis, fl
     }
     float2 surface = normal.w != 0.0 ? float2(0.0, 0.0) : SurfaceOf(id);
     float3 f0 = lerp(float3(0.04, 0.04, 0.04), base, surface.y);
+#ifdef SCENE3D_SMOOTH
+    if (Finish == kHair) {
+        f0 = base; // HairSpecular tints with it
+    }
+#endif
     float3 spec;
     float3 l = SurfaceLight(position, normal, axis, light, f0, surface.x, spec);
     float f = fogOn ? FogBlend(z) : 1.0;

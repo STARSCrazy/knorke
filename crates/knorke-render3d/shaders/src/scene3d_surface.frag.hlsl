@@ -39,6 +39,17 @@ OpaqueOut main(SurfaceOut i)
     uint whole = info.y;
     uint4 base_info = info;
     float foot = Footprint(info, i.uv, i.position, i.near);
+#ifdef SCENE3D_SMOOTH
+    // from the eye to the pixel, and how it and v change to the next one: which way the strands of hair run
+    float3 at = (LightForward.xyz + LightRight.xyz * ((i.position.x - LightProj.x) / LightProj.z)
+                 + LightUp.xyz * ((LightProj.y - i.position.y) / LightProj.z)) * (LightProj.w / i.position.z);
+    float3 ax = ddx_fine(at);
+    float3 ay = ddy_fine(at);
+    float2 ux = ddx_fine(i.uv);
+    float2 uy = ddy_fine(i.uv);
+    Strand = (ay * ux.x - ax * uy.x) * (ux.x * uy.y - uy.x * ux.y < 0.0 ? -1.0 : 1.0);
+    Finish = FinishOf(i.texture & 0x7fffffffu);
+#endif
     info = SurfaceLevel(info, i.uv, i.position, i.near, i.face, repeat, Lod);
     if (i.face.w < 0.0) {
         uint2 pixel = uint2(i.position.xy) & 3u;

@@ -273,6 +273,7 @@ fn a_probe_lights_and_mirrors_the_room() {
             Some(Surface {
                 roughness,
                 metallic: 1.0,
+                ..Surface::default()
             })
         };
         assert!(room.scene.textures.set_surface(room.floor, surface(0.0)));

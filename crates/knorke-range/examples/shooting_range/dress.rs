@@ -351,6 +351,7 @@ fn part(texture: Texture) -> ModelPart {
         normals: Vec::new(),
         bindings: Vec::new(),
         texture,
+        surface: None,
         loose: None,
         forms: Vec::new(),
     }

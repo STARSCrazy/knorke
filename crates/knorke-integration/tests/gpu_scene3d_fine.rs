@@ -1,5 +1,5 @@
-//! Sharp up close: textures that mix instead of taking the nearest texel, and the second, finer
-//! sun shadow map before the eye.
+//! Good up close: textures that mix instead of taking the nearest texel, the second, finer sun
+//! shadow map before the eye, and skin and hair in the light.
 //!
 //! Needs a Vulkan device and the packs of `cargo xtask shaders`; skips without them (a failure
 //! with `KNORKE_REQUIRE_GPU=1`).
@@ -14,6 +14,7 @@ use knorke_render::camera::View;
 use knorke_render::texture::Texture;
 use knorke_render::{Camera, DrawItem, DrawList, Mesh, MeshDraw, Scene3d, Vec3, Vertex};
 use knorke_render3d::{Frame3d, Options3d, Renderer3d};
+use knorke_scene3d::textures::{Finish, Surface};
 
 use common::render3d::{draw, hdr_target};
 
@@ -175,6 +176,96 @@ fn a_near_box_sharpens_the_suns_shadow() {
             coarse > 500 && near * 3 < coarse,
             "{coarse} pixels off, {near} with the near box"
         );
+    });
+    println!("backends: {}", runs.len());
+}
+
+#[test]
+fn skin_and_hair_take_the_light_their_own_way() {
+    let runs = on_each_backend(|gpu, packs| {
+        let target = hdr_target(gpu, W, H);
+        let at = Vec3::new;
+        // a wall straight ahead under a sun that travels along `sun`; the texture's v runs up it
+        // or, `lying`, along it
+        let shot = |finish: Option<Finish>, sun: Vec3, round: bool, lying: bool| {
+            let mut scene = Scene3d::new();
+            scene.lights.ambient = (Srgba8::WHITE, 0.0);
+            scene.lights.sun = Some(Sun {
+                dir: sun,
+                color: Srgba8::WHITE,
+                strength: 0.8,
+                shadows: false,
+            });
+            let grey = Texture::from_rgba(1, 1, &[120, 120, 120, 255]).unwrap();
+            let texture = scene.textures.add(grey);
+            let surface = finish.map(|finish| Surface {
+                roughness: 0.6,
+                finish,
+                ..Surface::default()
+            });
+            assert!(scene.textures.set_surface(texture, surface));
+            let (du, dv) = (at(6.0, 0.0, 0.0), at(0.0, 6.0, 0.0));
+            let mut wall = quad(at(-3.0, -3.0, -2.0), du, dv, 1.0);
+            if lying {
+                let turned = wall.vertices().iter().map(|&v| Vertex {
+                    u: v.v,
+                    v: v.u,
+                    ..v
+                });
+                wall = Mesh::new(&turned.collect::<Vec<_>>());
+            }
+            if round {
+                // towards its front, which is the other side: the eye sees the back, turned round
+                let normals = vec![at(0.0, 0.0, -1.0); wall.vertices().len()];
+                wall = wall.with_vertex_normals(normals);
+            }
+            let mesh = scene.meshes.insert(wall);
+            let mut list = DrawList::new();
+            list.push(DrawItem::Mesh(mesh, MeshDraw::new(texture, 1.0, false)));
+            let frame = Frame3d {
+                scene: &scene,
+                list: &list,
+                view: View::new(&Camera::default(), W, H, 0.0),
+                time: 0.0,
+                options: Options3d {
+                    lighting: true,
+                    ..Options3d::default()
+                },
+                palette: None,
+            };
+            let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+            draw(gpu, &mut r, &frame, &target)
+        };
+        let pixel = |p: &[u8], x: usize, y: usize| p.as_chunks::<4>().0[y * W + x];
+        let ahead = at(0.0, 0.0, -1.0);
+        let grazing = at(-1.0, 0.0, -0.2);
+
+        // Skin: as any other in full light, redder where the light only grazes it.
+        let (plain, skin) = (Some(Finish::Plain), Some(Finish::Skin));
+        assert!(shot(plain, ahead, true, false) == shot(skin, ahead, true, false));
+        let middle = |finish| pixel(&shot(finish, grazing, true, false), W / 2, H / 2);
+        let (p, s) = (middle(plain), middle(skin));
+        assert!(
+            p[0] == p[2] && s[0] > s[2] + 5 && s[2] >= p[2],
+            "{p:?} {s:?}"
+        );
+
+        // Hair: a band of light across the strands, whichever way they run.
+        let hair = Some(Finish::Hair);
+        let fall = |lying| {
+            let p = shot(hair, ahead, true, lying);
+            let at = |x: usize, y: usize| i32::from(pixel(&p, x, y)[1]);
+            let (x, y) = (W / 2, H / 2);
+            let sides = 2 * at(x, y) - at(x - 55, y) - at(x + 55, y);
+            let ends = 2 * at(x, y) - at(x, y - 55) - at(x, y + 55);
+            (sides, ends)
+        };
+        let (upright, lying) = (fall(false), fall(true));
+        assert!(upright.1 > upright.0 + 5, "band along x: {upright:?}");
+        assert!(lying.0 > lying.1 + 5, "band along y: {lying:?}");
+
+        // Flat faces know neither.
+        assert!(shot(hair, grazing, false, false) == shot(plain, grazing, false, false));
     });
     println!("backends: {}", runs.len());
 }

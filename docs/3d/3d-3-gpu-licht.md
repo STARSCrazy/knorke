@@ -489,4 +489,15 @@ Stand 2026-12-22. Auftrag Manuel: Die Figur sah auf den Bildern pixelig aus. Ver
 - **Tests** (Vulkan und D3D12): `gpu_scene3d_fine.rs`, `a_blit_to_half_the_size_takes_the_mean_of_four`, `a_smooth_texture_shrinks_to_means`.
 - **Offen:** Vertexfarben (Haare) sind je Dreieck einfarbig. Die Hauttextur hat 2048×2048 Texel für den ganzen Körper; ganz nah am Gesicht bleibt sie weich.
 
+### C15 Haut und Haar
+
+Stand 2026-12-22. Verbraucher: die Wachen im Schießstand; Haut und Haare sahen aus wie matter Kunststoff.
+
+- **`Surface::finish`** sagt, was Rauheit und Metall nicht ausdrücken: `Skin` oder `Hair`. Nur Meshes mit einer Normalen je Punkt zeigen es; alle anderen Programme rechnen wie vorher.
+- **Haut:** Der Übergang zum Schatten verläuft in Rot flacher als in Blau (`SkinLight`), dazu leichter Glanz (Rauheit 0,5). Das ist eine Näherung ohne echte Lichtstreuung: Ohren leuchten im Gegenlicht nicht.
+- **Haar:** zwei Glanzbänder quer zur Strähne nach Kajiya und Kay (1989) und Marschner u. a. (2003), je Strähne leicht verschoben. Die Richtung kommt aus den Texturkoordinaten: v läuft entlang der Strähne. Haare ohne Koordinaten kämmt der Lader des Schießstands (`model.rs`, `comb`) und malt die Strähnen selbst.
+- **Kosten** (RX 6700 XT, Windows 11, Vulkan, Release, 2026-12-22, 1600×1600 doppelt groß gezeichnet, CPU und GPU je Bild, Median): 17,4 und 16,1 ms ohne, 17,6 ms mit. Der Unterschied liegt in der Streuung der Messung.
+- **Tests** (Vulkan und D3D12): `skin_and_hair_take_the_light_their_own_way`.
+- **Offen:** Aufgemaltes auf der Haut (das grüne Oberteil) glänzt wie Haut mit; mit eigenen Kleidungsstücken entfällt das.
+
 **Volle Abnahme** (RX 6700 XT, Windows 11, 2026-12-18): `xtask shaders`, `fmt`, `deps` und `standalone` grün. `clippy --all-features` lief durch, meldete aber 5 Warnungen in `knorke-stealth` (aus `c3f1306`, nicht aus 3D-3); behoben am selben Tag mit dem GPU-Bild für Wizardry. `test --all-features` mit `KNORKE_REQUIRE_GPU=1` in Debug und Release je 2157 Tests, `--no-default-features` 1919 Tests. Ein Test fiel in allen drei Läufen aus: `reflection_counts_match_the_shader_contracts` in `knorke-gpu` kannte die Licht-Eingänge der 3D-Shader noch nicht (Schattenkarten, Look-Pass, Licht- und Look-Uniforms). Er prüft nur mit frischen Shader-Paketen und fiel deshalb in den Schritt-Prüfungen nicht auf. Er ist nachgezogen und grün, alle übrigen Tests liefen grün. Dauer: Debug 25 min, Release 44 min, ohne Features 13 min.

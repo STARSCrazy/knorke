@@ -100,6 +100,7 @@ fn surfaces_mirror_the_lamp() {
             Some(Surface {
                 roughness,
                 metallic,
+                ..Surface::default()
             })
         };
         let matte = shot("matte", None, 0);
@@ -201,6 +202,7 @@ fn the_environment_lights_and_mirrors() {
         let glossy = Some(Surface {
             roughness: 0.15,
             metallic: 0.0,
+            ..Surface::default()
         });
         let total = |rgba: &[u8]| sums(rgba).iter().map(|&s| i64::from(s)).sum::<i64>();
         let ambient = shot("ambient", None, None);

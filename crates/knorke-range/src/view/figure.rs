@@ -8,6 +8,7 @@ use knorke_animation::{
     Gaze, Interest, Joint, Key, Look, Mood, Morph, Skeleton, Swing, Track, Xform,
 };
 use knorke_math::{Quat, Vec3};
+use knorke_scene3d::textures::Surface;
 use knorke_scene3d::{JointMotion, Mesh, Scene3d, Skin, Texture, Vertex};
 use knorke_types::{Diagnostic, DiagnosticCode, Handle, Seed};
 
@@ -51,6 +52,8 @@ pub struct ModelPart {
     pub bindings: Vec<Binding>,
     /// Its colours.
     pub texture: Texture,
+    /// How it takes the light; `None`: matte.
+    pub surface: Option<Surface>,
     /// How loose clothes hang; `None` for the body and what sits on it as a second skin.
     pub loose: Option<Loose>,
     /// The forms of [`FACE`] it can take on, by vertex; needs `normals`. Empty: a stiff face.
@@ -386,6 +389,7 @@ impl Model {
                 normals: Vec::new(),
                 bindings,
                 texture: colors(),
+                surface: None,
                 loose: None,
                 forms: Vec::new(),
             }],
@@ -553,6 +557,7 @@ impl Figure {
                 shapes.push((Shape::Body(scene.meshes.insert(body)), None));
             }
             let texture = scene.textures.add(p.texture);
+            scene.textures.set_surface(texture, p.surface);
             let part = |(shape, stiff)| Part {
                 shape,
                 texture,

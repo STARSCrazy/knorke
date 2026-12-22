@@ -424,6 +424,7 @@ impl<'d> View<'d> {
             Some(Surface {
                 roughness,
                 metallic: 0.0,
+                ..Surface::default()
             })
         };
         scene.textures.set_surface(textures[1], gloss(0.1));
