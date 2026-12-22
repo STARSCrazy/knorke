@@ -71,9 +71,20 @@ Spielen und die Werte der Wachen danach einstellen. Danach nach Bedarf: Ton, Lev
 
 Das Fensterprogramm sucht `models/guard.glb` im Asset-Ordner (`KNORKE_RANGE_ASSETS`, sonst `crates/knorke-range/assets`). Fehlt die Datei, bleiben die eingebauten Wachen. Die Datei muss das Format `knorke-mesh/2` einhalten (ADR 0028):
 
-- ein Skin, Texturen als PNG oder eine einfache Farbe je Teil,
+- ein Skin; je Teil eine PNG-Textur, eine einfache Farbe oder Farben je Punkt (`COLOR_0`; jedes Dreieck bekommt das Mittel seiner Ecken),
 - etwa 1,8 Einheiten hoch, steht auf dem Boden, schaut nach +z,
 - Animationen mit den Namen `idle`, `walk`, `aim`, `fire`, `dead` (Groß- und Kleinschreibung egal); fehlt eine, bleibt die Wache in der Grundhaltung,
 - optional ein Gelenk `muzzle` an der Mündung, dort blitzt der Schuss.
 
 Die Umrechnung steht in `examples/shooting_range/model.rs`; das Bild nimmt die Figur über `View::with_figure(…, Model)` an und kennt keine Dateien. Was nicht passt, meldet das Programm beim Start mit dem Grund.
+
+Bilder ohne Fenster: `cargo run --release -p knorke-range --features view,sdl-build-static --example figure_pictures -- <Asset-Ordner> <Ordner>` zeigt die Figur im Stehen, Gehen, Zielen und Liegen von mehreren Seiten.
+
+### Praxistest mit einer echten Figur (2026-12-22)
+
+Eine bekleidete Figur aus dem Projekt Figure (MPFB2/MakeHuman, CC0): 50 626 Punkte, 98 198 Dreiecke, 57 Gelenke, Textur 2048 × 2048, Animationen `idle`, `walk`, `aim` (tiefe Hocke), `dead`. Die Datei liegt nicht im Repo.
+
+- **Geht:** Laden ohne Meldung, Haltungen, Überblenden, Textur und Schatten. In den 14 Bildern reißt die Haut nirgends.
+- **Kantige Flächen:** Nah sieht man die einzelnen Dreiecke, weil ein `Mesh` eine Normale je Dreieck hat, nicht je Punkt.
+- **Zu langsam:** Vier Figuren im Bild brauchen auf der CPU 22 ms (eingebaute Wachen: 0,7 bis 1,2 ms), das ganze Bild 32 bis 33 ms (eingebaut 2,5 bis 7,5 ms, stark schwankend). RX 6700 XT, Vulkan, 1920 × 1080, Release, drei Durchgänge im Wechsel.
+- **Nicht geprüft:** `fire` (fehlt in der Datei), das Fensterprogramm und Direct3D 12.

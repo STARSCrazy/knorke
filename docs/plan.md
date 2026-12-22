@@ -702,8 +702,11 @@ Zwei Modelle, beide brauchen dieselben Grundlagen:
 | Skelett-Animation in 3D, Überblenden | erledigt 2026-12-21 (Manuel: vor dem Licht) | Crate `knorke-animation`: `Skeleton`, `Clip`, `Animator` mit Überblenden, `skin` (bis vier Gelenke je Punkt) auf der CPU in ein `Mesh`. Ein Weg für CPU- und GPU-Renderer und für Schatten. Rechnet mit `knorke_math::det`. Verbraucher: die Wachen in `knorke-range` |
 | Skelett und Clips aus GLB laden | erledigt 2026-12-21 (Manuel: vor den Sonden) | Format `knorke-mesh/2` (ADR 0028): `Folder::mesh` liefert `Mesh::rig` (Gelenke, Clips) und `MeshPart::skin` (bis vier Gelenke je Ecke). Gelenke bewegen sich starr; eine einheitliche Skalierung über dem Skelett wird eingerechnet. Abgelehnt mit Grund: zweiter Skin, ungleiche oder animierte Skalierung, `STEP`/`CUBICSPLINE`, Animation auf Knoten ohne Gelenk, JPEG-Texturen. Verbraucher: `shooting_range` lädt `models/guard.glb`. Praxistest mit den Khronos-Beispielen `Fox`, `RiggedFigure`, `RiggedSimple` (laden und spielen ab), `CesiumMan` (JPEG) und `BrainStem` (Knoten-Animation) werden mit Grund abgelehnt |
 | Figuren aus der eigenen 3D-Pipeline mit Skelett | offen | `mv-3dgen` (TRELLIS) liefert Meshes ohne Skelett. Ein Skelett braucht heute Blender oder einen Auto-Rigger; Wahl offen |
-| JPEG-Texturen und Vertexfarben für Figuren | offen | viele fertige Modelle haben JPEG; `knorke-assets` liest nur PNG (ADR 0023) |
-| Skinning im Shader, Skalierung in Gelenken, Inverse Kinematik, Animationen zwischen Figuren übertragen | offen | erst bei einem Spiel mit vielen oder feinen Figuren; ohne Messung kein Bedarf |
+| Vertexfarben für Figuren | erledigt 2026-12-22 | der Schießstand mittelt sie je Dreieck ([Praxistest](3d/3d-5-shooter.md#praxistest-mit-einer-echten-figur-2026-12-22)) |
+| JPEG-Texturen für Figuren | offen | viele fertige Modelle haben JPEG; `knorke-assets` liest nur PNG (ADR 0023) |
+| Glatte Schattierung für Figuren (Normale je Punkt) | offen | Verbraucher: die Test-Figur aus dem Projekt Figure; heute eine Normale je Dreieck, nah sieht man Kanten |
+| Anatomisches Lehrmodell in eigener, neutraler Ansicht | offen (Wunsch Manuel 2026-12-22) | nach der bekleideten Figur; Ebenen einzeln schaltbar; wartet auf die Datei aus dem Projekt Figure |
+| Skinning im Shader, Skalierung in Gelenken, Inverse Kinematik, Animationen zwischen Figuren übertragen | offen | Skinning im Shader: Bedarf gemessen 2026-12-22, vier Figuren mit je 98 000 Dreiecken kosten 22 ms CPU je Bild. Der Rest erst bei einem Verbraucher |
 | Skelett-Animation in 2D (Bones für Sprites) | offen | erst bei einem Verbraucher |
 | Integrationsprofil `character.motion.animation` | geplant | Abschnitt 4.2 |
 

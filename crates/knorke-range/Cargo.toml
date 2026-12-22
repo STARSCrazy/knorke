@@ -35,6 +35,10 @@ required-features = ["window"]
 name = "yard_pictures"
 required-features = ["view"]
 
+[[example]]
+name = "figure_pictures"
+required-features = ["view"]
+
 [dev-dependencies]
 # The window program and the tests: host, input, loop, picture checks.
 knorke-host = { workspace = true }

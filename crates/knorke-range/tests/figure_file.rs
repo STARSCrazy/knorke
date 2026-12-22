@@ -99,9 +99,28 @@ fn what_is_no_guard_says_why() {
     };
     assert!(why(|m| m.rig = None).contains("skin"));
     assert!(why(|m| m.parts[0].skin = None).contains("`body`"));
-    assert!(why(|m| m.parts[0].surface = Surface::Colors(vec![[1.0; 4]; 3])).contains("colours"));
     // One plain colour is fine.
     let mut plain = mesh();
     plain.parts[0].surface = Surface::Plain;
     assert!(model::model(&plain).is_ok());
+}
+
+#[test]
+fn vertex_colours_become_a_texel_per_triangle() {
+    let mut m = mesh();
+    m.parts[0].indices = vec![0, 1, 2, 0, 0, 0];
+    let red = [1.0, 0.0, 0.0, 1.0];
+    m.parts[0].surface = Surface::Colors(vec![red, [0.0, 0.0, 0.0, 1.0], red]);
+    let m = model::model(&m).unwrap();
+    let part = &m.parts[0];
+    let at = |i: usize| {
+        let (w, h) = (part.texture.width as f32, part.texture.height as f32);
+        let v = &part.vertices[i];
+        ((v.u * w) as usize, (v.v * h) as usize)
+    };
+    assert_eq!([at(0), at(1), at(2)], [(0, 0); 3], "one colour each");
+    assert_eq!(at(3), (1, 0));
+    let mixed = knorke_math::LinearRgba::new(2.0 / 3.0, 0.0, 0.0, 1.0).to_srgba8();
+    let texel = |x: usize| part.texture.texels[x];
+    assert_eq!((texel(0)[0], texel(1)[0]), (mixed.r, 255));
 }

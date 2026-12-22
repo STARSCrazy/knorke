@@ -3,13 +3,17 @@
 //!
 //! The file needs a skin. Its animations are taken by name ([`MOTIONS`], any case); one that
 //! is missing leaves the guard in its rest pose. A joint named `muzzle` marks the mouth of
-//! the gun. Every part hangs on the skeleton and has a texture or one plain colour.
+//! the gun. Every part hangs on the skeleton and has a texture, one plain colour or a colour
+//! per vertex; of the last each triangle keeps the mean of its corners.
 
 use knorke_animation::{Binding, Clip, Joint, Key, Track, Xform};
 use knorke_assets::{Mesh, Surface};
 use knorke_math::LinearRgba;
 use knorke_range::view::{MOTIONS, Model, ModelPart};
 use knorke_scene3d::{Texture, Vertex};
+
+/// Texels a row of the texture made from vertex colours.
+const COLOR_ROW: usize = 64;
 
 /// The guard in `mesh`, or what keeps the file from being one.
 pub(crate) fn model(mesh: &Mesh) -> Result<Model, String> {
@@ -67,18 +71,36 @@ pub(crate) fn model(mesh: &Mesh) -> Result<Model, String> {
                 let c = LinearRgba::new(r, g, b, a).to_srgba8();
                 (None, Texture::from_rgba(1, 1, &[c.r, c.g, c.b, c.a]))
             }
-            Surface::Colors(_) => {
-                return Err(format!(
-                    "part `{}` has vertex colours; a guard needs a texture or one colour",
-                    part.name
-                ));
+            Surface::Colors(colors) => {
+                // one texel per triangle, in rows of 64
+                let triangles = part.indices.as_chunks::<3>().0;
+                let height = triangles.len().div_ceil(COLOR_ROW).max(1);
+                let mut rgba = vec![255; 4 * COLOR_ROW * height];
+                for (texel, corners) in rgba.as_chunks_mut::<4>().0.iter_mut().zip(triangles) {
+                    let mean = |c: usize| {
+                        let sum: f32 = corners.iter().map(|&i| colors[i as usize][c]).sum();
+                        sum / 3.0 * part.base_color[c]
+                    };
+                    let c = LinearRgba::new(mean(0), mean(1), mean(2), mean(3)).to_srgba8();
+                    *texel = [c.r, c.g, c.b, c.a];
+                }
+                (None, Texture::from_rgba(COLOR_ROW, height, &rgba))
             }
         };
         let texture = texture.ok_or_else(|| format!("part `{}`: empty texture", part.name))?;
-        let corner = |i: u32| {
+        let per_triangle = matches!(part.surface, Surface::Colors(_));
+        let height = texture.height as f32;
+        let corner = |(triangle, i): (usize, u32)| {
             let i = i as usize;
             let [x, y, z] = part.positions[i];
-            let [u, v] = uv.map_or([0.5; 2], |uv| uv[i]);
+            let [u, v] = match uv {
+                Some(uv) => uv[i],
+                None if per_triangle => [
+                    ((triangle % COLOR_ROW) as f32 + 0.5) / COLOR_ROW as f32,
+                    ((triangle / COLOR_ROW) as f32 + 0.5) / height,
+                ],
+                None => [0.5; 2],
+            };
             (
                 Vertex { x, y, z, u, v },
                 Binding {
@@ -93,7 +115,8 @@ pub(crate) fn model(mesh: &Mesh) -> Result<Model, String> {
             .as_chunks::<3>()
             .0
             .iter()
-            .flat_map(|&[a, b, c]| [a, c, b])
+            .enumerate()
+            .flat_map(|(t, &[a, b, c])| [(t, a), (t, c), (t, b)])
             .map(corner)
             .unzip();
         parts.push(ModelPart {
