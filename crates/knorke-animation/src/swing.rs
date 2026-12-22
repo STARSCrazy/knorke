@@ -39,24 +39,55 @@ pub struct Capsule {
     pub radius: f32,
 }
 
+/// A solid box with sides along the axes: a crate hair and clothes lie on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Block {
+    /// Its lowest corner.
+    pub low: Vec3,
+    /// Its highest corner.
+    pub high: Vec3,
+}
+
+impl Block {
+    /// The way out of the box and its length for a point closer than `gap` or inside. Never
+    /// down: a box stands on something.
+    pub(crate) fn out(&self, p: Vec3, gap: f32) -> Option<(Vec3, f32)> {
+        let (a, b) = (p - self.low, self.high - p);
+        [
+            (Vec3::new(0.0, 1.0, 0.0), b.y),
+            (Vec3::new(-1.0, 0.0, 0.0), a.x),
+            (Vec3::new(1.0, 0.0, 0.0), b.x),
+            (Vec3::new(0.0, 0.0, -1.0), a.z),
+            (Vec3::new(0.0, 0.0, 1.0), b.z),
+        ]
+        .map(|(n, deep)| (n, deep + gap))
+        .into_iter()
+        .min_by(|x, y| x.1.total_cmp(&y.1))
+        .filter(|&(_, deep)| deep > 0.0 && a.y > -gap)
+    }
+}
+
 /// What pulls and pushes on hair and clothes, in the space the figure stands in.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Around {
+pub struct Around<'a> {
     /// Acceleration of a falling point.
     pub gravity: Vec3,
     /// Speed of the air.
     pub wind: Vec3,
     /// Height of the flat floor nothing falls through.
     pub floor: f32,
+    /// What stands on it.
+    pub blocks: &'a [Block],
 }
 
-impl Default for Around {
+impl Default for Around<'_> {
     /// Metres, y up, still air, the floor at 0.
     fn default() -> Self {
         Self {
             gravity: Vec3::new(0.0, -9.81, 0.0),
             wind: Vec3::default(),
             floor: 0.0,
+            blocks: &[],
         }
     }
 }
@@ -270,7 +301,7 @@ impl Swing {
         pose: &mut [Xform],
         place: Xform,
         dt: f32,
-        around: &Around,
+        around: &Around<'_>,
     ) {
         assert_eq!(pose.len(), skeleton.joints().len(), "one entry per joint");
         self.aim(skeleton, pose, place);
@@ -297,11 +328,12 @@ impl Swing {
     }
 
     /// One step of `h` seconds, `share` of the frame; the body is `t` of the way through it.
-    fn substep(&mut self, h: f32, share: f32, t: f32, around: &Around) {
+    fn substep(&mut self, h: f32, share: f32, t: f32, around: &Around<'_>) {
         let Around {
             gravity,
             wind,
             floor,
+            blocks,
         } = *around;
         for i in 0..self.chains.len() {
             let (first, count) = self.row(i);
@@ -347,6 +379,11 @@ impl Swing {
                         let len = off.length();
                         if len < gap && len > 1e-6 {
                             pos = on + off * (gap / len);
+                        }
+                    }
+                    for block in blocks {
+                        if let Some((n, deep)) = block.out(pos, self.radius) {
+                            pos += n * deep;
                         }
                     }
                     pos.y = det::max(pos.y, floor + self.radius);

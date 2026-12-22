@@ -5,6 +5,7 @@
 //!
 //! - [`arena`] is the yard as numbers, shared by the shots and the picture.
 //! - [`Sim`] is the game: [`Command`]s in, one tick of 1/60 s each ([`TICKS_PER_SECOND`]).
+//! - [`stroll`] is a figure to steer through the yard, for trying out motions and clothes.
 //! - Feature `view` adds the picture on the GPU 3D renderer ([`view::View`]); the window
 //!   program is the example `shooting_range`.
 //!
@@ -16,6 +17,7 @@
 //! fixed, so it is not part of the snapshot.
 
 pub mod arena;
+pub mod stroll;
 // The picture reads the game and never feeds it: it may use the platform's float functions.
 #[cfg(feature = "view")]
 #[allow(clippy::disallowed_methods)]
@@ -403,6 +405,50 @@ impl Snapshot for World {
     }
 }
 
+/// The yard for walking: its edge and the pillars.
+fn walls() -> GridWorld {
+    // One-metre cells up to where a body still clears the reliefs; beyond the grid is wall.
+    let edge = (arena::HALF - 0.5) as i32;
+    let frame = GridFrame::square(Vec2::new(-edge as f32, -edge as f32), 1.0);
+    let mut walls = GridWorld::new(2 * edge, 2 * edge, frame);
+    for (i, center) in arena::pillars().enumerate() {
+        let pillar = Circle {
+            center,
+            radius: arena::PILLAR_REACH,
+        };
+        walls.insert(Body(i as u32), Shape::Circle(pillar), 2);
+    }
+    walls
+}
+
+/// Where a body of `radius` at `pos` ends up when it moves by `step`, sliding along what
+/// is in the way.
+fn slide(walls: &GridWorld, mut pos: Vec2, mut step: Vec2, radius: f32) -> Vec2 {
+    // Stop this far short of a surface, so the next cast does not start inside it.
+    const SKIN: f32 = 0.002;
+    // Slide at most twice: a wall, then the wall it meets in a corner.
+    for _ in 0..3 {
+        let len = step.length();
+        if len < 1e-6 {
+            break;
+        }
+        let dir = step * (1.0 / len);
+        let body = Shape::Circle(Circle {
+            center: pos,
+            radius,
+        });
+        let Some(hit) = walls.shape_cast(&body, dir, len, &Filter::ALL) else {
+            pos += step;
+            break;
+        };
+        let reached = det::max(hit.t - SKIN, 0.0);
+        pos += dir * reached;
+        let rest = step - dir * reached;
+        step = rest - hit.normal * det::min(rest.dot(hit.normal), 0.0);
+    }
+    pos
+}
+
 /// The game: the world and the yard's walls for walking.
 #[derive(Clone, Debug)]
 pub struct Sim {
@@ -415,49 +461,10 @@ pub struct Sim {
 impl Sim {
     /// A new game.
     pub fn new() -> Self {
-        // One-metre cells up to where a body still clears the reliefs; beyond the grid is wall.
-        let edge = (arena::HALF - 0.5) as i32;
-        let frame = GridFrame::square(Vec2::new(-edge as f32, -edge as f32), 1.0);
-        let mut walls = GridWorld::new(2 * edge, 2 * edge, frame);
-        for (i, center) in arena::pillars().enumerate() {
-            let pillar = Circle {
-                center,
-                radius: arena::PILLAR_REACH,
-            };
-            walls.insert(Body(i as u32), Shape::Circle(pillar), 2);
-        }
         Self {
             world: World::new(),
-            walls,
+            walls: walls(),
         }
-    }
-
-    /// Where a body of `radius` at `pos` ends up when it moves by `step`, sliding along what
-    /// is in the way.
-    fn slide(&self, mut pos: Vec2, mut step: Vec2, radius: f32) -> Vec2 {
-        // Stop this far short of a surface, so the next cast does not start inside it.
-        const SKIN: f32 = 0.002;
-        // Slide at most twice: a wall, then the wall it meets in a corner.
-        for _ in 0..3 {
-            let len = step.length();
-            if len < 1e-6 {
-                break;
-            }
-            let dir = step * (1.0 / len);
-            let body = Shape::Circle(Circle {
-                center: pos,
-                radius,
-            });
-            let Some(hit) = self.walls.shape_cast(&body, dir, len, &Filter::ALL) else {
-                pos += step;
-                break;
-            };
-            let reached = det::max(hit.t - SKIN, 0.0);
-            pos += dir * reached;
-            let rest = step - dir * reached;
-            step = rest - hit.normal * det::min(rest.dot(hit.normal), 0.0);
-        }
-        pos
     }
 
     /// The guards' turn: notice the player, close in, shoot.
@@ -488,9 +495,9 @@ impl Sim {
                     // a pillar it would stand still.
                     let side = dir.perp() * if i % 2 == 0 { 1.0 } else { -1.0 };
                     let way = (dir + side).normalize_or_zero();
-                    g.pos = self.slide(g.pos, way * (GUARD_SPEED * DT), GUARD_RADIUS);
+                    g.pos = slide(&self.walls, g.pos, way * (GUARD_SPEED * DT), GUARD_RADIUS);
                 } else if dist > GUARD_KEEP {
-                    g.pos = self.slide(g.pos, dir * (GUARD_SPEED * DT), GUARD_RADIUS);
+                    g.pos = slide(&self.walls, g.pos, dir * (GUARD_SPEED * DT), GUARD_RADIUS);
                 }
                 if sees && dist < GUARD_RANGE && tick >= g.ready {
                     // Likelier the nearer: 4 in 5 point blank, 1 in 6 at the edge of its range.
@@ -536,8 +543,12 @@ impl Sim {
         let wish = Vec2::new(sy, -cy) * f32::from(c.walk.signum())
             + Vec2::new(cy, sy) * f32::from(c.strafe.signum());
         let pos = p.pos;
-        self.world.player.pos =
-            self.slide(pos, wish.normalize_or_zero() * (SPEED * DT), BODY_RADIUS);
+        self.world.player.pos = slide(
+            &self.walls,
+            pos,
+            wish.normalize_or_zero() * (SPEED * DT),
+            BODY_RADIUS,
+        );
         let w = &mut self.world;
         if c.fire && (w.fired == 0 || tick >= w.fired - 1 + COOLDOWN) {
             if w.started == 0 {

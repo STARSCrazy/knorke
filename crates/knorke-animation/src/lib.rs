@@ -33,7 +33,7 @@ pub use face::{FACE, Face, Mood};
 pub use gaze::{Gaze, Interest, Look};
 pub use morph::{Form, Morph};
 pub use retarget::{Aim, Pair, pace, retarget};
-pub use swing::{Around, Capsule, Chain, Swing};
+pub use swing::{Around, Block, Capsule, Chain, Swing};
 
 /// A rigid motion: rotate, then move.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

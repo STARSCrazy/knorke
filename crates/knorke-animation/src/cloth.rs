@@ -26,6 +26,8 @@ const STEP: [f32; 2] = [1.0 / 300.0, 1.0 / 100.0];
 const SNUG: f32 = 0.08;
 /// How far the nearer end of a thread gives way against the farther one.
 const NEARER: f32 = 0.9;
+/// Grip on the floor and on blocks, as [`Fabric::friction`].
+const FLOOR_GRIP: f32 = 1.0;
 /// How far a limb may come within one frame and still be seen in time.
 const REACH: f32 = 0.06;
 
@@ -380,7 +382,7 @@ impl Cloth {
         skeleton: &Skeleton,
         palette: &[Xform],
         dt: f32,
-        around: &Around,
+        around: &Around<'_>,
     ) {
         let g = garment;
         self.targets.swap(0, 1);
@@ -409,20 +411,14 @@ impl Cloth {
             self.blow(g, around);
             self.look(g);
             for k in 0..steps as u32 {
-                self.substep(
-                    g,
-                    dt / steps,
-                    1.0 / steps,
-                    (k + 1) as f32 / steps,
-                    around.floor,
-                );
+                self.substep(g, dt / steps, 1.0 / steps, (k + 1) as f32 / steps, around);
             }
         }
         normals(&self.points, &g.corners, &mut self.normals);
     }
 
     /// The push on each point for this frame: gravity, and the air against each triangle.
-    fn blow(&mut self, g: &Garment, around: &Around) {
+    fn blow(&mut self, g: &Garment, around: &Around<'_>) {
         self.push.clear();
         self.push.resize(self.points.len(), Vec3::default());
         for t in g.corners.as_chunks::<3>().0 {
@@ -464,16 +460,27 @@ impl Cloth {
     }
 
     /// One step of `h` seconds, `share` of the frame; the body is `t` of the way through it.
-    fn substep(&mut self, g: &Garment, h: f32, share: f32, t: f32, floor: f32) {
+    fn substep(&mut self, g: &Garment, h: f32, share: f32, t: f32, around: &Around<'_>) {
         let keep = 1.0 / (1.0 + g.fabric.damping * h);
         let target = |i: usize| mix([self.targets[0][i], self.targets[1][i]], t);
+        // How the places it hangs on move. A loose point is calmed towards that and not towards
+        // its own place on the body, which flies up behind a figure that bends down.
+        let pins = (0..self.points.len()).filter(|&i| g.freedom[i] <= 0.0);
+        let (sum, count) = pins.fold((Vec3::default(), 0.0), |(sum, n), i| {
+            (sum + self.targets[1][i] - self.targets[0][i], n + 1.0)
+        });
+        let hung = sum * (share / (h * det::max(count, 1.0)));
         self.old.clone_from(&self.points);
         for (i, p) in self.points.iter_mut().enumerate() {
             *p = if g.freedom[i] <= 0.0 {
                 target(i)
             } else {
                 // calmed towards the body's own motion, so it does not drag when walking
-                let body = (self.targets[1][i] - self.targets[0][i]) * (share / h);
+                let body = if g.freedom[i] > SNUG {
+                    hung
+                } else {
+                    (self.targets[1][i] - self.targets[0][i]) * (share / h)
+                };
                 *p + (body + (self.speeds[i] + self.push[i] * h - body) * keep) * h
             };
         }
@@ -563,7 +570,8 @@ impl Cloth {
                 at + off
             };
         }
-        let floor = floor + g.fabric.thickness * 0.5;
+        let gap = g.fabric.thickness * 0.5;
+        let floor = around.floor + gap;
         for (((s, p), old), free) in self
             .speeds
             .iter_mut()
@@ -571,9 +579,20 @@ impl Cloth {
             .zip(&self.old)
             .zip(&g.freedom)
         {
-            if p.y < floor && *free > 0.0 {
-                // it lies where it fell
-                *p = Vec3::new(old.x, floor, old.z);
+            if *free > 0.0 {
+                // it lies where it fell, until something pulls harder than its weight holds
+                let lie = |p: Vec3, (n, deep): (Vec3, f32)| {
+                    let out = p + n * deep;
+                    out - held(out - *old, n, FLOOR_GRIP * deep)
+                };
+                for block in around.blocks {
+                    if let Some(out) = block.out(*p, gap) {
+                        *p = lie(*p, out);
+                    }
+                }
+                if p.y < floor {
+                    *p = lie(*p, (Vec3::new(0.0, 1.0, 0.0), floor - p.y));
+                }
             }
             *s = (*p - *old) * (1.0 / h);
         }

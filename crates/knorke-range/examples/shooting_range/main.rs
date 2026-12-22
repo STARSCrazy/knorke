@@ -20,78 +20,25 @@
 
 #[allow(dead_code, reason = "the trial clothes are for `figure_pictures`")]
 mod dress;
+#[allow(dead_code, reason = "some of it is for `stroll`")]
+mod load;
 mod model;
 mod motions;
+#[allow(dead_code, reason = "for `stroll`")]
+mod steer;
 
-use std::path::{Path, PathBuf};
-
-use knorke_assets::{Folder, MISSING};
-use knorke_gpu::kpak::{dir_source_checksum, repo_source_dirs};
-use knorke_host::{Host, HostConfig, ShaderPackSpec};
+use knorke_host::{Host, HostConfig};
 use knorke_input::{Button, InputEvent, InputState, MouseButton, Scancode};
-use knorke_range::view::{Model, SHADER_PACKS, View};
+use knorke_range::view::View;
 use knorke_range::{BOARDS, Command, Player, Sim, TICKS_PER_SECOND};
 use knorke_render3d::Inspect;
 use knorke_replay::Simulation;
 use knorke_runtime::FixedStep;
-use knorke_types::{Diagnostic, Tick};
+use knorke_types::Tick;
+use load::{figure, pack_specs, shown};
 
 /// Radians per pixel of mouse movement.
 const SENSITIVITY: f32 = 0.0022;
-
-/// The packs the view needs, each checked against the shader sources of this checkout as
-/// `cargo xtask shaders` sums them. A shipped game would bake the numbers in at build time.
-fn pack_specs() -> Result<Vec<ShaderPackSpec>, String> {
-    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    SHADER_PACKS
-        .iter()
-        .map(|&name| {
-            let sum =
-                dir_source_checksum(&repo_source_dirs(&workspace, name)).map_err(|d| d.message)?;
-            Ok(ShaderPackSpec {
-                name,
-                source_checksum: sum,
-            })
-        })
-        .collect()
-}
-
-fn shown(d: Diagnostic) -> String {
-    format!("{}: {}", d.code, d.message)
-}
-
-/// The guard from the asset folder, or the built-in one if the folder has none.
-fn figure() -> Result<Model, String> {
-    let root = std::env::var_os("KNORKE_RANGE_ASSETS").map_or_else(
-        || Path::new(env!("CARGO_MANIFEST_DIR")).join("assets"),
-        PathBuf::from,
-    );
-    let assets = Folder::new(root);
-    match assets.mesh("models/guard") {
-        Ok(mesh) => {
-            for note in &mesh.notes {
-                eprintln!("{}: {}", note.code, note.message);
-            }
-            let model = || {
-                let mut model = model::model(&mesh)?;
-                match assets.bytes("models/guard", "json") {
-                    Ok(notes) => dress::wear(&mut model, &mesh, &notes)?,
-                    Err(d) if d.code == MISSING => {}
-                    Err(d) => return Err(shown(d)),
-                }
-                match assets.rig("models/motions") {
-                    Ok(library) => motions::Library::new(&library, &mesh)?.teach(&mut model),
-                    Err(d) if d.code == MISSING => {}
-                    Err(d) => return Err(shown(d)),
-                }
-                Ok(model)
-            };
-            model().map_err(|e| format!("models/guard: {e}"))
-        }
-        Err(d) if d.code == MISSING => Ok(Model::guard()),
-        Err(d) => Err(shown(d)),
-    }
-}
 
 fn main() -> Result<(), String> {
     let limit_nanos = match std::env::args().nth(1) {

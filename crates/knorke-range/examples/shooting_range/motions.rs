@@ -143,6 +143,12 @@ impl<'a> Library<'a> {
         ))
     }
 
+    /// Units a second the guard goes in `clip`.
+    pub(crate) fn pace(&self, clip: &Clip) -> f32 {
+        let feet: Vec<u16> = self.feet.iter().map(|f| f[1]).collect();
+        pace(clip, &self.ours, &feet)
+    }
+
     /// Gives `guard` the motions it uses, where the library has them.
     pub(crate) fn teach(&self, guard: &mut Model) {
         for (slot, name) in guard.clips.iter_mut().zip(USED) {
@@ -150,11 +156,7 @@ impl<'a> Library<'a> {
                 *slot = Some(clip);
             }
         }
-        let feet: Vec<u16> = self.feet.iter().map(|f| f[1]).collect();
-        let speed = |i: usize| {
-            let clip: Option<&Clip> = guard.clips[i].as_ref();
-            clip.map_or(0.0, |c| pace(c, &self.ours, &feet))
-        };
+        let speed = |i: usize| guard.clips[i].as_ref().map_or(0.0, |c| self.pace(c));
         guard.paces = [speed(1), speed(5)];
     }
 }

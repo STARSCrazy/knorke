@@ -1,7 +1,7 @@
 //! Clothes: a curtain that hangs, a cloth over a ball, a sleeve that fits.
 
 use knorke_animation::{
-    Around, Binding, Capsule, Cloth, Fabric, Garment, Joint, Skeleton, Xform, skin,
+    Around, Binding, Block, Capsule, Cloth, Fabric, Garment, Joint, Skeleton, Xform, skin,
 };
 use knorke_math::{Quat, Vec3, det};
 
@@ -9,7 +9,7 @@ const STILL: Vec3 = Vec3::new(0.0, 0.0, 0.0);
 const FRAME: f32 = 1.0 / 60.0;
 
 /// No floor: these hang below it.
-fn air(wind: Vec3) -> Around {
+fn air(wind: Vec3) -> Around<'static> {
     Around {
         wind,
         floor: -9.0,
@@ -298,6 +298,80 @@ fn a_curtain_too_long_lies_on_the_floor() {
     for _ in 0..180 {
         cloth.step(&g, &skeleton(), &[Xform::IDENTITY; 2], FRAME, &around);
         assert!(places(&cloth, &g).iter().all(|p| p.y > 0.3));
+    }
+}
+
+#[test]
+fn a_train_follows_over_the_floor_without_stretching() {
+    let (corners, g) = curtain();
+    let ground = Around {
+        floor: 0.6,
+        ..Around::default()
+    };
+    let mut cloth = Cloth::default();
+    let step = |cloth: &mut Cloth, z: f32| {
+        let place = Xform::at(Vec3::new(0.0, 0.0, z));
+        cloth.step(&g, &skeleton(), &[place; 2], FRAME, &ground);
+    };
+    for _ in 0..120 {
+        step(&mut cloth, 0.0);
+    }
+    // carried off at 1.5 m a second, the end that lies on the floor is drawn along
+    for k in 0..120 {
+        step(&mut cloth, 0.025 * k as f32);
+        let at = places(&cloth, &g);
+        let long = (*at.last().unwrap() - at[0]).length()
+            / (corners[corners.len() - 1] - corners[0]).length();
+        assert!(long < 1.05, "stretched {long} times");
+    }
+    let end = *places(&cloth, &g).last().unwrap();
+    assert!(end.y < 0.65 && end.z > 1.8, "{end:?}");
+}
+
+#[test]
+fn a_cloth_lies_on_a_block_and_hangs_down_its_side() {
+    let corners = grid(24, 24, |u, v| {
+        Vec3::new(0.025 * u as f32, 1.0, 0.025 * v as f32)
+    });
+    let g = dress(
+        &corners,
+        |p| if p.z < 0.001 { 0.0 } else { f32::INFINITY },
+        vec![],
+    );
+    let block = Block {
+        low: Vec3::new(-1.0, 0.0, -1.0),
+        high: Vec3::new(2.0, 0.95, 0.3),
+    };
+    let around = Around {
+        blocks: &[block],
+        ..Around::default()
+    };
+    let mut cloth = Cloth::default();
+    for _ in 0..240 {
+        cloth.step(&g, &skeleton(), &[Xform::IDENTITY; 2], FRAME, &around);
+    }
+    let at = places(&cloth, &g);
+    let inside = |p: &&Vec3| p.y < block.high.y && p.z < block.high.z;
+    assert_eq!(at.iter().filter(inside).count(), 0);
+    let end = at.last().unwrap();
+    assert!(end.y < 0.8 && end.z < 0.4, "{end:?}");
+}
+
+#[test]
+fn a_cloak_stays_down_when_its_wearer_bends() {
+    let (_, g) = curtain();
+    let mut cloth = Cloth::default();
+    run(&mut cloth, &g, |_| Xform::IDENTITY, 120, STILL);
+    // The back turns to level about the shoulders in a third of a second; the cloak hangs on.
+    let bent = |k: usize| {
+        let turn = Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), 0.075 * k.min(20) as f32);
+        let shoulders = Vec3::new(0.0, 1.0, 0.0);
+        Xform::new(shoulders - turn.rotate(shoulders), turn)
+    };
+    for k in 0..60 {
+        run(&mut cloth, &g, |_| bent(k), 1, STILL);
+        let end = places(&cloth, &g).last().unwrap().y;
+        assert!(end < 0.15, "picture {k}: {end}");
     }
 }
 

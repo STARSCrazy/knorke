@@ -4,8 +4,8 @@
 use std::collections::BTreeSet;
 
 use knorke_animation::{
-    Animator, Around, Binding, Capsule, Chain, Clip, Cloth, FACE, Fabric, Face, Form, Garment,
-    Gaze, Interest, Joint, Key, Look, Mood, Morph, Skeleton, Swing, Track, Xform,
+    Animator, Around, Binding, Block, Capsule, Chain, Clip, Cloth, FACE, Fabric, Face, Form,
+    Garment, Gaze, Interest, Joint, Key, Look, Mood, Morph, Skeleton, Swing, Track, Xform,
 };
 use knorke_math::{Quat, Vec3};
 use knorke_scene3d::textures::Surface;
@@ -27,6 +27,8 @@ pub struct Model {
     pub joints: Vec<Joint>,
     /// One clip per entry of [`MOTIONS`]; without one the guard holds its rest pose.
     pub clips: [Option<Clip>; 6],
+    /// More motions for [`super::Led`], numbered on from [`MOTIONS`].
+    pub more: Vec<Clip>,
     /// Units a second a figure goes in `walk` and in `run` ([`knorke_animation::pace`]); the
     /// clip plays as much faster or slower as the guard goes. 0: as it is, and never `run`.
     pub paces: [f32; 2],
@@ -199,6 +201,8 @@ pub(super) struct Moment<'a> {
     /// Since the last picture.
     pub(super) seconds: f32,
     pub(super) wind: Vec3,
+    /// Crates it may brush against.
+    pub(super) blocks: &'a [Block],
     /// Too far away for clothes that move.
     pub(super) far: bool,
     /// Too far away for a face that moves.
@@ -383,6 +387,7 @@ impl Model {
                 let [idle, walk, aim, fire, dead] = clips.map(Some);
                 [idle, walk, aim, fire, dead, None]
             },
+            more: Vec::new(),
             paces: [0.0; 2],
             parts: vec![ModelPart {
                 vertices: rest,
@@ -575,6 +580,7 @@ impl Figure {
                 .clips
                 .into_iter()
                 .map(|c| c.unwrap_or_else(|| still.clone()))
+                .chain(model.more)
                 .collect(),
             paces: model.paces,
             pose,
@@ -632,6 +638,7 @@ impl Figure {
             place,
             seconds,
             wind,
+            blocks,
             far,
             stiff,
             mood,
@@ -639,6 +646,7 @@ impl Figure {
         } = moment;
         let around = Around {
             wind,
+            blocks,
             ..Around::default()
         };
         animator.pose(

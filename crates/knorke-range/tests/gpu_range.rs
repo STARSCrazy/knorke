@@ -228,6 +228,7 @@ fn post() -> Model {
             rest: Xform::IDENTITY,
         }],
         clips: [None, None, None, None, Some(fall), None],
+        more: Vec::new(),
         paces: [0.0; 2],
         parts: vec![ModelPart {
             bindings: vec![Binding::rigid(0); vertices.len()],

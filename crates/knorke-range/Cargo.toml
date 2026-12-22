@@ -32,6 +32,10 @@ name = "shooting_range"
 required-features = ["window"]
 
 [[example]]
+name = "stroll"
+required-features = ["window"]
+
+[[example]]
 name = "yard_pictures"
 required-features = ["view"]
 

@@ -131,3 +131,20 @@ Neben `models/guard.glb` darf `models/motions.glb` liegen, eine Sammlung von Bew
 **Kosten** (Rock 1 300 und Umhang 765 Punkte je Figur, 30 Bilder je Sekunde, RX 6700 XT, Vulkan, Release, 2026-12-22, `figure_pictures`): im Mittel 3,5 ms CPU je Bild, 95 % unter 5 bis 11 ms je nach Bewegung; ohne Kleidung 0,7 ms. Vier Wachen stehen im Hof; ab 12 Einheiten Abstand folgt die Kleidung nur dem Körper und wird nicht gerechnet. Bis zu einer Korrektur am selben Tag rechneten ferne Wachen trotzdem mit, daher die früheren 7,4 ms. Die Schritte sind fest (300 je Sekunde), bei 60 Bildern je Sekunde ist es je Bild also etwa die Hälfte (gerechnet, nicht gemessen).
 
 **Grenzen:** Ein Vorhang von 1 m hängt etwa 2 cm durch; davon kommt rund 1 cm daher, dass die Fäden für mehr Tempo umsortiert sind (Fadenrechnung 98 → 57 µs je Schritt). Stoff spürt anderen Stoff nicht; für den Umhang steht der Rock als grobe Kapseln da (`Loose::over`). Der selbst geschneiderte kurze Rock (`… rock`) rutscht in der Hocke vorn noch etwas hoch. Alles läuft auf einem Thread.
+
+### Figur zum Steuern (2026-12-22)
+
+Beispiel `stroll`: eine Figur von außen gesehen, zum Ausprobieren von Körper, Bewegungen, Kleidung und Haaren. `examples/stroll.rs` nennt alle Tasten und Knöpfe.
+
+```sh
+cargo run --release -p knorke-range --features window,sdl-build-static --example stroll
+```
+
+- **Simulation** (`knorke_range::stroll`): ein `Wish` je Tick hinein, `Stroller::motion` sagt, was der Körper zeigt. Gehen 1,5, rennen 4,2, geduckt 1,0 Einheiten je Sekunde, Sprung gut 0,5 hoch, Klettern auf Kisten bis 1,3 über den Füßen. Eine Explosion wirft die Figur 3 Einheiten zurück, sie liegt und steht wieder auf. Snapshot und Replay-Test wie beim Spiel.
+- **Bewegungen:** Beide Sammlungen sind nötig, die zweite als `models/motions-2.glb`. Beim Klettern bewegt die Simulation die Figur, deshalb nimmt `steer.rs` den Weg aus dem Clip heraus.
+- **Bild:** `View::led` führt Wache 0 und die Kamera, `View::set_crates` stellt Kisten auf, `View::laid_off` lässt lose Kleidungsstücke weg.
+- **Kisten für Stoff und Haare** (`Around::blocks`): achsenparallele Kästen, Stoff liegt mit Reibung darauf.
+- **Reibung am Boden begrenzt:** Vorher klebte Stoff am Boden fest. Der Rock einer liegenden Figur zog sich beim Aufstehen auf ein Mehrfaches in die Länge.
+- **Dämpfung gegen die Aufhängung:** Loser Stoff wird gegen die Bewegung der angenähten Punkte gebremst, nicht gegen seinen eigenen Platz am Körper. Vorher stand der Umhang nach oben, wenn sich die Figur nach vorn beugte.
+- **Ansehen ohne Fenster:** `figure_pictures <Assets> <Ordner> film [n]` spielt einen festen Ablauf und speichert jedes `n`-te Bild.
+- **Grenzen:** Der Sturz ist eine fertige Bewegung, keine berechnete Physik des Körpers. Hände greifen nur bei Kisten von etwa 1 m genau an die Kante. Beim Rennen kommt der Rock stellenweise durch den Umhang.

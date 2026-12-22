@@ -10,7 +10,7 @@
 
 use std::io::Cursor;
 
-use knorke_animation::{Animator, Interest, Mood, Xform};
+use knorke_animation::{Animator, Block, Interest, Mood, Xform};
 use knorke_gpu::kpak::ShaderPacks;
 use knorke_gpu::sys::gpu::{
     SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, SDL_GPU_TEXTUREUSAGE_SAMPLER, SDL_GPUTextureUsageFlags,
@@ -31,6 +31,7 @@ use knorke_scene3d::{
 use knorke_types::{Diagnostic, Handle, Seed};
 
 use crate::arena::{self, HALF, PANEL, PILLAR_HEIGHT, SIDES, WALL_HEIGHT, tangent};
+use crate::stroll::Crate;
 use crate::{
     BOARD_HEIGHT, BOARD_WIDTH, BOARDS, FALL_TICKS, GUARD_STARTS, PLAYER_HEALTH, Player,
     TICKS_PER_SECOND, World,
@@ -291,6 +292,62 @@ const CLOTH_REACH: f32 = 12.0;
 /// Beyond this a guard's face stays stiff; head and eyes still turn.
 const FACE_REACH: f32 = 8.0;
 
+/// Planks with a frame around them.
+fn planks() -> Texture {
+    texture(128, 128, |x, y| {
+        let edge = [x, y, 127 - x, 127 - y].into_iter().min().unwrap_or(0);
+        let gap = edge == 14 || (edge > 14 && x % 20 == 0);
+        let light = if gap {
+            60
+        } else {
+            190 + 10 * ((x * 7 + y / 9) % 5) as u32
+        };
+        let [r, g, b] = [150, 108, 66].map(|c| (c * light / 230) as u8);
+        [r, g, b, 255]
+    })
+    .smoothed()
+}
+
+/// The space `c` takes.
+pub fn crate_block(c: &Crate) -> Block {
+    let (at, half) = (c.at, c.half);
+    Block {
+        low: Vec3::new(at.x - half.x, 0.0, at.y - half.y),
+        high: Vec3::new(at.x + half.x, c.height, at.y + half.y),
+    }
+}
+
+/// The sides and the top of `block`.
+fn block_faces(block: &Block, out: &mut Vec<Vertex>) {
+    let (low, size) = (block.low, block.high - block.low);
+    let (x, y, z) = (
+        Vec3::new(size.x, 0.0, 0.0),
+        Vec3::new(0.0, size.y, 0.0),
+        Vec3::new(0.0, 0.0, size.z),
+    );
+    let all = [0.0, 0.0, 1.0, 1.0];
+    quad(out, low, y, x, all);
+    quad(out, low + z, x, y, all);
+    quad(out, low, z, y, all);
+    quad(out, low + x, y, z, all);
+    quad(out, low + y, z, x, all);
+}
+
+/// Guard 0 as the host moves it, in place of what the game says; see [`View::led`].
+#[derive(Clone, Copy, Debug)]
+pub struct Led {
+    /// Where it is.
+    pub place: Xform,
+    /// The motion it shows: one of [`MOTIONS`], or on from there one of [`Model::more`].
+    pub clip: u32,
+    /// How much faster than made that plays.
+    pub rate: f32,
+    /// Seconds to fade into it.
+    pub fade: f32,
+    /// Where the picture is taken from.
+    pub camera: Camera,
+}
+
 /// What the picture remembers of one guard between two frames.
 struct Puppet {
     /// One mesh per part of the figure.
@@ -363,8 +420,10 @@ pub struct View<'d> {
     floor: Handle<Mesh>,
     boards: Handle<Mesh>,
     marks: Handle<Mesh>,
-    /// Texture ids: masonry, slab, rings, hole, glow.
-    textures: [i32; 5],
+    crates: Handle<Mesh>,
+    blocks: Vec<Block>,
+    /// Texture ids: masonry, slab, rings, hole, glow, planks.
+    textures: [i32; 6],
     figure: figure::Figure,
     guards: [Puppet; GUARD_STARTS.len()],
     /// The `now` of the last picture.
@@ -386,6 +445,11 @@ pub struct View<'d> {
     pub night: bool,
     /// Speed of the air that moves hair and clothes.
     pub wind: Vec3,
+    /// Loose pieces of clothing the guards go without: bit 0 is the first one of the model.
+    pub laid_off: u32,
+    /// The host moves guard 0 and the camera; the other guards and the marks for the player
+    /// are left out.
+    pub led: Option<Led>,
     /// A flashlight in the player's hand: a cone of light that casts shadows.
     pub flashlight: bool,
     /// Keeps the yard's detail as picked for the picture in which this became true.
@@ -418,7 +482,8 @@ impl<'d> View<'d> {
     ) -> Result<Self, Diagnostic> {
         let mut renderer = Renderer3d::new(gpu, packs)?;
         let mut scene = Scene3d::new();
-        let textures = [masonry(), slab(), rings(), hole(), glow()].map(|t| scene.textures.add(t));
+        let textures =
+            [masonry(), slab(), rings(), hole(), glow(), planks()].map(|t| scene.textures.add(t));
         let figure = figure::Figure::new(figure, &mut scene)?;
         let gloss = |roughness| {
             Some(Surface {
@@ -452,6 +517,7 @@ impl<'d> View<'d> {
         let floor = scene.meshes.insert(floor());
         let boards = scene.meshes.insert(Mesh::default());
         let marks = scene.meshes.insert(Mesh::default());
+        let crates = scene.meshes.insert(Mesh::default());
         let guards = GUARD_STARTS.map(|pos| Puppet {
             meshes: figure.meshes(&mut scene),
             wear: figure.wear(Seed(
@@ -476,6 +542,8 @@ impl<'d> View<'d> {
             floor,
             boards,
             marks,
+            crates,
+            blocks: Vec::new(),
             textures,
             figure,
             guards,
@@ -490,6 +558,8 @@ impl<'d> View<'d> {
             inspect: None,
             night: false,
             wind: Vec3::default(),
+            laid_off: 0,
+            led: None,
             flashlight: false,
             hold_detail: false,
             held: None,
@@ -503,6 +573,18 @@ impl<'d> View<'d> {
     /// The renderer, for its counters and maps.
     pub fn renderer(&self) -> &Renderer3d<'d> {
         &self.renderer
+    }
+
+    /// Puts crates into the yard, in place of those before; clothes and hair lie on them.
+    pub fn set_crates(&mut self, crates: &[Crate]) {
+        self.blocks.clear();
+        self.blocks.extend(crates.iter().map(crate_block));
+        self.scratch.clear();
+        for block in &self.blocks {
+            block_faces(block, &mut self.scratch);
+        }
+        let mesh = self.scene.meshes.get_mut(self.crates).expect("crates");
+        mesh.set_vertices(&self.scratch);
     }
 
     /// Guard `i` moves its lips to a German `text`; returns the seconds it takes.
@@ -619,13 +701,17 @@ impl<'d> View<'d> {
             self.built = Some(key);
         }
 
-        let camera = Camera {
-            position: eye.eye(),
-            yaw: eye.yaw,
-            pitch: eye.pitch,
-            fov_y: 65.0,
-            ..Camera::default()
-        };
+        let led = self.led;
+        let camera = led.map_or(
+            Camera {
+                position: eye.eye(),
+                yaw: eye.yaw,
+                pitch: eye.pitch,
+                fov_y: 65.0,
+                ..Camera::default()
+            },
+            |l| l.camera,
+        );
         let (w, h) = (target.width() as usize, target.height() as usize);
         let view = Projection::new(&camera, w, h, 0.0);
         let near = view.eye + view.forward * HUD;
@@ -674,7 +760,7 @@ impl<'d> View<'d> {
         );
         let time = f64::from(now) / TICKS_PER_SECOND as f64;
 
-        let [masonry, slab, rings, hole, soft] = self.textures;
+        let [masonry, slab, rings, hole, soft, planks] = self.textures;
         self.list.clear();
         let solid = |texture| MeshDraw::new(texture, 1.0, false);
         self.list.push(DrawItem::Mesh(self.yard, solid(masonry)));
@@ -706,6 +792,9 @@ impl<'d> View<'d> {
             self.probed = Some(self.night);
         }
         self.list.push(DrawItem::Mesh(self.boards, solid(rings)));
+        if !self.blocks.is_empty() {
+            self.list.push(DrawItem::Mesh(self.crates, solid(planks)));
+        }
         self.scene.lights.set(self.flash, flash);
         let torch = Self::torch_light(&view, self.flashlight);
         self.scene.lights.set(self.torch, torch);
@@ -718,7 +807,9 @@ impl<'d> View<'d> {
         // The guards: each picks its motion from the game and fades into it.
         let seconds = ((now - self.drawn) / TICKS_PER_SECOND as f32).clamp(0.0, 0.1);
         self.drawn = now;
-        for (own, (g, puppet)) in world.guards.iter().zip(&mut self.guards).enumerate() {
+        let shown = if led.is_some() { 1 } else { world.guards.len() };
+        let guards = world.guards.iter().zip(&mut self.guards).take(shown);
+        for (own, (g, puppet)) in guards.enumerate() {
             let since = |tick: u32| match tick {
                 0 => f32::MAX,
                 tick => now - (tick - 1) as f32,
@@ -748,15 +839,24 @@ impl<'d> View<'d> {
             } else {
                 (figure::IDLE, 0.3)
             };
+            let (clip, fade, rate) = led.map_or((clip, fade, rate), |l| (l.clip, l.fade, l.rate));
             puppet.animator.play(clip, fade);
             puppet.animator.advance(seconds * rate);
             if g.awake && g.health > 0 {
                 let to = world.player.pos - g.pos;
                 puppet.yaw = det::atan2(to.x, to.y);
             }
-            let place = puppet.place();
+            let place = led.map_or(puppet.place(), |l| l.place);
             self.interests.clear();
-            interests(world, own, now, &mut self.interests);
+            if led.is_some() {
+                self.interests.push(Interest {
+                    id: 0,
+                    at: camera.position,
+                    pull: 1.0,
+                });
+            } else {
+                interests(world, own, now, &mut self.interests);
+            }
             let mood = if g.health <= 0 {
                 Mood::Dead
             } else if since(g.hit) < 0.8 * TICKS_PER_SECOND as f32 {
@@ -768,11 +868,12 @@ impl<'d> View<'d> {
             } else {
                 Mood::Neutral
             };
-            let away = (g.pos - eye.pos).length();
+            let away = (place.translation - camera.position).length();
             let moment = figure::Moment {
                 place,
                 seconds,
                 wind: self.wind,
+                blocks: &self.blocks,
                 far: away > CLOTH_REACH,
                 stiff: away > FACE_REACH,
                 mood,
@@ -781,7 +882,14 @@ impl<'d> View<'d> {
             puppet.muzzle = (self.figure).pose(&puppet.animator, &mut puppet.wear, &moment);
             // Bright for a moment when hit.
             let light = if since(g.hit) < 5.0 { 3.0 } else { 1.0 };
+            let mut loose = 0;
             for (i, part) in self.figure.parts().iter().enumerate() {
+                if matches!(part.shape, Shape::Cloth(..)) {
+                    loose += 1;
+                    if self.laid_off >> (loose - 1) & 1 != 0 {
+                        continue;
+                    }
+                }
                 if part.stiff.is_some_and(|stiff| stiff != moment.stiff) {
                     continue;
                 }
@@ -857,24 +965,26 @@ impl<'d> View<'d> {
                 alpha: 1.0,
             })
         };
-        self.list.push(dot(near, 0.002, 0xff_ff_ff));
-        for (i, &down) in world.down.iter().enumerate() {
-            let x = (i as f32 - 0.5 * (BOARDS.len() - 1) as f32) * 0.009;
-            let color = if down == 0 { 0xd0_30_28 } else { 0x40_d0_50 };
-            self.list
-                .push(dot(near + view.right * x - view.up * 0.105, 0.005, color));
-        }
+        if led.is_none() {
+            self.list.push(dot(near, 0.002, 0xff_ff_ff));
+            for (i, &down) in world.down.iter().enumerate() {
+                let x = (i as f32 - 0.5 * (BOARDS.len() - 1) as f32) * 0.009;
+                let color = if down == 0 { 0xd0_30_28 } else { 0x40_d0_50 };
+                self.list
+                    .push(dot(near + view.right * x - view.up * 0.105, 0.005, color));
+            }
 
-        // Along the upper edge: one dot per hit the player still takes.
-        for i in 0..PLAYER_HEALTH {
-            let x = (f32::from(i) - 0.5 * f32::from(PLAYER_HEALTH - 1)) * 0.009;
-            let color = if i < world.health {
-                0xf0_f0_f0
-            } else {
-                0x30_30_30
-            };
-            self.list
-                .push(dot(near + view.right * x + view.up * 0.105, 0.005, color));
+            // Along the upper edge: one dot per hit the player still takes.
+            for i in 0..PLAYER_HEALTH {
+                let x = (f32::from(i) - 0.5 * f32::from(PLAYER_HEALTH - 1)) * 0.009;
+                let color = if i < world.health {
+                    0xf0_f0_f0
+                } else {
+                    0x30_30_30
+                };
+                self.list
+                    .push(dot(near + view.right * x + view.up * 0.105, 0.005, color));
+            }
         }
 
         let frame = Frame3d {

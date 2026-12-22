@@ -6,6 +6,10 @@
 //! A `motion` is one of the library `models/motions.glb` (see `shooting_range/motions.rs`), as
 //! `Crouch_Fwd_Loop`, or of the guard's own file: then there are four pictures of each in place of the usual ones.
 //!
+//! `film [n]` gives every frame, or every `n`th, of a walk through the yard instead, 60 a second, as
+//! `film_0001.png`: walking, running, a jump, ducking, climbing, a jump down and a blast. It
+//! needs the second library, `models/motions-2.glb`.
+//!
 //! With `rock` or `umhang` it gets clothes and long hair of cloth and swinging joints, more
 //! pictures of the walk, a stop and wind, and the time a frame takes.
 //!
@@ -17,6 +21,9 @@ mod dress;
 mod model;
 #[path = "shooting_range/motions.rs"]
 mod motions;
+#[allow(dead_code, reason = "keys and sticks are for `stroll`")]
+#[path = "shooting_range/steer.rs"]
+mod steer;
 
 use std::path::Path;
 use std::time::Instant;
@@ -26,13 +33,18 @@ use knorke_gpu::sys::gpu::{
     SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
 };
 use knorke_gpu::test_support::{half_to_f32, read_texture, texture, vulkan_device_with_packs};
-use knorke_gpu::{CommandBuffer, Gpu, LiveCounter};
+use knorke_gpu::{CommandBuffer, Gpu, LiveCounter, Texture};
 use knorke_math::{Vec2, Vec3, det, linear_to_srgb};
+use knorke_range::stroll::{CRATES, Stroll, Wish};
 use knorke_range::view::{Model, View};
 use knorke_range::{EYE, Player, Sim};
+use knorke_replay::Simulation;
+use knorke_types::Tick;
+use steer::Steer;
 
-const W: u32 = 1600;
-const H: u32 = 1600;
+/// Width and height of a picture and of a film.
+const PICTURE: (u32, u32) = (1600, 1600);
+const FILM: (u32, u32) = (1280, 960);
 /// Where the figure stands: open floor, the sun on its front.
 const PLACE: Vec2 = Vec2::new(4.0, 8.0);
 
@@ -128,6 +140,18 @@ fn main() -> Result<(), String> {
         .as_ref()
         .map(|l| motions::Library::new(l, &mesh))
         .transpose()?;
+    let second = match assets.rig("models/motions-2") {
+        Err(d) if d.code != MISSING => return Err(format!("{}: {}", d.code, d.message)),
+        second => second.ok(),
+    };
+    let second = second
+        .as_ref()
+        .map(|l| motions::Library::new(l, &mesh))
+        .transpose()?;
+    let motion = |name: &str| {
+        let libraries = [&library, &second];
+        libraries.into_iter().flatten().find_map(|l| l.clip(name))
+    };
     let notes = assets.bytes("models/guard", "json").ok();
     let dressed = || -> Result<Model, String> {
         let mut figure = model::model(&mesh)?;
@@ -147,6 +171,17 @@ fn main() -> Result<(), String> {
         shots.extend(DRESSED);
     }
     let shots = shots.into_iter().map(|s| (s.0.to_string(), s)).collect();
+    if names.first().is_some_and(|n| n == "film") {
+        let nth = names.get(1).map_or(Ok(1), |n| n.parse());
+        let nth = nth.map_err(|_| "film [every nth picture]")?;
+        let (Some(first), Some(second)) = (&library, &second) else {
+            return Err("a film needs both libraries of motions".into());
+        };
+        let mut figure = dressed()?;
+        let steer = Steer::new(&mut figure, [first, second])?;
+        let view = View::with_figure(gpu, packs, figure).map_err(|d| d.message)?;
+        return film(gpu, view, steer, folder, nth);
+    }
     let mut series: Vec<(Model, Vec<(String, Shot)>)> = Vec::new();
     if names.is_empty() {
         series.push((dressed()?, shots));
@@ -156,8 +191,7 @@ fn main() -> Result<(), String> {
             let clip = rig.clips.iter().find(|c| c.name == *name);
             clip.map(model::clip_of)
         };
-        let clip = library.as_ref().and_then(|l| l.clip(name));
-        let clip = clip.or_else(|| mesh.rig.as_ref().and_then(own));
+        let clip = motion(name).or_else(|| mesh.rig.as_ref().and_then(own));
         let clip = clip.ok_or_else(|| format!("no motion `{name}`"))?;
         let quarter = clip.duration * 0.25;
         let shot = |i| {
@@ -170,15 +204,9 @@ fn main() -> Result<(), String> {
         figure.clips[0] = Some(clip);
         series.push((figure, (1..=4).map(shot).collect()));
     }
-    let target = texture(
-        gpu,
-        (W, H),
-        SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
-        SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
-        None,
-    );
     let mut now = 0.0;
-    let mut times = Vec::new();
+    let (mut times, mut whole) = (Vec::new(), Vec::new());
+    let target = target(gpu, PICTURE);
     for (figure, shots) in series {
         let mut view = View::with_figure(gpu, packs.clone(), figure).map_err(|d| d.message)?;
         for (name, (_, motion, seconds, around, distance, height)) in shots {
@@ -222,36 +250,111 @@ fn main() -> Result<(), String> {
                     .map_err(|d| d.message)?;
                 times.push(start.elapsed().as_secs_f32() * 1000.0);
                 cmd.submit_and_wait().map_err(|d| d.message)?;
+                whole.push(start.elapsed().as_secs_f32() * 1000.0);
             }
-            let rgb: Vec<u8> = read_texture(gpu, target.texture_ref())
-                .as_chunks::<8>()
-                .0
-                .iter()
-                .flat_map(|p| {
-                    [0, 2, 4].map(|i| {
-                        let v = linear_to_srgb(half_to_f32(u16::from_le_bytes([p[i], p[i + 1]])));
-                        (v.clamp(0.0, 1.0) * 255.0).round() as u8
-                    })
-                })
-                .collect();
-            let path = folder.join(format!("{name}.png"));
-            let file =
-                std::fs::File::create(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            let mut enc = png::Encoder::new(std::io::BufWriter::new(file), W, H);
-            enc.set_color(png::ColorType::Rgb);
-            enc.set_depth(png::BitDepth::Eight);
-            enc.write_header()
-                .and_then(|mut w| w.write_image_data(&rgb))
-                .map_err(|e| format!("{}: {e}", path.display()))?;
-            println!("{}", path.display());
+            save(gpu, &target, &folder.join(format!("{name}.png")))?;
+            println!("{name}");
         }
     }
-    times.sort_by(f32::total_cmp);
-    let at = |share: usize| times[(times.len() - 1) * share / 100];
-    println!(
-        "CPU time of a picture: middle {:.2} ms, 95 % under {:.2} ms",
-        at(50),
-        at(95)
-    );
+    for (what, mut times) in [("CPU time", times), ("CPU and GPU time", whole)] {
+        times.sort_by(f32::total_cmp);
+        let at = |share: usize| times[(times.len() - 1) * share / 100];
+        println!(
+            "{what} of a picture: middle {:.2} ms, 95 % under {:.2} ms",
+            at(50),
+            at(95)
+        );
+    }
     Ok(())
+}
+
+fn target<'d>(gpu: Gpu<'d>, size: (u32, u32)) -> Texture<'d> {
+    texture(
+        gpu,
+        size,
+        SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
+        SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
+        None,
+    )
+}
+
+/// What the player of the film does at tick `t`.
+fn script(t: u32) -> Wish {
+    let north = Vec2::new(0.0, -1.0);
+    let go = match t {
+        // round before the crates, onto them and off the far side
+        60..150 => Vec2::new(-1.0, 0.0),
+        150..260 => Vec2::new(1.0, -0.1),
+        330..420 => Vec2::new(-0.75, -0.3),
+        420..520 | 650..700 | 800..860 | 880..925 => north,
+        1120..1180 => Vec2::new(-1.0, 1.0),
+        _ => Vec2::ZERO,
+    };
+    Wish {
+        go,
+        run: (150..260).contains(&t) || (880..925).contains(&t),
+        duck: (330..420).contains(&t),
+        jump: matches!(t, 200 | 280 | 530 | 710 | 885),
+        blast: t == 1190,
+    }
+}
+
+/// Saves every `nth` picture.
+fn film<'d>(
+    gpu: Gpu<'d>,
+    mut view: View<'d>,
+    mut steer: Steer,
+    folder: &Path,
+    nth: u32,
+) -> Result<(), String> {
+    let target = target(gpu, FILM);
+    view.set_crates(&CRATES);
+    let mut yard = Sim::new();
+    yard.world.down.fill(1);
+    let mut sim = Stroll::new();
+    for t in 0..1460 {
+        let before = sim.figure;
+        sim.step(Tick(0), &[script(t)]);
+        // slowly round the figure
+        steer.turn(if t < 60 { 0.008 } else { 0.0015 }, 0.0);
+        view.wind = steer::gust(&sim.figure);
+        view.led = Some(steer.led([&before, &sim.figure], 1.0, 1.0 / 60.0));
+        let mut cmd = CommandBuffer::acquire(gpu.device()).map_err(|d| d.message)?;
+        let (world, now) = (&yard.world, 120.0 + t as f32);
+        view.draw_into(&mut cmd, target.texture_ref(), world, &world.player, now)
+            .map_err(|d| d.message)?;
+        cmd.submit_and_wait().map_err(|d| d.message)?;
+        if t % nth == 0 {
+            save(
+                gpu,
+                &target,
+                &folder.join(format!("film_{:04}.png", t / nth)),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn save(gpu: Gpu<'_>, target: &Texture<'_>, path: &Path) -> Result<(), String> {
+    let rgb: Vec<u8> = read_texture(gpu, target.texture_ref())
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .flat_map(|p| {
+            [0, 2, 4].map(|i| {
+                let v = linear_to_srgb(half_to_f32(u16::from_le_bytes([p[i], p[i + 1]])));
+                (v.clamp(0.0, 1.0) * 255.0).round() as u8
+            })
+        })
+        .collect();
+    let wrong = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+    let file = std::fs::File::create(path).map_err(|e| wrong(&e))?;
+    let size = target.desc();
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), size.width, size.height);
+    enc.set_color(png::ColorType::Rgb);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.set_compression(png::Compression::Fast);
+    enc.write_header()
+        .and_then(|mut w| w.write_image_data(&rgb))
+        .map_err(|e| wrong(&e))
 }

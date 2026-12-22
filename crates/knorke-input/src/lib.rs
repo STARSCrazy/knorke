@@ -24,6 +24,7 @@ pub struct Scancode(pub u16);
 #[allow(missing_docs)]
 impl Scancode {
     pub const A: Self = Self(4);
+    pub const C: Self = Self(6);
     pub const D: Self = Self(7);
     /// E.
     pub const E: Self = Self(8);
@@ -31,7 +32,10 @@ impl Scancode {
     pub const N: Self = Self(17);
     pub const R: Self = Self(21);
     pub const S: Self = Self(22);
+    pub const T: Self = Self(23);
+    pub const V: Self = Self(25);
     pub const W: Self = Self(26);
+    pub const X: Self = Self(27);
     pub const RETURN: Self = Self(40);
     pub const ESCAPE: Self = Self(41);
     pub const SPACE: Self = Self(44);
@@ -41,6 +45,8 @@ impl Scancode {
     pub const LEFT: Self = Self(80);
     pub const DOWN: Self = Self(81);
     pub const UP: Self = Self(82);
+    pub const LCTRL: Self = Self(224);
+    pub const LSHIFT: Self = Self(225);
     /// Scancodes at or above this are ignored (SDL's `SDL_SCANCODE_COUNT`).
     pub const COUNT: u16 = 512;
 }

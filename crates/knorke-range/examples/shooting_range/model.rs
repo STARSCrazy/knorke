@@ -260,6 +260,7 @@ pub(crate) fn model(mesh: &Mesh) -> Result<Model, String> {
         look,
         joints,
         clips,
+        more: Vec::new(),
         paces: [0.0; 2],
         parts,
         muzzle: joint("muzzle"),
