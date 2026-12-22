@@ -10,7 +10,7 @@
 
 use std::io::Cursor;
 
-use knorke_animation::{Animator, Xform};
+use knorke_animation::{Animator, Interest, Mood, Xform};
 use knorke_gpu::kpak::ShaderPacks;
 use knorke_gpu::{CommandBuffer, Gpu, TextureRef};
 use knorke_math::{Quat, Srgba8, Vec2, Vec3, Vec3Ext, det};
@@ -25,7 +25,7 @@ use knorke_scene3d::{
     Camera, Cone, DrawItem, DrawList, Mesh, MeshDraw, Particle, PointLight, Scene3d, Sun, Texture,
     Vertex, View as Projection,
 };
-use knorke_types::{Diagnostic, Handle};
+use knorke_types::{Diagnostic, Handle, Seed};
 
 use crate::arena::{self, HALF, PANEL, PILLAR_HEIGHT, SIDES, WALL_HEIGHT, tangent};
 use crate::{
@@ -283,6 +283,8 @@ fn marks(world: &World, out: &mut Vec<Vertex>) {
 
 /// Clothes of guards further away than this do not swing.
 const CLOTH_REACH: f32 = 12.0;
+/// Beyond this a guard's face stays stiff; head and eyes still turn.
+const FACE_REACH: f32 = 8.0;
 
 /// What the picture remembers of one guard between two frames.
 struct Puppet {
@@ -299,6 +301,8 @@ struct Puppet {
     yaw: f32,
     /// Where the mouth of its gun was in the last picture.
     muzzle: Vec3,
+    /// What [`View::feel`] asked for.
+    mood: Option<Mood>,
 }
 
 impl Puppet {
@@ -307,6 +311,41 @@ impl Puppet {
             Vec3::new(self.pos.x, 0.0, self.pos.y),
             Quat::from_axis_angle(UP, self.yaw),
         )
+    }
+}
+
+/// What guard `own` may look at: the player, fresh bullet holes and the other guards. Awake it
+/// has eyes for the player only.
+fn interests(world: &World, own: usize, now: f32, out: &mut Vec<Interest>) {
+    let g = &world.guards[own];
+    let face = |pos: Vec2, height| Vec3::new(pos.x, height, pos.y);
+    let player = Interest {
+        id: 0,
+        at: world.player.eye(),
+        pull: if g.awake { 10.0 } else { 1.0 },
+    };
+    out.push(player);
+    for (i, other) in world.guards.iter().enumerate().filter(|o| o.0 != own) {
+        out.push(Interest {
+            id: 1 + i as u32,
+            at: face(other.pos, if other.health > 0 { 1.6 } else { 0.2 }),
+            pull: if other.awake || other.health <= 0 {
+                0.8
+            } else {
+                0.4
+            },
+        });
+    }
+    // A shot draws every eye for a moment.
+    for impact in &world.impacts {
+        let age = (now - impact.tick as f32) / TICKS_PER_SECOND as f32;
+        if (0.0..3.0).contains(&age) {
+            out.push(Interest {
+                id: 1000 + impact.tick,
+                at: impact.pos,
+                pull: 3.0 - age,
+            });
+        }
     }
 }
 
@@ -330,6 +369,7 @@ pub struct View<'d> {
     /// What the board and mark meshes were built from.
     built: Option<([u8; BOARDS.len()], u32)>,
     scratch: Vec<Vertex>,
+    interests: Vec<Interest>,
     /// The probe's pictures of the yard are taken, and whether at night.
     probed: Option<bool>,
     /// Shade where walls, pillars, boards and guards meet the floor and each other; `None` =
@@ -399,13 +439,16 @@ impl<'d> View<'d> {
         let marks = scene.meshes.insert(Mesh::default());
         let guards = GUARD_STARTS.map(|pos| Puppet {
             meshes: figure.meshes(&mut scene),
-            wear: figure.wear(),
+            wear: figure.wear(Seed(
+                u64::from(pos.x.to_bits()) << 32 | u64::from(pos.y.to_bits()),
+            )),
             animator: Animator::default(),
             pos,
             moved: f32::MIN,
             speed: 0.0,
             yaw: 0.0,
             muzzle: Vec3::default(),
+            mood: None,
         });
 
         let flash = scene.lights.create(Self::flash_light(Vec3::default(), 0.0));
@@ -426,6 +469,7 @@ impl<'d> View<'d> {
             torch,
             built: None,
             scratch: Vec::new(),
+            interests: Vec::new(),
             probed: None,
             ambient_occlusion: Some(AmbientOcclusion::default()),
             inspect: None,
@@ -440,6 +484,16 @@ impl<'d> View<'d> {
     /// The renderer, for its counters and maps.
     pub fn renderer(&self) -> &Renderer3d<'d> {
         &self.renderer
+    }
+
+    /// Guard `i` moves its lips to a German `text`; returns the seconds it takes.
+    pub fn say(&mut self, i: usize, text: &str) -> f32 {
+        self.guards[i].wear.face.say(text)
+    }
+
+    /// Guard `i` shows `mood`; `None` leaves it to what happens in the game.
+    pub fn feel(&mut self, i: usize, mood: Option<Mood>) {
+        self.guards[i].mood = mood;
     }
 
     fn flash_light(pos: Vec3, strength: f32) -> PointLight {
@@ -614,7 +668,7 @@ impl<'d> View<'d> {
         // The guards: each picks its motion from the game and fades into it.
         let seconds = ((now - self.drawn) / TICKS_PER_SECOND as f32).clamp(0.0, 0.1);
         self.drawn = now;
-        for (g, puppet) in world.guards.iter().zip(&mut self.guards) {
+        for (own, (g, puppet)) in world.guards.iter().zip(&mut self.guards).enumerate() {
             let since = |tick: u32| match tick {
                 0 => f32::MAX,
                 tick => now - (tick - 1) as f32,
@@ -651,24 +705,43 @@ impl<'d> View<'d> {
                 puppet.yaw = det::atan2(to.x, to.y);
             }
             let place = puppet.place();
-            puppet.muzzle = self.figure.pose(
-                &puppet.animator,
+            self.interests.clear();
+            interests(world, own, now, &mut self.interests);
+            let mood = if g.health <= 0 {
+                Mood::Dead
+            } else if since(g.hit) < 0.8 * TICKS_PER_SECOND as f32 {
+                Mood::Pain
+            } else if let Some(mood) = puppet.mood {
+                mood
+            } else if g.awake {
+                Mood::Angry
+            } else {
+                Mood::Neutral
+            };
+            let away = (g.pos - eye.pos).length();
+            let moment = figure::Moment {
                 place,
-                &mut puppet.wear,
                 seconds,
-                self.wind,
-                (g.pos - eye.pos).length() > CLOTH_REACH,
-            );
+                wind: self.wind,
+                far: away > CLOTH_REACH,
+                stiff: away > FACE_REACH,
+                mood,
+                interests: &self.interests,
+            };
+            puppet.muzzle = (self.figure).pose(&puppet.animator, &mut puppet.wear, &moment);
             // Bright for a moment when hit.
             let light = if since(g.hit) < 5.0 { 3.0 } else { 1.0 };
             for (i, part) in self.figure.parts().iter().enumerate() {
+                if part.stiff.is_some_and(|stiff| stiff != moment.stiff) {
+                    continue;
+                }
                 let handle = puppet.meshes[i];
                 let mesh = self.scene.meshes.get_mut(handle).expect("guard");
                 self.figure.show(i, &puppet.wear, mesh);
                 self.list.push(DrawItem::Mesh(
                     handle,
                     // cloth shows its lining
-                    MeshDraw::new(part.texture, light, matches!(part.shape, Shape::Body(_))),
+                    MeshDraw::new(part.texture, light, !matches!(part.shape, Shape::Cloth(..))),
                 ));
             }
         }

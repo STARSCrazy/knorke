@@ -9,6 +9,9 @@
 //!
 //! [`Swing`] lets hair and strips lag behind the clips, [`Cloth`] dresses the figure.
 //!
+//! [`Gaze`] turns head and eyes to what is interesting, [`Face`] gives moods, blinks and lips,
+//! and [`Morph`] bends the skin of the face with them.
+//!
 //! All positions are in one space, the model space of the figure (ADR 0032). The maths uses
 //! `knorke_math::det`, so a pose is the same on every platform and may feed the simulation.
 //!
@@ -19,10 +22,16 @@ use knorke_math::{Quat, Vec3};
 use knorke_types::{Diagnostic, DiagnosticCode, by_fields};
 
 mod cloth;
+mod face;
+mod gaze;
+mod morph;
 mod retarget;
 mod swing;
 
 pub use cloth::{Cloth, Fabric, Garment};
+pub use face::{FACE, Face, Mood};
+pub use gaze::{Gaze, Interest, Look};
+pub use morph::{Form, Morph};
 pub use retarget::{Aim, Pair, pace, retarget};
 pub use swing::{Around, Capsule, Chain, Swing};
 
@@ -363,32 +372,37 @@ impl Binding {
 pub fn skin(points: &[Vec3], bindings: &[Binding], palette: &[Xform], out: &mut Vec<Vec3>) {
     assert_eq!(points.len(), bindings.len(), "one binding per point");
     out.clear();
-    out.extend(points.iter().zip(bindings).map(|(&p, b)| {
-        let first = palette[usize::from(b.joints[0])].rotation;
-        let (mut turn, mut dual) = ([0.0; 4], [0.0; 4]);
-        for (&joint, &weight) in b.joints.iter().zip(&b.weights) {
-            if weight == 0.0 {
-                continue;
-            }
-            let Xform {
-                translation: t,
-                rotation: q,
-            } = palette[usize::from(joint)];
-            // q and -q are the same turn: all on the side of the first
-            let w = if q.dot(first) < 0.0 { -weight } else { weight };
-            let d = Quat::from_xyzw(t.x, t.y, t.z, 0.0) * q;
-            for (sum, v) in turn.iter_mut().zip([q.x, q.y, q.z, q.w]) {
-                *sum += v * w;
-            }
-            for (sum, v) in dual.iter_mut().zip([d.x, d.y, d.z, d.w]) {
-                *sum += v * w;
-            }
+    let moved = |(&p, b): (&Vec3, &Binding)| blended(b, palette).apply(p);
+    out.extend(points.iter().zip(bindings).map(moved));
+}
+
+/// The movement of a point on several joints: their dual quaternions mixed, as the renderer
+/// does it.
+fn blended(b: &Binding, palette: &[Xform]) -> Xform {
+    let first = palette[usize::from(b.joints[0])].rotation;
+    let (mut turn, mut dual) = ([0.0; 4], [0.0; 4]);
+    for (&joint, &weight) in b.joints.iter().zip(&b.weights) {
+        if weight == 0.0 {
+            continue;
         }
-        let [x, y, z, w] = turn;
-        let turn = Quat::from_xyzw(x, y, z, w);
-        let square = turn.dot(turn);
-        let [x, y, z, w] = dual;
-        let moved = Quat::from_xyzw(x, y, z, w) * turn.conjugate();
-        turn.normalize().rotate(p) + moved.xyz() * (1.0 / square)
-    }));
+        let Xform {
+            translation: t,
+            rotation: q,
+        } = palette[usize::from(joint)];
+        // q and -q are the same turn: all on the side of the first
+        let w = if q.dot(first) < 0.0 { -weight } else { weight };
+        let d = Quat::from_xyzw(t.x, t.y, t.z, 0.0) * q;
+        for (sum, v) in turn.iter_mut().zip([q.x, q.y, q.z, q.w]) {
+            *sum += v * w;
+        }
+        for (sum, v) in dual.iter_mut().zip([d.x, d.y, d.z, d.w]) {
+            *sum += v * w;
+        }
+    }
+    let [x, y, z, w] = turn;
+    let turn = Quat::from_xyzw(x, y, z, w);
+    let square = turn.dot(turn);
+    let [x, y, z, w] = dual;
+    let moved = Quat::from_xyzw(x, y, z, w) * turn.conjugate();
+    Xform::new(moved.xyz() * (1.0 / square), turn.normalize())
 }

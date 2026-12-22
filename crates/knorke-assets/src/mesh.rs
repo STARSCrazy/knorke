@@ -1,4 +1,4 @@
-//! Own GLB reader for the subset `knorke-mesh/2` (ADR 0028): meshes in parts, with a skeleton
+//! Own GLB reader for the subset `knorke-mesh/3` (ADR 0028): meshes in parts, with a skeleton
 //! and its motions if the file has a skin; no `gltf` crate.
 
 mod rig;
@@ -60,6 +60,17 @@ pub struct MeshPart {
     /// The joints of [`Mesh::rig`] each vertex hangs on; `None` for a part that does not move
     /// with the skeleton.
     pub skin: Option<Skin>,
+    /// Other forms of the same surface (glTF morph targets), such as a closed eyelid.
+    pub shapes: Vec<MeshShape>,
+}
+
+/// One form a [`MeshPart`] can take on, as what differs from its positions.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MeshShape {
+    /// From `targetNames`, else `shape<i>`.
+    pub name: String,
+    /// The vertices that move, in ascending order, and how far.
+    pub moves: Vec<(u32, [f32; 3])>,
 }
 
 /// Per vertex up to four joints of a [`Rig`] and how much each one pulls. The weights of a
@@ -126,9 +137,9 @@ pub struct RigKey {
     pub rotation: [f32; 4],
 }
 
-/// A mesh asset: its parts in scene order. Format `knorke-mesh/2` (ADR 0028):
+/// A mesh asset: its parts in scene order. Format `knorke-mesh/3` (ADR 0028):
 ///
-/// | glTF feature | knorke-mesh/2 |
+/// | glTF feature | knorke-mesh/3 |
 /// |---|---|
 /// | Container | binary `.glb` (version 2), JSON chunk + one BIN chunk; all data in the BIN chunk |
 /// | Part | every node with a `mesh` in the scene (`scene`, else `scenes[0]`, else all root nodes); name = node name, else mesh name, else `node<i>` |
@@ -144,12 +155,14 @@ pub struct RigKey {
 /// | Skin | at most one; joints move rigidly (the same scale on all axes, never animated) → [`Mesh::rig`], parents first |
 /// | `JOINTS_0` + `WEIGHTS_0` | on a node with `skin`: u8/u16 joints, f32 or normalized weights → [`MeshPart::skin`]; positions and normals arrive in the rest pose in model space |
 /// | Mesh below a joint, without `skin` | hangs rigidly on that joint |
+/// | `targets` | `POSITION` as `VEC3` f32, also sparse without a `bufferView` of its own; names from `extras.targetNames` of the mesh → [`MeshPart::shapes`]; `NORMAL` and `TANGENT` are ignored |
 /// | Animations | with a skin only: `translation` and `rotation` of joints, `LINEAR` → [`Rig::clips`] |
 /// | Ignored | metallic/roughness, normal, occlusion and emissive textures; cameras; `extras` elsewhere; `TEXCOORD_0` without base texture |
 ///
 /// Everything else is `knorke.assets.decode`, and the message names the reason in
 /// backticks: `not_glb`, `json`, `webp`, `skinning` (a second skin, uneven or mirrored scale
-/// at a joint, more than four joints per vertex), `morph_targets`, `gltf_animation` (without
+/// at a joint, more than four joints per vertex), `morph_targets` (weights
+/// in the file, primitives with different targets), `gltf_animation` (without
 /// a skin, on a node that is no joint, a changing scale, `STEP` or `CUBICSPLINE`),
 /// `external_uri`, `sparse`, `extension`, `mode`, `accessor`, `color_and_texture`,
 /// `texture`, `multiple_materials`, `nodes`, `anim`. Nothing outside the subset is dropped
@@ -186,7 +199,7 @@ struct Tree {
     order: Vec<usize>,
 }
 
-/// Decodes a GLB file in the subset `knorke-mesh/2`; `id` only names the asset in notes.
+/// Decodes a GLB file in the subset `knorke-mesh/3`; `id` only names the asset in notes.
 pub(crate) fn decode(bytes: &[u8], id: &str) -> Result<Mesh, String> {
     read(bytes, id, true)
 }
@@ -543,6 +556,7 @@ impl<'a> Doc<'a> {
             base_color: [1.0; 4],
             anim: None,
             skin: None,
+            shapes: Vec::new(),
         };
         let mut material = None;
         for (p, prim) in self.list_of(mesh, "primitives").iter().enumerate() {
@@ -550,9 +564,7 @@ impl<'a> Doc<'a> {
             if num(prim.get("mode"), 4.0) != 4.0 {
                 return Err(fail("mode", format!("{at}: only triangle lists (mode 4)")));
             }
-            if prim.get("targets").is_some() {
-                return Err(fail("morph_targets", at));
-            }
+            let mut shapes = self.shapes(mesh, prim, &at)?;
             let attrs = prim
                 .get("attributes")
                 .ok_or_else(|| fail("accessor", format!("{at}: no attributes")))?;
@@ -585,13 +597,43 @@ impl<'a> Doc<'a> {
                 .transpose()?;
             if let Some(bones) = skinned {
                 // Into the rest pose in model space; the node's own transform does not count.
-                let skin = bones.weigh(self, attrs, &at, &mut positions, normals.as_deref_mut())?;
+                let skin = bones.weigh(
+                    self,
+                    attrs,
+                    &at,
+                    &mut positions,
+                    normals.as_deref_mut(),
+                    &mut shapes,
+                )?;
                 let all = part.skin.get_or_insert_default();
                 all.joints.extend(skin.joints);
                 all.weights.extend(skin.weights);
             }
             let count = positions.len();
             let base = part.positions.len() as u32;
+            if shapes
+                .iter()
+                .flat_map(|s| &s.moves)
+                .any(|m| m.0 as usize >= count)
+            {
+                return Err(fail(
+                    "accessor",
+                    format!("{at}: a target past {count} vertices"),
+                ));
+            }
+            if p == 0 {
+                part.shapes = shapes;
+            } else if part.shapes.len() == shapes.len() {
+                for (all, more) in part.shapes.iter_mut().zip(shapes) {
+                    all.moves
+                        .extend(more.moves.iter().map(|&(i, d)| (i + base, d)));
+                }
+            } else {
+                return Err(fail(
+                    "morph_targets",
+                    format!("{at}: other targets than before"),
+                ));
+            }
             let local_indices = match prim.get("indices") {
                 Some(i) => self.indices(i, count, &at)?,
                 None => (0..count as u32).collect(),
@@ -666,6 +708,85 @@ impl<'a> Doc<'a> {
             }
         }
         Ok(part)
+    }
+
+    /// The morph targets of a primitive as the file has them.
+    fn shapes(&self, mesh: &Json, prim: &Json, at: &str) -> Result<Vec<MeshShape>, String> {
+        let names = mesh.get("extras").and_then(|e| e.get("targetNames"));
+        let names = names.and_then(Json::as_arr).unwrap_or(&[]);
+        let mut shapes = Vec::new();
+        for (i, target) in self.list_of(prim, "targets").iter().enumerate() {
+            let name = names.get(i).and_then(Json::as_str);
+            let name = name.map_or_else(|| format!("shape{i}"), str::to_owned);
+            let moves = match target.get("POSITION") {
+                Some(a) => self.moves(a, &format!("{at} target {i}"))?,
+                None => Vec::new(),
+            };
+            shapes.push(MeshShape { name, moves });
+        }
+        Ok(shapes)
+    }
+
+    /// The entries of a `VEC3` accessor that are not zero, by index.
+    fn moves(&self, a: &Json, at: &str) -> Result<Vec<(u32, [f32; 3])>, String> {
+        let acc = self.entry("accessors", a, "target")?;
+        let sparse = acc
+            .get("sparse")
+            .filter(|_| acc.get("bufferView").is_none());
+        let Some(sparse) = sparse else {
+            if acc.get("bufferView").is_none() {
+                return Ok(Vec::new());
+            }
+            let all = (0..).zip(self.vec3(a, at, true)?);
+            return Ok(all.filter(|(_, d)| *d != [0.0; 3]).collect());
+        };
+        if num(acc.get("componentType"), 0.0) != FLOAT
+            || acc.get("type").and_then(Json::as_str) != Some("VEC3")
+        {
+            return Err(fail("accessor", format!("{at}: must be VEC3 of f32")));
+        }
+        let count = num(sparse.get("count"), 0.0) as usize;
+        let bytes = |key: &str, size: usize| {
+            let part = sparse.get(key).unwrap_or(&Json::Null);
+            let view = part.get("bufferView").unwrap_or(&Json::Null);
+            let from = num(part.get("byteOffset"), 0.0) as usize;
+            let len = count.saturating_mul(size);
+            let data = self.view(view, at)?.0.get(from..from.saturating_add(len));
+            data.ok_or_else(|| {
+                fail(
+                    "accessor",
+                    format!("{at}: sparse {key} run past their view"),
+                )
+            })
+        };
+        let kind = sparse.get("indices").and_then(|i| i.get("componentType"));
+        let indices: Vec<u32> = match num(kind, 0.0) as u32 {
+            5121 => bytes("indices", 1)?.iter().map(|&b| b.into()).collect(),
+            5123 => {
+                let pairs = bytes("indices", 2)?.as_chunks::<2>().0;
+                pairs
+                    .iter()
+                    .map(|&b| u16::from_le_bytes(b).into())
+                    .collect()
+            }
+            5125 => {
+                let words = bytes("indices", 4)?.as_chunks::<4>().0;
+                words.iter().map(|&b| u32::from_le_bytes(b)).collect()
+            }
+            other => return Err(fail("accessor", format!("{at}: indices of type {other}"))),
+        };
+        if !indices.is_sorted_by(|a, b| a < b) {
+            return Err(fail(
+                "accessor",
+                format!("{at}: sparse indices must ascend"),
+            ));
+        }
+        let floats = bytes("values", 12)?.as_chunks::<4>().0;
+        let floats: Vec<f32> = floats.iter().map(|&b| f32::from_le_bytes(b)).collect();
+        Ok(indices
+            .into_iter()
+            .zip(floats.as_chunks::<3>().0.iter().copied())
+            .collect())
     }
 
     fn surface(
@@ -960,6 +1081,10 @@ fn transform(part: &mut MeshPart, m: &Mat) {
     for p in &mut part.positions {
         let [x, y, z] = *p;
         *p = [0, 1, 2].map(|r| m[r] * x + m[4 + r] * y + m[8 + r] * z + m[12 + r]);
+    }
+    for (_, d) in part.shapes.iter_mut().flat_map(|s| &mut s.moves) {
+        let [x, y, z] = *d;
+        *d = [0, 1, 2].map(|r| m[r] * x + m[4 + r] * y + m[8 + r] * z);
     }
     let a = |r: usize, c: usize| m[c * 4 + r];
     // Cofactor matrix of the upper 3x3: rows of the result are cross products of columns.
@@ -1297,8 +1422,8 @@ pub(crate) mod tests {
                 "skinning",
             ),
             (
-                variant("", r#","targets":[{"POSITION":0}]"#, "", ""),
-                "morph_targets",
+                variant("", r#","targets":[{"POSITION":99}]"#, "", ""),
+                "accessor",
             ),
             (variant(r#","weights":[1]"#, "", "", ""), "morph_targets"),
             (
@@ -1358,6 +1483,41 @@ pub(crate) mod tests {
             )),
             "external_uri"
         );
+    }
+
+    #[test]
+    fn shapes_are_read_whole_and_sparse() {
+        let mut g = Glb::default();
+        let pos = g.f32s(&TRI, "VEC3");
+        let whole = g.f32s(&[0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0], "VEC3");
+        let at = g.acc(&[0, 2], 5121, "SCALAR", 2, "");
+        let way = g.f32s(&[1.0, 0.0, 0.0, 0.0, 0.0, 3.0], "VEC3");
+        let mut file = |first: usize| {
+            g.accessors.push(format!(
+                r#"{{"componentType":5126,"count":3,"type":"VEC3","sparse":{{"count":2,
+                "indices":{{"bufferView":{first},"componentType":5121}},"values":{{"bufferView":{way}}}}}}}"#
+            ));
+            let sparse = g.accessors.len() - 1;
+            g.build(&format!(
+                r#""nodes":[{{"mesh":0,"scale":[2,2,2]}}],"meshes":[{{"extras":{{"targetNames":["smile"]}},
+                "primitives":[{{"attributes":{{"POSITION":{pos}}},
+                "targets":[{{"POSITION":{whole}}},{{"POSITION":{sparse}}},{{}}]}}]}}]"#
+            ))
+        };
+        let mesh = decode(&file(at), "t").unwrap();
+        let shape = |name: &str, moves: &[(u32, [f32; 3])]| MeshShape {
+            name: name.into(),
+            moves: moves.to_vec(),
+        };
+        // Named as far as there are names, and as large as the node makes them.
+        let want = [
+            shape("smile", &[(1, [0.0, 2.0, 0.0])]),
+            shape("shape1", &[(0, [2.0, 0.0, 0.0]), (2, [0.0, 0.0, 6.0])]),
+            shape("shape2", &[]),
+        ];
+        assert_eq!(mesh.parts[0].shapes, want);
+        // The bytes of a float are no ascending indices.
+        assert_eq!(reason(&file(pos)), "accessor");
     }
 
     #[test]

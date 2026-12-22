@@ -352,6 +352,7 @@ fn part(texture: Texture) -> ModelPart {
         bindings: Vec::new(),
         texture,
         loose: None,
+        forms: Vec::new(),
     }
 }
 

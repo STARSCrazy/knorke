@@ -1,10 +1,12 @@
-//! Hair and clothes of a figure in motion allocate nothing after the first frames.
+//! Hair, clothes and face of a figure in motion allocate nothing after the first frames.
 
 use knorke_animation::{
-    Around, Binding, Capsule, Chain, Cloth, Fabric, Garment, Joint, Skeleton, Swing, Xform,
+    Around, Binding, Capsule, Chain, Cloth, FACE, Fabric, Face, Form, Garment, Gaze, Interest,
+    Joint, Look, Mood, Morph, Skeleton, Swing, Xform,
 };
 use knorke_contract_tests::counting_alloc::{Counting, allocations};
 use knorke_math::{Vec3, det};
+use knorke_types::Seed;
 
 #[global_allocator]
 static GLOBAL: Counting = Counting;
@@ -52,14 +54,44 @@ fn swinging_and_clothes_do_not_allocate() {
     let garment =
         Garment::new(&skeleton, &corners, &bindings, &freedom, vec![ball], fabric).unwrap();
     let mut cloth = Cloth::default();
+    let form = Form {
+        name: "jawOpen".into(),
+        moves: (0..60).map(|c| (c, Vec3::new(0.0, 0.0, 0.1))).collect(),
+    };
+    let normals = vec![Vec3::new(0.0, 0.0, 1.0); corners.len()];
+    let morph = Morph::new(&corners, &normals, &bindings, &[form], &FACE).unwrap();
+    let look = Look {
+        head: 0,
+        turning: vec![(0, 1.0)],
+        eyes: [1, 2],
+    };
+    let (mut gaze, mut face) = (Gaze::new(Seed(1)), Face::new(Seed(2)));
+    face.say("Achtung, Wache!");
+    let mut skin = Vec::new();
     let mut pose = Vec::new();
     let mut frame = |k: u32| {
         skeleton.rest_pose(&mut pose);
         let place = Xform::at(Vec3::new(0.0, 0.0, 0.3 * det::sin(k as f32 * 0.1)));
         let around = Around::default();
+        let seen = Interest {
+            id: 1,
+            at: Vec3::new(det::sin(k as f32 * 0.05), 1.0, 3.0),
+            pull: 1.0,
+        };
+        let eyes = gaze.step(
+            &look,
+            &skeleton,
+            &mut pose,
+            place,
+            Some(&[seen]),
+            1.0 / 60.0,
+        );
+        face.feel(if k % 90 < 45 { Mood::Pain } else { Mood::Happy });
+        face.step(1.0 / 60.0, eyes);
         swing.step(&skeleton, &mut pose, place, 1.0 / 60.0, &around);
         skeleton.palette(&mut pose);
         pose.iter_mut().for_each(|x| *x = place.then(*x));
+        morph.bend(face.weights(), &pose, &mut skin);
         cloth.step(&garment, &skeleton, &pose, 1.0 / 60.0, &around);
         cloth.corners(&garment).map(|(p, _)| p.z).sum::<f32>()
     };

@@ -59,7 +59,15 @@ Plan 17.4 braucht Figuren aus Dateien (Entscheidung Manuel, 2026-12-21). `knorke
 - **Animationen:** nur mit Skin, nur `translation` und `rotation` von Gelenken, nur `LINEAR`. Getrennte Kanäle werden je Gelenk auf gemeinsame Zeitpunkte gelegt. `scale`-Kanäle sind erlaubt, solange sie die Skalierung nicht ändern. Alles andere → `gltf_animation` (Knoten ohne Gelenk, `STEP`, `CUBICSPLINE`, sich ändernde Skalierung) oder `morph_targets`.
 - **Abhängigkeiten bleiben:** `knorke-assets` liefert einfache Zahlenfelder und kennt `knorke-animation` nicht. Die Umrechnung in `Skeleton`, `Clip` und `Binding` macht das Spiel (`Xform::from_parts`).
 - **Praxistest (nicht im Repo, 2026-12-21):** Khronos-Beispiele `Fox` (24 Gelenke, 3 Clips, PNG-Textur), `RiggedFigure` (19 Gelenke) und `RiggedSimple` laden und laufen als Wachen im Schießstand auf Vulkan und D3D12. `CesiumMan` wird wegen JPEG abgelehnt (`texture`), `BrainStem` wegen Animation auf Knoten ohne Gelenk (`gltf_animation`).
-- **Offen:** JPEG-Texturen, mehrere Skins, Morph Targets, Skinning in der GPU.
+- **Offen:** JPEG-Texturen, mehrere Skins.
+
+## knorke-mesh/3: Formen und reine Bewegungsdateien (2026-12-22)
+
+Gesichter brauchen Formen (geschlossenes Lid, offener Mund). Jede Datei in `knorke-mesh/2` bleibt gültig.
+
+- **Morph Targets:** `POSITION` je Primitive, ganz oder dünn besetzt (`sparse` ohne eigenen `bufferView`) → `MeshPart::shapes`, nur die bewegten Ecken. Namen aus `extras.targetNames` des Meshs, sonst `shape<i>`. `NORMAL` und `TANGENT` darin werden übergangen; die Normalen rechnet `knorke_animation::Morph` aus.
+- **Weiter abgelehnt** (`morph_targets`): `weights` an Knoten, Mesh oder in Animationen; Primitives eines Meshs mit verschieden vielen Formen. `sparse` außerhalb der Formen bleibt `sparse`.
+- **`Folder::rig`** liest nur Skelett und Animationen einer Datei, für Sammlungen von Bewegungen.
 
 ## Entschiedene Fragen (Manuel, 2026-11-29)
 

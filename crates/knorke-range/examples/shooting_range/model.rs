@@ -1,4 +1,4 @@
-//! A guard from a mesh file: turns what `knorke-assets` reads (`knorke-mesh/2`, ADR 0028) into
+//! A guard from a mesh file: turns what `knorke-assets` reads (`knorke-mesh/3`, ADR 0028) into
 //! the [`Model`] the view draws.
 //!
 //! The file needs a skin. Its animations are taken by name ([`MOTIONS`], any case); one that
@@ -6,8 +6,8 @@
 //! the gun. Every part hangs on the skeleton and has a texture, one plain colour or a colour
 //! per vertex; of the last each triangle keeps the mean of its corners.
 
-use knorke_animation::{Binding, Clip, Joint, Key, Track, Xform};
-use knorke_assets::{Mesh, Rig, RigClip, RigJoint, RigKey, RigTrack, Surface};
+use knorke_animation::{Binding, Clip, Form, Joint, Key, Look, Track, Xform};
+use knorke_assets::{Mesh, MeshShape, Rig, RigClip, RigJoint, RigKey, RigTrack, Surface};
 use knorke_math::{LinearRgba, Vec3};
 use knorke_range::view::{MOTIONS, Model, ModelPart};
 use knorke_scene3d::{Texture, Vertex};
@@ -125,6 +125,23 @@ pub(crate) fn model(mesh: &Mesh) -> Result<Model, String> {
             .enumerate()
             .flat_map(|(t, &[a, b, c])| [(t, a), (t, c), (t, b)])
             .map(corner);
+        // The corners of each vertex, for the forms: they are given by vertex.
+        let mut uses = vec![Vec::new(); part.positions.len()];
+        for (t, &[a, b, c]) in part.indices.as_chunks::<3>().0.iter().enumerate() {
+            for (k, i) in [a, c, b].into_iter().enumerate() {
+                uses[i as usize].push((3 * t + k) as u32);
+            }
+        }
+        let form = |s: &MeshShape| Form {
+            name: s.name.clone(),
+            moves: (s.moves.iter())
+                .flat_map(|&(i, [x, y, z])| {
+                    let way = Vec3::new(x, y, z);
+                    uses[i as usize].iter().map(move |&corner| (corner, way))
+                })
+                .collect(),
+        };
+        let forms = part.shapes.iter().map(form).collect();
         let mut normals = Vec::new();
         let (vertices, bindings) = corners
             .map(|(normal, vertex, binding)| {
@@ -138,18 +155,32 @@ pub(crate) fn model(mesh: &Mesh) -> Result<Model, String> {
             bindings,
             texture,
             loose: None,
+            forms,
         });
     }
+    let joint = |name: &str| {
+        let at = rig
+            .joints
+            .iter()
+            .position(|j| j.name.eq_ignore_ascii_case(name));
+        at.map(|j| j as u16)
+    };
+    // A head and two eyes are enough to look somewhere; chest and neck help if they are there.
+    let look = (joint("head").zip(joint("eye_l").zip(joint("eye_r")))).map(|(head, eyes)| Look {
+        head,
+        turning: [("spine_03", 0.15), ("neck_01", 0.35), ("head", 0.5)]
+            .iter()
+            .filter_map(|&(name, share)| Some((joint(name)?, share)))
+            .collect(),
+        eyes: [eyes.0, eyes.1],
+    });
     Ok(Model {
+        look,
         joints,
         clips,
         paces: [0.0; 2],
         parts,
-        muzzle: rig
-            .joints
-            .iter()
-            .position(|j| j.name.eq_ignore_ascii_case("muzzle"))
-            .map(|j| j as u16),
+        muzzle: joint("muzzle"),
         chains: Vec::new(),
         capsules: Vec::new(),
     })

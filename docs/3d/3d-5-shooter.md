@@ -69,7 +69,7 @@ Spielen und die Werte der Wachen danach einstellen. Danach nach Bedarf: Ton, Lev
 
 ## Eigene Figur aus einer Modell-Datei
 
-Das Fensterprogramm sucht `models/guard.glb` im Asset-Ordner (`KNORKE_RANGE_ASSETS`, sonst `crates/knorke-range/assets`). Fehlt die Datei, bleiben die eingebauten Wachen. Die Datei muss das Format `knorke-mesh/2` einhalten (ADR 0028):
+Das Fensterprogramm sucht `models/guard.glb` im Asset-Ordner (`KNORKE_RANGE_ASSETS`, sonst `crates/knorke-range/assets`). Fehlt die Datei, bleiben die eingebauten Wachen. Die Datei muss das Format `knorke-mesh/3` einhalten (ADR 0028):
 
 - ein Skin; je Teil eine PNG-Textur, eine einfache Farbe oder Farben je Punkt (`COLOR_0`; jedes Dreieck bekommt das Mittel seiner Ecken),
 - etwa 1,8 Einheiten hoch, steht auf dem Boden, schaut nach +z,
@@ -117,6 +117,16 @@ Neben `models/guard.glb` darf `models/motions.glb` liegen, eine Sammlung von Bew
 - **Lader:** `Folder::rig` liest nur Skelett und Bewegungen. Die Übungspuppe der Sammlung hat zwei Materialien und wäre für `Folder::mesh` nicht erlaubt.
 - **Ansehen:** `figure_pictures … <Ordner> Walk_Loop Sitting_Idle_Loop` macht vier Bilder je Bewegung.
 - **Offen:** Zwischen Gehen und Laufen wird überblendet, nicht im Schritt abgestimmt. Die Wache hält beim Zielen noch keine Waffe. Die Schleichhaltung ist schon im Original sehr tief gebeugt.
+
+### Gesicht und Blick (2026-12-22)
+
+- **Formen:** 52 Gesichtsformen mit den Namen von Apples ARKit und 15 Mundformen fürs Sprechen (Oculus-Viseme) aus den MakeHuman-Paketen [faceunits01](https://static.makehumancommunity.org/assets/assetpacks/faceunits01.html) und [visemes02](https://static.makehumancommunity.org/assets/assetpacks/visemes02.html), CC0 (belegt: Lizenz je Form in den Paketen). `crates/knorke-range/tools/face.py` baut sie in eine Figur mit MakeHuman-Körper ein, dazu Zähne, Zunge, eine runde Iris und die Augengelenke `eye_l`/`eye_r`. Nach jedem neuen Export aus dem Figurenprojekt einmal laufen lassen. Die Zuordnung läuft über die Texturkoordinaten, sie bleibt also bei jeder Verfeinerung des Netzes gültig.
+- **Mimik** (`knorke_animation::Face`): Stimmungen, Blinzeln, kleine Zuckungen. Werte aus [TalkingHead](https://github.com/met4citizen/TalkingHead) (MIT, Hinweis in `face.rs`), einige verstärkt; Schmerz und Tod sind eigen. Fertige Gesichts-Clips unter CC0 waren nicht zu finden; die gefundenen Sammlungen sind kostenpflichtig oder nur für Forschung.
+- **Sprechen:** `Face::say` bewegt die Lippen zu deutschem Text, nach Buchstaben und nicht nach Aussprachewörterbuch. Noch ohne Ton; im Spiel spricht noch keine Wache.
+- **Blick** (`knorke_animation::Gaze`): Das Spiel meldet, was interessant ist (`Interest`: Ort und Stärke). Die Augen springen hin, der Kopf folgt langsamer und nur so weit wie nötig, Hals und Brust gehen etwas mit. Nach einigen Sekunden wird Bekanntes langweilig. Was hinter der Figur liegt, sieht sie nicht. Der Blick liegt über jeder Bewegung. Wände verdecken noch nichts.
+- **Im Schießstand:** Schlafende Wachen schauen zum Spieler, zu anderen Wachen und zu frischen Einschlägen; wache nur zum Spieler, mit wütendem Gesicht. Treffer: Schmerz. Tot: schlaffes Gesicht, kein Blick.
+- **Format:** `knorke-mesh/3` liest Morph Targets, auch dünn besetzte ([ADR 0028](../adr/0028-meshes-als-assets-aus-relicforge.md)).
+- **Kosten:** rund 1,2 ms CPU je Bild für eine nahe Figur (3,5 auf 4,7 ms im Mittel, RX 6700 XT, Vulkan, Release, 2026-12-22, `figure_pictures` mit und ohne Gesicht, je zwei Läufe). Ab 8 m ist das Gesicht starr und kostet das nicht; Kopf und Augen drehen sich weiter.
 
 **Kosten** (Rock 1 300 und Umhang 765 Punkte je Figur, 30 Bilder je Sekunde, RX 6700 XT, Vulkan, Release, 2026-12-22, `figure_pictures`): im Mittel 3,5 ms CPU je Bild, 95 % unter 5 bis 11 ms je nach Bewegung; ohne Kleidung 0,7 ms. Vier Wachen stehen im Hof; ab 12 Einheiten Abstand folgt die Kleidung nur dem Körper und wird nicht gerechnet. Bis zu einer Korrektur am selben Tag rechneten ferne Wachen trotzdem mit, daher die früheren 7,4 ms. Die Schritte sind fest (300 je Sekunde), bei 60 Bildern je Sekunde ist es je Bild also etwa die Hälfte (gerechnet, nicht gemessen).
 

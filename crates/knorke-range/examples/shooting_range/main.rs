@@ -9,7 +9,7 @@
 //! `cargo xtask shaders` (`KNORKE_SHADER_DIR`, else `shaders/` next to the program).
 //!
 //! The guards are the built-in figures of boxes, unless the asset folder (`KNORKE_RANGE_ASSETS`,
-//! else `assets/` in this crate) holds `models/guard.glb`: a skinned mesh in `knorke-mesh/2`
+//! else `assets/` in this crate) holds `models/guard.glb`: a skinned mesh in `knorke-mesh/3`
 //! (ADR 0028), about 1.8 units tall, looking along +z, with animations named `idle`, `walk`,
 //! `aim`, `fire`, `dead` and `run` (see `model.rs`). `models/motions.glb` beside it, a library
 //! of motions, gives it better ones (see `motions.rs`).

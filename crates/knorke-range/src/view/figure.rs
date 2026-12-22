@@ -1,13 +1,15 @@
 //! The guard as a jointed body, moved by `knorke-animation`: a [`Model`] (the built-in one of
 //! boxes, or one a host loaded from a file) and its clips; the renderer bends the body.
 
+use std::collections::BTreeSet;
+
 use knorke_animation::{
-    Animator, Around, Binding, Capsule, Chain, Clip, Cloth, Fabric, Garment, Joint, Key, Skeleton,
-    Swing, Track, Xform,
+    Animator, Around, Binding, Capsule, Chain, Clip, Cloth, FACE, Fabric, Face, Form, Garment,
+    Gaze, Interest, Joint, Key, Look, Mood, Morph, Skeleton, Swing, Track, Xform,
 };
 use knorke_math::{Quat, Vec3};
 use knorke_scene3d::{JointMotion, Mesh, Scene3d, Skin, Texture, Vertex};
-use knorke_types::{Diagnostic, DiagnosticCode, Handle};
+use knorke_types::{Diagnostic, DiagnosticCode, Handle, Seed};
 
 use super::{quad, texture};
 
@@ -35,6 +37,8 @@ pub struct Model {
     pub chains: Vec<Chain>,
     /// The body as chains and clothes feel it.
     pub capsules: Vec<Capsule>,
+    /// The joints that turn to what is interesting; `None`: it only looks where the clip does.
+    pub look: Option<Look>,
 }
 
 /// One part of a [`Model`] with its own texture.
@@ -49,6 +53,8 @@ pub struct ModelPart {
     pub texture: Texture,
     /// How loose clothes hang; `None` for the body and what sits on it as a second skin.
     pub loose: Option<Loose>,
+    /// The forms of [`FACE`] it can take on, by vertex; needs `normals`. Empty: a stiff face.
+    pub forms: Vec<Form>,
 }
 
 /// Loose clothes, see [`Garment`].
@@ -160,6 +166,8 @@ fn pitch(angle: f32) -> Quat {
 pub(super) struct Part {
     pub(super) shape: Shape,
     pub(super) texture: i32,
+    /// Drawn only in place of a face that moves (true) or as one (false); `None`: always.
+    pub(super) stiff: Option<bool>,
 }
 
 pub(super) enum Shape {
@@ -167,13 +175,33 @@ pub(super) enum Shape {
     Body(Handle<Mesh>),
     /// Loose clothes, and the texture coordinates of the corners.
     Cloth(Box<Garment>, Vec<[f32; 2]>),
+    /// Skin that changes its form, and the texture coordinates of the corners.
+    Face(Box<Morph>, Vec<[f32; 2]>),
 }
 
-/// How the hair and the clothes of one guard hang.
+/// How the hair and the clothes of one guard hang, and what its face does.
 pub(super) struct Wear {
+    pub(super) gaze: Gaze,
+    pub(super) face: Face,
+    /// One per part: place and normal of each point of a face.
+    skins: Vec<Vec<(Vec3, Vec3)>>,
     swing: Option<Swing>,
     /// One per part, unused for a body.
     cloths: Vec<Cloth>,
+}
+
+/// What a guard is in the middle of when its picture is taken.
+pub(super) struct Moment<'a> {
+    pub(super) place: Xform,
+    /// Since the last picture.
+    pub(super) seconds: f32,
+    pub(super) wind: Vec3,
+    /// Too far away for clothes that move.
+    pub(super) far: bool,
+    /// Too far away for a face that moves.
+    pub(super) stiff: bool,
+    pub(super) mood: Mood,
+    pub(super) interests: &'a [Interest],
 }
 
 /// Half the thickness of a strand of hair.
@@ -187,6 +215,7 @@ pub(super) struct Figure {
     parts: Vec<Part>,
     /// The hair as modelled.
     swing: Option<Swing>,
+    look: Option<Look>,
     /// The muzzle's joint and where that joint is in the rest pose.
     muzzle: Option<(u16, Vec3)>,
     /// The palette of the pose last asked for, already placed in the yard.
@@ -358,11 +387,78 @@ impl Model {
                 bindings,
                 texture: colors(),
                 loose: None,
+                forms: Vec::new(),
             }],
             muzzle: None,
             chains: Vec::new(),
             capsules: Vec::new(),
+            look: None,
         }
+    }
+}
+
+impl ModelPart {
+    /// Splits off the triangles whose points change their form, and one row around them that
+    /// both keep, so that no gap shows between the two.
+    fn split(&self) -> (Vec<usize>, Vec<usize>) {
+        let key = |c: usize| {
+            let v = &self.vertices[c];
+            [v.x, v.y, v.z].map(f32::to_bits)
+        };
+        let forms = self.forms.iter().filter(|f| FACE.contains(&&*f.name));
+        let moved: BTreeSet<_> = forms
+            .flat_map(|f| f.moves.iter().map(|m| key(m.0 as usize)))
+            .collect();
+        let touch =
+            |points: &BTreeSet<_>, t: usize| (3 * t..3 * t + 3).any(|c| points.contains(&key(c)));
+        let triangles = 0..self.vertices.len() / 3;
+        let (inner, body): (Vec<_>, Vec<_>) = triangles.clone().partition(|&t| touch(&moved, t));
+        let edge = |&t: &usize| (3 * t..3 * t + 3).map(key);
+        let inner: BTreeSet<_> = inner.iter().flat_map(edge).collect();
+        let face = triangles.filter(|&t| touch(&inner, t)).collect();
+        (body, face)
+    }
+
+    /// Only the triangles in `keep`, stiff.
+    fn only(&self, keep: &[usize]) -> Mesh {
+        let corners = || keep.iter().flat_map(|&t| 3 * t..3 * t + 3);
+        let vertices: Vec<_> = corners().map(|c| self.vertices[c]).collect();
+        let bindings = corners().map(|c| (self.bindings[c].joints, self.bindings[c].weights));
+        let (joints, weights) = bindings.unzip();
+        let mesh = Mesh::new(&vertices).with_skin(Skin::new(joints, weights));
+        if self.normals.is_empty() {
+            mesh
+        } else {
+            mesh.with_vertex_normals(corners().map(|c| self.normals[c]).collect())
+        }
+    }
+
+    /// The triangles in `keep`, with their forms.
+    fn morph(&self, keep: &[usize]) -> Result<Shape, Diagnostic> {
+        let corners: Vec<_> = keep.iter().flat_map(|&t| 3 * t..3 * t + 3).collect();
+        let mut new = vec![None; self.vertices.len()];
+        for (i, &c) in corners.iter().enumerate() {
+            new[c] = Some(i as u32);
+        }
+        let form = |f: &Form| Form {
+            name: f.name.clone(),
+            moves: (f.moves.iter())
+                .filter_map(|&(c, way)| Some((new[c as usize]?, way)))
+                .collect(),
+        };
+        let at = |c: usize| {
+            let v = &self.vertices[c];
+            Vec3::new(v.x, v.y, v.z)
+        };
+        let points: Vec<_> = corners.iter().map(|&c| at(c)).collect();
+        let normals: Vec<_> = corners.iter().map(|&c| self.normals[c]).collect();
+        let bindings: Vec<_> = corners.iter().map(|&c| self.bindings[c]).collect();
+        let forms: Vec<_> = self.forms.iter().map(form).collect();
+        let morph = Morph::new(&points, &normals, &bindings, &forms, &FACE)?;
+        let uv = corners
+            .iter()
+            .map(|&c| [self.vertices[c].u, self.vertices[c].v]);
+        Ok(Shape::Face(Box::new(morph), uv.collect()))
     }
 }
 
@@ -377,14 +473,20 @@ impl Figure {
         let fits = model.parts.iter().all(|p| {
             p.vertices.len() == p.bindings.len()
                 && (p.normals.is_empty() || p.normals.len() == p.vertices.len())
+                && (p.forms.iter().flat_map(|f| &f.moves))
+                    .all(|m| (m.0 as usize) < p.vertices.len())
                 && p.bindings
                     .iter()
                     .all(|b| b.joints.iter().all(|&j| known(j)))
         });
-        if !fits || !model.muzzle.is_none_or(known) {
+        let sees = model.look.as_ref().is_none_or(|l| {
+            let turning = l.turning.iter().map(|t| t.0);
+            turning.chain(l.eyes).chain([l.head]).all(known)
+        });
+        if !fits || !sees || !model.muzzle.is_none_or(known) {
             return Err(Diagnostic::error(
                 FIGURE,
-                format!("a part or the muzzle does not fit the model's {joints} joints"),
+                format!("a part, the look or the muzzle does not fit the model's {joints} joints"),
             ));
         }
         let skeleton = Skeleton::new(model.joints)?;
@@ -408,7 +510,18 @@ impl Figure {
         };
         let mut parts = Vec::with_capacity(model.parts.len());
         for p in model.parts {
-            let shape = if let Some(loose) = p.loose {
+            let mut shapes = Vec::new();
+            if p.loose.is_none() && !p.forms.is_empty() && !p.normals.is_empty() {
+                let (body, face) = p.split();
+                if !body.is_empty() {
+                    shapes.push((Shape::Body(scene.meshes.insert(p.only(&body))), None));
+                }
+                if !face.is_empty() {
+                    shapes.push((p.morph(&face)?, Some(false)));
+                    let stiff = scene.meshes.insert(p.only(&face));
+                    shapes.push((Shape::Body(stiff), Some(true)));
+                }
+            } else if let Some(loose) = p.loose {
                 let corners: Vec<_> = p
                     .vertices
                     .iter()
@@ -426,25 +539,30 @@ impl Figure {
                     garment = garment.with_sag(&loose.sag);
                 }
                 garment = garment.with_outer(&loose.outer);
-                Shape::Cloth(
+                let cloth = Shape::Cloth(
                     Box::new(garment),
                     p.vertices.iter().map(|v| [v.u, v.v]).collect(),
-                )
+                );
+                shapes.push((cloth, None));
             } else {
                 let (joints, weights) = p.bindings.iter().map(|b| (b.joints, b.weights)).unzip();
                 let mut body = Mesh::new(&p.vertices).with_skin(Skin::new(joints, weights));
                 if !p.normals.is_empty() {
                     body = body.with_vertex_normals(p.normals);
                 }
-                Shape::Body(scene.meshes.insert(body))
-            };
-            parts.push(Part {
+                shapes.push((Shape::Body(scene.meshes.insert(body)), None));
+            }
+            let texture = scene.textures.add(p.texture);
+            let part = |(shape, stiff)| Part {
                 shape,
-                texture: scene.textures.add(p.texture),
-            });
+                texture,
+                stiff,
+            };
+            parts.extend(shapes.into_iter().map(part));
         }
         Ok(Self {
             swing,
+            look: model.look,
             parts,
             muzzle: model.muzzle.map(|j| (j, pose[usize::from(j)].translation)),
             skeleton,
@@ -471,9 +589,12 @@ impl Figure {
         }
     }
 
-    /// The hair and the clothes of one more guard.
-    pub(super) fn wear(&self) -> Wear {
+    /// The hair, the clothes and the face of one more guard.
+    pub(super) fn wear(&self, seed: Seed) -> Wear {
         Wear {
+            gaze: Gaze::new(seed.derive(0)),
+            face: Face::new(seed.derive(1)),
+            skins: vec![Vec::new(); self.parts.len()],
             swing: self.swing.clone(),
             cloths: self.parts.iter().map(|_| Cloth::default()).collect(),
         }
@@ -483,7 +604,7 @@ impl Figure {
     pub(super) fn meshes(&self, scene: &mut Scene3d) -> Vec<Handle<Mesh>> {
         let mesh = |p: &Part| match p.shape {
             Shape::Body(body) => Mesh::posed(body),
-            Shape::Cloth(..) => Mesh::default(),
+            Shape::Cloth(..) | Shape::Face(..) => Mesh::default(),
         };
         let meshes = self.parts.iter().map(mesh);
         meshes.map(|m| scene.meshes.insert(m)).collect()
@@ -494,18 +615,23 @@ impl Figure {
         &self.parts
     }
 
-    /// Takes the pose of `animator`, placed by `place`, for [`Figure::show`], and moves hair
-    /// and clothes on by `seconds`; `far` away the clothes just follow the body. Returns where
-    /// the gun's mouth is.
+    /// Takes the pose of `animator` for [`Figure::show`], turns the head to what is
+    /// interesting and moves hair, clothes and face on. Returns where the gun's mouth is.
     pub(super) fn pose(
         &mut self,
         animator: &Animator,
-        place: Xform,
         wear: &mut Wear,
-        seconds: f32,
-        wind: Vec3,
-        far: bool,
+        moment: &Moment<'_>,
     ) -> Vec3 {
+        let &Moment {
+            place,
+            seconds,
+            wind,
+            far,
+            stiff,
+            mood,
+            interests,
+        } = moment;
         let around = Around {
             wind,
             ..Around::default()
@@ -516,6 +642,14 @@ impl Figure {
             &mut self.pose,
             &mut self.scratch,
         );
+        let mut eyes = [0.0; 2];
+        if let Some(look) = &self.look {
+            let interests = (mood != Mood::Dead).then_some(interests);
+            let (skeleton, pose) = (&self.skeleton, &mut self.pose);
+            eyes = (wear.gaze).step(look, skeleton, pose, place, interests, seconds);
+        }
+        wear.face.feel(mood);
+        wear.face.step(seconds, eyes);
         if let Some(swing) = &mut wear.swing {
             swing.step(&self.skeleton, &mut self.pose, place, seconds, &around);
         }
@@ -534,6 +668,11 @@ impl Figure {
                 cloth.step(garment, skeleton, pose, seconds, &around);
             }
         }
+        for (part, skin) in self.parts.iter().zip(&mut wear.skins) {
+            if let (Shape::Face(morph, _), false) = (&part.shape, stiff) {
+                morph.bend(wear.face.weights(), &self.pose, skin);
+            }
+        }
         match self.muzzle {
             Some((joint, rest)) => self.pose[usize::from(joint)].apply(rest),
             None => place.apply(MUZZLE),
@@ -547,6 +686,13 @@ impl Figure {
                 let (q, t) = (x.rotation, x.translation);
                 [[q.x, q.y, q.z, q.w], [t.x, t.y, t.z, 0.0]]
             })),
+            Shape::Face(morph, uv) => {
+                let skin = &wear.skins[i];
+                mesh.set_round(morph.corners().iter().zip(uv).map(|(&c, &[u, v])| {
+                    let (Vec3 { x, y, z }, n) = skin[c as usize];
+                    (Vertex { x, y, z, u, v }, n)
+                }));
+            }
             Shape::Cloth(garment, uv) => {
                 let corners = wear.cloths[i].corners(garment).zip(uv);
                 mesh.set_round(corners.map(|((p, n), &[u, v])| {

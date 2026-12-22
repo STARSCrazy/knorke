@@ -6,7 +6,7 @@
 //! with `KNORKE_REQUIRE_GPU=1`). `KNORKE_SAVE=1` writes the pictures to the target's tmp folder.
 #![cfg(feature = "view")]
 
-use knorke_animation::{Binding, Clip, Fabric, Joint, Key, Track, Xform};
+use knorke_animation::{Binding, Clip, Fabric, Form, Joint, Key, Mood, Track, Xform};
 use knorke_gpu::sys::gpu::{
     SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
 };
@@ -232,8 +232,10 @@ fn post() -> Model {
             normals: Vec::new(),
             texture: knorke_scene3d::Texture::from_rgba(1, 1, &[220, 30, 20, 255]).unwrap(),
             loose: None,
+            forms: Vec::new(),
         }],
         muzzle: Some(0),
+        look: None,
         chains: Vec::new(),
         capsules: Vec::new(),
     }
@@ -311,6 +313,57 @@ fn another_figure_replaces_the_guards() {
     println!("backends: {runs:?}");
 }
 
+/// The top of the post is a face: it opens the mouth nearby and stays stiff from afar.
+#[test]
+fn a_face_moves_nearby_only() {
+    let model = || {
+        let mut model = post();
+        let part = &mut model.parts[0];
+        part.normals = vec![Vec3::new(0.0, 0.0, 1.0); part.vertices.len()];
+        let top = (0..).zip(&part.vertices).filter(|(_, v)| v.y > 1.0);
+        part.forms = vec![Form {
+            name: "jawOpen".into(),
+            moves: top.map(|(i, _)| (i, Vec3::new(0.0, 9.0, 0.0))).collect(),
+        }];
+        model
+    };
+    let runs = on_each_backend(|gpu, packs| {
+        let api = format!("{:?}", packs.format().unwrap());
+        let target = texture(
+            gpu,
+            (W as u32, H as u32),
+            SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
+            SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
+            None,
+        );
+        let grown = |away: f32| {
+            let mut sim = Sim::new();
+            sim.world.player.yaw = 0.0;
+            sim.world.guards[0].pos = sim.world.player.pos + Vec2::new(0.0, -away);
+            let mut view = View::with_figure(gpu, packs.clone(), model()).expect("view");
+            let mut shot = |now, name: &str| {
+                let name = format!("face_{name}_{away}_{api}");
+                picture(gpu, &mut view, &target, &sim, now, &name)
+            };
+            let calm = shot(6.0, "calm");
+            view.feel(0, Some(Mood::Pain));
+            let mut last = Vec::new();
+            for t in 2..12 {
+                let name = format!("face_pain_{away}_{api}");
+                last = picture(gpu, &mut view, &target, &sim, 6.0 * t as f32, &name);
+            }
+            changed(&calm, &last).0
+        };
+        let (near, far) = (grown(6.0), grown(10.0));
+        assert!(
+            near > 100 && far * 5 < near,
+            "{near} pixels near, {far} far"
+        );
+        api
+    });
+    println!("backends: {runs:?}");
+}
+
 /// A green flag at the post: loose cloth of a model shows, moves with the wind and hangs without.
 #[test]
 fn a_flag_on_the_post_blows_in_the_wind() {
@@ -347,6 +400,7 @@ fn a_flag_on_the_post_blows_in_the_wind() {
                 outer: Vec::new(),
                 over: Vec::new(),
             }),
+            forms: Vec::new(),
         });
         model
     };

@@ -7,8 +7,8 @@
 use std::collections::BTreeMap;
 
 use super::{
-    Doc, IDENTITY, Mat, Rig, RigClip, RigJoint, RigKey, RigTrack, Skin, Tree, fail, floats, index,
-    mul, trs,
+    Doc, IDENTITY, Mat, MeshShape, Rig, RigClip, RigJoint, RigKey, RigTrack, Skin, Tree, fail,
+    floats, index, mul, trs,
 };
 use crate::json::Json;
 
@@ -429,6 +429,7 @@ impl Bones {
         at: &str,
         positions: &mut [[f32; 3]],
         mut normals: Option<&mut [[f32; 3]]>,
+        shapes: &mut [MeshShape],
     ) -> Result<Skin, String> {
         let need = |key: &str| {
             attrs
@@ -464,6 +465,8 @@ impl Bones {
             joints: Vec::with_capacity(count),
             weights: Vec::with_capacity(count),
         };
+        // The next move of each shape: they are in the order of the vertices.
+        let mut next = vec![0; shapes.len()];
         for v in 0..count {
             let e = elems[v];
             let raw: [usize; 4] = std::array::from_fn(|k| {
@@ -501,6 +504,12 @@ impl Bones {
             if let Some(normals) = normals.as_deref_mut() {
                 // The scale is the same on all axes, so the matrix itself turns a normal.
                 normals[v] = unit(blend(normals[v], 0.0));
+            }
+            for (shape, next) in shapes.iter_mut().zip(&mut next) {
+                if let Some((_, d)) = shape.moves.get_mut(*next).filter(|m| m.0 as usize == v) {
+                    *d = blend(*d, 0.0);
+                    *next += 1;
+                }
             }
             let mut order = [0, 1, 2, 3];
             order.sort_by(|&a, &b| w[b].total_cmp(&w[a]));
@@ -590,6 +599,24 @@ mod tests {
     }
 
     const STILL: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
+
+    #[test]
+    fn shapes_come_into_the_rest_pose_like_the_skin() {
+        // the positions themselves as a shape, in a skeleton twice as large
+        let glb = rigged(
+            r#","scale":[2,2,2]"#,
+            r#"},"targets":[{"POSITION":0}],"extras":{"-":0"#,
+            "",
+            "",
+        );
+        let mesh = decode(&glb, "t").unwrap();
+        let body = mesh.parts.iter().find(|p| p.name == "Body").unwrap();
+        let moves = &body.shapes[0].moves;
+        assert_eq!(moves.len(), 3);
+        for (&(_, way), y) in moves.iter().zip([1.0, 2.0, 2.0]) {
+            assert!((way[1] - 2.0 * y).abs() < 1e-5, "{way:?}");
+        }
+    }
 
     #[test]
     fn a_library_of_motions_is_read_without_its_body() {
