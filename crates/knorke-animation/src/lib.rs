@@ -5,6 +5,8 @@
 //! for the [`Skeleton::palette`] and hands it to a renderer that bends the body itself
 //! (`knorke_scene3d::Mesh::set_pose`), or moves its own points on the CPU with [`skin`].
 //!
+//! [`Swing`] lets hair and skirts lag behind the clips.
+//!
 //! All positions are in one space, the model space of the figure (ADR 0032). The maths uses
 //! `knorke_math::det`, so a pose is the same on every platform and may feed the simulation.
 //!
@@ -13,6 +15,10 @@
 
 use knorke_math::{Quat, Vec3};
 use knorke_types::{Diagnostic, DiagnosticCode, by_fields};
+
+mod swing;
+
+pub use swing::{Capsule, Chain, Swing};
 
 /// A rigid motion: rotate, then move.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
