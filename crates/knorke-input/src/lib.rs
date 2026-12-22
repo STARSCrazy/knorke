@@ -33,6 +33,8 @@ impl Scancode {
     pub const RETURN: Self = Self(40);
     pub const ESCAPE: Self = Self(41);
     pub const SPACE: Self = Self(44);
+    pub const F1: Self = Self(58);
+    pub const F2: Self = Self(59);
     pub const RIGHT: Self = Self(79);
     pub const LEFT: Self = Self(80);
     pub const DOWN: Self = Self(81);

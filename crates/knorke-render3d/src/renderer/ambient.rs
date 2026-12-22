@@ -24,6 +24,13 @@ pub(super) struct AmbientMaps<'d> {
     samplers: Samplers<'d>,
 }
 
+impl<'d> AmbientMaps<'d> {
+    /// The first pass's map.
+    pub(super) fn shut(&self) -> &Texture<'d> {
+        &self.shut
+    }
+}
+
 impl<'d> Renderer3d<'d> {
     /// The ambient occlusion of the frame: its uniform (`None` = off), the map at the target's
     /// size `w` x `h` and the pipelines. After the frame's view uniform and scene format are

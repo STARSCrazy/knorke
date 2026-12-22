@@ -1,6 +1,7 @@
 //! The shooting range in a window. Walk with WASD, look with the mouse, shoot with the left
 //! button. The first shot wakes the guards, who shoot back. R starts over, Escape closes the
-//! window.
+//! window. F1 goes through the views of `Inspect` (depth, normals, light, texture levels) and
+//! back to the picture, F2 holds the detail of the yard as picked from here, and lets it go.
 //!
 //! `cargo run -p knorke-range --features window,sdl-build-static --example shooting_range -- [seconds]`
 //!
@@ -23,9 +24,10 @@ use std::path::{Path, PathBuf};
 use knorke_assets::{Folder, MISSING};
 use knorke_gpu::kpak::{dir_source_checksum, repo_source_dirs};
 use knorke_host::{Host, HostConfig, ShaderPackSpec};
-use knorke_input::{Button, InputState, MouseButton, Scancode};
+use knorke_input::{Button, InputEvent, InputState, MouseButton, Scancode};
 use knorke_range::view::{Model, SHADER_PACKS, View};
 use knorke_range::{BOARDS, Command, Player, Sim, TICKS_PER_SECOND};
+use knorke_render3d::Inspect;
 use knorke_replay::Simulation;
 use knorke_runtime::FixedStep;
 use knorke_types::{Diagnostic, Tick};
@@ -100,6 +102,17 @@ fn main() -> Result<(), String> {
     loop {
         let mut frame = host.begin_frame().map_err(shown)?;
         for &event in frame.input() {
+            // a held key repeats its down
+            if let InputEvent::Button { button, down: true } = event
+                && !input.held(button)
+            {
+                if button == Button::Key(Scancode::F1) {
+                    let next = view.inspect.map_or(0, |i| i as usize + 1);
+                    view.inspect = Inspect::ALL.get(next).copied();
+                } else if button == Button::Key(Scancode::F2) {
+                    view.hold_detail = !view.hold_detail;
+                }
+            }
             input.apply(event);
         }
         let key = |k| input.held(Button::Key(k));

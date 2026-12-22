@@ -836,7 +836,15 @@ impl<'d> Renderer3d<'d> {
             .filter(|_| frame.options.lighting)
             .map(|limit| ShadowDemand::new(frame, limit));
         self.target = None;
-        loader.fetch(&frame.view, light.as_ref())
+        loader.fetch(self.frozen.as_ref().unwrap_or(&frame.view), light.as_ref())
+    }
+
+    /// Picks the detail of virtual geometry for `view` instead of the frame's own view, until
+    /// `None` ends it: walk around and see what was picked from there. For looking into
+    /// mistakes, not for play.
+    pub fn freeze_selection(&mut self, view: Option<View>) {
+        self.frozen = view;
+        self.target = None;
     }
 
     /// Synchronously prefetch up to the configured page limit before prepare.
@@ -849,7 +857,7 @@ impl<'d> Renderer3d<'d> {
             .and_then(|s| s.loader.as_mut())
             .ok_or_else(|| invalid("no loader for mesh"))?;
         self.target = None;
-        loader.prefetch(view)
+        loader.prefetch(self.frozen.as_ref().unwrap_or(view))
     }
 
     /// After recording the root, lend the loader to a host worker. Returns None

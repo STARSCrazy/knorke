@@ -14,7 +14,7 @@ cbuffer Look : register(SCENE3D_LOOK, space3)
     float4 Sky;       // zenith linear rgb; w: sine of the gradient height, 0 = no gradient
     float4 SkyTint;   // linear rgb
     float4 Luma;      // LUMA_709
-    uint4 LookOn;     // x: grade on, y: sky tint on (lighting)
+    uint4 LookOn;     // x: grade on, y: sky tint on (lighting), w: the view in place of the picture (kInspect*)
     float4 LegacySun; // the CPU's sun_dir (normalized, the way the light travels); w: sun_strength, 0 = off (C6)
 };
 
@@ -67,10 +67,23 @@ struct OpaqueOut
     float4 surface : SV_Target1;
 };
 
+// `Inspect` of knorke-render3d (inspect.rs, C11), 0 = the picture.
+static const uint kInspectDepth = 1u;
+static const uint kInspectNormals = 2u;
+static const uint kInspectLight = 3u;
+static const uint kInspectLevels = 4u;
+
 OpaqueOut Opaque(float3 color, float3 normal, float4 position)
 {
     OpaqueOut o;
     o.color = float4(Grade(color), 1.0);
+    if (LookOn.w == kInspectDepth) {
+        o.color.rgb = 1.0 / (1.0 + ViewDepth(position));
+    } else if (LookOn.w == kInspectNormals) {
+        // the linear value of the sRGB value
+        float3 s = 0.5 * normal + 0.5;
+        o.color.rgb = lerp(pow((s + 0.055) / 1.055, 2.4), s / 12.92, step(s, 0.04045));
+    }
     o.surface = float4(normal, ViewDepth(position));
     return o;
 }

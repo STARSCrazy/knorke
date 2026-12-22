@@ -16,6 +16,7 @@ use knorke_math::linear_to_srgb;
 use knorke_math::{Quat, Vec2, Vec3};
 use knorke_range::view::{FIGURE, Model, ModelPart, View};
 use knorke_range::{Command, Sim};
+use knorke_render3d::Inspect;
 use knorke_replay::Simulation;
 use knorke_types::Tick;
 
@@ -303,6 +304,42 @@ fn another_figure_replaces_the_guards() {
         api
     });
     println!("backends: {runs:?}");
+}
+
+/// Held, the yard keeps the detail of the place it was picked from: seen from elsewhere the
+/// picture is another one, let go the usual one again.
+#[test]
+fn held_detail_stays_with_the_place_it_was_picked_from() {
+    let runs = on_each_backend(|gpu, packs| {
+        let target = texture(
+            gpu,
+            (W as u32, H as u32),
+            SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
+            SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
+            None,
+        );
+        let mut view = View::new(gpu, packs.clone()).expect("view");
+        view.inspect = Some(Inspect::Normals);
+        let far = Sim::new();
+        let mut near = Sim::new();
+        near.world.player.pos = Vec2::new(-20.0, -20.0);
+        near.world.player.yaw = -0.9;
+        let mut shot = |hold: bool, sim: &Sim, name: &str| {
+            view.hold_detail = hold;
+            // the detail streams in over some frames
+            for _ in 0..4 {
+                picture(gpu, &mut view, &target, sim, 0.0, name);
+            }
+            picture(gpu, &mut view, &target, sim, 0.0, name)
+        };
+        shot(false, &far, "range_hold_from");
+        shot(true, &far, "range_hold_from");
+        let held = shot(true, &near, "range_hold_held");
+        let free = shot(false, &near, "range_hold_free");
+        let (n, _) = changed(&held, &free);
+        assert!(n > 1000, "held detail differs in {n} pixels");
+    });
+    println!("backends: {}", runs.len());
 }
 
 /// The ambient occlusion only darkens, and a good part of the yard: reliefs, folds of the

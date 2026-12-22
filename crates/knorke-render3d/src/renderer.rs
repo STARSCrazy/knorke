@@ -74,6 +74,7 @@ use knorke_types::{BitSet, Diagnostic, DiagnosticCode, Handle, HandleMap, Revisi
 
 use crate::backdrop::{BackLayer, back_layers};
 use crate::grid_chunks::{CHUNK, GridChunks, GridQuad, NO_CAST, build_shadow, grid_quad};
+use crate::inspect::{Inspect, Map};
 use crate::light::{FrameLight, LightUniform, NO_LIGHT};
 use crate::look::{
     AmbientOcclusion, Fog, LookUniform, OcclusionUniform, Outlines, PixelUniform, look_uniform,
@@ -395,6 +396,9 @@ pub struct Options3d {
     /// Shade in creases, corners and under things, from the frame's depth (3D-3 C10); `None` =
     /// off. Lit or not, over the opaque draws only.
     pub ambient_occlusion: Option<AmbientOcclusion>,
+    /// Shows depth, normals, light or texture levels in place of the picture (3D-3 C11);
+    /// `None` = the picture.
+    pub inspect: Option<Inspect>,
 }
 
 impl Default for Options3d {
@@ -424,6 +428,7 @@ impl Default for Options3d {
             dither_strength: 24.0,
             outlines: None,
             ambient_occlusion: None,
+            inspect: None,
             environment: None,
             probe: None,
         }
@@ -460,6 +465,14 @@ pub struct Stats3d {
     /// Shadow maps the frame draws because their key changed, as the CPU counts them: the sun
     /// map and each point light's cube (one each).
     pub shadow_maps_rebuilt: u32,
+    /// Draw calls into those shadow maps.
+    pub shadow_draws: u32,
+    /// Transparent ones among `draws`.
+    pub transparent: u32,
+    /// Vertices of `draws`; without virtual geometry, whose detail the GPU picks.
+    pub vertices: u32,
+    /// Point lights that light the frame.
+    pub lights: u32,
 }
 
 /// A storage buffer and the bytes of its last write.
@@ -798,6 +811,9 @@ pub struct Renderer3d<'d> {
     indices_pending: bool,
     #[cfg(feature = "virtual-geometry")]
     selection_view: Option<View>,
+    /// The view of `freeze_selection`.
+    #[cfg(feature = "virtual-geometry")]
+    frozen: Option<View>,
     view: ViewUniform,
     /// Clear colour of the target: the background, tinted and graded.
     clear: [f32; 4],
@@ -929,6 +945,8 @@ impl<'d> Renderer3d<'d> {
             indices_pending: false,
             #[cfg(feature = "virtual-geometry")]
             selection_view: None,
+            #[cfg(feature = "virtual-geometry")]
+            frozen: None,
             view: [[0.0; 4]; 6],
             clear: [0.0; 4],
             lod: [0.0; 4],
@@ -991,6 +1009,24 @@ impl<'d> Renderer3d<'d> {
         self.stats
     }
 
+    /// A map of the last recorded frame, `None` if it drew none. The renderer reads nothing
+    /// back (ADR 0002); a host that wants to look at it does, after the frame is done.
+    pub fn map(&self, map: Map) -> Option<TextureRef<'_>> {
+        let texture = match map {
+            Map::SunShadow => self
+                .shadow_map
+                .as_ref()
+                .filter(|_| self.shadow_key.is_some()),
+            Map::PointShadows => self.cube_map.as_ref().filter(|_| self.cube_size.1 > 0),
+            Map::Occlusion => self
+                .ambient_maps
+                .as_ref()
+                .filter(|_| self.ambient.is_some())
+                .map(|m| m.shut()),
+        };
+        texture.map(|t| t.texture_ref())
+    }
+
     /// Everything that can fail or allocate, for drawing `frame` into `target` (linear HDR,
     /// `COLOR_TARGET` usage). Steady state (nothing in the scene changed) allocates nothing.
     pub fn prepare(
@@ -1020,6 +1056,24 @@ impl<'d> Renderer3d<'d> {
         self.cube_draws.clear();
         self.casters_pending = false;
         self.stats = Stats3d::default();
+        let inspected;
+        let frame = if frame.options.inspect.is_some() {
+            inspected = Frame3d {
+                options: Options3d {
+                    background: Srgba8::BLACK,
+                    fog: Fog::default(),
+                    look: Look::default(),
+                    outlines: None,
+                    ambient_occlusion: None,
+                    ..frame.options
+                },
+                palette: None,
+                ..*frame
+            };
+            &inspected
+        } else {
+            frame
+        };
         let (w, h, format) = (target.width(), target.height(), target.format());
         if w == 0 || h == 0 {
             return Err(Diagnostic::error(
@@ -1074,6 +1128,7 @@ impl<'d> Renderer3d<'d> {
         let tint = o.lighting.then(|| frame.scene.lights.sky_tint());
         let legacy_sun = (o.sun_dir, if o.lighting { 0.0 } else { o.sun_strength });
         self.look = look_uniform(&o.fog, &o.look, tint, frame.view.near, legacy_sun);
+        self.look[6][3] = f32::from_bits(o.inspect.map_or(0, |i| i as u32 + 1));
         let bg = frame.options.background.to_linear();
         let background = [bg.r, bg.g, bg.b, 1.0];
         // the clear colour is what the backdrop program gives a pixel without layers or gradient
@@ -1150,7 +1205,7 @@ impl<'d> Renderer3d<'d> {
                 }
             }
             self.streams.retain_live(|h| scene.meshes.contains(h));
-            self.selection_view = Some(frame.view);
+            self.selection_view = Some(self.frozen.unwrap_or(frame.view));
         }
         let eye = frame.view.eye;
         let limit = frame.options.draw_distance;
@@ -1334,7 +1389,7 @@ impl<'d> Renderer3d<'d> {
                             && !stream.active
                         {
                             self.active_streams.push(handle);
-                            stream.prepare(&frame.view)?;
+                            stream.prepare(self.frozen.as_ref().unwrap_or(&frame.view))?;
                         }
                         self.draws.push(Draw::Mesh {
                             mesh: handle,
@@ -1545,9 +1600,40 @@ impl<'d> Renderer3d<'d> {
             self.sprites
                 .write(bytemuck::cast_slice(&self.sprite_quads))?;
         }
-        self.stats.draws = self.draws.len() as u32;
+        if o.inspect.is_some() {
+            self.draws
+                .retain(|d| !matches!(d, Draw::Blend { .. } | Draw::Backdrop { .. }));
+        }
+        if o.lighting {
+            self.stats.lights = light.picked().len() as u32;
+        }
+        self.count_draws();
         self.target = Some((format, w, h));
         Ok(())
+    }
+
+    /// The counters of [`Stats3d`] over the frame's finished draws.
+    fn count_draws(&mut self) {
+        let s = &mut self.stats;
+        s.draws = self.draws.len() as u32;
+        s.shadow_draws = self.cube_draws.len() as u32;
+        if self.shadow_pending.is_some() {
+            s.shadow_draws += self.shadow_draws.len() as u32;
+        }
+        for d in &self.draws {
+            s.vertices += match *d {
+                #[cfg(feature = "virtual-geometry")]
+                Draw::Mesh { mesh, .. } if self.streams.get(mesh).is_some() => 0,
+                Draw::Grid { vertices, .. } | Draw::Mesh { vertices, .. } => vertices,
+                Draw::Blend { vertices, .. } => {
+                    s.transparent += 1;
+                    vertices
+                }
+                Draw::Particles { count, .. } => 6 * count,
+                Draw::Sprites { quads, .. } => 6 * quads,
+                Draw::Backdrop { .. } => 3,
+            };
+        }
     }
 
     /// One particle as the CPU's draw_particle, `stretch` times taller than wide: opaque ones

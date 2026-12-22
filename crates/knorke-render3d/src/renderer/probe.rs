@@ -167,6 +167,7 @@ impl<'d> Renderer3d<'d> {
             quantize: false,
             outlines: None,
             ambient_occlusion: None,
+            inspect: None,
             look: Look {
                 grade: None,
                 ..o.look

@@ -17,10 +17,19 @@ cbuffer SurfaceDraw : register(b0, space3)
     float4 Lod; // texture LOD: on, bias, dither, per face (SurfaceLevel)
 };
 
+// The colour of `Inspect::TextureLevels` for a level `width` texels wide of a texture `whole` wide.
+float3 LevelColor(uint whole, uint width)
+{
+    static const float3 kColors[6] = { float3(0.5, 0.5, 0.5), float3(0.0, 1.0, 0.0), float3(1.0, 1.0, 0.0),
+                                       float3(1.0, 0.25, 0.0), float3(1.0, 0.0, 0.0), float3(1.0, 0.0, 1.0) };
+    return kColors[min(uint(round(log2(float(whole) / float(width)))), 5u)];
+}
+
 OpaqueOut main(SurfaceOut i)
 {
     bool repeat = (i.texture & 0x80000000u) != 0u;
     uint4 info = TextureInfo(i.texture & 0x7fffffffu);
+    uint whole = info.y;
     info = SurfaceLevel(info, i.uv, i.position, i.near, i.face, repeat, Lod);
     if (i.face.w < 0.0) {
         uint2 pixel = uint2(i.position.xy) & 3u;
@@ -31,5 +40,12 @@ OpaqueOut main(SurfaceOut i)
     if ((texel >> 24) < 128u) {
         discard;
     }
-    return Opaque(SurfaceColor(Decoded(texel), i.position, i.normal, i.axis, i.light, i.texture & 0x7fffffffu), i.normal.xyz, i.position);
+    float3 base = Decoded(texel);
+    if (LookOn.w == kInspectLevels) {
+        return Opaque(LevelColor(whole, info.y), i.normal.xyz, i.position);
+    }
+    if (LookOn.w == kInspectLight) {
+        base = 1.0;
+    }
+    return Opaque(SurfaceColor(base, i.position, i.normal, i.axis, i.light, i.texture & 0x7fffffffu), i.normal.xyz, i.position);
 }

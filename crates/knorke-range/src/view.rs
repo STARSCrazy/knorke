@@ -17,7 +17,7 @@ use knorke_math::{Quat, Srgba8, Vec2, Vec3, Vec3Ext, det};
 use knorke_render3d::geometry::{Geometry, cook};
 use knorke_render3d::{
     AmbientOcclusion, Environment, Frame3d, GeometryBudget, GeometryDetail, GeometryInstance,
-    Options3d, Probe, Renderer3d, Surface,
+    Inspect, Options3d, Probe, Renderer3d, Surface,
 };
 use knorke_scene3d::blend::BLEND_ALPHA;
 use knorke_scene3d::particles::{PARTICLE_ADDITIVE, PARTICLE_EMISSIVE, hash01};
@@ -326,6 +326,11 @@ pub struct View<'d> {
     /// Shade where walls, pillars, boards and guards meet the floor and each other; `None` =
     /// without.
     pub ambient_occlusion: Option<AmbientOcclusion>,
+    /// Shows depth, normals, light or texture levels in place of the picture.
+    pub inspect: Option<Inspect>,
+    /// Keeps the yard's detail as picked for the picture in which this became true.
+    pub hold_detail: bool,
+    held: Option<Projection>,
 }
 
 impl<'d> View<'d> {
@@ -416,7 +421,15 @@ impl<'d> View<'d> {
             scratch: Vec::new(),
             probed: false,
             ambient_occlusion: Some(AmbientOcclusion::default()),
+            inspect: None,
+            hold_detail: false,
+            held: None,
         })
+    }
+
+    /// The renderer, for its counters and maps.
+    pub fn renderer(&self) -> &Renderer3d<'d> {
+        &self.renderer
     }
 
     fn flash_light(pos: Vec3, strength: f32) -> PointLight {
@@ -494,6 +507,7 @@ impl<'d> View<'d> {
                 strength: 1.0,
             }),
             ambient_occlusion: self.ambient_occlusion,
+            inspect: self.inspect,
             shadow_res: 2048,
             shadow_half: 32.0,
             shadow_soft: 0.035,
@@ -668,6 +682,8 @@ impl<'d> View<'d> {
             options,
             palette: None,
         };
+        self.held = self.hold_detail.then(|| self.held.unwrap_or(view));
+        self.renderer.freeze_selection(self.held);
         self.renderer.prefetch_geometry_lit(self.yard, &frame)?;
         self.renderer.prepare(&frame, target)?;
         self.renderer.record(cmd, target)

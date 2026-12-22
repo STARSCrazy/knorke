@@ -15,7 +15,8 @@
 //! shading that only this renderer has, the CPU picture stays matte. They take their light from
 //! sky, horizon and ground ([`Environment`], C8) or from pictures of the scene itself
 //! ([`Probe`], C9). Creases, corners and the ground under things are shaded from the frame's
-//! depth ([`AmbientOcclusion`], C10).
+//! depth ([`AmbientOcclusion`], C10). [`Inspect`] shows depth, normals, light or texture levels in
+//! place of the picture (C11).
 //!
 //! Feature `virtual-geometry` adds a static mesh cooker and page reader. With `gpu`,
 //! `Renderer3d::insert_geometry` returns a regular scene mesh handle backed by
@@ -29,6 +30,7 @@ mod backdrop;
 #[cfg(feature = "virtual-geometry")]
 pub mod geometry;
 mod grid_chunks;
+mod inspect;
 mod light;
 mod look;
 mod material;
@@ -45,6 +47,7 @@ pub use backdrop::{BackLayer, back_layers};
 pub use grid_chunks::{
     CHUNK, GridChunks, GridQuad, NO_CAST, REPEAT, SOLID, SUN_ONLY, build_shadow, grid_quad,
 };
+pub use inspect::{Inspect, Map};
 pub use light::{Environment, FrameLight, LightUniform, Probe};
 pub use look::{
     AmbientOcclusion, Fog, LookUniform, OcclusionUniform, Outlines, PixelUniform, look_uniform,
