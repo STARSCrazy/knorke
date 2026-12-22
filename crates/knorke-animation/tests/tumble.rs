@@ -11,6 +11,8 @@ const LIMBS: Limbs = Limbs {
     head: 3,
     arms: [[4, 5, 6], [7, 8, 9]],
     legs: [[10, 11, 12], [13, 14, 15]],
+    fingers: [16, 17],
+    toes: [18, 19],
 };
 
 /// Looks along +z, arms hanging, knees a little bent.
@@ -32,6 +34,10 @@ fn skeleton() -> Skeleton {
         (Some(0), [-0.1, 0.0, 0.0]),
         (Some(13), [0.0, -0.44, 0.03]),
         (Some(14), [0.0, -0.43, -0.04]),
+        (Some(6), [0.0, -0.09, 0.02]),
+        (Some(9), [0.0, -0.09, 0.02]),
+        (Some(12), [0.0, -0.06, 0.13]),
+        (Some(15), [0.0, -0.06, 0.13]),
     ];
     let joint = |(parent, [x, y, z]): (Option<u16>, [f32; 3])| Joint {
         parent,
@@ -101,14 +107,10 @@ fn the_hands_are_on_the_ground_before_the_chest() {
             if near(6, 0.08) && near(9, 0.08) {
                 hands = hands.or(Some(k));
             }
-            if near(1, 0.2) {
+            if near(1, 0.25) {
                 chest = chest.or(Some(k));
             }
         }
-        println!(
-            "{z}: hands {hands:?} chest {chest:?} {:.2?}",
-            fall.joints[1]
-        );
         assert!(hands.unwrap() < chest.unwrap(), "{z}: {hands:?} {chest:?}");
         // and it comes to rest, the way it was pushed
         let before = fall.joints.clone();
@@ -127,6 +129,7 @@ fn it_catches_itself_on_a_crate() {
     let block = Block {
         low: Vec3::new(-1.0, 0.0, 0.45),
         high: Vec3::new(1.0, 0.6, 2.0),
+        round: false,
     };
     let mut fall = Fall::new();
     let mut on_top = false;
@@ -162,4 +165,84 @@ fn led_back_it_ends_in_the_clip() {
     }
     assert!(!fall.tumble.falls());
     assert!((fall.joints[0].y - 0.95).abs() < 1e-3);
+}
+
+/// The angle between two vectors in degrees.
+fn angle(a: Vec3, b: Vec3) -> f32 {
+    det::atan2(a.cross(b).length(), a.dot(b)).to_degrees()
+}
+
+/// How far `p` is inside the block.
+fn inside(b: &Block, p: Vec3) -> f32 {
+    if b.round {
+        let half = (b.high - b.low) * 0.5;
+        let off = p - b.low - half;
+        return det::min(half.x - det::hypot(off.x, off.z), b.high.y - p.y);
+    }
+    let (a, c) = (p - b.low, b.high - p);
+    [a.x, a.z, c.x, c.y, c.z]
+        .into_iter()
+        .fold(f32::MAX, det::min)
+}
+
+#[test]
+fn no_joint_bends_too_far_and_nothing_goes_through_an_obstacle() {
+    let block = |low: [f32; 3], high: [f32; 3], round| Block {
+        low: low.into(),
+        high: high.into(),
+        round,
+    };
+    let scenes = [
+        vec![],
+        vec![block([-1.0, 0.0, 0.45], [1.0, 0.7, 2.0], false)],
+        vec![block([-9.0, 0.0, 0.4], [9.0, 9.0, 2.0], false)],
+        vec![block([-0.4, 0.0, 0.5], [0.4, 6.0, 1.3], true)],
+        vec![block([-0.2, 0.0, 0.5], [0.2, 0.3, 0.9], false)],
+    ];
+    // knee, elbow, hand, head, trunk, hip to the back, ankle; and what goes in, how deep
+    let mut worst = [0.0_f32; 8];
+    for blocks in &scenes {
+        for way in 0..8 {
+            for speed in [1.5, 3.0, 5.0] {
+                let (s, c) = det::sin_cos(way as f32 * core::f32::consts::FRAC_PI_4);
+                let push = Vec3::new(s * speed, 0.5, c * speed);
+                let mut fall = Fall::new();
+                for k in 0..200 {
+                    let hold = det::max(k as f32 - 140.0, 0.0) / 60.0 * 0.8;
+                    fall.step(Some(Limp { push, hold }), blocks);
+                    let j = &fall.joints;
+                    let bone = |a: usize, b: usize| j[b] - j[a];
+                    let mut now = [0.0; 8];
+                    for ([hip, knee, foot], toe) in [([10, 11, 12], 18), ([13, 14, 15], 19)] {
+                        now[0] = det::max(now[0], angle(bone(hip, knee), bone(knee, foot)));
+                        now[6] = det::max(now[6], angle(bone(knee, foot), bone(foot, toe)));
+                        let ahead = bone(13, 10).cross(bone(0, 1));
+                        let back = angle(bone(hip, knee), ahead) - 90.0;
+                        now[5] = det::max(now[5], back);
+                    }
+                    for ([shoulder, elbow, hand], tip) in [([4, 5, 6], 16), ([7, 8, 9], 17)] {
+                        now[1] = det::max(now[1], angle(bone(shoulder, elbow), bone(elbow, hand)));
+                        now[2] = det::max(now[2], angle(bone(elbow, hand), bone(hand, tip)));
+                    }
+                    now[3] = angle(bone(1, 2), bone(2, 3));
+                    now[4] = angle(bone(0, 1), bone(1, 2));
+                    for (a, joint) in fall.skeleton.joints().iter().enumerate() {
+                        let b = joint.parent.map_or(a, usize::from);
+                        for t in [0.0, 0.25, 0.5, 0.75] {
+                            let p = j[a] * (1.0 - t) + j[b] * t;
+                            let deep = blocks.iter().map(|b| inside(b, p));
+                            now[7] = deep.fold(det::max(now[7], -p.y), det::max);
+                        }
+                    }
+                    for (w, now) in worst.iter_mut().zip(now) {
+                        *w = det::max(*w, now);
+                    }
+                }
+            }
+        }
+    }
+    let most = [145.0, 150.0, 85.0, 60.0, 50.0, 25.0, 115.0, 0.02];
+    for (i, (w, most)) in worst.iter().zip(most).enumerate() {
+        assert!(*w <= most, "{i}: {w}, not {most}; all: {worst:.3?}");
+    }
 }

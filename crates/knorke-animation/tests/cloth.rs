@@ -1,7 +1,7 @@
 //! Clothes: a curtain that hangs, a cloth over a ball, a sleeve that fits.
 
 use knorke_animation::{
-    Around, Binding, Block, Capsule, Cloth, Fabric, Garment, Joint, Skeleton, Xform, skin,
+    Around, Binding, Block, Capsule, Cloth, Fabric, Garment, Joint, Skeleton, Tight, Xform, skin,
 };
 use knorke_math::{Quat, Vec3, det};
 
@@ -341,6 +341,7 @@ fn a_cloth_lies_on_a_block_and_hangs_down_its_side() {
     let block = Block {
         low: Vec3::new(-1.0, 0.0, -1.0),
         high: Vec3::new(2.0, 0.95, 0.3),
+        round: false,
     };
     let around = Around {
         blocks: &[block],
@@ -400,6 +401,40 @@ fn a_cloth_stays_over_the_one_below_it() {
             .fold(f32::MAX, det::min);
         assert!(off > 0.0, "{off}");
     }
+}
+
+#[test]
+fn a_cloth_stays_over_what_is_tight() {
+    // a shirt that does not move by itself, 3 cm below a sheet blown against it
+    let sheet = |z: f32| {
+        grid(24, 40, |u, v| {
+            Vec3::new(0.025 * u as f32, 1.0 - 0.025 * v as f32, z)
+        })
+    };
+    let shirt = sheet(0.0);
+    let shirt = Tight::new(&shirt, &vec![Binding::rigid(0); shirt.len()]);
+    let out = |p: Vec3| if p.y > 0.999 { 0.0 } else { f32::INFINITY };
+    let outer = dress(&sheet(0.03), out, vec![]);
+    let lowest = |with: bool| {
+        let (mut tight, mut cloth) = (Cloth::default(), Cloth::default());
+        let mut low = f32::MAX;
+        for _ in 0..240 {
+            let at = [Xform::IDENTITY; 2];
+            tight.lie(&shirt, &at);
+            let below = if with {
+                core::slice::from_ref(&tight)
+            } else {
+                &[]
+            };
+            let wind = air(Vec3::new(0.0, 0.0, -5.0));
+            cloth.step_over(&outer, &skeleton(), &at, FRAME, &wind, below);
+            let off = places(&cloth, &outer);
+            low = off.iter().map(|p| p.z).fold(low, det::min);
+        }
+        low
+    };
+    let (with, without) = (lowest(true), lowest(false));
+    assert!(with > 0.0 && without < -0.1, "{with} {without}");
 }
 
 #[test]

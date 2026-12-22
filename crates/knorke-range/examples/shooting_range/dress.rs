@@ -341,6 +341,7 @@ fn loose(freedom: Vec<f32>, fabric: Fabric) -> Loose {
         cut: Vec::new(),
         sag: Vec::new(),
         outer: Vec::new(),
+        over: false,
     }
 }
 
@@ -484,6 +485,7 @@ fn cloak(t: &Tailor) -> Result<ModelPart, String> {
     }
     let mut loose = loose(free, cloak_fabric());
     loose.sag = part.vertices.iter().map(|v| 0.9 * (top - v.y)).collect();
+    loose.over = true;
     part.loose = Some(loose);
     Ok(part)
 }
@@ -646,6 +648,7 @@ pub(crate) fn wear(model: &mut Model, mesh: &Mesh, notes: &Notes) -> Result<(), 
             t.fall(&mut loose, &part.vertices, low, high)?;
         } else {
             loose.sag = part.vertices.iter().map(|v| 0.9 * (high - v.y)).collect();
+            loose.over = true;
         }
         part.loose = Some(loose);
     }

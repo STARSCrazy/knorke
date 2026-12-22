@@ -323,6 +323,48 @@ impl Garment {
     }
 }
 
+/// What is tight, skin or clothes, as looser pieces feel it: some of its points.
+#[derive(Clone, Debug)]
+pub struct Tight {
+    points: Vec<Vec3>,
+    /// One unit above each point.
+    tips: Vec<Vec3>,
+    bindings: Vec<Binding>,
+}
+
+impl Tight {
+    /// From triangles as [`Garment::new`] takes them, about one point every 2.5 cm.
+    ///
+    /// # Panics
+    /// If there is not one binding for each corner.
+    pub fn new(corners: &[Vec3], bindings: &[Binding]) -> Self {
+        assert_eq!(corners.len(), bindings.len(), "one per corner");
+        let mut cells: BTreeMap<[i32; 3], (Vec3, Vec3, Binding)> = BTreeMap::new();
+        let triangles = corners.as_chunks::<3>().0.iter();
+        for (t, on) in triangles.zip(bindings.as_chunks::<3>().0) {
+            let n = (t[2] - t[0]).cross(t[1] - t[0]);
+            for (&p, &b) in t.iter().zip(on) {
+                let cell = (p * 40.0).to_array().map(|x| x.floor() as i32);
+                cells.entry(cell).or_insert((p, Vec3::default(), b)).1 += n;
+            }
+        }
+        let mut tight = Self {
+            points: Vec::new(),
+            tips: Vec::new(),
+            bindings: Vec::new(),
+        };
+        for (p, n, b) in cells.into_values() {
+            // two sides in one cell have no outside
+            if n.length_squared() > 0.0 {
+                tight.points.push(p);
+                tight.tips.push(p + n.normalized());
+                tight.bindings.push(b);
+            }
+        }
+        tight
+    }
+}
+
 /// How one figure's [`Garment`] hangs.
 #[derive(Clone, Debug, Default)]
 pub struct Cloth {
@@ -380,6 +422,18 @@ impl Cloth {
         self.points.clear();
     }
 
+    /// Takes the place of something tight on a body in `palette`, for [`Cloth::step_over`].
+    ///
+    /// # Panics
+    /// If `palette` is not of the skeleton it was made for.
+    pub fn lie(&mut self, tight: &Tight, palette: &[Xform]) {
+        skin(&tight.points, &tight.bindings, palette, &mut self.points);
+        skin(&tight.tips, &tight.bindings, palette, &mut self.normals);
+        for (tip, p) in self.normals.iter_mut().zip(&self.points) {
+            *tip -= *p;
+        }
+    }
+
     /// Moves the piece on by `dt` seconds on a body in `palette` (of [`Skeleton::palette`],
     /// placed in the world).
     ///
@@ -397,7 +451,7 @@ impl Cloth {
     }
 
     /// [`Cloth::step`] over other pieces, which have to be stepped before it: a cloak lies on
-    /// the skirt as it hangs now.
+    /// the skirt as it hangs now, and on what is tight ([`Cloth::lie`]).
     ///
     /// # Panics
     /// If `palette` is not of the skeleton the garment was made for.

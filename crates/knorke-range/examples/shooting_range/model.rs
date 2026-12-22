@@ -261,6 +261,7 @@ pub(crate) fn model(mesh: &Mesh) -> Result<Model, String> {
         Some([a?, b?, c?])
     };
     let both = |names| Some([limb(names, "l")?, limb(names, "r")?]);
+    let pair = |name: &str| Some([joint(&format!("{name}_l"))?, joint(&format!("{name}_r"))?]);
     let limbs = || {
         Some(Limbs {
             pelvis: joint("pelvis")?,
@@ -269,6 +270,8 @@ pub(crate) fn model(mesh: &Mesh) -> Result<Model, String> {
             head: joint("head")?,
             arms: both(["upperarm", "lowerarm", "hand"])?,
             legs: both(["thigh", "calf", "foot"])?,
+            fingers: pair("middle_02")?,
+            toes: pair("ball")?,
         })
     };
     Ok(Model {

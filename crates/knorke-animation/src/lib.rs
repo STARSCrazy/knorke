@@ -29,7 +29,7 @@ mod retarget;
 mod swing;
 mod tumble;
 
-pub use cloth::{Cloth, Fabric, Garment};
+pub use cloth::{Cloth, Fabric, Garment, Tight};
 pub use face::{FACE, Face, Mood};
 pub use gaze::{Gaze, Interest, Look};
 pub use morph::{Form, Morph};

@@ -289,6 +289,8 @@ fn marks(world: &World, out: &mut Vec<Vertex>) {
 const SMOOTH_PIXELS: u32 = 2560 * 1440;
 /// Clothes of guards further away than this do not swing.
 const CLOTH_REACH: f32 = 12.0;
+/// Clothes, hair and a fall heed what stands this near to the figure.
+const NEAR: f32 = 2.5;
 /// Beyond this a guard's face stays stiff; head and eyes still turn.
 const FACE_REACH: f32 = 8.0;
 
@@ -314,7 +316,30 @@ pub fn crate_block(c: &Crate) -> Block {
     Block {
         low: Vec3::new(at.x - half.x, 0.0, at.y - half.y),
         high: Vec3::new(at.x + half.x, c.height, at.y + half.y),
+        round: false,
     }
+}
+
+/// Walls and pillars of the yard as what a figure falls against: a pillar's foot and its shaft.
+fn yard_blocks() -> impl Iterator<Item = Block> {
+    let block = |low: Vec3, high: Vec3, round: bool| Block { low, high, round };
+    let wall = move |n: Vec3| {
+        let along = tangent(n) * HALF;
+        let along = Vec3::new(along.x.abs(), 0.0, along.z.abs());
+        let face = n * (arena::RELIEF_MAX - HALF);
+        let (a, b) = (face - along, face - n * 2.0 + along);
+        let low = Vec3::new(det::min(a.x, b.x), 0.0, det::min(a.z, b.z));
+        let high = Vec3::new(det::max(a.x, b.x), WALL_HEIGHT, det::max(a.z, b.z));
+        block(low, high, false)
+    };
+    let pillar = move |at: Vec2| {
+        [(arena::PILLAR_REACH, 0.4), (0.46, PILLAR_HEIGHT)].map(|(r, high)| {
+            let (low, high) = (Vec3::new(-r, 0.0, -r), Vec3::new(r, high, r));
+            let at = Vec3::new(at.x, 0.0, at.y);
+            block(at + low, at + high, true)
+        })
+    };
+    (SIDES.into_iter().map(wall)).chain(arena::pillars().flat_map(pillar))
 }
 
 /// The sides and the top of `block`.
@@ -423,7 +448,11 @@ pub struct View<'d> {
     boards: Handle<Mesh>,
     marks: Handle<Mesh>,
     crates: Handle<Mesh>,
+    /// What stands in the yard: the crates, then walls and pillars.
     blocks: Vec<Block>,
+    /// Of those what is near the figure of the moment.
+    near: Vec<Block>,
+    crates_drawn: bool,
     /// Texture ids: masonry, slab, rings, hole, glow, planks.
     textures: [i32; 6],
     figure: figure::Figure,
@@ -545,7 +574,9 @@ impl<'d> View<'d> {
             boards,
             marks,
             crates,
-            blocks: Vec::new(),
+            blocks: yard_blocks().collect(),
+            near: Vec::new(),
+            crates_drawn: false,
             textures,
             figure,
             guards,
@@ -585,6 +616,8 @@ impl<'d> View<'d> {
         for block in &self.blocks {
             block_faces(block, &mut self.scratch);
         }
+        self.blocks.extend(yard_blocks());
+        self.crates_drawn = !crates.is_empty();
         let mesh = self.scene.meshes.get_mut(self.crates).expect("crates");
         mesh.set_vertices(&self.scratch);
     }
@@ -794,7 +827,7 @@ impl<'d> View<'d> {
             self.probed = Some(self.night);
         }
         self.list.push(DrawItem::Mesh(self.boards, solid(rings)));
-        if !self.blocks.is_empty() {
+        if self.crates_drawn {
             self.list.push(DrawItem::Mesh(self.crates, solid(planks)));
         }
         self.scene.lights.set(self.flash, flash);
@@ -873,11 +906,19 @@ impl<'d> View<'d> {
                 Mood::Neutral
             };
             let away = (place.translation - camera.position).length();
+            let near = |b: &&Block| {
+                let at = place.translation;
+                let off = |at: f32, low: f32, high: f32| at - at.clamp(low, high);
+                let (x, z) = (off(at.x, b.low.x, b.high.x), off(at.z, b.low.z, b.high.z));
+                x * x + z * z < NEAR * NEAR
+            };
+            self.near.clear();
+            self.near.extend(self.blocks.iter().filter(near));
             let moment = figure::Moment {
                 place,
                 seconds,
                 wind: self.wind,
-                blocks: &self.blocks,
+                blocks: &self.near,
                 far: away > CLOTH_REACH,
                 stiff: away > FACE_REACH,
                 mood,

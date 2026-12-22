@@ -147,10 +147,14 @@ cargo run --release -p knorke-range --features window,sdl-build-static --example
 - **Reibung am Boden begrenzt:** Vorher klebte Stoff am Boden fest. Der Rock einer liegenden Figur zog sich beim Aufstehen auf ein Mehrfaches in die Länge.
 - **Dämpfung gegen die Aufhängung:** Loser Stoff wird gegen die Bewegung der angenähten Punkte gebremst, nicht gegen seinen eigenen Platz am Körper. Vorher stand der Umhang nach oben, wenn sich die Figur nach vorn beugte.
 - **Ansehen ohne Fenster:** `figure_pictures <Assets> <Ordner> film [n] [ab]` spielt einen festen Ablauf und speichert ab Tick `ab` jedes `n`-te Bild.
-- **Berechneter Sturz** (`knorke_animation::Tumble`, `Stroller::limp`): 16 Punkte an den Gelenken, mit festen Längen, Schwerkraft, Boden und Kisten. Nur für das Bild; wie weit und wie lange die Figur fällt, legt die Simulation fest.
+- **Berechneter Sturz** (`knorke_animation::Tumble`, `Stroller::limp`): 20 Punkte an den Gelenken, Fingern und Zehen, mit festen Längen, Schwerkraft, Boden, Kisten, Wänden und Säulen. Nur für das Bild; wie weit und wie lange die Figur fällt, legt die Simulation fest.
   - Schwache Muskeln halten die Haltung, der Rumpf neigt sich in Richtung des Stoßes. Das hält sie davon ab, sich zu überschlagen.
   - Sie schätzt voraus, wo sie aufkommt, auf dem Boden oder auf einer Kiste, und streckt beide Hände dorthin. Die Arme geben unter dem Gewicht nach.
-  - Am Boden erschlaffen die Muskeln. Danach führt `Limp::hold` sie zurück in die fertige Bewegung.
-- **Stoff über Stoff:** Der Umhang liegt auf dem Rock, wie er gerade hängt. Vorher kam der Rock beim Rennen durch.
-- **Grenzen:** Finger und Handflächen passen sich dem Boden nicht an. Gelenke haben keine genauen Winkelgrenzen, ein Knie kann im Liegen seltsam stehen. Hände greifen beim Klettern nur bei Kisten von etwa 1 m genau an die Kante.
+  - Am Boden erschlaffen die Muskeln, im Fallen lassen sie nach 0,35 s nach. Danach führt `Limp::hold` sie zurück in die fertige Bewegung.
+  - **Gelenke:** Wirbelsäule, Hals, Schulter, Hüfte und Handgelenk haben Kegel, Ellbogen, Knie und Knöchel sind Scharniere (`SPINE` bis `ANKLE` in `tumble.rs`). Die Handfläche dreht sich flach zu dem, worauf sie liegt.
+  - **Hindernisse:** Punkte und Knochen bleiben draußen. Zum Schluss schiebt `clear` die ganze Figur heraus, falls die fertige Haltung noch hineinragt. Hindernisse gelten, bis sie wieder steht.
+  - **Kein erfundener Schwung:** Korrekturen an eigenen Gliedern verschieben und drehen den Körper nicht als Ganzes (`balance`), und der Boden wirft ihn nicht hoch. Ohne das wirbelte sie beim Aufstehen herum oder hob ab.
+  - Geprüft in 5 Szenen mit je 24 Stürzen (`tests/tumble.rs`): Winkel im menschlichen Bereich, höchstens 2 cm in einem Hindernis.
+- **Stoff über Stoff:** Der Umhang liegt auf dem Rock, wie er gerade hängt, und auf allem Engen (Haut, Hemd; `Loose::over`, `Tight`, etwa ein Punkt je 2,5 cm). Vorher kamen Rock und Schulter durch. Bei sehr schnellen Drehungen kann ein Arm noch kurz durchkommen.
+- **Grenzen:** Finger krümmen sich im Sturz nicht. Weite Kleidung (Hosensaum) kann beim Sturz einige Zentimeter in den Boden reichen. Nach einer Explosion bleibt die Figur manchmal kurz in der Hocke, bevor sie umsinkt. Hände greifen beim Klettern nur bei Kisten von etwa 1 m genau an die Kante.
 - **Kleidung wechseln** (K): Figur, Kleidung und Haare aus einzelnen Dateien unter `figur/`, siehe [Figurenformat](figurenformat.md). Was ganz unter einem engen Stück mit höherer `layer` liegt, wird nicht gezeichnet (`covered` in `wardrobe.rs`), sonst kommt die Socke am gebeugten Knie durch die Hose. Gegen durchstechende Haut hilft `hides` aus dem Editor.

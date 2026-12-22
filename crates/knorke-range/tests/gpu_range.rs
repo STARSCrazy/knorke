@@ -405,6 +405,7 @@ fn a_flag_on_the_post_blows_in_the_wind() {
                 cut: Vec::new(),
                 sag: Vec::new(),
                 outer: Vec::new(),
+                over: false,
             }),
             forms: Vec::new(),
         });

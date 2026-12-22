@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 
 use knorke_animation::{
     Animator, Around, Binding, Block, Capsule, Chain, Clip, Cloth, FACE, Fabric, Face, Form,
-    Garment, Gaze, Interest, Joint, Key, Limbs, Limp, Look, Mood, Morph, Skeleton, Swing, Track,
-    Tumble, Xform,
+    Garment, Gaze, Interest, Joint, Key, Limbs, Limp, Look, Mood, Morph, Skeleton, Swing, Tight,
+    Track, Tumble, Xform,
 };
 use knorke_math::{Quat, Vec3};
 use knorke_scene3d::textures::Surface;
@@ -79,6 +79,8 @@ pub struct Loose {
     pub sag: Vec<f32>,
     /// Joints of the limbs that lie on it ([`Garment::with_outer`]): the arms on a skirt.
     pub outer: Vec<u16>,
+    /// It lies on everything it is worn over, also on what is tight: a cloak.
+    pub over: bool,
 }
 
 /// Standing still, asleep.
@@ -163,6 +165,10 @@ fn colors() -> Texture {
     })
 }
 
+fn corner(v: &Vertex) -> Vec3 {
+    Vec3::new(v.x, v.y, v.z)
+}
+
 /// Turned about the x axis: a negative angle swings a hanging limb forwards.
 fn pitch(angle: f32) -> Quat {
     Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), angle)
@@ -178,8 +184,9 @@ pub(super) struct Part {
 pub(super) enum Shape {
     /// In the rest pose, with its skin.
     Body(Handle<Mesh>),
-    /// Loose clothes, and the texture coordinates of the corners.
-    Cloth(Box<Garment>, Vec<[f32; 2]>),
+    /// Loose clothes, and the texture coordinates of the corners; see
+    /// [`Loose::over`].
+    Cloth(Box<Garment>, Vec<[f32; 2]>, bool),
     /// Skin that changes its form, and the texture coordinates of the corners.
     Face(Box<Morph>, Vec<[f32; 2]>),
 }
@@ -192,7 +199,7 @@ pub(super) struct Wear {
     skins: Vec<Vec<(Vec3, Vec3)>>,
     swing: Option<Swing>,
     tumble: Tumble,
-    /// One per part, unused for a body.
+    /// What is tight, then one per part, unused for a body.
     cloths: Vec<Cloth>,
 }
 
@@ -224,6 +231,8 @@ pub(super) struct Figure {
     parts: Vec<Part>,
     /// The hair as modelled.
     swing: Option<Swing>,
+    /// See [`Loose::over`].
+    tight: Tight,
     look: Option<Look>,
     limbs: Option<Limbs>,
     /// The muzzle's joint and where that joint is in the rest pose.
@@ -515,6 +524,18 @@ impl Figure {
             looped: false,
             tracks: Vec::new(),
         };
+        // what a cloak lies on; hair moves by itself
+        let mut tight = (Vec::new(), Vec::new());
+        if model.parts.iter().flat_map(|p| &p.loose).any(|l| l.over) {
+            let swings = |j: &u16| model.chains.iter().any(|c| c.joints.contains(j));
+            for p in model.parts.iter().filter(|p| p.loose.is_none()) {
+                if !p.bindings.iter().any(|b| b.joints.iter().any(swings)) {
+                    tight.0.extend(p.vertices.iter().map(corner));
+                    tight.1.extend_from_slice(&p.bindings);
+                }
+            }
+        }
+        let tight = Tight::new(&tight.0, &tight.1);
         let swing = if model.chains.is_empty() {
             None
         } else {
@@ -535,11 +556,7 @@ impl Figure {
                     shapes.push((Shape::Body(stiff), Some(true)));
                 }
             } else if let Some(loose) = p.loose {
-                let corners: Vec<_> = p
-                    .vertices
-                    .iter()
-                    .map(|v| Vec3::new(v.x, v.y, v.z))
-                    .collect();
+                let corners: Vec<_> = p.vertices.iter().map(corner).collect();
                 let capsules = model.capsules.clone();
                 let (freedom, fabric) = (&loose.freedom, loose.fabric);
                 let mut garment =
@@ -551,10 +568,8 @@ impl Figure {
                     garment = garment.with_sag(&loose.sag);
                 }
                 garment = garment.with_outer(&loose.outer);
-                let cloth = Shape::Cloth(
-                    Box::new(garment),
-                    p.vertices.iter().map(|v| [v.u, v.v]).collect(),
-                );
+                let uv = p.vertices.iter().map(|v| [v.u, v.v]).collect();
+                let cloth = Shape::Cloth(Box::new(garment), uv, loose.over);
                 shapes.push((cloth, None));
             } else {
                 let (joints, weights) = p.bindings.iter().map(|b| (b.joints, b.weights)).unzip();
@@ -576,6 +591,7 @@ impl Figure {
         Ok(Self {
             limbs: model.limbs,
             swing,
+            tight,
             look: model.look,
             parts,
             muzzle: model.muzzle.map(|j| (j, pose[usize::from(j)].translation)),
@@ -612,7 +628,7 @@ impl Figure {
             skins: vec![Vec::new(); self.parts.len()],
             swing: self.swing.clone(),
             tumble: Tumble::default(),
-            cloths: self.parts.iter().map(|_| Cloth::default()).collect(),
+            cloths: vec![Cloth::default(); self.parts.len() + 1],
         }
     }
 
@@ -680,18 +696,26 @@ impl Figure {
         for joint in &mut self.pose {
             *joint = place.then(*joint);
         }
+        wear.cloths[0].lie(&self.tight, &self.pose);
         for (i, part) in self.parts.iter().enumerate() {
             // what comes later in the list is worn over what comes before
-            let (below, rest) = wear.cloths.split_at_mut(i);
+            let (below, rest) = wear.cloths.split_at_mut(i + 1);
             let cloth = &mut rest[0];
-            if let Shape::Cloth(garment, _) = &part.shape {
+            if let Shape::Cloth(garment, _, over) = &part.shape {
                 let (skeleton, pose) = (&self.skeleton, &self.pose);
                 let mut seconds = seconds;
                 if far {
                     cloth.restart();
                     seconds = 0.0;
                 }
-                cloth.step_over(garment, skeleton, pose, seconds, &around, below);
+                cloth.step_over(
+                    garment,
+                    skeleton,
+                    pose,
+                    seconds,
+                    &around,
+                    &below[usize::from(!over)..],
+                );
             }
         }
         for (part, skin) in self.parts.iter().zip(&mut wear.skins) {
@@ -719,8 +743,8 @@ impl Figure {
                     (Vertex { x, y, z, u, v }, n)
                 }));
             }
-            Shape::Cloth(garment, uv) => {
-                let corners = wear.cloths[i].corners(garment).zip(uv);
+            Shape::Cloth(garment, uv, _) => {
+                let corners = wear.cloths[i + 1].corners(garment).zip(uv);
                 mesh.set_round(corners.map(|((p, n), &[u, v])| {
                     let (x, y, z) = (p.x, p.y, p.z);
                     (Vertex { x, y, z, u, v }, n)

@@ -39,13 +39,16 @@ pub struct Capsule {
     pub radius: f32,
 }
 
-/// A solid box with sides along the axes: a crate hair and clothes lie on.
+/// A solid box with sides along the axes, or the upright pillar in it: a crate hair and clothes
+/// lie on, a wall a figure falls against.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Block {
     /// Its lowest corner.
     pub low: Vec3,
     /// Its highest corner.
     pub high: Vec3,
+    /// A pillar as wide as the box.
+    pub round: bool,
 }
 
 impl Block {
@@ -53,6 +56,19 @@ impl Block {
     /// down: a box stands on something.
     pub(crate) fn out(&self, p: Vec3, gap: f32) -> Option<(Vec3, f32)> {
         let (a, b) = (p - self.low, self.high - p);
+        if self.round {
+            let off = Vec3::new(a.x - b.x, 0.0, a.z - b.z) * 0.5;
+            let far = off.length();
+            let side = (self.high.x - self.low.x) * 0.5 + gap - far;
+            let top = b.y + gap;
+            let up = Vec3::new(0.0, 1.0, 0.0);
+            let (n, deep) = if top < side {
+                (up, top)
+            } else {
+                (off * (1.0 / det::max(far, 1e-6)), side)
+            };
+            return (deep > 0.0 && a.y > -gap).then_some((n, deep));
+        }
         [
             (Vec3::new(0.0, 1.0, 0.0), b.y),
             (Vec3::new(-1.0, 0.0, 0.0), a.x),

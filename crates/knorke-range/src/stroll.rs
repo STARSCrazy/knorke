@@ -21,8 +21,10 @@ pub const CLIMB_TICKS: u32 = 60;
 pub const CLIMB: Vec2 = Vec2::new(1.0, 1.68);
 /// Ticks a blast throws the figure, and until it gets up and stands again.
 pub const BLAST_TICKS: [u32; 3] = [50, 150, 242];
-/// Ticks before it gets up in which the lying body gathers itself.
+/// Ticks before it gets up in which the lying body gathers itself, and before it stands in
+/// which it is all in its motion again.
 const GATHER: u32 = 45;
+const STAND: u32 = 20;
 
 const RADIUS: f32 = 0.3;
 const GRAVITY: f32 = 9.81;
@@ -197,11 +199,16 @@ impl Stroller {
         (self.act, self.since) = (act as u8, 0);
     }
 
-    /// While it falls and lies: how far it is on its way back into its motion, 0 to 1.
+    /// From its fall until it stands: how far it is on its way back into its motion, 0 to 1.
     pub fn limp(&self) -> Option<f32> {
-        let [_, up, _] = BLAST_TICKS;
-        (self.act() == Act::Blast && self.since < up)
-            .then(|| self.since.saturating_sub(up - GATHER) as f32 / GATHER as f32)
+        let [_, up, stands] = BLAST_TICKS;
+        let part = |from: u32, long: u32| {
+            det::min(self.since.saturating_sub(from) as f32 / long as f32, 1.0)
+        };
+        // most of the way at first; the rest once it is on its feet, for on its way up it still
+        // has to keep out of what stands there
+        (self.act() == Act::Blast)
+            .then(|| 0.8 * part(up - GATHER, GATHER) + 0.2 * part(stands - STAND, STAND))
     }
 
     /// What the body shows.
