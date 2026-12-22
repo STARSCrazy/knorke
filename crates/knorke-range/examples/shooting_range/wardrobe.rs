@@ -88,15 +88,18 @@ fn corners(part: &MeshPart) -> Vec<[Vec3; 3]> {
         .collect()
 }
 
-/// Whether `cover` lies over the triangle `t`, also as seen from obliquely above and below: a
-/// hem leaves what one sees by looking into it.
+/// Whether `cover` lies over the whole triangle `t`, also as seen from obliquely above and
+/// below: a hem leaves what one sees by looking into it. Its corners count too, or a tip that
+/// looks out under the hem is missing and leaves a hole.
 fn covered(t: [Vec3; 3], cover: &[[Vec3; 3]]) -> bool {
-    let from = (t[0] + t[1] + t[2]) * (1.0 / 3.0);
+    let middle = (t[0] + t[1] + t[2]) * (1.0 / 3.0);
     let out = (t[1] - t[0]).cross(t[2] - t[0]).normalized();
     let up = Vec3::new(0.0, 1.0, 0.0);
-    [out, out + up, out - up]
-        .iter()
-        .all(|way| cover.iter().any(|c| hits(from, way.normalized(), c)))
+    let ways = [out, out + up, out - up].map(Vec3::normalized);
+    [middle, t[0], t[1], t[2]].iter().all(|&from| {
+        ways.iter()
+            .all(|&way| cover.iter().any(|c| hits(from, way, c)))
+    })
 }
 
 /// Whether the ray meets the triangle within [`LOOSE`] (Möller and Trumbore 1997).
