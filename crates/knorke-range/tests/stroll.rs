@@ -12,6 +12,7 @@ const NORTH: Wish = Wish {
     duck: false,
     jump: false,
     blast: false,
+    shove: false,
 };
 const JUMP: Wish = Wish {
     go: Vec2::ZERO,
@@ -103,7 +104,7 @@ fn a_blast_throws_it_back_and_it_gets_up() {
         },
     );
     let mut seen = vec![sim.figure.motion()];
-    for _ in 0..240 {
+    for _ in 0..260 {
         // it cannot walk away meanwhile
         run(&mut sim, 1, Wish::default());
         if seen.last() != Some(&sim.figure.motion()) {
@@ -117,6 +118,32 @@ fn a_blast_throws_it_back_and_it_gets_up() {
 }
 
 #[test]
+fn a_shove_throws_it_ahead_and_it_gets_up_over_its_knees() {
+    let mut sim = Stroll::new();
+    let shove = Wish {
+        shove: true,
+        ..Wish::default()
+    };
+    run(&mut sim, 1, shove);
+    assert_eq!(sim.figure.limp(), Some(0.0));
+    let mut seen = vec![sim.figure.motion()];
+    let mut limp = 0.0;
+    for _ in 0..260 {
+        run(&mut sim, 1, Wish::default());
+        if seen.last() != Some(&sim.figure.motion()) {
+            seen.push(sim.figure.motion());
+        }
+        // led back into its motion bit by bit
+        let now = sim.figure.limp().unwrap_or(1.0);
+        assert!((0.0..0.05).contains(&(now - limp)), "{limp} {now}");
+        limp = now;
+    }
+    let all = [Motion::Shoved, Motion::Kneel, Motion::Rise, Motion::Idle];
+    assert_eq!(seen, all);
+    assert!(sim.figure.pos.z < 15.5, "{:?}", sim.figure);
+}
+
+#[test]
 fn a_recorded_stroll_replays() {
     const END: u64 = 700;
     const MID: u64 = 333;
@@ -126,6 +153,7 @@ fn a_recorded_stroll_replays() {
         duck: (500..560).contains(&t),
         jump: matches!(t, 20 | 160 | 300 | 580),
         blast: t == 640,
+        shove: false,
     };
     let header = ReplayHeader {
         app: "stroll".into(),

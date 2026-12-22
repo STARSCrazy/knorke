@@ -376,6 +376,33 @@ fn a_cloak_stays_down_when_its_wearer_bends() {
 }
 
 #[test]
+fn a_cloth_stays_over_the_one_below_it() {
+    // two sheets 3 cm apart; the wind blows the outer one (+z) against the inner one
+    let sheet = |z: f32| {
+        // clockwise seen from +z, which is outside
+        let corners = grid(24, 40, |u, v| {
+            Vec3::new(0.025 * u as f32, 1.0 - 0.025 * v as f32, z)
+        });
+        let out = |p: Vec3| if p.y > 0.999 { 0.0 } else { f32::INFINITY };
+        dress(&corners, out, vec![])
+    };
+    let (inner, outer) = (sheet(0.0), sheet(0.03));
+    let mut cloths = [Cloth::default(), Cloth::default()];
+    for _ in 0..240 {
+        let (below, rest) = cloths.split_at_mut(1);
+        let at = [Xform::IDENTITY; 2];
+        below[0].step(&inner, &skeleton(), &at, FRAME, &air(STILL));
+        let wind = air(Vec3::new(0.0, 0.0, -5.0));
+        rest[0].step_over(&outer, &skeleton(), &at, FRAME, &wind, below);
+        let off = places(&rest[0], &outer)
+            .iter()
+            .map(|p| p.z)
+            .fold(f32::MAX, det::min);
+        assert!(off > 0.0, "{off}");
+    }
+}
+
+#[test]
 fn what_is_no_garment_says_so() {
     let corners = grid(1, 1, |u, v| Vec3::new(u as f32, v as f32, 0.0));
     let make = |joint, freedom: &[f32]| {

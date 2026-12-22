@@ -7,7 +7,7 @@
 //! per vertex; of the last each triangle keeps the mean of its corners. Parts called `body`,
 //! `hair` and `eyes` (or `koerper`, `haare`, `augen`) take the light as such.
 
-use knorke_animation::{Binding, Clip, Form, Joint, Key, Look, Track, Xform};
+use knorke_animation::{Binding, Clip, Form, Joint, Key, Limbs, Look, Track, Xform};
 use knorke_assets::{Mesh, MeshShape, Rig, RigClip, RigJoint, RigKey, RigTrack, Surface};
 use knorke_math::{LinearRgba, Vec3, det};
 use knorke_range::view::{MOTIONS, Model, ModelPart};
@@ -256,8 +256,24 @@ pub(crate) fn model(mesh: &Mesh) -> Result<Model, String> {
             .collect(),
         eyes: [eyes.0, eyes.1],
     });
+    let limb = |names: [&str; 3], side: &str| -> Option<[u16; 3]> {
+        let [a, b, c] = names.map(|n| joint(&format!("{n}_{side}")));
+        Some([a?, b?, c?])
+    };
+    let both = |names| Some([limb(names, "l")?, limb(names, "r")?]);
+    let limbs = || {
+        Some(Limbs {
+            pelvis: joint("pelvis")?,
+            chest: joint("spine_03")?,
+            neck: joint("neck_01")?,
+            head: joint("head")?,
+            arms: both(["upperarm", "lowerarm", "hand"])?,
+            legs: both(["thigh", "calf", "foot"])?,
+        })
+    };
     Ok(Model {
         look,
+        limbs: limbs(),
         joints,
         clips,
         more: Vec::new(),

@@ -1,7 +1,7 @@
 //! The body and the camera for a [`Stroller`]: which motion of the libraries shows what it
 //! does, and a camera that goes round it.
 
-use knorke_animation::{Clip, Key, Skeleton, Xform};
+use knorke_animation::{Clip, Key, Limp, Skeleton, Xform};
 use knorke_math::{Quat, Vec2, Vec3, det};
 use knorke_range::arena;
 use knorke_range::stroll::{CLIMB_TICKS, CRATES, Motion, Stroller};
@@ -13,6 +13,8 @@ use crate::motions::Library;
 const UP: Vec3 = Vec3::new(0.0, 1.0, 0.0);
 /// Seconds of a jump's run-up that are left out, or it answers late.
 const RUN_UP: f32 = 0.2;
+/// Seconds into the kneeling motion at which it kneels.
+const KNEELS: f32 = 1.5;
 /// How far away the camera is and the height of what it looks at, above the feet.
 const CAMERA: [f32; 2] = [3.4, 1.0];
 /// Speed of the air from a blast at its start.
@@ -33,6 +35,9 @@ fn shown(motion: Motion) -> (&'static str, f32) {
         Motion::Thrown => ("Hit_Knockback", 0.06),
         Motion::Lie => ("LayToIdle", 0.25),
         Motion::GetUp => ("LayToIdle", 0.05),
+        Motion::Shoved => ("Idle_Loop", 0.1),
+        Motion::Kneel => ("Fixing_Kneeling", 0.3),
+        Motion::Rise => ("Idle_Loop", 1.0),
     }
 }
 
@@ -65,6 +70,7 @@ impl Steer {
             });
             match motion {
                 Motion::Jump => clip = without_start(&clip, &skeleton, RUN_UP),
+                Motion::Kneel => clip = without_start(&clip, &skeleton, KNEELS),
                 Motion::Climb => stay(&mut clip, &skeleton),
                 _ => {}
             }
@@ -107,7 +113,7 @@ impl Steer {
         let motion = b.motion();
         let i = motion as usize;
         let rate = match motion {
-            Motion::Lie => 0.0,
+            Motion::Lie | Motion::Kneel => 0.0,
             Motion::Climb => 40.0 / CLIMB_TICKS as f32,
             _ if self.rates[i] > 0.0 => b.speed.length() * self.rates[i],
             _ => 1.0,
@@ -138,6 +144,10 @@ impl Steer {
             clip: (MOTIONS.len() + i) as u32,
             rate,
             fade: shown(motion).1,
+            limp: b.limp().map(|hold| Limp {
+                push: push(b),
+                hold,
+            }),
             camera: Camera {
                 position: middle - ahead * far.unwrap_or(0.1),
                 yaw: self.yaw,
@@ -146,6 +156,17 @@ impl Steer {
                 ..Camera::default()
             },
         }
+    }
+}
+
+/// Speed that knocks `f` over.
+fn push(f: &Stroller) -> Vec3 {
+    let (s, c) = det::sin_cos(f.yaw);
+    let ahead = Vec3::new(s, 0.0, c);
+    if f.motion() == Motion::Shoved {
+        ahead * 2.6
+    } else {
+        ahead * -3.0 + UP * 1.8
     }
 }
 

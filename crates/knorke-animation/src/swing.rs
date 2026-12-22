@@ -138,7 +138,7 @@ pub struct Swing {
 }
 
 /// The shortest turn from direction `a` to direction `b`.
-fn arc(a: Vec3, b: Vec3) -> Quat {
+pub(crate) fn arc(a: Vec3, b: Vec3) -> Quat {
     let (a, b) = (a.normalized(), b.normalized());
     let axis = a.cross(b);
     let w = 1.0 + a.dot(b);

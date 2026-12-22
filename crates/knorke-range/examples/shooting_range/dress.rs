@@ -341,7 +341,6 @@ fn loose(freedom: Vec<f32>, fabric: Fabric) -> Loose {
         cut: Vec::new(),
         sag: Vec::new(),
         outer: Vec::new(),
-        over: Vec::new(),
     }
 }
 
@@ -600,34 +599,6 @@ fn wide(vertices: &[Vertex], axis: Vec3, low: f32, high: f32) -> Vec<Vec3> {
     vertices.iter().map(cut).collect()
 }
 
-/// The back of a skirt as three capsules from belt to hem, for the cloak over it.
-fn back_of(t: &Tailor, skirt: &ModelPart) -> Result<Vec<Capsule>, String> {
-    const RADIUS: f32 = 0.09;
-    let pelvis = t.at("pelvis")?;
-    let points = || skirt.vertices.iter().map(|v| Vec3::new(v.x, v.y, v.z));
-    let low = points().map(|p| p.y).fold(f32::MAX, det::min);
-    let high = points().map(|p| p.y).fold(f32::MIN, det::max);
-    // just inside its back at height `y`, `side` of the way to its side
-    let inside = |y: f32, side: f32| {
-        let near = || points().filter(move |p| (p.y - y).abs() < 0.03);
-        let wide = near().map(|p| p.x).fold(0.0, det::max);
-        let x = side * (wide - RADIUS);
-        let here = near().filter(|p| (p.x - x).abs() < 0.04);
-        let back = here.map(|p| p.z).fold(f32::MAX, det::min);
-        Vec3::new(x, y, back + RADIUS) - pelvis
-    };
-    let joint = t.joint("pelvis")?;
-    let capsule = |side| {
-        t.turned(Capsule {
-            joint,
-            a: inside(high - 0.05, side),
-            b: inside(low + 0.03, side),
-            radius: RADIUS,
-        })
-    };
-    Ok([-1.0, 0.0, 1.0].map(capsule).to_vec())
-}
-
 /// The body of the figure in `mesh` as capsules.
 pub(crate) fn measured(mesh: &Mesh) -> Result<Vec<Capsule>, String> {
     Tailor::new(&crate::model::model(mesh)?, mesh)?.capsules()
@@ -677,13 +648,6 @@ pub(crate) fn wear(model: &mut Model, mesh: &Mesh, notes: &Notes) -> Result<(), 
             loose.sag = part.vertices.iter().map(|v| 0.9 * (high - v.y)).collect();
         }
         part.loose = Some(loose);
-    }
-    let part = |name: &str| mesh.parts.iter().position(|p| p.name == name);
-    if let (Some(skirt), Some(cloak)) = (part("Rock"), part("Umhang")) {
-        let over = back_of(&t, &model.parts[skirt])?;
-        if let Some(loose) = &mut model.parts[cloak].loose {
-            loose.over = over;
-        }
     }
     for (i, names) in notes.chains.get("Haare").into_iter().flatten().enumerate() {
         let joints = names.iter().map(|n| t.joint(n));

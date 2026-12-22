@@ -176,18 +176,28 @@ fn the_animator_fades_from_one_clip_to_the_next() {
         near(hand(&a), Vec3::new(1.0, 0.0, 0.0)),
         "the fade starts at the old clip"
     );
-    a.advance(0.1);
+    a.advance(0.1, 1.0);
     let mid = hand(&a);
     assert!((mid.x - mid.y).abs() < 1e-4, "half way: {mid:?}");
     a.play(1, 5.0);
     assert_eq!(a.fade, 0.2, "playing the same clip again changes nothing");
-    a.advance(0.1);
+    a.advance(0.1, 1.0);
     assert!(!a.fading());
     assert!(near(hand(&a), Vec3::new(0.0, 1.0, 0.0)));
 
     let mut bytes = Vec::new();
     Writer::new(&mut bytes).put(&a);
     assert_eq!(Reader::new(&bytes).get::<Animator>(), Ok(a));
+}
+
+#[test]
+fn a_clip_that_stands_still_is_faded_into() {
+    let mut a = Animator::default();
+    a.play(1, 0.2);
+    a.advance(0.1, 0.0);
+    assert!(a.fading());
+    a.advance(0.15, 0.0);
+    assert!(!a.fading());
 }
 
 #[test]

@@ -20,7 +20,9 @@ pub const CLIMB_TICKS: u32 = 60;
 /// Height and way of a climb the motion is made for.
 pub const CLIMB: Vec2 = Vec2::new(1.0, 1.68);
 /// Ticks a blast throws the figure, and until it gets up and stands again.
-pub const BLAST_TICKS: [u32; 3] = [50, 120, 212];
+pub const BLAST_TICKS: [u32; 3] = [50, 150, 242];
+/// Ticks before it gets up in which the lying body gathers itself.
+const GATHER: u32 = 45;
 
 const RADIUS: f32 = 0.3;
 const GRAVITY: f32 = 9.81;
@@ -38,8 +40,8 @@ const TURN: f32 = 9.0;
 const CLIMB_FROM: f32 = 0.55;
 /// Ticks a landing shows.
 const LAND_TICKS: u32 = 60;
-/// How far a blast throws it.
-const THROWN: f32 = 3.0;
+/// How far a blast throws it back and a shove ahead.
+const THROWN: [f32; 2] = [-3.0, 0.8];
 
 /// A crate: its middle on the floor (x, z), half its width and depth, and its height.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -82,6 +84,8 @@ pub struct Wish {
     pub jump: bool,
     /// An explosion right ahead.
     pub blast: bool,
+    /// A shove from behind.
+    pub shove: bool,
 }
 
 /// What a figure is in the middle of.
@@ -95,7 +99,7 @@ pub enum Act {
     Fly,
     /// Up a crate.
     Climb,
-    /// Thrown over by a blast, lying and getting up.
+    /// Thrown over by a blast or a shove, lying and getting up.
     Blast,
 }
 
@@ -115,11 +119,15 @@ pub enum Motion {
     Thrown,
     Lie,
     GetUp,
+    /// Falling on its front, then up from there: to its knees and its feet.
+    Shoved,
+    Kneel,
+    Rise,
 }
 
 impl Motion {
     /// All of them, in the order of their numbers.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 15] = [
         Self::Idle,
         Self::Walk,
         Self::Run,
@@ -132,6 +140,9 @@ impl Motion {
         Self::Thrown,
         Self::Lie,
         Self::GetUp,
+        Self::Shoved,
+        Self::Kneel,
+        Self::Rise,
     ];
 }
 
@@ -157,11 +168,13 @@ pub struct Stroller {
     to: Vec3,
     /// Came down from a jump and not from an edge or a climb.
     landed: bool,
+    /// Shoved from behind, not blown over from the front.
+    ahead: bool,
 }
 
 by_fields! {
-    Stroller { pos, yaw, speed, rise, ducked, act, since, from, to, landed };
-    Wish { go, run, duck, jump, blast };
+    Stroller { pos, yaw, speed, rise, ducked, act, since, from, to, landed, ahead };
+    Wish { go, run, duck, jump, blast, shove };
 }
 
 fn heading(yaw: f32) -> Vec2 {
@@ -184,6 +197,13 @@ impl Stroller {
         (self.act, self.since) = (act as u8, 0);
     }
 
+    /// While it falls and lies: how far it is on its way back into its motion, 0 to 1.
+    pub fn limp(&self) -> Option<f32> {
+        let [_, up, _] = BLAST_TICKS;
+        (self.act() == Act::Blast && self.since < up)
+            .then(|| self.since.saturating_sub(up - GATHER) as f32 / GATHER as f32)
+    }
+
     /// What the body shows.
     pub fn motion(&self) -> Motion {
         let speed = self.speed.length();
@@ -191,6 +211,11 @@ impl Stroller {
             Act::Fly if self.landed => Motion::Jump,
             Act::Fly => Motion::Fall,
             Act::Climb => Motion::Climb,
+            Act::Blast if self.ahead => match self.since {
+                t if t < BLAST_TICKS[1] - GATHER => Motion::Shoved,
+                t if t < BLAST_TICKS[1] + 15 => Motion::Kneel,
+                _ => Motion::Rise,
+            },
             Act::Blast if self.since < BLAST_TICKS[0] => Motion::Thrown,
             Act::Blast if self.since < BLAST_TICKS[1] => Motion::Lie,
             Act::Blast => Motion::GetUp,
@@ -309,9 +334,10 @@ impl Stroll {
     fn apply(&mut self, w: &Wish) {
         let f = &mut self.figure;
         f.since += 1;
-        if w.blast && matches!(f.act(), Act::Stand | Act::Fly) {
+        if (w.blast || w.shove) && matches!(f.act(), Act::Stand | Act::Fly) {
             f.begin(Act::Blast);
             (f.speed, f.rise, f.ducked) = (Vec2::ZERO, 0.0, false);
+            f.ahead = !w.blast;
         }
         match f.act() {
             Act::Climb => {
@@ -327,13 +353,14 @@ impl Stroll {
             }
             Act::Blast => {
                 let left = 1.0 - f.since as f32 / BLAST_TICKS[0] as f32;
-                let back =
-                    heading(f.yaw) * (-2.0 * THROWN / BLAST_TICKS[0] as f32 * det::max(left, 0.0));
+                let far = THROWN[usize::from(f.ahead)];
+                let way =
+                    heading(f.yaw) * (2.0 * far / BLAST_TICKS[0] as f32 * det::max(left, 0.0));
                 if f.since >= BLAST_TICKS[2] {
                     f.landed = false;
                     f.begin(Act::Stand);
                 }
-                self.go(back);
+                self.go(way);
                 self.fall();
             }
             act @ (Act::Stand | Act::Fly) => {
@@ -427,7 +454,7 @@ impl Default for Stroll {
 
 impl Snapshot for Stroller {
     const ID: &'static str = "knorke.range.stroller";
-    const VERSION: u16 = 1;
+    const VERSION: u16 = 2;
 
     fn save(&self, w: &mut Writer<'_>) {
         w.put(self);

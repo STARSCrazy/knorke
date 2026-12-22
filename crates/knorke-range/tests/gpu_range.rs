@@ -242,6 +242,7 @@ fn post() -> Model {
         muzzle: Some(0),
         look: None,
         chains: Vec::new(),
+        limbs: None,
         capsules: Vec::new(),
     }
 }
@@ -404,7 +405,6 @@ fn a_flag_on_the_post_blows_in_the_wind() {
                 cut: Vec::new(),
                 sag: Vec::new(),
                 outer: Vec::new(),
-                over: Vec::new(),
             }),
             forms: Vec::new(),
         });

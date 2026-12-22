@@ -27,6 +27,7 @@ mod gaze;
 mod morph;
 mod retarget;
 mod swing;
+mod tumble;
 
 pub use cloth::{Cloth, Fabric, Garment};
 pub use face::{FACE, Face, Mood};
@@ -34,6 +35,7 @@ pub use gaze::{Gaze, Interest, Look};
 pub use morph::{Form, Morph};
 pub use retarget::{Aim, Pair, pace, retarget};
 pub use swing::{Around, Block, Capsule, Chain, Swing};
+pub use tumble::{Limbs, Limp, Tumble};
 
 /// A rigid motion: rotate, then move.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -298,10 +300,11 @@ impl Animator {
         }
     }
 
-    /// Moves on by `dt` seconds.
-    pub fn advance(&mut self, dt: f32) {
-        self.time += dt;
-        self.from_time += dt;
+    /// Moves on by `dt` seconds, the clips `rate` times as fast. The fade keeps to the seconds:
+    /// a clip that stands still is faded into as well.
+    pub fn advance(&mut self, dt: f32, rate: f32) {
+        self.time += dt * rate;
+        self.from_time += dt * rate;
         self.faded += dt;
     }
 

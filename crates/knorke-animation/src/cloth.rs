@@ -8,7 +8,8 @@
 //! position-based dynamics, Macklin et al. 2016, with many small steps of a round there and back,
 //! Macklin et al. 2019), are pushed by wind and slide off [`Capsule`]s.
 //!
-//! For the picture only, like [`Swing`](crate::Swing). Cloth does not collide with cloth.
+//! For the picture only, like [`Swing`](crate::Swing). A piece feels the ones it is worn over
+//! ([`Cloth::step_over`]), not itself, and the ones below do not feel it.
 
 use std::collections::BTreeMap;
 
@@ -30,6 +31,10 @@ const NEARER: f32 = 0.9;
 const FLOOR_GRIP: f32 = 1.0;
 /// How far a limb may come within one frame and still be seen in time.
 const REACH: f32 = 0.06;
+/// How far a piece may have sunk into the one below it and still come out again, and how far
+/// beside a point of that one it is no longer over it.
+const SUNK: f32 = 0.08;
+const BESIDE: f32 = 0.05;
 
 /// What a garment is made of.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -335,6 +340,10 @@ pub struct Cloth {
     ends: Vec<[[Vec3; 2]; 2]>,
     /// Point and capsule that may meet in this frame.
     near: Vec<(u32, u32)>,
+    /// Points over another piece: the nearest place on it and outward there.
+    over: Vec<(u32, Vec3, Vec3)>,
+    /// The points of that piece by height.
+    heights: Vec<(f32, u32)>,
 }
 
 /// One outward normal per point, longer where the triangles around it are larger.
@@ -354,7 +363,7 @@ fn normals(points: &[Vec3], corners: &[u32], out: &mut Vec<Vec3>) {
 }
 
 /// The part of a move along a surface with normal `n` that grip takes back, at most `grip`.
-fn held(moved: Vec3, n: Vec3, grip: f32) -> Vec3 {
+pub(crate) fn held(moved: Vec3, n: Vec3, grip: f32) -> Vec3 {
     let slide = moved - n * moved.dot(n);
     let far = slide.length();
     if far > grip {
@@ -384,6 +393,23 @@ impl Cloth {
         dt: f32,
         around: &Around<'_>,
     ) {
+        self.step_over(garment, skeleton, palette, dt, around, &[]);
+    }
+
+    /// [`Cloth::step`] over other pieces, which have to be stepped before it: a cloak lies on
+    /// the skirt as it hangs now.
+    ///
+    /// # Panics
+    /// If `palette` is not of the skeleton the garment was made for.
+    pub fn step_over(
+        &mut self,
+        garment: &Garment,
+        skeleton: &Skeleton,
+        palette: &[Xform],
+        dt: f32,
+        around: &Around<'_>,
+        below: &[Self],
+    ) {
         let g = garment;
         self.targets.swap(0, 1);
         skin(&g.points, &g.bindings, palette, &mut self.targets[1]);
@@ -410,6 +436,7 @@ impl Cloth {
         if steps > 0.0 {
             self.blow(g, around);
             self.look(g);
+            self.look_below(g, below);
             for k in 0..steps as u32 {
                 self.substep(g, dt / steps, 1.0 / steps, (k + 1) as f32 / steps, around);
             }
@@ -456,6 +483,36 @@ impl Cloth {
         if !g.outer.is_empty() {
             let inner = |c: u32| !g.outer.contains(&g.capsules[c as usize].joint);
             self.near.sort_unstable_by_key(|&(i, c)| (inner(c), i, c));
+        }
+    }
+
+    /// Collects which points lie over another piece, and where.
+    fn look_below(&mut self, g: &Garment, below: &[Self]) {
+        self.over.clear();
+        for other in below {
+            self.heights.clear();
+            let heights = (0..).zip(&other.points).map(|(i, p)| (p.y, i));
+            self.heights.extend(heights);
+            self.heights.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+            for (i, &p) in self.points.iter().enumerate() {
+                if g.freedom[i] <= 0.0 {
+                    continue;
+                }
+                let first = self.heights.partition_point(|h| h.0 < p.y - SUNK);
+                let near = self.heights[first..].iter();
+                let near = near.take_while(|h| h.0 < p.y + SUNK).map(|h| {
+                    let far = (other.points[h.1 as usize] - p).length_squared();
+                    (far, h.1 as usize)
+                });
+                let Some((_, at)) = near.min_by(|a, b| a.0.total_cmp(&b.0)) else {
+                    continue;
+                };
+                let (at, n) = (other.points[at], other.normals[at]);
+                let up = (p - at).dot(n);
+                if up.abs() < SUNK && (p - at - n * up).length_squared() < BESIDE * BESIDE {
+                    self.over.push((i as u32, at, n));
+                }
+            }
         }
     }
 
@@ -569,6 +626,16 @@ impl Cloth {
             } else {
                 at + off
             };
+        }
+        for &(i, at, n) in &self.over {
+            let (p, old) = (&mut self.points[i as usize], &mut self.old[i as usize]);
+            let deep = g.fabric.thickness - (*p - at).dot(n);
+            if deep > 0.0 {
+                // put back, not thrown off: it only takes the speed towards the piece below
+                let speed = (*p - *old).dot(n);
+                *old += n * det::min(deep, det::max(deep + speed, 0.0));
+                *p += n * deep;
+            }
         }
         let gap = g.fabric.thickness * 0.5;
         let floor = around.floor + gap;

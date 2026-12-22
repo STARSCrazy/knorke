@@ -10,7 +10,7 @@
 
 use std::io::Cursor;
 
-use knorke_animation::{Animator, Block, Interest, Mood, Xform};
+use knorke_animation::{Animator, Block, Interest, Limp, Mood, Xform};
 use knorke_gpu::kpak::ShaderPacks;
 use knorke_gpu::sys::gpu::{
     SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, SDL_GPU_TEXTUREUSAGE_SAMPLER, SDL_GPUTextureUsageFlags,
@@ -344,6 +344,8 @@ pub struct Led {
     pub rate: f32,
     /// Seconds to fade into it.
     pub fade: f32,
+    /// It falls by itself; needs [`Model::limbs`].
+    pub limp: Option<Limp>,
     /// Where the picture is taken from.
     pub camera: Camera,
 }
@@ -841,7 +843,7 @@ impl<'d> View<'d> {
             };
             let (clip, fade, rate) = led.map_or((clip, fade, rate), |l| (l.clip, l.fade, l.rate));
             puppet.animator.play(clip, fade);
-            puppet.animator.advance(seconds * rate);
+            puppet.animator.advance(seconds, rate);
             if g.awake && g.health > 0 {
                 let to = world.player.pos - g.pos;
                 puppet.yaw = det::atan2(to.x, to.y);
@@ -859,7 +861,9 @@ impl<'d> View<'d> {
             }
             let mood = if g.health <= 0 {
                 Mood::Dead
-            } else if since(g.hit) < 0.8 * TICKS_PER_SECOND as f32 {
+            } else if since(g.hit) < 0.8 * TICKS_PER_SECOND as f32
+                || led.is_some_and(|l| l.limp.is_some())
+            {
                 Mood::Pain
             } else if let Some(mood) = puppet.mood {
                 mood
@@ -877,6 +881,7 @@ impl<'d> View<'d> {
                 far: away > CLOTH_REACH,
                 stiff: away > FACE_REACH,
                 mood,
+                limp: led.and_then(|l| l.limp),
                 interests: &self.interests,
             };
             puppet.muzzle = (self.figure).pose(&puppet.animator, &mut puppet.wear, &moment);

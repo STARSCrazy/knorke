@@ -5,7 +5,8 @@ use std::collections::BTreeSet;
 
 use knorke_animation::{
     Animator, Around, Binding, Block, Capsule, Chain, Clip, Cloth, FACE, Fabric, Face, Form,
-    Garment, Gaze, Interest, Joint, Key, Look, Mood, Morph, Skeleton, Swing, Track, Xform,
+    Garment, Gaze, Interest, Joint, Key, Limbs, Limp, Look, Mood, Morph, Skeleton, Swing, Track,
+    Tumble, Xform,
 };
 use knorke_math::{Quat, Vec3};
 use knorke_scene3d::textures::Surface;
@@ -42,6 +43,8 @@ pub struct Model {
     pub capsules: Vec<Capsule>,
     /// The joints that turn to what is interesting; `None`: it only looks where the clip does.
     pub look: Option<Look>,
+    /// The joints it falls over with; `None`: only as the clips do.
+    pub limbs: Option<Limbs>,
 }
 
 /// One part of a [`Model`] with its own texture.
@@ -76,9 +79,6 @@ pub struct Loose {
     pub sag: Vec<f32>,
     /// Joints of the limbs that lie on it ([`Garment::with_outer`]): the arms on a skirt.
     pub outer: Vec<u16>,
-    /// What it lies over besides the body: cloth does not feel other cloth, so a cloak needs
-    /// the rough shape of the skirt below it.
-    pub over: Vec<Capsule>,
 }
 
 /// Standing still, asleep.
@@ -191,6 +191,7 @@ pub(super) struct Wear {
     /// One per part: place and normal of each point of a face.
     skins: Vec<Vec<(Vec3, Vec3)>>,
     swing: Option<Swing>,
+    tumble: Tumble,
     /// One per part, unused for a body.
     cloths: Vec<Cloth>,
 }
@@ -208,6 +209,7 @@ pub(super) struct Moment<'a> {
     /// Too far away for a face that moves.
     pub(super) stiff: bool,
     pub(super) mood: Mood,
+    pub(super) limp: Option<Limp>,
     pub(super) interests: &'a [Interest],
 }
 
@@ -223,6 +225,7 @@ pub(super) struct Figure {
     /// The hair as modelled.
     swing: Option<Swing>,
     look: Option<Look>,
+    limbs: Option<Limbs>,
     /// The muzzle's joint and where that joint is in the rest pose.
     muzzle: Option<(u16, Vec3)>,
     /// The palette of the pose last asked for, already placed in the yard.
@@ -402,6 +405,7 @@ impl Model {
             chains: Vec::new(),
             capsules: Vec::new(),
             look: None,
+            limbs: None,
         }
     }
 }
@@ -536,8 +540,7 @@ impl Figure {
                     .iter()
                     .map(|v| Vec3::new(v.x, v.y, v.z))
                     .collect();
-                let mut capsules = model.capsules.clone();
-                capsules.extend(loose.over);
+                let capsules = model.capsules.clone();
                 let (freedom, fabric) = (&loose.freedom, loose.fabric);
                 let mut garment =
                     Garment::new(&skeleton, &corners, &p.bindings, freedom, capsules, fabric)?;
@@ -571,6 +574,7 @@ impl Figure {
             parts.extend(shapes.into_iter().map(part));
         }
         Ok(Self {
+            limbs: model.limbs,
             swing,
             look: model.look,
             parts,
@@ -607,6 +611,7 @@ impl Figure {
             face: Face::new(seed.derive(1)),
             skins: vec![Vec::new(); self.parts.len()],
             swing: self.swing.clone(),
+            tumble: Tumble::default(),
             cloths: self.parts.iter().map(|_| Cloth::default()).collect(),
         }
     }
@@ -642,6 +647,7 @@ impl Figure {
             far,
             stiff,
             mood,
+            limp,
             interests,
         } = moment;
         let around = Around {
@@ -657,12 +663,16 @@ impl Figure {
         );
         let mut eyes = [0.0; 2];
         if let Some(look) = &self.look {
-            let interests = (mood != Mood::Dead).then_some(interests);
+            let interests = (mood != Mood::Dead && limp.is_none()).then_some(interests);
             let (skeleton, pose) = (&self.skeleton, &mut self.pose);
             eyes = (wear.gaze).step(look, skeleton, pose, place, interests, seconds);
         }
         wear.face.feel(mood);
         wear.face.step(seconds, eyes);
+        if let Some(limbs) = &self.limbs {
+            let (skeleton, pose) = (&self.skeleton, &mut self.pose);
+            (wear.tumble).step(limbs, skeleton, pose, place, seconds, &around, limp);
+        }
         if let Some(swing) = &mut wear.swing {
             swing.step(&self.skeleton, &mut self.pose, place, seconds, &around);
         }
@@ -670,7 +680,10 @@ impl Figure {
         for joint in &mut self.pose {
             *joint = place.then(*joint);
         }
-        for (part, cloth) in self.parts.iter().zip(&mut wear.cloths) {
+        for (i, part) in self.parts.iter().enumerate() {
+            // what comes later in the list is worn over what comes before
+            let (below, rest) = wear.cloths.split_at_mut(i);
+            let cloth = &mut rest[0];
             if let Shape::Cloth(garment, _) = &part.shape {
                 let (skeleton, pose) = (&self.skeleton, &self.pose);
                 let mut seconds = seconds;
@@ -678,7 +691,7 @@ impl Figure {
                     cloth.restart();
                     seconds = 0.0;
                 }
-                cloth.step(garment, skeleton, pose, seconds, &around);
+                cloth.step_over(garment, skeleton, pose, seconds, &around, below);
             }
         }
         for (part, skin) in self.parts.iter().zip(&mut wear.skins) {

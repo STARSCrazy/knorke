@@ -6,8 +6,9 @@
 //! A `motion` is one of the library `models/motions.glb` (see `shooting_range/motions.rs`), as
 //! `Crouch_Fwd_Loop`, or of the guard's own file: then there are four pictures of each in place of the usual ones.
 //!
-//! `film [n]` gives every frame, or every `n`th, of a walk through the yard instead, 60 a second, as
-//! `film_0001.png`: walking, running, a jump, ducking, climbing, a jump down and a blast. It
+//! `film [n] [from]` gives every frame, or every `n`th from tick `from` on, of a walk through
+//! the yard instead, 60 a second, as `film_0001.png`: walking, running, a jump, ducking,
+//! climbing, a jump down, a blast and shoves from behind. It
 //! needs the second library, `models/motions-2.glb`.
 //!
 //! With `rock` or `umhang` it gets clothes and long hair of cloth and swinging joints, more
@@ -190,14 +191,16 @@ fn main() -> Result<(), String> {
     let shots = shots.into_iter().map(|s| (s.0.to_string(), s)).collect();
     if names.first().is_some_and(|n| n == "film") {
         let nth = names.get(1).map_or(Ok(1), |n| n.parse());
-        let nth = nth.map_err(|_| "film [every nth picture]")?;
+        let nth = nth.map_err(|_| "film [every nth picture] [from tick]")?;
+        let from = names.get(2).map_or(Ok(0), |n| n.parse());
+        let from = from.map_err(|_| "film [every nth picture] [from tick]")?;
         let (Some(first), Some(second)) = (&library, &second) else {
             return Err("a film needs both libraries of motions".into());
         };
         let mut figure = dressed()?;
         let steer = Steer::new(&mut figure, [first, second])?;
         let view = View::with_figure(gpu, packs, figure).map_err(|d| d.message)?;
-        return film(gpu, view, steer, folder, nth);
+        return film(gpu, view, steer, folder, nth, from);
     }
     let mut series: Vec<(Model, Vec<(String, Shot)>)> = Vec::new();
     if names.is_empty() {
@@ -305,6 +308,8 @@ fn script(t: u32) -> Wish {
         330..420 => Vec2::new(-0.75, -0.3),
         420..520 | 650..700 | 800..860 | 880..925 => north,
         1120..1180 => Vec2::new(-1.0, 1.0),
+        // before the low crate, to fall onto it
+        1715..1868 => Vec2::new(0.0, 1.0),
         _ => Vec2::ZERO,
     };
     Wish {
@@ -313,29 +318,34 @@ fn script(t: u32) -> Wish {
         duck: (330..420).contains(&t),
         jump: matches!(t, 200 | 280 | 530 | 710 | 885),
         blast: t == 1190,
+        shove: matches!(t, 1470 | 1890),
     }
 }
 
-/// Saves every `nth` picture.
+/// Saves every `nth` picture from tick `from` on.
 fn film<'d>(
     gpu: Gpu<'d>,
     mut view: View<'d>,
     mut steer: Steer,
     folder: &Path,
     nth: u32,
+    from: u32,
 ) -> Result<(), String> {
     let target = target(gpu, FILM);
     view.set_crates(&CRATES);
     let mut yard = Sim::new();
     yard.world.down.fill(1);
     let mut sim = Stroll::new();
-    for t in 0..1460 {
+    for t in 0..2150 {
         let before = sim.figure;
         sim.step(Tick(0), &[script(t)]);
         // slowly round the figure
         steer.turn(if t < 60 { 0.008 } else { 0.0015 }, 0.0);
         view.wind = steer::gust(&sim.figure);
         view.led = Some(steer.led([&before, &sim.figure], 1.0, 1.0 / 60.0));
+        if t < from {
+            continue;
+        }
         let mut cmd = CommandBuffer::acquire(gpu.device()).map_err(|d| d.message)?;
         let (world, now) = (&yard.world, 120.0 + t as f32);
         view.draw_into(&mut cmd, target.texture_ref(), world, &world.player, now)

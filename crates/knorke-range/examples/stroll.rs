@@ -8,6 +8,7 @@
 //! | duck | Ctrl or C | B |
 //! | jump, or climb the crate ahead | Space | A |
 //! | explosion | X | X |
+//! | a shove from behind | F | left shoulder |
 //! | wind on and off | V | Y |
 //! | cloak off and on | T | up |
 //! | next outfit | K | right |
@@ -75,7 +76,7 @@ fn main() -> Result<(), String> {
     };
     let (figure, mut steer) = load::stroller(0)?;
     let host = Host::new(&HostConfig {
-        title: "Knorke | WASD gehen, Umschalt rennen, Strg ducken, Leertaste springen/klettern, X Explosion, V Wind, T Umhang, K Outfit, R neu, Esc Ende".into(),
+        title: "Knorke | WASD gehen, Umschalt rennen, Strg ducken, Leertaste springen/klettern, X Explosion, F Schubs, V Wind, T Umhang, K Outfit, R neu, Esc Ende".into(),
         shader_packs: load::pack_specs()?,
         ..HostConfig::default()
     })
@@ -138,6 +139,7 @@ fn main() -> Result<(), String> {
                 duck,
                 jump: tapped(Scancode::SPACE, PadButton::South),
                 blast: tapped(Scancode::X, PadButton::West),
+                shove: tapped(Scancode::F, PadButton::LeftShoulder),
             };
             before = sim.figure;
             sim.step(next, &[wish]);
