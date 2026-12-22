@@ -148,3 +148,4 @@ cargo run --release -p knorke-range --features window,sdl-build-static --example
 - **Dämpfung gegen die Aufhängung:** Loser Stoff wird gegen die Bewegung der angenähten Punkte gebremst, nicht gegen seinen eigenen Platz am Körper. Vorher stand der Umhang nach oben, wenn sich die Figur nach vorn beugte.
 - **Ansehen ohne Fenster:** `figure_pictures <Assets> <Ordner> film [n]` spielt einen festen Ablauf und speichert jedes `n`-te Bild.
 - **Grenzen:** Der Sturz ist eine fertige Bewegung, keine berechnete Physik des Körpers. Hände greifen nur bei Kisten von etwa 1 m genau an die Kante. Beim Rennen kommt der Rock stellenweise durch den Umhang.
+- **Kleidung wechseln** (K): Figur, Kleidung und Haare aus einzelnen Dateien unter `figur/`, siehe [Figurenformat](figurenformat.md). An der Hose sticht beim Rennen die Wade durch, die Haare hängen noch starr am Kopf; beides braucht neue Dateien.

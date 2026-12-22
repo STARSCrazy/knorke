@@ -10,6 +10,7 @@
 //! | explosion | X | X |
 //! | wind on and off | V | Y |
 //! | cloak off and on | T | up |
+//! | next outfit | K | right |
 //! | start over | R | Start |
 //! | end | Escape | Back |
 //!
@@ -17,7 +18,8 @@
 //!
 //! `seconds` ends the run after that long (for smoke runs). The asset folder
 //! (`KNORKE_RANGE_ASSETS`) needs `models/guard.glb` and both libraries of motions,
-//! `models/motions.glb` and `models/motions-2.glb` (see `shooting_range/motions.rs`).
+//! `models/motions.glb` and `models/motions-2.glb` (see `shooting_range/motions.rs`). More outfits
+//! come from `figur/` (see `shooting_range/wardrobe.rs`).
 
 #[allow(dead_code, reason = "the trial clothes are for `figure_pictures`")]
 #[path = "shooting_range/dress.rs"]
@@ -32,6 +34,8 @@ mod model;
 mod motions;
 #[path = "shooting_range/steer.rs"]
 mod steer;
+#[path = "shooting_range/wardrobe.rs"]
+mod wardrobe;
 
 use knorke_host::{Host, HostConfig};
 use knorke_input::{Button, InputState, PadAxis, PadButton, Scancode};
@@ -69,9 +73,9 @@ fn main() -> Result<(), String> {
         }
         None => None,
     };
-    let (figure, mut steer) = load::stroller()?;
+    let (figure, mut steer) = load::stroller(0)?;
     let host = Host::new(&HostConfig {
-        title: "Knorke | WASD gehen, Umschalt rennen, Strg ducken, Leertaste springen/klettern, X Explosion, V Wind, T Umhang, R neu, Esc Ende".into(),
+        title: "Knorke | WASD gehen, Umschalt rennen, Strg ducken, Leertaste springen/klettern, X Explosion, V Wind, T Umhang, K Outfit, R neu, Esc Ende".into(),
         shader_packs: load::pack_specs()?,
         ..HostConfig::default()
     })
@@ -91,6 +95,7 @@ fn main() -> Result<(), String> {
     let mut input = InputState::new();
     let mut before = sim.figure;
     let (mut wind, mut total) = (false, 0u64);
+    let (outfits, mut outfit) = (load::outfits(), 0);
     loop {
         let mut frame = host.begin_frame().map_err(shown)?;
         for &event in frame.input() {
@@ -113,6 +118,7 @@ fn main() -> Result<(), String> {
         let duck = key(Scancode::LCTRL) || key(Scancode::C) || pad(PadButton::East);
 
         total += frame.elapsed_nanos();
+        let mut change = false;
         for _ in 0..step.advance(frame.elapsed_nanos()) {
             // The mouse and the taps count once, in the first tick of a frame.
             let tapped = |k, b| input.pressed(Button::Key(k)) || input.pressed(Button::Pad(b));
@@ -122,6 +128,7 @@ fn main() -> Result<(), String> {
             if tapped(Scancode::T, PadButton::DpadUp) {
                 view.laid_off ^= load::CLOAK;
             }
+            change |= tapped(Scancode::K, PadButton::DpadRight);
             if tapped(Scancode::R, PadButton::Start) {
                 sim = Stroll::new();
             }
@@ -136,6 +143,14 @@ fn main() -> Result<(), String> {
             sim.step(next, &[wish]);
             next = next.next();
             input.end_tick();
+        }
+        if change && outfits > 1 {
+            outfit = (outfit + 1) % outfits;
+            let (figure, dressed) = load::stroller(outfit)?;
+            steer = dressed.looking_like(&steer);
+            view = View::with_figure(host.gpu(), host.shader_packs().clone(), figure)
+                .map_err(shown)?;
+            view.set_crates(&CRATES);
         }
         view.wind = steer::gust(&sim.figure) + if wind { WIND } else { Vec3::default() };
         view.led = Some(steer.led([&before, &sim.figure], step.alpha(), seconds));

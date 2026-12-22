@@ -219,7 +219,7 @@ pub(crate) fn model(mesh: &Mesh) -> Result<Model, String> {
                 (vertex, binding)
             })
             .unzip::<_, _, Vec<_>, _>();
-        if hair {
+        if hair && uv.is_none() {
             comb(&mut vertices);
         }
         parts.push(ModelPart {

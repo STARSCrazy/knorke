@@ -137,6 +137,12 @@ pub struct RigKey {
     pub rotation: [f32; 4],
 }
 
+/// Whether a node or mesh starts out in one of its forms.
+fn weighted(at: &Json) -> bool {
+    let weights = at.get("weights").and_then(Json::as_arr);
+    weights.is_some_and(|w| w.iter().any(|w| w.as_f64() != Some(0.0)))
+}
+
 /// A mesh asset: its parts in scene order. Format `knorke-mesh/3` (ADR 0028):
 ///
 /// | glTF feature | knorke-mesh/3 |
@@ -162,7 +168,7 @@ pub struct RigKey {
 /// Everything else is `knorke.assets.decode`, and the message names the reason in
 /// backticks: `not_glb`, `json`, `webp`, `skinning` (a second skin, uneven or mirrored scale
 /// at a joint, more than four joints per vertex), `morph_targets` (weights
-/// in the file, primitives with different targets), `gltf_animation` (without
+/// other than 0 in the file, primitives with different targets), `gltf_animation` (without
 /// a skin, on a node that is no joint, a changing scale, `STEP` or `CUBICSPLINE`),
 /// `external_uri`, `sparse`, `extension`, `mode`, `accessor`, `color_and_texture`,
 /// `texture`, `multiple_materials`, `nodes`, `anim`. Nothing outside the subset is dropped
@@ -532,11 +538,11 @@ impl<'a> Doc<'a> {
             }
             None => None,
         };
-        if node.get("weights").is_some() {
+        if weighted(node) {
             return Err(fail("morph_targets", format!("node {n} has morph weights")));
         }
         let mesh = self.entry("meshes", m, "node mesh")?;
-        if mesh.get("weights").is_some() {
+        if weighted(mesh) {
             return Err(fail(
                 "morph_targets",
                 format!("mesh of node {n} has morph weights"),
@@ -1425,7 +1431,7 @@ pub(crate) mod tests {
                 variant("", r#","targets":[{"POSITION":99}]"#, "", ""),
                 "accessor",
             ),
-            (variant(r#","weights":[1]"#, "", "", ""), "morph_targets"),
+            (variant(r#","weights":[0,1]"#, "", "", ""), "morph_targets"),
             (
                 variant(
                     "",
@@ -1501,7 +1507,7 @@ pub(crate) mod tests {
             g.build(&format!(
                 r#""nodes":[{{"mesh":0,"scale":[2,2,2]}}],"meshes":[{{"extras":{{"targetNames":["smile"]}},
                 "primitives":[{{"attributes":{{"POSITION":{pos}}},
-                "targets":[{{"POSITION":{whole}}},{{"POSITION":{sparse}}},{{}}]}}]}}]"#
+                "targets":[{{"POSITION":{whole}}},{{"POSITION":{sparse}}},{{}}]}}],"weights":[0,0,0]}}]"#
             ))
         };
         let mesh = decode(&file(at), "t").unwrap();

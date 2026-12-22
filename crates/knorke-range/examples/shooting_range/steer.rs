@@ -78,6 +78,14 @@ impl Steer {
         })
     }
 
+    /// With the camera where `other` has it.
+    pub(crate) fn looking_like(self, other: &Self) -> Self {
+        Self {
+            rates: self.rates,
+            ..*other
+        }
+    }
+
     /// Turns the camera to the right and up.
     pub(crate) fn turn(&mut self, right: f32, up: f32) {
         self.yaw += right;

@@ -573,12 +573,21 @@ fn hair(t: &Tailor, model: &mut Model) -> Result<ModelPart, String> {
 }
 
 /// What a figure file cannot say about its clothes: `<name>.json` beside `<name>.glb`.
-#[derive(serde::Deserialize)]
-struct Notes {
+#[derive(Default, serde::Deserialize)]
+pub(crate) struct Notes {
     /// Per part the points sewn to the body.
-    pinned: BTreeMap<String, Vec<u32>>,
+    pub(crate) pinned: BTreeMap<String, Vec<u32>>,
     /// Per part its rows of joints.
-    chains: BTreeMap<String, Vec<Vec<String>>>,
+    pub(crate) chains: BTreeMap<String, Vec<Vec<String>>>,
+    /// The body for cloth and hair; measured on what shows of it if there are none.
+    #[serde(skip)]
+    pub(crate) capsules: Vec<Capsule>,
+}
+
+impl Notes {
+    pub(crate) fn read(json: &[u8]) -> Result<Self, String> {
+        serde_json::from_slice(json).map_err(|e| e.to_string())
+    }
 }
 
 /// The cut of a skirt around `axis` from `low` to `high`: at the hem half as wide again as
@@ -619,12 +628,20 @@ fn back_of(t: &Tailor, skirt: &ModelPart) -> Result<Vec<Capsule>, String> {
     Ok([-1.0, 0.0, 1.0].map(capsule).to_vec())
 }
 
+/// The body of the figure in `mesh` as capsules.
+pub(crate) fn measured(mesh: &Mesh) -> Result<Vec<Capsule>, String> {
+    Tailor::new(&crate::model::model(mesh)?, mesh)?.capsules()
+}
+
 /// Lets the parts `Rock`, `Umhang` and `Haare` of `model` move by themselves, as `notes` says:
 /// the first two as cloth, the hair on its chains.
-pub(crate) fn wear(model: &mut Model, mesh: &Mesh, notes: &[u8]) -> Result<(), String> {
-    let notes: Notes = serde_json::from_slice(notes).map_err(|e| e.to_string())?;
+pub(crate) fn wear(model: &mut Model, mesh: &Mesh, notes: &Notes) -> Result<(), String> {
     let t = Tailor::new(model, mesh)?;
-    model.capsules = t.capsules()?;
+    model.capsules = if notes.capsules.is_empty() {
+        t.capsules()?
+    } else {
+        notes.capsules.clone()
+    };
     for (part, from) in model.parts.iter_mut().zip(&mesh.parts) {
         let is_skirt = from.name == "Rock";
         if !is_skirt && from.name != "Umhang" {

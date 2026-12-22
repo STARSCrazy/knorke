@@ -1,7 +1,7 @@
 //! A guard from a mesh file in the yard as pictures, without a window: standing, walking,
 //! aiming and falling, from several sides. For checking a new `models/guard.glb`.
 //!
-//! `cargo run --release -p knorke-range --features view,sdl-build-static --example figure_pictures -- <asset folder> <folder> [rock|umhang] [motion…]`
+//! `cargo run --release -p knorke-range --features view,sdl-build-static --example figure_pictures -- <asset folder> <folder> [rock|umhang|teile1|teile2] [motion…]`
 //!
 //! A `motion` is one of the library `models/motions.glb` (see `shooting_range/motions.rs`), as
 //! `Crouch_Fwd_Loop`, or of the guard's own file: then there are four pictures of each in place of the usual ones.
@@ -12,6 +12,8 @@
 //!
 //! With `rock` or `umhang` it gets clothes and long hair of cloth and swinging joints, more
 //! pictures of the walk, a stop and wind, and the time a frame takes.
+//!
+//! `teile1` and `teile2` take the outfits of `shooting_range/wardrobe.rs` in place of the guard.
 //!
 //! Needs a Vulkan device and the packs of `cargo xtask shaders`.
 
@@ -24,6 +26,9 @@ mod motions;
 #[allow(dead_code, reason = "keys and sticks are for `stroll`")]
 #[path = "shooting_range/steer.rs"]
 mod steer;
+#[allow(dead_code, reason = "some of it is for `stroll`")]
+#[path = "shooting_range/wardrobe.rs"]
+mod wardrobe;
 
 use std::path::Path;
 use std::time::Instant;
@@ -114,9 +119,22 @@ fn main() -> Result<(), String> {
     let folder = Path::new(&folder);
     std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     let assets = Folder::new(assets);
-    let mesh = assets
-        .mesh("models/guard")
-        .map_err(|d| format!("{}: {}", d.code, d.message))?;
+    let parts = names.first().and_then(|n| n.strip_prefix("teile"));
+    let parts = parts.and_then(|n| n.parse::<usize>().ok());
+    let (mesh, notes) = if let Some(n) = parts {
+        names.remove(0);
+        let pieces = wardrobe::OUTFITS.get(n.wrapping_sub(1));
+        let (mesh, notes) = wardrobe::clothed(&assets, pieces.ok_or("no such outfit")?)?;
+        (mesh, Some(notes))
+    } else {
+        let mesh = assets.mesh("models/guard");
+        let notes = assets.bytes("models/guard", "json").ok();
+        let notes = notes.map(|n| dress::Notes::read(&n)).transpose()?;
+        (
+            mesh.map_err(|d| format!("{}: {}", d.code, d.message))?,
+            notes,
+        )
+    };
     for note in &mesh.notes {
         println!("{}: {}", note.code, note.message);
     }
@@ -152,7 +170,6 @@ fn main() -> Result<(), String> {
         let libraries = [&library, &second];
         libraries.into_iter().flatten().find_map(|l| l.clip(name))
     };
-    let notes = assets.bytes("models/guard", "json").ok();
     let dressed = || -> Result<Model, String> {
         let mut figure = model::model(&mesh)?;
         if let Some(notes) = &notes {

@@ -9,7 +9,7 @@ use knorke_range::view::{Model, SHADER_PACKS};
 use knorke_types::Diagnostic;
 
 use crate::steer::Steer;
-use crate::{dress, model, motions};
+use crate::{dress, model, motions, wardrobe};
 
 /// The bit of the cloak in `View::laid_off`: the second loose piece of `models/guard`.
 pub(crate) const CLOAK: u32 = 2;
@@ -53,7 +53,7 @@ pub(crate) fn figure() -> Result<Model, String> {
             let model = || {
                 let mut model = model::model(&mesh)?;
                 match assets.bytes("models/guard", "json") {
-                    Ok(notes) => dress::wear(&mut model, &mesh, &notes)?,
+                    Ok(notes) => dress::wear(&mut model, &mesh, &dress::Notes::read(&notes)?)?,
                     Err(d) if d.code == MISSING => {}
                     Err(d) => return Err(shown(d)),
                 }
@@ -71,15 +71,29 @@ pub(crate) fn figure() -> Result<Model, String> {
     }
 }
 
-/// The guard from the asset folder with the motions to steer it.
-pub(crate) fn stroller() -> Result<(Model, Steer), String> {
+/// The figures to steer: the guard, then the figure in parts in each of its outfits.
+pub(crate) fn outfits() -> usize {
+    let parts = wardrobe::has_parts(&assets());
+    1 + if parts { wardrobe::OUTFITS.len() } else { 0 }
+}
+
+/// Figure `n` of [`outfits`] with the motions to steer it.
+pub(crate) fn stroller(n: usize) -> Result<(Model, Steer), String> {
     let assets = assets();
-    let mesh = assets.mesh("models/guard").map_err(shown)?;
+    let (mesh, notes) = if n == 0 {
+        let notes = match assets.bytes("models/guard", "json") {
+            Ok(notes) => Some(dress::Notes::read(&notes)?),
+            Err(d) if d.code == MISSING => None,
+            Err(d) => return Err(shown(d)),
+        };
+        (assets.mesh("models/guard").map_err(shown)?, notes)
+    } else {
+        let (mesh, notes) = wardrobe::clothed(&assets, wardrobe::OUTFITS[n - 1])?;
+        (mesh, Some(notes))
+    };
     let mut figure = model::model(&mesh)?;
-    match assets.bytes("models/guard", "json") {
-        Ok(notes) => dress::wear(&mut figure, &mesh, &notes)?,
-        Err(d) if d.code == MISSING => {}
-        Err(d) => return Err(shown(d)),
+    if let Some(notes) = &notes {
+        dress::wear(&mut figure, &mesh, notes)?;
     }
     let rigs = [
         assets.rig("models/motions").map_err(shown)?,

@@ -66,7 +66,7 @@ Plan 17.4 braucht Figuren aus Dateien (Entscheidung Manuel, 2026-12-21). `knorke
 Gesichter brauchen Formen (geschlossenes Lid, offener Mund). Jede Datei in `knorke-mesh/2` bleibt gültig.
 
 - **Morph Targets:** `POSITION` je Primitive, ganz oder dünn besetzt (`sparse` ohne eigenen `bufferView`) → `MeshPart::shapes`, nur die bewegten Ecken. Namen aus `extras.targetNames` des Meshs, sonst `shape<i>`. `NORMAL` und `TANGENT` darin werden übergangen; die Normalen rechnet `knorke_animation::Morph` aus.
-- **Weiter abgelehnt** (`morph_targets`): `weights` an Knoten, Mesh oder in Animationen; Primitives eines Meshs mit verschieden vielen Formen. `sparse` außerhalb der Formen bleibt `sparse`.
+- **Weiter abgelehnt** (`morph_targets`): `weights` in Animationen, an Knoten oder Mesh nur, wenn eines nicht 0 ist (geändert 2026-12-22: Exporter schreiben die Nullen mit); Primitives eines Meshs mit verschieden vielen Formen. `sparse` außerhalb der Formen bleibt `sparse`.
 - **`Folder::rig`** liest nur Skelett und Animationen einer Datei, für Sammlungen von Bewegungen.
 
 ## Entschiedene Fragen (Manuel, 2026-11-29)

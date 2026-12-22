@@ -26,6 +26,8 @@ mod model;
 mod motions;
 #[allow(dead_code, reason = "for `stroll`")]
 mod steer;
+#[allow(dead_code, reason = "for `stroll`")]
+mod wardrobe;
 
 use knorke_host::{Host, HostConfig};
 use knorke_input::{Button, InputEvent, InputState, MouseButton, Scancode};

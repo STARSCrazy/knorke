@@ -1,0 +1,202 @@
+//! A figure put together from files of its own for body, clothes and hair
+//! (`docs/3d/figurenformat.md`): one [`Mesh`] on one skeleton, for `model` and `dress`.
+
+use std::collections::BTreeMap;
+
+use knorke_assets::{Folder, Mesh};
+use knorke_math::det;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+
+use crate::dress::{self, Notes};
+
+const BODY: &str = "figur/figur";
+
+/// What the figure can put on, below `figur/`.
+pub(crate) const OUTFITS: [&[&str]; 2] = [
+    &[
+        "kleidung/t_shirt",
+        "kleidung/rock_lose",
+        "kleidung/turnschuhe_weiss",
+        "haare/schulterlange_wellen",
+    ],
+    &[
+        "kleidung/t_shirt",
+        "kleidung/cargohose",
+        "kleidung/turnschuhe_weiss",
+        "haare/schulterlange_wellen",
+    ],
+];
+
+/// The body a piece was made for.
+#[derive(Deserialize)]
+struct Body {
+    points: usize,
+    triangles: usize,
+    form: String,
+}
+
+#[derive(Deserialize)]
+struct Figure {
+    format: String,
+    figure: Body,
+}
+
+#[derive(Deserialize)]
+struct Piece {
+    format: String,
+    figure: Body,
+    slot: String,
+    layer: u8,
+    #[serde(default)]
+    hides: Vec<[usize; 2]>,
+    parts: BTreeMap<String, Part>,
+    #[serde(default)]
+    chains: Vec<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+struct Part {
+    kind: String,
+    #[serde(default)]
+    pinned: Vec<u32>,
+}
+
+fn notes<T: DeserializeOwned>(assets: &Folder, id: &str) -> Result<T, String> {
+    let bytes = assets.bytes(id, "json").map_err(|d| d.message)?;
+    serde_json::from_slice(&bytes).map_err(|e| format!("{id}: {e}"))
+}
+
+fn expect(id: &str, format: &str, known: &str) -> Result<(), String> {
+    let same = format == known;
+    same.then_some(())
+        .ok_or_else(|| format!("{id}: format `{format}`, expected `{known}`"))
+}
+
+/// Whether the asset folder has a figure in parts.
+pub(crate) fn has_parts(assets: &Folder) -> bool {
+    assets.bytes(BODY, "json").is_ok()
+}
+
+/// The figure in `pieces`.
+pub(crate) fn clothed(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
+    let mut whole = assets.mesh(BODY).map_err(|d| d.message)?;
+    let figure: Figure = notes(assets, BODY)?;
+    expect(BODY, &figure.format, "knorke-figur/1")?;
+    // Measured before anything is hidden. The file's own `colliders` lie on the bones and are
+    // thinner than the thighs: they came through the skirt (2026-12-22).
+    let mut out = Notes {
+        capsules: dress::measured(&whole)?,
+        ..Notes::default()
+    };
+    let mut rig = whole.rig.take().ok_or("the figure has no skin")?;
+    let mut hidden = vec![false; figure.figure.triangles];
+    let mut taken: Vec<String> = Vec::new();
+    // the layers of the parts after the body, and a skirt's with the height of its belt
+    let bare = whole.parts.len();
+    let (mut layers, mut skirt) = (Vec::new(), None);
+    for name in pieces {
+        let id = format!("figur/{name}");
+        let piece: Piece = notes(assets, &id)?;
+        expect(&id, &piece.format, "knorke-stueck/1")?;
+        let (made, body) = (&piece.figure, &figure.figure);
+        if (made.points, made.triangles) != (body.points, body.triangles) {
+            return Err(format!("{id}: made for another figure"));
+        }
+        if made.form != body.form {
+            eprintln!("{id}: made for another shape of this figure");
+        }
+        let slots = match piece.slot.as_str() {
+            "ganz" => vec!["oben", "unten"],
+            slot => vec![slot],
+        };
+        for slot in slots {
+            if taken.iter().any(|t| t == slot) {
+                return Err(format!("{id}: slot `{slot}` is taken"));
+            }
+            taken.push(slot.to_owned());
+        }
+        for [first, count] in piece.hides {
+            let range = hidden.get_mut(first..first.saturating_add(count));
+            range
+                .ok_or_else(|| format!("{id}: hides more than there is"))?
+                .fill(true);
+        }
+
+        let mesh = assets.mesh(&id).map_err(|d| d.message)?;
+        let own = mesh.rig.ok_or_else(|| format!("{id}: no skin"))?;
+        // the piece's joints among the figure's; parents come first
+        let mut joints: Vec<u16> = Vec::with_capacity(own.joints.len());
+        for mut joint in own.joints {
+            let known = rig.joints.iter().position(|j| j.name == joint.name);
+            joints.push(match (known, joint.parent) {
+                (Some(known), _) => known as u16,
+                (None, None) => return Err(format!("{id}: `{}` hangs on nothing", joint.name)),
+                (None, Some(parent)) => {
+                    joint.parent = Some(joints[usize::from(parent)]);
+                    rig.joints.push(joint);
+                    rig.joints.len() as u16 - 1
+                }
+            });
+        }
+        for mut part in mesh.parts {
+            if let Some(skin) = &mut part.skin {
+                for joint in skin.joints.iter_mut().flatten() {
+                    *joint = joints[usize::from(*joint)];
+                }
+            }
+            // `dress` and `model` know cloth and hair by these names
+            let loose = piece.parts.get(&part.name).filter(|p| p.kind == "lose");
+            let known = match piece.slot.as_str() {
+                "haare" => Some("Haare"),
+                "umhang" if loose.is_some() => Some("Umhang"),
+                "unten" | "ganz" if loose.is_some() => Some("Rock"),
+                _ if loose.is_some() => {
+                    return Err(format!("{id}: no loose cloth in slot `{}` yet", piece.slot));
+                }
+                _ => None,
+            };
+            if let Some(known) = known {
+                known.clone_into(&mut part.name);
+            }
+            if let Some(loose) = loose {
+                let pinned = loose.pinned.clone();
+                if part.name == "Rock" {
+                    let ys = part.positions.iter().map(|p| p[1]);
+                    skirt = Some((piece.layer, ys.fold(f32::MIN, det::max)));
+                }
+                out.pinned.insert(part.name.clone(), pinned);
+            }
+            layers.push(piece.layer);
+            whole.parts.push(part);
+        }
+        if piece.slot == "haare" {
+            out.chains.insert("Haare".to_owned(), piece.chains);
+        }
+    }
+
+    // What is tucked into a skirt would come through at the belt, for cloth feels no other cloth.
+    if let Some((above, belt)) = skirt {
+        for (part, _) in (whole.parts[bare..].iter_mut().zip(layers)).filter(|(_, l)| *l < above) {
+            let shows = |&&t: &&[u32; 3]| {
+                (t.iter())
+                    .any(|&i| !(belt - 0.3..belt - 0.02).contains(&part.positions[i as usize][1]))
+            };
+            let triangles = part.indices.as_chunks::<3>().0.iter();
+            part.indices = triangles.filter(shows).flatten().copied().collect();
+        }
+    }
+
+    let body = whole.parts.iter_mut().find(|p| p.name == "Koerper");
+    let body = body.ok_or("the figure has no part `Koerper`")?;
+    let found = (body.positions.len(), body.indices.len() / 3);
+    if found != (figure.figure.points, figure.figure.triangles) {
+        return Err(format!(
+            "{BODY}: {found:?} points and triangles, its notes say otherwise"
+        ));
+    }
+    let shown = body.indices.as_chunks::<3>().0.iter().zip(&hidden);
+    body.indices = shown.filter(|(_, h)| !**h).flat_map(|(t, _)| *t).collect();
+    whole.rig = Some(rig);
+    Ok((whole, out))
+}

@@ -1,6 +1,6 @@
 # Figurenformat: Körper, Kleidung und Haare als getrennte Dateien
 
-Status: `knorke-figur/1`, mit dem Projekt Figure abgestimmt (2026-12-22). **Der Leser in Knorke ist noch nicht gebaut.** Bis dahin liest der Schießstand eine einzige `guard.glb` mit `stoff/1`-Begleitdatei.
+Status: `knorke-figur/1`, mit dem Projekt Figure abgestimmt (2026-12-22). Gelesen von `examples/shooting_range/wardrobe.rs` in `knorke-range`; im Beispiel `stroll` wechselt K das Outfit. Noch nicht gelesen: `colliders`, `fabric`, lose Teile außer Rock und Umhang, `chains` außer bei Haaren.
 
 ## Dateien
 
@@ -38,7 +38,7 @@ Abgestimmt mit Figure (2026-12-22), Wunsch von Manuel: Kleidung passt dicken, sc
 
 - `points`, `triangles`: Zahl der Punkte und Dreiecke des Teils `Koerper`.
 - `form`: beliebige Kennung der Körperform, etwa eine Prüfsumme der `POSITION`-Daten. Punkt- und Dreieckszahl allein reichen nicht: Sie bleiben gleich, wenn man am Regler die Figur breiter macht, das Kleid passt dann aber nicht mehr.
-- `colliders`: Kapseln im Raum ihres Gelenks; `a` = `b` ist eine Kugel.
+- `colliders`: Kapseln im Raum ihres Gelenks; `a` = `b` ist eine Kugel. Knorke misst sie vorerst selbst: Die gelieferten lagen genau auf dem Knochen und waren am Oberschenkel 7,6 statt 9 cm dick, die Beine stachen durch den Rock (2026-12-22).
 
 ## `<name>.json` eines Stücks
 
@@ -66,8 +66,8 @@ Abgestimmt mit Figure (2026-12-22), Wunsch von Manuel: Kleidung passt dicken, sc
 | Feld | Bedeutung |
 |---|---|
 | `figure` | muss zu `figur.json` passen. Andere Punkt- oder Dreieckszahl: `hides` gilt nicht, das Stück wird abgelehnt. Andere `form`: Warnung |
-| `slot` | `kopf`, `oben`, `unten`, `ganz`, `fuesse`, `haende`, `umhang`, `haare`. Je Platz ein Stück; `ganz` belegt `oben` und `unten` |
-| `layer` | 0 innen; höhere Schichten liegen darüber |
+| `slot` | `kopf`, `oben`, `unten`, `ganz`, `fuesse`, `haende`, `umhang`, `haare`, `brille`. Je Platz ein Stück; `ganz` belegt `oben` und `unten` |
+| `layer` | 0 innen; höhere Schichten liegen darüber. Was unter dem Bund eines losen Rocks steckt, zeichnet Knorke nicht |
 | `fits` | `alle`: der Editor passt das Stück jeder Körperform an; `fest`: starr, etwa Helm oder Brille. Knorke überliest es |
 | `license`, `source` | SPDX-Kürzel und Herkunft (Adresse, Autor). Pflicht, auch bei eigenen Stücken |
 | `hides` | verdeckte Dreiecke des Teils `Koerper` als `[erstes, Anzahl]`, in Index-Reihenfolge der `figur.glb`, aufsteigend. Am Rand des Stoffs etwa 1 cm Haut stehen lassen |
