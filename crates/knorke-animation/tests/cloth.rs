@@ -1,0 +1,210 @@
+//! Clothes: a curtain that hangs, a cloth over a ball, a sleeve that fits.
+
+use knorke_animation::{Binding, Capsule, Cloth, Fabric, Garment, Joint, Skeleton, Xform, skin};
+use knorke_math::{Quat, Vec3, det};
+
+const DOWN: Vec3 = Vec3::new(0.0, -9.81, 0.0);
+const STILL: Vec3 = Vec3::new(0.0, 0.0, 0.0);
+const FRAME: f32 = 1.0 / 60.0;
+
+fn skeleton() -> Skeleton {
+    let joint = |parent, y| Joint {
+        parent,
+        rest: Xform::at(Vec3::new(0.0, y, 0.0)),
+    };
+    Skeleton::new(vec![joint(None, 0.0), joint(Some(0), 0.5)]).unwrap()
+}
+
+/// Corners of a grid of `nu` by `nv` cells; `at` places a point from its cell.
+fn grid(nu: usize, nv: usize, at: impl Fn(usize, usize) -> Vec3) -> Vec<Vec3> {
+    let mut out = Vec::new();
+    for v in 0..nv {
+        for u in 0..nu {
+            let [a, b, c, d] =
+                [(u, v), (u + 1, v), (u + 1, v + 1), (u, v + 1)].map(|(u, v)| at(u, v));
+            out.extend([a, b, c, a, c, d]);
+        }
+    }
+    out
+}
+
+fn dress(corners: &[Vec3], freedom: impl Fn(Vec3) -> f32, capsules: Vec<Capsule>) -> Garment {
+    let free: Vec<f32> = corners.iter().map(|&p| freedom(p)).collect();
+    let bindings = vec![Binding::rigid(0); corners.len()];
+    Garment::new(
+        &skeleton(),
+        corners,
+        &bindings,
+        &free,
+        capsules,
+        Fabric::default(),
+    )
+    .unwrap()
+}
+
+fn run(cloth: &mut Cloth, g: &Garment, place: impl Fn(usize) -> Xform, frames: usize, wind: Vec3) {
+    for k in 0..frames {
+        cloth.step(g, &skeleton(), &[place(k); 2], FRAME, DOWN, wind);
+    }
+}
+
+fn places(cloth: &Cloth, g: &Garment) -> Vec<Vec3> {
+    cloth.corners(g).map(|(p, _)| p).collect()
+}
+
+/// A curtain of 60 by 100 cm, held along its upper edge.
+fn curtain() -> (Vec<Vec3>, Garment) {
+    let corners = grid(24, 40, |u, v| {
+        Vec3::new(0.025 * u as f32, 1.0 - 0.025 * v as f32, 0.0)
+    });
+    let g = dress(
+        &corners,
+        |p| if p.y > 0.999 { 0.0 } else { f32::INFINITY },
+        vec![],
+    );
+    (corners, g)
+}
+
+#[test]
+fn a_curtain_hangs_without_stretching_and_waves_in_the_wind() {
+    let (corners, g) = curtain();
+    assert_eq!(
+        g.point_count(),
+        25 * 41,
+        "corners at one place are one point"
+    );
+    let mut cloth = Cloth::default();
+    run(&mut cloth, &g, |_| Xform::IDENTITY, 240, STILL);
+    let at = places(&cloth, &g);
+    let low = at.iter().map(|p| p.y).fold(f32::MAX, det::min);
+    assert!((-0.02..0.005).contains(&low), "{low}");
+    // carried off and stopped it swings, and no thread grows by more than a few percent
+    let walk = |k: usize| Xform::at(Vec3::new(0.0, 0.0, 0.02 * k.min(60) as f32));
+    let (mut longest, mut behind) = (0.0_f32, 0.0_f32);
+    for k in 0..120 {
+        run(&mut cloth, &g, |_| walk(k), 1, STILL);
+        let at = places(&cloth, &g);
+        for (t, r) in at.as_chunks::<3>().0.iter().zip(corners.as_chunks::<3>().0) {
+            longest = det::max(longest, (t[1] - t[0]).length() / (r[1] - r[0]).length());
+        }
+        behind = det::max(behind, walk(k).translation.z - at.last().unwrap().z);
+    }
+    assert!(longest < 1.05 && behind > 0.05, "{longest} {behind}");
+
+    run(&mut cloth, &g, |_| walk(120), 120, Vec3::new(0.0, 0.0, 6.0));
+    assert!(places(&cloth, &g).last().unwrap().z > 1.3);
+}
+
+#[test]
+fn a_cloth_falls_over_a_ball_and_not_through_it() {
+    let ball = Capsule {
+        joint: 0,
+        a: Vec3::new(0.0, 0.5, 0.0),
+        b: Vec3::new(0.0, 0.5, 0.0),
+        radius: 0.2,
+    };
+    let corners = grid(32, 32, |u, v| {
+        Vec3::new(0.025 * u as f32 - 0.4, 0.75, 0.025 * v as f32 - 0.4)
+    });
+    let middle = |p: Vec3| p.x.abs() < 0.001 && p.z.abs() < 0.001;
+    let g = dress(
+        &corners,
+        |p| if middle(p) { 0.0 } else { f32::INFINITY },
+        vec![ball],
+    );
+    let mut cloth = Cloth::default();
+    for k in 0..240 {
+        // the ball moves about below it
+        let x = 0.3 * det::sin(k as f32 * 0.1);
+        run(
+            &mut cloth,
+            &g,
+            |_| Xform::at(Vec3::new(x, 0.0, 0.0)),
+            1,
+            STILL,
+        );
+        for (p, n) in cloth.corners(&g) {
+            let off = (p - Vec3::new(x, 0.5, 0.0)).length();
+            assert!(off > 0.205, "{k}: {off}");
+            assert!((n.length() - 1.0).abs() < 1e-3);
+        }
+    }
+    // it hangs down around the ball
+    let low = places(&cloth, &g)
+        .iter()
+        .map(|p| p.y)
+        .fold(f32::MAX, det::min);
+    assert!(low < 0.55, "{low}");
+}
+
+/// A sleeve around two joints, 6 cm wide, bent by a right angle at the elbow.
+#[test]
+fn freedom_is_how_far_a_sleeve_leaves_the_arm() {
+    let corners = grid(16, 30, |u, v| {
+        let (s, c) = det::sin_cos((u % 16) as f32 / 16.0 * core::f32::consts::TAU);
+        Vec3::new(0.06 * c, 1.0 - v as f32 / 30.0, 0.06 * s)
+    });
+    let bindings: Vec<_> = corners
+        .iter()
+        .map(|p| Binding::between(0, 1, ((p.y - 0.4) / 0.2).clamp(0.0, 1.0)))
+        .collect();
+    let skeleton = skeleton();
+    let bend = Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), 1.5);
+    let mut palette = vec![Xform::IDENTITY, Xform::new(Vec3::new(0.0, 0.5, 0.0), bend)];
+    skeleton.palette(&mut palette);
+    let mut body = Vec::new();
+    skin(&corners, &bindings, &palette, &mut body);
+    for free in [0.0, 0.01, 0.04] {
+        let freedom: Vec<_> = corners
+            .iter()
+            .map(|p| if p.y > 0.999 { 0.0 } else { free })
+            .collect();
+        let fabric = Fabric::default();
+        let g = Garment::new(&skeleton, &corners, &bindings, &freedom, vec![], fabric).unwrap();
+        let mut cloth = Cloth::default();
+        for _ in 0..60 {
+            cloth.step(&g, &skeleton, &palette, FRAME, DOWN, STILL);
+        }
+        let away = places(&cloth, &g)
+            .iter()
+            .zip(&body)
+            .map(|(a, b)| (*a - *b).length())
+            .fold(0.0, det::max);
+        assert!(away <= free + 1e-4, "{free}: {away}");
+        assert!(away >= free * 0.3, "{free}: {away} is no life");
+    }
+}
+
+#[test]
+fn a_figure_put_elsewhere_and_a_pause_do_no_harm() {
+    let (corners, g) = curtain();
+    let mut cloth = Cloth::default();
+    run(&mut cloth, &g, |_| Xform::IDENTITY, 10, STILL);
+    let far = Xform::at(Vec3::new(40.0, 0.0, 0.0));
+    cloth.step(&g, &skeleton(), &[far; 2], 0.0, DOWN, STILL);
+    let at = places(&cloth, &g);
+    let same = |(a, b): (&Vec3, &Vec3)| (*a - *b - far.translation).length() < 1e-4;
+    assert!(at.iter().zip(&corners).all(same), "hangs as modelled");
+    cloth.step(&g, &skeleton(), &[far; 2], 5.0, DOWN, STILL);
+    assert!(
+        places(&cloth, &g)
+            .iter()
+            .all(|p| (p.x - 40.3).abs() < 0.5 && p.y > -0.1)
+    );
+}
+
+#[test]
+fn what_is_no_garment_says_so() {
+    let corners = grid(1, 1, |u, v| Vec3::new(u as f32, v as f32, 0.0));
+    let make = |joint, freedom: &[f32]| {
+        let bindings = [Binding::rigid(joint); 6];
+        let fabric = Fabric::default();
+        let g = Garment::new(&skeleton(), &corners, &bindings, freedom, vec![], fabric);
+        g.map_err(|e| e.code.as_str().to_owned()).err()
+    };
+    let no = Some("knorke.animation.garment".to_owned());
+    assert_eq!(make(0, &[0.0; 6]), None);
+    assert_eq!(make(0, &[1.0; 6]), no, "nothing holds it");
+    assert_eq!(make(7, &[0.0; 6]), no);
+    assert_eq!(make(0, &[0.0; 5]), no);
+}

@@ -5,7 +5,7 @@
 //! for the [`Skeleton::palette`] and hands it to a renderer that bends the body itself
 //! (`knorke_scene3d::Mesh::set_pose`), or moves its own points on the CPU with [`skin`].
 //!
-//! [`Swing`] lets hair and skirts lag behind the clips.
+//! [`Swing`] lets hair and strips lag behind the clips, [`Cloth`] dresses the figure.
 //!
 //! All positions are in one space, the model space of the figure (ADR 0032). The maths uses
 //! `knorke_math::det`, so a pose is the same on every platform and may feed the simulation.
@@ -16,8 +16,10 @@
 use knorke_math::{Quat, Vec3};
 use knorke_types::{Diagnostic, DiagnosticCode, by_fields};
 
+mod cloth;
 mod swing;
 
+pub use cloth::{Cloth, Fabric, Garment};
 pub use swing::{Capsule, Chain, Swing};
 
 /// A rigid motion: rotate, then move.
@@ -143,6 +145,11 @@ impl Skeleton {
     /// The joints.
     pub fn joints(&self) -> &[Joint] {
         &self.joints
+    }
+
+    /// Where joint `joint` is in model space in the rest pose.
+    pub(crate) fn rest(&self, joint: u16) -> Xform {
+        self.inverse_rest[usize::from(joint)].inverse()
     }
 
     /// Fills `pose` with the rest pose: one entry per joint, relative to its parent.
@@ -313,7 +320,7 @@ impl Animator {
     }
 }
 
-/// The joints one point hangs on. Weights should add up to 1; a weight of 0 ends the list.
+/// The joints one point hangs on. Weights should add up to 1; a weight of 0 uses no joint.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Binding {
     /// Up to four joints.
@@ -340,8 +347,9 @@ impl Binding {
     }
 }
 
-/// Moves `points` of the rest pose with their joints (linear blend skinning) into `out`,
-/// which is cleared first. `palette` comes from [`Skeleton::palette`].
+/// Moves `points` of the rest pose with their joints into `out`, which is cleared first.
+/// `palette` comes from [`Skeleton::palette`]. Joints blend as dual quaternions (Kavan et al.
+/// 2007), as the GPU renderer bends a body, so clothes made here fit it.
 ///
 /// # Panics
 /// If `points` and `bindings` differ in length or a binding names a joint outside `palette`.
@@ -349,13 +357,31 @@ pub fn skin(points: &[Vec3], bindings: &[Binding], palette: &[Xform], out: &mut 
     assert_eq!(points.len(), bindings.len(), "one binding per point");
     out.clear();
     out.extend(points.iter().zip(bindings).map(|(&p, b)| {
-        let mut sum = Vec3::new(0.0, 0.0, 0.0);
+        let first = palette[usize::from(b.joints[0])].rotation;
+        let (mut turn, mut dual) = ([0.0; 4], [0.0; 4]);
         for (&joint, &weight) in b.joints.iter().zip(&b.weights) {
             if weight == 0.0 {
-                break;
+                continue;
             }
-            sum += palette[usize::from(joint)].apply(p) * weight;
+            let Xform {
+                translation: t,
+                rotation: q,
+            } = palette[usize::from(joint)];
+            // q and -q are the same turn: all on the side of the first
+            let w = if q.dot(first) < 0.0 { -weight } else { weight };
+            let d = Quat::from_xyzw(t.x, t.y, t.z, 0.0) * q;
+            for (sum, v) in turn.iter_mut().zip([q.x, q.y, q.z, q.w]) {
+                *sum += v * w;
+            }
+            for (sum, v) in dual.iter_mut().zip([d.x, d.y, d.z, d.w]) {
+                *sum += v * w;
+            }
         }
-        sum
+        let [x, y, z, w] = turn;
+        let turn = Quat::from_xyzw(x, y, z, w);
+        let square = turn.dot(turn);
+        let [x, y, z, w] = dual;
+        let moved = Quat::from_xyzw(x, y, z, w) * turn.conjugate();
+        turn.normalize().rotate(p) + moved.xyz() * (1.0 / square)
     }));
 }

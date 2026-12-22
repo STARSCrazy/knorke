@@ -18,11 +18,11 @@ use crate::{Skeleton, Xform, code};
 /// Longest step in seconds; a frame takes as many as it needs.
 const STEP: f32 = 1.0 / 120.0;
 /// A frame that took longer moves the chains only this far.
-const LONGEST: f32 = 0.1;
+pub(crate) const LONGEST: f32 = 0.1;
 /// Rounds of links, capsules and lengths in a step.
 const ROUNDS: usize = 3;
 /// A chain whose root jumps further than this in one frame starts anew.
-const JUMP: f32 = 1.0;
+pub(crate) const JUMP: f32 = 1.0;
 /// How much farther than modelled two linked chains may part, and how close they may come.
 const LINK: (f32, f32) = (0.5, 1.15);
 
@@ -99,7 +99,7 @@ fn arc(a: Vec3, b: Vec3) -> Quat {
     Quat::from_xyzw(axis.x, axis.y, axis.z, w).normalize()
 }
 
-fn nearest(p: Vec3, [a, b]: [Vec3; 2]) -> Vec3 {
+pub(crate) fn nearest(p: Vec3, [a, b]: [Vec3; 2]) -> Vec3 {
     let along = b - a;
     let len = along.length_squared();
     if len <= 0.0 {
@@ -108,7 +108,7 @@ fn nearest(p: Vec3, [a, b]: [Vec3; 2]) -> Vec3 {
     a + along * ((p - a).dot(along) / len).clamp(0.0, 1.0)
 }
 
-fn mix([a, b]: [Vec3; 2], t: f32) -> Vec3 {
+pub(crate) fn mix([a, b]: [Vec3; 2], t: f32) -> Vec3 {
     a + (b - a) * t
 }
 

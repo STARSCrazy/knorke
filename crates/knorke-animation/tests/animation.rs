@@ -114,7 +114,13 @@ fn a_point_between_two_joints_goes_half_the_way() {
         &pose,
         &mut out,
     );
-    assert!(near(out[0], Vec3::new(1.5, 0.5, 0.0)), "{:?}", out[0]);
+    // half the turn at full length, not the middle of both places
+    let half = core::f32::consts::FRAC_1_SQRT_2;
+    assert!(
+        near(out[0], Vec3::new(1.0 + half, half, 0.0)),
+        "{:?}",
+        out[0]
+    );
 }
 
 #[test]
