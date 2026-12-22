@@ -540,6 +540,17 @@ impl Cloth {
         }
     }
 
+    /// The place on it nearest to `p` and outward there, for a `p` less than `deep` inside or
+    /// outside.
+    pub(crate) fn under(&self, p: Vec3, deep: f32) -> Option<(Vec3, Vec3)> {
+        let places = self.points.iter().zip(&self.normals);
+        let far = |at: Vec3| (at - p).length_squared();
+        let (&at, &n) = places.min_by(|a, b| far(*a.0).total_cmp(&far(*b.0)))?;
+        let up = (p - at).dot(n);
+        let beside = (p - at - n * up).length_squared();
+        (up.abs() < deep && beside < BESIDE * BESIDE).then_some((at, n))
+    }
+
     /// Collects which points lie over another piece, and where.
     fn look_below(&mut self, g: &Garment, below: &[Self]) {
         self.over.clear();

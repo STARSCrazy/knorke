@@ -1,7 +1,8 @@
 //! Clothes: a curtain that hangs, a cloth over a ball, a sleeve that fits.
 
 use knorke_animation::{
-    Around, Binding, Block, Capsule, Cloth, Fabric, Garment, Joint, Skeleton, Tight, Xform, skin,
+    Around, Binding, Block, Capsule, Chain, Cloth, Fabric, Garment, Joint, Skeleton, Swing, Tight,
+    Xform, skin,
 };
 use knorke_math::{Quat, Vec3, det};
 
@@ -435,6 +436,49 @@ fn a_cloth_stays_over_what_is_tight() {
     };
     let (with, without) = (lowest(true), lowest(false));
     assert!(with > 0.0 && without < -0.1, "{with} {without}");
+}
+
+#[test]
+fn hair_falls_over_a_cloak() {
+    // a plait in front of a sheet that hangs still, blown against it
+    let joints = (0..5).map(|k| Joint {
+        parent: (k as u16).checked_sub(1),
+        rest: Xform::at(match k {
+            0 => Vec3::new(0.3, 1.0, 0.02),
+            _ => Vec3::new(0.0, -0.1, 0.0),
+        }),
+    });
+    let head = Skeleton::new(joints.collect()).unwrap();
+    let chain = Chain {
+        joints: vec![0, 1, 2, 3, 4],
+        link: None,
+        stiffness: 1.0,
+        damping: 2.0,
+        air: 1.0,
+    };
+    let sheet = grid(24, 40, |u, v| {
+        Vec3::new(0.025 * u as f32, 1.0 - 0.025 * v as f32, 0.0)
+    });
+    let sheet = Tight::new(&sheet, &vec![Binding::rigid(0); sheet.len()]);
+    let mut cloak = Cloth::default();
+    cloak.lie(&sheet, &[Xform::IDENTITY]);
+    let lowest = |cloths: &[Cloth]| {
+        let mut swing = Swing::new(&head, vec![chain.clone()], vec![], 0.01).unwrap();
+        let (mut low, mut pose) = (f32::MAX, Vec::new());
+        for _ in 0..240 {
+            head.rest_pose(&mut pose);
+            let wind = air(Vec3::new(0.0, 0.0, -5.0));
+            swing.step_over(&head, &mut pose, Xform::IDENTITY, FRAME, &wind, cloths);
+            let mut at = Xform::IDENTITY;
+            for x in &pose {
+                at = at.then(*x);
+                low = det::min(low, at.translation.z);
+            }
+        }
+        low
+    };
+    let (with, without) = (lowest(core::slice::from_ref(&cloak)), lowest(&[]));
+    assert!(with > 0.0 && without < -0.03, "{with} {without}");
 }
 
 #[test]

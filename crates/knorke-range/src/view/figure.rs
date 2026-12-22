@@ -689,13 +689,14 @@ impl Figure {
             let (skeleton, pose) = (&self.skeleton, &mut self.pose);
             (wear.tumble).step(limbs, skeleton, pose, place, seconds, &around, limp);
         }
-        if let Some(swing) = &mut wear.swing {
-            swing.step(&self.skeleton, &mut self.pose, place, seconds, &around);
-        }
-        self.skeleton.palette(&mut self.pose);
-        for joint in &mut self.pose {
-            *joint = place.then(*joint);
-        }
+        let palette = |pose: &mut Vec<Xform>| {
+            self.skeleton.palette(pose);
+            for joint in pose {
+                *joint = place.then(*joint);
+            }
+        };
+        self.scratch.clone_from(&self.pose);
+        palette(&mut self.pose);
         wear.cloths[0].lie(&self.tight, &self.pose);
         for (i, part) in self.parts.iter().enumerate() {
             // what comes later in the list is worn over what comes before
@@ -717,6 +718,13 @@ impl Figure {
                     &below[usize::from(!over)..],
                 );
             }
+        }
+        // the hair last: it falls over the clothes
+        if let Some(swing) = &mut wear.swing {
+            let (skeleton, pose) = (&self.skeleton, &mut self.scratch);
+            swing.step_over(skeleton, pose, place, seconds, &around, &wear.cloths[1..]);
+            palette(pose);
+            core::mem::swap(&mut self.pose, &mut self.scratch);
         }
         for (part, skin) in self.parts.iter().zip(&mut wear.skins) {
             if let (Shape::Face(morph, _), false) = (&part.shape, stiff) {

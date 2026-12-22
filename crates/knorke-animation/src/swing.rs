@@ -13,7 +13,7 @@
 use knorke_math::{Quat, Vec3, Vec3Ext, det};
 use knorke_types::Diagnostic;
 
-use crate::{Skeleton, Xform, code};
+use crate::{Cloth, Skeleton, Xform, code};
 
 /// Longest step in seconds; a frame takes as many as it needs.
 const STEP: f32 = 1.0 / 120.0;
@@ -23,6 +23,8 @@ pub(crate) const LONGEST: f32 = 0.1;
 const ROUNDS: usize = 3;
 /// A chain whose root jumps further than this in one frame starts anew.
 pub(crate) const JUMP: f32 = 1.0;
+/// How far under a piece of cloth a strip still comes out again.
+const SUNK: f32 = 0.15;
 /// How much farther than modelled two linked chains may part, and how close they may come.
 const LINK: (f32, f32) = (0.5, 1.15);
 
@@ -133,6 +135,8 @@ struct Point {
     length: f32,
     /// To the point beside it on the linked chain.
     link: Option<(u32, f32)>,
+    /// The nearest place on the cloth it lies on, and outward there.
+    cloth: Option<(Vec3, Vec3)>,
 }
 
 /// The moving state of the chains of one figure.
@@ -235,6 +239,7 @@ impl Swing {
                 target: [Vec3::default(); 2],
                 length: 0.0,
                 link: None,
+                cloth: None,
             };
             swing
                 .points
@@ -319,6 +324,23 @@ impl Swing {
         dt: f32,
         around: &Around<'_>,
     ) {
+        self.step_over(skeleton, pose, place, dt, around, &[]);
+    }
+
+    /// [`Swing::step`] over `cloths`, which have to be stepped before it: hair falls over a
+    /// cloak and does not hang in it.
+    ///
+    /// # Panics
+    /// If `pose` has not one entry per joint of the skeleton the chains were made for.
+    pub fn step_over(
+        &mut self,
+        skeleton: &Skeleton,
+        pose: &mut [Xform],
+        place: Xform,
+        dt: f32,
+        around: &Around<'_>,
+        cloths: &[Cloth],
+    ) {
         assert_eq!(pose.len(), skeleton.joints().len(), "one entry per joint");
         self.aim(skeleton, pose, place);
         let jumped = |&f: &u32| {
@@ -334,6 +356,11 @@ impl Swing {
             for e in &mut self.ends {
                 e[0] = e[1];
             }
+        }
+        for p in &mut self.points {
+            // the cloth has moved on with the body, the strip not yet
+            let pos = p.pos + p.target[1] - p.target[0];
+            p.cloth = cloths.iter().rev().find_map(|c| c.under(pos, SUNK));
         }
         let dt = dt.clamp(0.0, LONGEST);
         let steps = (dt / STEP).ceil();
@@ -396,6 +423,11 @@ impl Swing {
                         if len < gap && len > 1e-6 {
                             pos = on + off * (gap / len);
                         }
+                    }
+                    let p = &self.points[k];
+                    if let Some((at, n)) = p.cloth {
+                        let at = at + (p.target[0] - p.target[1]) * (1.0 - t);
+                        pos += n * det::max(self.radius - (pos - at).dot(n), 0.0);
                     }
                     for block in blocks {
                         if let Some((n, deep)) = block.out(pos, self.radius) {
