@@ -721,6 +721,7 @@ fn add_lights(scene: &mut Scene3d) {
         flicker,
         seed,
         shadows: false,
+        cone: None,
     };
     let gone = l.create(torch([0.0; 3], Srgba8::WHITE, 1.0, 1.0, 0.0, 0));
     assert!(l.destroy(gone));

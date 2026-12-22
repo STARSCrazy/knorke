@@ -1,8 +1,8 @@
 //! One frame of the shooting range as files, without a window: the picture, every `Inspect`
-//! view, the sun's shadow map and the map of the ambient occlusion, and the frame's counters on
+//! view, the shadow maps and the map of the ambient occlusion, and the frame's counters on
 //! the console. For agents and people who look for a mistake in the picture.
 //!
-//! `cargo run -p knorke-range --features view,sdl-build-static --example yard_pictures -- <folder> [x z yaw pitch]`
+//! `cargo run -p knorke-range --features view,sdl-build-static --example yard_pictures -- <folder> [night] [flashlight] [x z yaw pitch]`
 //!
 //! Needs a Vulkan device and the packs of `cargo xtask shaders`.
 
@@ -66,8 +66,12 @@ fn shot<'d>(
 }
 
 fn main() -> Result<(), String> {
-    let mut args = std::env::args().skip(1);
-    let folder = args.next().ok_or("usage: <folder> [x z yaw pitch]")?;
+    let mut args = std::env::args().skip(1).peekable();
+    let folder = args
+        .next()
+        .ok_or("usage: <folder> [night] [flashlight] [x z yaw pitch]")?;
+    let night = args.next_if_eq("night").is_some();
+    let flashlight = args.next_if_eq("flashlight").is_some();
     let place = args
         .map(|a| a.parse::<f32>().map_err(|e| format!("{a}: {e}")))
         .collect::<Result<Vec<_>, _>>()?;
@@ -95,6 +99,7 @@ fn main() -> Result<(), String> {
         None,
     );
     let mut view = View::new(gpu, packs).map_err(|d| d.message)?;
+    (view.night, view.flashlight) = (night, flashlight);
     // a few frames first, so the yard's detail has streamed in
     let picture = shot(gpu, &mut view, &target, &sim, 60)?;
     save(&folder.join("picture.png"), W, H, &picture)?;
@@ -109,7 +114,13 @@ fn main() -> Result<(), String> {
             .collect();
         save(&folder.join("occlusion.png"), W, H, &grey)?;
     }
-    if let Some(map) = view.renderer().map(Map::SunShadow) {
+    for (which, name) in [
+        (Map::SunShadow, "sun_shadow.png"),
+        (Map::PointShadows, "lamp_shadow.png"),
+    ] {
+        let Some(map) = view.renderer().map(which) else {
+            continue;
+        };
         let (w, h) = (map.width(), map.height());
         let bytes = read_texture(gpu, map);
         let depth: Vec<f32> = bytes
@@ -135,7 +146,7 @@ fn main() -> Result<(), String> {
                 }; 3]
             })
             .collect();
-        save(&folder.join("sun_shadow.png"), w, h, &grey)?;
+        save(&folder.join(name), w, h, &grey)?;
     }
     for (i, name) in Inspect::ALL
         .into_iter()

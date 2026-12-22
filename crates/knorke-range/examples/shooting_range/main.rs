@@ -1,5 +1,5 @@
 //! The shooting range in a window. Walk with WASD, look with the mouse, shoot with the left
-//! button. The first shot wakes the guards, who shoot back. R starts over, Escape closes the
+//! button; F switches the flashlight, N day and night. The first shot wakes the guards, who shoot back. R starts over, Escape closes the
 //! window. F1 goes through the views of `Inspect` (depth, normals, light, texture levels) and
 //! back to the picture, F2 holds the detail of the yard as picked from here, and lets it go.
 //!
@@ -83,7 +83,9 @@ fn main() -> Result<(), String> {
         None => None,
     };
     let host = Host::new(&HostConfig {
-        title: "Knorke | Schießstand | WASD, Maus, R = neu, Esc = Ende".into(),
+        title:
+            "Knorke | Schießstand | WASD, Maus, F = Taschenlampe, N = Nacht, R = neu, Esc = Ende"
+                .into(),
         shader_packs: pack_specs()?,
         ..HostConfig::default()
     })
@@ -111,6 +113,10 @@ fn main() -> Result<(), String> {
                     view.inspect = Inspect::ALL.get(next).copied();
                 } else if button == Button::Key(Scancode::F2) {
                     view.hold_detail = !view.hold_detail;
+                } else if button == Button::Key(Scancode::F) {
+                    view.flashlight = !view.flashlight;
+                } else if button == Button::Key(Scancode::N) {
+                    view.night = !view.night;
                 }
             }
             input.apply(event);

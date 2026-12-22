@@ -40,6 +40,8 @@ cbuffer Light : register(b1, space3)
     float4 ProbeMin;     // lower corner of the box its pictures lie on; w: texels a side of a face on level 0
     float4 ProbeMax;     // upper corner (not above the lower one: no box); w: levels
     float4 Points[2 * MAX_LIGHTS]; // per light: position, radius; colour times flickered strength, cube atlas row + 1
+    float4 Cones[3 * MAX_LIGHTS];  // per light its cone (ConeShape): axis, scale (0 = none); map x axis, offset; map
+                                   // y axis, atlas column
 };
 
 // The sun shadow map (R32F, linear depth along SunDir), read with Load only.
@@ -107,15 +109,23 @@ float SunTap(float3 pos, float3 centre, float lateral, float bias)
 // knorke-lighting shadow.rs lookup_cube_tap: the face by the largest axis of world - light (cube_face, ties to x,
 // then y), the point in its light space with the exact axis swaps of cube_light, then as SunTap on atlas row `row`;
 // the centre's depth along the tap's face axis (cube_depth).
-float CubeTap(float3 world, float3 centre, float3 light, float lateral, float bias, uint row)
+// Light `lamp` with a cone has one map instead, along the cone's axis, in a cell of the row.
+float CubeTap(float3 world, float3 centre, float3 light, float lateral, float bias, uint lamp)
 {
     precise float3 d = world - light;
+    uint row = uint(Points[2u * lamp + 1u].w) - 1u;
+    float4 axis = Cones[3u * lamp];
+    float4 up = Cones[3u * lamp + 2u];
+    bool cone = axis.w != 0.0;
     float ax = abs(d.x);
     float ay = abs(d.y);
     float az = abs(d.z);
     uint face;
     float3 l;
-    if (ax >= ay && ax >= az) {
+    if (cone) {
+        face = uint(up.w);
+        l = float3(Dot3(d, Cones[3u * lamp + 1u].xyz), Dot3(d, up.xyz), Dot3(d, axis.xyz));
+    } else if (ax >= ay && ax >= az) {
         face = d.x >= 0.0 ? 0u : 1u;
         l = d.x >= 0.0 ? float3(-d.z, d.y, d.x) : float3(d.z, d.y, -d.x);
     } else if (ay >= az) {
@@ -141,7 +151,8 @@ float CubeTap(float3 world, float3 centre, float3 light, float lateral, float bi
     if (lateral > 0.0) {
         precise float3 c = centre - light;
         float depth = face < 2u ? c.x : (face < 4u ? c.y : c.z);
-        z = min(l.z, (face & 1u) != 0u ? -depth : depth);
+        depth = (face & 1u) != 0u ? -depth : depth;
+        z = min(l.z, cone ? Dot3(c, axis.xyz) : depth);
     }
     precise float behind = z - bias - TAP_CONE * lateral;
     return behind > blocker ? 0.0 : 1.0;
@@ -162,14 +173,14 @@ float3 Normalized(float3 v)
     return n;
 }
 
-// One tap of the soft pattern: the sun map (cube false) or the cube of the point light at `light` in atlas row `row`,
+// One tap of the soft pattern: the sun map (cube false) or the maps of point light `lamp` at `light`,
 // with the normal offset `off` on tap and centre (soft_point).
-float Tap(bool cube, float3 p, float3 centre, float lateral, float bias, float3 light, float3 off, uint row)
+float Tap(bool cube, float3 p, float3 centre, float lateral, float bias, float3 light, float3 off, uint lamp)
 {
     if (cube) {
         precise float3 q = p + off;
         precise float3 c = centre + off;
-        return CubeTap(q, c, light, lateral, bias, row);
+        return CubeTap(q, c, light, lateral, bias, lamp);
     }
     return SunTap(p, centre, lateral, bias);
 }
@@ -179,11 +190,11 @@ float Tap(bool cube, float3 p, float3 centre, float lateral, float bias, float3 
 // centre and corners first, all equal = no edge. The lit fraction in thirds, the screen dither picks between the two
 // neighbouring steps.
 float SoftShadow(float3 pos, float3 n, float3 f, float3 right, float3 up, float soft, float dither, bool cube,
-                 float bias, float3 light, float3 off, uint row)
+                 float bias, float3 light, float3 off, uint lamp)
 {
     precise float nf = Dot3(n, f);
     precise float h = soft * 0.5;
-    float centre = Tap(cube, pos, pos, 0.0, bias, light, off, row);
+    float centre = Tap(cube, pos, pos, 0.0, bias, light, off, lamp);
     float cone = centre > 0.0 ? h : 0.0;
     // (a, b) of the taps: corners, then edges; sqrt(a^2 + b^2) as the CPU's correctly rounded square root
     static const float2 kTaps[8] = { float2(-1.0, -1.0), float2(1.0, -1.0), float2(-1.0, 1.0), float2(1.0, 1.0),
@@ -205,7 +216,7 @@ float SoftShadow(float3 pos, float3 n, float3 f, float3 right, float3 up, float 
         }
         precise float3 p = pos + d + f * t;
         precise float lateral = (k < 4u ? 1.41421356 : 1.0) * cone;
-        sum += Tap(cube, p, pos, lateral, bias, light, off, row);
+        sum += Tap(cube, p, pos, lateral, bias, light, off, lamp);
     }
     precise float v = sum / 3.0;
     float step = floor(v);
@@ -242,36 +253,40 @@ float SunShadow(float4 position, float3 pos, float3 n, float ndl)
 float PointShadow(uint k, float4 position, float3 pos, float3 n, float4 normal, float2 axis, float3 lp, float d,
                   float ndl)
 {
-    float row = Points[2u * k + 1u].w;
-    if (row == 0.0) {
+    if (Points[2u * k + 1u].w == 0.0) {
         return 1.0;
     }
-    uint r = uint(row) - 1u;
+    // how wide the light's map is against a cube face
+    float wide = 1.0;
+    if (Cones[3u * k].w != 0.0) {
+        float3 right = Cones[3u * k + 1u].xyz;
+        wide = 1.0 / max(sqrt(Dot3(right, right)), 1e-6);
+    }
     if (normal.w != 0.0) {
         precise float3 q = float3(axis.x, pos.y, axis.y);
         precise float3 to = lp - q;
         precise float3 h = float3(to.x, 0.0, to.z);
         precise float hl = sqrt(Dot3(h, h));
         precise float3 hn = hl > 1e-6 ? h * (1.0 / hl) : float3(0.0, 0.0, 0.0);
-        precise float texel = 2.0 * sqrt(Dot3(to, to)) / Shadow.w;
+        precise float texel = 2.0 * sqrt(Dot3(to, to)) / Shadow.w * wide;
         precise float3 p = q + hn * (1.5 * texel);
-        return CubeTap(p, p, lp, 0.0, SlopeBias(1.0), r);
+        return CubeTap(p, p, lp, 0.0, SlopeBias(1.0), k);
     }
     float soft = asfloat(Counts.z);
     if (soft > 0.0) {
         // soft_point: the pattern across the direction from the light, the normal offset on every tap
-        precise float k3 = 3.0 * d / Shadow.w;
+        precise float k3 = 3.0 * d / Shadow.w * wide;
         precise float3 off = n * k3;
         precise float3 fwd = pos - lp;
         float3 f = Normalized(fwd);
         float3 ref = abs(f.y) > 0.99 ? float3(0.0, 0.0, 1.0) : float3(0.0, 1.0, 0.0);
         float3 right = Normalized(Cross3(ref, f));
         float3 up = Cross3(f, right);
-        return SoftShadow(pos, n, f, right, up, soft, DitherAt(position), true, SlopeBias(ndl), lp, off, r);
+        return SoftShadow(pos, n, f, right, up, soft, DitherAt(position), true, SlopeBias(ndl), lp, off, k);
     }
-    precise float texel = 2.0 * d / Shadow.w;
+    precise float texel = 2.0 * d / Shadow.w * wide;
     precise float3 p = pos + n * (1.5 * texel);
-    return CubeTap(p, p, lp, 0.0, SlopeBias(ndl), r);
+    return CubeTap(p, p, lp, 0.0, SlopeBias(ndl), k);
 }
 
 // knorke_scene3d::light::falloff: (1 - (d/r)^2)^2 inside the radius, 0 outside.
@@ -282,6 +297,20 @@ float Falloff(float d, float r)
     }
     precise float q = d / r;
     precise float t = 1.0 - q * q;
+    precise float f = t * t;
+    return f;
+}
+
+// knorke_scene3d::light ConeShape::factor: the share of light k that its cone lets through towards a point `d` away; `to`
+// leads from the point to the light. 1 without a cone.
+float ConeFactor(uint k, float3 to, float d)
+{
+    float4 axis = Cones[3u * k];
+    if (axis.w == 0.0) {
+        return 1.0;
+    }
+    precise float c = -Dot3(axis.xyz, to) / d;
+    precise float t = saturate(c * axis.w + Cones[3u * k + 1u].w);
     precise float f = t * t;
     return f;
 }
@@ -556,6 +585,10 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
         precise float d = sqrt(dd);
         float fall = Falloff(d, p.w);
         if (fall <= 0.0 || d <= 0.0) {
+            continue;
+        }
+        fall *= ConeFactor(k, to, d);
+        if (fall <= 0.0) {
             continue;
         }
         precise float ndl = normal.w != 0.0 ? 1.0 : Dot3(n, to) / d;

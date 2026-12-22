@@ -45,8 +45,86 @@ pub struct PointLight {
     pub flicker: f32,
     /// Seed of the flicker noise.
     pub seed: u32,
-    /// Cast shadows (six cube shadow maps).
+    /// Cast shadows (six cube shadow maps, one map for a cone).
     pub shadows: bool,
+    /// Lights only inside this cone (flashlight, spotlight); `None` = all around. Only the GPU
+    /// renderer knows it: the CPU light is frozen (ADR 0014) and shines all around.
+    pub cone: Option<Cone>,
+}
+
+/// The cone a [`PointLight`] is narrowed to. Angles are measured from the middle to the edge,
+/// in degrees.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cone {
+    /// Direction the light travels (need not be normalized); zero = no light.
+    pub dir: Vec3,
+    /// Full light up to this angle, at most `outer`.
+    pub inner: f32,
+    /// No light from this angle on, 1 to [`MAX_CONE`].
+    pub outer: f32,
+}
+
+/// Largest [`Cone::outer`]. The wider the cone, the coarser its one shadow map: at 45 degrees it
+/// is as fine as a cube face, at 70 a third of that, and beyond it falls apart.
+pub const MAX_CONE: f32 = 70.0;
+
+/// A [`Cone`] as the renderer computes with it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ConeShape {
+    /// Unit direction the light travels.
+    pub axis: Vec3,
+    /// Axes of its shadow map, each `1 / tan` of the map's half angle long: a point `p` from
+    /// the light lies on the map at `(p.right, p.up) / p.axis` within -1..1.
+    pub right: Vec3,
+    /// See `right`.
+    pub up: Vec3,
+    /// The edge: `cos * scale + offset`, clamped to 0..1 and squared, is the share of the light.
+    pub scale: f32,
+    /// See `scale`.
+    pub offset: f32,
+}
+
+impl Cone {
+    /// The cone with its angles brought into range.
+    pub fn shape(&self) -> ConeShape {
+        // written so that NaN falls to the lower limit
+        let within = |v: f32, lo: f32, hi: f32| if v > lo { v.clamp(lo, hi) } else { lo };
+        let outer = within(self.outer, 1.0, MAX_CONE);
+        let inner = within(self.inner, 0.0, outer);
+        let (sin, cos) = knorke_math::det::sin_cos(outer.to_radians());
+        let (_, full) = knorke_math::det::sin_cos(inner.to_radians());
+        let axis = self.dir.normalized();
+        let (right, up) = light_basis(axis);
+        // a little wider than the light, for soft edges and the offset along the normal
+        let tan = sin / cos * 1.05 + 0.02;
+        let scale = 1.0 / knorke_math::det::max(full - cos, 1e-4);
+        ConeShape {
+            axis,
+            right: right * (1.0 / tan),
+            up: up * (1.0 / tan),
+            scale,
+            offset: -cos * scale,
+        }
+    }
+}
+
+impl ConeShape {
+    /// Share of the light, 0..1, that reaches a point; `to` leads from it to the light, `d` is
+    /// its length. At the light itself all of it.
+    pub fn factor(&self, to: Vec3, d: f32) -> f32 {
+        if !(d > 0.0) {
+            return 1.0;
+        }
+        let cos = -self.axis.dot(to) / d;
+        let t = (cos * self.scale + self.offset).clamp(0.0, 1.0);
+        t * t
+    }
+
+    /// Tangent of the shadow map's half angle (1 = as wide as a cube face).
+    pub fn map_tan(&self) -> f32 {
+        let l = self.right.length();
+        if l > 0.0 { 1.0 / l } else { 1.0 }
+    }
 }
 
 /// sRGB colour decoded to linear 0..1 per channel (table, ADR 0013 §6) times strength (may
@@ -413,6 +491,49 @@ mod tests {
     use super::*;
 
     #[test]
+    fn cone_fades_from_inner_to_outer() {
+        let cone = Cone {
+            dir: Vec3::new(0.0, 0.0, 3.0),
+            inner: 10.0,
+            outer: 30.0,
+        };
+        let s = cone.shape();
+        // the light at the origin, a point three units away at `deg` from the middle
+        let at = |s: &ConeShape, deg: f32| {
+            let (sin, cos) = knorke_math::det::sin_cos(deg.to_radians());
+            s.factor(Vec3::new(-3.0 * sin, 0.0, -3.0 * cos), 3.0)
+        };
+        assert_eq!((at(&s, 0.0), at(&s, 9.9)), (1.0, 1.0));
+        assert_eq!((at(&s, 30.1), at(&s, 180.0)), (0.0, 0.0));
+        assert!(at(&s, 15.0) > at(&s, 25.0) && at(&s, 25.0) > 0.0);
+        // the edge lies on the map, close to its border
+        let (sin, cos) = knorke_math::det::sin_cos(30f32.to_radians());
+        let x = Vec3::new(sin, 0.0, cos).dot(s.right).abs() / cos;
+        assert!((0.85..1.0).contains(&x), "{x}");
+        assert_eq!(s.factor(Vec3::default(), 0.0), 1.0, "at the light");
+        // broken values: no NaN, no direction = no light
+        let wide = |inner, outer| Cone {
+            inner,
+            outer,
+            ..cone
+        };
+        for c in [
+            wide(f32::NAN, f32::NAN),
+            wide(200.0, 500.0),
+            wide(-1.0, 0.0),
+        ] {
+            let s = c.shape();
+            assert!((0.0..=1.0).contains(&at(&s, 20.0)), "{c:?}");
+            assert_eq!(at(&s, 90.0), 0.0, "{c:?}");
+        }
+        let none = Cone {
+            dir: Vec3::default(),
+            ..cone
+        };
+        assert_eq!(at(&none.shape(), 0.0), 0.0);
+    }
+
+    #[test]
     fn falloff_shape() {
         assert_eq!(falloff(0.0, 2.0), 1.0);
         assert_eq!(falloff(2.0, 2.0), 0.0);
@@ -444,6 +565,7 @@ mod tests {
             flicker: 0.0,
             seed: 0,
             shadows: false,
+            cone: None,
         };
         // Lights 0..20 at x = 1..=20 all reach the box around the origin; light 20 at x = -50 does
         // not. The 16 nearest are 0..16, given back in id order whatever order they come in.
@@ -471,6 +593,7 @@ mod tests {
             flicker,
             seed: 1,
             shadows: false,
+            cone: None,
         };
         let mut ls = Lights::new();
         let a = ls.create(torch(1.0, 0.0));

@@ -751,6 +751,7 @@ fn light_checks(dir: &std::path::Path) {
                         shadows: true,
                         flicker: 0.,
                         seed: 0,
+                        cone: None,
                     };
                     if let Some(key) = lamp {
                         assert!(scene.lights.set(key, light));

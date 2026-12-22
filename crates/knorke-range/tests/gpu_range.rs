@@ -308,6 +308,56 @@ fn another_figure_replaces_the_guards() {
 
 /// Held, the yard keeps the detail of the place it was picked from: seen from elsewhere the
 /// picture is another one, let go the usual one again.
+/// At night the flashlight brightens what lies ahead and nothing beside it; by day everything is
+/// as before the night.
+#[test]
+fn the_flashlight_shines_ahead_at_night() {
+    let runs = on_each_backend(|gpu, packs| {
+        let api = format!("{:?}", packs.format().unwrap());
+        let target = texture(
+            gpu,
+            (W as u32, H as u32),
+            SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
+            SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
+            None,
+        );
+        let mut view = View::new(gpu, packs.clone()).expect("view");
+        let sim = Sim::new();
+        let mut shot = |night, flashlight, name: &str| {
+            (view.night, view.flashlight) = (night, flashlight);
+            let name = format!("range_{name}_{api}");
+            picture(gpu, &mut view, &target, &sim, 0.0, &name)
+        };
+        let day = shot(false, false, "day");
+        let night = shot(true, false, "night");
+        let lamp = shot(true, true, "flashlight");
+        let (n, sum) = changed(&day, &night);
+        assert!(n > W * H / 2 && sum > 0, "the night is darker: {n}, {sum}");
+        let (n, sum) = changed(&lamp, &night);
+        assert!(n > W * H / 50 && sum > 0, "the lamp shines: {n}, {sum}");
+        // The lamp also picks finer detail for the yard's shadows, so single pixels may differ.
+        let sides = |p: &[u8]| -> Vec<u8> {
+            let px = p.as_chunks::<4>().0.iter().enumerate();
+            px.filter(|(i, _)| !(W / 8..W - W / 8).contains(&(i % W)))
+                .flat_map(|(_, p)| *p)
+                .collect()
+        };
+        let (n, _) = changed(&sides(&lamp), &sides(&night));
+        assert!(n * 1000 < W * H / 4, "light at the sides: {n}");
+        let mut again = || {
+            shot(true, false, "night_again");
+            shot(false, false, "day_again")
+        };
+        let (second, third) = (again(), again());
+        // The first probe was taken before the yard's detail had streamed in, the later ones see
+        // all of it: a little off the first day, then the same each time.
+        let (n, _) = changed(&day, &second);
+        assert!(n * 100 < W * H, "the day comes back: {n}");
+        assert!(second == third, "and stays");
+    });
+    println!("backends: {runs:?}");
+}
+
 #[test]
 fn held_detail_stays_with_the_place_it_was_picked_from() {
     let runs = on_each_backend(|gpu, packs| {

@@ -60,7 +60,7 @@ use knorke_math::{Srgba8, Vec3, Vec3Ext, bytemuck};
 use knorke_scene3d::backdrop::Layer;
 use knorke_scene3d::blend::{BLEND_ADD, BLEND_ALPHA};
 use knorke_scene3d::grid::GridMap;
-use knorke_scene3d::light::{MAX_LIGHTS, SunBox, sun_box};
+use knorke_scene3d::light::{ConeShape, MAX_LIGHTS, SunBox, sun_box};
 use knorke_scene3d::look::Look;
 use knorke_scene3d::mesh::Mesh;
 use knorke_scene3d::palette::Palette;
@@ -82,7 +82,9 @@ use crate::look::{
 };
 use crate::material::{Material, materials};
 use crate::pool::TexelPool;
-use crate::shadow::{SunRows, billboard_caster, face_anchor, face_rows, sun_anchor, sun_rows};
+use crate::shadow::{
+    SunRows, billboard_caster, cone_rows, face_anchor, face_rows, sun_anchor, sun_rows,
+};
 use crate::view::{ViewUniform, view_uniform};
 
 /// The shader packs [`Renderer3d::new`] needs, by file stem (`<stem>.<format>.kpak`, ADR 0014 §3).
@@ -366,7 +368,8 @@ pub struct Options3d {
     /// Shadow bias in world units; the slope term is 2x this scaled by 1 - n.l (the CPU's
     /// `shadow_bias`).
     pub shadow_bias: f32,
-    /// Point light shadow cube face size in texels (the CPU's `point_shadow_res`).
+    /// Point light shadow cube face size in texels (the CPU's `point_shadow_res`); a light with
+    /// a cone has one map of this size.
     pub point_shadow_res: u32,
     /// Width of the sun's soft shadow edges in world units, a stepped penumbra; 0 = hard (the
     /// CPU's `shadow_soft`).
@@ -748,19 +751,32 @@ fn chunk_reach(
 #[derive(Clone, Copy, Debug)]
 struct CubeRow {
     light: u32,
+    /// One map in this cell instead of the row's six faces.
+    cone: bool,
+    column: u32,
+    row: u32,
     key: Option<u64>,
 }
 
 /// A point light whose cube the frame draws.
 #[derive(Clone, Copy, Debug)]
 struct CubeJob {
-    row: u32,
+    /// Index into `cube_rows`.
+    slot: usize,
     key: u64,
     pos: Vec3,
+    cone: Option<ConeShape>,
     /// Its draws: `cube_draws[draws.0..draws.1]` index `shadow_draws`.
     draws: (u32, u32),
     /// Its billboards turned towards it, in the caster buffer.
     billboards: (u32, u32),
+}
+
+impl CubeJob {
+    /// Maps it draws.
+    fn faces(&self) -> u32 {
+        if self.cone.is_some() { 1 } else { 6 }
+    }
 }
 
 fn viewport(x: u32, y: u32, w: u32, h: u32) -> SDL_GPUViewport {
@@ -859,13 +875,13 @@ pub struct Renderer3d<'d> {
     /// The frame's casting billboard sprites, their alpha the caster alpha: each light gets them
     /// turned towards it.
     billboards: Vec<Sprite>,
-    /// The cube atlas, `6 * point_shadow_res` wide, one row of faces per shadowing point light
-    /// (1 x 1 without one: the surface programs bind it), and the depth target of its pass; both
-    /// grow only.
+    /// The cube atlas in cells of `point_shadow_res`: a row of six faces per shadowing point
+    /// light, one cell for each with a cone (1 x 1 texel without any light: the surface programs
+    /// bind it), and the depth target of its pass; both grow only.
     cube_map: Option<Texture<'d>>,
     cube_depth: Option<Texture<'d>>,
-    /// Face size and rows of the atlas.
-    cube_size: (u32, u32),
+    /// Face size, columns and rows of the atlas.
+    cube_size: (u32, u32, u32),
     cube_rows: [Option<CubeRow>; MAX_LIGHTS],
     cube_jobs: Vec<CubeJob>,
     cube_draws: Vec<u32>,
@@ -979,7 +995,7 @@ impl<'d> Renderer3d<'d> {
             billboards: Vec::new(),
             cube_map: None,
             cube_depth: None,
-            cube_size: (0, 0),
+            cube_size: (0, 0, 0),
             cube_rows: [None; MAX_LIGHTS],
             cube_jobs: Vec::new(),
             cube_draws: Vec::new(),
@@ -1616,7 +1632,13 @@ impl<'d> Renderer3d<'d> {
     fn count_draws(&mut self) {
         let s = &mut self.stats;
         s.draws = self.draws.len() as u32;
-        s.shadow_draws = self.cube_draws.len() as u32;
+        s.shadow_draws = self
+            .cube_jobs
+            .iter()
+            .map(|j| {
+                j.faces() * (j.draws.1 - j.draws.0 + u32::from(j.billboards.1 > j.billboards.0))
+            })
+            .sum();
         if self.shadow_pending.is_some() {
             s.shadow_draws += self.shadow_draws.len() as u32;
         }
@@ -2045,72 +2067,44 @@ impl<'d> Renderer3d<'d> {
             return Ok(());
         }
         let shadowing = |id: u32| scene.lights.get(id).filter(|l| l.shadows);
+        self.place_cubes(scene, light, res)?;
         let mut ids = [0; MAX_LIGHTS];
         let count = light.picked().len();
         for (i, &(id, _)) in light.picked().iter().enumerate() {
             ids[i] = id;
         }
         let ids = &ids[..count];
-        let casts = |id: u32| ids.contains(&id) && shadowing(id).is_some();
-        // rows of lights that no longer cast are free; a new face size or more lights than rows
-        // start the atlas anew
-        for row in self.cube_rows.iter_mut() {
-            if row.is_some_and(|r| !casts(r.light)) {
-                *row = None;
-            }
-        }
-        let need = ids.iter().filter(|&&id| casts(id)).count() as u32;
-        if need > 0 && (self.cube_size.0 != res || self.cube_size.1 < need) {
-            self.cube_map = None;
-            self.cube_depth = None;
-            let rows = need.max(self.cube_size.1);
-            let usage = SDL_GPUTextureUsageFlags(
-                SDL_GPU_TEXTUREUSAGE_COLOR_TARGET.0 | SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ.0,
-            );
-            let (w, h) = (6 * res, rows * res);
-            self.cube_map = Some(Texture::new(
-                self.gpu,
-                TextureDesc::new(w, h, SHADOW_FORMAT, usage),
-            )?);
-            self.cube_depth = Some(Texture::depth_target(self.gpu, w, h, DEPTH_FORMAT)?);
-            self.cube_size = (res, rows);
-            self.cube_rows = [None; MAX_LIGHTS];
-        }
         let textures = self.texture_key(scene);
         let eye = frame.view.eye;
         for (k, &id) in ids.iter().enumerate() {
             let Some(l) = shadowing(id) else {
                 continue;
             };
-            let row = match self
+            let slot = self
                 .cube_rows
                 .iter()
                 .position(|r| r.is_some_and(|r| r.light == id))
-            {
-                Some(row) => row,
-                None => {
-                    let free = self.cube_rows[..self.cube_size.1 as usize]
-                        .iter()
-                        .position(Option::is_none)
-                        .ok_or_else(|| not_prepared("a cube atlas row"))?;
-                    self.cube_rows[free] = Some(CubeRow {
-                        light: id,
-                        key: None,
-                    });
-                    free
-                }
-            };
-            light.set_point_shadow(k, row as u32, res, o.shadow_bias);
+                .ok_or_else(|| not_prepared("a cube atlas cell"))?;
+            let place = self.cube_rows[slot].ok_or_else(|| not_prepared("a cube atlas cell"))?;
+            light.set_point_shadow(k, (place.column, place.row), res, o.shadow_bias);
+            let cone = l.cone.map(|c| c.shape());
+            let tan = cone.map_or(1.0, |c| c.map_tan());
             // as the CPU: a lookup lies within radius * (1 + 3 / res) of the light with a bias of
-            // at most 3 |bias|; a blocker's depth on a face is at least its distance / sqrt(3)
-            let reach = l.radius * (1.0 + 3.0 / res as f32) + 3.0 * o.shadow_bias.abs();
-            let skip = 1.7321 * reach * 1.001 + 1e-3;
+            // at most 3 |bias|; a blocker's depth on a face is at least its distance / sqrt(3).
+            // A cone's map is `tan` times as wide as a face.
+            let reach = l.radius * (1.0 + 3.0 * tan / res as f32) + 3.0 * o.shadow_bias.abs();
+            let skip = (1.0 + 2.0 * tan * tan).sqrt() * reach * 1.001 + 1e-3;
             let mut h = StableHasher::default();
             h.write_u64(textures);
             h.write_u32(res);
             [l.pos.x, l.pos.y, l.pos.z]
                 .iter()
                 .for_each(|v| h.write_u32(v.to_bits()));
+            for v in cone.iter().flat_map(|c| [c.axis, c.right, c.up]) {
+                [v.x, v.y, v.z]
+                    .iter()
+                    .for_each(|v| h.write_u32(v.to_bits()));
+            }
             let first = self.cube_draws.len() as u32;
             for i in 0..self.shadow_draws.len() {
                 let d = self.shadow_draws[i];
@@ -2157,18 +2151,105 @@ impl<'d> Renderer3d<'d> {
             let billboards = (first, self.caster_quads.len() as u32);
             self.hash_quads(first, billboards.1 - first, &mut h);
             let key = h.finish();
-            if self.cube_rows[row].is_some_and(|r| r.key == Some(key)) {
+            if place.key == Some(key) {
                 continue;
             }
             self.cube_jobs.push(CubeJob {
-                row: row as u32,
+                slot,
                 key,
                 pos: l.pos,
+                cone,
                 draws,
                 billboards,
             });
         }
         Ok(())
+    }
+
+    /// Gives every shadowing light of the frame its place in the atlas: a row for a cube, one
+    /// cell for a cone. Lights keep their place while they cast. A new face size, too little
+    /// room or no free place start the atlas anew.
+    fn place_cubes(
+        &mut self,
+        scene: &Scene3d,
+        light: &FrameLight,
+        res: u32,
+    ) -> Result<(), Diagnostic> {
+        let mut wanted = [(0, false); MAX_LIGHTS];
+        let mut count = 0;
+        for &(id, _) in light.picked() {
+            if let Some(l) = scene.lights.get(id).filter(|l| l.shadows) {
+                wanted[count] = (id, l.cone.is_some());
+                count += 1;
+            }
+        }
+        let wanted = &wanted[..count];
+        for place in &mut self.cube_rows {
+            if place.is_some_and(|p| !wanted.contains(&(p.light, p.cone))) {
+                *place = None;
+            }
+        }
+        if wanted.is_empty() {
+            return Ok(());
+        }
+        let cones = wanted.iter().filter(|w| w.1).count() as u32;
+        let cubes = count as u32 - cones;
+        let columns = if cubes > 0 { 6 } else { cones.min(6) };
+        let rows = cubes + cones.div_ceil(columns);
+        let (size, had_columns, had_rows) = self.cube_size;
+        if size != res || had_columns < columns || had_rows < rows {
+            self.cube_map = None;
+            self.cube_depth = None;
+            let (columns, rows) = (columns.max(had_columns), rows.max(had_rows));
+            let usage = SDL_GPUTextureUsageFlags(
+                SDL_GPU_TEXTUREUSAGE_COLOR_TARGET.0 | SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ.0,
+            );
+            let (w, h) = (columns * res, rows * res);
+            self.cube_map = Some(Texture::new(
+                self.gpu,
+                TextureDesc::new(w, h, SHADOW_FORMAT, usage),
+            )?);
+            self.cube_depth = Some(Texture::depth_target(self.gpu, w, h, DEPTH_FORMAT)?);
+            self.cube_size = (res, columns, rows);
+            self.cube_rows = [None; MAX_LIGHTS];
+        }
+        if !self.fill_cubes(wanted) {
+            // cones left over in several rows can block a cube; packed anew all fit
+            self.cube_rows = [None; MAX_LIGHTS];
+            if !self.fill_cubes(wanted) {
+                return Err(not_prepared("a cube atlas cell"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Places the `wanted` lights (id, has a cone) that have no place yet, each in the first
+    /// that is free; false if one finds none.
+    fn fill_cubes(&mut self, wanted: &[(u32, bool)]) -> bool {
+        let (_, columns, rows) = self.cube_size;
+        for &(light, cone) in wanted {
+            let used = |f: &dyn Fn(&CubeRow) -> bool| self.cube_rows.iter().flatten().any(f);
+            if used(&|p| p.light == light) {
+                continue;
+            }
+            // a cube blocks its row for all, a cone its cell for cones and its row for cubes
+            let last = if cone { columns } else { 1 };
+            let cell = (0..rows * last)
+                .map(|i| (i % last, i / last))
+                .find(|&(c, r)| !used(&|p| p.row == r && !(cone && p.cone && p.column != c)));
+            let free = self.cube_rows.iter().position(Option::is_none);
+            let (Some((column, row)), Some(free)) = (cell, free) else {
+                return false;
+            };
+            self.cube_rows[free] = Some(CubeRow {
+                light,
+                cone,
+                column,
+                row,
+                key: None,
+            });
+        }
+        true
     }
 
     /// The atlas always exists: the surface programs bind it.
@@ -2352,7 +2433,7 @@ impl<'d> Renderer3d<'d> {
         if !self.cube_jobs.is_empty() {
             self.record_cubes(cmd)?;
             for j in &self.cube_jobs {
-                if let Some(r) = &mut self.cube_rows[j.row as usize] {
+                if let Some(r) = &mut self.cube_rows[j.slot] {
                     r.key = Some(j.key);
                 }
             }
@@ -2789,8 +2870,10 @@ impl<'d> Renderer3d<'d> {
             .ok_or_else(|| not_prepared("a pipeline"))?;
         let res = self.cube_size.0;
         for j in &self.cube_jobs {
-            let y = j.row * res;
-            pass.set_viewport(&viewport(0, y, 6 * res, res));
+            let place = self.cube_rows[j.slot].ok_or_else(|| not_prepared("a cube atlas cell"))?;
+            let faces = j.faces();
+            let (x, y) = (place.column * res, place.row * res);
+            pass.set_viewport(&viewport(x, y, faces * res, res));
             pass.bind_program(clear, &Bindings::default())?;
             pass.draw(3, 1, 0, 0)?;
             let (first, end) = j.billboards;
@@ -2799,10 +2882,13 @@ impl<'d> Renderer3d<'d> {
                 vertices: (end - first) * 6,
                 sun: false,
             };
-            for face in 0..6 {
-                pass.set_viewport(&viewport(face * res, y, res, res));
-                let rows = face_rows(j.pos, face as usize);
-                let anchor = face_anchor(face, j.row, res);
+            for face in 0..faces {
+                pass.set_viewport(&viewport(x + face * res, y, res, res));
+                let rows = match &j.cone {
+                    Some(cone) => cone_rows(j.pos, cone),
+                    None => face_rows(j.pos, face as usize),
+                };
+                let anchor = face_anchor(place.column + face, place.row, res);
                 for &i in &self.cube_draws[j.draws.0 as usize..j.draws.1 as usize] {
                     self.draw_shadow(&mut pass, &self.shadow_draws[i as usize], &rows, anchor)?;
                 }

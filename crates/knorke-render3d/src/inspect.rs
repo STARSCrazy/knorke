@@ -31,7 +31,8 @@ pub enum Map {
     /// The sun's shadow map: one float a texel, the depth along the light.
     SunShadow,
     /// The point lights' shadow maps: one float a texel, the depth along each face's axis; a
-    /// row per light, its faces +x -x +y -y +z -z side by side.
+    /// row per light, its faces +x -x +y -y +z -z side by side; lights with a cone have one map
+    /// each and share rows.
     PointShadows,
     /// Ambient occlusion before its mean: two bytes a pixel, the share of the light shut off
     /// along the pixel's line and that line's weight.

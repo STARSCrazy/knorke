@@ -22,7 +22,7 @@ use knorke_render3d::{
 use knorke_scene3d::blend::BLEND_ALPHA;
 use knorke_scene3d::particles::{PARTICLE_ADDITIVE, PARTICLE_EMISSIVE, hash01};
 use knorke_scene3d::{
-    Camera, DrawItem, DrawList, Mesh, MeshDraw, Particle, PointLight, Scene3d, Sun, Texture,
+    Camera, Cone, DrawItem, DrawList, Mesh, MeshDraw, Particle, PointLight, Scene3d, Sun, Texture,
     Vertex, View as Projection,
 };
 use knorke_types::{Diagnostic, Handle};
@@ -42,6 +42,7 @@ pub use knorke_render3d::SHADER_PACKS;
 
 const UP: Vec3 = Vec3::new(0.0, 1.0, 0.0);
 const SKY: u32 = 0x8f_b8_d8;
+const NIGHT_SKY: u32 = 0x07_0a_14;
 /// Squares per panel edge; the renderer picks coarser levels by distance.
 const DETAIL: usize = 64;
 const BOARD_DEPTH: f32 = 0.06;
@@ -318,16 +319,21 @@ pub struct View<'d> {
     /// The `now` of the last picture.
     drawn: f32,
     flash: u32,
+    torch: u32,
     /// What the board and mark meshes were built from.
     built: Option<([u8; BOARDS.len()], u32)>,
     scratch: Vec<Vertex>,
-    /// The probe's pictures of the yard are taken.
-    probed: bool,
+    /// The probe's pictures of the yard are taken, and whether at night.
+    probed: Option<bool>,
     /// Shade where walls, pillars, boards and guards meet the floor and each other; `None` =
     /// without.
     pub ambient_occlusion: Option<AmbientOcclusion>,
     /// Shows depth, normals, light or texture levels in place of the picture.
     pub inspect: Option<Inspect>,
+    /// Moonlight in place of the sun.
+    pub night: bool,
+    /// A flashlight in the player's hand: a cone of light that casts shadows.
+    pub flashlight: bool,
     /// Keeps the yard's detail as picked for the picture in which this became true.
     pub hold_detail: bool,
     held: Option<Projection>,
@@ -394,16 +400,8 @@ impl<'d> View<'d> {
             muzzle: Vec3::default(),
         });
 
-        scene.lights.ambient = (Srgba8::WHITE, 0.35);
-        scene.lights.sun = Some(Sun {
-            // From behind the start, to the right: the boards' fronts are lit and their
-            // shadows fall where the player sees them.
-            dir: Vec3::new(-0.6, -0.7, -0.35),
-            color: Srgba8::from_rgb_u32(0xff_ec_c9),
-            strength: 1.15,
-            shadows: true,
-        });
         let flash = scene.lights.create(Self::flash_light(Vec3::default(), 0.0));
+        let torch = scene.lights.create(Self::flash_light(Vec3::default(), 0.0));
         Ok(Self {
             renderer,
             scene,
@@ -417,11 +415,14 @@ impl<'d> View<'d> {
             guards,
             drawn: 0.0,
             flash,
+            torch,
             built: None,
             scratch: Vec::new(),
-            probed: false,
+            probed: None,
             ambient_occlusion: Some(AmbientOcclusion::default()),
             inspect: None,
+            night: false,
+            flashlight: false,
             hold_detail: false,
             held: None,
         })
@@ -441,6 +442,44 @@ impl<'d> View<'d> {
             flicker: 0.0,
             seed: 0,
             shadows: false,
+            cone: None,
+        }
+    }
+
+    /// The sun, or the moon, and the plain ambient light particles take.
+    fn sky_light(night: bool) -> (Sun, (Srgba8, f32)) {
+        let (color, strength, ambient) = if night {
+            (0x9a_b4_ff, 0.05, 0.02)
+        } else {
+            (0xff_ec_c9, 1.15, 0.35)
+        };
+        let sun = Sun {
+            // From behind the start, to the right: the boards' fronts are lit and their
+            // shadows fall where the player sees them.
+            dir: Vec3::new(-0.6, -0.7, -0.35),
+            color: Srgba8::from_rgb_u32(color),
+            strength,
+            shadows: true,
+        };
+        (sun, (Srgba8::WHITE, ambient))
+    }
+
+    /// The flashlight, held low on the right, so its shadows show beside what casts them.
+    fn torch_light(view: &Projection, on: bool) -> PointLight {
+        PointLight {
+            pos: view.eye + view.right * 0.22 - view.up * 0.2,
+            color: Srgba8::from_rgb_u32(0xff_f2_d8),
+            strength: if on { 1.3 } else { 0.0 },
+            radius: 45.0,
+            flicker: 0.0,
+            seed: 0,
+            shadows: true,
+            cone: Some(Cone {
+                // meets the middle of the picture some 10 m away
+                dir: view.forward - view.right * 0.022 + view.up * 0.02,
+                inner: 9.0,
+                outer: 24.0,
+            }),
         }
     }
 
@@ -490,7 +529,7 @@ impl<'d> View<'d> {
         let flash = Self::flash_light(muzzle, 2.5 * glow);
 
         let mut options = Options3d {
-            background: Srgba8::from_rgb_u32(SKY),
+            background: Srgba8::from_rgb_u32(if self.night { NIGHT_SKY } else { SKY }),
             texture_lod: true,
             lighting: true,
             // The yard is open: blue from the sky, a warm bounce from the sunlit floor. This
@@ -499,7 +538,7 @@ impl<'d> View<'d> {
                 zenith: Srgba8::from_rgb_u32(0x80_a8_dc),
                 horizon: Srgba8::from_rgb_u32(0xc0_d8_ec),
                 ground: Srgba8::from_rgb_u32(0x9a_90_80),
-                strength: 0.6,
+                strength: if self.night { 0.02 } else { 0.6 },
             }),
             probe: Some(Probe {
                 // The walls and the floor; no lid, the sky is far away.
@@ -511,11 +550,15 @@ impl<'d> View<'d> {
             shadow_res: 2048,
             shadow_half: 32.0,
             shadow_soft: 0.035,
+            // Only the flashlight's: one map, it sees the whole yard.
+            point_shadow_res: 1024,
+            point_shadow_soft: 0.03,
             ..Options3d::default()
         };
-        options
-            .look
-            .set_sky_gradient(Srgba8::from_rgb_u32(0x3c_6c_b4), 60.0);
+        options.look.set_sky_gradient(
+            Srgba8::from_rgb_u32(if self.night { 0x02_03_08 } else { 0x3c_6c_b4 }),
+            60.0,
+        );
         let time = f64::from(now) / TICKS_PER_SECOND as f64;
 
         let [masonry, slab, rings, hole, soft] = self.textures;
@@ -523,8 +566,17 @@ impl<'d> View<'d> {
         let solid = |texture| MeshDraw::new(texture, 1.0, false);
         self.list.push(DrawItem::Mesh(self.yard, solid(masonry)));
         self.list.push(DrawItem::Mesh(self.floor, solid(slab)));
-        if !self.probed {
-            // Once, of what never moves: the walls, the pillars and the floor under the sky.
+        let (sun, ambient) = Self::sky_light(self.night);
+        (self.scene.lights.sun, self.scene.lights.ambient) = (Some(sun), ambient);
+        if self.probed != Some(self.night) {
+            // Without the player's lights.
+            self.scene
+                .lights
+                .set(self.flash, Self::flash_light(muzzle, 0.0));
+            self.scene
+                .lights
+                .set(self.torch, Self::torch_light(&view, false));
+            // Once by day and by night, of what never moves: the walls, the pillars and the floor under the sky.
             let middle = Camera {
                 position: PROBE_AT,
                 ..Camera::default()
@@ -538,10 +590,12 @@ impl<'d> View<'d> {
                 palette: None,
             };
             self.renderer.take_probe(cmd, &frame, PROBE_SIZE)?;
-            self.probed = true;
+            self.probed = Some(self.night);
         }
         self.list.push(DrawItem::Mesh(self.boards, solid(rings)));
         self.scene.lights.set(self.flash, flash);
+        let torch = Self::torch_light(&view, self.flashlight);
+        self.scene.lights.set(self.torch, torch);
         if world.impacts.iter().any(|i| i.mark) {
             let mut draw = solid(hole);
             draw.cast = false;

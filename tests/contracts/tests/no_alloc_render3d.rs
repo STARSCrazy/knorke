@@ -35,6 +35,7 @@ use knorke_render::{
     Palette, SPRITE_BILLBOARD, Scene3d, SceneGrid, Sprite, Texture, Vec3, Vertex,
 };
 use knorke_render3d::{AmbientOcclusion, Fog, Frame3d, Options3d, Outlines, Probe, Renderer3d};
+use knorke_scene3d::Cone;
 
 #[global_allocator]
 static GLOBAL: Counting = Counting;
@@ -105,8 +106,24 @@ fn steady_state_render3d_allocates_nothing() {
                 flicker: 0.5,
                 seed: k,
                 shadows: k == 0,
+                cone: None,
             });
         }
+        // a lamp with a cone that turns: its one map is drawn anew every frame
+        let spot = scene.lights.create(PointLight {
+            pos: Vec3::new(6.0, 0.8, 8.0),
+            color: Srgba8::WHITE,
+            strength: 1.0,
+            radius: 5.0,
+            flicker: 0.0,
+            seed: 0,
+            shadows: true,
+            cone: Some(Cone {
+                dir: Vec3::new(0.0, -0.2, -1.0),
+                inner: 15.0,
+                outer: 30.0,
+            }),
+        });
         let v = |x, y, z| Vertex {
             x,
             y,
@@ -210,6 +227,11 @@ fn steady_state_render3d_allocates_nothing() {
                 let mut torch = *scene.lights.get(0).unwrap();
                 torch.pos.x += 0.01;
                 scene.lights.set(0, torch);
+                let mut lamp = *scene.lights.get(spot).unwrap();
+                if let Some(cone) = &mut lamp.cone {
+                    cone.dir.x += 0.01;
+                }
+                scene.lights.set(spot, lamp);
                 let mut cmd = CommandBuffer::acquire(gpu.device()).unwrap();
                 let before = allocations();
                 let frame = Frame3d {
@@ -248,8 +270,8 @@ fn steady_state_render3d_allocates_nothing() {
                 r.prepare(&frame, target.texture_ref()).unwrap();
                 assert_eq!(
                     r.stats().shadow_maps_rebuilt,
-                    2,
-                    "the sun map and the cube are drawn"
+                    3,
+                    "the sun map, the cube and the cone's map are drawn"
                 );
                 r.record(&mut cmd, target.texture_ref()).unwrap();
                 counted += allocations() - before;

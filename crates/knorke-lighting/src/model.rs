@@ -9,8 +9,8 @@ use crate::shadow::ShadowMap;
 
 // The sun, point lights and their formulas live in knorke-scene3d, shared with the GPU light (3D-3 E1).
 pub use knorke_scene3d::light::{
-    Lights, MAX_LIGHTS, PointLight, Sun, color_scaled, falloff, flickered_strength, frame_color,
-    light_point, noise, pick_lights, point_base, slope_bias,
+    Cone, Lights, MAX_LIGHTS, PointLight, Sun, color_scaled, falloff, flickered_strength,
+    frame_color, light_point, noise, pick_lights, point_base, slope_bias,
 };
 
 /// A world-space triangle that blocks light (recorded before view transform and clipping).

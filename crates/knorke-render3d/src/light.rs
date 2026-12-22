@@ -17,6 +17,10 @@ use crate::view::ViewUniform;
 
 /// Rows of [`LightUniform`] before the point lights.
 const HEAD: usize = 20;
+/// Row of the first point light's cone, three rows each.
+const CONES: usize = HEAD + 2 * MAX_LIGHTS;
+/// Rows of [`LightUniform`].
+const ROWS: usize = CONES + 3 * MAX_LIGHTS;
 /// Row of the environment's zenith; horizon and ground follow.
 const ENVIRONMENT: usize = 14;
 /// Row of the probe's place; the corners of its room follow.
@@ -34,8 +38,9 @@ const PROBE: usize = 17;
 /// horizon and ground; where the probe's pictures were taken (w = its strength, 0 = no probe),
 /// the lower corner of its room (w = texels a side of a picture) and the upper (w = levels of
 /// its table); per point light (position, radius) and (colour times flickered strength, cube
-/// atlas row + 1 or 0 = no shadow).
-pub type LightUniform = [[f32; 4]; HEAD + 2 * MAX_LIGHTS];
+/// atlas row + 1 or 0 = no shadow); then per point light its cone (`ConeShape`): (axis, scale,
+/// 0 = no cone), (map x axis, offset) and (map y axis, atlas column).
+pub type LightUniform = [[f32; 4]; ROWS];
 
 /// Light from the surroundings in place of the flat ambient light: the sky above, the horizon
 /// around and the ground below, each lit as the host sees fit (the ground colour is what
@@ -76,7 +81,7 @@ pub struct Probe {
 }
 
 /// The table before the first frame.
-pub(crate) const NO_LIGHT: LightUniform = [[0.0; 4]; HEAD + 2 * MAX_LIGHTS];
+pub(crate) const NO_LIGHT: LightUniform = [[0.0; 4]; ROWS];
 
 /// The light of one frame.
 #[derive(Clone, Debug)]
@@ -123,6 +128,13 @@ impl FrameLight {
                 if let Some(l) = lights.get(*id) {
                     uniform[HEAD + 2 * k] = [l.pos.x, l.pos.y, l.pos.z, l.radius];
                     uniform[HEAD + 2 * k + 1] = [c[0], c[1], c[2], 0.0];
+                    if let Some(cone) = l.cone {
+                        let s = cone.shape();
+                        let row = |v: Vec3, w: f32| [v.x, v.y, v.z, w];
+                        uniform[CONES + 3 * k] = row(s.axis, s.scale);
+                        uniform[CONES + 3 * k + 1] = row(s.right, s.offset);
+                        uniform[CONES + 3 * k + 2] = row(s.up, 0.0);
+                    }
                 }
             }
         }
@@ -188,24 +200,28 @@ impl FrameLight {
         &self.picked[..self.count]
     }
 
-    /// Shadows picked light `k` by row `row` of the cube atlas (faces of `res` texels a side,
-    /// `bias` as for the sun).
-    pub fn set_point_shadow(&mut self, k: usize, row: u32, res: u32, bias: f32) {
+    /// Shadows picked light `k` by the atlas (faces of `res` texels a side, `bias` as for the
+    /// sun): its cube in row `row`, or the one map of its cone in column `column` of it.
+    pub fn set_point_shadow(&mut self, k: usize, (column, row): (u32, u32), res: u32, bias: f32) {
+        self.uniform[CONES + 3 * k + 2][3] = column as f32;
         self.uniform[HEAD + 2 * k + 1][3] = (row + 1) as f32;
         self.uniform[12][1] = bias;
         self.uniform[12][3] = res as f32;
     }
 
     /// The linear tint of particle `p` with its colour `tint`: lit ones (lighting on, not
-    /// emissive) times their light (`LightScene::light_points`), stepped and clamped as the CPU
+    /// emissive) times their light (`LightScene::light_points`, and its cone), stepped and clamped as the CPU
     /// renderer's `light_particles`; the others keep their colour.
     pub fn particle(&self, lights: &Lights, p: &Particle, tint: [f32; 3]) -> [f32; 3] {
         if !self.on || p.flags & PARTICLE_EMISSIVE != 0 {
             return tint;
         }
-        let picked = self.picked[..self.count]
-            .iter()
-            .filter_map(|&(id, c)| lights.get(id).map(|l| (l, c)));
+        let picked = self.picked[..self.count].iter().filter_map(|&(id, c)| {
+            let l = lights.get(id)?;
+            let to = l.pos - p.position;
+            let share = l.cone.map_or(1.0, |c| c.shape().factor(to, to.length()));
+            Some((l, c.map(|c| c * share)))
+        });
         let l = step_light(light_point(self.base, picked, p.position), self.levels);
         std::array::from_fn(|k| tint[k] * l[k].clamp(0.0, 1.0))
     }
@@ -215,7 +231,7 @@ impl FrameLight {
 mod tests {
     use super::*;
     use knorke_math::Srgba8;
-    use knorke_scene3d::light::{PointLight, Sun};
+    use knorke_scene3d::light::{Cone, PointLight, Sun};
 
     #[test]
     fn table_holds_ambient_sun_and_flickered_lights() {
@@ -235,6 +251,7 @@ mod tests {
             flicker: 0.5,
             seed: 4,
             shadows: false,
+            cone: None,
         };
         lights.create(torch);
         let view = [[0.0; 4]; 6];
@@ -299,6 +316,28 @@ mod tests {
         assert_eq!(g.uniform[PROBE + 1], [-1.0, 0.0, -2.0, 64.0]);
         assert_eq!(g.uniform[PROBE + 2], [1.0, 3.0, 2.0, 7.0], "64 down to 1");
         assert_eq!(g.uniform[HEAD + 1], f.uniform[HEAD + 1]);
+        // a cone lights the particles inside it
+        let mut below = |dir| {
+            let cone = Cone {
+                dir,
+                inner: 10.0,
+                outer: 20.0,
+            };
+            assert!(lights.set(
+                0,
+                PointLight {
+                    cone: Some(cone),
+                    ..torch
+                }
+            ));
+            let p = Particle {
+                position: torch.pos - Vec3::new(0.0, 1.0, 0.0),
+                ..p
+            };
+            FrameLight::new(&lights, &view, 0.7, true, 0).particle(&lights, &p, [0.5; 3])[0]
+        };
+        let down = below(Vec3::new(0.0, -1.0, 0.0));
+        assert!(down > below(Vec3::new(0.0, 1.0, 0.0)) + 0.05, "{down}");
         let glow = Particle {
             flags: PARTICLE_EMISSIVE,
             ..p

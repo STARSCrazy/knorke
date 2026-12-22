@@ -1137,6 +1137,7 @@ fn light_from_c(l: &PR_Light) -> PointLight {
         flicker: l.flicker,
         seed: l.seed,
         shadows: l.shadows != 0,
+        cone: None,
     }
 }
 

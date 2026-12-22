@@ -987,9 +987,9 @@ fn in_map(n: Node, rows: &SunRows, offset: Vec3) -> bool {
 struct ShadowDemand {
     sun: Option<SunRows>,
     sun_res: f32,
-    points: [(Vec3, f32); MAX_LIGHTS],
+    /// Per shadowing point light: place, reach, texels of a map as wide as a cube face.
+    points: [(Vec3, f32, f32); MAX_LIGHTS],
     count: usize,
-    point_res: f32,
     limit: f32,
 }
 
@@ -1006,9 +1006,8 @@ impl ShadowDemand {
         let mut result = Self {
             sun,
             sun_res: res as f32,
-            points: [(Vec3::default(), 0.); MAX_LIGHTS],
+            points: [(Vec3::default(), 0., 0.); MAX_LIGHTS],
             count: 0,
-            point_res: o.point_shadow_res.max(1) as f32,
             limit,
         };
         let picked = FrameLight::new(
@@ -1020,7 +1019,9 @@ impl ShadowDemand {
         );
         for &(id, _) in picked.picked() {
             if let Some(l) = lights.get(id).filter(|l| l.shadows) {
-                result.points[result.count] = (l.pos, l.radius);
+                let tan = l.cone.map_or(1., |c| c.shape().map_tan());
+                let res = o.point_shadow_res.max(1) as f32 / tan;
+                result.points[result.count] = (l.pos, l.radius, res);
                 result.count += 1;
             }
         }
@@ -1033,7 +1034,7 @@ impl ShadowDemand {
         {
             score = light_error(n, xyz(rows[0]) - offset, rows[0][3], self.sun_res);
         }
-        for &(pos, radius) in &self.points[..self.count] {
+        for &(pos, radius, res) in &self.points[..self.count] {
             let eye = pos - offset;
             let [x, y, z] = n.centre;
             let [a, b, c] = n.extent;
@@ -1041,7 +1042,7 @@ impl ShadowDemand {
                 && (y - eye.y).abs() <= radius + b
                 && (z - eye.z).abs() <= radius + c
             {
-                score = score.max(light_error(n, eye, 0., self.point_res));
+                score = score.max(light_error(n, eye, 0., res));
             }
         }
         (score >= 0. && (self.limit == 0. || score > self.limit)).then_some(score)
@@ -1056,10 +1057,15 @@ impl Stream<'_> {
         limit: f32,
     ) -> impl Iterator<Item = ([f32; 4], u32)> + '_ {
         let rows = *rows;
+        // a cone's map spreads its texels over another angle than a cube face (axes 1 long)
+        let res = match rows[0][3] {
+            0. => res as f32 * xyz(rows[1]).length(),
+            _ => res as f32,
+        };
         let split = move |rec: &Record| {
             rec[2][3].to_bits() != 0
                 && (limit == 0.
-                    || light_error(record_node(rec), xyz(rows[0]), rows[0][3], res as f32) > limit)
+                    || light_error(record_node(rec), xyz(rows[0]), rows[0][3], res) > limit)
         };
         self.batches.iter().flat_map(move |batch| {
             let first = batch.first as usize;

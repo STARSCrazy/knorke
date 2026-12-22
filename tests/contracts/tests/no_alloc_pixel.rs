@@ -68,6 +68,7 @@ fn steady_state_lit_frame_allocates_nothing() {
             flicker: 0.5,
             seed: 3,
             shadows: true,
+            cone: None,
         });
     }
     let mut g = GridMap::new(7, 7, 1.0);

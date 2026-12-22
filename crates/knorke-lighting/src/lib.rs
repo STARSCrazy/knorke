@@ -34,8 +34,8 @@ mod shadow;
 mod textures;
 
 pub use model::{
-    BillboardCaster, Caster, MAX_LIGHTS, PointLight, SOLID_CASTER, Sun, color_scaled, falloff,
-    flickered_strength, noise,
+    BillboardCaster, Caster, Cone, MAX_LIGHTS, PointLight, SOLID_CASTER, Sun, color_scaled,
+    falloff, flickered_strength, noise,
 };
 pub use scene::{LightOptions, LightScene, LightStats, Surfaces, sample};
 pub use textures::{AlphaTexture, CasterTextures};

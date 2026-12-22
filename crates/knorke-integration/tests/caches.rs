@@ -38,6 +38,7 @@ fn torch(x: f32, z: f32, radius: f32) -> PointLight {
         flicker: 0.5,
         seed: 3,
         shadows: true,
+        cone: None,
     }
 }
 

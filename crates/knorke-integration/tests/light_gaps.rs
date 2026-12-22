@@ -227,6 +227,7 @@ fn torch(x: f32, y: f32, z: f32) -> PointLight {
         flicker: 0.0,
         seed: 7,
         shadows: true,
+        cone: None,
     }
 }
 

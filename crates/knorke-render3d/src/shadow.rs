@@ -13,10 +13,11 @@
 //! A point light has six 90 degree cube faces ([`face_rows`], the CPU's `cube_views`), depth =
 //! distance along the face's axis, side by side in one row of the cube atlas per light. The
 //! surface pushes its point about one texel along its normal before the lookup (the CPU's
-//! `light_at_impl`); a billboard looks up on its axis (`billboard_point_shadow`).
+//! `light_at_impl`). One with a cone has a single map as wide as the cone ([`cone_rows`]) in one
+//! cell of the atlas. A billboard looks up on its axis (`billboard_point_shadow`).
 
 use knorke_math::{Vec3, Vec3Ext};
-use knorke_scene3d::light::{SunBox, light_basis, stipple_origin};
+use knorke_scene3d::light::{ConeShape, SunBox, light_basis, stipple_origin};
 use knorke_scene3d::sprite::{SPRITE_FLIP_X, Sprite};
 
 use crate::grid_chunks::GridQuad;
@@ -46,6 +47,13 @@ pub fn face_rows(pos: Vec3, face: usize) -> SunRows {
     let (right, up) = light_basis(fwd);
     let row = |v: Vec3| [v.x, v.y, v.z, 0.0];
     [row(pos), row(right), row(up), row(fwd)]
+}
+
+/// The one map of a light at `pos` with the cone `s`, as a cube face: its axes are scaled, so
+/// the cone's edge comes to lie where a face's 45 degrees do.
+pub fn cone_rows(pos: Vec3, s: &ConeShape) -> SunRows {
+    let row = |v: Vec3| [v.x, v.y, v.z, 0.0];
+    [row(pos), row(s.right), row(s.up), row(s.axis)]
 }
 
 /// The fragment uniform of the shadow programs: x plus a texel's column and y minus its row
