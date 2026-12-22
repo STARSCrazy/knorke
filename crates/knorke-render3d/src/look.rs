@@ -3,6 +3,8 @@
 //! takes (`Options::fog_*`, `knorke_scene3d::look::Look`, `Lights::sky_tint`), and the legacy
 //! directional shading (`Options::sun_dir`, `sun_strength`). The look pass (C6,
 //! `scene3d_look.frag`) adds what the CPU does after shading: palette, dither and outlines.
+//! Ambient occlusion (C10, [`AmbientOcclusion`]) shades the opaque picture before both; the
+//! CPU has none.
 
 use knorke_math::{LUMA_709, Srgba8, Vec3, Vec3Ext};
 use knorke_scene3d::look::Look;
@@ -108,6 +110,73 @@ impl Default for Outlines {
     }
 }
 
+/// Shade where little of the light around reaches (ambient occlusion, 3D-3 C10): the crease
+/// between floor and wall, the joints of a relief, the ground under a thing. Each pixel looks
+/// around in the frame's own depth buffer for surfaces that rise above its face within
+/// `radius`, and loses the share of the light a matte face would take from behind them: a
+/// floor right at a high wall keeps half its light.
+///
+/// Only the GPU renderer knows it. The shade lies over the finished opaque picture, over the
+/// light of sun and lamps too; fog covers it as it covers the surface, and transparent draws
+/// come after it. What the picture does not show casts none: the far side of a thing, and
+/// what lies beyond the picture's edge.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AmbientOcclusion {
+    /// How far a surface looks for what stands in its light, in world units. What stands
+    /// farther than half of it counts less and less; the shade of a wall on a floor is gone
+    /// at about three quarters. Not above 0 = off.
+    pub radius: f32,
+    /// Share of the shade that is laid on (clamped to 1); not above 0 = off.
+    pub strength: f32,
+}
+
+impl Default for AmbientOcclusion {
+    /// Two units around, the full shade.
+    fn default() -> Self {
+        Self {
+            radius: 2.0,
+            strength: 1.0,
+        }
+    }
+}
+
+/// Fragment uniform of the ambient occlusion programs (`scene3d_ambient_occlusion.frag`,
+/// `scene3d_ambient_shade.frag`), `float4` rows: projection (cx, cy, focal, near, as
+/// `ViewUniform`); radius, strength, target width and height in pixels; the fog's colour as
+/// the picture shows it (linear, graded; w = 1 fog on); fog start, end and the light left at
+/// the end.
+pub type OcclusionUniform = [[f32; 4]; 4];
+
+/// The uniform of `occlusion` for a frame with the view uniform `view` (its projection and
+/// target size), `None` while it is off. `fog` and `look` are the frame's: under fog the shade
+/// takes the fog's share of the picture's colour at its depth.
+pub fn occlusion_uniform(
+    occlusion: &AmbientOcclusion,
+    view: &[[f32; 4]; 6],
+    fog: &Fog,
+    look: &Look,
+) -> Option<OcclusionUniform> {
+    if !(occlusion.radius > 0.0 && occlusion.strength > 0.0) {
+        return None;
+    }
+    let fog_on = fog.end > fog.start;
+    let c = fog.color.to_linear();
+    // the opaque programs grade the fogged colour; the grade is linear, so the fog's share is
+    // the graded fog colour times its weight
+    let shade = look.grade([c.r, c.g, c.b]);
+    Some([
+        view[4],
+        [
+            occlusion.radius,
+            occlusion.strength.clamp(0.0, 1.0),
+            view[5][0],
+            view[5][1],
+        ],
+        [shade[0], shade[1], shade[2], if fog_on { 1.0 } else { 0.0 }],
+        [fog.start, fog.end, fog.min.clamp(0.0, 1.0), 0.0],
+    ])
+}
+
 /// Fragment uniform of the look pass, `float4` rows: switches as bits (quantize to the palette,
 /// dither, lighting, outlines); dither strength, outline depth, outline normal and outline mix
 /// (clamped to 0..1); outline colour (sRGB, 0..255) and the palette size (bits).
@@ -195,6 +264,44 @@ mod tests {
         assert_eq!((u[6][0].to_bits(), u[6][1].to_bits()), (1, 1));
         assert_eq!(u[7], [0.0, -1.0, 0.0, 0.4], "legacy sun normalized");
         assert_eq!(off[7][3], 0.0, "no legacy sun");
+    }
+
+    #[test]
+    fn occlusion_is_off_without_radius_or_strength_and_carries_the_graded_fog() {
+        let view = [
+            [0.0; 4],
+            [0.0; 4],
+            [0.0; 4],
+            [0.0; 4],
+            [80.0, 50.0, 90.0, 0.05],
+            [160.0, 100.0, 0.0, 0.0],
+        ];
+        let (fog, look) = (Fog::default(), Look::default());
+        let ao = |radius, strength| {
+            occlusion_uniform(&AmbientOcclusion { radius, strength }, &view, &fog, &look)
+        };
+        for (radius, strength) in [(0.0, 1.0), (1.0, 0.0), (-1.0, 1.0), (f32::NAN, 1.0)] {
+            assert_eq!(ao(radius, strength), None, "{radius} {strength}");
+        }
+        let u = ao(0.5, 3.0).unwrap();
+        assert_eq!(u[0], view[4], "the view's projection");
+        assert_eq!(u[1], [0.5, 1.0, 160.0, 100.0], "strength clamped");
+        assert_eq!(u[2][3], 0.0, "no fog");
+        let fog = Fog {
+            start: 2.0,
+            end: 6.0,
+            min: 0.25,
+            color: Srgba8::WHITE,
+        };
+        let mut look = Look::default();
+        look.set_grade(Srgba8::WHITE, 0.5, 1.0);
+        let u = occlusion_uniform(&AmbientOcclusion::default(), &view, &fog, &look).unwrap();
+        assert!(
+            u[2][..3].iter().all(|c| (c - 0.5).abs() < 1e-6) && u[2][3] == 1.0,
+            "white fog, graded to half: {:?}",
+            u[2]
+        );
+        assert_eq!(u[3], [2.0, 6.0, 0.25, 0.0]);
     }
 
     #[test]

@@ -36,6 +36,7 @@
 
 use std::hash::{Hash, Hasher};
 
+mod ambient;
 #[cfg(feature = "virtual-geometry")]
 mod occlusion;
 mod probe;
@@ -47,8 +48,8 @@ use knorke_gpu::sys::gpu::{
     SDL_GPU_COMPAREOP_LESS, SDL_GPU_TEXTUREFORMAT_D32_FLOAT,
     SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, SDL_GPU_TEXTUREFORMAT_R32_FLOAT,
     SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
-    SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ, SDL_GPUTextureFormat, SDL_GPUTextureUsageFlags,
-    SDL_GPUViewport,
+    SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET, SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ,
+    SDL_GPU_TEXTUREUSAGE_SAMPLER, SDL_GPUTextureFormat, SDL_GPUTextureUsageFlags, SDL_GPUViewport,
 };
 use knorke_gpu::{
     Bindings, Blend, BufferRef, ColorTarget, CommandBuffer, Cull, DepthState, DepthTarget, Gpu,
@@ -75,7 +76,8 @@ use crate::backdrop::{BackLayer, back_layers};
 use crate::grid_chunks::{CHUNK, GridChunks, GridQuad, NO_CAST, build_shadow, grid_quad};
 use crate::light::{FrameLight, LightUniform, NO_LIGHT};
 use crate::look::{
-    Fog, LookUniform, Outlines, PixelUniform, look_uniform, palette_table, pixel_uniform,
+    AmbientOcclusion, Fog, LookUniform, OcclusionUniform, Outlines, PixelUniform, look_uniform,
+    palette_table, pixel_uniform,
 };
 use crate::material::{Material, materials};
 use crate::pool::TexelPool;
@@ -121,6 +123,9 @@ const SHADOW_CLEAR: ProgramIndex = 18;
 const NORMALS: ProgramIndex = 19;
 /// The look pass: palette, dither and outlines into the host's target.
 const LOOK: ProgramIndex = 25;
+/// Ambient occlusion (C10): what each pixel is open to, then its shade over the picture.
+const OCCLUSION: ProgramIndex = 26;
+const SHADE: ProgramIndex = 27;
 
 /// Format of the second target of the opaque programs with outlines: face normal and view depth
 /// in full floats, as the CPU's G-buffer compares them.
@@ -267,9 +272,10 @@ const SCENE_PROGRAMS: [ProgramDesc; NORMALS] = [
 const LOOK_PROGRAM: ProgramDesc =
     ProgramDesc::new("scene3d_backdrop.vert", "scene3d_look.frag", Blend::Opaque);
 
-/// The scene programs, the opaque ones again with the outlines' second target, the look pass.
-const PROGRAMS: [ProgramDesc; LOOK + 1] = {
-    let mut all = [LOOK_PROGRAM; LOOK + 1];
+/// The scene programs, the opaque ones again with the outlines' second target, the look pass
+/// and the two passes of the ambient occlusion.
+const PROGRAMS: [ProgramDesc; SHADE + 1] = {
+    let mut all = [LOOK_PROGRAM; SHADE + 1];
     let mut i = 0;
     while i < LOOK {
         all[i] = if i < NORMALS {
@@ -285,6 +291,17 @@ const PROGRAMS: [ProgramDesc; LOOK + 1] = {
         };
         i += 1;
     }
+    all[OCCLUSION] = ProgramDesc::new(
+        "scene3d_backdrop.vert",
+        "scene3d_ambient_occlusion.frag",
+        Blend::Opaque,
+    );
+    // the shade's colour over the picture by its alpha
+    all[SHADE] = ProgramDesc::new(
+        "scene3d_backdrop.vert",
+        "scene3d_ambient_shade.frag",
+        Blend::AlphaRgb,
+    );
     all
 };
 
@@ -375,6 +392,9 @@ pub struct Options3d {
     pub dither_strength: f32,
     /// Outlines from depth jumps and normal creases (the CPU's `outlines` and `outline_*`).
     pub outlines: Option<Outlines>,
+    /// Shade in creases, corners and under things, from the frame's depth (3D-3 C10); `None` =
+    /// off. Lit or not, over the opaque draws only.
+    pub ambient_occlusion: Option<AmbientOcclusion>,
 }
 
 impl Default for Options3d {
@@ -403,6 +423,7 @@ impl Default for Options3d {
             dither: false,
             dither_strength: 24.0,
             outlines: None,
+            ambient_occlusion: None,
             environment: None,
             probe: None,
         }
@@ -860,6 +881,10 @@ pub struct Renderer3d<'d> {
     palette_pending: bool,
     /// The probe's pictures and table, from the first `take_probe` on.
     probe: Option<Box<probe::ProbeMaps<'d>>>,
+    /// The ambient occlusion uniform of the frame (C10), `None` = off, and its map, from the
+    /// first frame with it on.
+    ambient: Option<OcclusionUniform>,
+    ambient_maps: Option<ambient::AmbientMaps<'d>>,
 }
 
 impl<'d> Renderer3d<'d> {
@@ -956,6 +981,8 @@ impl<'d> Renderer3d<'d> {
             palette_bytes: Vec::new(),
             palette_pending: false,
             probe: None,
+            ambient: None,
+            ambient_maps: None,
         })
     }
 
@@ -1000,15 +1027,8 @@ impl<'d> Renderer3d<'d> {
                 "the target has no size",
             ));
         }
-        if self
-            .depth
-            .as_ref()
-            .is_none_or(|d| (d.desc().width, d.desc().height) != (w, h))
-        {
-            self.depth = None;
-            self.depth = Some(Texture::depth_target(self.gpu, w, h, DEPTH_FORMAT)?);
-        }
         let o = &frame.options;
+        self.ensure_depth(w, h, o.ambient_occlusion.is_some())?;
         self.prepare_look(frame, (w, h), format)?;
         for p in 0..LOOK {
             if p >= NORMALS && !self.outlines {
@@ -1025,6 +1045,7 @@ impl<'d> Renderer3d<'d> {
             self.pipelines.get(&mut self.shaders, LOOK, format)?;
         }
         self.view = view_uniform(&frame.view, w, h);
+        self.prepare_ambient(frame, w, h)?;
         let flag = |b: bool| if b { 1.0 } else { 0.0 };
         self.lod = [
             flag(o.texture_lod),
@@ -1575,6 +1596,30 @@ impl<'d> Renderer3d<'d> {
             Some(Draw::Particles { count, .. }) => *count += 1,
             _ => self.draws.push(Draw::Particles { first, count: 1 }),
         }
+    }
+
+    /// The depth target at `w` x `h`. `sampled`: programs read it after the draws (depth
+    /// pyramid, ambient occlusion); a target that could be read stays readable at a new size.
+    fn ensure_depth(&mut self, w: u32, h: u32, sampled: bool) -> Result<(), Diagnostic> {
+        let readable = |d: &Texture<'_>| d.desc().usage.0 & SDL_GPU_TEXTUREUSAGE_SAMPLER.0 != 0;
+        let fits = |d: &Texture<'_>| {
+            (d.desc().width, d.desc().height) == (w, h) && (readable(d) || !sampled)
+        };
+        if self.depth.as_ref().is_some_and(fits) {
+            return Ok(());
+        }
+        let sampled = sampled || self.depth.as_ref().is_some_and(readable);
+        // the old target goes before the new one comes
+        self.depth = None;
+        self.depth = Some(if sampled {
+            let usage = SDL_GPUTextureUsageFlags(
+                SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET.0 | SDL_GPU_TEXTUREUSAGE_SAMPLER.0,
+            );
+            Texture::new(self.gpu, TextureDesc::new(w, h, DEPTH_FORMAT, usage))?
+        } else {
+            Texture::depth_target(self.gpu, w, h, DEPTH_FORMAT)?
+        });
+        Ok(())
     }
 
     /// The look pass of the frame (C6): its uniform, the picture and surface targets at the
@@ -2232,7 +2277,8 @@ impl<'d> Renderer3d<'d> {
             map_ref(&self.cube_map, "the cube atlas")?,
         ];
         // with the look pass the scene draws into the picture, the opaque surfaces with outlines
-        // into a second target; the transparent draws then get a pass without it
+        // into a second target; the transparent draws then get a pass without it. The ambient
+        // occlusion shades the opaque picture, so the transparent draws wait for it too.
         let (picture, surface) = match self.pixel {
             Some(_) => (
                 map_ref(&self.picture, "the picture")?,
@@ -2240,7 +2286,7 @@ impl<'d> Renderer3d<'d> {
             ),
             None => (target, None),
         };
-        let split = if self.outlines {
+        let split = if self.outlines || self.ambient.is_some() {
             let blend = |d: &Draw| matches!(d, Draw::Blend { .. });
             self.draws
                 .iter()
@@ -2549,12 +2595,15 @@ impl<'d> Renderer3d<'d> {
                 DepthTarget {
                     texture: depth.texture_ref(),
                     clear: (start == 0).then_some(0.0),
-                    store: split < self.draws.len(),
+                    store: split < self.draws.len() || self.ambient.is_some(),
                 },
             )?;
             for d in &self.draws[start..split] {
                 draw(&mut pass, d)?;
             }
+        }
+        if let Some(uniform) = &self.ambient {
+            self.record_ambient(cmd, picture, uniform)?;
         }
         if split < self.draws.len() {
             let mut pass = cmd.render_pass_with_depth(

@@ -1,6 +1,6 @@
 # Schritt 3D-3: GPU-Licht in `knorke-render3d`
 
-Stand: 2026-12-18 (E1–E5 entschieden nach den Empfehlungen, Manuel 2026-12-18; ADR 0021 Schnitt 3D-3; C0 bis C6 erledigt, volle Abnahme 2026-12-18; C7 Materialien nachgezogen 2026-12-20, C8 Umgebungslicht und C9 Sonde 2026-12-21) · Bezug: ADR 0021, ADR 0013, ADR 0014, ADR 0002, `docs/3d/3d-2-gpu-raster.md`, Plan 17.14
+Stand: 2026-12-18 (E1–E5 entschieden nach den Empfehlungen, Manuel 2026-12-18; ADR 0021 Schnitt 3D-3; C0 bis C6 erledigt, volle Abnahme 2026-12-18; C7 Materialien nachgezogen 2026-12-20, C8 Umgebungslicht und C9 Sonde 2026-12-21, C10 Dunkle Ecken 2026-12-22) · Bezug: ADR 0021, ADR 0013, ADR 0014, ADR 0002, `docs/3d/3d-2-gpu-raster.md`, Plan 17.14
 
 ## Befunde
 
@@ -132,7 +132,7 @@ ADR 0021 nennt „physikalisch plausible Materialien“. Die CPU hat keine.
 - Kaskaden und Hardware-PCF (mit dem Shooter, 3D-5)
 - Lichtzeilen in 3D (ADR 0021 Nr. 2)
 - Transparente Medien aus `knorke-lighting::optics` (Brechung, Kaustiken)
-- Globale Beleuchtung, Spiegelungen, SSAO
+- Globale Beleuchtung, Spiegelungen, SSAO (Umgebungslicht, Sonde und dunkle Ecken kamen danach als C8 bis C10)
 - OIT, Compute, MSL
 - Palette und Konturen in `knorke-post` für 2D
 
@@ -333,7 +333,7 @@ Stand 2026-12-21. Manuel hat nach der Skelett-Animation besseres Licht gewählt 
 - **Weg zur GPU:** Drei Zeilen mehr in der Licht-Uniform vor den Punktlichtern. Keine neue Textur, kein neuer Pass.
 - **Aus:** Ohne Angabe rechnet der Shader wie bisher. `gpu_scene3d_material.rs` prüft, dass das Bild dann Bit für Bit gleich bleibt.
 - **Test** `the_environment_lights_and_mirrors` (RX 6700 XT, Vulkan und D3D12): Der Boden wird vom Himmel hell und von der Bodenfarbe nicht. Ein glatter Boden spiegelt den Himmel, in der Ferne mehr als doppelt so stark wie nah am Auge. Beide Backends im Budget `LIT3D`.
-- **Grenzen:** Die Farben hängen nicht vom Ort ab. Ein Raum spiegelt denselben Himmel wie ein Hof, deshalb ist es nur für offene Szenen gedacht. Gespiegelt werden nur die drei Farben, keine Wände und Figuren. Verdeckung in Ecken (SSAO) fehlt. Partikel nehmen weiter den festen Umgebungswert. Nur GPU.
+- **Grenzen:** Die Farben hängen nicht vom Ort ab. Ein Raum spiegelt denselben Himmel wie ein Hof, deshalb ist es nur für offene Szenen gedacht. Gespiegelt werden nur die drei Farben, keine Wände und Figuren. Verdeckung in Ecken kam mit C10. Partikel nehmen weiter den festen Umgebungswert. Nur GPU.
 - **Nächster Schritt** dafür war die Sonde: ein Rundum-Bild der Szene an einem Punkt, das Streulicht und Spiegelung liefert. Gebaut als C9, ohne Würfel-Texturen und Detailstufen in `knorke-gpu`.
 
 ### C9 Sonde
@@ -369,6 +369,38 @@ Stand 2026-12-21. Manuel hat nach dem Umgebungslicht echte Spiegelungen und Lich
   - Virtualisierte Geometrie erscheint mit den Seiten, die bei der Aufnahme geladen sind. Der Schießstand nimmt im ersten Bild auf, also mit den groben. Ein Vergleich mit einer Aufnahme nach 240 Bildern mit Rundumblick zeigte im Spiegelbild keinen Unterschied, der auffällt (eigener Augenschein an vergrößerten Ausschnitten, kein Test).
   - Jede Aufnahme zeichnet die Schattenkarte der Sonne neu. Partikel nehmen weiter den festen Umgebungswert. Nur GPU. Die C-Schnittstelle reicht die Angabe nicht durch.
 - **Abnahme** (RX 6700 XT, Windows 11, 2026-12-21): `fmt`, `xtask deps`, `xtask standalone`, `build --workspace` und `test --workspace --lib` (1051 Tests) sind grün. `clippy --workspace --all-targets --all-features` meldete eine Warnung im neuen Test, sie ist behoben; die geänderten Crates liefen danach ohne Warnung. Grün sind alle Tests von `knorke-gpu`, `knorke-render3d`, `knorke-pixel-c` und `knorke-range`, aus `knorke-integration` `images` (92 Tests mit den Goldens), `gpu_scene3d_material`, `gpu_scene3d_parity`, `gpu_scene3d_probe` und `shader_sources`, aus den Vertragstests `no_alloc_render3d`, `virtual_geometry` und `layout`. Das sind alle Crates, die vom Renderer abhängen. **Offen:** der volle Lauf `KNORKE_REQUIRE_GPU=1 cargo test --workspace --all-features` in Debug und Release und der Lauf mit `--no-default-features`. Zwei Versuche am selben Abend brachen ab, weil der Rechner fast keinen freien Speicher mehr hatte (ein Spiel lief nebenher). Nachholen, sobald der Rechner frei ist.
-- **Nächste Schritte** stehen in [Plan 17.11](../plan.md#1711-aktuell-diskutierte-und-erforschte-konzepte-recherche-2026-11-23): ein Spiegelbild für Bewegtes (Spiegelung aus dem fertigen Bild oder ebene Spiegel), mehrere Sonden mit Überblenden, dunkle Ecken (SSAO).
+- **Nächste Schritte** stehen in [Plan 17.11](../plan.md#1711-aktuell-diskutierte-und-erforschte-konzepte-recherche-2026-11-23): ein Spiegelbild für Bewegtes (Spiegelung aus dem fertigen Bild oder ebene Spiegel), mehrere Sonden mit Überblenden. Dunkle Ecken sind mit C10 gebaut.
+
+### C10 Dunkle Ecken
+
+Stand 2026-12-22. Plan 17.20, Liste A, Nr. 1.
+
+- **Verbraucher und Problem:** der Schießstand. Säulen, Scheiben und Wachen wirkten aufgeklebt, Ecken und Fugen hatten keine Tiefe.
+- **Angabe:** `Options3d::ambient_occlusion = Some(AmbientOcclusion { radius, strength })`, Standard 2,0 und 1,0. `None` = aus und ohne Kosten. Der Schießstand schaltet sie ein (`View::ambient_occlusion`).
+- **Verfahren:** GTAO nach Jimenez, Wu, Pesce und Jarabo (SIGGRAPH 2016). Die Formel ist aus dem Gedächtnis umgesetzt und selbst nachgerechnet, die Quelle nicht neu gelesen (Plan 17.11). Zwei Vollbild-Pässe laufen nach den opaken und vor den durchsichtigen Flächen (`renderer/ambient.rs`):
+  1. `scene3d_ambient_occlusion.frag` liest nur den Tiefenpuffer. Die Normale kommt aus der Tiefe der Nachbarn. Jedes Pixel sucht entlang einer von 16 Richtungen (4×4-Muster) nach beiden Seiten in je 4 Schritten, was über seine Fläche ragt. Eine RG8-Karte in Zielgröße nimmt den verdeckten Anteil und das Gewicht der Richtung auf.
+  2. `scene3d_ambient_shade.frag` mittelt 4×4 Pixel derselben Fläche und legt den Schatten über das Bild. Unter Nebel bekommt der Schatten den Nebelanteil der Bildfarbe. Offene Pixel bleiben bitgleich.
+- **Kosten senken:** Beide Pässe holen vier Texel je Zugriff (`Gather`). Das spart rund ein Fünftel des Aufschlags gegenüber einzelnen Zugriffen, das Bild ist gleich.
+- **Sonde:** Ihre Aufnahme zeichnet ohne diesen Schatten.
+- **Tests** (RX 6700 XT, Vulkan und D3D12): `gpu_scene3d_ambient_occlusion.rs` zeichnet Boden, Wand und Kiste unter gleichmäßigem Licht (Radius 0,8). In der Ecke behält der Boden 66 % und die Wand 71 % des Lichts, am Fuß der Kiste sind es 63 %. Der Schatten nimmt mit dem Abstand ab und ist ab 0,6 weg. Offene Flächen, Himmel, Glas und Konturen bleiben bitgleich. Voller Nebel verdeckt den Schatten. `corners_are_shaded` in `gpu_range.rs` prüft im Schießstand, dass kein Pixel um mehr als eine Stufe heller und mindestens ein Zehntel dunkler wird. `no_alloc_render3d` zeichnet jetzt mit Schatten und alloziert weiter nichts.
+- **Messung** (RX 6700 XT, Windows 11, 2026-12-22, Release, ein Lauf): Schießstand, Blick vom Start, Neigung −0,2, Radius 2,0. 140 Runden abwechselnd ohne und mit Schatten, die ersten 20 verworfen. Je Runde 16 Bilder direkt hintereinander abgegeben und einmal gewartet, Median der Zeit je Bild. Wer je Bild wartet, misst falsch: Die Karte taktet dann zwischen den Bildern herunter.
+
+  | | ohne | mit | Aufschlag |
+  |---|---|---|---|
+  | Vulkan 1920×1080 | 1,135 ms | 1,551 ms | 0,416 ms (37 %) |
+  | Vulkan 3840×2160 | 2,853 ms | 4,993 ms | 2,140 ms (75 %) |
+  | D3D12 1920×1080 | 1,105 ms | 1,513 ms | 0,407 ms (37 %) |
+  | D3D12 3840×2160 | 2,895 ms | 4,961 ms | 2,065 ms (71 %) |
+
+- **Grenzen:**
+  - Der Schatten liegt über dem fertigen Bild, also auch über dem Licht von Sonne und Lampen. Unreal legt ihn nur auf das indirekte Licht.
+  - Was das Bild nicht zeigt, wirft keinen Schatten: Rückseiten und alles jenseits des Bildrands.
+  - Kein Filter über die Zeit, nur die Mittelung über 4×4 Pixel.
+  - An Außenkanten kann ein Pixel die Normale der Nachbarfläche bekommen (ein Pixel breit).
+  - Spürbar ist der Schatten etwa bis zum halben Radius, bei drei Vierteln ist er weg.
+  - Dünne Dinge wie die Beine der Wache werfen einen weichen Hof auf den Boden dahinter. Eine Schätzung der Dicke fehlt.
+  - Nur GPU. Die C-Schnittstelle reicht die Angabe nicht durch.
+- **Offen** (Plan 17.20): Karte in halber Auflösung, Schatten nur auf das Umgebungslicht, Dicken-Schätzung.
+- **Abnahme** (RX 6700 XT, Windows 11, 2026-12-22): `xtask shaders`, `fmt`, Clippy mit allen Targets und Features (0 Warnungen), `xtask deps`, `xtask standalone`, `build --workspace` (eine Cargo-Warnung: `knorke-light2d` und `knorke-light2d-c` haben denselben Dateinamen) und `test --workspace --lib` (1052 Tests) sind grün. Grün sind auch alle Tests von `knorke-gpu`, `knorke-render3d`, `knorke-range` und `knorke-pixel-c` (95), aus `knorke-integration` `images`, `shader_sources`, `gpu_scene3d_ambient_occlusion`, `gpu_scene3d_parity`, `gpu_scene3d_probe` und `gpu_scene3d_material` (100) und aus den Vertragstests `no_alloc_render3d`, `virtual_geometry` und `layout` (8). **Offen:** der volle Lauf, siehe C9.
 
 **Volle Abnahme** (RX 6700 XT, Windows 11, 2026-12-18): `xtask shaders`, `fmt`, `deps` und `standalone` grün. `clippy --all-features` lief durch, meldete aber 5 Warnungen in `knorke-stealth` (aus `c3f1306`, nicht aus 3D-3); behoben am selben Tag mit dem GPU-Bild für Wizardry. `test --all-features` mit `KNORKE_REQUIRE_GPU=1` in Debug und Release je 2157 Tests, `--no-default-features` 1919 Tests. Ein Test fiel in allen drei Läufen aus: `reflection_counts_match_the_shader_contracts` in `knorke-gpu` kannte die Licht-Eingänge der 3D-Shader noch nicht (Schattenkarten, Look-Pass, Licht- und Look-Uniforms). Er prüft nur mit frischen Shader-Paketen und fiel deshalb in den Schritt-Prüfungen nicht auf. Er ist nachgezogen und grün, alle übrigen Tests liefen grün. Dauer: Debug 25 min, Release 44 min, ohne Features 13 min.

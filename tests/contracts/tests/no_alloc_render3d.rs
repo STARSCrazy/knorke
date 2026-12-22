@@ -10,7 +10,7 @@
 //! shadows (C4). Fog, a sky gradient, sky tint and a colour grade are on (C5). The look pass
 //! (C6) quantizes to a palette with dither and draws outlines, so the scene draws into its own
 //! picture in two passes; a particle of the host's rides in the list. A probe taken once before
-//! (C9) lights every frame.
+//! (C9) lights every frame, and the ambient occlusion (C10) shades it.
 //! Command buffer acquire and submit are the host's and stay outside.
 //!
 //! Needs the feature `gpu` of this crate, a Vulkan device and the shader pack of
@@ -34,7 +34,7 @@ use knorke_render::{
     BLEND_ADD, BLEND_ALPHA, BLEND_NONE, Camera, DrawItem, DrawList, GridMap, Mesh, MeshDraw,
     Palette, SPRITE_BILLBOARD, Scene3d, SceneGrid, Sprite, Texture, Vec3, Vertex,
 };
-use knorke_render3d::{Fog, Frame3d, Options3d, Outlines, Probe, Renderer3d};
+use knorke_render3d::{AmbientOcclusion, Fog, Frame3d, Options3d, Outlines, Probe, Renderer3d};
 
 #[global_allocator]
 static GLOBAL: Counting = Counting;
@@ -236,6 +236,7 @@ fn steady_state_render3d_allocates_nothing() {
                         quantize: true,
                         dither: true,
                         outlines: Some(Outlines::default()),
+                        ambient_occlusion: Some(AmbientOcclusion::default()),
                         probe: Some(Probe {
                             room: None,
                             strength: 1.0,

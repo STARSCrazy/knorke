@@ -138,6 +138,9 @@ fn reflection_counts_match_the_shader_contracts() {
     check("scene3d_particle_blend.frag", F, r(0, 3, 1));
     // look pass: picture and surface target; palette; pixel uniform
     check("scene3d_look.frag", F, rt(0, 2, 1, 1));
+    // ambient occlusion: the depth buffer; for the shade the map too; their uniform
+    check("scene3d_ambient_occlusion.frag", F, r(1, 0, 1));
+    check("scene3d_ambient_shade.frag", F, r(2, 0, 1));
     // shadow casters: quads or vertices, material table; sun box and draw uniforms
     check("scene3d_shadow_grid.vert", V, r(0, 2, 2));
     check("scene3d_shadow_mesh.vert", V, r(0, 1, 2));

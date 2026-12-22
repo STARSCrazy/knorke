@@ -16,8 +16,8 @@ use knorke_gpu::{CommandBuffer, Gpu, TextureRef};
 use knorke_math::{Quat, Srgba8, Vec2, Vec3, Vec3Ext, det};
 use knorke_render3d::geometry::{Geometry, cook};
 use knorke_render3d::{
-    Environment, Frame3d, GeometryBudget, GeometryDetail, GeometryInstance, Options3d, Probe,
-    Renderer3d, Surface,
+    AmbientOcclusion, Environment, Frame3d, GeometryBudget, GeometryDetail, GeometryInstance,
+    Options3d, Probe, Renderer3d, Surface,
 };
 use knorke_scene3d::blend::BLEND_ALPHA;
 use knorke_scene3d::particles::{PARTICLE_ADDITIVE, PARTICLE_EMISSIVE, hash01};
@@ -323,6 +323,9 @@ pub struct View<'d> {
     scratch: Vec<Vertex>,
     /// The probe's pictures of the yard are taken.
     probed: bool,
+    /// Shade where walls, pillars, boards and guards meet the floor and each other; `None` =
+    /// without.
+    pub ambient_occlusion: Option<AmbientOcclusion>,
 }
 
 impl<'d> View<'d> {
@@ -412,6 +415,7 @@ impl<'d> View<'d> {
             built: None,
             scratch: Vec::new(),
             probed: false,
+            ambient_occlusion: Some(AmbientOcclusion::default()),
         })
     }
 
@@ -489,6 +493,7 @@ impl<'d> View<'d> {
                 room: Some((Vec3::new(-HALF, 0.0, -HALF), Vec3::new(HALF, 1.0e4, HALF))),
                 strength: 1.0,
             }),
+            ambient_occlusion: self.ambient_occlusion,
             shadow_res: 2048,
             shadow_half: 32.0,
             shadow_soft: 0.035,

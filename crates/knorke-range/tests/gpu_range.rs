@@ -13,7 +13,7 @@ use knorke_gpu::sys::gpu::{
 use knorke_gpu::test_support::{half_to_f32, on_each_backend, read_texture, texture};
 use knorke_gpu::{CommandBuffer, Gpu, Texture};
 use knorke_math::linear_to_srgb;
-use knorke_math::{Quat, Vec3};
+use knorke_math::{Quat, Vec2, Vec3};
 use knorke_range::view::{FIGURE, Model, ModelPart, View};
 use knorke_range::{Command, Sim};
 use knorke_replay::Simulation;
@@ -59,7 +59,7 @@ fn picture<'d>(
     if std::env::var_os("KNORKE_SAVE").is_some() {
         let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}.png"));
         let file = std::io::BufWriter::new(std::fs::File::create(&path).unwrap());
-        let mut enc = png::Encoder::new(file, W as u32, H as u32);
+        let mut enc = png::Encoder::new(file, target.desc().width, target.desc().height);
         enc.set_color(png::ColorType::Rgba);
         enc.set_depth(png::BitDepth::Eight);
         enc.write_header().unwrap().write_image_data(&rgba).unwrap();
@@ -147,7 +147,7 @@ fn boards_marks_and_flash_show() {
         assert!(sim.world.guards.iter().all(|g| g.awake));
         let with = shot(&sim, 59.0, "guards");
         let mut fewer = sim.clone();
-        fewer.world.guards[0].pos = knorke_math::Vec2::new(20.0, 26.0);
+        fewer.world.guards[0].pos = Vec2::new(20.0, 26.0);
         let (n, _) = changed(&with, &shot(&fewer, 59.0, "fewer"));
         assert!(n > 20, "a guard covers {n} pixels");
 
@@ -300,6 +300,58 @@ fn another_figure_replaces_the_guards() {
             .err()
             .expect("refused");
         assert_eq!(refused.code, FIGURE);
+        api
+    });
+    println!("backends: {runs:?}");
+}
+
+/// The ambient occlusion only darkens, and a good part of the yard: reliefs, folds of the
+/// pillars, corners, the ground at boards and guards.
+#[test]
+fn corners_are_shaded() {
+    let runs = on_each_backend(|gpu, packs| {
+        let api = format!("{:?}", packs.format().unwrap());
+        let target = texture(
+            gpu,
+            (W as u32, H as u32),
+            SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
+            SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
+            None,
+        );
+        let mut view = View::new(gpu, packs.clone()).expect("view");
+        let shade = view.ambient_occlusion;
+        assert!(shade.is_some(), "on unless the host turns it off");
+        let mut sim = Sim::new();
+        // the start, and a guard before the pillars
+        let start = sim.world.player.pos;
+        let places = [
+            (start, sim.world.player.yaw, 0.0),
+            (Vec2::new(-15.5, -8.5), -1.03, -0.25),
+        ];
+        for (k, (pos, yaw, pitch)) in places.into_iter().enumerate() {
+            let player = &mut sim.world.player;
+            (player.pos, player.yaw, player.pitch) = (pos, yaw, pitch);
+            let mut shot = |on: bool| {
+                view.ambient_occlusion = shade.filter(|_| on);
+                let name = format!("range_ao{k}_{}_{api}", if on { "on" } else { "off" });
+                picture(gpu, &mut view, &target, &sim, 0.0, &name)
+            };
+            let (plain, shaded) = (shot(false), shot(true));
+            let mut darker = 0;
+            for (a, b) in shaded
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(plain.as_chunks::<4>().0)
+            {
+                assert!(
+                    (0..3).all(|i| a[i] <= b[i].saturating_add(1)),
+                    "place {k}: {b:?} became brighter, {a:?}"
+                );
+                darker += usize::from((0..3).any(|i| a[i] < b[i]));
+            }
+            assert!(darker > W * H / 10, "place {k}: {darker} pixels are darker");
+        }
         api
     });
     println!("backends: {runs:?}");

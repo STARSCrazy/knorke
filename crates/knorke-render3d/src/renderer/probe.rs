@@ -112,7 +112,7 @@ impl<'d> Renderer3d<'d> {
     /// lights the surfaces by them, until the next call replaces them.
     ///
     /// The pictures are drawn with the frame's options, but without probe, colour grade,
-    /// palette and outlines: the frame that mirrors them applies those itself. Leave out of the
+    /// palette, outlines and ambient occlusion: the frame that mirrors them applies those itself. Leave out of the
     /// list what moves, a mirror image does not follow it. Billboards and backdrop layers are
     /// drawn for each view apart and may break where two pictures meet; a sky gradient does not.
     /// Virtual geometry shows the detail that is loaded at the call, nothing is fetched for the
@@ -166,6 +166,7 @@ impl<'d> Renderer3d<'d> {
         let options = Options3d {
             quantize: false,
             outlines: None,
+            ambient_occlusion: None,
             look: Look {
                 grade: None,
                 ..o.look

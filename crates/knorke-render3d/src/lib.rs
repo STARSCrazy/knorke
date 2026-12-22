@@ -14,7 +14,8 @@
 //! [`palette_table`]). Textures with a [`Surface`] (C7) mirror the lights: metallic-roughness
 //! shading that only this renderer has, the CPU picture stays matte. They take their light from
 //! sky, horizon and ground ([`Environment`], C8) or from pictures of the scene itself
-//! ([`Probe`], C9).
+//! ([`Probe`], C9). Creases, corners and the ground under things are shaded from the frame's
+//! depth ([`AmbientOcclusion`], C10).
 //!
 //! Feature `virtual-geometry` adds a static mesh cooker and page reader. With `gpu`,
 //! `Renderer3d::insert_geometry` returns a regular scene mesh handle backed by
@@ -46,7 +47,8 @@ pub use grid_chunks::{
 };
 pub use light::{Environment, FrameLight, LightUniform, Probe};
 pub use look::{
-    Fog, LookUniform, Outlines, PixelUniform, look_uniform, palette_table, pixel_uniform,
+    AmbientOcclusion, Fog, LookUniform, OcclusionUniform, Outlines, PixelUniform, look_uniform,
+    occlusion_uniform, palette_table, pixel_uniform,
 };
 pub use material::{Material, materials};
 pub use pool::{TexInfo, TexelPool};

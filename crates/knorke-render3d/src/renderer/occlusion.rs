@@ -163,11 +163,7 @@ fn panel(pair: &[Vertex; 6], v: &View, size: [f32; 2], depth: &mut [f32]) {
     }
 }
 
-use knorke_gpu::sys::gpu::{
-    SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET, SDL_GPU_TEXTUREUSAGE_SAMPLER,
-    SDL_GPUTextureUsageFlags,
-};
-use knorke_gpu::{ComputeInput, Filter, Samplers, Storage, TextureDesc};
+use knorke_gpu::{ComputeInput, Filter, Samplers, Storage};
 
 pub(super) struct DepthPyramid<'d> {
     pub split: usize,
@@ -252,19 +248,7 @@ impl Renderer3d<'_> {
                 levels: Storage::compute(self.gpu, 680 * 4)?,
             }));
         }
-        if self
-            .depth
-            .as_ref()
-            .is_none_or(|d| d.desc().usage.0 & SDL_GPU_TEXTUREUSAGE_SAMPLER.0 == 0)
-        {
-            let usage = SDL_GPUTextureUsageFlags(
-                SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET.0 | SDL_GPU_TEXTUREUSAGE_SAMPLER.0,
-            );
-            self.depth = Some(Texture::new(
-                self.gpu,
-                TextureDesc::new(target.width(), target.height(), DEPTH_FORMAT, usage),
-            )?);
-        }
+        self.ensure_depth(target.width(), target.height(), true)?;
         if let Some(p) = self.pyramid.as_mut() {
             p.split = split;
             p.skip = skip;
