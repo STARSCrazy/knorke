@@ -5,6 +5,8 @@
 //! for the [`Skeleton::palette`] and hands it to a renderer that bends the body itself
 //! (`knorke_scene3d::Mesh::set_pose`), or moves its own points on the CPU with [`skin`].
 //!
+//! [`retarget`] takes a clip made for another skeleton over.
+//!
 //! [`Swing`] lets hair and strips lag behind the clips, [`Cloth`] dresses the figure.
 //!
 //! All positions are in one space, the model space of the figure (ADR 0032). The maths uses
@@ -17,9 +19,11 @@ use knorke_math::{Quat, Vec3};
 use knorke_types::{Diagnostic, DiagnosticCode, by_fields};
 
 mod cloth;
+mod retarget;
 mod swing;
 
 pub use cloth::{Cloth, Fabric, Garment};
+pub use retarget::{Aim, Pair, pace, retarget};
 pub use swing::{Around, Capsule, Chain, Swing};
 
 /// A rigid motion: rotate, then move.
@@ -148,7 +152,10 @@ impl Skeleton {
     }
 
     /// Where joint `joint` is in model space in the rest pose.
-    pub(crate) fn rest(&self, joint: u16) -> Xform {
+    ///
+    /// # Panics
+    /// If there is no such joint.
+    pub fn rest(&self, joint: u16) -> Xform {
         self.inverse_rest[usize::from(joint)].inverse()
     }
 

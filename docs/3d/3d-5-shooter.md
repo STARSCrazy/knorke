@@ -97,14 +97,27 @@ Die Figur aus dem Projekt Figure gibt es auch mit langen Haaren, Rock und Umhang
   - 0 = hauteng. Solche Teile laufen als normales Netz über die GPU und kosten keine Stoffrechnung.
   - ein paar Zentimeter = lockeres Shirt.
   - wächst vom Bund zum Saum = Rock. Vorn folgt er den Oberschenkeln, hinten der Hüfte, direkt unter dem Bund der Haut darunter. So liegt er in der Hocke vorn über den Beinen und hinten auf dem Boden.
-  - unendlich = Umhang.
+  - so weit, wie der Punkt unter den Schultern sitzt = Umhang. Bei unendlich klappte er beim schnellen Hinhocken über den Kopf.
 - **Zuschnitt** (`Garment::with_cut`): Ein Teil darf weiter geschnitten sein, als es modelliert ist. Dann wirft es Falten und hat Stoff übrig. Der Rock ist am Saum um die Hälfte weiter, sonst reicht er nicht über gespreizte Knie.
+- **Arme** (`Garment::with_outer`): Sie liegen auf dem Rock und drücken ihn zum Körper. Beine heben ihn von innen. Ohne diese Regel schob ein Arm den Stoff über sich und ragte hindurch.
+- **Durchhängen** (`Garment::with_sag`): Zwischen den Beinen hält nichts den Rock, dort darf er tiefer sinken, als er modelliert ist.
 - **Ruhe:** Gedämpft wird gegen die Bewegung des Körpers, nicht gegen die Welt. Haare und Stoff laufen beim Gehen mit und kommen beim Anhalten schnell zur Ruhe.
 - **Reibung** (`Fabric::friction`) gilt auch auf der gedachten Fläche am Körper (`freedom` nach innen). Ohne sie rutschte der Rock in der Hocke von den schrägen Oberschenkeln zum Bauch.
 - **Modell:** Neben `models/guard.glb` liegt `models/guard.json` mit `pinned` (angenähte Punkte je Netz) und `chains` (Gelenknamen je Kette). Die Teile heißen `Rock`, `Umhang`, `Haare`. Die Kapseln misst `examples/shooting_range/dress.rs` am Körper aus, die `colliders` der Datei bleiben ungenutzt.
 - **Ohne eigenes Modell:** `figure_pictures … rock` oder `… umhang` schneidert der Figur Kleidung und Haare zum Ausprobieren.
 - **Kapseln stehen im Raum ihres Gelenks**, und die Gelenke dieser Figur sind gedreht. Ohne die Drehung standen die Beine schief, und der Rock blieb daran hängen.
 
-**Kosten** (Rock 1 300 und Umhang 765 Punkte je Figur, 30 Bilder je Sekunde, RX 6700 XT, Vulkan, Release, 2026-12-22, `figure_pictures`): im Mittel 3,3 ms CPU je Bild, 95 % unter 9,2 ms; ohne Kleidung 0,7 ms. Vier Wachen stehen im Hof; ab 12 Einheiten Abstand folgt die Kleidung nur dem Körper und wird nicht gerechnet. Bis zu einer Korrektur am selben Tag rechneten ferne Wachen trotzdem mit, daher die früheren 7,4 ms. Die Schritte sind fest (300 je Sekunde), bei 60 Bildern je Sekunde ist es je Bild also etwa die Hälfte (gerechnet, nicht gemessen).
+### Fertige Bewegungen (2026-12-22)
+
+Neben `models/guard.glb` darf `models/motions.glb` liegen, eine Sammlung von Bewegungen für ein anderes Skelett. `knorke_animation::retarget` überträgt sie beim Laden.
+
+- **Quelle:** [Universal Animation Library](https://quaternius.com/packs/universalanimationlibrary.html) von Quaternius, Lizenz CC0 (belegt: `License.txt` im Paket), 46 Bewegungen in der freien Fassung; geladen von [OpenGameArt](https://opengameart.org/content/universal-animation-library), die `.glb` aus dem Ordner `Godot`. Die [zweite Sammlung](https://opengameart.org/content/universal-animation-library-2) (43 Einträge, ebenfalls CC0) nutzt dieselben Knochennamen wie unsere Figur; `motions.rs` kennt beide Benennungen, ausprobiert ist nur die erste. Beide liegen nicht im Repo.
+- **Übertragen:** Je Gelenkpaar zählt nur die Drehung gegen die Ruhehaltung. `Aim` gleicht aus, dass die eine Figur mit waagerechten, die andere mit hängenden Armen ruht. Danach wird der Körper je Bild so gehoben, dass der tiefste Fuß so hoch steht wie im Original.
+- **Tempo:** `pace` misst, wie schnell der stehende Fuß im Clip nach hinten gleitet (Gehen 1,0, Joggen 2,9 Einheiten je Sekunde). Danach wählt der Schießstand Gehen oder Laufen und spielt den Clip passend schneller oder langsamer. Beim Laufen ist der Wert eine Näherung, weil auch die Flugphase mitzählt.
+- **Lader:** `Folder::rig` liest nur Skelett und Bewegungen. Die Übungspuppe der Sammlung hat zwei Materialien und wäre für `Folder::mesh` nicht erlaubt.
+- **Ansehen:** `figure_pictures … <Ordner> Walk_Loop Sitting_Idle_Loop` macht vier Bilder je Bewegung.
+- **Offen:** Zwischen Gehen und Laufen wird überblendet, nicht im Schritt abgestimmt. Die Wache hält beim Zielen noch keine Waffe. Die Schleichhaltung ist schon im Original sehr tief gebeugt.
+
+**Kosten** (Rock 1 300 und Umhang 765 Punkte je Figur, 30 Bilder je Sekunde, RX 6700 XT, Vulkan, Release, 2026-12-22, `figure_pictures`): im Mittel 3,5 ms CPU je Bild, 95 % unter 5 bis 11 ms je nach Bewegung; ohne Kleidung 0,7 ms. Vier Wachen stehen im Hof; ab 12 Einheiten Abstand folgt die Kleidung nur dem Körper und wird nicht gerechnet. Bis zu einer Korrektur am selben Tag rechneten ferne Wachen trotzdem mit, daher die früheren 7,4 ms. Die Schritte sind fest (300 je Sekunde), bei 60 Bildern je Sekunde ist es je Bild also etwa die Hälfte (gerechnet, nicht gemessen).
 
 **Grenzen:** Ein Vorhang von 1 m hängt etwa 2 cm durch; davon kommt rund 1 cm daher, dass die Fäden für mehr Tempo umsortiert sind (Fadenrechnung 98 → 57 µs je Schritt). Stoff spürt anderen Stoff nicht; für den Umhang steht der Rock als grobe Kapseln da (`Loose::over`). Der selbst geschneiderte kurze Rock (`… rock`) rutscht in der Hocke vorn noch etwas hoch. Alles läuft auf einem Thread.

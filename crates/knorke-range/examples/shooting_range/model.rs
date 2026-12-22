@@ -7,7 +7,7 @@
 //! per vertex; of the last each triangle keeps the mean of its corners.
 
 use knorke_animation::{Binding, Clip, Joint, Key, Track, Xform};
-use knorke_assets::{Mesh, Surface};
+use knorke_assets::{Mesh, Rig, RigClip, RigJoint, RigKey, RigTrack, Surface};
 use knorke_math::{LinearRgba, Vec3};
 use knorke_range::view::{MOTIONS, Model, ModelPart};
 use knorke_scene3d::{Texture, Vertex};
@@ -15,45 +15,47 @@ use knorke_scene3d::{Texture, Vertex};
 /// Texels a row of the texture made from vertex colours.
 const COLOR_ROW: usize = 64;
 
+pub(crate) fn joints_of(rig: &Rig) -> Vec<Joint> {
+    let joint = |j: &RigJoint| Joint {
+        parent: j.parent,
+        rest: Xform::from_parts(j.translation, j.rotation),
+    };
+    rig.joints.iter().map(joint).collect()
+}
+
+/// A clip that ends in its last pose.
+pub(crate) fn clip_of(clip: &RigClip) -> Clip {
+    let key = |k: &RigKey| Key {
+        time: k.time,
+        xform: Xform::from_parts(k.translation, k.rotation),
+    };
+    let track = |t: &RigTrack| Track {
+        joint: t.joint,
+        keys: t.keys.iter().map(key).collect(),
+    };
+    Clip {
+        duration: clip.duration,
+        looped: false,
+        tracks: clip.tracks.iter().map(track).collect(),
+    }
+}
+
 /// The guard in `mesh`, or what keeps the file from being one.
 pub(crate) fn model(mesh: &Mesh) -> Result<Model, String> {
     let rig = mesh.rig.as_ref().ok_or("the file has no skin")?;
-    let joints = rig
-        .joints
-        .iter()
-        .map(|j| Joint {
-            parent: j.parent,
-            rest: Xform::from_parts(j.translation, j.rotation),
-        })
-        .collect();
+    let joints = joints_of(rig);
     let mut clips = MOTIONS.map(|name| {
         let clip = rig
             .clips
             .iter()
             .find(|c| c.name.eq_ignore_ascii_case(name))?;
-        Some(Clip {
-            duration: clip.duration,
-            looped: false,
-            tracks: clip
-                .tracks
-                .iter()
-                .map(|t| Track {
-                    joint: t.joint,
-                    keys: t
-                        .keys
-                        .iter()
-                        .map(|k| Key {
-                            time: k.time,
-                            xform: Xform::from_parts(k.translation, k.rotation),
-                        })
-                        .collect(),
-                })
-                .collect(),
-        })
+        Some(clip_of(clip))
     });
-    // Standing and walking go round; aiming, the shot and the fall end in their last pose.
-    for clip in clips.iter_mut().take(2).flatten() {
-        clip.looped = true;
+    // Standing, walking and running go round; the others end in their last pose.
+    for i in [0, 1, 5] {
+        if let Some(clip) = &mut clips[i] {
+            clip.looped = true;
+        }
     }
     let mut parts = Vec::with_capacity(mesh.parts.len());
     for part in &mesh.parts {
@@ -141,6 +143,7 @@ pub(crate) fn model(mesh: &Mesh) -> Result<Model, String> {
     Ok(Model {
         joints,
         clips,
+        paces: [0.0; 2],
         parts,
         muzzle: rig
             .joints

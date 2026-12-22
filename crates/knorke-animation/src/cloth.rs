@@ -84,6 +84,8 @@ pub struct Garment {
     gaps: Vec<f32>,
     /// Per point: how far it may go towards the body, which is as far as it was modelled off it.
     inward: Vec<f32>,
+    /// Joints whose capsules lie on the piece.
+    outer: Vec<u16>,
     fabric: Fabric,
     /// Seconds.
     step: f32,
@@ -130,6 +132,7 @@ impl Garment {
             capsules: if snug { Vec::new() } else { capsules },
             gaps: Vec::new(),
             inward: Vec::new(),
+            outer: Vec::new(),
             fabric,
             step: STEP[usize::from(snug)],
         };
@@ -272,6 +275,37 @@ impl Garment {
         for e in &mut self.edges {
             let [a, b] = e.ends.map(|i| cut[i as usize]);
             e.length = (a - b).length();
+        }
+        self
+    }
+
+    /// The capsules on `joints` lie on the piece, not in it, as arms on a skirt: they press it
+    /// towards the body and never come out from under it. For pieces without endless freedom.
+    pub fn with_outer(mut self, joints: &[u16]) -> Self {
+        self.outer = joints.to_vec();
+        let count = self.capsules.len();
+        for (i, gap) in self.gaps.iter_mut().enumerate() {
+            let c = self.capsules[i % count];
+            if joints.contains(&c.joint) {
+                *gap = c.radius + self.fabric.thickness;
+            }
+        }
+        self
+    }
+
+    /// Lets each corner given to [`Garment::new`] sink that much further towards the body than
+    /// it is modelled off it: a skirt sags between the legs, where nothing holds it up.
+    ///
+    /// # Panics
+    /// If there is not one for each corner.
+    pub fn with_sag(mut self, sag: &[f32]) -> Self {
+        assert_eq!(sag.len(), self.corners.len(), "one per corner");
+        let mut deepest = vec![0.0; self.points.len()];
+        for (&i, &s) in self.corners.iter().zip(sag) {
+            deepest[i as usize] = det::max(deepest[i as usize], s);
+        }
+        for (inward, s) in self.inward.iter_mut().zip(deepest) {
+            *inward += s;
         }
         self
     }
@@ -422,6 +456,11 @@ impl Cloth {
                 }
             }
         }
+        // the outer ones first: where an arm and a leg meet, the leg has the last word
+        if !g.outer.is_empty() {
+            let inner = |c: u32| !g.outer.contains(&g.capsules[c as usize].joint);
+            self.near.sort_unstable_by_key(|&(i, c)| (inner(c), i, c));
+        }
     }
 
     /// One step of `h` seconds, `share` of the frame; the body is `t` of the way through it.
@@ -481,17 +520,32 @@ impl Cloth {
             let on = nearest(p, limb);
             let (off, gap) = (p - on, g.gaps[i * count + c]);
             let len = off.length();
-            if len >= gap || len < 1e-6 {
+            let finite = g.freedom[i] < f32::INFINITY;
+            let out = if finite && g.outer.contains(&g.capsules[c].joint) {
+                // from outside: to the side of the limb that faces the body
+                let along = (limb[1] - limb[0]).normalized();
+                let inward = self.outward[i] * -1.0;
+                let n = (inward - along * inward.dot(along)).normalized();
+                let deep = off.dot(n);
+                let beside = (off - n * deep).length_squared();
+                let need = det::max(gap * gap - beside, 0.0).sqrt();
+                if need == 0.0 || deep >= need {
+                    continue;
+                }
+                n * (need - deep)
+            } else if len >= gap || len < 1e-6 {
                 continue;
-            }
-            // a limb that shot past pushes the point back to the side it belongs on
-            let side = target(i) - nearest(target(i), limb);
-            let n = if g.freedom[i] < f32::INFINITY && off.dot(side) < 0.0 {
-                side.normalized()
             } else {
-                off * (1.0 / len)
+                // a limb that shot past pushes the point back to the side it belongs on
+                let side = target(i) - nearest(target(i), limb);
+                let n = if finite && off.dot(side) < 0.0 {
+                    side.normalized()
+                } else {
+                    off * (1.0 / len)
+                };
+                on + n * gap - p
             };
-            let out = on + n * gap - p;
+            let n = out.normalized();
             // grip: the limb takes the point along as far as it presses
             let carried = (mix(to, 0.5) - mix(from, 0.5)) * share;
             let held = held(

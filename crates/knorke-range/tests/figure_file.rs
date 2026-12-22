@@ -72,7 +72,7 @@ fn a_skinned_mesh_becomes_a_guard() {
         .iter()
         .map(|c| c.as_ref().map(|c| c.looped))
         .collect();
-    assert_eq!(looped, [None, Some(true), None, None, Some(false)]);
+    assert_eq!(looped, [None, Some(true), None, None, Some(false), None]);
     let key = m.clips[4].as_ref().unwrap().tracks[0].keys[0];
     assert_eq!((key.time, key.xform.translation.y), (0.5, 2.0));
     // One triangle, turned round for the scene, each corner with its joint.

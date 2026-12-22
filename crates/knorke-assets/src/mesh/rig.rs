@@ -592,6 +592,17 @@ mod tests {
     const STILL: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 
     #[test]
+    fn a_library_of_motions_is_read_without_its_body() {
+        // a body with colours that are not there: the mesh is refused, its skeleton is not
+        let glb = rigged("", r#","COLOR_0":99"#, "", "");
+        assert!(decode(&glb, "t").is_err());
+        let r = super::super::decode_rig(&glb).unwrap();
+        assert_eq!((r.joints.len(), r.clips.len()), (2, 1));
+        let bare = super::super::tests::two_parts();
+        assert!(super::super::decode_rig(&bare).is_err());
+    }
+
+    #[test]
     fn joints_weights_and_clips_fold_the_scale_above_in() {
         let m = decode(&rigged(r#","scale":[2,2,2]"#, "", "", ""), "t").unwrap();
         let r = rig(&m);

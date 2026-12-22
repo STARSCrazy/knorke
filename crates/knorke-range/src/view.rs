@@ -293,6 +293,8 @@ struct Puppet {
     /// Where it stood in the last picture and the `now` it last moved at.
     pos: Vec2,
     moved: f32,
+    /// How fast it went then, in units a second.
+    speed: f32,
     /// The way it looks, as a turn about the up axis; 0 looks along +z.
     yaw: f32,
     /// Where the mouth of its gun was in the last picture.
@@ -401,6 +403,7 @@ impl<'d> View<'d> {
             animator: Animator::default(),
             pos,
             moved: f32::MIN,
+            speed: 0.0,
             yaw: 0.0,
             muzzle: Vec3::default(),
         });
@@ -617,24 +620,32 @@ impl<'d> View<'d> {
                 tick => now - (tick - 1) as f32,
             };
             if g.pos != puppet.pos {
+                let ticks = now - puppet.moved;
+                if (0.5..2.5).contains(&ticks) {
+                    let way = (g.pos - puppet.pos).length();
+                    puppet.speed = way / ticks * TICKS_PER_SECOND as f32;
+                }
                 puppet.pos = g.pos;
                 puppet.moved = now;
             }
             // Positions change once per tick, pictures come more often.
             let walking = (0.0..2.5).contains(&(now - puppet.moved));
+            let mut rate = 1.0;
             let (clip, fade) = if g.health <= 0 {
                 (figure::DEAD, 0.05)
             } else if since(g.fired) < 0.3 * TICKS_PER_SECOND as f32 {
                 (figure::FIRE, 0.04)
             } else if walking {
-                (figure::WALK, 0.2)
+                let (gait, faster) = self.figure.gait(puppet.speed);
+                rate = faster;
+                (gait, 0.2)
             } else if g.awake {
                 (figure::AIM, 0.25)
             } else {
                 (figure::IDLE, 0.3)
             };
             puppet.animator.play(clip, fade);
-            puppet.animator.advance(seconds);
+            puppet.animator.advance(seconds * rate);
             if g.awake && g.health > 0 {
                 let to = world.player.pos - g.pos;
                 puppet.yaw = det::atan2(to.x, to.y);

@@ -217,6 +217,44 @@ fn grip_keeps_a_cloth_on_a_raised_thigh() {
 }
 
 #[test]
+fn an_arm_presses_a_skirt_down_and_a_leg_lifts_it() {
+    // a flat sheet, held along x = 0, and a limb across that sticks half through it
+    let corners = grid(12, 8, |u, v| {
+        Vec3::new(0.05 * u as f32, 0.0, 0.05 * v as f32)
+    });
+    let limb = Capsule {
+        joint: 1,
+        // modelled well off the sheet
+        a: Vec3::new(0.35, -0.9, -0.1),
+        b: Vec3::new(0.35, -0.9, 0.5),
+        radius: 0.05,
+    };
+    let free = |p: Vec3| if p.x < 0.001 { 0.0 } else { 0.4 };
+    let calm = Around {
+        gravity: STILL,
+        floor: -9.0,
+        ..Around::default()
+    };
+    let below = |outer: &[u16]| {
+        let g = dress(&corners, free, vec![limb]).with_outer(outer);
+        // it comes down from above the sheet, or up from below
+        let side = if outer.is_empty() { -1.0 } else { 1.0 };
+        let mut cloth = Cloth::default();
+        for k in 0..60 {
+            let off = side * (0.02 + 0.3 * (1.0 - det::min(k as f32 / 30.0, 1.0)));
+            let limb = Xform::at(Vec3::new(0.0, 0.4 + off, 0.0));
+            cloth.step(&g, &skeleton(), &[Xform::IDENTITY, limb], FRAME, &calm);
+        }
+        let at = places(&cloth, &g);
+        let near = at.iter().filter(|p| (p.x - 0.35).abs() < 0.02);
+        let (sum, count) = near.fold((0.0, 0.0), |(s, n), p| (s + p.y, n + 1.0));
+        sum / count
+    };
+    let (arm, leg) = (below(&[1]), below(&[]));
+    assert!(arm < -0.02 && leg > 0.02, "{arm} {leg}");
+}
+
+#[test]
 fn a_piece_cut_longer_hangs_longer() {
     let (corners, g) = curtain();
     let cut: Vec<Vec3> = corners

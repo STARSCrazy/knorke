@@ -174,6 +174,35 @@ impl<'a> Tailor<'a> {
         Ok((binding, free))
     }
 
+    /// How a skirt of `vertices` from `low` to `high` hangs: cut wide, sagging between the
+    /// legs, and with the arms on it.
+    fn fall(
+        &self,
+        skirt: &mut Loose,
+        vertices: &[Vertex],
+        low: f32,
+        high: f32,
+    ) -> Result<(), String> {
+        let (pelvis, thigh) = (self.at("pelvis")?, self.at("thigh_l")?.x);
+        skirt.cut = wide(vertices, pelvis, low, high);
+        let sag = |v: &Vertex| {
+            let between = (1.0 - v.x.abs() / (1.5 * thigh)).clamp(0.0, 1.0);
+            let down = (high - v.y) / (high - low);
+            if v.z > pelvis.z {
+                0.4 * between * down
+            } else {
+                0.0
+            }
+        };
+        skirt.sag = vertices.iter().map(sag).collect();
+        let arms = ["upperarm_l", "lowerarm_l", "upperarm_r", "lowerarm_r"];
+        skirt.outer = arms
+            .iter()
+            .map(|a| self.joint(a))
+            .collect::<Result<_, _>>()?;
+        Ok(())
+    }
+
     fn is_arm(&self, joint: u16) -> bool {
         let n = self.names[usize::from(joint)];
         let hand = ["hand", "index", "middle", "ring", "pinky", "thumb"];
@@ -310,6 +339,8 @@ fn loose(freedom: Vec<f32>, fabric: Fabric) -> Loose {
         freedom,
         fabric,
         cut: Vec::new(),
+        sag: Vec::new(),
+        outer: Vec::new(),
         over: Vec::new(),
     }
 }
@@ -362,9 +393,16 @@ fn skirt_fabric() -> Fabric {
     }
 }
 
+/// How far a point of a cloak `down` from the shoulders may get from where the back would carry
+/// it: enough to hang straight when it bends over, not enough to fold over the head.
+fn cloak_leash(down: f32) -> f32 {
+    det::max(1.1 * down, 0.01)
+}
+
 fn cloak_fabric() -> Fabric {
     Fabric {
         soft: 0.6,
+        damping: 9.0,
         air: 0.12,
         thickness: 0.02,
         ..Fabric::default()
@@ -403,7 +441,7 @@ fn skirt(t: &Tailor) -> Result<ModelPart, String> {
         free.push(if i / AROUND < 2 { 0.0 } else { far });
     }
     let mut loose = loose(free, skirt_fabric());
-    loose.cut = wide(&part.vertices, pelvis, top - 0.44, top);
+    t.fall(&mut loose, &part.vertices, top - 0.44, top)?;
     part.loose = Some(loose);
     Ok(part)
 }
@@ -437,9 +475,15 @@ fn cloak(t: &Tailor) -> Result<ModelPart, String> {
         let (u, v) = ((i % ACROSS) as f32 / 16.0, (i / ACROSS) as f32 / 16.0);
         part.vertices.push(Vertex { x, y, z, u, v });
         part.bindings.push(Binding::rigid(joint));
-        free.push(if i < ACROSS { 0.0 } else { f32::INFINITY });
+        free.push(if i < ACROSS {
+            0.0
+        } else {
+            cloak_leash(top - at[i].y)
+        });
     }
-    part.loose = Some(loose(free, cloak_fabric()));
+    let mut loose = loose(free, cloak_fabric());
+    loose.sag = part.vertices.iter().map(|v| 0.9 * (top - v.y)).collect();
+    part.loose = Some(loose);
     Ok(part)
 }
 
@@ -596,7 +640,7 @@ pub(crate) fn wear(model: &mut Model, mesh: &Mesh, notes: &[u8]) -> Result<(), S
         let mut free = Vec::with_capacity(held.len());
         for ((v, binding), held) in part.vertices.iter().zip(&mut part.bindings).zip(held) {
             let down = (high - v.y) / (high - low);
-            let mut far = f32::INFINITY;
+            let mut far = cloak_leash(high - v.y);
             if is_skirt {
                 (*binding, far) = t.skirt(down, Vec3::new(v.x, v.y, v.z))?;
             }
@@ -609,7 +653,9 @@ pub(crate) fn wear(model: &mut Model, mesh: &Mesh, notes: &[u8]) -> Result<(), S
         };
         let mut loose = loose(free, fabric);
         if is_skirt {
-            loose.cut = wide(&part.vertices, t.at("pelvis")?, low, high);
+            t.fall(&mut loose, &part.vertices, low, high)?;
+        } else {
+            loose.sag = part.vertices.iter().map(|v| 0.9 * (high - v.y)).collect();
         }
         part.loose = Some(loose);
     }

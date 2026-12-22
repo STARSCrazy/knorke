@@ -66,6 +66,13 @@ impl Folder {
         mesh::decode(&bytes, id.as_str()).map_err(|e| decode_error(&id, &e))
     }
 
+    /// Loads only the skeleton and the motions of `<id>.glb`, for a library of motions: its
+    /// demonstration body may be outside the subset of [`Folder::mesh`].
+    pub fn rig(&self, id: &str) -> Result<Rig, Diagnostic> {
+        let (id, bytes) = self.read(id, "glb")?;
+        mesh::decode_rig(&bytes).map_err(|e| decode_error(&id, &e))
+    }
+
     /// Raw bytes of `<id>.<ext>`, for formats decoded elsewhere (e.g. fonts, ADR 0025).
     pub fn bytes(&self, id: &str, ext: &str) -> Result<Vec<u8>, Diagnostic> {
         Ok(self.read(id, ext)?.1)

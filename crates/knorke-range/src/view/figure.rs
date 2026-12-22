@@ -12,7 +12,7 @@ use knorke_types::{Diagnostic, DiagnosticCode, Handle};
 use super::{quad, texture};
 
 /// The motions of a guard, in the order of [`Model::clips`].
-pub const MOTIONS: [&str; 5] = ["idle", "walk", "aim", "fire", "dead"];
+pub const MOTIONS: [&str; 6] = ["idle", "walk", "aim", "fire", "dead", "run"];
 
 /// A model whose parts do not fit its joints.
 pub const FIGURE: DiagnosticCode = DiagnosticCode::new("knorke.range.figure");
@@ -23,7 +23,10 @@ pub struct Model {
     /// The skeleton, parents before children.
     pub joints: Vec<Joint>,
     /// One clip per entry of [`MOTIONS`]; without one the guard holds its rest pose.
-    pub clips: [Option<Clip>; 5],
+    pub clips: [Option<Clip>; 6],
+    /// Units a second a figure goes in `walk` and in `run` ([`knorke_animation::pace`]); the
+    /// clip plays as much faster or slower as the guard goes. 0: as it is, and never `run`.
+    pub paces: [f32; 2],
     /// What is drawn.
     pub parts: Vec<ModelPart>,
     /// The joint at the mouth of the gun, where a shot flashes; `None` for a fixed place.
@@ -57,6 +60,11 @@ pub struct Loose {
     /// Per vertex where it is in the shape the cloth is cut from (see [`Garment::with_cut`]);
     /// empty: as modelled.
     pub cut: Vec<Vec3>,
+    /// Per vertex how much further it may sink towards the body ([`Garment::with_sag`]);
+    /// empty: not at all.
+    pub sag: Vec<f32>,
+    /// Joints of the limbs that lie on it ([`Garment::with_outer`]): the arms on a skirt.
+    pub outer: Vec<u16>,
     /// What it lies over besides the body: cloth does not feel other cloth, so a cloak needs
     /// the rough shape of the skirt below it.
     pub over: Vec<Capsule>,
@@ -72,6 +80,9 @@ pub(super) const AIM: u32 = 2;
 pub(super) const FIRE: u32 = 3;
 /// Falling on its back and lying there.
 pub(super) const DEAD: u32 = 4;
+
+/// Walking fast.
+pub(super) const RUN: u32 = 5;
 
 /// Where the gun's mouth is while aiming, in the figure's own space (it looks along +z).
 const MUZZLE: Vec3 = Vec3::new(-0.29, 1.43, 0.92);
@@ -172,6 +183,7 @@ const STRAND: f32 = 0.012;
 pub(super) struct Figure {
     skeleton: Skeleton,
     clips: Vec<Clip>,
+    paces: [f32; 2],
     parts: Vec<Part>,
     /// The hair as modelled.
     swing: Option<Swing>,
@@ -335,7 +347,11 @@ impl Model {
         ];
         Self {
             joints,
-            clips: clips.map(Some),
+            clips: {
+                let [idle, walk, aim, fire, dead] = clips.map(Some);
+                [idle, walk, aim, fire, dead, None]
+            },
+            paces: [0.0; 2],
             parts: vec![ModelPart {
                 vertices: rest,
                 normals: Vec::new(),
@@ -406,6 +422,10 @@ impl Figure {
                 if !loose.cut.is_empty() {
                     garment = garment.with_cut(&loose.cut);
                 }
+                if !loose.sag.is_empty() {
+                    garment = garment.with_sag(&loose.sag);
+                }
+                garment = garment.with_outer(&loose.outer);
                 Shape::Cloth(
                     Box::new(garment),
                     p.vertices.iter().map(|v| [v.u, v.v]).collect(),
@@ -433,9 +453,22 @@ impl Figure {
                 .into_iter()
                 .map(|c| c.unwrap_or_else(|| still.clone()))
                 .collect(),
+            paces: model.paces,
             pose,
             scratch: Vec::new(),
         })
+    }
+
+    /// The clip for going `speed` units a second, and how much faster than made it plays.
+    pub(super) fn gait(&self, speed: f32) -> (u32, f32) {
+        let [walk, run] = self.paces;
+        if run > 0.0 && speed > (walk + run) * 0.5 {
+            (RUN, speed / run)
+        } else if walk > 0.0 {
+            (WALK, speed / walk)
+        } else {
+            (WALK, 1.0)
+        }
     }
 
     /// The hair and the clothes of one more guard.

@@ -11,7 +11,8 @@
 //! The guards are the built-in figures of boxes, unless the asset folder (`KNORKE_RANGE_ASSETS`,
 //! else `assets/` in this crate) holds `models/guard.glb`: a skinned mesh in `knorke-mesh/2`
 //! (ADR 0028), about 1.8 units tall, looking along +z, with animations named `idle`, `walk`,
-//! `aim`, `fire` and `dead` (see `model.rs`).
+//! `aim`, `fire`, `dead` and `run` (see `model.rs`). `models/motions.glb` beside it, a library
+//! of motions, gives it better ones (see `motions.rs`).
 //!
 //! The game owns the loop: SDL events → one [`Command`] per tick → [`Sim::step`] →
 //! [`View::draw_into`] the swapchain texture → the host presents. Real time never reaches the
@@ -20,6 +21,7 @@
 #[allow(dead_code, reason = "the trial clothes are for `figure_pictures`")]
 mod dress;
 mod model;
+mod motions;
 
 use std::path::{Path, PathBuf};
 
@@ -74,6 +76,11 @@ fn figure() -> Result<Model, String> {
                 let mut model = model::model(&mesh)?;
                 match assets.bytes("models/guard", "json") {
                     Ok(notes) => dress::wear(&mut model, &mesh, &notes)?,
+                    Err(d) if d.code == MISSING => {}
+                    Err(d) => return Err(shown(d)),
+                }
+                match assets.rig("models/motions") {
+                    Ok(library) => motions::Library::new(&library, &mesh)?.teach(&mut model),
                     Err(d) if d.code == MISSING => {}
                     Err(d) => return Err(shown(d)),
                 }

@@ -188,6 +188,16 @@ struct Tree {
 
 /// Decodes a GLB file in the subset `knorke-mesh/2`; `id` only names the asset in notes.
 pub(crate) fn decode(bytes: &[u8], id: &str) -> Result<Mesh, String> {
+    read(bytes, id, true)
+}
+
+/// Only the skeleton and its motions; what the file draws is not looked at.
+pub(crate) fn decode_rig(bytes: &[u8]) -> Result<Rig, String> {
+    let rig = read(bytes, "", false)?.rig;
+    rig.ok_or_else(|| fail("skinning", "the file has no skin"))
+}
+
+fn read(bytes: &[u8], id: &str, shapes: bool) -> Result<Mesh, String> {
     let (doc, bin) = container(bytes)?;
     let doc = Doc { j: &doc, bin };
     doc.check_global()?;
@@ -250,7 +260,7 @@ pub(crate) fn decode(bytes: &[u8], id: &str) -> Result<Mesh, String> {
     let mut images = vec![None; doc.list("images").len()];
     for &n in &tree.order {
         let node = &nodes[n];
-        if let Some(m) = node.get("mesh") {
+        if let Some(m) = node.get("mesh").filter(|_| shapes) {
             let part = doc.part(n, node, m, &tree, bones.as_ref(), &mut images)?;
             let anim = anim(node).map_err(|e| fail("anim", format!("node {n}: {e}")))?;
             let anim = match anim {

@@ -224,7 +224,8 @@ fn post() -> Model {
             parent: None,
             rest: Xform::IDENTITY,
         }],
-        clips: [None, None, None, None, Some(fall)],
+        clips: [None, None, None, None, Some(fall), None],
+        paces: [0.0; 2],
         parts: vec![ModelPart {
             bindings: vec![Binding::rigid(0); vertices.len()],
             vertices,
@@ -342,6 +343,8 @@ fn a_flag_on_the_post_blows_in_the_wind() {
                 freedom,
                 fabric: Fabric::default(),
                 cut: Vec::new(),
+                sag: Vec::new(),
+                outer: Vec::new(),
                 over: Vec::new(),
             }),
         });
