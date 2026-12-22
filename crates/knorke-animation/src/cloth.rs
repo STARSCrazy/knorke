@@ -13,7 +13,7 @@
 
 use std::collections::BTreeMap;
 
-use knorke_math::{Vec3, Vec3Ext, det};
+use knorke_math::{Quat, Vec3, Vec3Ext, det};
 use knorke_types::Diagnostic;
 
 use crate::swing::{Around, Capsule, JUMP, LONGEST, mix, nearest};
@@ -43,8 +43,15 @@ pub struct Fabric {
     pub soft: f32,
     /// How fast it comes to rest on the body: speed lost per second.
     pub damping: f32,
-    /// How much the air pushes it: 0 none, 1 a light skirt.
+    /// How much the air pushes it, per unit of way through it: half the air's density over the
+    /// weight of the cloth. 0 none, 1 wool, 3 silk.
     pub air: f32,
+    /// How much of the figure's own way and turning it goes along with at once, 0 to 1: the
+    /// rest it is pulled along by its threads and lags behind.
+    pub carried: f32,
+    /// How near two places of it that do not hang together may come; 0: it passes through
+    /// itself.
+    pub apart: f32,
     /// Grip on the body: 0 slides off, 0.3 is silk, with 1 it stays on a slope of 45 degrees.
     pub friction: f32,
     /// How far it stays off the body, in units.
@@ -56,7 +63,9 @@ impl Default for Fabric {
         Self {
             soft: 0.7,
             damping: 3.0,
-            air: 0.25,
+            air: 0.5,
+            carried: 0.0,
+            apart: 0.0,
             friction: 0.3,
             thickness: 0.012,
         }
@@ -379,6 +388,10 @@ pub struct Cloth {
     /// Outward of the cloth as it hangs.
     normals: Vec<Vec3>,
     push: Vec<Vec3>,
+    /// The area around each point.
+    areas: Vec<f32>,
+    /// Pairs of its own points that may meet in this frame.
+    folds: Vec<[u32; 2]>,
     ends: Vec<[[Vec3; 2]; 2]>,
     /// Point and capsule that may meet in this frame.
     near: Vec<(u32, u32)>,
@@ -488,8 +501,10 @@ impl Cloth {
         let dt = dt.clamp(0.0, LONGEST);
         let steps = (dt / g.step).ceil();
         if steps > 0.0 {
-            self.blow(g, around);
+            let wind = around.wind - self.carry(g) * (1.0 / dt);
+            self.blow(g, around.gravity, wind, dt);
             self.look(g);
+            self.look_within(g);
             self.look_below(g, below);
             for k in 0..steps as u32 {
                 self.substep(g, dt / steps, 1.0 / steps, (k + 1) as f32 / steps, around);
@@ -498,22 +513,89 @@ impl Cloth {
         normals(&self.points, &g.corners, &mut self.normals);
     }
 
-    /// The push on each point for this frame: gravity, and the air against each triangle.
-    fn blow(&mut self, g: &Garment, around: &Around<'_>) {
+    /// Moves everything the share [`Fabric::carried`] of the way and of the turn about the
+    /// upright that what holds the piece takes in this frame; what is left is for the threads.
+    /// Returns how far it went in the middle. After Enqvist, "The Secrets of Cloth Simulation
+    /// in Alan Wake", 2010.
+    fn carry(&mut self, g: &Garment) -> Vec3 {
+        let share = g.fabric.carried;
+        let pins = || (0..g.freedom.len()).filter(|&i| g.freedom[i] <= 0.0);
+        let count = pins().count() as f32;
+        let middle =
+            |at: &[Vec3]| pins().fold(Vec3::default(), |sum, i| sum + at[i]) * (1.0 / count);
+        let [from, to] = [middle(&self.targets[0]), middle(&self.targets[1])];
+        let (mut sin, mut cos) = (0.0, 1e-9);
+        for i in pins() {
+            let (a, b) = (self.targets[0][i] - from, self.targets[1][i] - to);
+            sin += a.z * b.x - a.x * b.z;
+            cos += a.x * b.x + a.z * b.z;
+        }
+        let up = Vec3::new(0.0, 1.0, 0.0);
+        let turn = Quat::from_axis_angle(up, det::atan2(sin, cos) * share);
+        let way = (to - from) * share;
+        let go = |p: &mut Vec3| *p = from + way + turn.rotate(*p - from);
+        self.points.iter_mut().for_each(go);
+        self.targets[0].iter_mut().for_each(go);
+        self.ends
+            .iter_mut()
+            .for_each(|e| e[0].iter_mut().for_each(go));
+        self.speeds.iter_mut().for_each(|s| *s = turn.rotate(*s));
+        way
+    }
+
+    /// The push on each point for the `dt` seconds of this frame: gravity, and the air against
+    /// each triangle, which drags and lifts by the square of its speed (Wilson et al.,
+    /// "Simulating Wind Effects on Cloth and Hair in Disney's Frozen", 2014).
+    fn blow(&mut self, g: &Garment, gravity: Vec3, wind: Vec3, dt: f32) {
+        /// The share of the push along the wind and the one straight off the cloth.
+        const DRAG: f32 = 0.6;
+        const LIFT: f32 = 0.6;
         self.push.clear();
         self.push.resize(self.points.len(), Vec3::default());
+        self.areas.clear();
+        self.areas.resize(self.points.len(), 1e-9);
         for t in g.corners.as_chunks::<3>().0 {
             let t = t.map(|i| i as usize);
             let [a, b, c] = t.map(|i| self.points[i]);
             let speed = (self.speeds[t[0]] + self.speeds[t[1]] + self.speeds[t[2]]) * (1.0 / 3.0);
-            let n = (c - a).cross(b - a).normalized();
-            let force = n * (n.dot(around.wind - speed) * g.fabric.air);
+            let across = (c - a).cross(b - a);
+            let area = across.length();
+            let (n, air) = (across.normalized(), wind - speed);
+            let (fast, against) = (air.length(), n.dot(air));
+            let push = air * (against.abs() * DRAG) + n * (against * fast * LIFT);
+            // never faster than the air itself
+            let much = g.fabric.air / (1.0 + g.fabric.air * fast * dt);
             for i in t {
-                self.push[i] += force;
+                self.push[i] += push * (area * much);
+                self.areas[i] += area;
             }
         }
-        for p in &mut self.push {
-            *p += around.gravity;
+        for (p, area) in self.push.iter_mut().zip(&self.areas) {
+            *p = gravity + *p * (1.0 / area);
+        }
+    }
+
+    /// Collects which of its own points may meet before the next frame.
+    fn look_within(&mut self, g: &Garment) {
+        self.folds.clear();
+        if g.fabric.apart <= 0.0 {
+            return;
+        }
+        let near = 2.0 * g.fabric.apart;
+        self.heights.clear();
+        let heights = (0..).zip(&self.points).map(|(i, p)| (p.y, i));
+        self.heights.extend(heights);
+        self.heights.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        for (k, &(y, i)) in self.heights.iter().enumerate() {
+            let above = self.heights[k + 1..].iter();
+            for &(_, j) in above.take_while(|h| h.0 < y + near) {
+                let [a, b] = [i, j].map(|i| i as usize);
+                let far = |at: &[Vec3]| (at[a] - at[b]).length_squared();
+                // neighbours are held by their threads
+                if far(&self.points) < near * near && far(&g.points) > near * near {
+                    self.folds.push([i, j]);
+                }
+            }
         }
     }
 
@@ -616,6 +698,16 @@ impl Cloth {
                 let by = along * ((len - e.length) / (len * (wa + wb + e.give / (h * h))));
                 self.points[a] += by * wa;
                 self.points[b] -= by * wb;
+            }
+        }
+        for f in &self.folds {
+            let [a, b] = f.map(|i| i as usize);
+            let along = self.points[b] - self.points[a];
+            let len = along.length();
+            if len < g.fabric.apart && len > 1e-6 {
+                let by = along * (0.5 * (g.fabric.apart - len) / len);
+                self.points[a] -= by;
+                self.points[b] += by;
             }
         }
         for (i, p) in self.points.iter_mut().enumerate() {

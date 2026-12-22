@@ -40,17 +40,18 @@ fn grid(nu: usize, nv: usize, at: impl Fn(usize, usize) -> Vec3) -> Vec<Vec3> {
 }
 
 fn dress(corners: &[Vec3], freedom: impl Fn(Vec3) -> f32, capsules: Vec<Capsule>) -> Garment {
+    sew(corners, freedom, capsules, Fabric::default())
+}
+
+fn sew(
+    corners: &[Vec3],
+    freedom: impl Fn(Vec3) -> f32,
+    capsules: Vec<Capsule>,
+    fabric: Fabric,
+) -> Garment {
     let free: Vec<f32> = corners.iter().map(|&p| freedom(p)).collect();
     let bindings = vec![Binding::rigid(0); corners.len()];
-    Garment::new(
-        &skeleton(),
-        corners,
-        &bindings,
-        &free,
-        capsules,
-        Fabric::default(),
-    )
-    .unwrap()
+    Garment::new(&skeleton(), corners, &bindings, &free, capsules, fabric).unwrap()
 }
 
 fn run(cloth: &mut Cloth, g: &Garment, place: impl Fn(usize) -> Xform, frames: usize, wind: Vec3) {
@@ -288,6 +289,71 @@ fn a_figure_put_elsewhere_and_a_pause_do_no_harm() {
     );
 }
 
+/// The curtain out of `fabric`.
+fn curtain_of(fabric: Fabric) -> Garment {
+    let held = |p: Vec3| if p.y > 0.999 { 0.0 } else { f32::INFINITY };
+    sew(&curtain().0, held, vec![], fabric)
+}
+
+#[test]
+fn what_is_carried_along_lags_and_twists_less() {
+    // it runs ahead and turns: how far the hem gets at most from where it would hang
+    let place = |k: usize| {
+        let t = k as f32 * FRAME;
+        let turn = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), 3.0 * t);
+        Xform::new(Vec3::new(0.0, 0.0, 4.0 * t), turn)
+    };
+    let lag = |carried: f32| {
+        let g = curtain_of(Fabric {
+            carried,
+            ..Fabric::default()
+        });
+        let mut cloth = Cloth::default();
+        let hem = Vec3::new(0.6, 0.0, 0.0);
+        let off = |k: usize| {
+            run(&mut cloth, &g, |_| place(k), 1, STILL);
+            (*places(&cloth, &g).last().unwrap() - place(k).apply(hem)).length()
+        };
+        (0..60).map(off).fold(0.0, det::max)
+    };
+    let [free, most, all] = [0.0, 0.7, 1.0].map(lag);
+    assert!(
+        free > 0.4 && most < 0.8 * free && all < most,
+        "{free} {most} {all}"
+    );
+}
+
+#[test]
+fn a_heap_of_cloth_does_not_pass_through_itself() {
+    // two thirds of it come down on the floor
+    let around = Around {
+        floor: 0.65,
+        ..air(STILL)
+    };
+    let sunk = |apart: f32| {
+        let g = curtain_of(Fabric {
+            apart,
+            ..Fabric::default()
+        });
+        let mut cloth = Cloth::default();
+        for _ in 0..180 {
+            cloth.step(&g, &skeleton(), &[Xform::IDENTITY; 2], FRAME, &around);
+        }
+        let (at, rest) = (places(&cloth, &g), curtain().0);
+        // one corner of each cell
+        let mut deep = 0;
+        for i in (0..at.len()).step_by(6) {
+            for j in (0..i).step_by(6) {
+                let near = (at[i] - at[j]).length() < 0.012;
+                deep += usize::from(near && (rest[i] - rest[j]).length() > 0.05);
+            }
+        }
+        deep
+    };
+    let [through, over] = [0.0, 0.02].map(sunk);
+    assert!(through > 40 && over * 5 < through, "{through} {over}");
+}
+
 #[test]
 fn a_curtain_too_long_lies_on_the_floor() {
     let (_, g) = curtain();
@@ -406,16 +472,18 @@ fn a_cloth_stays_over_the_one_below_it() {
 
 #[test]
 fn a_cloth_stays_over_what_is_tight() {
-    // a shirt that does not move by itself, 3 cm below a sheet blown against it
-    let sheet = |z: f32| {
+    // a shirt that does not move by itself, 3 cm below a sheet blown against it; wider on all
+    // sides, for the wind also shifts the sheet's edges
+    let sheet = |z: f32, wider: f32| {
         grid(24, 40, |u, v| {
-            Vec3::new(0.025 * u as f32, 1.0 - 0.025 * v as f32, z)
+            let (u, v) = (u as f32 - 12.0, v as f32 - 20.0);
+            Vec3::new(0.025 * u, 0.5 - 0.025 * v, 0.0) * (1.0 + wider) + Vec3::new(0.0, 0.0, z)
         })
     };
-    let shirt = sheet(0.0);
+    let shirt = sheet(0.0, 0.3);
     let shirt = Tight::new(&shirt, &vec![Binding::rigid(0); shirt.len()]);
     let out = |p: Vec3| if p.y > 0.999 { 0.0 } else { f32::INFINITY };
-    let outer = dress(&sheet(0.03), out, vec![]);
+    let outer = dress(&sheet(0.03, 0.0), out, vec![]);
     let lowest = |with: bool| {
         let (mut tight, mut cloth) = (Cloth::default(), Cloth::default());
         let mut low = f32::MAX;

@@ -391,6 +391,8 @@ fn cells(at: &[Vec3], across: usize, closed: bool, outside: impl Fn(Vec3) -> Vec
 fn skirt_fabric() -> Fabric {
     Fabric {
         friction: 1.0,
+        carried: 0.5,
+        apart: 0.02,
         ..Fabric::default()
     }
 }
@@ -404,8 +406,10 @@ fn cloak_leash(down: f32) -> f32 {
 fn cloak_fabric() -> Fabric {
     Fabric {
         soft: 0.6,
-        damping: 9.0,
-        air: 0.12,
+        damping: 2.0,
+        air: 0.8,
+        carried: 0.7,
+        apart: 0.022,
         thickness: 0.02,
         ..Fabric::default()
     }
@@ -648,6 +652,12 @@ pub(crate) fn wear(model: &mut Model, mesh: &Mesh, notes: &Notes) -> Result<(), 
             t.fall(&mut loose, &part.vertices, low, high)?;
         } else {
             loose.sag = part.vertices.iter().map(|v| 0.9 * (high - v.y)).collect();
+            // wider towards the hem than modelled, so that it falls in folds
+            let wide = |v: &Vertex| {
+                let down = (high - v.y) / (high - low);
+                Vec3::new(v.x * (1.0 + 0.6 * down), v.y, v.z)
+            };
+            loose.cut = part.vertices.iter().map(wide).collect();
             loose.over = true;
         }
         part.loose = Some(loose);
