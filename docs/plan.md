@@ -587,6 +587,7 @@ Details in den ADRs unter `docs/adr/`, Inventuren unter `docs/inventory/`. **Aus
 | Dunkle Ecken im 3D-Renderer (3D-3 C10, 2026-12-22): `Options3d::ambient_occlusion` dunkelt Ecken, Fugen und Standflächen aus dem Tiefenpuffer ab (GTAO, zwei Vollbild-Pässe); nur GPU, ohne Angabe bitgleich; im Schießstand eingeschaltet | [Stand, Test und Messung](3d/3d-3-gpu-licht.md#c10-dunkle-ecken) | 0021 |
 | Diagnose-Ansichten im 3D-Renderer (3D-3 C11, 2026-12-22): `Options3d::inspect` zeigt Tiefe, Flächenrichtung, Licht oder Textur-Stufen statt des Bildes, `Renderer3d::map` leiht Schattenkarten zum Zurücklesen, mehr Zähler in `Stats3d`, `freeze_selection`; Beispiel `yard_pictures` schreibt alles als PNG | [Stand und Test](3d/3d-3-gpu-licht.md#c11-diagnose-ansichten) | 0021 |
 | Kegel-Licht im 3D-Renderer (3D-3 C12, 2026-12-22): `PointLight::cone` engt ein Punktlicht auf einen Kegel ein, eine Schattenkarte statt sechs; nur GPU; im Schießstand Taschenlampe (F) und Nacht (N) | [Stand und Test](3d/3d-3-gpu-licht.md#c12-kegel-licht) | 0021 |
+| Figuren im 3D-Renderer (3D-3 C13, 2026-12-22): Skinning auf der GPU mit dualen Quaternionen (`Mesh::posed`), Normale je Punkt; vier Figuren mit je 98 000 Dreiecken 0,6 bis 1,4 statt 22 ms CPU | [Stand und Test](3d/3d-3-gpu-licht.md#c13-figuren) | 0021 |
 | Skelett-Animation (2026-12-21): `knorke-animation` mit Skelett, Clips, Überblenden und CPU-Skinning; die Wachen im Schießstand stehen, laufen, zielen, schießen und fallen damit | [17.4](#174-animation), [Stand und Test](3d/3d-5-shooter.md) | – |
 | Figuren aus GLB-Dateien (2026-12-21): `knorke-mesh/2` – `knorke-assets` liest Skin, Gelenke und Animationen (`Mesh::rig`, `MeshPart::skin`); der Schießstand nimmt `models/guard.glb` statt der eingebauten Figur (`View::with_figure`) | [17.4](#174-animation), [Stand und Test](3d/3d-5-shooter.md) | 0028 |
 | Schießstand als zweites Spiel (3D-5 Weg A und B, 2026-12-20): `knorke-range` mit Laufen, Mausblick, Schüssen, Marken und Funken im Hof aus virtualisierter Geometrie, Wachen, die zurückschießen; `Host::capture_mouse`, `InputEvent::MouseMove` | [Stand und Test](3d/3d-5-shooter.md) | 0021, 0031 |
@@ -704,9 +705,10 @@ Zwei Modelle, beide brauchen dieselben Grundlagen:
 | Figuren aus der eigenen 3D-Pipeline mit Skelett | offen | `mv-3dgen` (TRELLIS) liefert Meshes ohne Skelett. Ein Skelett braucht heute Blender oder einen Auto-Rigger; Wahl offen |
 | Vertexfarben für Figuren | erledigt 2026-12-22 | der Schießstand mittelt sie je Dreieck ([Praxistest](3d/3d-5-shooter.md#praxistest-mit-einer-echten-figur-2026-12-22)) |
 | JPEG-Texturen für Figuren | offen | viele fertige Modelle haben JPEG; `knorke-assets` liest nur PNG (ADR 0023) |
-| Glatte Schattierung für Figuren (Normale je Punkt) | offen | Verbraucher: die Test-Figur aus dem Projekt Figure; heute eine Normale je Dreieck, nah sieht man Kanten |
+| Glatte Schattierung für Figuren (Normale je Punkt) | erledigt 2026-12-22 | [3D-3 C13](3d/3d-3-gpu-licht.md#c13-figuren) |
+| Skinning auf der GPU | erledigt 2026-12-22 | [3D-3 C13](3d/3d-3-gpu-licht.md#c13-figuren) |
 | Anatomisches Lehrmodell in eigener, neutraler Ansicht | offen (Wunsch Manuel 2026-12-22) | nach der bekleideten Figur; Ebenen einzeln schaltbar; wartet auf die Datei aus dem Projekt Figure |
-| Skinning im Shader, Skalierung in Gelenken, Inverse Kinematik, Animationen zwischen Figuren übertragen | offen | Skinning im Shader: Bedarf gemessen 2026-12-22, vier Figuren mit je 98 000 Dreiecken kosten 22 ms CPU je Bild. Der Rest erst bei einem Verbraucher |
+| Skalierung in Gelenken, Inverse Kinematik, Animationen zwischen Figuren übertragen | offen | erst bei einem Verbraucher |
 | Skelett-Animation in 2D (Bones für Sprites) | offen | erst bei einem Verbraucher |
 | Integrationsprofil `character.motion.animation` | geplant | Abschnitt 4.2 |
 
@@ -1299,7 +1301,7 @@ Befund 2026-12-15: Der Autopilot (`SYNDICATE_AUTOPLAY`, `docs/autoplay.md` in Sy
 | Gebackenes Licht (Lightmass, Volumetric Lightmaps) | Indirektes Licht einmal vorab rechnen, zur Laufzeit ohne Kosten | groß | offen – erst wenn Sonden nicht reichen |
 | Weniger zeichnen (Precomputed Visibility, Cull Distance Volumes, View Frustum) | Vorberechnete Sichtbarkeit für Innenräume, Sichtweite nach Größe, Sichtkegel-Test für Chunks und einfache Meshes (im Code nicht gefunden) | mittel | offen – steht für den Shooter schon in 3D-5 („Sichtbarkeit“); nur nach Messung |
 | Kapsel-Schatten (Capsule Shadows) | Sehr weicher Schatten unter Figuren ohne Schattenkarte | klein bis mittel | offen |
-| Skinning auf der GPU (Skeletal Mesh Rendering Paths) | Viele animierte Figuren gleichzeitig | mittel | offen – heute auf der CPU (Plan 17.4). Unterseite nicht gelesen |
+| Skinning auf der GPU (Skeletal Mesh Rendering Paths) | Viele animierte Figuren gleichzeitig | mittel | erledigt 2026-12-22 ([3D-3 C13](3d/3d-3-gpu-licht.md#c13-figuren)). Unterseite nicht gelesen |
 | Gelände (Landscape Materials) | Große Außenflächen mit gemischten Böden | groß | offen – erst bei einem Spiel im Freien |
 | Textur-Streaming, Virtual Texturing | Große Texturen nur dort laden, wo sie gebraucht werden | groß | offen – Knorkes Texturen sind klein |
 | Himmel aus Physik, HDR-Himmelsbild (Sky Atmosphere, HDRI Backdrop) | Himmel und Dunst nach Sonnenstand berechnet; Himmelsbild als Lichtquelle | mittel | offen – Verlauf, Himmelsbilder und Tageszeit-Licht sind da |

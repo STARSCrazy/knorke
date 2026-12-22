@@ -228,6 +228,7 @@ fn post() -> Model {
         parts: vec![ModelPart {
             bindings: vec![Binding::rigid(0); vertices.len()],
             vertices,
+            normals: Vec::new(),
             texture: knorke_scene3d::Texture::from_rgba(1, 1, &[220, 30, 20, 255]).unwrap(),
         }],
         muzzle: Some(0),

@@ -1,10 +1,10 @@
 //! The guard as a jointed body, moved by `knorke-animation`: a [`Model`] (the built-in one of
-//! boxes, or one a host loaded from a file), its clips and the skinned vertices for one pose.
+//! boxes, or one a host loaded from a file) and its clips; the renderer bends the body.
 
-use knorke_animation::{Animator, Binding, Clip, Joint, Key, Skeleton, Track, Xform, skin};
+use knorke_animation::{Animator, Binding, Clip, Joint, Key, Skeleton, Track, Xform};
 use knorke_math::{Quat, Vec3};
-use knorke_scene3d::{Texture, Vertex};
-use knorke_types::{Diagnostic, DiagnosticCode};
+use knorke_scene3d::{JointMotion, Mesh, Scene3d, Skin, Texture, Vertex};
+use knorke_types::{Diagnostic, DiagnosticCode, Handle};
 
 use super::{quad, texture};
 
@@ -31,6 +31,8 @@ pub struct Model {
 pub struct ModelPart {
     /// Triangles in the rest pose, three vertices each, clockwise seen from outside.
     pub vertices: Vec<Vertex>,
+    /// Shades it round: one outward unit normal per vertex. Empty: flat faces.
+    pub normals: Vec<Vec3>,
     /// The joints each vertex hangs on.
     pub bindings: Vec<Binding>,
     /// Its colours.
@@ -121,12 +123,10 @@ fn pitch(angle: f32) -> Quat {
     Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), angle)
 }
 
-struct Part {
-    /// The vertices in the rest pose and the joints each one hangs on.
-    rest: Vec<Vertex>,
-    points: Vec<Vec3>,
-    bindings: Vec<Binding>,
-    texture: i32,
+pub(super) struct Part {
+    /// In the rest pose, with its skin.
+    pub(super) body: Handle<Mesh>,
+    pub(super) texture: i32,
 }
 
 /// The guard's body and motions; one for all guards.
@@ -139,7 +139,6 @@ pub(super) struct Figure {
     /// The palette of the pose last asked for, already placed in the yard.
     pose: Vec<Xform>,
     scratch: Vec<Xform>,
-    skinned: Vec<Vec3>,
 }
 
 impl Model {
@@ -298,6 +297,7 @@ impl Model {
             clips: clips.map(Some),
             parts: vec![ModelPart {
                 vertices: rest,
+                normals: Vec::new(),
                 bindings,
                 texture: colors(),
             }],
@@ -307,17 +307,15 @@ impl Model {
 }
 
 impl Figure {
-    /// Takes a model over; `add` puts a texture into the scene and returns its id. Fails with
+    /// Puts the model's bodies and textures into `scene`. Fails with
     /// [`FIGURE`] if a part or the muzzle names a joint the model does not have or a part's
     /// vertices and bindings differ in number, and like [`Skeleton::new`].
-    pub(super) fn new(
-        model: Model,
-        mut add: impl FnMut(Texture) -> i32,
-    ) -> Result<Self, Diagnostic> {
+    pub(super) fn new(model: Model, scene: &mut Scene3d) -> Result<Self, Diagnostic> {
         let joints = model.joints.len();
         let known = |joint: u16| usize::from(joint) < joints;
         let fits = model.parts.iter().all(|p| {
             p.vertices.len() == p.bindings.len()
+                && (p.normals.is_empty() || p.normals.len() == p.vertices.len())
                 && p.bindings
                     .iter()
                     .all(|b| b.joints.iter().all(|&j| known(j)))
@@ -352,30 +350,30 @@ impl Figure {
             parts: model
                 .parts
                 .into_iter()
-                .map(|p| Part {
-                    points: p
-                        .vertices
-                        .iter()
-                        .map(|v| Vec3::new(v.x, v.y, v.z))
-                        .collect(),
-                    rest: p.vertices,
-                    bindings: p.bindings,
-                    texture: add(p.texture),
+                .map(|p| {
+                    let (joints, weights) =
+                        p.bindings.iter().map(|b| (b.joints, b.weights)).unzip();
+                    let mut body = Mesh::new(&p.vertices).with_skin(Skin::new(joints, weights));
+                    if !p.normals.is_empty() {
+                        body = body.with_vertex_normals(p.normals);
+                    }
+                    Part {
+                        body: scene.meshes.insert(body),
+                        texture: scene.textures.add(p.texture),
+                    }
                 })
                 .collect(),
             pose,
             scratch: Vec::new(),
-            skinned: Vec::new(),
         })
     }
 
-    /// The texture of each part.
-    pub(super) fn textures(&self) -> impl Iterator<Item = i32> + '_ {
-        self.parts.iter().map(|p| p.texture)
+    /// Its body and its texture for each part.
+    pub(super) fn parts(&self) -> &[Part] {
+        &self.parts
     }
 
-    /// Takes the pose of `animator`, placed by `place`, for the calls of [`Figure::part`] that
-    /// follow. Returns where the gun's mouth is.
+    /// Takes the pose of `animator`, placed by `place`, for [`Figure::joints`]. Returns where the gun's mouth is.
     pub(super) fn pose(&mut self, animator: &Animator, place: Xform) -> Vec3 {
         animator.pose(
             &self.skeleton,
@@ -393,16 +391,11 @@ impl Figure {
         }
     }
 
-    /// Part `part` in the pose last taken, as triangles into `out`.
-    pub(super) fn part(&mut self, part: usize, out: &mut Vec<Vertex>) {
-        let p = &self.parts[part];
-        skin(&p.points, &p.bindings, &self.pose, &mut self.skinned);
-        out.clear();
-        out.extend(p.rest.iter().zip(&self.skinned).map(|(v, s)| Vertex {
-            x: s.x,
-            y: s.y,
-            z: s.z,
-            ..*v
-        }));
+    /// The joints of the pose last taken, for [`Mesh::set_pose`].
+    pub(super) fn joints(&self) -> impl Iterator<Item = JointMotion> + '_ {
+        self.pose.iter().map(|x| {
+            let (q, t) = (x.rotation, x.translation);
+            [[q.x, q.y, q.z, q.w], [t.x, t.y, t.z, 0.0]]
+        })
     }
 }

@@ -356,7 +356,7 @@ impl<'d> View<'d> {
         let mut renderer = Renderer3d::new(gpu, packs)?;
         let mut scene = Scene3d::new();
         let textures = [masonry(), slab(), rings(), hole(), glow()].map(|t| scene.textures.add(t));
-        let figure = figure::Figure::new(figure, |t| scene.textures.add(t))?;
+        let figure = figure::Figure::new(figure, &mut scene)?;
         let gloss = |roughness| {
             Some(Surface {
                 roughness,
@@ -390,8 +390,9 @@ impl<'d> View<'d> {
         let marks = scene.meshes.insert(Mesh::default());
         let guards = GUARD_STARTS.map(|pos| Puppet {
             meshes: figure
-                .textures()
-                .map(|_| scene.meshes.insert(Mesh::default()))
+                .parts()
+                .iter()
+                .map(|p| scene.meshes.insert(Mesh::posed(p.body)))
                 .collect(),
             animator: Animator::default(),
             pos,
@@ -636,14 +637,13 @@ impl<'d> View<'d> {
             puppet.muzzle = self.figure.pose(&puppet.animator, puppet.place());
             // Bright for a moment when hit.
             let light = if since(g.hit) < 5.0 { 3.0 } else { 1.0 };
-            for (part, &handle) in puppet.meshes.iter().enumerate() {
-                self.figure.part(part, &mut self.scratch);
+            for (&handle, part) in puppet.meshes.iter().zip(self.figure.parts()) {
                 let mesh = self.scene.meshes.get_mut(handle).expect("guard");
-                mesh.set_vertices(&self.scratch);
-            }
-            for (&handle, texture) in puppet.meshes.iter().zip(self.figure.textures()) {
-                self.list
-                    .push(DrawItem::Mesh(handle, MeshDraw::new(texture, light, true)));
+                mesh.set_pose(self.figure.joints());
+                self.list.push(DrawItem::Mesh(
+                    handle,
+                    MeshDraw::new(part.texture, light, true),
+                ));
             }
         }
         let glowing = |position, size, color: u32, alpha, texture| {

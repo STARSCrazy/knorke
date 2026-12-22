@@ -122,12 +122,16 @@ fn reflection_counts_match_the_shader_contracts() {
     // 3D scene (knorke-render3d): quads or vertices, material table; view and draw uniforms
     check("scene3d_grid.vert", V, r(0, 2, 2));
     check("scene3d_mesh.vert", V, r(0, 1, 2));
+    check("scene3d_smooth.vert", V, r(0, 1, 2));
     check("scene3d_select.comp", Stage::Compute, r(0, 1, 1));
+    // rest pose, joints; vertex count and first joint
+    check("scene3d_skin.comp", Stage::Compute, r(0, 2, 1));
     // the probe's six pictures; its size
     check("scene3d_probe.comp", Stage::Compute, r(1, 0, 1));
     // sun shadow map, point shadow atlas; texture table, texel pool, sRGB decode table, probe;
     // draw (texture LOD), light and look uniforms
     check("scene3d_surface.frag", F, rt(0, 2, 4, 3));
+    check("scene3d_smooth.frag", F, rt(0, 2, 4, 3));
     check("scene3d_backdrop.vert", V, r(0, 0, 0));
     // the pool's three buffers and the layers; right, up, forward, projection, background; look
     check("scene3d_backdrop.frag", F, r(0, 4, 2));

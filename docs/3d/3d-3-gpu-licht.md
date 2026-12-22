@@ -448,4 +448,26 @@ Stand 2026-12-22. Plan 17.20, Liste A, Nr. 3.
 - **Grenzen:** Je weiter der Kegel, desto gröber die Karte: bei 45° so fein wie eine Würfelseite, bei 70° ein Drittel davon; dann `point_shadow_res` erhöhen. Diese Auflösung gilt für alle Lampen gemeinsam. Gewählt werden die nächsten 16 Lichter nach der Kugel um die Lampe, auch wenn ihr Kegel wegzeigt. Die Sonde des Schießstands entsteht beim ersten Bild, bevor alle Details geladen sind; nach einem Wechsel zur Nacht und zurück sind deshalb 0,24 % der Bildpunkte sichtbar anders, danach bleibt das Bild bitgleich.
 - **Abnahme** (RX 6700 XT, Windows 11, 2026-12-22): `xtask shaders`, `fmt`, Clippy mit allen Targets und Features (0 Warnungen), `xtask deps`, `xtask standalone`, `build --workspace` und `test --workspace --lib` (1053 Tests) sind grün. Grün sind auch alle Tests von `knorke-gpu`, `knorke-render3d`, `knorke-scene3d`, `knorke-lighting`, `knorke-range`, `knorke-pixel-c` und `knorke-input` (160), die Bild- und 3D-Tests aus `knorke-integration` (116) und die Vertragstests `no_alloc_render3d`, `no_alloc_pixel`, `virtual_geometry` und `layout` (9). Der volle Lauf (`af0de5f`, C11 und C12 zusammen) ist nachgeholt: Debug und Release mit allen Features je 2200 Tests grün, 5 ignoriert; ohne Default-Features 1941 grün, 4 ignoriert.
 
+### C13 Figuren
+
+Stand 2026-12-22. Auftrag Manuel: eine echte Figur soll gut aussehen und schnell laufen.
+
+- **Verbraucher und Problem:** die Wachen im Schießstand mit einer Figur aus 98 198 Dreiecken und 57 Gelenken ([Praxistest](3d-5-shooter.md#praxistest-mit-einer-echten-figur-2026-12-22)). Die CPU bewegte jeden Punkt und lud ihn hoch; nah sah man die einzelnen Dreiecke.
+- **Aufteilung:** `Mesh::with_skin` macht aus einem Mesh einen Körper in Ruhehaltung, `Mesh::posed(körper)` ist eine Figur, die nur ihre Gelenke hält (`set_pose`). Der Körper liegt einmal auf der GPU, je Bild gehen nur die Gelenke hinüber.
+- **Rechenschritt** (`scene3d_skin.comp`, `renderer/skin.rs`): schreibt je Figur die bewegten Punkte in der Form, die alle Mesh-Shader schon lesen. Farbe, Schatten und Durchsichtiges bleiben unverändert. Eine Figur, deren Haltung sich nicht ändert, wird nicht neu gerechnet (`Stats3d::skinned`).
+- **Duale Quaternionen** statt gemittelter Punkte: Knie und Hüfte behalten in der Hocke ihren Umfang. Geht, weil Gelenke starr sind (ADR 0028).
+- **Glatte Schattierung:** `Mesh::with_vertex_normals` gibt jedem Punkt eine Normale; dafür eigene Programme (`scene3d_smooth`). Die bisherigen Shader sind bitgleich geblieben. Zeigt eine Normale am Umriss vom Auge weg, wird sie an den Rand des Sichtbaren gedreht.
+- **Schattenbereich:** aus einem Kasten je Gelenk, etwas zu groß (`Skin::bounds`).
+- **Kosten** (RX 6700 XT, Windows 11, Vulkan, 2026-12-22, Release, 1920×1080, ohne Fenster, vier Figuren im Bild, Median aus 240 Bildern, drei Durchgänge, nebenher liefen Alltagsprogramme):
+
+  | | CPU je Bild | ganzes Bild |
+  |---|---|---|
+  | Figur vorher | 21,5 bis 22,1 ms | 32,4 bis 33,4 ms |
+  | Figur jetzt | 0,6 bis 1,4 ms | 2,5 bis 4,3 ms |
+  | eingebaute Wachen jetzt | 0,6 bis 0,8 ms | 2,2 bis 2,7 ms |
+
+- **Tests** (Vulkan und D3D12): `gpu_scene3d_skin.rs` vergleicht gebeugte Bretter samt Schatten mit denselben Brettern, deren Ecken der Test bewegt (Budget `STRICT`), auch halb zwischen zwei Gelenken; dazu Behalten der Haltung, fehlende Gelenke (`knorke.render3d.mesh.pose`) und glatte gegen flache Schattierung.
+- **Grenzen:** Der CPU-Renderer zeichnet glatte Meshes flach und Figuren mit Haltung gar nicht (ADR 0014). Durchsichtige Meshes bleiben flach schattiert. Jede Figur belegt 32 Byte je Ecke auf der GPU, die Testfigur gut 9 MB. Figuren haben keine Detailstufen und werden auch außerhalb des Bildes gerechnet. Die C-Schnittstelle kennt sie nicht.
+- **Abnahme** (RX 6700 XT, Windows 11, 2026-12-22): `xtask shaders`, `fmt`, Clippy mit allen Targets und Features (0 Warnungen), `xtask deps`, `xtask standalone`, `build --workspace` und `test --workspace --lib` (1054 Tests) sind grün. Grün sind auch alle Tests von `knorke-gpu`, `knorke-render3d`, `knorke-scene3d`, `knorke-animation`, `knorke-render` und `knorke-range` (150), `knorke-pixel-c` und `knorke-lighting` (34), die Bild- und 3D-Tests aus `knorke-integration` (104) und die Vertragstests `no_alloc_render3d`, `no_alloc_pixel`, `virtual_geometry`, `layout` und `determinism` (11). **Offen:** der volle Lauf mit C13.
+
 **Volle Abnahme** (RX 6700 XT, Windows 11, 2026-12-18): `xtask shaders`, `fmt`, `deps` und `standalone` grün. `clippy --all-features` lief durch, meldete aber 5 Warnungen in `knorke-stealth` (aus `c3f1306`, nicht aus 3D-3); behoben am selben Tag mit dem GPU-Bild für Wizardry. `test --all-features` mit `KNORKE_REQUIRE_GPU=1` in Debug und Release je 2157 Tests, `--no-default-features` 1919 Tests. Ein Test fiel in allen drei Läufen aus: `reflection_counts_match_the_shader_contracts` in `knorke-gpu` kannte die Licht-Eingänge der 3D-Shader noch nicht (Schattenkarten, Look-Pass, Licht- und Look-Uniforms). Er prüft nur mit frischen Shader-Paketen und fiel deshalb in den Schritt-Prüfungen nicht auf. Er ist nachgezogen und grün, alle übrigen Tests liefen grün. Dauer: Debug 25 min, Release 44 min, ohne Features 13 min.

@@ -1,0 +1,211 @@
+//! Skinned meshes and vertex normals (3D-3 C13): an arm of two boards, bent by the compute pass,
+//! against the same boards with their corners moved here. The CPU renderer has neither (ADR
+//! 0014).
+//!
+//! Needs a GPU device and the packs of `cargo xtask shaders`; skips without them (a failure
+//! with `KNORKE_REQUIRE_GPU=1`).
+#![cfg(all(feature = "gpu", feature = "pixel"))]
+
+mod common;
+
+use std::f32::consts::FRAC_PI_2;
+
+use knorke_contract_tests::parity::{ParityBudget, compare_rgba8};
+use knorke_gpu::test_support::on_each_backend;
+use knorke_lighting::Sun;
+use knorke_math::{Quat, Srgba8};
+use knorke_render::camera::View;
+use knorke_render::texture::Texture;
+use knorke_render::{Camera, DrawItem, DrawList, Mesh, MeshDraw, Scene3d, Vec3, Vertex};
+use knorke_render3d::{Frame3d, Options3d, RENDER3D_POSE, Renderer3d};
+use knorke_scene3d::{JointMotion, Skin};
+
+use common::render3d::{draw, hdr_target};
+
+const W: usize = 320;
+const H: usize = 200;
+
+fn board(low: Vec3, high: Vec3) -> [Vertex; 6] {
+    let v = |x, y| Vertex {
+        x,
+        y,
+        z: low.z,
+        u: 0.5,
+        v: 0.5,
+    };
+    let (a, b) = (v(low.x, low.y), v(high.x, low.y));
+    let (c, d) = (v(high.x, high.y), v(low.x, high.y));
+    [a, d, c, a, c, b]
+}
+
+fn turn(angle: f32) -> Quat {
+    Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), angle)
+}
+
+/// Turned by `q` about `at`, then moved by `by`.
+fn motion(q: Quat, at: Vec3, by: Vec3) -> JointMotion {
+    let t = at - q.rotate(at) + by;
+    [[q.x, q.y, q.z, q.w], [t.x, t.y, t.z, 0.0]]
+}
+
+fn moved(verts: &[Vertex], [[x, y, z, w], [tx, ty, tz, _]]: JointMotion) -> Vec<Vertex> {
+    let q = Quat::from_xyzw(x, y, z, w);
+    let place = |v: &Vertex| {
+        let p = q.rotate(Vec3::new(v.x, v.y, v.z)) + Vec3::new(tx, ty, tz);
+        Vertex {
+            x: p.x,
+            y: p.y,
+            z: p.z,
+            ..*v
+        }
+    };
+    verts.iter().map(place).collect()
+}
+
+/// A lit floor and wall for the shadows.
+fn build(scene: &mut Scene3d) -> (DrawList, MeshDraw) {
+    let texture = scene
+        .textures
+        .add(Texture::from_rgba(1, 1, &[200, 190, 180, 255]).unwrap());
+    let draw = MeshDraw::new(texture, 1.0, false);
+    let mut list = DrawList::new();
+    let wall = board(Vec3::new(-4.0, 0.0, -3.0), Vec3::new(4.0, 4.0, -3.0));
+    list.push(DrawItem::Mesh(scene.meshes.insert(Mesh::new(&wall)), draw));
+    scene.lights.ambient = (Srgba8::WHITE, 0.1);
+    scene.lights.sun = Some(Sun {
+        dir: Vec3::new(-0.4, -0.5, -1.0),
+        color: Srgba8::WHITE,
+        strength: 0.8,
+        shadows: true,
+    });
+    (list, draw)
+}
+
+fn frame<'a>(scene: &'a Scene3d, list: &'a DrawList) -> Frame3d<'a> {
+    let camera = Camera {
+        position: Vec3::new(0.0, 1.5, 4.0),
+        ..Camera::default()
+    };
+    Frame3d {
+        scene,
+        list,
+        view: View::new(&camera, W, H, 0.0),
+        time: 0.0,
+        options: Options3d {
+            lighting: true,
+            shadow_res: 512,
+            shadow_half: 6.0,
+            ..Options3d::default()
+        },
+        palette: None,
+    }
+}
+
+#[test]
+fn joints_bend_a_body_as_if_its_corners_were_moved() {
+    let runs = on_each_backend(|gpu, packs| {
+        let target = hdr_target(gpu, W, H);
+        let elbow = Vec3::new(0.0, 1.5, 0.0);
+        let upper = board(Vec3::new(-0.9, 1.4, 0.0), Vec3::new(0.0, 1.6, 0.0));
+        let lower = board(Vec3::new(0.0, 1.4, 0.0), Vec3::new(0.9, 1.6, 0.0));
+        // halfway between the joints: turned by half the angle, at full length
+        let cuff = board(Vec3::new(-0.1, 1.1, 0.1), Vec3::new(0.1, 1.9, 0.1));
+        let arm = [upper, lower, cuff].concat();
+        let joints = [[0; 4], [1, 0, 0, 0], [0, 1, 0, 0]]
+            .map(|j| [j; 6])
+            .concat();
+        let weights = [
+            [1.0, 0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0, 0.0],
+            [0.5, 0.5, 0.0, 0.0],
+        ]
+        .map(|w| [w; 6])
+        .concat();
+        let by = [Vec3::new(-1.1, 0.0, 0.0), Vec3::new(1.1, 0.3, -0.5)];
+        let pose = |by: Vec3, angle: f32| {
+            let q = turn(angle);
+            // the other sign is the same turn
+            let far = Quat::from_xyzw(-q.x, -q.y, -q.z, -q.w);
+            [
+                motion(turn(0.0), elbow, by),
+                motion(if angle < 0.0 { far } else { q }, elbow, by),
+            ]
+        };
+        let angles = [FRAC_PI_2, -FRAC_PI_2];
+
+        let mut scene = Scene3d::new();
+        let (mut list, how) = build(&mut scene);
+        let body = Mesh::new(&arm).with_skin(Skin::new(joints, weights));
+        let body = scene.meshes.insert(body);
+        let posed = [0, 1].map(|i| {
+            let mut mesh = Mesh::posed(body);
+            mesh.set_pose(pose(by[i], angles[i]));
+            let handle = scene.meshes.insert(mesh);
+            list.push(DrawItem::Mesh(handle, how));
+            handle
+        });
+        let mut r3 = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+        let got = draw(gpu, &mut r3, &frame(&scene, &list), &target);
+        assert_eq!(r3.stats().skinned, 2 * arm.len() as u32);
+
+        let mut plain = Scene3d::new();
+        let (mut plain_list, how) = build(&mut plain);
+        for (by, angle) in by.into_iter().zip(angles) {
+            let [rest, bent] = pose(by, angle);
+            let corners = [
+                moved(&upper, rest),
+                moved(&lower, bent),
+                moved(&cuff, motion(turn(angle / 2.0), elbow, by)),
+            ];
+            let mesh = plain.meshes.insert(Mesh::new(&corners.concat()));
+            plain_list.push(DrawItem::Mesh(mesh, how));
+        }
+        let mut other = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+        let want = draw(gpu, &mut other, &frame(&plain, &plain_list), &target);
+        let budget = ParityBudget::STRICT;
+        let result = compare_rgba8(&got, &want, W as u32, H as u32, &[], &budget).unwrap();
+        assert!(result.within(&budget), "{result:?}");
+
+        // a pose stays until the next one
+        assert!(got == draw(gpu, &mut r3, &frame(&scene, &list), &target));
+        assert_eq!(r3.stats().skinned, 0);
+        let mesh = scene.meshes.get_mut(posed[0]).unwrap();
+        mesh.set_pose(pose(by[0], 0.3));
+        assert!(got != draw(gpu, &mut r3, &frame(&scene, &list), &target));
+        assert_eq!(r3.stats().skinned, arm.len() as u32);
+
+        let mesh = scene.meshes.get_mut(posed[0]).unwrap();
+        mesh.set_pose([motion(turn(0.0), elbow, by[0])]);
+        let short = r3.prepare(&frame(&scene, &list), target.texture_ref());
+        assert_eq!(short.expect_err("a joint is missing").code, RENDER3D_POSE);
+    });
+    println!("backends: {runs:?}");
+}
+
+#[test]
+fn vertex_normals_shade_round() {
+    let runs = on_each_backend(|gpu, packs| {
+        let target = hdr_target(gpu, W, H);
+        let face = board(Vec3::new(-0.8, 0.7, 0.0), Vec3::new(0.8, 2.3, 0.0));
+        let ahead = Vec3::new(0.0, 0.0, 1.0);
+        let tilted =
+            |v: &Vertex| Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), 0.4 * v.x).rotate(ahead);
+        let shades = |mesh: Mesh| {
+            let mut scene = Scene3d::new();
+            let (mut list, how) = build(&mut scene);
+            let handle = scene.meshes.insert(mesh);
+            list.push(DrawItem::Mesh(handle, how));
+            let mut r3 = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+            let picture = draw(gpu, &mut r3, &frame(&scene, &list), &target);
+            // across the board, right to left as the light comes from the right
+            [182, 171, 160, 149, 138].map(|x| picture[4 * (H / 2 * W + x)])
+        };
+        let flat = shades(Mesh::new(&face));
+        assert!(flat.iter().all(|&s| s == flat[0]), "{flat:?}");
+        let even = shades(Mesh::new(&face).with_vertex_normals(vec![ahead; 6]));
+        assert!(even.iter().all(|s| s.abs_diff(flat[0]) <= 1), "{even:?}");
+        let round = shades(Mesh::new(&face).with_vertex_normals(face.iter().map(tilted).collect()));
+        assert!(round.is_sorted_by(|a, b| a > b), "{round:?}");
+    });
+    println!("backends: {runs:?}");
+}

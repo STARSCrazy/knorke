@@ -92,6 +92,7 @@ knorke-gpu = { workspace = true, features = ["test-support"] }
 knorke-contract-tests = { path = "../../tests/contracts" }
 # GPU 3D parity test (feature `gpu` switches its passes on).
 knorke-render3d = { workspace = true }
+knorke-scene3d = { workspace = true }
 
 [lints]
 workspace = true

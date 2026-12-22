@@ -4,6 +4,13 @@
 #ifndef KNORKE_SCENE3D_HLSLI
 #define KNORKE_SCENE3D_HLSLI
 
+// With SCENE3D_SMOOTH the normal runs from vertex to vertex (meshes with a normal each, C13).
+#ifdef SCENE3D_SMOOTH
+#define SCENE3D_NORMAL
+#else
+#define SCENE3D_NORMAL nointerpolation
+#endif
+
 struct SurfaceOut
 {
     float2 uv : TEXCOORD0;                     // perspective-correct, as the CPU's u/z, v/z and 1/z
@@ -16,7 +23,7 @@ struct SurfaceOut
     // edge length 0 = per pixel
     nointerpolation float4 face : TEXCOORD4;
     // the light (3D-3 C1): front normal of the face, w = 1 for a billboard sprite
-    nointerpolation float4 normal : TEXCOORD5;
+    SCENE3D_NORMAL float4 normal : TEXCOORD5;
     // a billboard's axis x and z: point lights look up its shadow there (C3)
     nointerpolation float2 axis : TEXCOORD6;
     float4 position : SV_Position;

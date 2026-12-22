@@ -3,9 +3,14 @@
 //! A host keeps meshes in a [`knorke_types::Slots<Mesh>`] and addresses them by
 //! `Handle<Mesh>`; the draw parameters travel separately as [`MeshDraw`]. The renderer reads the
 //! cached normals instead of recomputing them for every triangle and frame.
+//!
+//! A figure (3D-3 C13) is one mesh with a [`Skin`], its body in the rest pose, and one
+//! [`Mesh::posed`] for every place it stands: that one holds only its joints, and the GPU
+//! renderer bends the body. The CPU renderer (`knorke-render`) knows face normals and vertices
+//! alone: it draws a smooth mesh flat and a posed one not at all.
 
-use knorke_math::{Vec3, Vec3Ext};
-use knorke_types::Revision;
+use knorke_math::{Quat, Vec3, Vec3Ext, det};
+use knorke_types::{Handle, Revision};
 
 use crate::blend::BLEND_NONE;
 use crate::sprite::Vertex;
@@ -23,8 +28,124 @@ pub fn face_normal(t: &[Vertex; 3]) -> Vec3 {
 pub struct Mesh {
     verts: Vec<Vertex>,
     normals: Vec<Vec3>,
-    /// Bumped by every `set_vertices`, so a GPU copy knows when it is stale.
+    /// One per vertex, or none.
+    smooth: Option<Vec<Vec3>>,
+    skin: Option<Skin>,
+    pose: Option<Pose>,
+    /// Bumped by every change, so a GPU copy knows when it is stale.
     revision: Revision,
+}
+
+/// Where a joint moves a point of the rest pose: a unit quaternion `[x, y, z, w]`, then a
+/// translation `[x, y, z, 0]`.
+pub type JointMotion = [[f32; 4]; 2];
+
+/// Which joints each vertex of a [`Mesh`] hangs on, and how strongly.
+#[derive(Clone, Debug)]
+pub struct Skin {
+    joints: Vec<[u16; 4]>,
+    weights: Vec<[f32; 4]>,
+    /// Per joint the box around its vertices in the rest pose; `None` without any.
+    boxes: Vec<Option<(Vec3, Vec3)>>,
+}
+
+impl Skin {
+    /// The joints of each vertex and its weights, which need no sum of 1. Weight 0 uses no joint.
+    ///
+    /// # Panics
+    /// If the two differ in length.
+    pub fn new(joints: Vec<[u16; 4]>, weights: Vec<[f32; 4]>) -> Self {
+        assert_eq!(joints.len(), weights.len(), "weights for each vertex");
+        Self {
+            joints,
+            weights,
+            boxes: Vec::new(),
+        }
+    }
+
+    /// Per vertex.
+    pub fn joints(&self) -> &[[u16; 4]] {
+        &self.joints
+    }
+
+    /// Per vertex.
+    pub fn weights(&self) -> &[[f32; 4]] {
+        &self.weights
+    }
+
+    /// Joints a pose must have.
+    pub fn joint_count(&self) -> usize {
+        self.boxes.len()
+    }
+
+    fn fit(&mut self, verts: &[Vertex]) {
+        for (v, (joints, weights)) in verts.iter().zip(self.joints.iter().zip(&self.weights)) {
+            let p = Vec3::new(v.x, v.y, v.z);
+            for (&j, _) in joints.iter().zip(weights).filter(|&(_, &w)| w > 0.0) {
+                let j = usize::from(j);
+                if self.boxes.len() <= j {
+                    self.boxes.resize(j + 1, None);
+                }
+                let (low, high) = self.boxes[j].get_or_insert((p, p));
+                (*low, *high) = (lowest(*low, p), highest(*high, p));
+            }
+        }
+    }
+
+    /// Corners of a box around the body in this pose, a little larger than needed.
+    pub fn bounds(&self, pose: &[JointMotion]) -> (Vec3, Vec3) {
+        let mut all: Option<(Vec3, Vec3)> = None;
+        for (&(low, high), &[[x, y, z, w], [tx, ty, tz, _]]) in self
+            .boxes
+            .iter()
+            .zip(pose)
+            .filter_map(|(b, j)| b.as_ref().map(|b| (b, j)))
+        {
+            let turn = Quat::from_xyzw(x, y, z, w);
+            let half = (high - low) * 0.5;
+            let middle = turn.rotate((low + high) * 0.5) + Vec3::new(tx, ty, tz);
+            // blended joints swing a vertex a little out of the boxes of both
+            let mut reach = Vec3::new(1.0, 1.0, 1.0) * (0.1 * half.length());
+            for side in [
+                Vec3::new(half.x, 0.0, 0.0),
+                Vec3::new(0.0, half.y, 0.0),
+                Vec3::new(0.0, 0.0, half.z),
+            ] {
+                let s = turn.rotate(side);
+                reach += Vec3::new(s.x.abs(), s.y.abs(), s.z.abs());
+            }
+            let (low, high) = (middle - reach, middle + reach);
+            all = Some(all.map_or((low, high), |(l, h)| (lowest(l, low), highest(h, high))));
+        }
+        all.unwrap_or_default()
+    }
+}
+
+fn lowest(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3::new(det::min(a.x, b.x), det::min(a.y, b.y), det::min(a.z, b.z))
+}
+
+fn highest(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3::new(det::max(a.x, b.x), det::max(a.y, b.y), det::max(a.z, b.z))
+}
+
+/// How a [`Mesh::posed`] stands.
+#[derive(Clone, Debug)]
+pub struct Pose {
+    body: Handle<Mesh>,
+    joints: Vec<JointMotion>,
+}
+
+impl Pose {
+    /// The mesh with the [`Skin`].
+    pub fn body(&self) -> Handle<Mesh> {
+        self.body
+    }
+
+    /// Per joint its motion from the rest pose into the scene.
+    pub fn joints(&self) -> &[JointMotion] {
+        &self.joints
+    }
 }
 
 impl Mesh {
@@ -36,8 +157,58 @@ impl Mesh {
         m
     }
 
-    /// Replaces the vertices and recomputes the normals, reusing both buffers.
+    /// Shades the mesh round: one unit normal per vertex, towards the front.
+    ///
+    /// # Panics
+    /// If there is not one for each vertex.
+    pub fn with_vertex_normals(mut self, normals: Vec<Vec3>) -> Self {
+        assert_eq!(normals.len(), self.verts.len(), "one normal per vertex");
+        self.smooth = Some(normals);
+        self.revision.bump();
+        self
+    }
+
+    /// Hangs the vertices on joints. Drawn itself, the mesh stays in its rest pose.
+    ///
+    /// # Panics
+    /// If the skin is for another number of vertices.
+    pub fn with_skin(mut self, mut skin: Skin) -> Self {
+        assert_eq!(
+            skin.joints.len(),
+            self.verts.len(),
+            "joints for each vertex"
+        );
+        skin.fit(&self.verts);
+        self.skin = Some(skin);
+        self.revision.bump();
+        self
+    }
+
+    /// The triangles of `body`, which has a [`Skin`], in a pose of their own. Draws nothing
+    /// before the first [`Mesh::set_pose`]. A change of the body shows with the next one.
+    pub fn posed(body: Handle<Mesh>) -> Self {
+        Self {
+            pose: Some(Pose {
+                body,
+                joints: Vec::new(),
+            }),
+            ..Self::default()
+        }
+    }
+
+    /// Moves the joints of a [`Mesh::posed`]; any other mesh stays as it is.
+    pub fn set_pose(&mut self, joints: impl IntoIterator<Item = JointMotion>) {
+        if let Some(pose) = &mut self.pose {
+            pose.joints.clear();
+            pose.joints.extend(joints);
+            self.revision.bump();
+        }
+    }
+
+    /// Replaces the vertices and recomputes the face normals, reusing both buffers. Vertex
+    /// normals, skin and pose belong to the old ones and go.
     pub fn set_vertices(&mut self, verts: &[Vertex]) {
+        (self.smooth, self.skin, self.pose) = (None, None, None);
         let tris = verts.as_chunks::<3>().0;
         self.verts.clear();
         self.verts.extend_from_slice(&verts[..tris.len() * 3]);
@@ -46,7 +217,7 @@ impl Mesh {
         self.revision.bump();
     }
 
-    /// Changes with every [`Mesh::set_vertices`] (also the one of [`Mesh::new`]).
+    /// Changes with every change of the mesh (also with [`Mesh::new`]).
     pub fn revision(&self) -> Revision {
         self.revision
     }
@@ -59,6 +230,21 @@ impl Mesh {
     /// One face normal per triangle.
     pub fn normals(&self) -> &[Vec3] {
         &self.normals
+    }
+
+    /// One normal per vertex, of a mesh that has them.
+    pub fn vertex_normals(&self) -> Option<&[Vec3]> {
+        self.smooth.as_deref()
+    }
+
+    /// The joints its vertices hang on.
+    pub fn skin(&self) -> Option<&Skin> {
+        self.skin.as_ref()
+    }
+
+    /// Of a [`Mesh::posed`], once it has joints.
+    pub fn pose(&self) -> Option<&Pose> {
+        self.pose.as_ref().filter(|p| !p.joints.is_empty())
     }
 
     /// Number of triangles.
@@ -113,6 +299,33 @@ mod tests {
             u: 0.0,
             v: 0.0,
         }
+    }
+
+    #[test]
+    fn the_bounds_hold_every_joint_and_new_vertices_drop_the_rest() {
+        let verts = [v(0.0, 0.0, 0.0), v(0.0, 1.0, 0.0), v(1.0, 0.0, 0.0)];
+        // joint 1 holds nothing, joint 7 has no weight
+        let skin = Skin::new(
+            vec![[0, 7, 0, 0], [2, 0, 0, 0], [0; 4]],
+            vec![[1.0, 0.0, 0.0, 0.0]; 3],
+        );
+        let mut m = Mesh::new(&verts)
+            .with_vertex_normals(vec![Vec3::new(0.0, 0.0, 1.0); 3])
+            .with_skin(skin);
+        let skin = m.skin().unwrap();
+        assert_eq!(skin.joint_count(), 3);
+        let still = [[0.0, 0.0, 0.0, 1.0], [0.0; 4]];
+        let up = [[0.0, 0.0, 0.0, 1.0], [0.0, 5.0, 0.0, 0.0]];
+        let (low, high) = skin.bounds(&[still, [[0.0, 0.0, 0.0, 1.0], [99.0; 4]], up]);
+        assert!(low.x <= 0.0 && low.y <= 0.0 && high.x >= 1.0 && high.y >= 6.0);
+        assert!(high.x < 1.2 && high.y < 6.2, "{high:?}");
+        m.set_vertices(&verts);
+        assert!(m.skin().is_none() && m.vertex_normals().is_none());
+
+        let mut posed = Mesh::posed(knorke_types::Slots::new().insert(Mesh::default()));
+        assert!(posed.pose().is_none(), "no joints yet");
+        posed.set_pose([still]);
+        assert_eq!(posed.pose().unwrap().joints().len(), 1);
     }
 
     #[test]

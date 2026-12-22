@@ -8,7 +8,7 @@
 
 use knorke_animation::{Binding, Clip, Joint, Key, Track, Xform};
 use knorke_assets::{Mesh, Surface};
-use knorke_math::LinearRgba;
+use knorke_math::{LinearRgba, Vec3};
 use knorke_range::view::{MOTIONS, Model, ModelPart};
 use knorke_scene3d::{Texture, Vertex};
 
@@ -101,7 +101,12 @@ pub(crate) fn model(mesh: &Mesh) -> Result<Model, String> {
                 ],
                 None => [0.5; 2],
             };
+            let normal = part.normals.as_ref().map(|n| {
+                let [x, y, z] = n[i];
+                Vec3::new(x, y, z)
+            });
             (
+                normal,
                 Vertex { x, y, z, u, v },
                 Binding {
                     joints: skin.joints[i],
@@ -110,17 +115,24 @@ pub(crate) fn model(mesh: &Mesh) -> Result<Model, String> {
             )
         };
         // The file's triangles turn the other way round than the scene's.
-        let (vertices, bindings) = part
+        let corners = part
             .indices
             .as_chunks::<3>()
             .0
             .iter()
             .enumerate()
             .flat_map(|(t, &[a, b, c])| [(t, a), (t, c), (t, b)])
-            .map(corner)
+            .map(corner);
+        let mut normals = Vec::new();
+        let (vertices, bindings) = corners
+            .map(|(normal, vertex, binding)| {
+                normals.extend(normal);
+                (vertex, binding)
+            })
             .unzip();
         parts.push(ModelPart {
             vertices,
+            normals,
             bindings,
             texture,
         });

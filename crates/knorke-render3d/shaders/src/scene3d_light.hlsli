@@ -538,8 +538,14 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
     precise float3 pos = LightEye.xyz + r * (z / Dot3(r, LightForward.xyz));
     // the normal faces the eye, as the CPU's light samples
     float3 n = normal.xyz;
-    if (Dot3(n, pos - LightEye.xyz) > 0.0) {
+    float away = Dot3(n, pos - LightEye.xyz);
+    if (away > 0.0) {
+#ifdef SCENE3D_SMOOTH
+        // near the outline a normal between vertices may point past it: back to the edge of what the eye sees
+        n = Normalized(n - r * Dot3(n, r));
+#else
         n = -n;
+#endif
     }
     bool env = EnvZenith.w != 0.0;
     bool probe = ProbeAt.w != 0.0;

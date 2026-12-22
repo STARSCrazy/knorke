@@ -317,6 +317,7 @@ dependencies = [
  "knorke-post",
  "knorke-render",
  "knorke-render3d",
+ "knorke-scene3d",
  "knorke-types",
  "png",
 ]

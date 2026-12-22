@@ -2,9 +2,8 @@
 //! cross-fades between clips, and [`skin`], which moves points with the joints.
 //!
 //! The crate knows no renderer and no file format. A host samples a pose, asks the skeleton
-//! for the [`Skeleton::palette`] and skins its own vertex positions on the CPU, for example
-//! into a `knorke_scene3d::Mesh`. That is one path for the CPU and the GPU renderer and for
-//! shadows; skinning in a shader is a later step for crowds.
+//! for the [`Skeleton::palette`] and hands it to a renderer that bends the body itself
+//! (`knorke_scene3d::Mesh::set_pose`), or moves its own points on the CPU with [`skin`].
 //!
 //! All positions are in one space, the model space of the figure (ADR 0032). The maths uses
 //! `knorke_math::det`, so a pose is the same on every platform and may feed the simulation.

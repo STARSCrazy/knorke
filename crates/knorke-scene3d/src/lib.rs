@@ -43,7 +43,7 @@ pub use light::{
     flickered_strength, frame_color, light_basis, light_point, noise, pick_lights, point_base,
     slope_bias, step_light, sun_box,
 };
-pub use mesh::{Mesh, MeshDraw, face_normal};
+pub use mesh::{JointMotion, Mesh, MeshDraw, Pose, Skin, face_normal};
 pub use palette::Palette;
 pub use particles::{Emitter, Particle, emit_one};
 pub use scene::{DrawItem, DrawList, Scene3d, SceneGrid};

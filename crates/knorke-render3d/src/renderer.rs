@@ -40,6 +40,7 @@ mod ambient;
 #[cfg(feature = "virtual-geometry")]
 mod occlusion;
 mod probe;
+mod skin;
 #[cfg(feature = "virtual-geometry")]
 pub(crate) mod stream;
 
@@ -49,7 +50,8 @@ use knorke_gpu::sys::gpu::{
     SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, SDL_GPU_TEXTUREFORMAT_R32_FLOAT,
     SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
     SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET, SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ,
-    SDL_GPU_TEXTUREUSAGE_SAMPLER, SDL_GPUTextureFormat, SDL_GPUTextureUsageFlags, SDL_GPUViewport,
+    SDL_GPU_TEXTUREUSAGE_SAMPLER, SDL_GPUBufferUsageFlags, SDL_GPUTextureFormat,
+    SDL_GPUTextureUsageFlags, SDL_GPUViewport,
 };
 use knorke_gpu::{
     Bindings, Blend, BufferRef, ColorTarget, CommandBuffer, Cull, DepthState, DepthTarget, Gpu,
@@ -71,6 +73,8 @@ use knorke_scene3d::scene::{DrawItem, DrawList, Scene3d, SceneGrid};
 use knorke_scene3d::sprite::{SPRITE_BILLBOARD, SPRITE_NO_SHADOW, Sprite};
 use knorke_scene3d::view::View;
 use knorke_types::{BitSet, Diagnostic, DiagnosticCode, Handle, HandleMap, Revision, StableHasher};
+
+pub use skin::RENDER3D_POSE;
 
 use crate::backdrop::{BackLayer, back_layers};
 use crate::grid_chunks::{CHUNK, GridChunks, GridQuad, NO_CAST, build_shadow, grid_quad};
@@ -111,24 +115,27 @@ const MESH: ProgramIndex = 2;
 const QUADS: ProgramIndex = 3;
 const BACKDROP: ProgramIndex = 4;
 const PARTICLES: ProgramIndex = 5;
+/// `MESH_CULL` and `MESH` for meshes with a normal per vertex (C13).
+const SMOOTH_CULL: ProgramIndex = 6;
+const SMOOTH: ProgramIndex = 7;
 /// Transparent programs: `+ 2` with back faces culled, `+ 1` additive (see [`blended`]).
-const BLEND_QUADS: ProgramIndex = 6;
-const BLEND_MESH: ProgramIndex = 10;
+const BLEND_QUADS: ProgramIndex = 8;
+const BLEND_MESH: ProgramIndex = 12;
 /// `+ 1` additive.
-const BLEND_PARTICLES: ProgramIndex = 14;
+const BLEND_PARTICLES: ProgramIndex = 16;
 /// Into the sun shadow map: grid quads (chunks, shadow-only quads, sprite casters), meshes.
-const SHADOW_QUADS: ProgramIndex = 16;
-const SHADOW_MESH: ProgramIndex = 17;
+const SHADOW_QUADS: ProgramIndex = 18;
+const SHADOW_MESH: ProgramIndex = 19;
 /// Clears one row of the cube atlas.
-const SHADOW_CLEAR: ProgramIndex = 18;
-/// `program + NORMALS`: the opaque programs `GRID..=PARTICLES` with the second target the
+const SHADOW_CLEAR: ProgramIndex = 20;
+/// `program + NORMALS`: the opaque programs `GRID..=SMOOTH` with the second target the
 /// outlines read (3D-3 C6).
-const NORMALS: ProgramIndex = 19;
+const NORMALS: ProgramIndex = 21;
 /// The look pass: palette, dither and outlines into the host's target.
-const LOOK: ProgramIndex = 25;
+const LOOK: ProgramIndex = 29;
 /// Ambient occlusion (C10): what each pixel is open to, then its shade over the picture.
-const OCCLUSION: ProgramIndex = 26;
-const SHADE: ProgramIndex = 27;
+const OCCLUSION: ProgramIndex = 30;
+const SHADE: ProgramIndex = 31;
 
 /// Format of the second target of the opaque programs with outlines: face normal and view depth
 /// in full floats, as the CPU's G-buffer compares them.
@@ -232,6 +239,16 @@ const SCENE_PROGRAMS: [ProgramDesc; NORMALS] = [
             "scene3d_particle.frag",
             Blend::Opaque,
         )
+    },
+    ProgramDesc {
+        cull: Cull::Front,
+        depth: DEPTH,
+        ..ProgramDesc::new("scene3d_smooth.vert", "scene3d_smooth.frag", Blend::Opaque)
+    },
+    ProgramDesc {
+        cull: Cull::None,
+        depth: DEPTH,
+        ..ProgramDesc::new("scene3d_smooth.vert", "scene3d_smooth.frag", Blend::Opaque)
     },
     blended("scene3d_grid.vert", "scene3d_blend.frag", false, false),
     blended("scene3d_grid.vert", "scene3d_blend.frag", false, true),
@@ -463,6 +480,8 @@ pub struct Stats3d {
     pub chunk_uploads: u32,
     /// Meshes written for upload.
     pub mesh_uploads: u32,
+    /// Vertices of the meshes posed this frame (`Mesh::posed`).
+    pub skinned: u32,
     /// Draw calls of the frame.
     pub draws: u32,
     /// Shadow maps the frame draws because their key changed, as the CPU counts them: the sun
@@ -487,8 +506,12 @@ struct Buffer<'d> {
 
 impl<'d> Buffer<'d> {
     fn new(gpu: Gpu<'d>, name: &'static str) -> Self {
+        Self::with_usage(gpu, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, name)
+    }
+
+    fn with_usage(gpu: Gpu<'d>, usage: SDL_GPUBufferUsageFlags, name: &'static str) -> Self {
         Self {
-            upload: UploadBuffer::new(gpu, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, 4096, name),
+            upload: UploadBuffer::new(gpu, usage, 4096, name),
             bytes: 0,
         }
     }
@@ -553,8 +576,7 @@ struct GpuGrid<'d> {
 #[derive(Debug)]
 struct GpuMesh<'d> {
     revision: Revision,
-    buffer: Buffer<'d>,
-    vertices: u32,
+    buffer: skin::Vertices<'d>,
     /// Mean of the vertices: where a transparent draw of the mesh sorts.
     centre: Vec3,
     /// Height range of the vertices (the sun box spans its casters).
@@ -609,13 +631,17 @@ enum Source {
     Particles,
 }
 
-/// One vertex as `scene3d_mesh.vert` reads it: (x, y, z, u), (v, face normal xyz).
+/// One vertex as `scene3d_mesh.vert` reads it: (x, y, z, u), (v, normal xyz): its own, else its
+/// face's.
 type MeshVertex = [[f32; 4]; 2];
 
 fn mesh_vertices(mesh: &Mesh) -> impl Iterator<Item = MeshVertex> + '_ {
+    let (own, face) = (mesh.vertex_normals(), mesh.normals());
+    let normal = move |i: usize| own.map_or_else(|| face[i / 3], |own| own[i]);
     mesh.vertices()
         .iter()
-        .zip(mesh.normals().iter().flat_map(|n| [n; 3]))
+        .enumerate()
+        .map(move |(i, v)| (v, normal(i)))
         .map(|(v, n)| [[v.x, v.y, v.z, v.u], [v.v, n.x, n.y, n.z]])
 }
 
@@ -640,6 +666,8 @@ enum Draw {
         /// du, dv, light, texture id (bits)
         params: [f32; 4],
         cull: bool,
+        /// A normal per vertex.
+        smooth: bool,
     },
     /// A transparent draw: one quad or mesh, or a run of particles of one mode.
     Blend {
@@ -811,6 +839,8 @@ pub struct Renderer3d<'d> {
     srgb_pending: bool,
     grids: HandleMap<SceneGrid, GpuGrid<'d>>,
     meshes: HandleMap<Mesh, GpuMesh<'d>>,
+    /// The posed meshes' bodies and joints, from the first one on.
+    skins: Option<skin::Skins<'d>>,
     #[cfg(feature = "virtual-geometry")]
     streams: HandleMap<Mesh, stream::Stream<'d>>,
     #[cfg(feature = "virtual-geometry")]
@@ -940,6 +970,7 @@ impl<'d> Renderer3d<'d> {
             srgb_pending: false,
             grids: HandleMap::new(),
             meshes: HandleMap::new(),
+            skins: None,
             #[cfg(feature = "virtual-geometry")]
             streams: HandleMap::new(),
             #[cfg(feature = "virtual-geometry")]
@@ -1213,6 +1244,9 @@ impl<'d> Renderer3d<'d> {
 
         self.grids.retain_live(|h| scene.grids.contains(h));
         self.meshes.retain_live(|h| scene.meshes.contains(h));
+        if let Some(skins) = &mut self.skins {
+            skins.retain(scene);
+        }
         #[cfg(feature = "virtual-geometry")]
         {
             for h in self.active_streams.drain(..) {
@@ -1371,8 +1405,14 @@ impl<'d> Renderer3d<'d> {
                     {
                         self.streams.remove(handle);
                     }
+                    // a posed mesh draws the triangles of its body
+                    let posed = mesh.pose().and_then(|pose| {
+                        let body = scene.meshes.get(pose.body())?;
+                        Some((pose, body, body.skin()?))
+                    });
+                    let body = posed.map_or(mesh, |(_, body, _)| body);
                     let (tex, off) = scene.textures.resolve(d.texture, frame.time);
-                    if scene.textures.get(tex).is_none() || mesh.vertices().is_empty() {
+                    if scene.textures.get(tex).is_none() || body.vertices().is_empty() {
                         continue;
                     }
                     // The proxy can be much larger than the pool for repeated instances.
@@ -1394,10 +1434,15 @@ impl<'d> Renderer3d<'d> {
                             .get(handle)
                             .is_none_or(|m| m.revision != mesh.revision())
                     {
-                        self.write_mesh(handle, mesh)?;
+                        match posed {
+                            Some((pose, body, skin)) => {
+                                self.write_pose(handle, mesh.revision(), pose, body, skin)?;
+                            }
+                            None => self.write_mesh(handle, mesh)?,
+                        }
                     }
                     let [du, dv] = off.unwrap_or([0.0, 0.0]);
-                    let vertices = mesh.vertices().len() as u32;
+                    let vertices = body.vertices().len() as u32;
                     let params = [du, dv, d.light, f32::from_bits(tex as u32)];
                     let Some(add) = blend_mode(d.blend) else {
                         #[cfg(feature = "virtual-geometry")]
@@ -1412,6 +1457,7 @@ impl<'d> Renderer3d<'d> {
                             vertices,
                             params,
                             cull: d.cull,
+                            smooth: body.vertex_normals().is_some(),
                         });
                         if casting && d.cast {
                             #[cfg(feature = "virtual-geometry")]
@@ -1606,6 +1652,9 @@ impl<'d> Renderer3d<'d> {
             self.casters
                 .write(bytemuck::cast_slice(&self.caster_quads))?;
             self.casters_pending = true;
+        }
+        if let Some(skins) = &mut self.skins {
+            skins.write()?;
         }
         self.light = light.uniform;
         if !self.particle_list.is_empty() {
@@ -2293,36 +2342,29 @@ impl<'d> Renderer3d<'d> {
 
     fn write_mesh(&mut self, handle: Handle<Mesh>, mesh: &Mesh) -> Result<(), Diagnostic> {
         self.vertex_scratch.clear();
-        // one cached face normal per triangle, on each of its vertices
         self.vertex_scratch.extend(mesh_vertices(mesh));
-        if self.meshes.get(handle).is_none() {
-            self.meshes.insert(
-                handle,
-                GpuMesh {
-                    revision: Revision::ZERO,
-                    buffer: Buffer::new(self.gpu, "mesh"),
-                    vertices: 0,
-                    centre: Vec3::default(),
-                    heights: NO_HEIGHTS,
-                },
-            );
-        }
-        let m = self
-            .meshes
-            .get_mut(handle)
-            .ok_or_else(|| not_prepared("a mesh"))?;
-        m.buffer.write(bytemuck::cast_slice(&self.vertex_scratch))?;
-        m.revision = mesh.revision();
-        m.vertices = self.vertex_scratch.len() as u32;
+        let mut buffer = match self.meshes.remove(handle).map(|m| m.buffer) {
+            Some(skin::Vertices::Written(b)) => b,
+            _ => Buffer::new(self.gpu, "mesh"),
+        };
+        buffer.write(bytemuck::cast_slice(&self.vertex_scratch))?;
         let sum = mesh
             .vertices()
             .iter()
             .fold(Vec3::default(), |s, v| s + Vec3::new(v.x, v.y, v.z));
-        m.centre = sum * (1.0 / mesh.vertices().len().max(1) as f32);
-        m.heights = NO_HEIGHTS;
+        let mut heights = NO_HEIGHTS;
         mesh.vertices()
             .iter()
-            .for_each(|v| widen(&mut m.heights, v.y));
+            .for_each(|v| widen(&mut heights, v.y));
+        self.meshes.insert(
+            handle,
+            GpuMesh {
+                revision: mesh.revision(),
+                buffer: skin::Vertices::Written(buffer),
+                centre: sum * (1.0 / mesh.vertices().len().max(1) as f32),
+                heights,
+            },
+        );
         self.uploads.push(Upload::Mesh(handle));
         self.stats.mesh_uploads += 1;
         Ok(())
@@ -2385,9 +2427,14 @@ impl<'d> Renderer3d<'d> {
                     }
                     Upload::Mesh(m) => {
                         let m = self.meshes.get(m).ok_or_else(|| not_prepared("a mesh"))?;
-                        m.buffer.upload(&mut copy)?;
+                        if let skin::Vertices::Written(b) = &m.buffer {
+                            b.upload(&mut copy)?;
+                        }
                     }
                 }
+            }
+            if let Some(skins) = &mut self.skins {
+                skins.upload(&mut copy)?;
             }
             if self.casters_pending {
                 self.casters.upload(&mut copy)?;
@@ -2405,6 +2452,9 @@ impl<'d> Renderer3d<'d> {
                     .ok_or_else(|| not_prepared("geometry"))?
                     .upload(&mut copy)?;
             }
+        }
+        if let Some(skins) = &mut self.skins {
+            skins.run(cmd, &self.meshes)?;
         }
         #[cfg(feature = "virtual-geometry")]
         let pyramid = self.pyramid.as_deref().filter(|p| p.split > 0);
@@ -2603,8 +2653,14 @@ impl<'d> Renderer3d<'d> {
                     vertices,
                     ref params,
                     cull,
+                    smooth,
                 } => {
-                    let p = if cull { MESH_CULL } else { MESH };
+                    let p = match (smooth, cull) {
+                        (false, true) => MESH_CULL,
+                        (false, false) => MESH,
+                        (true, true) => SMOOTH_CULL,
+                        (true, false) => SMOOTH,
+                    };
                     let proxy = || {
                         self.meshes
                             .get(mesh)

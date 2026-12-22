@@ -25,8 +25,14 @@ float3 LevelColor(uint whole, uint width)
     return kColors[min(uint(round(log2(float(whole) / float(width)))), 5u)];
 }
 
+#ifdef SCENE3D_SMOOTH
+OpaqueOut main(SurfaceOut i, bool back : SV_IsFrontFace) // the CPU's front faces turn the other way
+{
+    i.normal.xyz = Normalized(i.normal.xyz) * (back ? -1.0 : 1.0);
+#else
 OpaqueOut main(SurfaceOut i)
 {
+#endif
     bool repeat = (i.texture & 0x80000000u) != 0u;
     uint4 info = TextureInfo(i.texture & 0x7fffffffu);
     uint whole = info.y;

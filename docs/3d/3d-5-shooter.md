@@ -85,6 +85,5 @@ Bilder ohne Fenster: `cargo run --release -p knorke-range --features view,sdl-bu
 Eine bekleidete Figur aus dem Projekt Figure (MPFB2/MakeHuman, CC0): 50 626 Punkte, 98 198 Dreiecke, 57 Gelenke, Textur 2048 × 2048, Animationen `idle`, `walk`, `aim` (tiefe Hocke), `dead`. Die Datei liegt nicht im Repo.
 
 - **Geht:** Laden ohne Meldung, Haltungen, Überblenden, Textur und Schatten. In den 14 Bildern reißt die Haut nirgends.
-- **Kantige Flächen:** Nah sieht man die einzelnen Dreiecke, weil ein `Mesh` eine Normale je Dreieck hat, nicht je Punkt.
-- **Zu langsam:** Vier Figuren im Bild brauchen auf der CPU 22 ms (eingebaute Wachen: 0,7 bis 1,2 ms), das ganze Bild 32 bis 33 ms (eingebaut 2,5 bis 7,5 ms, stark schwankend). RX 6700 XT, Vulkan, 1920 × 1080, Release, drei Durchgänge im Wechsel.
+- **Kanten und Tempo:** Zuerst sah man nah die einzelnen Dreiecke, und vier Figuren kosteten 22 ms CPU je Bild. Beides ist mit [3D-3 C13](3d-3-gpu-licht.md#c13-figuren) behoben (Messwerte dort).
 - **Nicht geprüft:** `fire` (fehlt in der Datei), das Fensterprogramm und Direct3D 12.
