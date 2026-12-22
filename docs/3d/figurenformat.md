@@ -67,7 +67,7 @@ Abgestimmt mit Figure (2026-12-22), Wunsch von Manuel: Kleidung passt dicken, sc
 |---|---|
 | `figure` | muss zu `figur.json` passen. Andere Punkt- oder Dreieckszahl: `hides` gilt nicht, das Stück wird abgelehnt. Andere `form`: Warnung |
 | `slot` | `kopf`, `oben`, `unten`, `ganz`, `fuesse`, `haende`, `umhang`, `haare`, `brille`. Je Platz ein Stück; `ganz` belegt `oben` und `unten` |
-| `layer` | 0 innen; höhere Schichten liegen darüber. Was unter dem Bund eines losen Rocks steckt, zeichnet Knorke nicht |
+| `layer` | 0 innen; höhere Schichten liegen darüber, auch mit Komma (Umhang 5.7, Haare 6). Was unter dem Bund eines losen Rocks steckt, zeichnet Knorke nicht |
 | `fits` | `alle`: der Editor passt das Stück jeder Körperform an; `fest`: starr, etwa Helm oder Brille. Knorke überliest es |
 | `license`, `source` | SPDX-Kürzel und Herkunft (Adresse, Autor). Pflicht, auch bei eigenen Stücken |
 | `hides` | verdeckte Dreiecke des Teils `Koerper` als `[erstes, Anzahl]`, in Index-Reihenfolge der `figur.glb`, aufsteigend. Am Rand des Stoffs etwa 1 cm Haut stehen lassen |

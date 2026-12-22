@@ -19,6 +19,7 @@ pub(crate) const OUTFITS: [&[&str]; 2] = [
     &[
         "kleidung/t_shirt",
         "kleidung/rock_lose",
+        "kleidung/umhang",
         "kleidung/turnschuhe_weiss",
         "haare/schulterlange_wellen",
     ],
@@ -49,7 +50,7 @@ struct Piece {
     format: String,
     figure: Body,
     slot: String,
-    layer: u8,
+    layer: f32,
     #[serde(default)]
     hides: Vec<[usize; 2]>,
     parts: BTreeMap<String, Part>,
@@ -130,7 +131,7 @@ pub(crate) fn clothed(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes),
     let bare = whole.parts.len();
     let (mut layers, mut skirt) = (Vec::new(), None);
     // the tight pieces with their layer
-    let mut tight: Vec<(u8, usize)> = Vec::new();
+    let mut tight: Vec<(f32, usize)> = Vec::new();
     for name in pieces {
         let id = format!("figur/{name}");
         let piece: Piece = notes(assets, &id)?;
