@@ -10,8 +10,12 @@ use knorke_types::Revision;
 /// of the next level (widest first; 0 = none). Entries 0..n are the textures by id, their levels
 /// follow, so 0 never names a level. If any texture has a [`Surface`](knorke_scene3d::textures::Surface),
 /// one more entry per texture id follows the levels: roughness and metallic as float bits
-/// (roughness 0 = matte), starting at [`TexelPool::surfaces`].
+/// (roughness 0 = matte), starting at [`TexelPool::surfaces`]. The height of a
+/// [smooth](Texture::smooth) texture has its top bit set.
 pub type TexInfo = [u32; 4];
+
+/// Bit of the height in [`TexInfo`]: the surface programs mix neighbouring texels and levels.
+pub(crate) const SMOOTH: u32 = 1 << 31;
 
 /// Below this roughness the highlight of a point-sized light shrinks under a pixel.
 const MIN_ROUGHNESS: f32 = 0.045;
@@ -73,8 +77,9 @@ impl TexelPool {
     }
 
     fn push(&mut self, t: &Texture) {
+        let height = t.height as u32 | if t.smooth { SMOOTH } else { 0 };
         self.infos
-            .push([self.texels.len() as u32, t.width as u32, t.height as u32, 0]);
+            .push([self.texels.len() as u32, t.width as u32, height, 0]);
         self.texels.extend_from_slice(&t.texels);
     }
 
@@ -118,7 +123,7 @@ impl TexelPool {
     /// [`sample`](Self::sample) of one table entry (a texture or a level).
     pub fn sample_info(&self, info: TexInfo, u: f32, v: f32, wrap: bool) -> Option<[u8; 4]> {
         let [offset, w, h, _] = info;
-        let (w, h) = (i64::from(w), i64::from(h));
+        let (w, h) = (i64::from(w), i64::from(h & !SMOOTH));
         let x = (u * w as f32).floor() as i64;
         let y = (v * h as f32).floor() as i64;
         let (x, y) = if wrap {

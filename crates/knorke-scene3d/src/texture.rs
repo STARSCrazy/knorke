@@ -28,6 +28,8 @@ pub struct Texture {
     /// With contour_falloff > 0 on a built level: per texel the true share (0..1) of masked base
     /// texels it stands for. None on the texture itself (taken from the mask).
     pub coverage: Option<Box<Coverage>>,
+    /// A photo or painting, not pixel art ([`smoothed`](Self::smoothed)).
+    pub smooth: bool,
 }
 
 /// Max-reduces a mask to another size (each target texel takes the max of the source texels it covers).
@@ -210,6 +212,23 @@ fn shrink_falloff(src: &Texture, fx: usize, fy: usize) -> Texture {
     }
 }
 
+/// One level at half the size, each texel the mean of four; holes lend no colour.
+fn average(src: &Texture) -> Texture {
+    let (nw, nh) = (src.width / 2, src.height / 2);
+    let mut texels = Vec::with_capacity(nw * nh);
+    for (y, x) in (0..nh).flat_map(|y| (0..nw).map(move |x| (y, x))) {
+        let at = |dx, dy| src.texels[(2 * y + dy) * src.width + 2 * x + dx];
+        let four = [at(0, 0), at(1, 0), at(0, 1), at(1, 1)];
+        let alpha: u32 = four.iter().map(|t| u32::from(t[3])).sum();
+        let mean = |c: usize| {
+            let sum: u32 = four.iter().map(|t| u32::from(t[c]) * u32::from(t[3])).sum();
+            ((sum + alpha / 2) / alpha.max(1)) as u8
+        };
+        texels.push([mean(0), mean(1), mean(2), ((alpha + 2) / 4) as u8]);
+    }
+    Texture::plain(nw, nh, texels)
+}
+
 fn luma(c: [u8; 4]) -> f32 {
     0.299 * c[0] as f32 + 0.587 * c[1] as f32 + 0.114 * c[2] as f32
 }
@@ -333,12 +352,22 @@ impl Texture {
             contour_given: false,
             contour_falloff: 0.0,
             coverage: None,
+            smooth: false,
         }
     }
 
     fn with_mips(mut self) -> Texture {
         self.build_mips();
         self
+    }
+
+    /// This texture as a photo or painting, such as skin or cloth: each level is the mean of the
+    /// one above, without the contour rule, and the GPU renderer mixes neighbouring texels and
+    /// levels on opaque surfaces. The CPU renderer and see-through draws take the nearest texel
+    /// of the same levels.
+    pub fn smoothed(mut self) -> Texture {
+        self.smooth = true;
+        self.with_mips()
     }
 
     /// Builds the smaller levels down to 1 texel on the short side (with the mask, if any).
@@ -349,7 +378,11 @@ impl Texture {
             if src.width < 2 || src.height < 2 {
                 break;
             }
-            let next = shrink(src, 2, 2);
+            let next = if self.smooth {
+                average(src)
+            } else {
+                shrink(src, 2, 2)
+            };
             mips.push(next);
         }
         self.mips = mips;
@@ -555,6 +588,31 @@ impl Texture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_smooth_texture_shrinks_to_means() {
+        // black and white in turn, one corner a red hole
+        let mut rgba: Vec<u8> = (0..16)
+            .flat_map(|i| {
+                if (i % 4 + i / 4) % 2 == 0 {
+                    [0, 0, 0, 255]
+                } else {
+                    [255; 4]
+                }
+            })
+            .collect();
+        rgba[..4].copy_from_slice(&[255, 0, 0, 0]);
+        let sharp = Texture::from_rgba(4, 4, &rgba).unwrap();
+        assert!(!sharp.smooth);
+        let t = sharp.smoothed();
+        assert!(t.smooth);
+        assert_eq!((t.width, t.texels[1]), (4, [255; 4]), "itself unchanged");
+        let sizes: Vec<_> = t.mips.iter().map(|m| (m.width, m.height)).collect();
+        assert_eq!(sizes, [(2, 2), (1, 1)]);
+        // the hole lends no colour
+        assert_eq!(t.mips[0].texels[0], [170, 170, 170, 191]);
+        assert_eq!(t.mips[0].texels[1], [128, 128, 128, 255]);
+    }
 
     /// 32 x 32 grey noise with a bright (not darker!) one-texel column at x = 5.
     fn bright_line() -> (Texture, Vec<u8>) {

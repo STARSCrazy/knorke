@@ -170,6 +170,9 @@ fn boards_marks_and_flash_show() {
         run(&mut clean, tick, 60, false);
         assert!(sim.world.impacts.last().unwrap().mark);
         let now = end as f32 - 1.0;
+        // A look to the side, so the cross does not cover the mark.
+        sim.world.player.yaw += 0.06;
+        clean.world.player.yaw += 0.06;
         let marked = shot(&sim, now, "mark");
         let plain = shot(&clean, now, "plain");
         let (n, sum) = changed(&marked, &plain);

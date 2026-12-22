@@ -12,7 +12,10 @@ use std::io::Cursor;
 
 use knorke_animation::{Animator, Interest, Mood, Xform};
 use knorke_gpu::kpak::ShaderPacks;
-use knorke_gpu::{CommandBuffer, Gpu, TextureRef};
+use knorke_gpu::sys::gpu::{
+    SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, SDL_GPU_TEXTUREUSAGE_SAMPLER, SDL_GPUTextureUsageFlags,
+};
+use knorke_gpu::{CommandBuffer, Gpu, Texture as GpuTexture, TextureDesc, TextureRef};
 use knorke_math::{Quat, Srgba8, Vec2, Vec3, Vec3Ext, det};
 use knorke_render3d::geometry::{Geometry, cook};
 use knorke_render3d::{
@@ -281,6 +284,8 @@ fn marks(world: &World, out: &mut Vec<Vertex>) {
     }
 }
 
+/// Most pixels of a picture drawn at twice its size; beyond, that costs more than a frame has.
+const SMOOTH_PIXELS: u32 = 2560 * 1440;
 /// Clothes of guards further away than this do not swing.
 const CLOTH_REACH: f32 = 12.0;
 /// Beyond this a guard's face stays stiff; head and eyes still turn.
@@ -386,6 +391,15 @@ pub struct View<'d> {
     /// Keeps the yard's detail as picked for the picture in which this became true.
     pub hold_detail: bool,
     held: Option<Projection>,
+    gpu: Gpu<'d>,
+    /// Smooth edges: draws each picture twice as wide and high and shrinks it, which costs
+    /// about four times the time per pixel. Pictures larger than 2560 x 1440 go without.
+    pub smooth_edges: bool,
+    /// Half-size of the box before the eye with fine sun shadows, in metres; 0 = only coarse
+    /// ones.
+    pub near_shadows: f32,
+    /// The large picture.
+    large: Option<GpuTexture<'d>>,
 }
 
 impl<'d> View<'d> {
@@ -478,6 +492,10 @@ impl<'d> View<'d> {
             flashlight: false,
             hold_detail: false,
             held: None,
+            gpu,
+            smooth_edges: true,
+            near_shadows: 5.0,
+            large: None,
         })
     }
 
@@ -557,6 +575,36 @@ impl<'d> View<'d> {
         eye: &Player,
         now: f32,
     ) -> Result<(), Diagnostic> {
+        let small = target.width() * target.height() <= SMOOTH_PIXELS;
+        if !self.smooth_edges || !small || self.inspect.is_some() {
+            return self.draw(cmd, target, world, eye, now);
+        }
+        let usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET.0 | SDL_GPU_TEXTUREUSAGE_SAMPLER.0;
+        let desc = TextureDesc::new(
+            2 * target.width(),
+            2 * target.height(),
+            target.format(),
+            SDL_GPUTextureUsageFlags(usage),
+        );
+        let large = match self.large.take().filter(|t| t.desc() == desc) {
+            Some(large) => large,
+            None => GpuTexture::new(self.gpu, desc)?,
+        };
+        let drawn = self
+            .draw(cmd, large.texture_ref(), world, eye, now)
+            .and_then(|()| cmd.blit(large.texture_ref(), target));
+        self.large = Some(large);
+        drawn
+    }
+
+    fn draw(
+        &mut self,
+        cmd: &mut CommandBuffer<'d>,
+        target: TextureRef<'_>,
+        world: &World,
+        eye: &Player,
+        now: f32,
+    ) -> Result<(), Diagnostic> {
         let fall = fall(world, now);
         // Shots and resets change the impacts; both show in `shots` and `fired`.
         let key = (fall, world.shots ^ world.fired.rotate_left(16));
@@ -612,6 +660,7 @@ impl<'d> View<'d> {
             inspect: self.inspect,
             shadow_res: 2048,
             shadow_half: 32.0,
+            shadow_near: self.near_shadows,
             shadow_soft: 0.035,
             // Only the flashlight's: one map, it sees the whole yard.
             point_shadow_res: 1024,

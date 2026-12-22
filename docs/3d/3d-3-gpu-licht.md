@@ -470,4 +470,23 @@ Stand 2026-12-22. Auftrag Manuel: eine echte Figur soll gut aussehen und schnell
 - **Grenzen:** Der CPU-Renderer zeichnet glatte Meshes flach und Figuren mit Haltung gar nicht (ADR 0014). Durchsichtige Meshes bleiben flach schattiert. Jede Figur belegt 32 Byte je Ecke auf der GPU, die Testfigur gut 9 MB. Figuren haben keine Detailstufen und werden auch außerhalb des Bildes gerechnet. Die C-Schnittstelle kennt sie nicht.
 - **Abnahme** (RX 6700 XT, Windows 11, 2026-12-22): `xtask shaders`, `fmt`, Clippy mit allen Targets und Features (0 Warnungen), `xtask deps`, `xtask standalone`, `build --workspace` und `test --workspace --lib` (1054 Tests) sind grün. Grün sind auch alle Tests von `knorke-gpu`, `knorke-render3d`, `knorke-scene3d`, `knorke-animation`, `knorke-render` und `knorke-range` (150), `knorke-pixel-c` und `knorke-lighting` (34), die Bild- und 3D-Tests aus `knorke-integration` (104) und die Vertragstests `no_alloc_render3d`, `no_alloc_pixel`, `virtual_geometry`, `layout` und `determinism` (11). **Offen:** der volle Lauf mit C13.
 
+### C14 Scharf aus der Nähe
+
+Stand 2026-12-22. Auftrag Manuel: Die Figur sah auf den Bildern pixelig aus. Verbraucher: die Wachen im Schießstand. Vier Ursachen, vier Schritte:
+
+- **Weiche Texturen** (`Texture::smoothed`): Knorke nimmt sonst je Bildpunkt den nächsten Texel und verkleinert ohne Mischfarben, gewollt für Pixel-Art. Haut bekam davon Vierecke. Mit `smooth` mischt der Shader für deckende Flächen Nachbartexel und Stufen (`SmoothSample`). Gilt je Textur; der CPU-Renderer nimmt weiter den nächsten Texel.
+- **Zweite Schattenkarte** (`Options3d::shadow_near`, 0 = aus): ein kleiner Kasten vor dem Auge mit eigener Karte von `shadow_res`, rechts neben der großen in derselben Textur. Im Schießstand 5 m halbe Breite: 5 mm je Texel statt 3 cm. Die Schattenwerfer werden dafür zweimal gezeichnet. Am Rand des Kastens wechselt die Schärfe ohne Übergang.
+- **Glatte Kanten** (`View::smooth_edges`): Der Schießstand zeichnet doppelt so breit und hoch und verkleinert (`CommandBuffer::blit`). Über 2560×1440 aus, siehe Messung. FXAA oder MSAA wären für 4K der nächste Schritt.
+- **Größere Prüfbilder:** `figure_pictures` schreibt 1600×1600 statt 900×900.
+- **Kosten** (RX 6700 XT, Windows 11, Vulkan, Release, 2026-12-22; Zeit vom Abschicken bis zum fertigen Bild, Median, Figur nah; vorher = ohne Nahschatten und glatte Kanten, nachher = mit beiden; nebenher liefen Alltagsprogramme):
+
+  | Bild | vorher | nachher |
+  |---|---|---|
+  | 1920×1080 | 5,7 ms | 8,6 ms |
+  | 2560×1440 (zwei Läufe) | 6,9 und 8,2 ms | 14,5 und 14,2 ms |
+  | 3840×2160 | 9,0 ms | 31,7 ms, darum dort ohne glatte Kanten |
+
+- **Tests** (Vulkan und D3D12): `gpu_scene3d_fine.rs`, `a_blit_to_half_the_size_takes_the_mean_of_four`, `a_smooth_texture_shrinks_to_means`.
+- **Offen:** Vertexfarben (Haare) sind je Dreieck einfarbig. Die Hauttextur hat 2048×2048 Texel für den ganzen Körper; ganz nah am Gesicht bleibt sie weich.
+
 **Volle Abnahme** (RX 6700 XT, Windows 11, 2026-12-18): `xtask shaders`, `fmt`, `deps` und `standalone` grün. `clippy --all-features` lief durch, meldete aber 5 Warnungen in `knorke-stealth` (aus `c3f1306`, nicht aus 3D-3); behoben am selben Tag mit dem GPU-Bild für Wizardry. `test --all-features` mit `KNORKE_REQUIRE_GPU=1` in Debug und Release je 2157 Tests, `--no-default-features` 1919 Tests. Ein Test fiel in allen drei Läufen aus: `reflection_counts_match_the_shader_contracts` in `knorke-gpu` kannte die Licht-Eingänge der 3D-Shader noch nicht (Schattenkarten, Look-Pass, Licht- und Look-Uniforms). Er prüft nur mit frischen Shader-Paketen und fiel deshalb in den Schritt-Prüfungen nicht auf. Er ist nachgezogen und grün, alle übrigen Tests liefen grün. Dauer: Debug 25 min, Release 44 min, ohne Features 13 min.

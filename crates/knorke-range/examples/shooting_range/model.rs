@@ -66,7 +66,8 @@ pub(crate) fn model(mesh: &Mesh) -> Result<Model, String> {
         let (uv, texture) = match &part.surface {
             Surface::Texture { uv, image } => (
                 Some(uv),
-                Texture::from_rgba(image.width as usize, image.height as usize, &image.rgba),
+                Texture::from_rgba(image.width as usize, image.height as usize, &image.rgba)
+                    .map(Texture::smoothed),
             ),
             Surface::Plain => {
                 let [r, g, b, a] = part.base_color;

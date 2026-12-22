@@ -31,8 +31,8 @@ use knorke_math::{Vec2, Vec3, det, linear_to_srgb};
 use knorke_range::view::{Model, View};
 use knorke_range::{EYE, Player, Sim};
 
-const W: u32 = 900;
-const H: u32 = 900;
+const W: u32 = 1600;
+const H: u32 = 1600;
 /// Where the figure stands: open floor, the sun on its front.
 const PLACE: Vec2 = Vec2::new(4.0, 8.0);
 

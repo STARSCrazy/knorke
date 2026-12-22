@@ -382,6 +382,10 @@ pub struct Options3d {
     /// CPU renderer's `shadow_half` (shadow size, else draw distance, else 32). Grid columns
     /// this near cast shadows beyond the draw distance too.
     pub shadow_half: f32,
+    /// Half-size of a second sun shadow box right before the eye, with a map of its own of
+    /// `shadow_res`: fine shadows on what is near, whatever `shadow_half` is. Costs a second
+    /// drawing of the casters; 0 = none. The CPU has no such box.
+    pub shadow_near: f32,
     /// Shadow bias in world units; the slope term is 2x this scaled by 1 - n.l (the CPU's
     /// `shadow_bias`).
     pub shadow_bias: f32,
@@ -434,6 +438,7 @@ impl Default for Options3d {
             light_levels: 0,
             shadow_res: 512,
             shadow_half: 32.0,
+            shadow_near: 0.0,
             shadow_bias: 0.02,
             point_shadow_res: 128,
             shadow_soft: 0.0,
@@ -898,6 +903,8 @@ pub struct Renderer3d<'d> {
     sun: SunRows,
     /// The stipple anchor of the sun map (`sun_anchor`).
     sun_anchor: [i32; 4],
+    /// Rows and anchor of the finer box, if there is one (`Options3d::shadow_near`).
+    sun_near: Option<(SunRows, [i32; 4])>,
     /// Key of the map's content, and the key the frame draws the map for (None: the map is
     /// current or the sun casts no shadow).
     shadow_key: Option<u64>,
@@ -1021,6 +1028,7 @@ impl<'d> Renderer3d<'d> {
             casters: Buffer::new(gpu, "shadow casters"),
             sun: [[0.0; 4]; 4],
             sun_anchor: [0; 4],
+            sun_near: None,
             shadow_key: None,
             shadow_pending: None,
             billboards: Vec::new(),
@@ -1613,28 +1621,44 @@ impl<'d> Renderer3d<'d> {
         // the map always exists: the surface programs bind it
         let res = o.shadow_res.max(1);
         let size = if shadow_sun.is_some() { res } else { 1 };
-        if self
-            .shadow_map
-            .as_ref()
-            .is_none_or(|t| shadow_sun.is_some() && t.desc().width != size)
-        {
+        let near = o.shadow_near > 0.0 && shadow_sun.is_some();
+        let wide = if near { 2 * size } else { size };
+        if self.shadow_map.as_ref().is_none_or(|t| {
+            shadow_sun.is_some() && (t.desc().width, t.desc().height) != (wide, size)
+        }) {
             self.shadow_map = None;
             self.shadow_depth = None;
             let usage = SDL_GPUTextureUsageFlags(
                 SDL_GPU_TEXTUREUSAGE_COLOR_TARGET.0 | SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ.0,
             );
-            let desc = TextureDesc::new(size, size, SHADOW_FORMAT, usage);
+            let desc = TextureDesc::new(wide, size, SHADOW_FORMAT, usage);
             self.shadow_map = Some(Texture::new(self.gpu, desc)?);
-            self.shadow_depth = Some(Texture::depth_target(self.gpu, size, size, DEPTH_FORMAT)?);
+            self.shadow_depth = Some(Texture::depth_target(self.gpu, wide, size, DEPTH_FORMAT)?);
             self.shadow_key = None;
         }
-        let sun_box = shadow_sun
+        self.sun_near = None;
+        let wide_box = shadow_sun
             .filter(|_| !self.shadow_draws.is_empty())
             .and_then(|s| sun_box(&s, eye, o.shadow_half, res as usize, heights.0, heights.1));
-        if let Some(b) = sun_box {
+        if let Some(b) = wide_box {
             light.set_sun_shadow(&b, res, o.shadow_bias);
             self.sun = sun_rows(&b);
             self.sun_anchor = sun_anchor(&b, res);
+            self.sun_near = near
+                .then(|| eye + frame.view.forward * (0.7 * o.shadow_near))
+                .and_then(|at| sun_box(&shadow_sun?, at, o.shadow_near, res as usize, 0.0, 0.0))
+                .map(|small| {
+                    // the depth of every caster the wide box takes: a far wall shades the near
+                    let small = SunBox {
+                        near: b.near,
+                        far: b.far,
+                        ..small
+                    };
+                    light.set_near_sun_shadow(&small);
+                    let [x, y, ..] = sun_anchor(&small, res);
+                    let x = (i64::from(x) - i64::from(res)).rem_euclid(4) as i32;
+                    (sun_rows(&small), [x, y, 0, 0])
+                });
             let key = self.shadow_key_of(frame, &b, res);
             if self.shadow_key != Some(key) {
                 self.shadow_pending = Some(key);
@@ -1689,7 +1713,8 @@ impl<'d> Renderer3d<'d> {
             })
             .sum();
         if self.shadow_pending.is_some() {
-            s.shadow_draws += self.shadow_draws.len() as u32;
+            let maps = 1 + u32::from(self.sun_near.is_some());
+            s.shadow_draws += maps * self.shadow_draws.len() as u32;
         }
         for d in &self.draws {
             s.vertices += match *d {
@@ -2015,6 +2040,9 @@ impl<'d> Renderer3d<'d> {
             f(v);
         }
         h.write_u32(res);
+        for v in self.sun_near.iter().flat_map(|(rows, _)| rows[0]) {
+            h.write_u32(v.to_bits());
+        }
         h.write_u64(self.texture_key(frame.scene));
         for d in &self.shadow_draws {
             self.hash_draw(frame.scene, d, &mut h);
@@ -2893,8 +2921,16 @@ impl<'d> Renderer3d<'d> {
                 store: false,
             },
         )?;
-        for d in &self.shadow_draws {
-            self.draw_shadow(&mut pass, d, &self.sun, self.sun_anchor)?;
+        let res = map.desc().height;
+        let near = self
+            .sun_near
+            .iter()
+            .map(|(rows, anchor)| (res, rows, *anchor));
+        for (x, rows, anchor) in [(0, &self.sun, self.sun_anchor)].into_iter().chain(near) {
+            pass.set_viewport(&viewport(x, 0, res, res));
+            for d in &self.shadow_draws {
+                self.draw_shadow(&mut pass, d, rows, anchor)?;
+            }
         }
         Ok(())
     }
@@ -3023,7 +3059,7 @@ impl<'d> Renderer3d<'d> {
                             .as_ref()
                             .ok_or_else(|| not_prepared("sun map"))?
                             .desc()
-                            .width
+                            .height
                     };
                     let limit = s
                         .detail

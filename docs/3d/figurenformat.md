@@ -17,6 +17,15 @@ bewegungen.glb       gemeinsam für alle Figuren
 - **Gesicht:** 52 ARKit-Formen und 15 Viseme als Morph Targets am Teil `Koerper`, die am `Mund` mit denselben Namen; Gelenke `eye_l` und `eye_r` unter `head`.
 - Ein Stück gilt für die Körperform, mit der es exportiert wurde.
 
+## Kleidung und Körperform
+
+Abgestimmt mit Figure (2026-12-22), Wunsch von Manuel: Kleidung passt dicken, schlanken und kräftigen Figuren, und der Körper formt den Stoff.
+
+- **Anpassen macht der Editor, nicht das Spiel.** Jeder Stoffpunkt hängt an nahen Hautpunkten, mit Abstand in Metern. Ändert sich der Körper, folgt der Stoff. Exportiert wird das fertig angepasste Stück; `form` und `hides` entstehen danach neu.
+- **Enge Teile** zeigen die Körperform von selbst. Damit sie nicht aufgemalt wirken, überspannt der Editor Mulden (`tension` 0 bis 1, reine Editor-Angabe; in Figure noch offen) und stellt danach den Mindestabstand zur Haut her.
+- **Lose Teile** formt die Stoffphysik in Knorke. Dafür müssen die Stoßkörper zur Körperform passen, auch Bauch, Brust und Po; Figure leitet sie bei jedem Export neu ab.
+- **Prüfung:** schlank, mittel, kräftig mal Standardposen; Punkte unter der Haut zählen und die größte Tiefe messen.
+
 ## `figur.json`
 
 ```json
@@ -39,6 +48,7 @@ bewegungen.glb       gemeinsam für alle Figuren
   "figure": { "points": 47277, "triangles": 91838, "form": "9f2c…" },
   "slot": "unten",
   "layer": 1,
+  "fits": "alle",
   "license": "CC0-1.0",
   "source": "eigen",
   "hides": [[1200, 340], [2010, 12]],
@@ -58,6 +68,7 @@ bewegungen.glb       gemeinsam für alle Figuren
 | `figure` | muss zu `figur.json` passen. Andere Punkt- oder Dreieckszahl: `hides` gilt nicht, das Stück wird abgelehnt. Andere `form`: Warnung |
 | `slot` | `kopf`, `oben`, `unten`, `ganz`, `fuesse`, `haende`, `umhang`, `haare`. Je Platz ein Stück; `ganz` belegt `oben` und `unten` |
 | `layer` | 0 innen; höhere Schichten liegen darüber |
+| `fits` | `alle`: der Editor passt das Stück jeder Körperform an; `fest`: starr, etwa Helm oder Brille. Knorke überliest es |
 | `license`, `source` | SPDX-Kürzel und Herkunft (Adresse, Autor). Pflicht, auch bei eigenen Stücken |
 | `hides` | verdeckte Dreiecke des Teils `Koerper` als `[erstes, Anzahl]`, in Index-Reihenfolge der `figur.glb`, aufsteigend. Am Rand des Stoffs etwa 1 cm Haut stehen lassen |
 | `parts` | je Teil der GLB: `kind` = `eng` (folgt nur dem Skelett) oder `lose` (Stoffphysik). Fehlt ein Teil, ist er `eng` |

@@ -591,6 +591,7 @@ Details in den ADRs unter `docs/adr/`, Inventuren unter `docs/inventory/`. **Aus
 | Kleidung und Haare an Figuren (2026-12-22): `knorke-animation` mit `Swing` (Gelenkketten für Haare) und `Garment`/`Cloth` (Stoff mit Falten, je Punkt einstellbar von hauteng bis frei fallend); nur für das Bild | [Stand und Test](3d/3d-5-shooter.md#kleidung-und-haare-2026-12-22) | – |
 | Bewegungen fremder Skelette (2026-12-22): `knorke_animation::retarget` und `pace`, `Folder::rig` liest reine Bewegungsdateien; der Schießstand nutzt die CC0-Sammlung von Quaternius | [Stand](3d/3d-5-shooter.md#fertige-bewegungen-2026-12-22) | – |
 | Gesicht und Blick (2026-12-22): `knorke_animation::{Morph, Face, Gaze}` – Mimik, Blinzeln, Lippen zu deutschem Text, Augen und Kopf folgen dem Interessanten; `knorke-mesh/3` mit Morph Targets; Wachen im Schießstand | [Stand](3d/3d-5-shooter.md#gesicht-und-blick-2026-12-22) | – |
+| Scharf aus der Nähe (2026-12-22): weiche Texturen, zweite Sonnenschattenkarte nahe am Auge, glatte Kanten im Schießstand | [Stand](3d/3d-3-gpu-licht.md#c14-scharf-aus-der-nähe) | – |
 | Skelett-Animation (2026-12-21): `knorke-animation` mit Skelett, Clips, Überblenden und CPU-Skinning; die Wachen im Schießstand stehen, laufen, zielen, schießen und fallen damit | [17.4](#174-animation), [Stand und Test](3d/3d-5-shooter.md) | – |
 | Figuren aus GLB-Dateien (2026-12-21): `knorke-mesh/2` – `knorke-assets` liest Skin, Gelenke und Animationen (`Mesh::rig`, `MeshPart::skin`); der Schießstand nimmt `models/guard.glb` statt der eingebauten Figur (`View::with_figure`) | [17.4](#174-animation), [Stand und Test](3d/3d-5-shooter.md) | 0028 |
 | Schießstand als zweites Spiel (3D-5 Weg A und B, 2026-12-20): `knorke-range` mit Laufen, Mausblick, Schüssen, Marken und Funken im Hof aus virtualisierter Geometrie, Wachen, die zurückschießen; `Host::capture_mouse`, `InputEvent::MouseMove` | [Stand und Test](3d/3d-5-shooter.md) | 0021, 0031 |
@@ -1018,7 +1019,7 @@ Web-Recherche durch einen Subagenten, Quellen 2025–2026. **Nicht von mir einze
 | Decal-Projektor | vorbereitet – wie in der Unreal-Tabelle |
 | VFX Graph (Partikel auf der GPU) | vorbereitet – Partikel über `DrawItem::Particle`, auf der CPU erzeugt |
 | GPU Resident Drawer, GPU-Verdeckung, SRP Batcher | vorhanden in anderer Form (virtualisierte Geometrie, Tiefenpyramide) |
-| Kaskaden-Schatten, weiche Schatten | vorhanden mit einer Karte für die Sonne; Kaskaden offen |
+| Kaskaden-Schatten, weiche Schatten | vorhanden mit einer Karte für die Sonne, dazu eine feine nahe am Auge (3D-3 C14); weitere Stufen offen |
 | Nachbearbeitung: Bloom, Grading, Tonemapping | vorhanden (`knorke-post`); SSAO (dunkle Ecken) erledigt 2026-12-22 ([3D-3 C10](3d/3d-3-gpu-licht.md#c10-dunkle-ecken)); Tiefenunschärfe, Bewegungsunschärfe offen |
 | Hochskalieren (STP, FSR) und TAA | offen – erst bei einem Spiel, das die Bildrate nicht hält |
 | Gelände mit Bäumen und Details | offen – erst bei einem Spiel im Freien |
@@ -1268,7 +1269,7 @@ Befund 2026-12-15: Der Autopilot (`SYNDICATE_AUTOPLAY`, `docs/autoplay.md` in Sy
 | 2 | Diagnose-Ansichten und Zähler (View Modes, Stat Commands, GPUDump Viewer) | Tiefe, Normalen, Detailstufen, Licht ohne Textur, Schattenkarten und Zwischenbilder eines Bildes als Datei; mehr Zähler je Bild; Auswahl-Kamera einfrieren. Agenten finden Bildfehler schneller | alle | klein bis mittel | erledigt 2026-12-22 ([3D-3 C11](3d/3d-3-gpu-licht.md#c11-diagnose-ansichten)) |
 | 3 | Kegel-Licht (Spot Light) mit Schatten | Taschenlampe, Lampen, Scheinwerfer; eine Schattenkarte je Licht statt sechs | S, W | mittel | erledigt 2026-12-22 ([3D-3 C12](3d/3d-3-gpu-licht.md#c12-kegel-licht)) |
 | 4 | Decals (Decal Component) | Einschusslöcher, Blut und Schmutz auf beliebigen Flächen, auch über Kanten | S | mittel | vorbereitet – Marken im Schießstand sind einzelne Flächen |
-| 5 | Kantenglättung (FXAA, MSAA) | Treppenkanten verschwinden; im Pixel-Look aus. Erst FXAA als Nachbearbeitung, MSAA nur, wenn das nicht reicht | S | klein (FXAA), mittel (MSAA) | offen |
+| 5 | Kantenglättung (FXAA, MSAA) | Treppenkanten verschwinden; im Pixel-Look aus. Erst FXAA als Nachbearbeitung, MSAA nur, wenn das nicht reicht | S | klein (FXAA), mittel (MSAA) | teilweise 2026-12-22: Schießstand zeichnet doppelt groß bis 2560×1440 ([3D-3 C14](3d/3d-3-gpu-licht.md#c14-scharf-aus-der-nähe)); für 4K FXAA oder MSAA offen |
 | 6 | Höhennebel (Exponential Height Fog) | Nebel liegt am Boden und wird nach oben dünner | W, S | klein | offen – Entfernungsnebel ist da |
 | 7 | Pipelines vorab bauen (FShaderCache) | Kein langes erstes Bild und kein Ruckeln beim ersten Auftritt eines Effekts (Wizardry: erstes Bild 1,4 bis 1,8 s) | W, S | klein bis mittel | offen |
 | 8 | Lichtstrahlen (Light Shafts) | Sichtbare Strahlen der Sonne durch Lücken | W, S | klein bis mittel | offen |
@@ -1276,7 +1277,7 @@ Befund 2026-12-15: Der Autopilot (`SYNDICATE_AUTOPLAY`, `docs/autoplay.md` in Sy
 | 10 | Linsen-Effekte (Film Grain, Chromatic Aberration, Dirt Mask, Lens Flare) | Filmkorn, Farbsäume, Schmutz auf der Linse, Linsenreflexe | S | je klein, Linsenreflexe mittel | offen – Vignette und CRT sind da |
 | 11 | Mehrere Sonden mit Überblenden (Reflection Capture Actors) | Jeder Raum bekommt sein eigenes Licht und Spiegelbild; Figuren nehmen das Licht ihres Ortes an | S | mittel | offen – eine Sonde je Szene ist da (3D-3 C9) |
 | 12 | Spiegelbild für Bewegtes (Screen Space Reflections, Planar Reflections) | Wachen und Scheiben spiegeln sich im Boden | S | mittel bis groß | offen |
-| 13 | Kaskaden-Schatten (Cascaded Shadow Maps) | Scharfe Schatten in der Nähe, Schatten auch weit weg; heute eine Karte um die Kamera | S | mittel | offen |
+| 13 | Kaskaden-Schatten (Cascaded Shadow Maps) | Scharfe Schatten in der Nähe, Schatten auch weit weg | S | mittel | teilweise 2026-12-22: zweite, feine Karte nahe am Auge ([3D-3 C14](3d/3d-3-gpu-licht.md#c14-scharf-aus-der-nähe)); weicher Übergang und weitere Stufen offen |
 | 14 | Licht-Masken (Light Functions, IES Light Profiles) | Muster im Licht: Fenstergitter, Kegel einer Taschenlampe, ziehende Wolkenschatten | S, W | klein bis mittel, nach Nr. 3 | offen |
 | 15 | Partikel ausbauen (Niagara) | Leuchtspuren und Bänder, Rauch, der Licht annimmt, sehr viele Teilchen auf der GPU | S | mittel | vorbereitet – Funken und Mündungsfeuer über `DrawItem::Particle`. Einzelheiten aus meinem Wissen, Unterseite nicht gelesen |
 | 16 | Weitere Material-Eingänge (Material Inputs, Bump Mapping) | Normal-Maps für feine Unebenheit ohne mehr Dreiecke; Flächen, die selbst leuchten (Lampen, Bildschirme) | S | mittel | offen – Rauheit und Metall sind da (3D-3 C7). Einzelheiten aus meinem Wissen, Unterseite nicht gelesen |

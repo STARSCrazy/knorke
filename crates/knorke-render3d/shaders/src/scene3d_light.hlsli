@@ -39,6 +39,7 @@ cbuffer Light : register(b1, space3)
     float4 ProbeAt;      // where the probe was taken; w: its strength, 0 = no probe
     float4 ProbeMin;     // lower corner of the box its pictures lie on; w: texels a side of a face on level 0
     float4 ProbeMax;     // upper corner (not above the lower one: no box); w: levels
+    float4 ShadowNear;   // the finer sun shadow box: origin, half size (0 = none); its map lies right of the other
     float4 Points[2 * MAX_LIGHTS]; // per light: position, radius; colour times flickered strength, cube atlas row + 1
     float4 Cones[3 * MAX_LIGHTS];  // per light its cone (ConeShape): axis, scale (0 = none); map x axis, offset; map
                                    // y axis, atlas column
@@ -95,6 +96,16 @@ float SunTap(float3 pos, float3 centre, float lateral, float bias)
     precise float y = (0.5 - ly / halfSize * 0.5) * n;
     if (!(x >= 0.0 && y >= 0.0 && x < n && y < n)) {
         return 1.0;
+    }
+    if (ShadowNear.w > 0.0) {
+        // both origins lie in the plane through 0 across the sun's direction, so the depth is the same
+        float3 e = pos - ShadowNear.xyz;
+        float2 at = float2(0.5 + 0.5 * Dot3(e, ShadowRight.xyz) / ShadowNear.w,
+                           0.5 - 0.5 * Dot3(e, ShadowUp.xyz) / ShadowNear.w) * n;
+        if (all(at >= 0.0) && all(at < n)) {
+            x = n + at.x;
+            y = at.y;
+        }
     }
     float blocker = SunShadowMap.Load(int3(int(x), int(y), 0));
     precise float z = lz;

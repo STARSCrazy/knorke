@@ -16,7 +16,7 @@ use crate::shadow::sun_rows;
 use crate::view::ViewUniform;
 
 /// Rows of [`LightUniform`] before the point lights.
-const HEAD: usize = 20;
+const HEAD: usize = 21;
 /// Row of the first point light's cone, three rows each.
 const CONES: usize = HEAD + 2 * MAX_LIGHTS;
 /// Rows of [`LightUniform`].
@@ -25,6 +25,8 @@ const ROWS: usize = CONES + 3 * MAX_LIGHTS;
 const ENVIRONMENT: usize = 14;
 /// Row of the probe's place; the corners of its room follow.
 const PROBE: usize = 17;
+/// Row of the finer sun shadow box.
+const NEAR: usize = 20;
 
 /// Fragment uniform of the lit surface programs (`scene3d_light.hlsli`), `float4` rows: eye,
 /// right, up, forward, projection (as [`ViewUniform`], for the world position of a pixel);
@@ -37,7 +39,7 @@ const PROBE: usize = 17;
 /// soft width); the environment's zenith (colour times strength, w = 1 environment on),
 /// horizon and ground; where the probe's pictures were taken (w = its strength, 0 = no probe),
 /// the lower corner of its room (w = texels a side of a picture) and the upper (w = levels of
-/// its table); per point light (position, radius) and (colour times flickered strength, cube
+/// its table); the finer sun shadow box (origin, half; 0 = none); per point light (position, radius) and (colour times flickered strength, cube
 /// atlas row + 1 or 0 = no shadow); then per point light its cone (`ConeShape`): (axis, scale,
 /// 0 = no cone), (map x axis, offset) and (map y axis, atlas column).
 pub type LightUniform = [[f32; 4]; ROWS];
@@ -156,6 +158,12 @@ impl FrameLight {
         let rows = sun_rows(sun);
         self.uniform[9..12].copy_from_slice(&rows[..3]);
         self.uniform[12][..3].copy_from_slice(&[1.0, bias, res as f32]);
+    }
+
+    /// Shadows the sun by the finer map of `near` where it reaches, right of the other one in
+    /// the same texture.
+    pub fn set_near_sun_shadow(&mut self, near: &SunBox) {
+        self.uniform[NEAR] = sun_rows(near)[0];
     }
 
     /// Softens the shadows as the CPU's `shadow_soft` (sun) and `point_shadow_soft` (point

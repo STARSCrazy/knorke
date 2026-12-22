@@ -2,7 +2,8 @@
 // clamp), the CPU's alpha test (alpha < 128 is a hole) and the colour of the CPU's shading: decoded sRGB times the
 // light factor (SurfaceLight: unlit, or lit, 3D-3 C1, with the sun shadow, C2, and point light shadows, C3), fogged
 // and graded (C5, SurfaceColor and Grade), written linear (0..1) into the HDR target.
-// With texture LOD (C7) the far level as the CPU picks it (SurfaceLevel). The second target takes the face normal
+// With texture LOD (C7) the far level as the CPU picks it (SurfaceLevel); a smooth texture mixes texels and levels
+// (SmoothSample). The second target takes the face normal
 // and view depth for the outlines (3D-3 C6).
 #define SCENE3D_FRAGMENT
 #define SCENE3D_SUN_SHADOW
@@ -36,17 +37,28 @@ OpaqueOut main(SurfaceOut i)
     bool repeat = (i.texture & 0x80000000u) != 0u;
     uint4 info = TextureInfo(i.texture & 0x7fffffffu);
     uint whole = info.y;
+    uint4 base_info = info;
+    float foot = Footprint(info, i.uv, i.position, i.near);
     info = SurfaceLevel(info, i.uv, i.position, i.near, i.face, repeat, Lod);
     if (i.face.w < 0.0) {
         uint2 pixel = uint2(i.position.xy) & 3u;
         uint rank = kBayer4[pixel.y][pixel.x];
         if (rank < i.face.z || rank >= -i.face.w) discard;
     }
-    uint texel = Sample(info, i.uv, repeat);
-    if ((texel >> 24) < 128u) {
-        discard;
+    float3 base;
+    if (TextureSmooth(i.texture & 0x7fffffffu)) {
+        float4 c = SmoothSample(base_info, i.uv, repeat, Lod.x != 0.0 ? foot + Lod.y : 0.0);
+        if (c.a < 0.5) {
+            discard;
+        }
+        base = c.rgb;
+    } else {
+        uint texel = Sample(info, i.uv, repeat);
+        if ((texel >> 24) < 128u) {
+            discard;
+        }
+        base = Decoded(texel);
     }
-    float3 base = Decoded(texel);
     if (LookOn.w == kInspectLevels) {
         return Opaque(LevelColor(whole, info.y), i.normal.xyz, i.position);
     }

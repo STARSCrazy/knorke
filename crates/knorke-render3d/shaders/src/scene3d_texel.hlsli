@@ -34,7 +34,15 @@ STORAGE_BUFFER(Decode, Srgb, t2, space2);
 
 uint4 TextureInfo(uint id)
 {
-    return STORAGE_LOAD(TexInfo, Infos, id).info;
+    uint4 info = STORAGE_LOAD(TexInfo, Infos, id).info;
+    info.z &= 0x7fffffffu;
+    return info;
+}
+
+// A photo or painting (pool.rs SMOOTH): SmoothSample in place of Sample.
+bool TextureSmooth(uint id)
+{
+    return (STORAGE_LOAD(TexInfo, Infos, id).info.z >> 31) != 0u;
 }
 
 // Texel (x, y) of a texture, both inside it; RGBA8 with r in the low byte.
@@ -98,27 +106,15 @@ uint4 PickLevel(uint4 info, float l, float2 pixel, bool dither)
     return Level(info, frac > thr ? fl + 1.0 : fl);
 }
 
-// The texture or level a surface pixel samples (Options3d texture LOD: x on, y bias, z dither, w one level per face).
-// Per face: texels per pixel at the face centre along the texture's u axis. Per pixel: the footprint of the pixel,
-// texture coordinates here and one pixel right and down, from u/z, v/z and 1/z (affine on screen, so the
-// neighbours are one derivative step away, as the CPU's edge functions). 1/z is the depth (near / z) over near.
-uint4 SurfaceLevel(uint4 info, float2 uv, float4 position, float near, float4 face, bool repeat, float4 lod)
+// log2 of the texels per pixel around a surface pixel, from u/z, v/z and 1/z here and one pixel right and down (affine
+// on screen, so the neighbours are one derivative step away, as the CPU's edge functions). 1/z is the depth (near / z)
+// over near. Call it in uniform control flow.
+float Footprint(uint4 info, float2 uv, float4 position, float near)
 {
-    float2 pixel = position.xy;
     precise float iz = position.z / near;
     precise float3 uvz = float3(uv.x * iz, uv.y * iz, iz);
-    // derivatives first, in uniform control flow
     float3 dx = ddx_fine(uvz);
     float3 dy = ddy_fine(uvz);
-    if (lod.x == 0.0) {
-        return info;
-    }
-    bool dither = lod.z != 0.0;
-    if (lod.w != 0.0 && !repeat && face.y > 0.0 && face.x > 0.0) {
-        precise float t = float(info.y) * face.x / face.y * face.z / face.w;
-        precise float l = log2(max(t, 1e-6)) + lod.y;
-        return PickLevel(info, l, pixel, dither);
-    }
     precise float z = 1.0 / uvz.z;
     precise float u = uvz.x * z;
     precise float v = uvz.y * z;
@@ -134,8 +130,59 @@ uint4 SurfaceLevel(uint4 info, float2 uv, float4 position, float near, float4 fa
     precise float vy = (ay.y * zy - v) * th;
     precise float fx = sqrt(ux * ux + vx * vx);
     precise float fy = sqrt(uy * uy + vy * vy);
-    precise float l = log2(max(max(fx, fy), 1e-6)) + lod.y;
+    precise float l = log2(max(max(fx, fy), 1e-6));
+    return l;
+}
+
+// The texture or level a surface pixel samples (Options3d texture LOD: x on, y bias, z dither, w one level per face).
+// Per face: texels per pixel at the face centre along the texture's u axis. Per pixel: its Footprint.
+uint4 SurfaceLevel(uint4 info, float2 uv, float4 position, float near, float4 face, bool repeat, float4 lod)
+{
+    float2 pixel = position.xy;
+    // first, in uniform control flow
+    precise float foot = Footprint(info, uv, position, near);
+    if (lod.x == 0.0) {
+        return info;
+    }
+    bool dither = lod.z != 0.0;
+    if (lod.w != 0.0 && !repeat && face.y > 0.0 && face.x > 0.0) {
+        precise float t = float(info.y) * face.x / face.y * face.z / face.w;
+        precise float l = log2(max(t, 1e-6)) + lod.y;
+        return PickLevel(info, l, pixel, dither);
+    }
+    precise float l = foot + lod.y;
     return PickLevel(info, l, pixel, dither);
+}
+
+// The mean of the four texels around (u, v), weighted by nearness: sRGB codes and alpha, 0..1.
+float4 Mixed(uint4 info, float2 uv, bool repeat)
+{
+    float2 size = float2(info.yz);
+    float2 at = uv * size - 0.5;
+    float2 part = frac(at);
+    float2 low = (floor(at) + 0.5) / size;
+    float2 high = low + 1.0 / size;
+    float4 c[4];
+    uint t[4] = { Sample(info, low, repeat), Sample(info, float2(high.x, low.y), repeat),
+                  Sample(info, float2(low.x, high.y), repeat), Sample(info, high, repeat) };
+    for (uint k = 0u; k < 4u; k++) {
+        c[k] = float4(t[k] & 255u, (t[k] >> 8) & 255u, (t[k] >> 16) & 255u, t[k] >> 24) / 255.0;
+    }
+    return lerp(lerp(c[0], c[1], part.x), lerp(c[2], c[3], part.x), part.y);
+}
+
+// A smooth texture at a footprint of 2^l texels: mixed within the two levels around it and between them. Linear
+// colour, alpha 0..1.
+float4 SmoothSample(uint4 info, float2 uv, bool repeat, float l)
+{
+    float fl = floor(max(l, 0.0));
+    float4 c = Mixed(Level(info, fl), uv, repeat);
+    if (l > 0.0) {
+        c = lerp(c, Mixed(Level(info, fl + 1.0), uv, repeat), l - fl);
+    }
+    float3 low = c.rgb / 12.92;
+    float3 high = pow((c.rgb + 0.055) / 1.055, 2.4);
+    return float4(select(c.rgb <= 0.04045, low, high), c.a);
 }
 
 // Linear 0..1 colour of a texel (the CPU's decode table, scaled).

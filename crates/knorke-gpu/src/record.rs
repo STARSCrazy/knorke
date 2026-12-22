@@ -9,20 +9,22 @@ use sdl3_sys::gpu::{
     SDL_AcquireGPUCommandBuffer, SDL_BeginGPUCopyPass, SDL_BeginGPURenderPass,
     SDL_BindGPUFragmentSamplers, SDL_BindGPUFragmentStorageBuffers,
     SDL_BindGPUFragmentStorageTextures, SDL_BindGPUGraphicsPipeline, SDL_BindGPUVertexSamplers,
-    SDL_BindGPUVertexStorageBuffers, SDL_BindGPUVertexStorageTextures, SDL_CancelGPUCommandBuffer,
-    SDL_CopyGPUTextureToTexture, SDL_DownloadFromGPUTexture, SDL_DrawGPUPrimitives,
-    SDL_EndGPUCopyPass, SDL_EndGPURenderPass, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
-    SDL_GPU_LOADOP_CLEAR, SDL_GPU_LOADOP_DONT_CARE, SDL_GPU_LOADOP_LOAD, SDL_GPU_STOREOP_DONT_CARE,
+    SDL_BindGPUVertexStorageBuffers, SDL_BindGPUVertexStorageTextures, SDL_BlitGPUTexture,
+    SDL_CancelGPUCommandBuffer, SDL_CopyGPUTextureToTexture, SDL_DownloadFromGPUTexture,
+    SDL_DrawGPUPrimitives, SDL_EndGPUCopyPass, SDL_EndGPURenderPass,
+    SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, SDL_GPU_FILTER_LINEAR, SDL_GPU_LOADOP_CLEAR,
+    SDL_GPU_LOADOP_DONT_CARE, SDL_GPU_LOADOP_LOAD, SDL_GPU_STOREOP_DONT_CARE,
     SDL_GPU_STOREOP_STORE, SDL_GPU_TEXTUREFORMAT_INVALID, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
     SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET, SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ,
-    SDL_GPU_TEXTUREUSAGE_SAMPLER, SDL_GPUBuffer, SDL_GPUBufferRegion, SDL_GPUColorTargetInfo,
-    SDL_GPUCommandBuffer, SDL_GPUCopyPass, SDL_GPUDepthStencilTargetInfo, SDL_GPUDevice,
-    SDL_GPUGraphicsPipeline, SDL_GPURenderPass, SDL_GPUTexture, SDL_GPUTextureFormat,
-    SDL_GPUTextureLocation, SDL_GPUTextureRegion, SDL_GPUTextureSamplerBinding,
-    SDL_GPUTextureTransferInfo, SDL_GPUTextureUsageFlags, SDL_GPUTransferBufferLocation,
-    SDL_GPUViewport, SDL_PushGPUFragmentUniformData, SDL_PushGPUVertexUniformData,
-    SDL_ReleaseGPUFence, SDL_SubmitGPUCommandBuffer, SDL_SubmitGPUCommandBufferAndAcquireFence,
-    SDL_UploadToGPUBuffer, SDL_UploadToGPUTexture, SDL_WaitForGPUFences,
+    SDL_GPU_TEXTUREUSAGE_SAMPLER, SDL_GPUBlitInfo, SDL_GPUBlitRegion, SDL_GPUBuffer,
+    SDL_GPUBufferRegion, SDL_GPUColorTargetInfo, SDL_GPUCommandBuffer, SDL_GPUCopyPass,
+    SDL_GPUDepthStencilTargetInfo, SDL_GPUDevice, SDL_GPUGraphicsPipeline, SDL_GPURenderPass,
+    SDL_GPUTexture, SDL_GPUTextureFormat, SDL_GPUTextureLocation, SDL_GPUTextureRegion,
+    SDL_GPUTextureSamplerBinding, SDL_GPUTextureTransferInfo, SDL_GPUTextureUsageFlags,
+    SDL_GPUTransferBufferLocation, SDL_GPUViewport, SDL_PushGPUFragmentUniformData,
+    SDL_PushGPUVertexUniformData, SDL_ReleaseGPUFence, SDL_SubmitGPUCommandBuffer,
+    SDL_SubmitGPUCommandBufferAndAcquireFence, SDL_UploadToGPUBuffer, SDL_UploadToGPUTexture,
+    SDL_WaitForGPUFences,
 };
 use sdl3_sys::pixels::SDL_FColor;
 use sdl3_sys::rect::SDL_Rect;
@@ -418,6 +420,43 @@ impl<'d> CommandBuffer<'d> {
             bound: [StageMask::default(); 2],
             _cmd: PhantomData,
         })
+    }
+
+    /// Draws the whole of `src` over the whole of `dst`, on the GPU, mixing neighbouring texels
+    /// of a linear format linearly: from twice the size each texel becomes the mean of four.
+    /// `src` needs the usage `SAMPLER`, `dst` `COLOR_TARGET`; no pass may be open.
+    pub fn blit(&mut self, src: TextureRef<'_>, dst: TextureRef<'_>) -> Result<(), Diagnostic> {
+        self.same_device(src.device_ptr(), "the source texture")?;
+        self.same_device(dst.device_ptr(), "the destination texture")?;
+        let has = |t: &TextureRef<'_>, usage: SDL_GPUTextureUsageFlags| {
+            t.desc().usage.0 & usage.0 == usage.0
+        };
+        if !has(&src, SDL_GPU_TEXTUREUSAGE_SAMPLER)
+            || !has(&dst, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET)
+            || src.as_ptr() == dst.as_ptr()
+        {
+            return Err(Diagnostic::error(
+                RECORD_USAGE,
+                "a blit reads a sampled texture and draws into another one, a color target",
+            ));
+        }
+        let region = |t: &TextureRef<'_>| SDL_GPUBlitRegion {
+            texture: t.as_ptr(),
+            w: t.width(),
+            h: t.height(),
+            ..Default::default()
+        };
+        let info = SDL_GPUBlitInfo {
+            source: region(&src),
+            destination: region(&dst),
+            load_op: SDL_GPU_LOADOP_DONT_CARE,
+            filter: SDL_GPU_FILTER_LINEAR,
+            ..Default::default()
+        };
+        // SAFETY: the command buffer is live and no pass is open (passes borrow it mutably);
+        // both textures are live objects of this device with the usages a blit needs (checked).
+        unsafe { SDL_BlitGPUTexture(self.raw.as_ptr(), &info) };
+        Ok(())
     }
 
     /// Begins a copy pass. The pass ends when dropped.

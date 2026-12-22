@@ -9,6 +9,7 @@ use knorke_gpu::sys::gpu::{
     SDL_GPU_COMPAREOP_GREATER, SDL_GPU_COMPAREOP_LESS, SDL_GPU_TEXTUREFORMAT_D32_FLOAT,
     SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
     SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, SDL_GPU_TEXTUREUSAGE_SAMPLER, SDL_GPUBufferUsageFlags,
+    SDL_GPUTextureUsageFlags,
 };
 use knorke_gpu::test_support::{any_device, read_texture, upload_pixels};
 use knorke_gpu::{
@@ -94,6 +95,40 @@ fn partial_texture_upload_writes_only_its_region() {
             want[dst..dst + 8].copy_from_slice(&patch[row * 8..row * 8 + 8]);
         }
         assert_eq!(got, want);
+    }
+    assert_eq!(counter.live(), 0);
+}
+
+#[test]
+fn a_blit_to_half_the_size_takes_the_mean_of_four() {
+    let Some(device) = any_device() else { return };
+    let counter = LiveCounter::new();
+    {
+        let gpu = Gpu::new(&device, &counter);
+        let usage = SDL_GPUTextureUsageFlags(
+            SDL_GPU_TEXTUREUSAGE_COLOR_TARGET.0 | SDL_GPU_TEXTUREUSAGE_SAMPLER.0,
+        );
+        let new =
+            |size, usage| Texture::new(gpu, TextureDesc::new(size, size, RGBA8, usage)).unwrap();
+        let (large, small) = (new(4, usage), new(2, usage));
+        let only_read = new(2, SDL_GPU_TEXTUREUSAGE_SAMPLER);
+        // the four texels of each block: 0, 40, 80 and 120, plus 10 per block
+        let value = |x: usize, y: usize| 40 * (x % 2) + 80 * (y % 2) + 10 * (x / 2) + 20 * (y / 2);
+        let pixels: Vec<u8> = (0..16)
+            .flat_map(|i| [value(i % 4, i / 4) as u8; 4])
+            .collect();
+        upload_pixels(gpu, &large, &pixels);
+        let mut cmd = CommandBuffer::acquire(&device).unwrap();
+        for (from, to) in [(&large, &only_read), (&small, &small)] {
+            let e = cmd.blit(from.texture_ref(), to.texture_ref()).unwrap_err();
+            assert_eq!(e.code, RECORD_USAGE);
+        }
+        cmd.blit(large.texture_ref(), small.texture_ref()).unwrap();
+        cmd.submit_and_wait().unwrap();
+        let got = read_texture(gpu, small.texture_ref());
+        for (texel, want) in got.as_chunks::<4>().0.iter().zip([60u8, 70, 80, 90]) {
+            assert!(texel.iter().all(|c| c.abs_diff(want) <= 1), "{got:?}");
+        }
     }
     assert_eq!(counter.live(), 0);
 }
