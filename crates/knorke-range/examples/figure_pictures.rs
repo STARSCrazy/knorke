@@ -24,6 +24,8 @@ mod dress;
 mod model;
 #[path = "shooting_range/motions.rs"]
 mod motions;
+#[path = "shooting_range/moves.rs"]
+mod moves;
 #[allow(dead_code, reason = "keys and sticks are for `stroll`")]
 #[path = "shooting_range/steer.rs"]
 mod steer;
@@ -193,13 +195,14 @@ fn main() -> Result<(), String> {
         let nth = names.get(1).map_or(Ok(1), |n| n.parse());
         let nth = nth.map_err(|_| "film [every nth picture] [from tick]")?;
         let from = names.get(2).map_or(Ok(0), |n| n.parse());
-        let from = from.map_err(|_| "film [every nth picture] [from tick]")?;
+        let from = from.map_err(|_| "film [every nth picture] [from tick] [nah]")?;
         let (Some(first), Some(second)) = (&library, &second) else {
             return Err("a film needs both libraries of motions".into());
         };
         let mut figure = dressed()?;
-        let steer = Steer::new(&mut figure, [first, second])?;
+        let mut steer = Steer::new(&mut figure, [first, second])?;
         let view = View::with_figure(gpu, packs, figure).map_err(|d| d.message)?;
+        steer.near = names.get(3).is_some_and(|n| n == "nah");
         return film(gpu, view, steer, folder, nth, from);
     }
     let mut series: Vec<(Model, Vec<(String, Shot)>)> = Vec::new();
@@ -309,16 +312,16 @@ fn script(t: u32) -> Wish {
         420..520 | 650..700 | 800..860 | 880..925 => north,
         1120..1180 => Vec2::new(-1.0, 1.0),
         // before the low crate, to fall onto it
-        1715..1868 => Vec2::new(0.0, 1.0),
+        1860..2013 => Vec2::new(0.0, 1.0),
         _ => Vec2::ZERO,
     };
     Wish {
         go,
         run: (150..260).contains(&t) || (880..925).contains(&t),
         duck: (330..420).contains(&t),
-        jump: matches!(t, 200 | 280 | 530 | 710 | 885),
+        jump: matches!(t, 200 | 280 | 530 | 710 | 885 | 2440 | 2640),
         blast: t == 1190,
-        shove: matches!(t, 1470 | 1890),
+        shove: matches!(t, 1510 | 2035),
     }
 }
 
@@ -336,13 +339,28 @@ fn film<'d>(
     let mut yard = Sim::new();
     yard.world.down.fill(1);
     let mut sim = Stroll::new();
-    for t in 0..2150 {
+    for t in 0..2800 {
+        // at last up a low and a high crate
+        if let Some((_, c)) = [(2400, 0), (2600, 1)].iter().find(|s| s.0 == t) {
+            let c = CRATES[*c];
+            sim.figure.pos = Vec3::new(c.at.x, 0.0, c.at.y + c.half.y + 0.5);
+            sim.figure.yaw = core::f32::consts::PI;
+            // from the side where no crate is
+            steer.yaw = 1.2;
+        }
         let before = sim.figure;
         sim.step(Tick(0), &[script(t)]);
         // slowly round the figure
         steer.turn(if t < 60 { 0.008 } else { 0.0015 }, 0.0);
+        if steer.near {
+            steer.face(&sim.figure);
+        }
         view.wind = steer::gust(&sim.figure);
-        view.led = Some(steer.led([&before, &sim.figure], 1.0, 1.0 / 60.0));
+        if let Some(text) = steer::exclaims([&before, &sim.figure]) {
+            view.say(0, text);
+        }
+        let head = view.head(0);
+        view.led = Some(steer.led([&before, &sim.figure], 1.0, 1.0 / 60.0, head));
         if t < from {
             continue;
         }

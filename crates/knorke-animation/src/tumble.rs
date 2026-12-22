@@ -20,6 +20,10 @@ use crate::cloth::held;
 use crate::swing::{Around, LONGEST, arc, mix};
 use crate::{Skeleton, Xform};
 
+mod stance;
+
+pub use stance::{Poser, Stance};
+
 /// Longest step in seconds.
 const STEP: f32 = 1.0 / 240.0;
 /// Rounds of lengths and contacts in a step.
@@ -30,6 +34,8 @@ const MUSCLES: [f32; 3] = [9.0, 22.0, 2.5];
 const TIRES: [f32; 2] = [0.35, 4.0];
 /// How fast the trunk is kept from turning over, per second; see [`Tumble::lean`].
 const BALANCE: f32 = 14.0;
+/// How fast it is kept from rolling over about its length, per second; see [`Tumble::face`].
+const SQUARE: f32 = 8.0;
 /// The hands reach out this many seconds before the chest comes down.
 const FORESIGHT: f32 = 0.7;
 /// How fast an arm that carries the body folds, in units a second, and at what share of its
@@ -178,7 +184,8 @@ const BONES: [(usize, usize); 17] = [
 const SPINE: [f32; 4] = [0.8, 0.4, 0.45, 0.45];
 const NAPE: [f32; 4] = [0.9, 0.9, 0.7, 0.7];
 const SHOULDER: [f32; 4] = [2.95, 0.87, 2.8, 0.7];
-const HIP: [f32; 4] = [2.1, 0.35, 0.8, 0.45];
+/// To the front with what the small of the back adds, or nobody could squat.
+const HIP: [f32; 4] = [2.5, 0.35, 0.8, 0.45];
 const WRIST: [f32; 4] = [1.2; 4];
 /// The chest twists this far against the hips.
 const TWIST: f32 = 0.6;
@@ -186,8 +193,9 @@ const TWIST: f32 = 0.6;
 /// Never quite straight: a straight one would carry the body for ever.
 const ELBOW: [f32; 3] = [0.12, 2.5, 1.3];
 const KNEE: [f32; 3] = [0.05, 2.4, 0.7];
-/// An ankle's bends count from how the foot stands at rest.
-const ANKLE: [f32; 3] = [-0.75, 0.35, 0.35];
+/// An ankle's bends count from how the foot stands at rest. Up as far as it bends with the
+/// body's weight on it.
+const ANKLE: [f32; 3] = [-0.75, 0.6, 0.35];
 /// The forearm turns the hand this far.
 const ROLL: f32 = 1.2;
 
@@ -249,7 +257,8 @@ fn cone(way: Vec3, [axis, front, out]: [Vec3; 3], wide: [f32; 4]) -> Vec3 {
     let (f, o) = (f / off, o / off);
     let to_front = f / wide[usize::from(f < 0.0)];
     let to_out = o / wide[2 + usize::from(o < 0.0)];
-    let most = 1.0 / det::hypot(to_front, to_out);
+    // rounder than an ellipse: a knee a little to the side still comes up to the chest
+    let most = 1.0 / det::hypot(to_front * to_front, to_out * to_out).sqrt();
     if det::atan2(off, way.dot(axis)) <= most {
         return way;
     }
@@ -356,13 +365,8 @@ impl Tumble {
         limp: Option<Limp>,
     ) {
         assert_eq!(pose.len(), skeleton.joints().len(), "one entry per joint");
-        self.joints.clear();
-        for (x, joint) in pose.iter().zip(skeleton.joints()) {
-            let parent = joint.parent.map_or(place, |p| self.joints[usize::from(p)]);
-            self.joints.push(parent.then(*x));
-        }
         self.clip.swap(0, 1);
-        self.clip[1] = Self::read(&self.joints, limbs);
+        self.stand(limbs, skeleton, pose, place);
         let Some(limp) = limp.filter(|l| l.hold < 1.0) else {
             self.falls = false;
             // the speed a fall would begin with
@@ -390,6 +394,16 @@ impl Tumble {
         }
         self.write(limbs, skeleton, pose, place, limp.hold);
         self.clear(limbs, skeleton, pose, place, around);
+    }
+
+    /// Takes over where `pose` has the joints.
+    fn stand(&mut self, limbs: &Limbs, skeleton: &Skeleton, pose: &[Xform], place: Xform) {
+        self.joints.clear();
+        for (x, joint) in pose.iter().zip(skeleton.joints()) {
+            let parent = joint.parent.map_or(place, |p| self.joints[usize::from(p)]);
+            self.joints.push(parent.then(*x));
+        }
+        self.clip[1] = Self::read(&self.joints, limbs);
     }
 
     fn rest(l: &Limbs, skeleton: &Skeleton) -> Rest {
@@ -528,6 +542,7 @@ impl Tumble {
         if self.lies.is_none() {
             self.lean(landing.y, strength, pull(BALANCE * strength));
         }
+        self.face(pull(SQUARE * (1.0 - hold)));
         self.balance(&own, hold > 0.0);
         if hold > 0.0 {
             // led back: the nearer to the end, the firmer
@@ -672,6 +687,19 @@ impl Tumble {
         }
         for i in [PELVIS, HIPS[0], HIPS[1]] {
             self.points[i] -= by;
+        }
+    }
+
+    /// Keeps it on its back or its front, whichever way it was knocked: shoulders and hips stay
+    /// level and across the way. One knocked over sideways may roll.
+    fn face(&mut self, k: f32) {
+        let across = Vec3::new(self.way.z, 0.0, -self.way.x);
+        for pair in [SHOULDERS, HIPS] {
+            let side = self.points[pair[0]] - self.points[pair[1]];
+            let square = side.dot(across) / det::max(side.length(), 1e-6);
+            let by = (across * (side.length() * square.signum()) - side) * (0.5 * k * square.abs());
+            self.points[pair[0]] += by;
+            self.points[pair[1]] -= by;
         }
     }
 

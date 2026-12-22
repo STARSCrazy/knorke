@@ -1,7 +1,7 @@
 //! The figure to steer, without a window.
 
 use knorke_math::{Vec2, Vec3};
-use knorke_range::stroll::{Act, CRATES, Motion, SPEEDS, Stroll, Wish};
+use knorke_range::stroll::{Act, BLAST_TICKS, CLIMBS, CRATES, Motion, SPEEDS, Stroll, Wish};
 use knorke_replay::{RecordOptions, Recorder, ReplayHeader, Simulation, seek, verify};
 use knorke_runtime::{FixedStep, Runtime};
 use knorke_types::{Seed, SnapshotBuf, Tick};
@@ -76,7 +76,7 @@ fn climbs_two_crates_and_walks_off_the_edge() {
     for height in [1.0, 2.0] {
         run(&mut sim, 1, JUMP);
         assert_eq!(sim.figure.act(), Act::Climb);
-        run(&mut sim, 61, Wish::default());
+        run(&mut sim, CLIMBS[2].1 + 1, Wish::default());
         assert_eq!((sim.figure.act(), sim.figure.pos.y), (Act::Stand, height));
         run(
             &mut sim,
@@ -104,7 +104,7 @@ fn a_blast_throws_it_back_and_it_gets_up() {
         },
     );
     let mut seen = vec![sim.figure.motion()];
-    for _ in 0..260 {
+    for _ in 0..BLAST_TICKS[2] + 20 {
         // it cannot walk away meanwhile
         run(&mut sim, 1, Wish::default());
         if seen.last() != Some(&sim.figure.motion()) {
@@ -128,7 +128,7 @@ fn a_shove_throws_it_ahead_and_it_gets_up_over_its_knees() {
     assert_eq!(sim.figure.limp(), Some(0.0));
     let mut seen = vec![sim.figure.motion()];
     let mut limp = 0.0;
-    for _ in 0..260 {
+    for _ in 0..BLAST_TICKS[2] + 20 {
         run(&mut sim, 1, Wish::default());
         if seen.last() != Some(&sim.figure.motion()) {
             seen.push(sim.figure.motion());
@@ -138,7 +138,7 @@ fn a_shove_throws_it_ahead_and_it_gets_up_over_its_knees() {
         assert!((0.0..0.05).contains(&(now - limp)), "{limp} {now}");
         limp = now;
     }
-    let all = [Motion::Shoved, Motion::Kneel, Motion::Rise, Motion::Idle];
+    let all = [Motion::Shoved, Motion::Rise, Motion::Idle];
     assert_eq!(seen, all);
     assert!(sim.figure.pos.z < 15.5, "{:?}", sim.figure);
 }

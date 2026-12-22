@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 
 use knorke_animation::{
     Animator, Around, Binding, Block, Capsule, Chain, Clip, Cloth, FACE, Fabric, Face, Form,
-    Garment, Gaze, Interest, Joint, Key, Limbs, Limp, Look, Mood, Morph, Skeleton, Swing, Tight,
-    Track, Tumble, Xform,
+    Garment, Gaze, Interest, Joint, Key, Limbs, Limp, Look, Mood, Morph, Poser, Skeleton, Stance,
+    Swing, Tight, Track, Tumble, Xform,
 };
 use knorke_math::{Quat, Vec3};
 use knorke_scene3d::textures::Surface;
@@ -216,6 +216,7 @@ pub(super) struct Moment<'a> {
     /// Too far away for a face that moves.
     pub(super) stiff: bool,
     pub(super) mood: Mood,
+    pub(super) stance: Option<(Stance, f32)>,
     pub(super) limp: Option<Limp>,
     pub(super) interests: &'a [Interest],
 }
@@ -235,8 +236,11 @@ pub(super) struct Figure {
     tight: Tight,
     look: Option<Look>,
     limbs: Option<Limbs>,
+    poser: Poser,
     /// The muzzle's joint and where that joint is in the rest pose.
     muzzle: Option<(u16, Vec3)>,
+    /// The same of its head.
+    head: Option<(u16, Vec3)>,
     /// The palette of the pose last asked for, already placed in the yard.
     pose: Vec<Xform>,
     scratch: Vec<Xform>,
@@ -590,11 +594,13 @@ impl Figure {
         }
         Ok(Self {
             limbs: model.limbs,
+            poser: Poser::default(),
             swing,
             tight,
             look: model.look,
             parts,
             muzzle: model.muzzle.map(|j| (j, pose[usize::from(j)].translation)),
+            head: (model.limbs).map(|l| (l.head, pose[usize::from(l.head)].translation)),
             skeleton,
             clips: model
                 .clips
@@ -663,6 +669,7 @@ impl Figure {
             far,
             stiff,
             mood,
+            stance,
             limp,
             interests,
         } = moment;
@@ -677,6 +684,10 @@ impl Figure {
             &mut self.pose,
             &mut self.scratch,
         );
+        if let (Some(limbs), Some((stance, weight))) = (&self.limbs, &stance) {
+            let (skeleton, pose) = (&self.skeleton, &mut self.pose);
+            (self.poser).pose(limbs, skeleton, pose, stance, *weight);
+        }
         let mut eyes = [0.0; 2];
         if let Some(look) = &self.look {
             let interests = (mood != Mood::Dead && limp.is_none()).then_some(interests);
@@ -735,6 +746,12 @@ impl Figure {
             Some((joint, rest)) => self.pose[usize::from(joint)].apply(rest),
             None => place.apply(MUZZLE),
         }
+    }
+
+    /// Where the head is in the pose last taken; needs [`Model::limbs`].
+    pub(super) fn head(&self) -> Option<Vec3> {
+        let (joint, rest) = self.head?;
+        Some(self.pose[usize::from(joint)].apply(rest))
     }
 
     /// Brings the `mesh` of part `i` into the pose last taken.

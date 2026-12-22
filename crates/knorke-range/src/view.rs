@@ -10,7 +10,7 @@
 
 use std::io::Cursor;
 
-use knorke_animation::{Animator, Block, Interest, Limp, Mood, Xform};
+use knorke_animation::{Animator, Block, Interest, Limp, Mood, Stance, Xform};
 use knorke_gpu::kpak::ShaderPacks;
 use knorke_gpu::sys::gpu::{
     SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, SDL_GPU_TEXTUREUSAGE_SAMPLER, SDL_GPUTextureUsageFlags,
@@ -369,6 +369,10 @@ pub struct Led {
     pub rate: f32,
     /// Seconds to fade into it.
     pub fade: f32,
+    /// A posture in place of that motion and how much of it, 0 to 1; needs [`Model::limbs`].
+    pub stance: Option<(Stance, f32)>,
+    /// What its face shows; `None` leaves it to [`View::feel`] and what happens.
+    pub mood: Option<Mood>,
     /// It falls by itself; needs [`Model::limbs`].
     pub limp: Option<Limp>,
     /// Where the picture is taken from.
@@ -390,6 +394,8 @@ struct Puppet {
     yaw: f32,
     /// Where the mouth of its gun was in the last picture.
     muzzle: Vec3,
+    /// See [`View::head`].
+    head: Option<Vec3>,
     /// What [`View::feel`] asked for.
     mood: Option<Mood>,
 }
@@ -560,6 +566,7 @@ impl<'d> View<'d> {
             speed: 0.0,
             yaw: 0.0,
             muzzle: Vec3::default(),
+            head: None,
             mood: None,
         });
 
@@ -625,6 +632,11 @@ impl<'d> View<'d> {
     /// Guard `i` moves its lips to a German `text`; returns the seconds it takes.
     pub fn say(&mut self, i: usize, text: &str) -> f32 {
         self.guards[i].wear.face.say(text)
+    }
+
+    /// Where guard `i` had its head in the last picture; needs [`Model::limbs`].
+    pub fn head(&self, i: usize) -> Option<Vec3> {
+        self.guards[i].head
     }
 
     /// Guard `i` shows `mood`; `None` leaves it to what happens in the game.
@@ -892,7 +904,9 @@ impl<'d> View<'d> {
             } else {
                 interests(world, own, now, &mut self.interests);
             }
-            let mood = if g.health <= 0 {
+            let mood = if let Some(mood) = led.and_then(|l| l.mood) {
+                mood
+            } else if g.health <= 0 {
                 Mood::Dead
             } else if since(g.hit) < 0.8 * TICKS_PER_SECOND as f32
                 || led.is_some_and(|l| l.limp.is_some())
@@ -922,10 +936,12 @@ impl<'d> View<'d> {
                 far: away > CLOTH_REACH,
                 stiff: away > FACE_REACH,
                 mood,
+                stance: led.and_then(|l| l.stance),
                 limp: led.and_then(|l| l.limp),
                 interests: &self.interests,
             };
             puppet.muzzle = (self.figure).pose(&puppet.animator, &mut puppet.wear, &moment);
+            puppet.head = self.figure.head();
             // Bright for a moment when hit.
             let light = if since(g.hit) < 5.0 { 3.0 } else { 1.0 };
             let mut loose = 0;

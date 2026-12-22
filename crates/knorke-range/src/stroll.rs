@@ -15,12 +15,15 @@ use crate::{DT, slide, walls};
 
 /// Units a second when ducked, walking and running.
 pub const SPEEDS: [f32; 3] = [1.0, 1.5, 4.2];
-/// Ticks a climb takes.
-pub const CLIMB_TICKS: u32 = 60;
-/// Height and way of a climb the motion is made for.
-pub const CLIMB: Vec2 = Vec2::new(1.0, 1.68);
+/// Up to which heights a crate is a step, a high step with a hand on the knee and is climbed
+/// with both hands on its edge, and the ticks each takes.
+pub const CLIMBS: [(f32, u32); 3] = [(0.55, 66), (0.85, 93), (f32::INFINITY, 135)];
+/// How far before a crate a climb starts, and how far ahead from there it ends.
+pub const CLIMB_FROM: f32 = 0.55;
+/// See [`CLIMB_FROM`].
+pub const CLIMB: f32 = 0.95;
 /// Ticks a blast throws the figure, and until it gets up and stands again.
-pub const BLAST_TICKS: [u32; 3] = [50, 150, 242];
+pub const BLAST_TICKS: [u32; 3] = [50, 135, 311];
 /// Ticks before it gets up in which the lying body gathers itself, and before it stands in
 /// which it is all in its motion again.
 const GATHER: u32 = 45;
@@ -38,8 +41,6 @@ const REACH: f32 = 1.3;
 const GRIP: [f32; 2] = [14.0, 3.0];
 /// Radians a second it turns.
 const TURN: f32 = 9.0;
-/// How far before a crate the motion of a climb starts.
-const CLIMB_FROM: f32 = 0.55;
 /// Ticks a landing shows.
 const LAND_TICKS: u32 = 60;
 /// How far a blast throws it back and a shove ahead.
@@ -121,15 +122,14 @@ pub enum Motion {
     Thrown,
     Lie,
     GetUp,
-    /// Falling on its front, then up from there: to its knees and its feet.
+    /// Falling on its front, then up from there.
     Shoved,
-    Kneel,
     Rise,
 }
 
 impl Motion {
     /// All of them, in the order of their numbers.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 14] = [
         Self::Idle,
         Self::Walk,
         Self::Run,
@@ -143,7 +143,6 @@ impl Motion {
         Self::Lie,
         Self::GetUp,
         Self::Shoved,
-        Self::Kneel,
         Self::Rise,
     ];
 }
@@ -199,6 +198,29 @@ impl Stroller {
         (self.act, self.since) = (act as u8, 0);
     }
 
+    /// Where the climb it is in began, how high it goes and how far it is, 0 to 1.
+    pub fn climb(&self) -> Option<(Vec3, f32, f32)> {
+        let rise = self.to.y - self.from.y;
+        let part = || self.since as f32 / self.climb_ticks() as f32;
+        (self.act() == Act::Climb).then(|| (self.from, rise, part()))
+    }
+
+    fn climb_ticks(&self) -> u32 {
+        let rise = self.to.y - self.from.y;
+        let kind = CLIMBS.iter().find(|c| rise < c.0);
+        kind.unwrap_or(&CLIMBS[2]).1
+    }
+
+    /// How far it is on its way up from the floor, 0 to 1, and whether from its front; from
+    /// when its body gathers itself.
+    pub fn gets_up(&self) -> Option<(f32, bool)> {
+        let [_, up, stands] = BLAST_TICKS;
+        (self.act() == Act::Blast && self.since >= up - GATHER).then(|| {
+            let part = self.since.saturating_sub(up) as f32 / (stands - up) as f32;
+            (part, self.ahead)
+        })
+    }
+
     /// From its fall until it stands: how far it is on its way back into its motion, 0 to 1.
     pub fn limp(&self) -> Option<f32> {
         let [_, up, stands] = BLAST_TICKS;
@@ -219,8 +241,7 @@ impl Stroller {
             Act::Fly => Motion::Fall,
             Act::Climb => Motion::Climb,
             Act::Blast if self.ahead => match self.since {
-                t if t < BLAST_TICKS[1] - GATHER => Motion::Shoved,
-                t if t < BLAST_TICKS[1] + 15 => Motion::Kneel,
+                t if t < BLAST_TICKS[1] => Motion::Shoved,
                 _ => Motion::Rise,
             },
             Act::Blast if self.since < BLAST_TICKS[0] => Motion::Thrown,
@@ -331,7 +352,7 @@ impl Stroll {
                 Vec2::new(beside, 0.0)
             };
         let from = foot + n * (half + CLIMB_FROM);
-        let to = from - n * det::min(CLIMB.y, 2.0 * half + CLIMB_FROM - RADIUS);
+        let to = from - n * det::min(CLIMB, 2.0 * half + CLIMB_FROM - RADIUS);
         Some((
             Vec3::new(from.x, f.pos.y, from.y),
             Vec3::new(to.x, c.height, to.y),
@@ -348,11 +369,12 @@ impl Stroll {
         }
         match f.act() {
             Act::Climb => {
-                let t = f.since as f32 / CLIMB_TICKS as f32;
+                let ticks = f.climb_ticks();
+                let t = f.since as f32 / ticks as f32;
                 let path = f.from + (f.to - f.from) * t;
                 // the first steps bring it to where the motion starts
                 f.pos += (path - f.pos) * det::min(0.2 + 2.0 * t, 1.0);
-                if f.since >= CLIMB_TICKS {
+                if f.since >= ticks {
                     f.pos = f.to;
                     f.landed = false;
                     f.begin(Act::Stand);
@@ -461,7 +483,7 @@ impl Default for Stroll {
 
 impl Snapshot for Stroller {
     const ID: &'static str = "knorke.range.stroller";
-    const VERSION: u16 = 2;
+    const VERSION: u16 = 3;
 
     fn save(&self, w: &mut Writer<'_>) {
         w.put(self);

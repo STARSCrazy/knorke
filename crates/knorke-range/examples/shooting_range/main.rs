@@ -25,6 +25,8 @@ mod load;
 mod model;
 mod motions;
 #[allow(dead_code, reason = "for `stroll`")]
+mod moves;
+#[allow(dead_code, reason = "for `stroll`")]
 mod steer;
 #[allow(dead_code, reason = "for `stroll`")]
 mod wardrobe;

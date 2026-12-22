@@ -1,0 +1,351 @@
+//! Motions that meet what is there, as postures at points in time: up a crate of any height,
+//! and up from the floor. Written by hand after how people do it; see `docs/3d/3d-5-shooter.md`.
+//!
+//! They stand at the origin looking along +z. A person of about 1.7 m.
+
+use knorke_animation::Stance;
+use knorke_math::Vec3;
+use knorke_range::stroll::{CLIMB, CLIMB_FROM};
+
+type Keys = Vec<(f32, Stance)>;
+
+/// Height of an ankle and of a wrist over what they are on.
+const ANKLE: f32 = 0.08;
+const WRIST: f32 = 0.035;
+
+const fn v(x: f32, y: f32, z: f32) -> Vec3 {
+    Vec3::new(x, y, z)
+}
+
+/// Upright with the feet `z` ahead and `y` up.
+fn stands(y: f32, z: f32) -> Stance {
+    Stance {
+        hips: v(0.0, 0.94, 0.0),
+        lean: [0.0, 0.05, 0.0],
+        hands: [v(0.27, 0.82, 0.06), v(-0.27, 0.82, 0.06)],
+        flat: [0.0; 2],
+        feet: [v(0.11, ANKLE, 0.0), v(-0.11, ANKLE, 0.0)],
+        toes: [0.0; 2],
+        knees: [0.1; 2],
+    }
+    .moved(v(0.0, y, z))
+}
+
+/// Up a crate `h` high whose side is [`CLIMB_FROM`] ahead, to [`CLIMB`] ahead.
+pub(crate) fn climb(h: f32) -> Keys {
+    let (edge, end) = (CLIMB_FROM, CLIMB);
+    let start = stands(0.0, 0.0);
+    let done = stands(h, end);
+    let top = h + ANKLE;
+    // where the left foot lands and the right one follows; the right one first steps near
+    let [left, right] = done.feet;
+    let near = v(-0.12, ANKLE, 0.24);
+    // the same one with its heel up
+    let tip = v(-0.12, ANKLE + 0.065, 0.26);
+    // over the edge, clear of it
+    let over = v(-0.2, top + 0.2, edge - 0.3);
+    let palms = [
+        v(0.24, h + WRIST, edge + 0.09),
+        v(-0.24, h + WRIST, edge + 0.09),
+    ];
+    if h < 0.55 {
+        // one step up, the hands swing along
+        let first = Stance {
+            hips: v(0.0, 0.9, 0.2),
+            lean: [0.1, 0.15, 0.1],
+            hands: [v(0.28, 0.85, 0.12), v(-0.28, 0.9, 0.4)],
+            feet: [v(0.12, top + 0.1, 0.26), near],
+            toes: [0.5, 0.0],
+            ..start
+        };
+        let on = Stance {
+            hips: v(0.0, 0.93, 0.42),
+            lean: [0.25, 0.35, 0.1],
+            hands: [v(0.28, 0.9, 0.3), v(-0.26, 1.0, 0.75)],
+            feet: [left, tip],
+            toes: [0.0, 0.35],
+            ..start
+        };
+        let up = Stance {
+            hips: v(0.0, h + 0.8, end - 0.12),
+            lean: [0.3, 0.35, 0.1],
+            hands: [v(0.27, h + 0.85, end + 0.15), v(-0.28, h + 0.8, end - 0.1)],
+            feet: [left, over],
+            toes: [0.0, 0.7],
+            knees: [0.1, 0.8],
+            ..start
+        };
+        return vec![
+            (0.0, start),
+            (0.25, first),
+            (0.5, on),
+            (0.85, up),
+            (1.15, done),
+        ];
+    }
+    if h < 0.85 {
+        // a foot up, a hand on that knee, push
+        let nears = Stance {
+            hips: v(0.0, 0.9, 0.1),
+            lean: [0.1, 0.2, 0.2],
+            hands: [v(0.27, 0.9, 0.3), v(-0.27, 0.9, 0.25)],
+            feet: [v(0.12, 0.2, -0.05), near],
+            toes: [0.6, 0.0],
+            ..start
+        };
+        let lifts = Stance {
+            hips: v(0.0, 0.93, 0.08),
+            lean: [0.1, 0.4, 0.3],
+            hands: [v(0.3, h + 0.35, 0.5), v(-0.27, h + 0.25, 0.5)],
+            feet: [v(0.18, top + 0.08, 0.42), near],
+            toes: [0.2, 0.1],
+            ..nears
+        };
+        let on = Stance {
+            hips: v(0.0, 0.92, 0.28),
+            lean: [0.35, 0.6, 0.3],
+            hands: [v(0.2, h + 0.5, 0.62), v(-0.28, h + 0.4, 0.5)],
+            flat: [0.0; 2],
+            feet: [left, tip],
+            toes: [0.0, 0.5],
+            knees: [0.1, 0.45],
+        };
+        let pushes = Stance {
+            hips: v(0.0, h + 0.5, end - 0.32),
+            lean: [0.55, 0.75, 0.3],
+            hands: [v(0.2, h + 0.5, end), v(-0.24, h + 0.12, edge + 0.2)],
+            flat: [0.0, 0.3],
+            feet: [left, over],
+            toes: [0.0, 0.9],
+            knees: [0.1, 0.8],
+        };
+        let up = Stance {
+            hips: v(0.0, h + 0.74, end - 0.08),
+            lean: [0.45, 0.55, 0.15],
+            hands: [v(0.24, h + 0.65, end + 0.2), v(-0.25, h + 0.62, end + 0.15)],
+            flat: [0.0; 2],
+            feet: [left, right],
+            toes: [0.0; 2],
+            knees: [0.15; 2],
+        };
+        return vec![
+            (0.0, start),
+            (0.22, nears),
+            (0.62, lifts),
+            (0.88, on),
+            (1.12, pushes),
+            (1.32, up),
+            (1.6, done),
+        ];
+    }
+    // hands on the edge, jump into the support, a foot up, stand
+    let dips = Stance {
+        hips: v(0.0, 0.72, 0.14),
+        lean: [0.35, 0.45, 0.0],
+        hands: palms,
+        flat: [1.0; 2],
+        feet: [v(0.11, ANKLE, 0.12), v(-0.11, ANKLE, 0.16)],
+        toes: [0.0; 2],
+        knees: [0.1; 2],
+    };
+    // the hands come from above
+    let reaches = Stance {
+        hips: v(0.0, 0.88, 0.06),
+        lean: [0.12, 0.2, 0.0],
+        hands: palms.map(|p| p + v(0.0, 0.1, -0.12)),
+        flat: [0.5; 2],
+        ..start
+    };
+    let props = Stance {
+        hips: v(0.0, h + 0.02, 0.34),
+        lean: [0.3, 0.5, 0.2],
+        feet: [v(0.12, h - 0.72, 0.02), v(-0.12, h - 0.76, 0.0)],
+        toes: [0.9; 2],
+        ..dips
+    };
+    // Then the knees and not a foot: a leg swung up over the edge throws the skirt over.
+    let hangs = v(-0.12, h - 0.42, 0.04);
+    let lifts = Stance {
+        hips: v(0.0, h + 0.3, 0.24),
+        lean: [0.95, 1.25, 0.4],
+        feet: [v(0.12, h - 0.16, 0.0), hangs],
+        toes: [1.5, 1.2],
+        ..dips
+    };
+    let shin = v(0.12, h + 0.12, 0.34);
+    let knee = Stance {
+        hips: v(0.0, h + 0.37, 0.43),
+        lean: [1.05, 1.35, 0.4],
+        feet: [shin, hangs],
+        toes: [1.9, 1.2],
+        ..dips
+    };
+    let kneels = Stance {
+        hips: v(0.0, h + 0.44, 0.5),
+        lean: [0.7, 0.95, 0.3],
+        hands: [v(0.24, h + 0.12, 0.85), v(-0.24, h + 0.12, 0.85)],
+        flat: [0.3; 2],
+        feet: [shin, v(-0.12, h + 0.12, 0.3)],
+        toes: [1.9; 2],
+        ..dips
+    };
+    // the right foot ahead, a hand on that knee
+    let half = Stance {
+        hips: v(0.0, h + 0.53, 0.6),
+        lean: [0.45, 0.65, 0.2],
+        hands: [v(0.28, h + 0.45, 0.8), v(-0.17, h + 0.52, 0.98)],
+        flat: [0.0; 2],
+        feet: [v(0.12, h + 0.13, 0.25), right],
+        toes: [1.5, 0.0],
+        ..dips
+    };
+    let rises = Stance {
+        hips: v(0.0, h + 0.8, 0.86),
+        lean: [0.35, 0.45, 0.1],
+        hands: [v(0.28, h + 0.72, 0.98), v(-0.24, h + 0.68, 1.1)],
+        feet: [v(0.12, h + 0.2, 0.55), right],
+        toes: [0.7, 0.0],
+        ..half
+    };
+    vec![
+        (0.0, start),
+        (0.24, reaches),
+        (0.38, dips),
+        (0.62, props),
+        (0.82, lifts),
+        (1.0, knee),
+        (1.25, kneels),
+        (1.6, half),
+        (1.95, rises),
+        (2.25, done),
+    ]
+}
+
+/// Up from its back: draws up its legs, sits, leans over its feet, squats, stands.
+pub(crate) fn from_back() -> Keys {
+    let done = stands(0.0, 0.0);
+    let lies = Stance {
+        hips: v(0.0, 0.13, -0.45),
+        lean: [-1.55, -1.5, -1.4],
+        hands: [v(0.36, 0.05, -0.55), v(-0.36, 0.05, -0.55)],
+        flat: [1.0; 2],
+        feet: [v(0.13, 0.08, 0.36), v(-0.13, 0.08, 0.36)],
+        toes: [-0.9; 2],
+        knees: [0.1; 2],
+    };
+    // on its elbows
+    let props = Stance {
+        lean: [-1.3, -0.85, -0.3],
+        hands: [v(0.34, WRIST, -0.55), v(-0.34, WRIST, -0.55)],
+        feet: [v(0.13, ANKLE, -0.02), v(-0.13, 0.1, 0.12)],
+        toes: [0.0, -0.2],
+        ..lies
+    };
+    let sits = Stance {
+        lean: [-0.45, 0.1, 0.15],
+        hands: [v(0.33, WRIST, -0.66), v(-0.33, WRIST, -0.66)],
+        feet: done.feet,
+        toes: [0.0; 2],
+        ..props
+    };
+    // one hand pushes, the other one swings ahead
+    let leans = Stance {
+        hips: v(0.0, 0.26, -0.3),
+        lean: [0.2, 0.8, 0.2],
+        hands: [v(0.2, 0.5, 0.35), v(-0.34, WRIST, -0.42)],
+        flat: [0.0, 1.0],
+        toes: [0.15; 2],
+        ..sits
+    };
+    let squats = Stance {
+        hips: v(0.0, 0.42, -0.14),
+        lean: [0.65, 1.0, 0.3],
+        hands: [v(0.2, 0.42, 0.36), v(-0.24, 0.35, 0.22)],
+        flat: [0.0; 2],
+        toes: [0.05; 2],
+        ..leans
+    };
+    let rises = Stance {
+        hips: v(0.0, 0.72, -0.08),
+        lean: [0.55, 0.75, 0.2],
+        hands: [v(0.24, 0.6, 0.25), v(-0.25, 0.56, 0.2)],
+        toes: [0.0; 2],
+        ..squats
+    };
+    vec![
+        (0.0, lies),
+        (0.55, props),
+        (1.05, sits),
+        (1.5, leans),
+        (1.9, squats),
+        (2.3, rises),
+        (2.9, done),
+    ]
+}
+
+/// Up from its front: pushes up, onto its knees, a foot ahead, stands.
+pub(crate) fn from_front() -> Keys {
+    let done = stands(0.0, 0.0);
+    let palms = [v(0.27, WRIST, 0.02), v(-0.27, WRIST, 0.02)];
+    let lies = Stance {
+        hips: v(0.0, 0.13, -0.5),
+        lean: [1.55, 1.5, 1.3],
+        hands: palms,
+        flat: [1.0; 2],
+        feet: [v(0.12, 0.09, -1.33), v(-0.12, 0.09, -1.33)],
+        toes: [2.5; 2],
+        knees: [0.1; 2],
+    };
+    let pushes = Stance {
+        hips: v(0.0, 0.2, -0.52),
+        lean: [1.3, 1.1, 0.7],
+        feet: [v(0.12, 0.09, -1.2), v(-0.12, 0.09, -1.2)],
+        toes: [2.1; 2],
+        ..lies
+    };
+    // the knees under the hips, on hands and knees
+    let kneels = Stance {
+        hips: v(0.0, 0.5, -0.5),
+        lean: [1.3, 1.4, 0.9],
+        feet: [v(0.12, 0.11, -0.92), v(-0.12, 0.11, -0.92)],
+        toes: [1.4; 2],
+        ..lies
+    };
+    // the left foot comes ahead beside the hands
+    let half = Stance {
+        hips: v(0.0, 0.52, -0.42),
+        lean: [0.95, 1.15, 0.5],
+        hands: [v(0.17, 0.5, 0.0), palms[1]],
+        flat: [0.0, 1.0],
+        feet: [done.feet[0], v(-0.12, 0.13, -0.86)],
+        toes: [0.0, 1.2],
+        knees: [0.1; 2],
+    };
+    // a hand on that knee
+    let pushes_up = Stance {
+        hips: v(0.0, 0.6, -0.28),
+        lean: [0.6, 0.8, 0.2],
+        hands: [v(0.16, 0.55, 0.05), v(-0.27, 0.45, 0.1)],
+        flat: [0.0; 2],
+        feet: [done.feet[0], v(-0.12, 0.14, -0.7)],
+        toes: [0.0, 1.0],
+        knees: [0.1; 2],
+    };
+    let rises = Stance {
+        hips: v(0.0, 0.82, -0.08),
+        lean: [0.3, 0.4, 0.1],
+        hands: [v(0.24, 0.68, 0.16), v(-0.27, 0.7, 0.05)],
+        feet: [done.feet[0], v(-0.12, 0.16, -0.35)],
+        toes: [0.0, 0.6],
+        ..pushes_up
+    };
+    vec![
+        (0.0, lies),
+        (0.5, pushes),
+        (1.0, kneels),
+        (1.55, half),
+        (2.0, pushes_up),
+        (2.45, rises),
+        (2.95, done),
+    ]
+}

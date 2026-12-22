@@ -12,6 +12,8 @@
 //! | wind on and off | V | Y |
 //! | cloak off and on | T | up |
 //! | next outfit | K | right |
+//! | its face from near by, and back | G | down |
+//! | it says something (no sound) | Q | left |
 //! | start over | R | Start |
 //! | end | Escape | Back |
 //!
@@ -33,6 +35,8 @@ mod model;
 #[allow(dead_code, reason = "some of it is for `shooting_range`")]
 #[path = "shooting_range/motions.rs"]
 mod motions;
+#[path = "shooting_range/moves.rs"]
+mod moves;
 #[path = "shooting_range/steer.rs"]
 mod steer;
 #[path = "shooting_range/wardrobe.rs"]
@@ -53,6 +57,12 @@ use load::shown;
 const LOOK: [f32; 2] = [0.0022, 2.8];
 /// A stick this near its middle is let go.
 const IDLE: f32 = 0.2;
+/// What it says when asked to, in turn.
+const LINES: [&str; 3] = [
+    "Hallo! Schön, dass du da bist.",
+    "Schau mal, wie mein Umhang fliegt.",
+    "Wollen wir auf die Kisten klettern?",
+];
 const WIND: Vec3 = Vec3::new(3.5, 0.0, 2.0);
 
 /// A stick without its dead middle.
@@ -76,7 +86,7 @@ fn main() -> Result<(), String> {
     };
     let (figure, mut steer) = load::stroller(0)?;
     let host = Host::new(&HostConfig {
-        title: "Knorke | WASD gehen, Umschalt rennen, Strg ducken, Leertaste springen/klettern, X Explosion, F Schubs, V Wind, T Umhang, K Outfit, R neu, Esc Ende".into(),
+        title: "Knorke | WASD gehen, Umschalt rennen, Strg ducken, Leertaste springen/klettern, X Explosion, F Schubs, V Wind, T Umhang, K Outfit, G Gesicht, Q sprechen, R neu, Esc Ende".into(),
         shader_packs: load::pack_specs()?,
         ..HostConfig::default()
     })
@@ -97,6 +107,7 @@ fn main() -> Result<(), String> {
     let mut before = sim.figure;
     let (mut wind, mut total) = (false, 0u64);
     let (outfits, mut outfit) = (load::outfits(), 0);
+    let mut line = 0;
     loop {
         let mut frame = host.begin_frame().map_err(shown)?;
         for &event in frame.input() {
@@ -130,6 +141,16 @@ fn main() -> Result<(), String> {
                 view.laid_off ^= load::CLOAK;
             }
             change |= tapped(Scancode::K, PadButton::DpadRight);
+            if tapped(Scancode::G, PadButton::DpadDown) {
+                steer.near = !steer.near;
+                if steer.near {
+                    steer.face(&sim.figure);
+                }
+            }
+            if tapped(Scancode::Q, PadButton::DpadLeft) {
+                view.say(0, LINES[line]);
+                line = (line + 1) % LINES.len();
+            }
             if tapped(Scancode::R, PadButton::Start) {
                 sim = Stroll::new();
             }
@@ -143,6 +164,9 @@ fn main() -> Result<(), String> {
             };
             before = sim.figure;
             sim.step(next, &[wish]);
+            if let Some(text) = steer::exclaims([&before, &sim.figure]) {
+                view.say(0, text);
+            }
             next = next.next();
             input.end_tick();
         }
@@ -155,7 +179,8 @@ fn main() -> Result<(), String> {
             view.set_crates(&CRATES);
         }
         view.wind = steer::gust(&sim.figure) + if wind { WIND } else { Vec3::default() };
-        view.led = Some(steer.led([&before, &sim.figure], step.alpha(), seconds));
+        let head = view.head(0);
+        view.led = Some(steer.led([&before, &sim.figure], step.alpha(), seconds, head));
         let now = next.0 as f32 - 1.0 + step.alpha();
         if let Some(target) = frame.target() {
             view.draw_into(frame.commands(), target, &yard.world, &player, now)

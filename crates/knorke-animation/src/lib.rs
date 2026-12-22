@@ -35,7 +35,7 @@ pub use gaze::{Gaze, Interest, Look};
 pub use morph::{Form, Morph};
 pub use retarget::{Aim, Pair, pace, retarget};
 pub use swing::{Around, Block, Capsule, Chain, Swing};
-pub use tumble::{Limbs, Limp, Tumble};
+pub use tumble::{Limbs, Limp, Poser, Stance, Tumble};
 
 /// A rigid motion: rotate, then move.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
