@@ -355,6 +355,36 @@ fn a_heap_of_cloth_does_not_pass_through_itself() {
 }
 
 #[test]
+fn wind_from_below_and_a_headstand_turn_a_short_leash_over() {
+    // 40 cm that may leave their place by 15 cm, but for the way over where they are held
+    let corners = grid(16, 16, |u, v| {
+        Vec3::new(0.025 * u as f32 - 0.2, 0.4 - 0.025 * v as f32, 0.0)
+    });
+    let g = dress(&corners, |p| if p.y > 0.399 { 0.0 } else { 0.15 }, vec![]);
+    let end = |cloth: &Cloth| places(cloth, &g).last().unwrap().y;
+    let mut cloth = Cloth::default();
+    run(&mut cloth, &g, |_| Xform::IDENTITY, 120, STILL);
+    assert!(end(&cloth) < 0.03, "{}", end(&cloth));
+    let below = Vec3::new(0.0, 9.0, 0.0);
+    run(&mut cloth, &g, |_| Xform::IDENTITY, 120, below);
+    assert!(end(&cloth) > 0.5, "{}", end(&cloth));
+    run(&mut cloth, &g, |_| Xform::IDENTITY, 180, STILL);
+    assert!(end(&cloth) < 0.03, "{}", end(&cloth));
+
+    let over = |k: usize| {
+        let angle = 0.05 * k as f32;
+        let axis = Vec3::new(1.0, 0.0, 0.0);
+        Xform::new(
+            Vec3::default(),
+            Quat::from_axis_angle(axis, det::min(angle, 3.14)),
+        )
+    };
+    run(&mut cloth, &g, over, 240, STILL);
+    // held at -0.4 now
+    assert!(end(&cloth) < -0.7, "{}", end(&cloth));
+}
+
+#[test]
 fn a_curtain_too_long_lies_on_the_floor() {
     let (_, g) = curtain();
     let mut cloth = Cloth::default();

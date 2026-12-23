@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use knorke_assets::{Folder, Mesh, MeshPart};
+use knorke_assets::{Folder, Mesh, MeshPart, Surface};
 use knorke_math::{Vec3, Vec3Ext, det};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -13,6 +13,8 @@ use crate::dress::{self, Notes};
 const BODY: &str = "figur/figur";
 /// How far tight clothes stand off what is below them at most: wide trouser legs.
 const LOOSE: f32 = 0.12;
+/// How far below its belt the trousers under a skirt end.
+const SHORTS: f32 = 0.45;
 
 /// What the figure can put on, below `figur/`.
 pub(crate) const OUTFITS: [&[&str]; 2] = [
@@ -250,7 +252,31 @@ pub(crate) fn clothed(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes),
         ));
     }
     let shown = body.indices.as_chunks::<3>().0.iter().zip(&hidden);
-    body.indices = shown.filter(|(_, h)| !**h).flat_map(|(t, _)| *t).collect();
+    let shown = shown.filter(|(_, h)| !**h).map(|(t, _)| *t);
+    // a skirt that flies up has short trousers below it
+    let mut shorts = None;
+    if let (Some((_, belt)), Some(skin)) = (skirt, &body.skin) {
+        let on = ["pelvis", "thigh", "spine"];
+        let covers = |&i: &u32| {
+            let i = i as usize;
+            let name = &rig.joints[usize::from(skin.joints[i][0])].name;
+            let y = body.positions[i][1];
+            on.iter().any(|on| name.starts_with(on)) && (belt - SHORTS..belt + 0.02).contains(&y)
+        };
+        let (cloth, bare): (Vec<_>, Vec<_>) = shown.partition(|t| t.iter().all(covers));
+        shorts = Some(MeshPart {
+            name: "Radlerhose".into(),
+            indices: cloth.concat(),
+            surface: Surface::Plain,
+            base_color: [0.02, 0.02, 0.025, 1.0],
+            shapes: Vec::new(),
+            ..body.clone()
+        });
+        body.indices = bare.concat();
+    } else {
+        body.indices = shown.flatten().collect();
+    }
+    whole.parts.extend(shorts);
     whole.rig = Some(rig);
     Ok((whole, out))
 }

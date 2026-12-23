@@ -17,7 +17,7 @@
 //! `spiel <n> <nth> <x> <y> <z> <yaw> <script>` gives `n` pictures of the playground, one every
 //! `nth` tick, with the figure starting there, looking `yaw` degrees from north to the right.
 //! The script is a row of ticks and what to do, as `30w20.1e`: `w` `a` `s` `d` go, `W` run,
-//! `j` jump, `e` hold, `b` ball, `B` bullet, `x` blast, `v` wind, `m` moon, `k` a ball pressed into its
+//! `j` jump, `e` hold, `b` ball, `B` bullet, `x` blast, `v` wind, `m` moon, `h` handstand, `k` a ball pressed into its
 //! clothes, `.` nothing.
 //!
 //! With `rock` or `umhang` it gets clothes and long hair of cloth and swinging joints, more
@@ -502,6 +502,7 @@ fn play_film<'d>(
             Some('B') => w.shot = Thrown::Bullet,
             Some('v') => w.wind = true,
             Some('m') => w.moon = true,
+            Some('h') => steer.flips = !steer.flips,
             Some('k') => {
                 // up and down and slowly around
                 pokes += 1.0 / 60.0;

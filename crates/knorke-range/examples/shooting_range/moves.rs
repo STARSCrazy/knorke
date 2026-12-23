@@ -349,3 +349,59 @@ pub(crate) fn from_front() -> Keys {
         (2.95, done),
     ]
 }
+
+/// From standing up on its hands, half a step ahead; backwards down again.
+pub(crate) fn handstand() -> Keys {
+    use core::f32::consts::PI;
+    let start = stands(0.0, 0.0);
+    let on = 0.85;
+    let palms = [v(0.2, WRIST, on), v(-0.2, WRIST, on)];
+    // around the shoulder at arm's length, or the elbow snaps over
+    let lifts = Stance {
+        hips: v(0.0, 0.93, 0.06),
+        hands: [v(0.24, 1.3, 0.48), v(-0.24, 1.3, 0.48)],
+        feet: [v(0.11, ANKLE + 0.04, 0.16), v(-0.11, ANKLE, 0.0)],
+        ..start
+    };
+    let reaches = Stance {
+        hips: v(0.0, 0.92, 0.12),
+        lean: [0.0, -0.05, 0.0],
+        hands: [v(0.22, 1.85, 0.2), v(-0.22, 1.85, 0.2)],
+        feet: [v(0.11, ANKLE, 0.32), v(-0.11, ANKLE + 0.05, 0.0)],
+        toes: [0.0, 0.5],
+        ..start
+    };
+    let bends = Stance {
+        hips: v(0.0, 0.82, 0.22),
+        lean: [1.3, 1.5, 1.2],
+        hands: [v(0.2, 0.3, on), v(-0.2, 0.3, on)],
+        flat: [0.5; 2],
+        feet: [v(0.11, ANKLE, 0.32), v(-0.11, 0.5, -0.5)],
+        toes: [0.0, 1.8],
+        ..start
+    };
+    let kicks = Stance {
+        hips: v(0.0, 0.82, 0.5),
+        lean: [2.2, 2.3, 1.9],
+        hands: palms,
+        flat: [1.0; 2],
+        feet: [v(0.11, 0.35, 0.2), v(-0.1, 1.5, 0.0)],
+        toes: [1.0, 2.6],
+        knees: [0.1; 2],
+    };
+    let up = Stance {
+        hips: v(0.0, 0.99, on),
+        lean: [PI, PI, 2.8],
+        feet: [v(0.09, 1.86, on), v(-0.09, 1.86, on)],
+        toes: [3.4; 2],
+        ..kicks
+    };
+    vec![
+        (0.0, start),
+        (0.25, lifts),
+        (0.45, reaches),
+        (0.95, bends),
+        (1.3, kicks),
+        (1.8, up),
+    ]
+}

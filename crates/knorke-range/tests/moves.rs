@@ -155,3 +155,30 @@ fn hands_and_feet_meet_a_crate_of_any_height() {
         }
     }
 }
+
+#[test]
+fn a_handstand_keeps_its_hands_on_the_floor_and_ends_upside_down() {
+    let skeleton = skeleton();
+    let keys = moves::handstand();
+    let end = keys[keys.len() - 1].0;
+    let mut last = None::<Vec<Vec3>>;
+    for k in 0..=100 {
+        let time = end * k as f32 / 100.0;
+        let stance = Stance::at(&keys, time);
+        let is = joints(&skeleton, &posed(&skeleton, &stance));
+        for (i, p) in is.iter().enumerate() {
+            assert!(p.y > -0.02, "{time}: joint {i} in the floor, {p:?}");
+            let far = last.as_ref().map_or(0.0, |l| (*p - l[i]).length());
+            assert!(far < 0.14, "{time}: {i} jumps by {far}");
+        }
+        if stance.flat[0] > 0.99 {
+            for hand in HANDS {
+                let on = (0.0..0.08).contains(&is[hand].y);
+                assert!(on, "{time}: a hand at {:?}", is[hand]);
+            }
+        }
+        last = Some(is);
+    }
+    let is = last.unwrap();
+    assert!(is[FEET[0]].y > 1.7 && is[3].y < is[0].y - 0.4, "{is:?}");
+}

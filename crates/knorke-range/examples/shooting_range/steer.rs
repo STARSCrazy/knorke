@@ -63,6 +63,9 @@ pub(crate) struct Steer {
     /// Where in the picture the mouse holds a ball to press into the clothes, as the tangents
     /// of the angles from its middle, to the right and up.
     pub(crate) poke: Option<Vec2>,
+    /// It shall stand on its hands, and how many seconds into the way up it is.
+    pub(crate) flips: bool,
+    flipped: f32,
     /// Looks past its right shoulder, for aiming.
     pub(crate) beside: bool,
     /// What it holds: the middle and half the width.
@@ -101,6 +104,8 @@ impl Steer {
             height: 0.0,
             near: false,
             poke: None,
+            flips: false,
+            flipped: 0.0,
             beside: false,
             holds: None,
             grip: (0.0, [Vec3::default(); 2]),
@@ -202,7 +207,7 @@ impl Steer {
             clip: (MOTIONS.len() + i) as u32,
             rate,
             fade: shown(motion).1,
-            stance: stance([a, b], place, alpha),
+            stance: stance([a, b], place, alpha).or_else(|| self.flip(b, seconds)),
             mood: mood(b),
             reach: self.reach(b, place, seconds),
             aims: self.beside && !self.near && self.poke.is_none(),
@@ -218,6 +223,16 @@ impl Steer {
                 ..Camera::default()
             },
         }
+    }
+
+    /// Up on its hands, or down again: at once if `f` does something else.
+    fn flip(&mut self, f: &Stroller, seconds: f32) -> Option<(Stance, f32)> {
+        self.flips &= f.motion() == Motion::Idle;
+        let keys = moves::handstand();
+        let by = if self.flips { seconds } else { -1.2 * seconds };
+        self.flipped = (self.flipped + by).clamp(0.0, keys[keys.len() - 1].0);
+        let weight = det::min(self.flipped / 0.3, 1.0);
+        (self.flipped > 0.0).then(|| (Stance::at(&keys, self.flipped), weight))
     }
 
     /// Where its hands go: to both sides of what it holds, or one ahead in a throw.

@@ -720,7 +720,8 @@ Zwei Modelle, beide brauchen dieselben Grundlagen:
 | Skinning auf der GPU | erledigt 2026-12-22 | [3D-3 C13](3d/3d-3-gpu-licht.md#c13-figuren) |
 | Schwingende Haare, Kleidung mit Falten | erledigt 2026-12-22 | [Kleidung und Haare](3d/3d-5-shooter.md#kleidung-und-haare-2026-12-22) |
 | Kleidung sticht nirgends mehr durch | erledigt 2026-12-23, Rest offen | `Cloth` trennt feine Haut und grobe Stoffdreiecke nach DAT (17.11), ohne Netz. Durchstechende Fläche rund ein Viertel von vorher, Messwerte in [3D-5](3d/3d-5-shooter.md). Rest: Saum und Bund bei schnellen Bewegungen; dafür im Bild die verdeckte Haut nach innen ziehen. |
-| Kleidung in Extremfällen | offen (Wunsch Manuel 2026-12-23) | Handstand und Gebläse von unten: Rock und Umhang sollen fallen, hochwehen und flattern. Danach das Tempo der Stoffrechnung |
+| Kleidung in Extremfällen | erledigt 2026-12-23 | Handstand und Gebläse von unten, Einzelheiten in [3D-5](3d/3d-5-shooter.md). Stoffrechnung dabei schneller als vor der Hautprüfung |
+| Stoffrechnung auf mehrere Kerne verteilen | offen | Suche und Fadenrechnung laufen auf einem Kern. Über `&impl Parallel` (ADR 0008), wenn mehrere Figuren mit Kleidung zugleich nah sind |
 | Anatomisches Lehrmodell in eigener, neutraler Ansicht | offen (Wunsch Manuel 2026-12-22) | nach der bekleideten Figur; Ebenen einzeln schaltbar; wartet auf die Datei aus dem Projekt Figure |
 | Skalierung in Gelenken, Inverse Kinematik, Animationen zwischen Figuren übertragen | offen | erst bei einem Verbraucher |
 | Skelett-Animation in 2D (Bones für Sprites) | offen | erst bei einem Verbraucher |

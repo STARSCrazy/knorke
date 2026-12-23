@@ -68,7 +68,7 @@ pub(crate) fn show(
 ) {
     let f = &play.figure;
     view.show_play(play, alpha);
-    view.wind = play.air(f.pos + Vec3::new(0.0, 1.0, 0.0)) * 0.6 + steer::gust(f);
+    view.wind = play.air(f.pos + Vec3::new(0.0, 1.0, 0.0)) + steer::gust(f);
     steer.beside = true;
     steer.holds = play.holds();
     // as far back as nothing that stays is in between

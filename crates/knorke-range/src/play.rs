@@ -548,8 +548,14 @@ impl Play {
 
     /// Speed of the air at `at`.
     pub fn air(&self, at: Vec3) -> Vec3 {
-        let wind = if self.state.wind { WIND } else { Vec3::ZERO };
-        wind + seen(blower().velocity_at(phys(at)))
+        // the walls keep some of it off
+        let wind = if self.state.wind {
+            WIND * 0.6
+        } else {
+            Vec3::ZERO
+        };
+        // what carries a person blows harder than the blower's force says
+        wind + seen(blower().velocity_at(phys(at))) * 2.0
     }
 
     /// Where the figure's hands hold something: its middle and half its width.
