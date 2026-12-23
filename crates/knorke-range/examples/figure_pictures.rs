@@ -3,13 +3,12 @@
 //!
 //! `cargo run --release -p knorke-range --features view,sdl-build-static --example figure_pictures -- <asset folder> <folder> [rock|umhang|teile1|teile2] [motion…]`
 //!
-//! A `motion` is one of the library `models/motions.glb` (see `shooting_range/motions.rs`), as
-//! `Crouch_Fwd_Loop`, or of the guard's own file: then there are four pictures of each in place of the usual ones.
+//! A `motion` is one of the standard set (see `knorke_figure::motions`), as
+//! `crouch-walk`, or of the guard's own file: then there are four pictures of each in place of the usual ones.
 //!
 //! `film [n] [from]` gives every frame, or every `n`th from tick `from` on, of a walk through
 //! the yard instead, 60 a second, as `film_0001.png`: walking, running, a jump, ducking,
-//! climbing, a jump down, a blast and shoves from behind. It
-//! needs the second library, `models/motions-2.glb`.
+//! climbing, a jump down, a blast and shoves from behind.
 //!
 //! `film 0 <from> <to>` saves nothing and prints what comes through the loose clothes between
 //! those ticks instead (see `shooting_range/pierce.rs`), and the time a picture takes.
@@ -17,54 +16,44 @@
 //! `spiel <n> <nth> <x> <y> <z> <yaw> <script>` gives `n` pictures of the playground, one every
 //! `nth` tick, with the figure starting there, looking `yaw` degrees from north to the right.
 //! The script is a row of ticks and what to do, as `30w20.1e`: `w` `a` `s` `d` go, `W` run,
+//! `A` `S` `D` go without turning,
 //! `j` jump, `e` hold, `b` ball, `B` bullet, `x` blast, `v` wind, `m` moon, `h` handstand, `k` a ball pressed into its
 //! clothes, `.` nothing.
 //!
 //! With `rock` or `umhang` it gets clothes and long hair of cloth and swinging joints, more
 //! pictures of the walk, a stop and wind, and the time a frame takes.
 //!
-//! `teile1` and `teile2` take the outfits of `shooting_range/wardrobe.rs` in place of the guard.
+//! `teile1` and `teile2` take the outfits of `knorke_figure::wardrobe` in place of the guard.
 //!
 //! Needs a Vulkan device and the packs of `cargo xtask shaders`.
 
-#[path = "shooting_range/dress.rs"]
-mod dress;
-#[path = "shooting_range/model.rs"]
-mod model;
-#[path = "shooting_range/motions.rs"]
-mod motions;
-#[path = "shooting_range/moves.rs"]
-mod moves;
 #[path = "shooting_range/pierce.rs"]
 mod pierce;
 #[path = "shooting_range/playing.rs"]
 mod playing;
-#[allow(dead_code, reason = "keys and sticks are for `stroll`")]
-#[path = "shooting_range/steer.rs"]
-mod steer;
-#[allow(dead_code, reason = "some of it is for `stroll`")]
-#[path = "shooting_range/wardrobe.rs"]
-mod wardrobe;
 
 use std::path::Path;
 use std::time::Instant;
 
 use knorke_assets::{Folder, MISSING, Rig};
 use knorke_exec::Rayon;
+use knorke_figure::model::{self, Model};
+use knorke_figure::steer::{self, Steer};
+use knorke_figure::{dress, motions, wardrobe};
 use knorke_gpu::sys::gpu::{
     SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
 };
 use knorke_gpu::test_support::{half_to_f32, read_texture, texture, vulkan_device_with_packs};
 use knorke_gpu::{CommandBuffer, Gpu, LiveCounter, Texture};
 use knorke_math::{Vec2, Vec3, det, linear_to_srgb};
+use knorke_range::arena;
 use knorke_range::play::{Play, Shot as Thrown, Wish as PlayWish};
 use knorke_range::stroll::{CRATES, Stroll, Wish};
 use knorke_range::view::THREADS;
-use knorke_range::view::{Model, View};
+use knorke_range::view::{View, crate_block};
 use knorke_range::{EYE, Player, Sim};
 use knorke_replay::Simulation;
-use knorke_types::Tick;
-use steer::Steer;
+use knorke_types::{Diagnostic, Tick};
 
 /// Width and height of a picture and of a film.
 const PICTURE: (u32, u32) = (1600, 1600);
@@ -123,6 +112,10 @@ const DRESSED: [Shot; 9] = [
     ("near_hair", Motion::Idle, 1.0, 150.0, 1.0, 1.5),
 ];
 
+fn told(d: Diagnostic) -> String {
+    format!("{}: {}", d.code, d.message)
+}
+
 #[allow(clippy::disallowed_methods)] // a tool: it reports the time a frame takes
 fn main() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
@@ -143,16 +136,18 @@ fn main() -> Result<(), String> {
     let (mesh, notes) = if let Some(n) = parts {
         names.remove(0);
         let pieces = wardrobe::OUTFITS.get(n.wrapping_sub(1));
-        let (mesh, notes) = wardrobe::clothed(&assets, pieces.ok_or("no such outfit")?)?;
+        let (mesh, notes) =
+            wardrobe::clothed(&assets, pieces.ok_or("no such outfit")?).map_err(told)?;
         (mesh, Some(notes))
     } else {
-        let mesh = assets.mesh("models/guard");
+        // without a guard the standard puppet
+        let mesh = match assets.mesh("models/guard") {
+            Err(d) if d.code == MISSING => motions::mannequin(),
+            mesh => mesh,
+        };
         let notes = assets.bytes("models/guard", "json").ok();
-        let notes = notes.map(|n| dress::Notes::read(&n)).transpose()?;
-        (
-            mesh.map_err(|d| format!("{}: {}", d.code, d.message))?,
-            notes,
-        )
+        let notes = notes.map(|n| dress::Notes::read(&n)).transpose();
+        (mesh.map_err(told)?, notes.map_err(told)?)
     };
     for note in &mesh.notes {
         println!("{}: {}", note.code, note.message);
@@ -169,37 +164,18 @@ fn main() -> Result<(), String> {
         vulkan_device_with_packs().ok_or("no Vulkan device or no shader packs")?;
     let counter = LiveCounter::new();
     let gpu = Gpu::new(&device, &counter);
-    let library = match assets.rig("models/motions") {
-        Err(d) if d.code != MISSING => return Err(format!("{}: {}", d.code, d.message)),
-        library => library.ok(),
-    };
-    let library = library
-        .as_ref()
-        .map(|l| motions::Library::new(l, &mesh))
-        .transpose()?;
-    let second = match assets.rig("models/motions-2") {
-        Err(d) if d.code != MISSING => return Err(format!("{}: {}", d.code, d.message)),
-        second => second.ok(),
-    };
-    let second = second
-        .as_ref()
-        .map(|l| motions::Library::new(l, &mesh))
-        .transpose()?;
-    let motion = |name: &str| {
-        let libraries = [&library, &second];
-        libraries.into_iter().flatten().find_map(|l| l.clip(name))
-    };
+    let rig = motions::standard().map_err(told)?;
+    let library = [motions::Library::new(&rig, &mesh).map_err(told)?];
+    let motion = |name: &str| library[0].clip(name);
     let dressed = || -> Result<Model, String> {
-        let mut figure = model::model(&mesh)?;
+        let mut figure = Model::from_mesh(&mesh).map_err(told)?;
         if let Some(notes) = &notes {
-            dress::wear(&mut figure, &mesh, notes)?;
+            dress::wear(&mut figure, &mesh, notes).map_err(told)?;
         } else if let Some(name) = &outfit {
             let outfit = dress::Outfit::named(name).ok_or("clothes: rock or umhang")?;
-            dress::dress(&mut figure, &mesh, outfit)?;
+            dress::dress(&mut figure, &mesh, outfit).map_err(told)?;
         }
-        if let Some(library) = &library {
-            library.teach(&mut figure);
-        }
+        library[0].teach(&mut figure);
         Ok(figure)
     };
     let mut shots = SHOTS.to_vec();
@@ -212,11 +188,8 @@ fn main() -> Result<(), String> {
         let nth = nth.map_err(|_| "film [every nth picture] [from tick]")?;
         let from = names.get(2).map_or(Ok(0), |n| n.parse());
         let from = from.map_err(|_| "film [every nth picture] [from tick] [nah]")?;
-        let (Some(first), Some(second)) = (&library, &second) else {
-            return Err("a film needs both libraries of motions".into());
-        };
         let mut figure = dressed()?;
-        let mut steer = Steer::new(&mut figure, [first, second])?;
+        let mut steer = Steer::new(&mut figure, &library, &[]).map_err(told)?;
         let skin = (nth == 0).then(|| pierce::Skin::new(&figure));
         let view = View::with_figure(gpu, packs, figure).map_err(|d| d.message)?;
         steer.near = names.get(3).is_some_and(|n| n == "nah");
@@ -229,11 +202,8 @@ fn main() -> Result<(), String> {
         let (Some(all), Some(script)) = (all, names.get(7)) else {
             return Err("spiel <n> <nth> <x> <y> <z> <yaw> <script>".into());
         };
-        let (Some(first), Some(second)) = (&library, &second) else {
-            return Err("the playground needs both libraries of motions".into());
-        };
         let mut figure = dressed()?;
-        let steer = Steer::new(&mut figure, [first, second])?;
+        let steer = Steer::new(&mut figure, &library, &[]).map_err(told)?;
         let view = View::with_figure(gpu, packs, figure).map_err(|d| d.message)?;
         let start = [all[2], all[3], all[4], all[5]];
         let counts = [all[0] as u32, all[1] as u32];
@@ -326,6 +296,24 @@ fn main() -> Result<(), String> {
     Ok(())
 }
 
+/// How far back a camera sees between the crates of the yard.
+fn yard_sight(middle: Vec3, back: Vec3, most: f32) -> f32 {
+    let free = |far: f32| {
+        let p = middle + back * far;
+        let solid = |c| {
+            let block = crate_block(c);
+            let near = |v: f32, low: f32, high: f32| (low - 0.15..high + 0.15).contains(&v);
+            near(p.x, block.low.x, block.high.x)
+                && near(p.y, block.low.y, block.high.y)
+                && near(p.z, block.low.z, block.high.z)
+        };
+        p.y > 0.15 && arena::clearance(p) > 0.1 && !CRATES.iter().any(solid)
+    };
+    let steps = (1..=34).map(|k| 0.1 * k as f32);
+    let far = steps.take_while(|&far| far <= most && free(far)).last();
+    far.unwrap_or(0.1)
+}
+
 fn target<'d>(gpu: Gpu<'d>, size: (u32, u32)) -> Texture<'d> {
     texture(
         gpu,
@@ -352,6 +340,7 @@ fn script(t: u32) -> Wish {
     };
     Wish {
         go,
+        face: Vec2::ZERO,
         run: (150..260).contains(&t) || (880..925).contains(&t),
         duck: (330..420).contains(&t),
         jump: matches!(t, 200 | 280 | 530 | 710 | 885 | 2440 | 2640),
@@ -398,11 +387,11 @@ fn film<'d>(
             steer.face(&sim.figure);
         }
         view.wind = steer::gust(&sim.figure);
-        if let Some(text) = steer::exclaims([&before, &sim.figure]) {
+        if let Some(text) = playing::exclaims([&before, &sim.figure]) {
             view.say(0, text);
         }
         let head = view.head(0);
-        let sight = &steer::yard_sight;
+        let sight = &yard_sight;
         view.led = Some(steer.led([&before, &sim.figure], 1.0, 1.0 / 60.0, head, sight));
         if t < ticks.start {
             continue;
@@ -499,14 +488,15 @@ fn play_film<'d>(
         let mut w = PlayWish::default();
         let (ahead, right) = match steps.get(t as usize) {
             Some('w' | 'W') => (1.0, 0.0),
-            Some('s') => (-1.0, 0.0),
-            Some('a') => (0.0, -1.0),
-            Some('d') => (0.0, 1.0),
+            Some('s' | 'S') => (-1.0, 0.0),
+            Some('a' | 'A') => (0.0, -1.0),
+            Some('d' | 'D') => (0.0, 1.0),
             _ => (0.0, 0.0),
         };
         w.walk.go = steer.way(ahead, right);
         match steps.get(t as usize) {
             Some('W') => w.walk.run = true,
+            Some('A' | 'S' | 'D') => w.walk.face = steer.way(1.0, 0.0),
             Some('j') => w.walk.jump = true,
             Some('x') => w.walk.blast = true,
             Some('e') => w.hold = true,
@@ -527,9 +517,7 @@ fn play_film<'d>(
         if w.shot != Thrown::None {
             steer.threw = steer::THROW;
         }
-        w.aim = view
-            .led
-            .map_or(Vec3::default(), |l| steer.aim(&play, &l.camera));
+        w.aim = playing::aim(&view, &steer, &play);
         let before = play.figure;
         let start = Instant::now();
         play.step(Tick(u64::from(t)), &[w]);

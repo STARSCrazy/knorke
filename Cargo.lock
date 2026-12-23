@@ -251,6 +251,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "knorke-figure"
+version = "0.0.1"
+dependencies = [
+ "knorke-animation",
+ "knorke-assets",
+ "knorke-math",
+ "knorke-scene3d",
+ "knorke-types",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "knorke-game"
 version = "0.0.1"
 dependencies = [
@@ -454,6 +467,7 @@ dependencies = [
  "knorke-assets",
  "knorke-collision",
  "knorke-exec",
+ "knorke-figure",
  "knorke-gpu",
  "knorke-host",
  "knorke-input",
@@ -467,8 +481,6 @@ dependencies = [
  "knorke-text",
  "knorke-types",
  "png",
- "serde",
- "serde_json",
 ]
 
 [[package]]

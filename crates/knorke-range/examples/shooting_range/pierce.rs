@@ -2,8 +2,9 @@
 //! nothing of how it works. It takes every triangle as drawn.
 
 use knorke_animation::{Binding, Xform, skin};
+use knorke_figure::model::Model;
 use knorke_math::{Vec3, Vec3Ext, det};
-use knorke_range::view::{Model, View};
+use knorke_range::view::View;
 
 /// How far something may have come through and still count.
 const DEEP: f32 = 0.06;

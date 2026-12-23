@@ -1,13 +1,11 @@
 //! Up from the floor and up a crate, with a figure of sticks.
 
 use knorke_animation::{Around, Joint, Limbs, Limp, Poser, Skeleton, Stance, Tumble, Xform};
+use knorke_figure::moves;
 use knorke_math::{Vec3, det};
 use knorke_range::stroll::{BLAST_TICKS, CLIMB_FROM, Stroll, Wish};
 use knorke_replay::Simulation;
 use knorke_types::Tick;
-
-#[path = "../examples/shooting_range/moves.rs"]
-mod moves;
 
 const FRAME: f32 = 1.0 / 60.0;
 const LIMBS: Limbs = Limbs {

@@ -63,14 +63,14 @@ impl Folder {
     /// Loads `<id>.glb` in the subset `knorke-mesh/1` (ADR 0028; format table at [`Mesh`]). Unknown animation kinds come back as warnings in [`Mesh::notes`].
     pub fn mesh(&self, id: &str) -> Result<Mesh, Diagnostic> {
         let (id, bytes) = self.read(id, "glb")?;
-        mesh::decode(&bytes, id.as_str()).map_err(|e| decode_error(&id, &e))
+        Mesh::from_glb(&bytes, &id)
     }
 
     /// Loads only the skeleton and the motions of `<id>.glb`, for a library of motions: its
     /// demonstration body may be outside the subset of [`Folder::mesh`].
     pub fn rig(&self, id: &str) -> Result<Rig, Diagnostic> {
         let (id, bytes) = self.read(id, "glb")?;
-        mesh::decode_rig(&bytes).map_err(|e| decode_error(&id, &e))
+        Rig::from_glb(&bytes, &id)
     }
 
     /// Raw bytes of `<id>.<ext>`, for formats decoded elsewhere (e.g. fonts, ADR 0025).
@@ -137,6 +137,20 @@ fn missing(id: &AssetId, file: &str) -> Diagnostic {
 
 fn decode_error(id: &AssetId, reason: &str) -> Diagnostic {
     Diagnostic::error(DECODE, format!("asset `{id}`: {reason}"))
+}
+
+impl Mesh {
+    /// Reads a GLB file that is already in memory; `id` names it in messages.
+    pub fn from_glb(bytes: &[u8], id: &AssetId) -> Result<Self, Diagnostic> {
+        mesh::decode(bytes, id.as_str()).map_err(|e| decode_error(id, &e))
+    }
+}
+
+impl Rig {
+    /// As [`Mesh::from_glb`], only the skeleton and the motions (see [`Folder::rig`]).
+    pub fn from_glb(bytes: &[u8], id: &AssetId) -> Result<Self, Diagnostic> {
+        mesh::decode_rig(bytes).map_err(|e| decode_error(id, &e))
+    }
 }
 
 #[cfg(test)]

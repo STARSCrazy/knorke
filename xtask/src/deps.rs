@@ -124,6 +124,20 @@ const RULES: &[Rule] = &[
         through: &[],
         why: "knorke-animation is poses and skinning on knorke-types and knorke-math only; closed dependency list (plan 17.4)",
     },
+    // Plan 17.4: a figure for any game; its body is input for whatever draws the scene.
+    Rule {
+        from: &["knorke-figure"],
+        to: &["knorke-*"],
+        except: &[
+            "knorke-types",
+            "knorke-math",
+            "knorke-animation",
+            "knorke-scene3d",
+            "knorke-assets",
+        ],
+        through: &[],
+        why: "knorke-figure is a figure for any game: simulation on types and math, its body on animation, scene and assets; no GPU, host, exec or game (plan 17.4)",
+    },
     // ADR 0021: the GPU 3D renderer reads the same scene; it shares nothing with the CPU path.
     Rule {
         from: &["knorke-render3d"],

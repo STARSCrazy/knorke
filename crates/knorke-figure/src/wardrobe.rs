@@ -5,10 +5,12 @@ use std::collections::BTreeMap;
 
 use knorke_assets::{Folder, Mesh, MeshPart, Surface};
 use knorke_math::{Vec3, Vec3Ext, det};
+use knorke_types::Diagnostic;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 use crate::dress::{self, Notes};
+use crate::{FIGURE, wrong};
 
 const BODY: &str = "figur/figur";
 /// How far tight clothes stand off what is below them at most: wide trouser legs.
@@ -17,7 +19,7 @@ const LOOSE: f32 = 0.12;
 const BRIEFS: f32 = 0.24;
 
 /// What the figure can put on, below `figur/`.
-pub(crate) const OUTFITS: [&[&str]; 2] = [
+pub const OUTFITS: [&[&str]; 2] = [
     &[
         "kleidung/t_shirt",
         "kleidung/rock_lose",
@@ -79,7 +81,7 @@ fn expect(id: &str, format: &str, known: &str) -> Result<(), String> {
 }
 
 /// Whether the asset folder has a figure in parts.
-pub(crate) fn has_parts(assets: &Folder) -> bool {
+pub fn has_parts(assets: &Folder) -> bool {
     assets.bytes(BODY, "json").is_ok()
 }
 
@@ -116,14 +118,18 @@ fn hits(from: Vec3, way: Vec3, [a, b, c]: &[Vec3; 3]) -> bool {
 }
 
 /// The figure in `pieces`.
-pub(crate) fn clothed(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
+pub fn clothed(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), Diagnostic> {
+    put_on(assets, pieces).map_err(wrong)
+}
+
+fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
     let mut whole = assets.mesh(BODY).map_err(|d| d.message)?;
     let figure: Figure = notes(assets, BODY)?;
     expect(BODY, &figure.format, "knorke-figur/1")?;
     // Measured before anything is hidden. The file's own `colliders` lie on the bones and are
     // thinner than the thighs: they came through the skirt (2026-12-22).
     let mut out = Notes {
-        capsules: dress::measured(&whole)?,
+        capsules: dress::measured(&whole).map_err(|d| d.message)?,
         ..Notes::default()
     };
     let mut rig = whole.rig.take().ok_or("the figure has no skin")?;
@@ -143,7 +149,8 @@ pub(crate) fn clothed(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes),
             return Err(format!("{id}: made for another figure"));
         }
         if made.form != body.form {
-            eprintln!("{id}: made for another shape of this figure");
+            let why = format!("{id}: made for another shape of this figure");
+            whole.notes.push(Diagnostic::warning(FIGURE, why));
         }
         let slots = match piece.slot.as_str() {
             "ganz" => vec!["oben", "unten"],

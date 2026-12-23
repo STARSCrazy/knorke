@@ -2,14 +2,15 @@
 
 use std::path::{Path, PathBuf};
 
-use knorke_assets::{Folder, MISSING};
+use knorke_assets::{Folder, MISSING, Mesh};
+use knorke_figure::dress::{self, Notes};
+use knorke_figure::model::Model;
+use knorke_figure::steer::Steer;
+use knorke_figure::{motions, wardrobe};
 use knorke_gpu::kpak::{dir_source_checksum, repo_source_dirs};
 use knorke_host::ShaderPackSpec;
-use knorke_range::view::{Model, SHADER_PACKS};
+use knorke_range::view::SHADER_PACKS;
 use knorke_types::Diagnostic;
-
-use crate::steer::Steer;
-use crate::{dress, model, motions, wardrobe};
 
 /// The bit of the cloak in `View::laid_off`: the second loose piece of `models/guard`.
 pub(crate) const CLOAK: u32 = 2;
@@ -42,33 +43,39 @@ pub(crate) fn shown(d: Diagnostic) -> String {
     format!("{}: {}", d.code, d.message)
 }
 
-/// The guard from the asset folder, or the built-in one if the folder has none.
-pub(crate) fn figure() -> Result<Model, String> {
-    let assets = assets();
-    match assets.mesh("models/guard") {
-        Ok(mesh) => {
-            for note in &mesh.notes {
-                eprintln!("{}: {}", note.code, note.message);
-            }
-            let model = || {
-                let mut model = model::model(&mesh)?;
-                match assets.bytes("models/guard", "json") {
-                    Ok(notes) => dress::wear(&mut model, &mesh, &dress::Notes::read(&notes)?)?,
-                    Err(d) if d.code == MISSING => {}
-                    Err(d) => return Err(shown(d)),
-                }
-                match assets.rig("models/motions") {
-                    Ok(library) => motions::Library::new(&library, &mesh)?.teach(&mut model),
-                    Err(d) if d.code == MISSING => {}
-                    Err(d) => return Err(shown(d)),
-                }
-                Ok(model)
-            };
-            model().map_err(|e| format!("models/guard: {e}"))
-        }
-        Err(d) if d.code == MISSING => Ok(Model::guard()),
-        Err(d) => Err(shown(d)),
+/// The guard from the asset folder and what its file cannot say, or the standard puppet if the
+/// folder has none.
+fn guard(assets: &Folder) -> Result<(Mesh, Option<Notes>), Diagnostic> {
+    let mesh = match assets.mesh("models/guard") {
+        Ok(mesh) => mesh,
+        Err(d) if d.code == MISSING => return Ok((motions::mannequin()?, None)),
+        Err(d) => return Err(d),
+    };
+    for note in &mesh.notes {
+        eprintln!("{}: {}", note.code, note.message);
     }
+    let notes = match assets.bytes("models/guard", "json") {
+        Ok(notes) => Some(Notes::read(&notes)?),
+        Err(d) if d.code == MISSING => None,
+        Err(d) => return Err(d),
+    };
+    Ok((mesh, notes))
+}
+
+fn model(mesh: &Mesh, notes: Option<&Notes>) -> Result<Model, Diagnostic> {
+    let mut model = Model::from_mesh(mesh)?;
+    if let Some(notes) = notes {
+        dress::wear(&mut model, mesh, notes)?;
+    }
+    Ok(model)
+}
+
+/// The guards of the shooting range.
+pub(crate) fn figure() -> Result<Model, Diagnostic> {
+    let (mesh, notes) = guard(&assets())?;
+    let mut model = model(&mesh, notes.as_ref())?;
+    motions::Library::new(&motions::standard()?, &mesh)?.teach(&mut model);
+    Ok(model)
 }
 
 /// The figures to steer: the guard, then the figure in parts in each of its outfits.
@@ -77,31 +84,20 @@ pub(crate) fn outfits() -> usize {
     1 + if parts { wardrobe::OUTFITS.len() } else { 0 }
 }
 
-/// Figure `n` of [`outfits`] with the motions to steer it.
-pub(crate) fn stroller(n: usize) -> Result<(Model, Steer), String> {
+/// Figure `n` of [`outfits`] with the motions to steer it, and the names of its gestures.
+pub(crate) fn stroller(n: usize) -> Result<(Model, Steer, Vec<String>), Diagnostic> {
     let assets = assets();
     let (mesh, notes) = if n == 0 {
-        let notes = match assets.bytes("models/guard", "json") {
-            Ok(notes) => Some(dress::Notes::read(&notes)?),
-            Err(d) if d.code == MISSING => None,
-            Err(d) => return Err(shown(d)),
-        };
-        (assets.mesh("models/guard").map_err(shown)?, notes)
+        guard(&assets)?
     } else {
         let (mesh, notes) = wardrobe::clothed(&assets, wardrobe::OUTFITS[n - 1])?;
         (mesh, Some(notes))
     };
-    let mut figure = model::model(&mesh)?;
-    if let Some(notes) = &notes {
-        dress::wear(&mut figure, &mesh, notes)?;
-    }
-    let rigs = [
-        assets.rig("models/motions").map_err(shown)?,
-        assets.rig("models/motions-2").map_err(shown)?,
-    ];
-    let [first, second] = &rigs;
-    let first = motions::Library::new(first, &mesh)?;
-    let second = motions::Library::new(second, &mesh)?;
-    let steer = Steer::new(&mut figure, [&first, &second])?;
-    Ok((figure, steer))
+    let mut figure = model(&mesh, notes.as_ref())?;
+    let rig = motions::standard()?;
+    let library = motions::Library::new(&rig, &mesh)?;
+    let gestures: Vec<&str> = library.names().collect();
+    let steer = Steer::new(&mut figure, &[library], &gestures)?;
+    let gestures = gestures.into_iter().map(str::to_owned).collect();
+    Ok((figure, steer, gestures))
 }

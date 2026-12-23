@@ -69,14 +69,14 @@ Spielen und die Werte der Wachen danach einstellen. Danach nach Bedarf: Ton, Lev
 
 ## Eigene Figur aus einer Modell-Datei
 
-Das Fensterprogramm sucht `models/guard.glb` im Asset-Ordner (`KNORKE_RANGE_ASSETS`, sonst `crates/knorke-range/assets`). Fehlt die Datei, bleiben die eingebauten Wachen. Die Datei muss das Format `knorke-mesh/3` einhalten (ADR 0028):
+Das Fensterprogramm sucht `models/guard.glb` im Asset-Ordner (`KNORKE_RANGE_ASSETS`, sonst `crates/knorke-range/assets`). Fehlt die Datei, stehen dort die Puppen aus `knorke-figure`. Die Datei muss das Format `knorke-mesh/3` einhalten (ADR 0028):
 
 - ein Skin; je Teil eine PNG-Textur, eine einfache Farbe oder Farben je Punkt (`COLOR_0`; jedes Dreieck bekommt das Mittel seiner Ecken),
 - etwa 1,8 Einheiten hoch, steht auf dem Boden, schaut nach +z,
 - Animationen mit den Namen `idle`, `walk`, `aim`, `fire`, `dead` (Groß- und Kleinschreibung egal); fehlt eine, bleibt die Wache in der Grundhaltung,
 - optional ein Gelenk `muzzle` an der Mündung, dort blitzt der Schuss.
 
-Die Umrechnung steht in `examples/shooting_range/model.rs`; das Bild nimmt die Figur über `View::with_figure(…, Model)` an und kennt keine Dateien. Was nicht passt, meldet das Programm beim Start mit dem Grund.
+Die Umrechnung steht in `knorke_figure::model`; das Bild nimmt die Figur über `View::with_figure(…, Model)` an und kennt keine Dateien. Was nicht passt, meldet das Programm beim Start mit dem Grund.
 
 Bilder ohne Fenster: `cargo run --release -p knorke-range --features view,sdl-build-static --example figure_pictures -- <Asset-Ordner> <Ordner>` zeigt die Figur im Stehen, Gehen, Zielen und Liegen von mehreren Seiten.
 
@@ -109,13 +109,13 @@ Die Figur aus dem Projekt Figure gibt es auch mit langen Haaren, Rock und Umhang
 
 ### Fertige Bewegungen (2026-12-22)
 
-Neben `models/guard.glb` darf `models/motions.glb` liegen, eine Sammlung von Bewegungen für ein anderes Skelett. `knorke_animation::retarget` überträgt sie beim Laden.
+Die Bewegungen liegen seit 2026-12-23 in `knorke-figure` ([Standardfigur](#standardfigur-2026-12-23)); eigene Dateien `models/motions*.glb` werden nicht mehr gelesen. `knorke_animation::retarget` überträgt sie beim Laden.
 
-- **Quelle:** [Universal Animation Library](https://quaternius.com/packs/universalanimationlibrary.html) von Quaternius, Lizenz CC0 (belegt: `License.txt` im Paket), 46 Bewegungen in der freien Fassung; geladen von [OpenGameArt](https://opengameart.org/content/universal-animation-library), die `.glb` aus dem Ordner `Godot`. Die [zweite Sammlung](https://opengameart.org/content/universal-animation-library-2) (43 Einträge, ebenfalls CC0) nutzt dieselben Knochennamen wie unsere Figur; `motions.rs` kennt beide Benennungen, ausprobiert ist nur die erste. Beide liegen nicht im Repo.
+- **Quelle:** siehe [Standardfigur](#standardfigur-2026-12-23).
 - **Übertragen:** Je Gelenkpaar zählt nur die Drehung gegen die Ruhehaltung. `Aim` gleicht aus, dass die eine Figur mit waagerechten, die andere mit hängenden Armen ruht. Danach wird der Körper je Bild so gehoben, dass der tiefste Fuß so hoch steht wie im Original.
 - **Tempo:** `pace` misst, wie schnell der stehende Fuß im Clip nach hinten gleitet (Gehen 1,0, Joggen 2,9 Einheiten je Sekunde). Danach wählt der Schießstand Gehen oder Laufen und spielt den Clip passend schneller oder langsamer. Beim Laufen ist der Wert eine Näherung, weil auch die Flugphase mitzählt.
-- **Lader:** `Folder::rig` liest nur Skelett und Bewegungen. Die Übungspuppe der Sammlung hat zwei Materialien und wäre für `Folder::mesh` nicht erlaubt.
-- **Ansehen:** `figure_pictures … <Ordner> Walk_Loop Sitting_Idle_Loop` macht vier Bilder je Bewegung.
+- **Lader:** `Folder::rig` und `Rig::from_glb` lesen nur Skelett und Bewegungen.
+- **Ansehen:** `figure_pictures … <Ordner> walk sitting-idle` macht vier Bilder je Bewegung.
 - **Offen:** Zwischen Gehen und Laufen wird überblendet, nicht im Schritt abgestimmt. Die Wache hält beim Zielen noch keine Waffe. Die Schleichhaltung ist schon im Original sehr tief gebeugt.
 
 ### Gesicht und Blick (2026-12-22)
@@ -141,7 +141,7 @@ cargo run --release -p knorke-range --features window,sdl-build-static --example
 ```
 
 - **Simulation** (`knorke_range::stroll`): ein `Wish` je Tick hinein, `Stroller::motion` sagt, was der Körper zeigt. Gehen 1,5, rennen 4,2, geduckt 1,0 Einheiten je Sekunde, Sprung gut 0,5 hoch, Klettern auf Kisten bis 1,3 über den Füßen. Eine Explosion wirft die Figur 3 Einheiten zurück, ein Schubs von hinten (F) knapp eine Einheit nach vorn. Sie liegt und steht wieder auf, nach dem Schubs über die Knie. Snapshot und Replay-Test wie beim Spiel.
-- **Bewegungen:** Beide Sammlungen sind nötig, die zweite als `models/motions-2.glb`. Beim Klettern bewegt die Simulation die Figur, deshalb nimmt `steer.rs` den Weg aus dem Clip heraus.
+- **Bewegungen:** Aus beiden Sammlungen, siehe [Standardfigur](#standardfigur-2026-12-23). Beim Klettern bewegt die Simulation die Figur, deshalb nimmt `steer.rs` den Weg aus dem Clip heraus.
 - **Bild:** `View::led` führt Wache 0 und die Kamera, `View::set_crates` stellt Kisten auf, `View::laid_off` lässt lose Kleidungsstücke weg.
 - **Kisten für Stoff und Haare** (`Around::blocks`): achsenparallele Kästen, Stoff liegt mit Reibung darauf.
 - **Reibung am Boden begrenzt:** Vorher klebte Stoff am Boden fest. Der Rock einer liegenden Figur zog sich beim Aufstehen auf ein Mehrfaches in die Länge.
@@ -169,7 +169,7 @@ cargo run --release -p knorke-range --features window,sdl-build-static --example
   - *Messung* (`cargo bench -p knorke-contract-tests --bench cloth`, 1800 Stoffpunkte über 10 000 Hautpunkten, i7-12700F, Median je Bild): vorher 10,6 ms; jetzt 9,7 ms auf einem Kern, 7,1 bis 7,7 ms auf vier, 6,3 bis 7,5 ms auf acht. Mit einem Faden je Kern waren es 45 ms, während nebenher kompiliert wurde, darum nimmt der Host vier (`view::THREADS`).
   - Ohne Gewinn und wieder entfernt: feinere Suchfächer (2 und 3 cm statt 4) und die Dreiecksprüfung ohne Division.
 - **Umhang und Rock nach der Fachliteratur** (Quellen in Plan 17.11): Der Stoff geht einen Teil von Weg und Drehung der Figur direkt mit (`Fabric::carried`, Umhang 70 %, Rock 50 %), die Luft wirkt mit dem Quadrat der Geschwindigkeit und hebt auch, und der Stoff fällt nicht durch sich selbst (`Fabric::apart`). Der Umhang ist zum Saum hin weiter geschnitten. Vorher drehte er sich beim Rennen und Wenden zum Strick. Kosten: 12,4 → 12,8 ms CPU je Bild (i7-12700F, 2026-12-22, ein Lauf, Streuung ähnlich groß).
-- **Klettern und Aufstehen** (`knorke_animation::{Stance, Poser}`, Abläufe in `examples/shooting_range/moves.rs`): Haltungen aus festen Orten für Hände und Füße statt fertiger Clips. Was in zwei Haltungen gleich steht, bleibt dazwischen still, die Hand rutscht also nicht.
+- **Klettern und Aufstehen** (`knorke_animation::{Stance, Poser}`, Abläufe in `knorke_figure::moves`): Haltungen aus festen Orten für Hände und Füße statt fertiger Clips. Was in zwei Haltungen gleich steht, bleibt dazwischen still, die Hand rutscht also nicht.
   - Drei Arten nach Höhe (`CLIMBS` in `stroll.rs`): bis 0,55 m eine Stufe, bis 0,85 m ein hoher Schritt mit der Hand am Knie, darüber beide Hände an die Kante, hochstützen, erst ein Knie, dann das andere, aufstehen. Ein über die Kante geschwungener Fuß warf den Rock hoch.
   - Aufstehen dauert 2,9 s. Vom Rücken: Beine anziehen, setzen, vorbeugen, Hocke, stehen. Vom Bauch: hochdrücken, Hände und Knie, ein Fuß vor, stehen. Vorbild ist die [Übersicht zum Aufstehen vom Boden](https://pmc.ncbi.nlm.nih.gov/articles/PMC7460168) (junge Erwachsene rund 2,6 s vom Rücken); der Weg vom Bauch ist eigene Herleitung.
   - Der Sturz rollt nicht mehr um die Längsachse (`Tumble::face`), sonst lag die Figur auf dem Bauch und stand wie vom Rücken auf.
@@ -192,3 +192,15 @@ Das Beispiel `stroll` spielt in einem Hof voller Versuche (`knorke_range::play`)
 - **Kosten:** 2,8 ms Physik und 0,9 ms Netze je Tick (`figure_pictures spiel`, ein Lauf auf der Eisrutsche, i7-12700F, Release, 2026-12-23); mit mehreren Läufen nebeneinander bis 4,7 ms.
 - **Ansehen ohne Fenster:** `figure_pictures <Assets> <Ordner> spiel <Bilder> <jedes n-te> <x> <y> <z> <Blickrichtung> <Ablauf>`.
 - **Grenzen:** Es gibt nur eine Art Wasser zugleich, deshalb fehlen Regen und Höhenfeld-Wasser. Die elastischen Versuche des Labors gehören nicht zu `knorke-physics` und fehlen. Schilder haben keine Kollision. Beim Ziehen und Rutschen läuft die Figur ihre normale Bewegung. Ein ruhender Sensor bemerkt einen kinematischen Körper nicht, der hineinversetzt wird und dann still steht; Hineinlaufen wirkt.
+
+### Standardfigur (2026-12-23)
+
+`knorke-figure` ist eine spielbare Figur für jedes Spiel: Steuerung (`stroll`, reine Simulation) und mit dem Feature `body` Körper, Kleidung, Mimik, Kamera und Bewegungen. Abnehmer sind `shooting_range` und `stroll`.
+
+- **Ohne eigene Dateien spielbar:** Dem Baustein liegen eine Puppe (Quaternius, CC0) und 236 Bewegungen bei (`motions::{mannequin, standard}`), zusammen 5,7 MB. Die Bewegungen stammen aus [Mesh2Motion](https://github.com/Mesh2Motion/mesh2motion-app) (CC0, belegt: `LICENSE-CC0.MD`, viele davon von Quaternius), Commit `342da149`. Derselbe Stand dient dem Figuren-Editor; die Dateinamen sind auf beiden Seiten die Kennungen.
+- **Packen:** `tools/unpack.mjs`, dann `tools/pack_motions.py`. Jedes Gelenk liegt höchstens 0,004 rad und 0,4 mm neben der Vorlage. Fassungen mit `-rm` laufen von selbst los und fehlen deshalb.
+- **Seitwärts und rückwärts:** `Wish::face` hält den Blick, während die Figur geht; in `stroll` mit Alt oder solange sie etwas hält.
+- **Eigene Bewegungen:** Ein Spiel gibt `Steer::new` seine eigene `Library` zuerst; die erste mit dem gesuchten Namen gilt. Weitere Bewegungen laufen über `Steer::gesture`; in `stroll` zeigt N sie der Reihe nach.
+- **Noch nicht genutzt:** auf der Stelle drehen (`turn-left-90` …) und kriechen (`crawl`) sind im Satz, die Steuerung kennt sie nicht.
+- **Alte Aufnahmen** des Spielplatzes gelten nicht mehr: Der Abschnitt der Figur heißt jetzt `knorke.figure.stroller`, Fassung 4.
+- **Nachweis:** `crates/knorke-figure/tests/standard.rs`; der Umzug in den Baustein allein ließ 43 Bilder bitgleich, danach haben Stehen und Gehen andere Bewegungen bekommen.

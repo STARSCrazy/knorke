@@ -8,28 +8,18 @@
 //! `seconds` ends the run after that long (for smoke runs). The shader pack comes from
 //! `cargo xtask shaders` (`KNORKE_SHADER_DIR`, else `shaders/` next to the program).
 //!
-//! The guards are the built-in figures of boxes, unless the asset folder (`KNORKE_RANGE_ASSETS`,
+//! The guards are puppets, unless the asset folder (`KNORKE_RANGE_ASSETS`,
 //! else `assets/` in this crate) holds `models/guard.glb`: a skinned mesh in `knorke-mesh/3`
 //! (ADR 0028), about 1.8 units tall, looking along +z, with animations named `idle`, `walk`,
-//! `aim`, `fire`, `dead` and `run` (see `model.rs`). `models/motions.glb` beside it, a library
-//! of motions, gives it better ones (see `motions.rs`).
+//! `aim`, `fire`, `dead` and `run` (see
+//! `knorke_figure::model`). The standard motions of `knorke_figure::motions` go before those.
 //!
 //! The game owns the loop: SDL events → one [`Command`] per tick → [`Sim::step`] →
 //! [`View::draw_into`] the swapchain texture → the host presents. Real time never reaches the
 //! game, only commands per tick do.
 
-#[allow(dead_code, reason = "the trial clothes are for `figure_pictures`")]
-mod dress;
 #[allow(dead_code, reason = "some of it is for `stroll`")]
 mod load;
-mod model;
-mod motions;
-#[allow(dead_code, reason = "for `stroll`")]
-mod moves;
-#[allow(dead_code, reason = "for `stroll`")]
-mod steer;
-#[allow(dead_code, reason = "for `stroll`")]
-mod wardrobe;
 
 use knorke_exec::Rayon;
 use knorke_host::{Host, HostConfig};
@@ -62,8 +52,12 @@ fn main() -> Result<(), String> {
         ..HostConfig::default()
     })
     .map_err(shown)?;
-    let mut view =
-        View::with_figure(host.gpu(), host.shader_packs().clone(), figure()?).map_err(shown)?;
+    let mut view = View::with_figure(
+        host.gpu(),
+        host.shader_packs().clone(),
+        figure().map_err(shown)?,
+    )
+    .map_err(shown)?;
     host.capture_mouse(true).map_err(shown)?;
 
     let pool = Rayon::with_threads(THREADS).map_err(|e| e.to_string())?;

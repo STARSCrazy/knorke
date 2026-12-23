@@ -7,6 +7,8 @@
 #![cfg(feature = "view")]
 
 use knorke_animation::{Binding, Clip, Fabric, Form, Joint, Key, Mood, Track, Xform};
+use knorke_figure::FIGURE;
+use knorke_figure::model::{Loose, Model, ModelPart};
 use knorke_gpu::sys::gpu::{
     SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
 };
@@ -14,7 +16,7 @@ use knorke_gpu::test_support::{half_to_f32, on_each_backend, read_texture, textu
 use knorke_gpu::{CommandBuffer, Gpu, Texture};
 use knorke_math::linear_to_srgb;
 use knorke_math::{Quat, Vec2, Vec3};
-use knorke_range::view::{FIGURE, Loose, Model, ModelPart, View};
+use knorke_range::view::View;
 use knorke_range::{Command, Sim};
 use knorke_render3d::Inspect;
 use knorke_replay::Simulation;

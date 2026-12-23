@@ -1,0 +1,109 @@
+//! A figure without any file: the standard puppet with the standard motions.
+#![cfg(feature = "body")]
+
+use knorke_animation::Skeleton;
+use knorke_figure::model::{MOTIONS, Model};
+use knorke_figure::motions::{Library, mannequin, standard};
+use knorke_figure::steer::Steer;
+use knorke_figure::stroll::{Ground, Motion, Stroller, Wish};
+use knorke_math::{Vec2, Vec3};
+
+#[test]
+fn the_puppet_has_every_motion_and_stands_on_its_feet() {
+    let mesh = mannequin().unwrap();
+    let mut figure = Model::from_mesh(&mesh).unwrap();
+    assert!(figure.limbs.is_some(), "it can climb and fall");
+    let rig = standard().unwrap();
+    let library = [Library::new(&rig, &mesh).unwrap()];
+    let names: Vec<&str> = library[0].names().collect();
+    assert_eq!(names.len(), 236);
+    Steer::new(&mut figure, &library, &names).unwrap();
+    assert_eq!(figure.more.len(), Motion::ALL.len() + names.len());
+
+    let walk = &figure.more[Motion::Walk as usize];
+    let pace = library[0].pace(walk);
+    assert!((0.8..1.3).contains(&pace), "{pace}");
+    let skeleton = Skeleton::new(figure.joints.clone()).unwrap();
+    let foot = |name: &str| {
+        let joints = &mesh.rig.as_ref().unwrap().joints;
+        joints.iter().position(|j| j.name == name).unwrap()
+    };
+    let feet = [foot("ball_l"), foot("ball_r")];
+    for motion in [
+        Motion::Idle,
+        Motion::Walk,
+        Motion::Back,
+        Motion::Left,
+        Motion::DuckWalk,
+    ] {
+        let clip = &figure.more[motion as usize];
+        for k in 0..20 {
+            let mut pose = Vec::new();
+            skeleton.rest_pose(&mut pose);
+            clip.sample(clip.duration * k as f32 / 20.0, &mut pose);
+            skeleton.palette(&mut pose);
+            let low = feet.map(|f| pose[f].apply(skeleton.rest(f as u16).translation).y);
+            assert!(low.iter().any(|&y| y < 0.06), "{motion:?} {k}: {low:?}");
+        }
+    }
+}
+
+#[test]
+fn a_gesture_ends_by_itself_and_when_it_goes() {
+    let mesh = mannequin().unwrap();
+    let mut figure = Model::from_mesh(&mesh).unwrap();
+    let rig = standard().unwrap();
+    let library = [Library::new(&rig, &mesh).unwrap()];
+    let mut steer = Steer::new(&mut figure, &library, &["yes", "dance-simple"]).unwrap();
+    let still = Stroller::at(Vec3::default(), 0.0);
+    let shown = |steer: &mut Steer, f: &Stroller, seconds| {
+        let led = steer.led([f, f], 1.0, seconds, None, &|_, _, most| most);
+        led.clip as usize - MOTIONS.len()
+    };
+    assert_eq!(shown(&mut steer, &still, 0.1), Motion::Idle as usize);
+    steer.gesture(0);
+    assert_eq!(shown(&mut steer, &still, 0.1), Motion::ALL.len());
+    assert_eq!(shown(&mut steer, &still, 60.0), Motion::Idle as usize);
+    steer.gesture(1);
+    let dance = Motion::ALL.len() + 1;
+    assert_eq!(shown(&mut steer, &still, 60.0), dance, "goes round");
+    let mut goes = still;
+    goes.speed.x = 1.5;
+    assert_eq!(shown(&mut steer, &goes, 0.1), Motion::Walk as usize);
+    assert_eq!(shown(&mut steer, &still, 0.1), Motion::Idle as usize);
+}
+
+#[test]
+fn it_walks_sideways_and_backwards_without_turning() {
+    struct Floor;
+    impl Ground for Floor {
+        fn height(&self, _: Vec3) -> f32 {
+            0.0
+        }
+        fn slide(&self, pos: Vec3, step: Vec2) -> Vec2 {
+            Vec2::new(pos.x, pos.z) + step
+        }
+        fn climb(&self, _: Vec3, _: f32) -> Option<(Vec3, Vec3)> {
+            None
+        }
+    }
+    // looking along +z its left is +x
+    for (go, motion) in [
+        (Vec2::new(0.0, 1.0), Motion::Walk),
+        (Vec2::new(0.0, -1.0), Motion::Back),
+        (Vec2::new(1.0, 0.0), Motion::Left),
+        (Vec2::new(-1.0, 0.0), Motion::Right),
+    ] {
+        let mut f = Stroller::at(Vec3::default(), 0.0);
+        let wish = Wish {
+            go,
+            face: Vec2::new(0.0, 1.0),
+            ..Wish::default()
+        };
+        for _ in 0..60 {
+            f.apply(&wish, &Floor);
+        }
+        assert_eq!(f.motion(), motion);
+        assert!(f.yaw.abs() < 1e-3 && Vec2::new(f.pos.x, f.pos.z).dot(go) > 0.8);
+    }
+}

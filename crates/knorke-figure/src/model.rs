@@ -1,20 +1,86 @@
-//! A guard from a mesh file: turns what `knorke-assets` reads (`knorke-mesh/3`, ADR 0028) into
-//! the [`Model`] the view draws.
+//! A figure's body as plain data, and how to read one from what `knorke-assets` reads
+//! (`knorke-mesh/3`, ADR 0028).
 //!
 //! The file needs a skin. Its animations are taken by name ([`MOTIONS`], any case); one that
-//! is missing leaves the guard in its rest pose. A joint named `muzzle` marks the mouth of
+//! is missing leaves the figure in its rest pose. A joint named `muzzle` marks the mouth of
 //! the gun. Every part hangs on the skeleton and has a texture, one plain colour or a colour
 //! per vertex; of the last each triangle keeps the mean of its corners. Parts called `body`,
 //! `hair` and `eyes` (or `koerper`, `haare`, `augen`) take the light as such.
 
-use knorke_animation::{Binding, Clip, Form, Joint, Key, Limbs, Look, Track, Xform};
+use knorke_animation::{
+    Binding, Capsule, Chain, Clip, Fabric, Form, Joint, Key, Limbs, Look, Track, Xform,
+};
 use knorke_assets::{Mesh, MeshShape, Rig, RigClip, RigJoint, RigKey, RigTrack, Surface};
 use knorke_math::{LinearRgba, Vec3, det};
-use knorke_range::view::{MOTIONS, Model, ModelPart};
 use knorke_scene3d::textures::{Finish, Surface as Finished};
 use knorke_scene3d::{Texture, Vertex};
-use knorke_types::{splitmix64, unit_f32};
+use knorke_types::{Diagnostic, splitmix64, unit_f32};
 use std::f32::consts::TAU;
+
+use crate::wrong;
+
+/// The motions a figure without a player shows, in the order of [`Model::clips`].
+pub const MOTIONS: [&str; 6] = ["idle", "walk", "aim", "fire", "dead", "run"];
+
+/// A figure's body and motions as plain data. It stands on the floor at the origin of its own
+/// space, is about 1.8 units tall and looks along +z.
+pub struct Model {
+    /// The skeleton, parents before children.
+    pub joints: Vec<Joint>,
+    /// One clip per entry of [`MOTIONS`]; without one the figure holds its rest pose.
+    pub clips: [Option<Clip>; 6],
+    /// More motions for [`Led`](crate::steer::Led), numbered on from [`MOTIONS`].
+    pub more: Vec<Clip>,
+    /// Units a second a figure goes in `walk` and in `run` ([`knorke_animation::pace`]); the
+    /// clip plays as much faster or slower as the figure goes. 0: as it is, and never `run`.
+    pub paces: [f32; 2],
+    /// What is drawn.
+    pub parts: Vec<ModelPart>,
+    /// The joint at the mouth of the gun, where a shot flashes; `None` for a fixed place.
+    pub muzzle: Option<u16>,
+    /// Joints that swing by themselves: hair, straps.
+    pub chains: Vec<Chain>,
+    /// The body as chains and clothes feel it.
+    pub capsules: Vec<Capsule>,
+    /// The joints that turn to what is interesting; `None`: it only looks where the clip does.
+    pub look: Option<Look>,
+    /// The joints it falls over with; `None`: only as the clips do.
+    pub limbs: Option<Limbs>,
+}
+
+/// One part of a [`Model`] with its own texture.
+pub struct ModelPart {
+    /// Triangles in the rest pose, three vertices each, clockwise seen from outside.
+    pub vertices: Vec<Vertex>,
+    /// Shades it round: one outward unit normal per vertex. Empty: flat faces.
+    pub normals: Vec<Vec3>,
+    /// The joints each vertex hangs on.
+    pub bindings: Vec<Binding>,
+    /// Its colours.
+    pub texture: Texture,
+    /// How it takes the light; `None`: matte.
+    pub surface: Option<Finished>,
+    /// How loose clothes hang; `None` for the body and what sits on it as a second skin.
+    pub loose: Option<Loose>,
+    /// The forms of [`FACE`] it can take on, by vertex; needs `normals`. Empty: a stiff face.
+    pub forms: Vec<Form>,
+}
+
+/// Loose clothes, see [`Garment`].
+pub struct Loose {
+    /// Per vertex how far it may leave the body.
+    pub freedom: Vec<f32>,
+    /// What it is made of.
+    pub fabric: Fabric,
+    /// Per vertex where it is in the shape the cloth is cut from (see [`Garment::with_cut`]);
+    /// empty: as modelled.
+    pub cut: Vec<Vec3>,
+    /// Per vertex how much further it may sink towards the body ([`Garment::with_sag`]);
+    /// empty: not at all.
+    pub sag: Vec<f32>,
+    /// Joints of the limbs that lie on it ([`Garment::with_outer`]): the arms on a skirt.
+    pub outer: Vec<u16>,
+}
 
 /// Texels a row of the texture made from vertex colours.
 const COLOR_ROW: usize = 64;
@@ -28,7 +94,7 @@ pub(crate) fn joints_of(rig: &Rig) -> Vec<Joint> {
 }
 
 /// A clip that ends in its last pose.
-pub(crate) fn clip_of(clip: &RigClip) -> Clip {
+pub fn clip_of(clip: &RigClip) -> Clip {
     let key = |k: &RigKey| Key {
         time: k.time,
         xform: Xform::from_parts(k.translation, k.rotation),
@@ -101,8 +167,14 @@ fn comb(vertices: &mut [Vertex]) {
     }
 }
 
-/// The guard in `mesh`, or what keeps the file from being one.
-pub(crate) fn model(mesh: &Mesh) -> Result<Model, String> {
+impl Model {
+    /// The figure in `mesh`, or what keeps the file from being one.
+    pub fn from_mesh(mesh: &Mesh) -> Result<Self, Diagnostic> {
+        read(mesh).map_err(wrong)
+    }
+}
+
+fn read(mesh: &Mesh) -> Result<Model, String> {
     let rig = mesh.rig.as_ref().ok_or("the file has no skin")?;
     let joints = joints_of(rig);
     let mut clips = MOTIONS.map(|name| {

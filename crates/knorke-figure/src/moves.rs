@@ -5,9 +5,11 @@
 
 use knorke_animation::Stance;
 use knorke_math::Vec3;
-use knorke_range::stroll::{CLIMB, CLIMB_FROM};
 
-type Keys = Vec<(f32, Stance)>;
+use crate::stroll::{CLIMB, CLIMB_FROM};
+
+/// Postures and the seconds at which it is in them.
+pub type Keys = Vec<(f32, Stance)>;
 
 /// Height of an ankle and of a wrist over what they are on.
 const ANKLE: f32 = 0.08;
@@ -32,7 +34,7 @@ fn stands(y: f32, z: f32) -> Stance {
 }
 
 /// Up a crate `h` high whose side is [`CLIMB_FROM`] ahead, to [`CLIMB`] ahead.
-pub(crate) fn climb(h: f32) -> Keys {
+pub fn climb(h: f32) -> Keys {
     let (edge, end) = (CLIMB_FROM, CLIMB);
     let start = stands(0.0, 0.0);
     let done = stands(h, end);
@@ -222,7 +224,7 @@ pub(crate) fn climb(h: f32) -> Keys {
 }
 
 /// Up from its back: draws up its legs, sits, leans over its feet, squats, stands.
-pub(crate) fn from_back() -> Keys {
+pub fn from_back() -> Keys {
     let done = stands(0.0, 0.0);
     let lies = Stance {
         hips: v(0.0, 0.13, -0.45),
@@ -284,7 +286,7 @@ pub(crate) fn from_back() -> Keys {
 }
 
 /// Up from its front: pushes up, onto its knees, a foot ahead, stands.
-pub(crate) fn from_front() -> Keys {
+pub fn from_front() -> Keys {
     let done = stands(0.0, 0.0);
     let palms = [v(0.27, WRIST, 0.02), v(-0.27, WRIST, 0.02)];
     let lies = Stance {
@@ -351,7 +353,7 @@ pub(crate) fn from_front() -> Keys {
 }
 
 /// From standing up on its hands, half a step ahead; backwards down again.
-pub(crate) fn handstand() -> Keys {
+pub fn handstand() -> Keys {
     use core::f32::consts::PI;
     let start = stands(0.0, 0.0);
     let on = 0.85;

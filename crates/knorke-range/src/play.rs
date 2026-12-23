@@ -384,7 +384,7 @@ impl Default for Play {
 impl Play {
     /// Everything in its place and the figure before the crates.
     pub fn new() -> Self {
-        let figure = Stroller::at_the_start();
+        let figure = stroll::at_the_start();
         let (at, _) = stands(figure.pos, figure.yaw, false);
         let desc = BodyDesc::kinematic(capsule())
             .at(at)

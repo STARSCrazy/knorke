@@ -10,7 +10,7 @@
 
 use std::io::Cursor;
 
-use knorke_animation::{Animator, Ball, Block, Interest, Limp, Mood, Stance, Xform};
+use knorke_animation::{Ball, Block, Interest, Mood, Xform};
 use knorke_gpu::kpak::ShaderPacks;
 use knorke_gpu::sys::gpu::{
     SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, SDL_GPU_TEXTUREUSAGE_SAMPLER, SDL_GPUTextureUsageFlags,
@@ -38,11 +38,12 @@ use crate::{
     TICKS_PER_SECOND, World,
 };
 
-mod figure;
+mod guard;
 mod play;
 
-use figure::Shape;
-pub use figure::{FIGURE, Loose, MOTIONS, Model, ModelPart};
+use knorke_figure::body;
+use knorke_figure::model::Model;
+pub use knorke_figure::steer::Led;
 
 /// The shader packs the view needs.
 pub use knorke_render3d::SHADER_PACKS;
@@ -364,38 +365,9 @@ fn block_faces(block: &Block, out: &mut Vec<Vertex>) {
     quad(out, low + y, z, x, all);
 }
 
-/// Guard 0 as the host moves it, in place of what the game says; see [`View::led`].
-#[derive(Clone, Copy, Debug)]
-pub struct Led {
-    /// Where it is.
-    pub place: Xform,
-    /// The motion it shows: one of [`MOTIONS`], or on from there one of [`Model::more`].
-    pub clip: u32,
-    /// How much faster than made that plays.
-    pub rate: f32,
-    /// Seconds to fade into it.
-    pub fade: f32,
-    /// A posture in place of that motion and how much of it, 0 to 1; needs [`Model::limbs`].
-    pub stance: Option<(Stance, f32)>,
-    /// Where it holds something, as places of its own (see [`Stance`]): left hand, right hand
-    /// and how much of the way they go there, 0 to 1; needs [`Model::limbs`].
-    pub reach: Option<[(Vec3, f32); 2]>,
-    /// A dot in the middle of the picture shows what it throws at.
-    pub aims: bool,
-    /// What its face shows; `None` leaves it to [`View::feel`] and what happens.
-    pub mood: Option<Mood>,
-    /// It falls by itself; needs [`Model::limbs`].
-    pub limp: Option<Limp>,
-    /// Where the picture is taken from.
-    pub camera: Camera,
-}
-
 /// What the picture remembers of one guard between two frames.
 struct Puppet {
-    /// One mesh per part of the figure.
-    meshes: Vec<Handle<Mesh>>,
-    wear: figure::Wear,
-    animator: Animator,
+    actor: body::Actor,
     /// Where it stood in the last picture and the `now` it last moved at.
     pos: Vec2,
     moved: f32,
@@ -478,7 +450,7 @@ pub struct View<'d> {
     stations: Option<play::Stations>,
     /// Texture ids: masonry, slab, rings, hole, glow, planks.
     textures: [i32; 6],
-    figure: figure::Figure,
+    figure: body::Figure,
     guards: [Puppet; GUARD_STARTS.len()],
     /// The `now` of the last picture.
     drawn: f32,
@@ -526,11 +498,11 @@ pub struct View<'d> {
 impl<'d> View<'d> {
     /// Builds the yard with the built-in guards.
     pub fn new(gpu: Gpu<'d>, packs: ShaderPacks) -> Result<Self, Diagnostic> {
-        Self::with_figure(gpu, packs, Model::guard())
+        Self::with_figure(gpu, packs, guard::model())
     }
 
     /// Builds the yard: cooks its models into virtual geometry and uploads the first level.
-    /// The guards get the body and the motions of `figure`; fails with [`FIGURE`] if its
+    /// The guards get the body and the motions of `figure`; fails with [`FIGURE`](knorke_figure::FIGURE) if its
     /// parts do not fit its joints.
     pub fn with_figure(
         gpu: Gpu<'d>,
@@ -541,7 +513,7 @@ impl<'d> View<'d> {
         let mut scene = Scene3d::new();
         let textures =
             [masonry(), slab(), rings(), hole(), glow(), planks()].map(|t| scene.textures.add(t));
-        let figure = figure::Figure::new(figure, &mut scene)?;
+        let figure = body::Figure::new(figure, &mut scene)?;
         let gloss = |roughness| {
             Some(Surface {
                 roughness,
@@ -581,11 +553,10 @@ impl<'d> View<'d> {
         scene.textures.set_surface(pearl, gloss(0.35));
         let pearl = (scene.meshes.insert(Mesh::default()), pearl);
         let guards = GUARD_STARTS.map(|pos| Puppet {
-            meshes: figure.meshes(&mut scene),
-            wear: figure.wear(Seed(
-                u64::from(pos.x.to_bits()) << 32 | u64::from(pos.y.to_bits()),
-            )),
-            animator: Animator::default(),
+            actor: figure.actor(
+                Seed(u64::from(pos.x.to_bits()) << 32 | u64::from(pos.y.to_bits())),
+                &mut scene,
+            ),
             pos,
             moved: f32::MIN,
             speed: 0.0,
@@ -692,7 +663,7 @@ impl<'d> View<'d> {
 
     /// Guard `i` moves its lips to a German `text`; returns the seconds it takes.
     pub fn say(&mut self, i: usize, text: &str) -> f32 {
-        self.guards[i].wear.face.say(text)
+        self.guards[i].actor.face.say(text)
     }
 
     /// Where guard `i` had its head in the last picture; needs [`Model::limbs`].
@@ -708,7 +679,7 @@ impl<'d> View<'d> {
     /// The triangles of each loose piece of clothing of guard `i` in the last picture, three
     /// corners each.
     pub fn worn(&self, i: usize) -> impl Iterator<Item = impl Iterator<Item = Vec3>> {
-        self.figure.worn(&self.guards[i].wear)
+        self.figure.worn(&self.guards[i].actor)
     }
 
     /// Guard `i` shows `mood`; `None` leaves it to what happens in the game.
@@ -960,21 +931,21 @@ impl<'d> View<'d> {
             let walking = (0.0..2.5).contains(&(now - puppet.moved));
             let mut rate = 1.0;
             let (clip, fade) = if g.health <= 0 {
-                (figure::DEAD, 0.05)
+                (body::DEAD, 0.05)
             } else if since(g.fired) < 0.3 * TICKS_PER_SECOND as f32 {
-                (figure::FIRE, 0.04)
+                (body::FIRE, 0.04)
             } else if walking {
                 let (gait, faster) = self.figure.gait(puppet.speed);
                 rate = faster;
                 (gait, 0.2)
             } else if g.awake {
-                (figure::AIM, 0.25)
+                (body::AIM, 0.25)
             } else {
-                (figure::IDLE, 0.3)
+                (body::IDLE, 0.3)
             };
             let (clip, fade, rate) = led.map_or((clip, fade, rate), |l| (l.clip, l.fade, l.rate));
-            puppet.animator.play(clip, fade);
-            puppet.animator.advance(seconds, rate);
+            puppet.actor.animator.play(clip, fade);
+            puppet.actor.animator.advance(seconds, rate);
             if g.awake && g.health > 0 {
                 let to = world.player.pos - g.pos;
                 puppet.yaw = det::atan2(to.x, to.y);
@@ -1014,7 +985,7 @@ impl<'d> View<'d> {
             };
             self.near.clear();
             self.near.extend(self.blocks.iter().filter(near));
-            let moment = figure::Moment {
+            let moment = body::Moment {
                 place,
                 seconds,
                 wind: self.wind,
@@ -1029,9 +1000,10 @@ impl<'d> View<'d> {
                 limp: led.and_then(|l| l.limp),
                 interests: &self.interests,
             };
-            puppet.muzzle = (self.figure).pose(pool, &puppet.animator, &mut puppet.wear, &moment);
+            let muzzle = (self.figure).pose(pool, &mut puppet.actor, &moment);
+            puppet.muzzle = muzzle.unwrap_or_else(|| place.apply(guard::MUZZLE));
             puppet.head = self.figure.head();
-            if let Some(ball) = puppet.wear.poke {
+            if let Some(ball) = puppet.actor.poke {
                 let mesh = self.scene.meshes.get_mut(self.pearl.0).expect("pearl");
                 mesh.set_round(play::globe(ball.at[1], ball.radius));
                 self.list
@@ -1039,26 +1011,8 @@ impl<'d> View<'d> {
             }
             // Bright for a moment when hit.
             let light = if since(g.hit) < 5.0 { 3.0 } else { 1.0 };
-            let mut loose = 0;
-            for (i, part) in self.figure.parts().iter().enumerate() {
-                if matches!(part.shape, Shape::Cloth(..)) {
-                    loose += 1;
-                    if self.laid_off >> (loose - 1) & 1 != 0 {
-                        continue;
-                    }
-                }
-                if part.stiff.is_some_and(|stiff| stiff != moment.stiff) {
-                    continue;
-                }
-                let handle = puppet.meshes[i];
-                let mesh = self.scene.meshes.get_mut(handle).expect("guard");
-                self.figure.show(i, &puppet.wear, mesh);
-                self.list.push(DrawItem::Mesh(
-                    handle,
-                    // cloth shows its lining
-                    MeshDraw::new(part.texture, light, !matches!(part.shape, Shape::Cloth(..))),
-                ));
-            }
+            let how = (moment.stiff, light, self.laid_off);
+            (self.figure).draw(&puppet.actor, how, &mut self.scene, &mut self.list);
         }
         let glowing = |position, size, color: u32, alpha, texture| {
             DrawItem::Particle(Particle {

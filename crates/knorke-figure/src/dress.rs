@@ -7,8 +7,11 @@ use std::collections::BTreeMap;
 use knorke_animation::{Binding, Capsule, Chain, Fabric, Joint, Xform};
 use knorke_assets::Mesh;
 use knorke_math::{Quat, Vec3, Vec3Ext, det};
-use knorke_range::view::{Loose, Model, ModelPart};
 use knorke_scene3d::{Texture, Vertex};
+use knorke_types::Diagnostic;
+
+use crate::model::{Loose, Model, ModelPart};
+use crate::wrong;
 
 const TAU: f32 = core::f32::consts::TAU;
 /// How hair swings.
@@ -23,7 +26,7 @@ const DOWN: Vec3 = Vec3::new(0.0, -1.0, 0.0);
 
 /// What to put on, with long hair in any case.
 #[derive(Clone, Copy, PartialEq)]
-pub(crate) enum Outfit {
+pub enum Outfit {
     /// A loose shirt and a wide skirt.
     Skirt,
     /// Tight all over, and a cloak.
@@ -32,7 +35,7 @@ pub(crate) enum Outfit {
 
 impl Outfit {
     /// By its name on the command line.
-    pub(crate) fn named(name: &str) -> Option<Self> {
+    pub fn named(name: &str) -> Option<Self> {
         match name {
             "rock" => Some(Self::Skirt),
             "umhang" => Some(Self::Cloak),
@@ -571,19 +574,20 @@ fn hair(t: &Tailor, model: &mut Model) -> Result<ModelPart, String> {
 
 /// What a figure file cannot say about its clothes: `<name>.json` beside `<name>.glb`.
 #[derive(Default, serde::Deserialize)]
-pub(crate) struct Notes {
+pub struct Notes {
     /// Per part the points sewn to the body.
-    pub(crate) pinned: BTreeMap<String, Vec<u32>>,
+    pub pinned: BTreeMap<String, Vec<u32>>,
     /// Per part its rows of joints.
-    pub(crate) chains: BTreeMap<String, Vec<Vec<String>>>,
+    pub chains: BTreeMap<String, Vec<Vec<String>>>,
     /// The body for cloth and hair; measured on what shows of it if there are none.
     #[serde(skip)]
-    pub(crate) capsules: Vec<Capsule>,
+    pub capsules: Vec<Capsule>,
 }
 
 impl Notes {
-    pub(crate) fn read(json: &[u8]) -> Result<Self, String> {
-        serde_json::from_slice(json).map_err(|e| e.to_string())
+    /// Reads them.
+    pub fn read(json: &[u8]) -> Result<Self, Diagnostic> {
+        serde_json::from_slice(json).map_err(|e| wrong(e.to_string()))
     }
 }
 
@@ -598,13 +602,19 @@ fn wide(vertices: &[Vertex], axis: Vec3, low: f32, high: f32) -> Vec<Vec3> {
 }
 
 /// The body of the figure in `mesh` as capsules.
-pub(crate) fn measured(mesh: &Mesh) -> Result<Vec<Capsule>, String> {
-    Tailor::new(&crate::model::model(mesh)?, mesh)?.capsules()
+pub fn measured(mesh: &Mesh) -> Result<Vec<Capsule>, Diagnostic> {
+    let model = Model::from_mesh(mesh)?;
+    let tailor = Tailor::new(&model, mesh);
+    tailor.and_then(|t| t.capsules()).map_err(wrong)
 }
 
 /// Lets the parts `Rock`, `Umhang` and `Haare` of `model` move by themselves, as `notes` says:
 /// the first two as cloth, the hair on its chains.
-pub(crate) fn wear(model: &mut Model, mesh: &Mesh, notes: &Notes) -> Result<(), String> {
+pub fn wear(model: &mut Model, mesh: &Mesh, notes: &Notes) -> Result<(), Diagnostic> {
+    hang(model, mesh, notes).map_err(wrong)
+}
+
+fn hang(model: &mut Model, mesh: &Mesh, notes: &Notes) -> Result<(), String> {
     let t = Tailor::new(model, mesh)?;
     model.capsules = if notes.capsules.is_empty() {
         t.capsules()?
@@ -617,7 +627,7 @@ pub(crate) fn wear(model: &mut Model, mesh: &Mesh, notes: &Notes) -> Result<(), 
             continue;
         }
         let pinned = notes.pinned.get(&from.name).ok_or("nothing pinned")?;
-        // the corners in the order of `model::model`
+        // the corners in the order of `Model::from_mesh`
         let corners = from.indices.as_chunks::<3>().0.iter();
         let corners = corners.flat_map(|&[a, b, c]| [a, c, b]);
         let held: Vec<bool> = corners.map(|i| pinned.contains(&i)).collect();
@@ -665,7 +675,11 @@ pub(crate) fn wear(model: &mut Model, mesh: &Mesh, notes: &Notes) -> Result<(), 
 }
 
 /// Dresses `model`, which was read from `mesh`.
-pub(crate) fn dress(model: &mut Model, mesh: &Mesh, outfit: Outfit) -> Result<(), String> {
+pub fn dress(model: &mut Model, mesh: &Mesh, outfit: Outfit) -> Result<(), Diagnostic> {
+    sew(model, mesh, outfit).map_err(wrong)
+}
+
+fn sew(model: &mut Model, mesh: &Mesh, outfit: Outfit) -> Result<(), String> {
     let t = Tailor::new(model, mesh)?;
     model.capsules = t.capsules()?;
 

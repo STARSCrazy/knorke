@@ -53,6 +53,7 @@ impl Scancode {
     pub const UP: Self = Self(82);
     pub const LCTRL: Self = Self(224);
     pub const LSHIFT: Self = Self(225);
+    pub const LALT: Self = Self(226);
     /// Scancodes at or above this are ignored (SDL's `SDL_SCANCODE_COUNT`).
     pub const COUNT: u16 = 512;
 }

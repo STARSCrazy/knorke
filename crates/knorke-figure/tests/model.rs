@@ -1,9 +1,6 @@
-//! A guard from a mesh file: what `knorke-assets` reads becomes the model the view draws. The
-//! glue belongs to the window program; this test takes it from there.
-#![cfg(feature = "view")]
+//! A guard from a mesh file: what `knorke-assets` reads becomes the model the view draws.
 
-#[path = "../examples/shooting_range/model.rs"]
-mod model;
+use knorke_figure::model::Model;
 
 use knorke_assets::{
     Image, Mesh, MeshPart, Rig, RigClip, RigJoint, RigKey, RigTrack, Skin, Surface,
@@ -63,7 +60,7 @@ fn mesh() -> Mesh {
 
 #[test]
 fn a_skinned_mesh_becomes_a_guard() {
-    let m = model::model(&mesh()).unwrap();
+    let m = Model::from_mesh(&mesh()).unwrap();
     assert_eq!(m.joints.len(), 2);
     assert_eq!(m.joints[1].parent, Some(0));
     assert_eq!(m.muzzle, Some(1));
@@ -96,14 +93,14 @@ fn what_is_no_guard_says_why() {
     let why = |change: fn(&mut Mesh)| {
         let mut m = mesh();
         change(&mut m);
-        model::model(&m).err().expect("no guard")
+        Model::from_mesh(&m).err().expect("no guard")
     };
-    assert!(why(|m| m.rig = None).contains("skin"));
-    assert!(why(|m| m.parts[0].skin = None).contains("`body`"));
+    assert!(why(|m| m.rig = None).message.contains("skin"));
+    assert!(why(|m| m.parts[0].skin = None).message.contains("`body`"));
     // One plain colour is fine.
     let mut plain = mesh();
     plain.parts[0].surface = Surface::Plain;
-    assert!(model::model(&plain).is_ok());
+    assert!(Model::from_mesh(&plain).is_ok());
 }
 
 #[test]
@@ -112,7 +109,7 @@ fn vertex_colours_become_a_texel_per_triangle() {
     m.parts[0].indices = vec![0, 1, 2, 0, 0, 0];
     let red = [1.0, 0.0, 0.0, 1.0];
     m.parts[0].surface = Surface::Colors(vec![red, [0.0, 0.0, 0.0, 1.0], red]);
-    let m = model::model(&m).unwrap();
+    let m = Model::from_mesh(&m).unwrap();
     let part = &m.parts[0];
     let at = |i: usize| {
         let (w, h) = (part.texture.width as f32, part.texture.height as f32);

@@ -3,14 +3,13 @@
 
 use knorke_animation::{Clip, Key, Limp, Mood, Skeleton, Stance, Xform};
 use knorke_math::{Quat, Vec2, Vec3, Vec3Ext, det};
-use knorke_range::arena;
-use knorke_range::play::Play;
-use knorke_range::stroll::{Act, BLAST_TICKS, CRATES, Motion, Stroller};
-use knorke_range::view::{Led, MOTIONS, Model, crate_block};
 use knorke_scene3d::Camera;
+use knorke_types::Diagnostic;
 
+use crate::model::{MOTIONS, Model};
 use crate::motions::Library;
-use crate::moves;
+use crate::stroll::{Act, BLAST_TICKS, Motion, Stroller};
+use crate::{moves, wrong};
 
 const UP: Vec3 = Vec3::new(0.0, 1.0, 0.0);
 /// Seconds of a jump's run-up that are left out, or it answers late.
@@ -20,7 +19,7 @@ const CAMERA: [f32; 2] = [3.4, 1.0];
 /// How far beside it and how high above its feet that is for aiming.
 const BESIDE: [f32; 2] = [0.5, 1.35];
 /// Seconds the arm of a throw stays ahead.
-pub(crate) const THROW: f32 = 0.35;
+pub const THROW: f32 = 0.35;
 /// How far away it is when it looks at the face, and how high that is above the head's joint.
 const NEAR: [f32; 2] = [0.85, 0.06];
 /// How far away it is with a ball to press into the clothes, how high it looks, and how far
@@ -33,63 +32,107 @@ const GUST: f32 = 30.0;
 /// The motion's name and the seconds it takes to fade into it.
 fn shown(motion: Motion) -> (&'static str, f32) {
     match motion {
-        Motion::Idle => ("Idle_Loop", 0.25),
-        Motion::Walk => ("Walk_Loop", 0.2),
-        Motion::Run => ("Jog_Fwd_Loop", 0.2),
-        Motion::DuckIdle => ("Crouch_Idle_Loop", 0.25),
-        Motion::DuckWalk => ("Crouch_Fwd_Loop", 0.25),
-        Motion::Jump => ("Jump_Start", 0.1),
-        Motion::Fall => ("Jump_Loop", 0.2),
-        Motion::Land => ("Jump_Land", 0.08),
-        Motion::Climb => ("Idle_Loop", 0.2),
-        Motion::Thrown => ("Hit_Knockback", 0.06),
-        Motion::Lie => ("LayToIdle", 0.25),
-        Motion::GetUp | Motion::Rise => ("Idle_Loop", 0.3),
-        Motion::Shoved => ("Idle_Loop", 0.1),
+        Motion::Idle => ("idle-subtle", 0.25),
+        Motion::Walk => ("walk-relaxed", 0.2),
+        Motion::Back => ("walk-backwards", 0.2),
+        Motion::Left => ("strafe-left", 0.2),
+        Motion::Right => ("strafe-right", 0.2),
+        Motion::Run => ("jog", 0.2),
+        Motion::DuckIdle => ("crouch-idle", 0.25),
+        Motion::DuckWalk => ("crouch-walk", 0.25),
+        Motion::Jump => ("jump-start", 0.1),
+        Motion::Fall => ("jump-air", 0.2),
+        Motion::Land => ("jump-land", 0.08),
+        Motion::Climb => ("idle-subtle", 0.2),
+        Motion::Thrown => ("hit-knockback", 0.06),
+        Motion::Lie => ("laytoidle", 0.25),
+        Motion::GetUp | Motion::Rise => ("idle-subtle", 0.3),
+        Motion::Shoved => ("idle-subtle", 0.1),
     }
 }
 
+/// What one picture shows of a figure, and from where.
+#[derive(Clone, Copy, Debug)]
+pub struct Led {
+    /// Where it is.
+    pub place: Xform,
+    /// The motion it shows: one of [`MOTIONS`], or on from there one of [`Model::more`].
+    pub clip: u32,
+    /// How much faster than made that plays.
+    pub rate: f32,
+    /// Seconds to fade into it.
+    pub fade: f32,
+    /// A posture in place of that motion and how much of it, 0 to 1; needs [`Model::limbs`].
+    pub stance: Option<(Stance, f32)>,
+    /// Where it holds something, as places of its own (see [`Stance`]): left hand, right hand
+    /// and how much of the way they go there, 0 to 1; needs [`Model::limbs`].
+    pub reach: Option<[(Vec3, f32); 2]>,
+    /// A dot in the middle of the picture shows what it throws at.
+    pub aims: bool,
+    /// What its face shows; `None` leaves it to [`View::feel`] and what happens.
+    pub mood: Option<Mood>,
+    /// It falls by itself; needs [`Model::limbs`].
+    pub limp: Option<Limp>,
+    /// Where the picture is taken from.
+    pub camera: Camera,
+}
+
 /// Turns and follows the figure.
-pub(crate) struct Steer {
+pub struct Steer {
     /// Per motion how much faster the clip plays per unit a second of the figure; 0: as it is.
     rates: Vec<f32>,
     /// Where the camera looks, as the renderer has it.
-    pub(crate) yaw: f32,
-    pub(crate) pitch: f32,
+    pub yaw: f32,
+    /// And how far up it looks.
+    pub pitch: f32,
     /// Height of the feet as the camera follows them.
     height: f32,
     /// Looks at the face from near by.
-    pub(crate) near: bool,
+    pub near: bool,
     /// Where in the picture the mouse holds a ball to press into the clothes, as the tangents
     /// of the angles from its middle, to the right and up.
-    pub(crate) poke: Option<Vec2>,
+    pub poke: Option<Vec2>,
     /// It shall stand on its hands, and how many seconds into the way up it is.
-    pub(crate) flips: bool,
+    pub flips: bool,
     flipped: f32,
     /// Looks past its right shoulder, for aiming.
-    pub(crate) beside: bool,
+    pub beside: bool,
     /// What it holds: the middle and half the width.
-    pub(crate) holds: Option<(Vec3, f32)>,
+    pub holds: Option<(Vec3, f32)>,
     /// How far its hands are there, 0 to 1, and where they were last.
     grip: (f32, [Vec3; 2]),
     /// Seconds until the arm of a throw is back.
-    pub(crate) threw: f32,
+    pub threw: f32,
+    /// How long each gesture takes; endless if it goes round.
+    gestures: Vec<f32>,
+    /// Which gesture it makes while it stands, and since when.
+    gesture: Option<(usize, f32)>,
 }
 
 impl Steer {
-    /// Gives `figure` the motions of a [`Stroller`] from the two libraries.
-    pub(crate) fn new(figure: &mut Model, libraries: [&Library<'_>; 2]) -> Result<Self, String> {
-        let skeleton = Skeleton::new(figure.joints.clone()).map_err(|d| d.message)?;
+    /// Gives `figure` the motions of a [`Stroller`] from the `libraries`, and those named in
+    /// `gestures` for [`Steer::gesture`]. The first library with a motion of that name counts.
+    pub fn new(
+        figure: &mut Model,
+        libraries: &[Library<'_>],
+        gestures: &[&str],
+    ) -> Result<Self, Diagnostic> {
+        let skeleton = Skeleton::new(figure.joints.clone())?;
         let mut rates = Vec::new();
         figure.more.clear();
+        let find = |name: &str| {
+            (libraries.iter().find_map(|l| l.clip(name)))
+                .ok_or_else(|| wrong(format!("no motion `{name}` in the libraries")))
+        };
         for motion in Motion::ALL {
-            let name = shown(motion).0;
-            let mut clip = (libraries.iter().find_map(|l| l.clip(name)))
-                .ok_or_else(|| format!("no motion `{name}` in the libraries"))?;
+            let mut clip = find(shown(motion).0)?;
             rates.push(match motion {
-                Motion::Walk | Motion::Run | Motion::DuckWalk => {
-                    1.0 / det::max(libraries[0].pace(&clip), 0.1)
-                }
+                Motion::Walk
+                | Motion::Back
+                | Motion::Left
+                | Motion::Right
+                | Motion::Run
+                | Motion::DuckWalk => 1.0 / det::max(libraries[0].pace(&clip), 0.1),
                 _ => 0.0,
             });
             if motion == Motion::Jump {
@@ -97,8 +140,20 @@ impl Steer {
             }
             figure.more.push(clip);
         }
+        let mut lengths = Vec::with_capacity(gestures.len());
+        for name in gestures {
+            let clip = find(name)?;
+            lengths.push(if clip.looped {
+                f32::INFINITY
+            } else {
+                clip.duration
+            });
+            figure.more.push(clip);
+        }
         Ok(Self {
             rates,
+            gestures: lengths,
+            gesture: None,
             yaw: 0.0,
             pitch: -0.12,
             height: 0.0,
@@ -114,15 +169,21 @@ impl Steer {
     }
 
     /// With the camera where `other` has it.
-    pub(crate) fn looking_like(self, other: &Self) -> Self {
+    pub fn looking_like(self, other: &Self) -> Self {
         Self {
             rates: self.rates,
+            gestures: self.gestures,
             ..*other
         }
     }
 
+    /// Makes the gesture of that number until it is over or the figure does something else.
+    pub fn gesture(&mut self, number: usize) {
+        self.gesture = (number < self.gestures.len()).then_some((number, 0.0));
+    }
+
     /// Turns the camera to the right and up, or moves the ball.
-    pub(crate) fn turn(&mut self, mut right: f32, mut up: f32) {
+    pub fn turn(&mut self, mut right: f32, mut up: f32) {
         if let Some(at) = &mut self.poke {
             let to = *at + Vec2::new(right, up);
             *at = Vec2::new(to.x.clamp(-EDGE.x, EDGE.x), to.y.clamp(-EDGE.y, EDGE.y));
@@ -133,38 +194,37 @@ impl Steer {
     }
 
     /// Looks at the face of `f`, a little from the side; from above if it lies.
-    pub(crate) fn face(&mut self, f: &Stroller) {
+    pub fn face(&mut self, f: &Stroller) {
         let lies = f.act() == Act::Blast;
         (self.yaw, self.pitch) = (0.4 - f.yaw, if lies { -0.8 } else { -0.05 });
     }
 
-    /// The way from the figure to what the middle of the picture shows.
-    pub(crate) fn aim(&self, play: &Play, camera: &Camera) -> Vec3 {
+    /// The way the camera looks.
+    pub fn ahead(&self) -> Vec3 {
         let (sy, cy) = det::sin_cos(self.yaw);
         let (sp, cp) = det::sin_cos(self.pitch);
-        play.aim(camera.position, Vec3::new(sy * cp, sp, -cy * cp))
+        Vec3::new(sy * cp, sp, -cy * cp)
     }
 
     /// Where the ball of `poke` comes from and its way.
-    pub(crate) fn ray(&self, camera: &Camera) -> Option<[Vec3; 2]> {
+    pub fn ray(&self, camera: &Camera) -> Option<[Vec3; 2]> {
         let at = self.poke?;
-        let (sy, cy) = det::sin_cos(self.yaw);
-        let (sp, cp) = det::sin_cos(self.pitch);
-        let ahead = Vec3::new(sy * cp, sp, -cy * cp);
-        let right = Vec3::new(cy, 0.0, sy);
+        let ahead = self.ahead();
+        let (s, c) = det::sin_cos(self.yaw);
+        let right = Vec3::new(c, 0.0, s);
         let way = ahead + right * at.x + right.cross(ahead) * at.y;
         Some([camera.position, way.normalized()])
     }
 
     /// `ahead` and `right` as the camera sees them, as a direction in the yard.
-    pub(crate) fn way(&self, ahead: f32, right: f32) -> Vec2 {
+    pub fn way(&self, ahead: f32, right: f32) -> Vec2 {
         let (s, c) = det::sin_cos(self.yaw);
         Vec2::new(s, -c) * ahead + Vec2::new(c, s) * right
     }
 
     /// The figure between its last two ticks for the picture, `seconds` after the one before,
     /// in which its `head` was there.
-    pub(crate) fn led(
+    pub fn led(
         &mut self,
         [a, b]: [&Stroller; 2],
         alpha: f32,
@@ -184,16 +244,15 @@ impl Steer {
             _ => 1.0,
         };
         self.height += (pos.y - self.height) * (1.0 - det::exp(-8.0 * seconds));
-        let (sy, cy) = det::sin_cos(self.yaw);
-        let (sp, cp) = det::sin_cos(self.pitch);
-        let ahead = Vec3::new(sy * cp, sp, -cy * cp);
+        let ahead = self.ahead();
         let (middle, back) = match head.filter(|_| self.near) {
             Some(head) => (head + UP * NEAR[1], NEAR[0]),
             None if self.poke.is_some() => {
                 (Vec3::new(pos.x, self.height + POKES[1], pos.z), POKES[0])
             }
             None if self.beside => {
-                let side = Vec3::new(cy, 0.0, sy) * BESIDE[0];
+                let (s, c) = det::sin_cos(self.yaw);
+                let side = Vec3::new(c, 0.0, s) * BESIDE[0];
                 let middle = Vec3::new(pos.x, self.height + BESIDE[1], pos.z);
                 let free = sight(middle, side.normalized(), BESIDE[0]);
                 (middle + side * (free / BESIDE[0]), CAMERA[0])
@@ -202,9 +261,13 @@ impl Steer {
         };
         // as far back as nothing is between it and the figure
         let far = sight(middle, ahead * -1.0, back);
+        self.gesture = (self.gesture.filter(|_| motion == Motion::Idle))
+            .map(|(number, since)| (number, since + seconds))
+            .filter(|&(number, since)| since < self.gestures[number]);
+        let clip = (self.gesture).map_or(i, |(number, _)| Motion::ALL.len() + number);
         Led {
             place,
-            clip: (MOTIONS.len() + i) as u32,
+            clip: (MOTIONS.len() + clip) as u32,
             rate,
             fade: shown(motion).1,
             stance: stance([a, b], place, alpha).or_else(|| self.flip(b, seconds)),
@@ -260,24 +323,6 @@ impl Steer {
     }
 }
 
-/// How far back a camera sees between the crates of the yard.
-pub(crate) fn yard_sight(middle: Vec3, back: Vec3, most: f32) -> f32 {
-    let free = |far: f32| {
-        let p = middle + back * far;
-        let solid = |c| {
-            let block = crate_block(c);
-            let near = |v: f32, low: f32, high: f32| (low - 0.15..high + 0.15).contains(&v);
-            near(p.x, block.low.x, block.high.x)
-                && near(p.y, block.low.y, block.high.y)
-                && near(p.z, block.low.z, block.high.z)
-        };
-        p.y > 0.15 && arena::clearance(p) > 0.1 && !CRATES.iter().any(solid)
-    };
-    let steps = (1..=34).map(|k| 0.1 * k as f32);
-    let far = steps.take_while(|&far| far <= most && free(far)).last();
-    far.unwrap_or(0.1)
-}
-
 /// The posture of a figure that climbs or gets up, seen from its `place`, and how much of it.
 fn stance([a, b]: [&Stroller; 2], place: Xform, alpha: f32) -> Option<(Stance, f32)> {
     let fade = |t: f32| {
@@ -302,16 +347,6 @@ fn stance([a, b]: [&Stroller; 2], place: Xform, alpha: f32) -> Option<(Stance, f
     };
     let end = keys[keys.len() - 1].0;
     Some((Stance::at(&keys, t * end), fade((1.0 - t) * end / 0.3)))
-}
-
-/// What it says to what happened in this tick; only its lips move, there is no sound.
-pub(crate) fn exclaims([a, b]: [&Stroller; 2]) -> Option<&'static str> {
-    match (a.act(), b.act()) {
-        (Act::Climb, Act::Stand) => Some("Geschafft!"),
-        (Act::Blast, Act::Stand) => Some("Das war knapp."),
-        (Act::Blast, Act::Blast) if b.since == BLAST_TICKS[0] => Some("Aua!"),
-        _ => None,
-    }
 }
 
 /// What happens to it shows on its face.
@@ -344,7 +379,7 @@ fn push(f: &Stroller) -> Vec3 {
 }
 
 /// Speed of the air from the blast that throws `f`.
-pub(crate) fn gust(f: &Stroller) -> Vec3 {
+pub fn gust(f: &Stroller) -> Vec3 {
     if f.motion() != Motion::Thrown {
         return Vec3::default();
     }

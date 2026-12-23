@@ -10,6 +10,7 @@ use knorke_types::{Seed, SnapshotBuf, Tick};
 const NONE: Wish = Wish {
     walk: stroll::Wish {
         go: Vec2::ZERO,
+        face: Vec2::ZERO,
         run: false,
         duck: false,
         jump: false,

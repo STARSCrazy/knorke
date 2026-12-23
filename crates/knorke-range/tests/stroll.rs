@@ -8,6 +8,7 @@ use knorke_types::{Seed, SnapshotBuf, Tick};
 
 const NORTH: Wish = Wish {
     go: Vec2::new(0.0, -1.0),
+    face: Vec2::ZERO,
     run: false,
     duck: false,
     jump: false,
@@ -149,6 +150,7 @@ fn a_recorded_stroll_replays() {
     const MID: u64 = 333;
     let script = |t: u64| Wish {
         go: Vec2::new(if t > 400 { 0.6 } else { 0.0 }, -1.0),
+        face: Vec2::ZERO,
         run: t < 60,
         duck: (500..560).contains(&t),
         jump: matches!(t, 20 | 160 | 300 | 580),

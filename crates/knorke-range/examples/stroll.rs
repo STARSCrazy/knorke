@@ -5,6 +5,7 @@
 //! |---|---|---|
 //! | walk | WASD | left stick |
 //! | look around | mouse | right stick |
+//! | keep looking ahead, also while it holds something | left Alt | |
 //! | run | Shift | right trigger |
 //! | duck | Ctrl or C | B |
 //! | jump, or climb the crate ahead | Space | A |
@@ -21,41 +22,27 @@
 //! | next outfit | K | right |
 //! | its face from near by, and back | G | down |
 //! | it says something (no sound) | Q | left |
+//! | the next motion of the standard set | N | |
 //! | start over | R | Start |
 //! | end | Escape | Back |
 //!
 //! `cargo run --release -p knorke-range --features window,sdl-build-static --example stroll -- [seconds]`
 //!
 //! `seconds` ends the run after that long (for smoke runs). The asset folder
-//! (`KNORKE_RANGE_ASSETS`) needs `models/guard.glb` and both libraries of motions,
-//! `models/motions.glb` and `models/motions-2.glb` (see `shooting_range/motions.rs`). More outfits
-//! come from `figur/` (see `shooting_range/wardrobe.rs`).
+//! (`KNORKE_RANGE_ASSETS`) may have a body, `models/guard.glb`, in place of the standard puppet.
+//! More outfits come from `figur/` (see `knorke_figure::wardrobe`).
 
-#[allow(dead_code, reason = "the trial clothes are for `figure_pictures`")]
-#[path = "shooting_range/dress.rs"]
-mod dress;
 #[allow(dead_code, reason = "some of it is for `shooting_range`")]
 #[path = "shooting_range/load.rs"]
 mod load;
-#[path = "shooting_range/model.rs"]
-mod model;
-#[allow(dead_code, reason = "some of it is for `shooting_range`")]
-#[path = "shooting_range/motions.rs"]
-mod motions;
-#[path = "shooting_range/moves.rs"]
-mod moves;
 #[path = "shooting_range/playing.rs"]
 mod playing;
-#[allow(dead_code, reason = "the crates alone are for `figure_pictures`")]
-#[path = "shooting_range/steer.rs"]
-mod steer;
-#[path = "shooting_range/wardrobe.rs"]
-mod wardrobe;
 
 use knorke_exec::Rayon;
+use knorke_figure::steer;
 use knorke_host::{Host, HostConfig};
 use knorke_input::{Button, InputState, MouseButton, PadAxis, PadButton, Scancode};
-use knorke_math::{Vec2, Vec3};
+use knorke_math::Vec2;
 use knorke_range::play::{Play, Shot, Wish};
 use knorke_range::stroll;
 use knorke_range::view::THREADS;
@@ -96,9 +83,9 @@ fn main() -> Result<(), String> {
         }
         None => None,
     };
-    let (figure, mut steer) = load::stroller(0)?;
+    let (figure, mut steer, gestures) = load::stroller(0).map_err(shown)?;
     let host = Host::new(&HostConfig {
-        title: "Knorke | WASD gehen, Umschalt rennen, Strg ducken, Leertaste springen/klettern, X Explosion, F Schubs, V Wind, E greifen, Maus links werfen, Maus rechts schießen, M Mond, T Umhang, K Outfit, B Kugel an die Kleidung drücken, H Handstand, G Gesicht, Q sprechen, R neu, Esc Ende".into(),
+        title: "Knorke | WASD gehen, Umschalt rennen, Alt seitwärts, Strg ducken, Leertaste springen/klettern, X Explosion, F Schubs, V Wind, E greifen, Maus links werfen, Maus rechts schießen, M Mond, T Umhang, K Outfit, B Kugel an die Kleidung drücken, H Handstand, G Gesicht, Q sprechen, N nächste Bewegung, R neu, Esc Ende".into(),
         shader_packs: load::pack_specs()?,
         ..HostConfig::default()
     })
@@ -119,7 +106,7 @@ fn main() -> Result<(), String> {
     // The trigger counts when it goes down.
     let (mut pulled, mut total) = (false, 0u64);
     let (outfits, mut outfit) = (load::outfits(), 0);
-    let mut line = 0;
+    let (mut line, mut gesture) = (0, 0);
     loop {
         let mut frame = host.begin_frame().map_err(shown)?;
         for &event in frame.input() {
@@ -139,6 +126,7 @@ fn main() -> Result<(), String> {
             axis(Scancode::D, Scancode::A) + left.x,
         );
         let run = key(Scancode::LSHIFT) || input.axis(PadAxis::RightTrigger) > 0.3;
+        let keep = key(Scancode::LALT);
         let duck = key(Scancode::LCTRL) || key(Scancode::C) || pad(PadButton::East);
 
         total += frame.elapsed_nanos();
@@ -169,6 +157,11 @@ fn main() -> Result<(), String> {
                 view.say(0, LINES[line]);
                 line = (line + 1) % LINES.len();
             }
+            if input.pressed(Button::Key(Scancode::N)) {
+                steer.gesture(gesture);
+                eprintln!("{}", gestures[gesture]);
+                gesture = (gesture + 1) % gestures.len();
+            }
             if tapped(Scancode::R, PadButton::Start) {
                 sim = Play::new();
             }
@@ -189,15 +182,18 @@ fn main() -> Result<(), String> {
             let wish = Wish {
                 walk: stroll::Wish {
                     go: steer.way(ahead, right),
+                    face: if keep || sim.holds().is_some() {
+                        steer.way(1.0, 0.0)
+                    } else {
+                        Vec2::ZERO
+                    },
                     run,
                     duck,
                     jump: tapped(Scancode::SPACE, PadButton::South),
                     blast: tapped(Scancode::X, PadButton::West),
                     shove: tapped(Scancode::F, PadButton::LeftShoulder),
                 },
-                aim: view
-                    .led
-                    .map_or(Vec3::default(), |l| steer.aim(&sim, &l.camera)),
+                aim: playing::aim(&view, &steer, &sim),
                 hold: tapped(Scancode::E, PadButton::RightShoulder),
                 shot,
                 wind: tapped(Scancode::V, PadButton::North),
@@ -205,7 +201,7 @@ fn main() -> Result<(), String> {
             };
             before = sim.figure;
             sim.step(next, &[wish]);
-            if let Some(text) = steer::exclaims([&before, &sim.figure]) {
+            if let Some(text) = playing::exclaims([&before, &sim.figure]) {
                 view.say(0, text);
             }
             next = next.next();
@@ -213,7 +209,7 @@ fn main() -> Result<(), String> {
         }
         if change && outfits > 1 {
             outfit = (outfit + 1) % outfits;
-            let (figure, dressed) = load::stroller(outfit)?;
+            let (figure, dressed, _) = load::stroller(outfit).map_err(shown)?;
             steer = dressed.looking_like(&steer);
             view = View::with_figure(host.gpu(), host.shader_packs().clone(), figure)
                 .map_err(shown)?;

@@ -12,6 +12,8 @@ knorke-types = { workspace = true }
 knorke-math = { workspace = true }
 knorke-replay = { workspace = true }
 knorke-collision = { workspace = true }
+# The figure to steer; its body is part of the picture.
+knorke-figure = { workspace = true }
 # The physics playground (module `play`).
 knorke-physics = { workspace = true }
 knorke-observe = { workspace = true }
@@ -19,12 +21,11 @@ knorke-observe = { workspace = true }
 knorke-gpu = { workspace = true, optional = true }
 knorke-scene3d = { workspace = true, optional = true }
 knorke-render3d = { workspace = true, optional = true, features = ["virtual-geometry"] }
-# The guards' bodies and motions, part of the picture.
 knorke-animation = { workspace = true, optional = true }
 
 [features]
 # The yard as a picture: needs a GPU device and the shader pack of knorke-render3d.
-view = ["dep:knorke-gpu", "knorke-gpu/sdl", "dep:knorke-scene3d", "dep:knorke-render3d", "knorke-render3d/gpu", "dep:knorke-animation"]
+view = ["dep:knorke-gpu", "knorke-gpu/sdl", "dep:knorke-scene3d", "dep:knorke-render3d", "knorke-render3d/gpu", "dep:knorke-animation", "knorke-figure/body"]
 # `view` with SDL3 built from source and linked statically (needs CMake), as in knorke-gpu.
 sdl-build-static = ["view", "knorke-gpu/sdl-build-static"]
 # The window program `shooting_range` on the window host (dev-dependency, ADR 0022).
@@ -62,9 +63,6 @@ knorke-gpu = { workspace = true, features = ["test-support"] }
 png = { workspace = true }
 # The signs of the playground.
 knorke-text = { workspace = true, features = ["ttf"] }
-# What a figure file cannot say about its clothes.
-serde = { workspace = true }
-serde_json = { workspace = true }
 
 [lints]
 workspace = true

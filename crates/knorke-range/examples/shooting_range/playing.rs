@@ -3,12 +3,12 @@
 
 use knorke_math::{Vec3, det};
 use knorke_range::play::{Play, SIGNS};
-use knorke_range::stroll::Stroller;
+use knorke_range::stroll::{Act, BLAST_TICKS, Stroller};
 use knorke_range::view::View;
 use knorke_scene3d::Texture;
 use knorke_text::{Align, Font, Style, draw_rgba8, layout};
 
-use crate::steer::{self, Steer};
+use knorke_figure::steer::{self, Steer};
 
 const FONT: &[u8] =
     include_bytes!("../../../knorke-stealth/assets/fonts/atkinson_hyperlegible.ttf");
@@ -79,4 +79,21 @@ pub(crate) fn show(
     let led = steer.led([before, f], alpha, seconds, head, &sight);
     view.poke = steer.ray(&led.camera);
     view.led = Some(led);
+}
+
+/// What it says to what happened in this tick; only its lips move, there is no sound.
+pub(crate) fn exclaims([a, b]: [&Stroller; 2]) -> Option<&'static str> {
+    match (a.act(), b.act()) {
+        (Act::Climb, Act::Stand) => Some("Geschafft!"),
+        (Act::Blast, Act::Stand) => Some("Das war knapp."),
+        (Act::Blast, Act::Blast) if b.since == BLAST_TICKS[0] => Some("Aua!"),
+        _ => None,
+    }
+}
+
+/// The way from the figure to what the middle of the picture shows.
+pub(crate) fn aim(view: &View<'_>, steer: &Steer, play: &Play) -> Vec3 {
+    view.led.map_or(Vec3::default(), |l| {
+        play.aim(l.camera.position, steer.ahead())
+    })
 }

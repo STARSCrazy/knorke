@@ -7,3 +7,4 @@
 *.spv binary
 *.dxil binary
 *.kpak binary
+*.glb binary
