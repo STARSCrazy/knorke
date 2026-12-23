@@ -31,8 +31,10 @@ mod steer;
 #[allow(dead_code, reason = "for `stroll`")]
 mod wardrobe;
 
+use knorke_exec::Rayon;
 use knorke_host::{Host, HostConfig};
 use knorke_input::{Button, InputEvent, InputState, MouseButton, Scancode};
+use knorke_range::view::THREADS;
 use knorke_range::view::View;
 use knorke_range::{BOARDS, Command, Player, Sim, TICKS_PER_SECOND};
 use knorke_render3d::Inspect;
@@ -64,6 +66,7 @@ fn main() -> Result<(), String> {
         View::with_figure(host.gpu(), host.shader_packs().clone(), figure()?).map_err(shown)?;
     host.capture_mouse(true).map_err(shown)?;
 
+    let pool = Rayon::with_threads(THREADS).map_err(|e| e.to_string())?;
     let mut sim = Sim::new();
     let mut step = FixedStep::new(1_000_000_000 / TICKS_PER_SECOND, 4);
     let mut next = Tick::ZERO;
@@ -140,7 +143,7 @@ fn main() -> Result<(), String> {
         };
         let now = next.0 as f32 - 1.0 + step.alpha();
         if let Some(target) = frame.target() {
-            view.draw_into(frame.commands(), target, world, &eye, now)
+            view.draw_into(&pool, frame.commands(), target, world, &eye, now)
                 .map_err(shown)?;
         }
         host.end_frame(frame).map_err(shown)?;

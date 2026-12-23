@@ -53,6 +53,7 @@ required-features = ["view"]
 [dev-dependencies]
 # The window program and the tests: host, input, loop, picture checks.
 knorke-host = { workspace = true }
+knorke-exec = { workspace = true }
 knorke-input = { workspace = true }
 knorke-runtime = { workspace = true }
 # The window program reads a guard's mesh from the asset folder (ADR 0023, 0028).

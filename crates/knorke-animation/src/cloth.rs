@@ -12,9 +12,10 @@
 //! ([`Cloth::step_over`]) down to single points of the skin, but not itself, and the ones below do not feel it.
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use knorke_math::{Quat, Vec3, Vec3Ext, det};
-use knorke_types::Diagnostic;
+use knorke_types::{Diagnostic, Parallel, Serial};
 
 use crate::swing::{Around, Capsule, JUMP, LONGEST, arc, mix, nearest};
 use crate::{Binding, Skeleton, Xform, blended, code, skin};
@@ -31,6 +32,8 @@ const NEARER: f32 = 0.9;
 const FLOOR_GRIP: f32 = 1.0;
 /// How far a limb may come within one frame and still be seen in time.
 const REACH: f32 = 0.06;
+/// Points looked at in one go: some 50 µs of work.
+const CHUNK: usize = 256;
 /// How near a piece below is looked for, and how far a point sunk into it still comes out again.
 const NEAR: f32 = 0.045;
 const SUNK: f32 = 0.04;
@@ -412,13 +415,15 @@ pub struct Cloth {
     folds: Vec<[u32; 2]>,
     ends: Vec<[[Vec3; 2]; 2]>,
     /// Point and capsule that may meet in this frame.
-    near: Vec<(u32, u32)>,
+    near: Vec<[u32; 2]>,
     /// Where it may meet other pieces in this frame.
     over: Vec<Meeting>,
     /// How many points each piece below had then.
     known: Vec<u32>,
     /// Points of a piece below near this one.
     inside: Vec<u32>,
+    /// What the threads found, per chunk.
+    finds: Finds,
     /// Of something tight per point the joint it hangs on most.
     joints: Vec<u16>,
     /// `normals` in the frame before.
@@ -450,6 +455,30 @@ struct Meeting {
     outer: bool,
 }
 
+#[derive(Clone, Debug, Default)]
+struct Finds {
+    over: Vec<Vec<Meeting>>,
+    pairs: Vec<Vec<[u32; 2]>>,
+}
+
+/// Adds to `out` what `each` finds for `0..count`, in this order on any number of threads.
+fn gather<T: Send>(
+    pool: &impl Parallel,
+    count: usize,
+    finds: &mut Vec<Vec<T>>,
+    out: &mut Vec<T>,
+    each: impl Fn(usize, &mut Vec<T>) + Sync,
+) {
+    let chunks = count.div_ceil(CHUNK);
+    if finds.len() < chunks {
+        finds.resize_with(chunks, Vec::new);
+    }
+    pool.for_each_range_with(count, CHUNK, finds, |_, range, found| {
+        range.for_each(|i| each(i, found));
+    });
+    finds.iter_mut().for_each(|found| out.append(found));
+}
+
 /// Lowest and highest corner of the box around `points`.
 fn bounds(points: impl Iterator<Item = Vec3>) -> (Vec3, Vec3) {
     let ends = Vec3::new(f32::INFINITY, f32::INFINITY, f32::INFINITY);
@@ -470,6 +499,19 @@ struct Grid {
     /// Per cell where its items begin; one more at the end.
     starts: Vec<u32>,
     items: Vec<u32>,
+    /// Per item its first and its last cell.
+    spans: Vec<[[u8; 3]; 2]>,
+}
+
+/// The cells from the first to the last in a grid of this size, those along x together.
+fn rows([w, h, _]: [usize; 3], span: [[u8; 3]; 2], mut each: impl FnMut(Range<usize>)) {
+    let [[x, y, z], [u, v, t]] = span.map(|cell| cell.map(usize::from));
+    for z in z..=t {
+        for y in y..=v {
+            let row = (z * h + y) * w;
+            each(row + x..row + u + 1);
+        }
+    }
 }
 
 impl Grid {
@@ -477,25 +519,28 @@ impl Grid {
     const CELL: f32 = 0.04;
     const MOST: f32 = 64.0;
 
-    /// Sorts in the `count` boxes `of` gives, those it gives `None` for not.
+    /// Sorts in the `count` boxes `of` gives.
     fn fill(
         &mut self,
         (low, high): (Vec3, Vec3),
         count: usize,
-        of: impl Fn(usize) -> Option<(Vec3, Vec3)>,
+        of: impl Fn(usize) -> (Vec3, Vec3),
     ) {
         let wide = high - low;
         let widest = det::max(det::max(wide.x, wide.y), wide.z);
         self.low = low;
         self.per = 1.0 / det::max(Self::CELL, widest / Self::MOST);
         self.size = wide.to_array().map(|w| (w * self.per) as usize + 1);
+        let [w, h, d] = self.size;
         self.starts.clear();
-        self.starts
-            .resize(self.size.iter().product::<usize>() + 1, 0);
-        for i in 0..count {
-            if let Some(b) = of(i) {
-                self.cells(b).for_each(|c| self.starts[c] += 1);
-            }
+        self.starts.resize(w * h * d + 1, 0);
+        let mut spans = core::mem::take(&mut self.spans);
+        spans.clear();
+        spans.extend((0..count).map(|i| self.ends(of(i))));
+        for span in &spans {
+            rows(self.size, *span, |row| {
+                self.starts[row].iter_mut().for_each(|s| *s += 1);
+            });
         }
         let mut sum = 0;
         for s in &mut self.starts {
@@ -504,47 +549,34 @@ impl Grid {
         }
         self.items.clear();
         self.items.resize(sum as usize, 0);
-        for i in (0..count).rev() {
-            if let Some(b) = of(i) {
-                for c in self.cells(b) {
-                    self.starts[c] -= 1;
-                    self.items[self.starts[c] as usize] = i as u32;
+        for (i, span) in spans.iter().enumerate().rev() {
+            rows(self.size, *span, |row| {
+                for start in &mut self.starts[row] {
+                    *start -= 1;
+                    self.items[*start as usize] = i as u32;
                 }
-            }
+            });
         }
+        self.spans = spans;
     }
 
     /// The first and the last cell a box touches, or those at the edge beside it.
-    fn ends(&self, (low, high): (Vec3, Vec3)) -> ([usize; 3], [usize; 3]) {
-        let [w, h, d] = self.size;
-        let cell = |p: Vec3| {
-            // below 0 it is 0
+    fn ends(&self, (low, high): (Vec3, Vec3)) -> [[u8; 3]; 2] {
+        let last = self.size.map(|n| n - 1);
+        [low, high].map(|p| {
+            // below 0 it is 0; at most `MOST` cells along each side
             let [x, y, z] = ((p - self.low) * self.per).to_array().map(|v| v as usize);
-            [x.min(w - 1), y.min(h - 1), z.min(d - 1)]
-        };
-        (cell(low), cell(high))
-    }
-
-    /// The cells a box touches.
-    fn cells(&self, near: (Vec3, Vec3)) -> impl Iterator<Item = usize> + use<> {
-        let [w, h, _] = self.size;
-        let ([x, y, z], [u, v, t]) = self.ends(near);
-        (z..=t)
-            .flat_map(move |z| (y..=v).flat_map(move |y| (x..=u).map(move |x| (z * h + y) * w + x)))
+            [x.min(last[0]), y.min(last[1]), z.min(last[2])].map(|c| c as u8)
+        })
     }
 
     /// What may touch the box; some of it more than once.
     fn visit(&self, near: (Vec3, Vec3), mut each: impl FnMut(usize)) {
-        let [w, h, _] = self.size;
-        let ([x, y, z], [u, v, t]) = self.ends(near);
-        for z in z..=t {
-            for y in y..=v {
-                // cells side by side have their items one after the other
-                let row = (z * h + y) * w;
-                let items = self.starts[row + x] as usize..self.starts[row + u + 1] as usize;
-                self.items[items].iter().for_each(|&i| each(i as usize));
-            }
-        }
+        rows(self.size, self.ends(near), |row| {
+            // cells side by side have their items one after the other
+            let items = self.starts[row.start] as usize..self.starts[row.end] as usize;
+            self.items[items].iter().for_each(|&i| each(i as usize));
+        });
     }
 }
 
@@ -672,16 +704,19 @@ impl Cloth {
         dt: f32,
         around: &Around<'_>,
     ) {
-        self.step_over(garment, skeleton, palette, dt, around, &[]);
+        self.step_over(&Serial, garment, skeleton, palette, dt, around, &[]);
     }
 
     /// [`Cloth::step`] over other pieces, which have to be stepped before it: a cloak lies on
-    /// the skirt as it hangs now, and on what is tight ([`Cloth::lie`]).
+    /// the skirt as it hangs now, and on what is tight ([`Cloth::lie`]). It looks for what is
+    /// near on the threads of `pool`, with the same result on any number of them.
     ///
     /// # Panics
     /// If `palette` is not of the skeleton the garment was made for.
+    #[allow(clippy::too_many_arguments)] // the frame's facts
     pub fn step_over(
         &mut self,
+        pool: &impl Parallel,
         garment: &Garment,
         skeleton: &Skeleton,
         palette: &[Xform],
@@ -726,7 +761,7 @@ impl Cloth {
             let same = |(n, o): (&u32, &Self)| *n as usize == o.points.len();
             let known = self.known.len() == below.len() && self.known.iter().zip(below).all(same);
             if anew || !known {
-                self.look_below(g, below);
+                self.look_below(pool, g, below);
             } else {
                 // as the last frame left them, apart: the side something is on then is the one
                 // it stays on, however far a limb goes until this picture
@@ -741,13 +776,13 @@ impl Cloth {
             let wind = around.wind - self.carry(g) * (1.0 / dt);
             self.time = (self.time + dt) % 64.0;
             self.blow(g, around, wind, dt);
-            self.look(g);
-            self.look_within(g);
+            self.look(pool, g);
+            self.look_within(pool, g);
             for k in 0..steps as u32 {
                 self.substep(g, dt / steps, 1.0 / steps, (k + 1) as f32 / steps, around);
             }
             // by now it meets them elsewhere
-            self.look_below(g, below);
+            self.look_below(pool, g, below);
             for _ in 0..PARTED {
                 self.part(g, 1.0);
             }
@@ -839,7 +874,7 @@ impl Cloth {
     }
 
     /// Collects which of its own points may meet before the next frame.
-    fn look_within(&mut self, g: &Garment) {
+    fn look_within(&mut self, pool: &impl Parallel, g: &Garment) {
         self.folds.clear();
         if g.fabric.apart <= 0.0 {
             return;
@@ -847,39 +882,45 @@ impl Cloth {
         let near = 2.0 * g.fabric.apart;
         let room = bounds(self.points.iter().copied());
         let count = self.points.len();
-        (self.grid).fill(room, count, |i| Some((self.points[i], self.points[i])));
+        (self.grid).fill(room, count, |i| (self.points[i], self.points[i]));
         let around = Vec3::new(near, near, near);
-        for (i, &p) in self.points.iter().enumerate() {
-            self.grid.visit((p - around, p + around), |j| {
+        let (points, grid) = (&self.points, &self.grid);
+        let finds = &mut self.finds.pairs;
+        gather(pool, count, finds, &mut self.folds, |i, found| {
+            let p = points[i];
+            grid.visit((p - around, p + around), |j| {
                 let far = |at: &[Vec3]| (at[i] - at[j]).length_squared();
                 // neighbours are held by their threads
-                if j > i && far(&self.points) < near * near && far(&g.points) > near * near {
-                    self.folds.push([i as u32, j as u32]);
+                if j > i && far(points) < near * near && far(&g.points) > near * near {
+                    found.push([i as u32, j as u32]);
                 }
             });
-        }
+        });
     }
 
     /// Collects which points a capsule may touch before the next frame.
-    fn look(&mut self, g: &Garment) {
+    fn look(&mut self, pool: &impl Parallel, g: &Garment) {
         self.near.clear();
         let count = g.capsules.len();
-        for (i, p) in self.points.iter().enumerate() {
+        let (points, limbs) = (&self.points, &self.ends);
+        let finds = &mut self.finds.pairs;
+        gather(pool, points.len(), finds, &mut self.near, |i, found| {
             if g.freedom[i] <= 0.0 {
-                continue;
+                return;
             }
-            for (c, ends) in self.ends.iter().enumerate() {
+            let p = points[i];
+            for (c, ends) in limbs.iter().enumerate() {
                 let gap = g.gaps[i * count + c] + REACH;
-                let touches = |e: [Vec3; 2]| (*p - nearest(*p, e)).length_squared() < gap * gap;
+                let touches = |e: [Vec3; 2]| (p - nearest(p, e)).length_squared() < gap * gap;
                 if touches(ends[1]) || touches(ends[0]) {
-                    self.near.push((i as u32, c as u32));
+                    found.push([i as u32, c as u32]);
                 }
             }
-        }
+        });
         // the outer ones first: where an arm and a leg meet, the leg has the last word
         if !g.outer.is_empty() {
             let inner = |c: u32| !g.is_outer(g.capsules[c as usize].joint);
-            self.near.sort_unstable_by_key(|&(i, c)| (inner(c), i, c));
+            self.near.sort_unstable_by_key(|&[i, c]| (inner(c), i, c));
         }
     }
 
@@ -899,7 +940,7 @@ impl Cloth {
     /// the middle of a triangle first. Each pair is parted by a plane, after Chen et al.,
     /// "Divide and Truncate", 2026; there both sides stop before it, here the body goes its
     /// way and the cloth has to give.
-    fn look_below(&mut self, g: &Garment, below: &[Self]) {
+    fn look_below(&mut self, pool: &impl Parallel, g: &Garment, below: &[Self]) {
         self.over.clear();
         self.known.clear();
         self.known
@@ -913,9 +954,7 @@ impl Cloth {
         let room = (low - far, high + far);
         let triangles = g.corners.as_chunks::<3>().0;
         let corners = |t: usize| triangles[t].map(|i| self.points[i as usize]);
-        self.cloth_grid.fill(room, triangles.len(), |t| {
-            Some(bounds(corners(t).into_iter()))
-        });
+        (self.cloth_grid).fill(room, triangles.len(), |t| bounds(corners(t).into_iter()));
         self.planes.clear();
         self.planes.extend((0..triangles.len()).map(|t| {
             let [a, b, c] = corners(t);
@@ -929,7 +968,7 @@ impl Cloth {
             let outer = |k: usize| other.joints.get(k).is_some_and(|&j| g.is_outer(j));
             let inside = |p: Vec3| {
                 let (a, b) = (p - room.0, room.1 - p);
-                det::min(det::min(a.x, a.y), a.z) > 0.0 && det::min(det::min(b.x, b.y), b.z) > 0.0
+                [a, b].iter().all(|v| v.x > 0.0 && v.y > 0.0 && v.z > 0.0)
             };
             self.inside.clear();
             let ks = (0..).zip(points).filter(|(_, p)| inside(**p));
@@ -937,21 +976,24 @@ impl Cloth {
             let near = &self.inside;
             self.grid.fill(room, near.len(), |j| {
                 let p = points[near[j] as usize];
-                Some((p, p))
+                (p, p)
             });
-            for (i, &p) in self.points.iter().enumerate() {
+            let (own, facing, grid) = (&self.points, &self.normals, &self.grid);
+            let (finds, over) = (&mut self.finds.over, &mut self.over);
+            gather(pool, own.len(), finds, over, |i, found| {
                 if g.freedom[i] <= 0.0 {
-                    continue;
+                    return;
                 }
+                let p = own[i];
                 let mut best = (f32::INFINITY, 0);
                 // most lie close to it: farther away only where nothing is
                 for reach in [0.4 * NEAR, NEAR] {
                     let far = Vec3::new(reach, reach, reach);
-                    self.grid.visit((p - far, p + far), |j| {
+                    grid.visit((p - far, p + far), |j| {
                         let k = near[j] as usize;
                         let far = (points[k] - p).length_squared();
                         // arms lie on it with the side that looks at it
-                        let looks = || normals[k].dot(self.normals[i]) < 0.0;
+                        let looks = || normals[k].dot(facing[i]) < 0.0;
                         if far < best.0 && (!outer(k) || looks()) {
                             best = (far, k);
                         }
@@ -962,7 +1004,7 @@ impl Cloth {
                 }
                 let (far, k) = best;
                 if far == f32::INFINITY {
-                    continue;
+                    return;
                 }
                 let (at, n) = (points[k], normals[k]);
                 let up = (p - at).dot(n);
@@ -975,7 +1017,7 @@ impl Cloth {
                     (p - at) * (1.0 / off)
                 };
                 if off < NEAR && (up > 0.0 || (flat && -up < SUNK)) {
-                    self.over.push(Meeting {
+                    found.push(Meeting {
                         points: [i as u32; 3],
                         weights: [1.0, 0.0, 0.0],
                         with: [piece as u32, k as u32],
@@ -985,17 +1027,18 @@ impl Cloth {
                         outer: outer(k),
                     });
                 }
-            }
-            for &k in near {
-                let k = k as usize;
+            });
+            let (grid, planes) = (&self.cloth_grid, &self.planes);
+            gather(pool, near.len(), finds, over, |j, found| {
+                let k = near[j] as usize;
                 let (q, n) = (points[k], normals[k]);
                 let gap = g.fabric.thickness * 0.5;
                 let is_outer = outer(k);
                 let deepest = THROUGH[usize::from(is_outer)];
                 let (from, to) = (q - n * deepest, q + n * SUNK);
                 let mut best = (f32::INFINITY, [0.0; 3], 0);
-                self.cloth_grid.visit(bounds([from, to].into_iter()), |t| {
-                    let [a, ab, ac, across] = self.planes[t];
+                grid.visit(bounds([from, to].into_iter()), |t| {
+                    let [a, ab, ac, across] = planes[t];
                     let (off, slope) = (q - a, across.dot(n));
                     if (slope > 0.0) == is_outer {
                         return;
@@ -1012,7 +1055,7 @@ impl Cloth {
                     }
                 });
                 if best.0 < f32::INFINITY {
-                    self.over.push(Meeting {
+                    found.push(Meeting {
                         points: triangles[best.2],
                         weights: best.1,
                         with: [piece as u32, k as u32],
@@ -1022,7 +1065,7 @@ impl Cloth {
                         outer: is_outer,
                     });
                 }
-            }
+            });
         }
     }
 
@@ -1126,7 +1169,7 @@ impl Cloth {
             *p = at + leashed(off, freedom, self.up);
         }
         let count = g.capsules.len();
-        for &(i, c) in &self.near {
+        for &[i, c] in &self.near {
             let (i, c) = (i as usize, c as usize);
             let [from, to] = self.ends[c];
             let p = self.points[i];

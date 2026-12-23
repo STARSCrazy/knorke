@@ -28,7 +28,7 @@ use knorke_scene3d::{
     Camera, Cone, DrawItem, DrawList, Mesh, MeshDraw, Particle, PointLight, Scene3d, Sun, Texture,
     Vertex, View as Projection,
 };
-use knorke_types::{Diagnostic, Handle, Seed};
+use knorke_types::{Diagnostic, Handle, Parallel, Seed};
 
 use crate::arena::{self, HALF, PANEL, PILLAR_HEIGHT, SIDES, WALL_HEIGHT, tangent};
 use crate::play::Play;
@@ -46,6 +46,10 @@ pub use figure::{FIGURE, Loose, MOTIONS, Model, ModelPart};
 
 /// The shader packs the view needs.
 pub use knorke_render3d::SHADER_PACKS;
+
+/// Threads worth having for [`View::draw_into`]. More gain little, and with one for each core
+/// the picture waits for the slowest as soon as another program works too.
+pub const THREADS: usize = 4;
 
 const UP: Vec3 = Vec3::new(0.0, 1.0, 0.0);
 const SKY: u32 = 0x8f_b8_d8;
@@ -764,9 +768,11 @@ impl<'d> View<'d> {
 
     /// Records the picture of `world` into `cmd`, drawing into `target`: seen by `eye` (the
     /// game's player, or one blended between two ticks) at `now`, the game's time in ticks
-    /// (the last tick run plus the part of the next one the host is into).
+    /// (the last tick run plus the part of the next one the host is into). Clothes hang the same on
+    /// any number of threads in `pool`.
     pub fn draw_into(
         &mut self,
+        pool: &impl Parallel,
         cmd: &mut CommandBuffer<'d>,
         target: TextureRef<'_>,
         world: &World,
@@ -775,7 +781,7 @@ impl<'d> View<'d> {
     ) -> Result<(), Diagnostic> {
         let small = target.width() * target.height() <= SMOOTH_PIXELS;
         if !self.smooth_edges || !small || self.inspect.is_some() {
-            return self.draw(cmd, target, world, eye, now);
+            return self.draw(pool, cmd, target, world, eye, now);
         }
         let usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET.0 | SDL_GPU_TEXTUREUSAGE_SAMPLER.0;
         let desc = TextureDesc::new(
@@ -789,7 +795,7 @@ impl<'d> View<'d> {
             None => GpuTexture::new(self.gpu, desc)?,
         };
         let drawn = self
-            .draw(cmd, large.texture_ref(), world, eye, now)
+            .draw(pool, cmd, large.texture_ref(), world, eye, now)
             .and_then(|()| cmd.blit(large.texture_ref(), target));
         self.large = Some(large);
         drawn
@@ -797,6 +803,7 @@ impl<'d> View<'d> {
 
     fn draw(
         &mut self,
+        pool: &impl Parallel,
         cmd: &mut CommandBuffer<'d>,
         target: TextureRef<'_>,
         world: &World,
@@ -1022,7 +1029,7 @@ impl<'d> View<'d> {
                 limp: led.and_then(|l| l.limp),
                 interests: &self.interests,
             };
-            puppet.muzzle = (self.figure).pose(&puppet.animator, &mut puppet.wear, &moment);
+            puppet.muzzle = (self.figure).pose(pool, &puppet.animator, &mut puppet.wear, &moment);
             puppet.head = self.figure.head();
             if let Some(ball) = puppet.wear.poke {
                 let mesh = self.scene.meshes.get_mut(self.pearl.0).expect("pearl");

@@ -6,7 +6,7 @@ use knorke_animation::{
 };
 use knorke_contract_tests::counting_alloc::{Counting, allocations};
 use knorke_math::{Vec3, det};
-use knorke_types::Seed;
+use knorke_types::{Seed, Serial};
 
 #[global_allocator]
 static GLOBAL: Counting = Counting;
@@ -106,7 +106,15 @@ fn swinging_and_clothes_do_not_allocate() {
             }],
             ..around
         };
-        cloth.step_over(&garment, &skeleton, &pose, 1.0 / 60.0, &around, &below);
+        cloth.step_over(
+            &Serial,
+            &garment,
+            &skeleton,
+            &pose,
+            1.0 / 60.0,
+            &around,
+            &below,
+        );
         cloth.corners(&garment).map(|(p, _)| p.z).sum::<f32>()
     };
     let warm: f32 = (0..180).map(&mut frame).sum();

@@ -4,6 +4,7 @@
 //! velocities into a host buffer, emits events and records spawn commands into its own
 //! buffers. Serial, scoped threads and rayon must produce bit-identical results.
 
+use knorke_contract_tests::cloth_scene::Sheet;
 use knorke_contract_tests::steering::{Agent, Arrived, CHUNK, ChunkOut, Spawn, agents, steer};
 use knorke_exec::{Rayon, ScopedThreads};
 use knorke_math::Vec2;
@@ -58,6 +59,19 @@ fn executors_are_bit_identical() {
         assert_eq!(got.1, reference.1, "{name}: commands differ");
         assert_eq!(got.2, reference.2, "{name}: events differ");
     }
+}
+
+fn hung(pool: &impl Parallel) -> Vec<[u32; 3]> {
+    let mut sheet = Sheet::default();
+    (0..30).for_each(|_| sheet.step(pool));
+    sheet.bits()
+}
+
+#[test]
+fn clothes_hang_the_same_on_every_executor() {
+    let alone = hung(&Serial);
+    assert!(alone == hung(&Rayon::with_threads(3).unwrap()));
+    assert!(alone == hung(&ScopedThreads::new(NonZeroUsize::new(7).unwrap())));
 }
 
 #[test]

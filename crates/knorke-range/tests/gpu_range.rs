@@ -18,7 +18,7 @@ use knorke_range::view::{FIGURE, Loose, Model, ModelPart, View};
 use knorke_range::{Command, Sim};
 use knorke_render3d::Inspect;
 use knorke_replay::Simulation;
-use knorke_types::Tick;
+use knorke_types::{Serial, Tick};
 
 const W: usize = 640;
 const H: usize = 360;
@@ -36,6 +36,7 @@ fn picture<'d>(
     for _ in 0..12 {
         let mut cmd = CommandBuffer::acquire(gpu.device()).unwrap();
         view.draw_into(
+            &Serial,
             &mut cmd,
             target.texture_ref(),
             &sim.world,

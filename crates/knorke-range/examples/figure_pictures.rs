@@ -50,6 +50,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use knorke_assets::{Folder, MISSING, Rig};
+use knorke_exec::Rayon;
 use knorke_gpu::sys::gpu::{
     SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
 };
@@ -58,6 +59,7 @@ use knorke_gpu::{CommandBuffer, Gpu, LiveCounter, Texture};
 use knorke_math::{Vec2, Vec3, det, linear_to_srgb};
 use knorke_range::play::{Play, Shot as Thrown, Wish as PlayWish};
 use knorke_range::stroll::{CRATES, Stroll, Wish};
+use knorke_range::view::THREADS;
 use knorke_range::view::{Model, View};
 use knorke_range::{EYE, Player, Sim};
 use knorke_replay::Simulation;
@@ -260,6 +262,7 @@ fn main() -> Result<(), String> {
         series.push((figure, (1..=4).map(shot).collect()));
     }
     let mut now = 0.0;
+    let pool = Rayon::with_threads(THREADS).map_err(|e| e.to_string())?;
     let (mut times, mut whole) = (Vec::new(), Vec::new());
     let target = target(gpu, PICTURE);
     for (figure, shots) in series {
@@ -301,7 +304,7 @@ fn main() -> Result<(), String> {
                 };
                 let mut cmd = CommandBuffer::acquire(gpu.device()).map_err(|d| d.message)?;
                 let start = Instant::now();
-                view.draw_into(&mut cmd, target.texture_ref(), &world, &eye, now)
+                view.draw_into(&pool, &mut cmd, target.texture_ref(), &world, &eye, now)
                     .map_err(|d| d.message)?;
                 times.push(start.elapsed().as_secs_f32() * 1000.0);
                 cmd.submit_and_wait().map_err(|d| d.message)?;
@@ -372,6 +375,7 @@ fn film<'d>(
     let target = target(gpu, if skin.is_some() { (64, 64) } else { FILM });
     // per hundred ticks and piece: the sum, and the worst picture
     let mut found: Vec<Vec<[f32; 3]>> = Vec::new();
+    let pool = Rayon::with_threads(THREADS).map_err(|e| e.to_string())?;
     let mut times = Vec::new();
     view.set_crates(&CRATES);
     let mut yard = Sim::new();
@@ -406,8 +410,15 @@ fn film<'d>(
         let mut cmd = CommandBuffer::acquire(gpu.device()).map_err(|d| d.message)?;
         let (world, now) = (&yard.world, 120.0 + t as f32);
         let start = Instant::now();
-        view.draw_into(&mut cmd, target.texture_ref(), world, &world.player, now)
-            .map_err(|d| d.message)?;
+        view.draw_into(
+            &pool,
+            &mut cmd,
+            target.texture_ref(),
+            world,
+            &world.player,
+            now,
+        )
+        .map_err(|d| d.message)?;
         times.push(start.elapsed().as_secs_f32() * 1000.0);
         cmd.submit_and_wait().map_err(|d| d.message)?;
         if let Some(skin) = skin.as_mut().filter(|_| t % 10 == 0) {
@@ -465,6 +476,7 @@ fn play_film<'d>(
     [x, y, z, yaw]: [f32; 4],
     script: &str,
 ) -> Result<(), String> {
+    let pool = Rayon::with_threads(THREADS).map_err(|e| e.to_string())?;
     let target = target(gpu, FILM);
     view.set_stations(playing::signs()?);
     let yard = Sim::new();
@@ -527,8 +539,15 @@ fn play_film<'d>(
         spent[1] += start.elapsed().as_secs_f32();
         let mut cmd = CommandBuffer::acquire(gpu.device()).map_err(|d| d.message)?;
         let (world, now) = (&yard.world, 120.0 + t as f32);
-        view.draw_into(&mut cmd, target.texture_ref(), world, &world.player, now)
-            .map_err(|d| d.message)?;
+        view.draw_into(
+            &pool,
+            &mut cmd,
+            target.texture_ref(),
+            world,
+            &world.player,
+            now,
+        )
+        .map_err(|d| d.message)?;
         cmd.submit_and_wait().map_err(|d| d.message)?;
         if t % nth == nth - 1 {
             save(

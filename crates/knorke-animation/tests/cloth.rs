@@ -5,6 +5,7 @@ use knorke_animation::{
     Tight, Xform, skin,
 };
 use knorke_math::{Quat, Vec3, det};
+use knorke_types::Serial;
 
 const STILL: Vec3 = Vec3::new(0.0, 0.0, 0.0);
 const FRAME: f32 = 1.0 / 60.0;
@@ -376,7 +377,7 @@ fn wind_from_below_and_a_headstand_turn_a_short_leash_over() {
         let axis = Vec3::new(1.0, 0.0, 0.0);
         Xform::new(
             Vec3::default(),
-            Quat::from_axis_angle(axis, det::min(angle, 3.14)),
+            Quat::from_axis_angle(axis, det::min(angle, core::f32::consts::PI)),
         )
     };
     run(&mut cloth, &g, over, 240, STILL);
@@ -491,7 +492,7 @@ fn a_cloth_stays_over_the_one_below_it() {
         let at = [Xform::IDENTITY; 2];
         below[0].step(&inner, &skeleton(), &at, FRAME, &air(STILL));
         let wind = air(Vec3::new(0.0, 0.0, -5.0));
-        rest[0].step_over(&outer, &skeleton(), &at, FRAME, &wind, below);
+        rest[0].step_over(&Serial, &outer, &skeleton(), &at, FRAME, &wind, below);
         let off = places(&rest[0], &outer)
             .iter()
             .map(|p| p.z)
@@ -526,7 +527,7 @@ fn a_cloth_stays_over_what_is_tight() {
                 &[]
             };
             let wind = air(Vec3::new(0.0, 0.0, -5.0));
-            cloth.step_over(&outer, &skeleton(), &at, FRAME, &wind, below);
+            cloth.step_over(&Serial, &outer, &skeleton(), &at, FRAME, &wind, below);
             let off = places(&cloth, &outer);
             low = off.iter().map(|p| p.z).fold(low, det::min);
         }
@@ -578,7 +579,7 @@ fn a_fine_ball_does_not_come_through_a_coarse_cloth() {
                 &[]
             };
             let at = [Xform::IDENTITY; 2];
-            cloth.step_over(&g, &skeleton(), &at, FRAME, &air(STILL), below);
+            cloth.step_over(&Serial, &g, &skeleton(), &at, FRAME, &air(STILL), below);
             // the cloth where the tip is
             let at = places(&cloth, &g);
             let over = at.as_chunks::<3>().0.iter().filter_map(|&[a, b, c]| {
@@ -587,7 +588,7 @@ fn a_fine_ball_does_not_come_through_a_coarse_cloth() {
                 let u = (off.x * ac.y - off.y * ac.x) / area;
                 let v = (ab.x * off.y - ab.y * off.x) / area;
                 let hit = u >= 0.0 && v >= 0.0 && u + v <= 1.0;
-                hit.then(|| a.z + ab.z * u + ac.z * v - out)
+                hit.then_some(a.z + ab.z * u + ac.z * v - out)
             });
             deepest = det::min(deepest, over.fold(f32::MIN, det::max));
         }
@@ -609,7 +610,7 @@ fn a_cloth_squeezed_from_both_sides_does_not_fly_off() {
             b.lie(&wall(side * near, -side), &[Xform::IDENTITY; 2]);
         }
         let at = [Xform::IDENTITY; 2];
-        cloth.step_over(&g, &skeleton(), &at, FRAME, &air(STILL), &below);
+        cloth.step_over(&Serial, &g, &skeleton(), &at, FRAME, &air(STILL), &below);
         for p in places(&cloth, &g) {
             let fine = p.z.abs() < 0.08 && p.x.abs() < 0.35 && p.y > -0.4 && p.y < 0.45;
             assert!(fine, "picture {k}: {p:?}");
@@ -644,7 +645,7 @@ fn a_ball_presses_a_cloth_to_what_is_below_it_and_lets_it_go() {
         };
         let at = [Xform::IDENTITY; 2];
         let below = core::slice::from_ref(&tight);
-        cloth.step_over(&g, &skeleton(), &at, FRAME, &around, below);
+        cloth.step_over(&Serial, &g, &skeleton(), &at, FRAME, &around, below);
         for p in places(&cloth, &g) {
             assert!(p.z > -0.005, "picture {k}: through the wall {p:?}");
             let far = (p - now).length();

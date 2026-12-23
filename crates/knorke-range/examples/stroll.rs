@@ -52,11 +52,13 @@ mod steer;
 #[path = "shooting_range/wardrobe.rs"]
 mod wardrobe;
 
+use knorke_exec::Rayon;
 use knorke_host::{Host, HostConfig};
 use knorke_input::{Button, InputState, MouseButton, PadAxis, PadButton, Scancode};
 use knorke_math::{Vec2, Vec3};
 use knorke_range::play::{Play, Shot, Wish};
 use knorke_range::stroll;
+use knorke_range::view::THREADS;
 use knorke_range::view::View;
 use knorke_range::{Sim, TICKS_PER_SECOND};
 use knorke_replay::Simulation;
@@ -106,6 +108,7 @@ fn main() -> Result<(), String> {
     view.set_stations(playing::signs()?);
     host.capture_mouse(true).map_err(shown)?;
 
+    let pool = Rayon::with_threads(THREADS).map_err(|e| e.to_string())?;
     let yard = Sim::new();
     let player = yard.world.player;
     let mut sim = Play::new();
@@ -219,7 +222,7 @@ fn main() -> Result<(), String> {
         playing::show(&mut view, &mut steer, &sim, &before, step.alpha(), seconds);
         let now = next.0 as f32 - 1.0 + step.alpha();
         if let Some(target) = frame.target() {
-            view.draw_into(frame.commands(), target, &yard.world, &player, now)
+            view.draw_into(&pool, frame.commands(), target, &yard.world, &player, now)
                 .map_err(shown)?;
         }
         host.end_frame(frame).map_err(shown)?;

@@ -11,7 +11,7 @@ use knorke_animation::{
 use knorke_math::{Quat, Vec3, det};
 use knorke_scene3d::textures::Surface;
 use knorke_scene3d::{JointMotion, Mesh, Scene3d, Skin, Texture, Vertex};
-use knorke_types::{Diagnostic, DiagnosticCode, Handle, Seed};
+use knorke_types::{Diagnostic, DiagnosticCode, Handle, Parallel, Seed};
 
 use super::{quad, texture};
 
@@ -686,6 +686,7 @@ impl Figure {
     /// interesting and moves hair, clothes and face on. Returns where the gun's mouth is.
     pub(super) fn pose(
         &mut self,
+        pool: &impl Parallel,
         animator: &Animator,
         wear: &mut Wear,
         moment: &Moment<'_>,
@@ -764,7 +765,7 @@ impl Figure {
                     cloth.restart();
                     seconds = 0.0;
                 }
-                cloth.step_over(garment, skeleton, pose, seconds, &around, below);
+                cloth.step_over(pool, garment, skeleton, pose, seconds, &around, below);
             }
         }
         // the hair last: it falls over the clothes

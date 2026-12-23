@@ -721,7 +721,9 @@ Zwei Modelle, beide brauchen dieselben Grundlagen:
 | Schwingende Haare, Kleidung mit Falten | erledigt 2026-12-22 | [Kleidung und Haare](3d/3d-5-shooter.md#kleidung-und-haare-2026-12-22) |
 | Kleidung sticht nirgends mehr durch | erledigt 2026-12-23, Rest offen | `Cloth` trennt feine Haut und grobe Stoffdreiecke nach DAT (17.11), ohne Netz. Durchstechende Fläche rund ein Viertel von vorher, Messwerte in [3D-5](3d/3d-5-shooter.md). Rest: Saum und Bund bei schnellen Bewegungen; dafür im Bild die verdeckte Haut nach innen ziehen. |
 | Kleidung in Extremfällen | erledigt 2026-12-23 | Handstand und Gebläse von unten, Einzelheiten in [3D-5](3d/3d-5-shooter.md). Stoffrechnung dabei schneller als vor der Hautprüfung |
-| Stoffrechnung auf mehrere Kerne verteilen | offen | Suche und Fadenrechnung laufen auf einem Kern. Über `&impl Parallel` (ADR 0008), wenn mehrere Figuren mit Kleidung zugleich nah sind |
+| Stoffrechnung auf mehrere Kerne verteilen | erledigt 2026-12-23 | Die Suchen laufen über `Parallel`, ein Stück Stoff kostet rund ein Drittel weniger ([3D-5](3d/3d-5-shooter.md)). Offen: die Fadenrechnung, sie ist jetzt der größte Rest |
+| Spielbare Figur als Baustein | offen (Vorschlag 2026-12-23) | Steuerung, Bewegungen, Klettern, Kleiderschrank und Laden (rund 2000 Zeilen) liegen in `knorke-range/examples/shooting_range` und sind für andere Spiele nicht nutzbar. Als Baustein herauslösen; Bewegungen und Outfits als Daten, die sich im laufenden Spiel neu laden. Braucht nach ADR 0040 ein Spiel als Abnehmer |
+| Feine Oberflächen für Haut und Stoff | offen (Vorschlag 2026-12-23) | Normal-Maps, danach Haut, durch die Licht scheint; siehe 17.20 A16 |
 | Anatomisches Lehrmodell in eigener, neutraler Ansicht | offen (Wunsch Manuel 2026-12-22) | nach der bekleideten Figur; Ebenen einzeln schaltbar; wartet auf die Datei aus dem Projekt Figure |
 | Skalierung in Gelenken, Inverse Kinematik, Animationen zwischen Figuren übertragen | offen | erst bei einem Verbraucher |
 | Skelett-Animation in 2D (Bones für Sprites) | offen | erst bei einem Verbraucher |

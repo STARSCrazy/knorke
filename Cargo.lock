@@ -453,6 +453,7 @@ dependencies = [
  "knorke-animation",
  "knorke-assets",
  "knorke-collision",
+ "knorke-exec",
  "knorke-gpu",
  "knorke-host",
  "knorke-input",

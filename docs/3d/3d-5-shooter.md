@@ -130,7 +130,7 @@ Neben `models/guard.glb` darf `models/motions.glb` liegen, eine Sammlung von Bew
 
 **Kosten** (Rock 1 300 und Umhang 765 Punkte je Figur, 30 Bilder je Sekunde, RX 6700 XT, Vulkan, Release, 2026-12-22, `figure_pictures`): im Mittel 3,5 ms CPU je Bild, 95 % unter 5 bis 11 ms je nach Bewegung; ohne Kleidung 0,7 ms. Vier Wachen stehen im Hof; ab 12 Einheiten Abstand folgt die Kleidung nur dem Körper und wird nicht gerechnet. Bis zu einer Korrektur am selben Tag rechneten ferne Wachen trotzdem mit, daher die früheren 7,4 ms. Die Schritte sind fest (300 je Sekunde), bei 60 Bildern je Sekunde ist es je Bild also etwa die Hälfte (gerechnet, nicht gemessen).
 
-**Grenzen:** Ein Vorhang von 1 m hängt etwa 2 cm durch; davon kommt rund 1 cm daher, dass die Fäden für mehr Tempo umsortiert sind (Fadenrechnung 98 → 57 µs je Schritt). Ein Stück spürt nur die Stücke, über denen es getragen wird (`Cloth::step_over`), sich selbst nicht, und das untere merkt nichts davon. Der selbst geschneiderte kurze Rock (`… rock`) rutscht in der Hocke vorn noch etwas hoch. Alles läuft auf einem Thread.
+**Grenzen:** Ein Vorhang von 1 m hängt etwa 2 cm durch; davon kommt rund 1 cm daher, dass die Fäden für mehr Tempo umsortiert sind (Fadenrechnung 98 → 57 µs je Schritt). Ein Stück spürt nur die Stücke, über denen es getragen wird (`Cloth::step_over`), sich selbst nicht, und das untere merkt nichts davon. Der selbst geschneiderte kurze Rock (`… rock`) rutscht in der Hocke vorn noch etwas hoch. Die Fadenrechnung läuft auf einem Thread.
 
 ### Figur zum Steuern (2026-12-22)
 
@@ -164,7 +164,10 @@ cargo run --release -p knorke-range --features window,sdl-build-static --example
   - Die Leine (`freedom`) gilt nicht für den Weg zur Aufhängung hin und darüber hinaus (`leashed`). Eine rundum längere Leine ließ den Rock in der Hocke vom Knie rutschen.
   - Wind hat Wirbel (`Cloth::blow`). In glattem Wind hing ein Umhang, an dem die Luft entlangstreicht, wie bei Windstille.
   - Der Stoff spürt am Gebläse die doppelte Luftgeschwindigkeit: Luft, die einen Menschen trägt, wäre in echt viel schneller als die im Spiel.
-  - Unter einem Rock trägt die Figur eine kurze Radlerhose (`SHORTS` in `wardrobe.rs`): gefärbte Dreiecke des Körpers, kein eigenes Teil.
+  - Unter einem Rock trägt die Figur eine Unterhose (`BRIEFS` in `wardrobe.rs`): gefärbte Dreiecke des Körpers, kein eigenes Teil.
+- **Mehrere Kerne** (2026-12-23): Die Suchen der Kleidung (nahe Haut, nahe Glieder, eigene Falten) laufen über `Parallel` (`gather` in `cloth.rs`), bitgleich auf jeder Kernzahl (`clothes_hang_the_same_on_every_executor`). Die Fadenrechnung bleibt auf einem Kern.
+  - *Messung* (`cargo bench -p knorke-contract-tests --bench cloth`, 1800 Stoffpunkte über 10 000 Hautpunkten, i7-12700F, Median je Bild): vorher 10,6 ms; jetzt 9,7 ms auf einem Kern, 7,1 bis 7,7 ms auf vier, 6,3 bis 7,5 ms auf acht. Mit einem Faden je Kern waren es 45 ms, während nebenher kompiliert wurde, darum nimmt der Host vier (`view::THREADS`).
+  - Ohne Gewinn und wieder entfernt: feinere Suchfächer (2 und 3 cm statt 4) und die Dreiecksprüfung ohne Division.
 - **Umhang und Rock nach der Fachliteratur** (Quellen in Plan 17.11): Der Stoff geht einen Teil von Weg und Drehung der Figur direkt mit (`Fabric::carried`, Umhang 70 %, Rock 50 %), die Luft wirkt mit dem Quadrat der Geschwindigkeit und hebt auch, und der Stoff fällt nicht durch sich selbst (`Fabric::apart`). Der Umhang ist zum Saum hin weiter geschnitten. Vorher drehte er sich beim Rennen und Wenden zum Strick. Kosten: 12,4 → 12,8 ms CPU je Bild (i7-12700F, 2026-12-22, ein Lauf, Streuung ähnlich groß).
 - **Klettern und Aufstehen** (`knorke_animation::{Stance, Poser}`, Abläufe in `examples/shooting_range/moves.rs`): Haltungen aus festen Orten für Hände und Füße statt fertiger Clips. Was in zwei Haltungen gleich steht, bleibt dazwischen still, die Hand rutscht also nicht.
   - Drei Arten nach Höhe (`CLIMBS` in `stroll.rs`): bis 0,55 m eine Stufe, bis 0,85 m ein hoher Schritt mit der Hand am Knie, darüber beide Hände an die Kante, hochstützen, erst ein Knie, dann das andere, aufstehen. Ein über die Kante geschwungener Fuß warf den Rock hoch.

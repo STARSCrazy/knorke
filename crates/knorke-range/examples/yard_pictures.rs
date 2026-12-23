@@ -17,6 +17,7 @@ use knorke_math::{Vec2, det, linear_to_srgb};
 use knorke_range::Sim;
 use knorke_range::view::View;
 use knorke_render3d::{Inspect, Map};
+use knorke_types::Serial;
 
 const W: u32 = 1280;
 const H: u32 = 720;
@@ -45,6 +46,7 @@ fn shot<'d>(
     for _ in 0..frames {
         let mut cmd = CommandBuffer::acquire(gpu.device()).map_err(|d| d.message)?;
         view.draw_into(
+            &Serial,
             &mut cmd,
             target.texture_ref(),
             &sim.world,

@@ -11,6 +11,8 @@ publish = false
 knorke-types = { workspace = true }
 knorke-math = { workspace = true }
 knorke-replay = { workspace = true }
+# The sheet of the cloth contract and benchmark (`cloth_scene`).
+knorke-animation = { workspace = true }
 # Shared physics scenes (`physics_scene`) of the physics contracts and benchmark.
 knorke-physics = { workspace = true }
 # Golden PNGs of the parity tests (`parity::load_png_rgba8`).
@@ -24,7 +26,6 @@ gpu = ["knorke-gpu/sdl", "knorke-light2d/gpu", "knorke-integration/gpu", "knorke
 sdl-build-static = ["gpu", "knorke-gpu/sdl-build-static"]
 
 [dev-dependencies]
-knorke-animation = { workspace = true }
 knorke-scene3d = { workspace = true }
 knorke-host = { workspace = true }
 knorke-observe = { workspace = true, features = ["std"] }
@@ -55,6 +56,10 @@ unsafe_code = "deny"
 
 [lints.clippy]
 all = { level = "warn", priority = -1 }
+
+[[bench]]
+name = "cloth"
+harness = false
 
 [[bench]]
 name = "foundations"
