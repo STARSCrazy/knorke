@@ -587,6 +587,9 @@ pub struct Notes {
     /// What it has on its feet, for [`Library::in_shoes`](crate::motions::Library::in_shoes).
     #[serde(skip)]
     pub shoes: Shoes,
+    /// See [`Model::support`].
+    #[serde(skip)]
+    pub support: f32,
 }
 
 impl Notes {
@@ -621,6 +624,7 @@ pub fn wear(model: &mut Model, mesh: &Mesh, notes: &Notes) -> Result<(), Diagnos
 
 fn hang(model: &mut Model, mesh: &Mesh, notes: &Notes) -> Result<(), String> {
     let t = Tailor::new(model, mesh)?;
+    model.support = notes.support;
     model.capsules = if notes.capsules.is_empty() {
         t.capsules()?
     } else {

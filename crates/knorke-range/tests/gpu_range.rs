@@ -246,6 +246,8 @@ fn post() -> Model {
         muzzle: Some(0),
         look: None,
         chains: Vec::new(),
+        softs: Vec::new(),
+        support: 0.0,
         limbs: None,
         capsules: Vec::new(),
     }

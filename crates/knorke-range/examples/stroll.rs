@@ -20,6 +20,7 @@
 //! | up on its hands and down | H | |
 //! | a ball to press into the clothes: the mouse moves it | B | |
 //! | next outfit | K | right |
+//! | everyday bra, sports bra, none | U | |
 //! | its face from near by, and back | G | down |
 //! | it says something (no sound) | Q | left |
 //! | the next motion of the standard set | N | |
@@ -85,7 +86,7 @@ fn main() -> Result<(), String> {
     };
     let (figure, mut steer, gestures) = load::stroller(0).map_err(shown)?;
     let host = Host::new(&HostConfig {
-        title: "Knorke | WASD gehen, Umschalt rennen, Alt seitwärts, Strg ducken, Leertaste springen/klettern, X Explosion, F Schubs, V Wind, E greifen, Maus links werfen, Maus rechts schießen, M Mond, T Umhang, K Outfit, B Kugel an die Kleidung drücken, H Handstand, G Gesicht, Q sprechen, N nächste Bewegung, R neu, Esc Ende".into(),
+        title: "Knorke | WASD gehen, Umschalt rennen, Alt seitwärts, Strg ducken, Leertaste springen/klettern, X Explosion, F Schubs, V Wind, E greifen, Maus links werfen, Maus rechts schießen, M Mond, T Umhang, K Outfit, U BH, B Kugel an die Kleidung drücken, H Handstand, G Gesicht, Q sprechen, N nächste Bewegung, R neu, Esc Ende".into(),
         shader_packs: load::pack_specs()?,
         ..HostConfig::default()
     })
@@ -138,6 +139,10 @@ fn main() -> Result<(), String> {
             steer.turn(dx * LOOK[0], -dy * LOOK[0]);
             if tapped(Scancode::T, PadButton::DpadUp) {
                 view.laid_off ^= load::CLOAK;
+            }
+            if input.pressed(Button::Key(Scancode::U)) {
+                view.bra = view.bra.next();
+                eprintln!("{:?}", view.bra);
             }
             change |= tapped(Scancode::K, PadButton::DpadRight);
             if tapped(Scancode::G, PadButton::DpadDown) {
@@ -211,8 +216,10 @@ fn main() -> Result<(), String> {
             outfit = (outfit + 1) % outfits;
             let (figure, dressed, _) = load::stroller(outfit).map_err(shown)?;
             steer = dressed.looking_like(&steer);
+            let bra = view.bra;
             view = View::with_figure(host.gpu(), host.shader_packs().clone(), figure)
                 .map_err(shown)?;
+            view.bra = bra;
             view.set_stations(playing::signs()?);
         }
         playing::show(&mut view, &mut steer, &sim, &before, step.alpha(), seconds);

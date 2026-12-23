@@ -8,7 +8,7 @@
 //! `hair` and `eyes` (or `koerper`, `haare`, `augen`) take the light as such.
 
 use knorke_animation::{
-    Binding, Capsule, Chain, Clip, Fabric, Form, Joint, Key, Limbs, Look, Track, Xform,
+    Binding, Capsule, Chain, Clip, Fabric, Form, Joint, Key, Limbs, Look, Soft, Track, Xform,
 };
 use knorke_assets::{Mesh, MeshShape, Relief, Rig, RigClip, RigJoint, RigKey, RigTrack, Surface};
 use knorke_math::{LinearRgba, Vec3, Vec3Ext, det};
@@ -21,6 +21,11 @@ use crate::wrong;
 
 /// The motions a figure without a player shows, in the order of [`Model::clips`].
 pub const MOTIONS: [&str; 6] = ["idle", "walk", "aim", "fire", "dead", "run"];
+
+/// How often a breast swings by itself, per second, and how far it goes for its size (the mean
+/// distance of its points from the middle). Both set by eye.
+const SWAY: f32 = 3.5;
+const REACH: f32 = 0.4;
 
 /// A figure's body and motions as plain data. It stands on the floor at the origin of its own
 /// space, is about 1.8 units tall and looks along +z.
@@ -40,6 +45,10 @@ pub struct Model {
     pub muzzle: Option<u16>,
     /// Joints that swing by themselves: hair, straps.
     pub chains: Vec<Chain>,
+    /// Breasts, if the skeleton has the joints `breast_l` and `breast_r`.
+    pub softs: Vec<Soft>,
+    /// How much its clothes hold them, whatever [`Bra`](crate::body::Bra) is below: 0 to 1.
+    pub support: f32,
     /// The body as chains and clothes feel it.
     pub capsules: Vec<Capsule>,
     /// The joints that turn to what is interesting; `None`: it only looks where the clip does.
@@ -364,6 +373,9 @@ fn read(mesh: &Mesh) -> Result<Model, String> {
             toes: pair("ball")?,
         })
     };
+    let softs = (pair("breast").into_iter().flatten())
+        .filter_map(|j| soft(&joints, &parts, j))
+        .collect();
     Ok(Model {
         look,
         limbs: limbs(),
@@ -374,6 +386,43 @@ fn read(mesh: &Mesh) -> Result<Model, String> {
         parts,
         muzzle: joint("muzzle"),
         chains: Vec::new(),
+        softs,
+        support: 0.0,
         capsules: Vec::new(),
+    })
+}
+
+/// The soft part around `joint`, as big as what hangs on it; `None` if nothing does.
+fn soft(joints: &[Joint], parts: &[ModelPart], joint: u16) -> Option<Soft> {
+    let points = || {
+        let all = parts
+            .iter()
+            .flat_map(|p| p.vertices.iter().zip(&p.bindings));
+        all.filter_map(move |(v, b)| {
+            let on = b.joints.iter().zip(b.weights).filter(|&(&j, _)| j == joint);
+            let weight: f32 = on.map(|(_, w)| w).sum();
+            (weight > 0.0).then_some((Vec3::new(v.x, v.y, v.z), weight))
+        })
+    };
+    let whole: f32 = points().map(|(_, w)| w).sum();
+    if whole <= 0.0 {
+        return None;
+    }
+    let per = 1.0 / whole;
+    let middle = points().fold(Vec3::default(), |sum, (p, w)| sum + p * (w * per));
+    let wide = points().map(|(p, w)| (p - middle).length_squared() * w * per);
+    let mut frame = Xform::IDENTITY;
+    let mut at = Some(joint);
+    while let Some(j) = at {
+        let j = &joints[usize::from(j)];
+        frame = j.rest.then(frame);
+        at = j.parent;
+    }
+    Some(Soft {
+        joint,
+        at: frame.inverse().apply(middle),
+        pace: SWAY,
+        reach: REACH * wide.sum::<f32>().sqrt(),
+        share: points().map(|(_, w)| w).fold(0.0, det::max),
     })
 }

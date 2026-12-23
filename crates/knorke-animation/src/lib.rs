@@ -26,6 +26,7 @@ mod face;
 mod gaze;
 mod morph;
 mod retarget;
+mod soft;
 mod swing;
 mod tumble;
 
@@ -34,6 +35,7 @@ pub use face::{FACE, Face, Mood};
 pub use gaze::{Gaze, Interest, Look};
 pub use morph::{Form, Morph};
 pub use retarget::{Aim, Pair, pace, retarget};
+pub use soft::{Soft, Wobble};
 pub use swing::{Around, Ball, Block, Capsule, Chain, Swing};
 pub use tumble::{Limbs, Limp, Poser, Stance, Tumble};
 

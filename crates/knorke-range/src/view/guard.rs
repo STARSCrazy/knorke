@@ -250,6 +250,8 @@ pub(super) fn model() -> Model {
         }],
         muzzle: None,
         chains: Vec::new(),
+        softs: Vec::new(),
+        support: 0.0,
         capsules: Vec::new(),
         look: None,
         limbs: None,

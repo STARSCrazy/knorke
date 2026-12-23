@@ -473,6 +473,8 @@ pub struct View<'d> {
     pub wind: Vec3,
     /// Loose pieces of clothing the guards go without: bit 0 is the first one of the model.
     pub laid_off: u32,
+    /// What the guards wear under their clothes.
+    pub bra: body::Bra,
     /// A ball that presses the clothes of guard 0 to its skin where the way from the first place
     /// in the direction of the second, one unit long, meets it.
     pub poke: Option<[Vec3; 2]>,
@@ -598,6 +600,7 @@ impl<'d> View<'d> {
             night: false,
             wind: Vec3::default(),
             laid_off: 0,
+            bra: body::Bra::default(),
             poke: None,
             led: None,
             flashlight: false,
@@ -994,6 +997,7 @@ impl<'d> View<'d> {
                 poke: self.poke.filter(|_| own == 0),
                 far: away > CLOTH_REACH,
                 stiff: away > FACE_REACH,
+                bra: self.bra,
                 mood,
                 stance: led.and_then(|l| l.stance),
                 reach: led.and_then(|l| l.reach),

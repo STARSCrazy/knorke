@@ -86,6 +86,8 @@ struct Piece {
     chains: Vec<Vec<String>>,
     #[serde(flatten)]
     shoes: Shoes,
+    #[serde(default)]
+    support: f32,
 }
 
 #[derive(Deserialize)]
@@ -248,6 +250,7 @@ fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
             layers.push(piece.layer);
             whole.parts.push(part);
         }
+        out.support = det::max(out.support, piece.support);
         if piece.slot == "fuesse" {
             out.shoes = piece.shoes;
         }

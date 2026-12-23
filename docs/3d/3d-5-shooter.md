@@ -211,3 +211,12 @@ Das Beispiel `stroll` spielt in einem Hof voller Versuche (`knorke_range::play`)
 - **Normalkarten:** `Textures::set_relief` gibt einer Textur eine Karte, die sagt, wohin die Fläche im Kleinen zeigt, auch oft wiederholt (Poren). Sichtbar auf glatten Texturen an Netzen mit Normalen je Punkt. Test: `a_normal_map_leans_the_surface` (Vulkan und D3D12, auch gespiegelt und von hinten).
 - **Kosten:** kein Unterschied außerhalb der Schwankung. CPU und GPU je Bild in der Mitte 12,2, 13,5 und 15,7 ms ohne, 14,2 und 12,7 ms mit (Radeon RX 6700 XT, i7-12700F, `figure_pictures`, 1600 × 1600, 2026-12-23).
 - **Offen:** Schatten der Haare liegen eckig auf Gesicht und Hemd, Dreieck für Dreieck (schon vorher so). Alle ruhigen Haltungen der Sammlung haben gebeugte Knie.
+
+### Brust bewegt sich mit (2026-12-23)
+
+- **Was:** Die Gelenke `breast_l` und `breast_r` hängen an einer gedämpften Feder (`knorke_animation::Wobble`). Haut und enge Kleidung folgen, weil sie am selben Gelenk hängen. Ohne diese Gelenke passiert nichts. Nur fürs Bild, die Simulation merkt nichts davon.
+- **BH:** `View::bra` (`Bra::{None, Everyday, Sports}`, Vorgabe Alltags-BH, in `stroll` Taste U) macht die Feder steifer, dämpft mehr und verkürzt den Weg. Ein Kleidungsstück kann mit `support` selbst halten.
+- **Gemessen:** Rennen auf der Stelle im Test: 49 mm Hub ohne, 22 mm mit Alltags-BH, 11 mm mit Sport-BH. An der Figur beim Gehen: 10, 5 und 3 mm. Vorlage: 21, 9 und 4 mm über die Ruhelage hinaus (ISBS 2011, Artikel 4910, nur Kurzfassung gelesen). Eigenfrequenz (3,5 Hz) und Höchstweg sind nach Augenmaß.
+- **Grenze gegen Rucke:** Eine Spielfigur startet und stoppt in einem Bild. Deshalb spürt die Feder höchstens 25 m/s².
+- **Grenzen:** Ohne BH schlägt sie beim Losrennen und Wenden am Höchstweg an. Arme und Gegenstände drücken nicht darauf.
+- **Nachweis:** `crates/knorke-animation/tests/soft.rs`, vier Outfits im Bild ohne durchscheinende Haut.

@@ -123,3 +123,28 @@ fn vertex_colours_become_a_texel_per_triangle() {
     let texel = |x: usize| part.texture.texels[x];
     assert_eq!((texel(0)[0], texel(1)[0]), (mixed.r, 255));
 }
+
+#[test]
+fn breasts_swing_if_the_skeleton_has_them() {
+    assert!(Model::from_mesh(&mesh()).unwrap().softs.is_empty());
+    let mut mesh = mesh();
+    let joints = &mut mesh.rig.as_mut().unwrap().joints;
+    joints[1].name = "breast_l".into();
+    // the other one moves no skin
+    joints.push(RigJoint {
+        name: "breast_r".into(),
+        ..joints[1].clone()
+    });
+    let skin = mesh.parts[0].skin.as_mut().unwrap();
+    skin.joints[1] = [1, 0, 0, 0];
+    skin.weights = vec![[0.4, 0.0, 0.0, 0.0]; 3];
+    let softs = Model::from_mesh(&mesh).unwrap().softs;
+    assert_eq!(softs.len(), 1);
+    // half way between (1, 0, 0) and (0, 2, 0), seen from the joint at a height of 2
+    let at = softs[0].at;
+    assert!(
+        (at.x.abs() - 0.5).abs() < 1e-5 && (at.y + 1.0).abs() < 1e-5,
+        "{at:?}"
+    );
+    assert_eq!((softs[0].joint, softs[0].share), (1, 0.4));
+}

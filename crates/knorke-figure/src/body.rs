@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use knorke_animation::{
     Animator, Around, Ball, Block, Clip, Cloth, FACE, Face, Form, Garment, Gaze, Interest, Limbs,
-    Limp, Look, Mood, Morph, Poser, Skeleton, Stance, Swing, Tight, Tumble, Xform,
+    Limp, Look, Mood, Morph, Poser, Skeleton, Stance, Swing, Tight, Tumble, Wobble, Xform,
 };
 use knorke_math::{Vec3, det};
 use knorke_scene3d::{DrawItem, DrawList, JointMotion, Mesh, MeshDraw, Scene3d, Skin, Vertex};
@@ -30,6 +30,39 @@ pub const RUN: u32 = 5;
 
 fn corner(v: &Vertex) -> Vec3 {
     Vec3::new(v.x, v.y, v.z)
+}
+
+/// What holds the breasts of a figure under its clothes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Bra {
+    /// Nothing.
+    None,
+    /// An everyday bra: about 2/5 of the motion is left.
+    #[default]
+    Everyday,
+    /// A sports bra: about 1/4 is left.
+    Sports,
+}
+
+impl Bra {
+    /// The next one, around in a ring.
+    #[must_use]
+    pub fn next(self) -> Self {
+        match self {
+            Self::None => Self::Everyday,
+            Self::Everyday => Self::Sports,
+            Self::Sports => Self::None,
+        }
+    }
+
+    /// How firm it is, for [`Wobble::step`].
+    fn support(self) -> f32 {
+        match self {
+            Self::None => 0.0,
+            Self::Everyday => 0.5,
+            Self::Sports => 1.0,
+        }
+    }
 }
 
 struct Part {
@@ -62,6 +95,7 @@ pub struct Actor {
     /// One per part: place and normal of each point of a face.
     skins: Vec<Vec<(Vec3, Vec3)>>,
     swing: Option<Swing>,
+    wobble: Wobble,
     tumble: Tumble,
     /// What is tight, then one per part, unused for a body.
     cloths: Vec<Cloth>,
@@ -109,6 +143,8 @@ pub struct Moment<'a> {
     pub far: bool,
     /// Too far away for a face that moves.
     pub stiff: bool,
+    /// What it wears below.
+    pub bra: Bra,
     /// What its face shows.
     pub mood: Mood,
     /// See [`Led::stance`](crate::steer::Led::stance).
@@ -135,6 +171,10 @@ pub struct Figure {
     parts: Vec<Part>,
     /// The hair as modelled.
     swing: Option<Swing>,
+    /// The breasts as modelled.
+    wobble: Wobble,
+    /// What its clothes hold them with.
+    support: f32,
     /// Skin and tight clothes, for loose ones to lie on.
     tight: Tight,
     look: Option<Look>,
@@ -324,6 +364,8 @@ impl Figure {
             limbs: model.limbs,
             poser: Poser::default(),
             swing,
+            wobble: Wobble::new(model.softs),
+            support: model.support,
             tight,
             look: model.look,
             parts,
@@ -368,6 +410,7 @@ impl Figure {
             face: Face::new(seed.derive(1)),
             skins: vec![Vec::new(); self.parts.len()],
             swing: self.swing.clone(),
+            wobble: self.wobble.clone(),
             tumble: Tumble::default(),
             cloths: vec![Cloth::default(); self.parts.len() + 1],
             poke: None,
@@ -391,6 +434,7 @@ impl Figure {
             poke: ray,
             far,
             stiff,
+            bra,
             mood,
             stance,
             reach,
@@ -428,6 +472,9 @@ impl Figure {
             let (skeleton, pose) = (&self.skeleton, &mut self.pose);
             (actor.tumble).step(limbs, skeleton, pose, place, seconds, &around, limp);
         }
+        let support = det::max(bra.support(), self.support);
+        let (skeleton, pull) = (&self.skeleton, around.gravity);
+        (actor.wobble).step(skeleton, &mut self.pose, place, seconds, pull, support);
         let palette = |pose: &mut Vec<Xform>| {
             self.skeleton.palette(pose);
             for joint in pose {
