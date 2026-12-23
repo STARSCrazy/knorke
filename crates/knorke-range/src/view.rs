@@ -31,6 +31,7 @@ use knorke_scene3d::{
 use knorke_types::{Diagnostic, Handle, Seed};
 
 use crate::arena::{self, HALF, PANEL, PILLAR_HEIGHT, SIDES, WALL_HEIGHT, tangent};
+use crate::play::Play;
 use crate::stroll::Crate;
 use crate::{
     BOARD_HEIGHT, BOARD_WIDTH, BOARDS, FALL_TICKS, GUARD_STARTS, PLAYER_HEALTH, Player,
@@ -38,6 +39,7 @@ use crate::{
 };
 
 mod figure;
+mod play;
 
 use figure::Shape;
 pub use figure::{FIGURE, Loose, MOTIONS, Model, ModelPart};
@@ -371,6 +373,11 @@ pub struct Led {
     pub fade: f32,
     /// A posture in place of that motion and how much of it, 0 to 1; needs [`Model::limbs`].
     pub stance: Option<(Stance, f32)>,
+    /// Where it holds something, as places of its own (see [`Stance`]): left hand, right hand
+    /// and how much of the way they go there, 0 to 1; needs [`Model::limbs`].
+    pub reach: Option<[(Vec3, f32); 2]>,
+    /// A dot in the middle of the picture shows what it throws at.
+    pub aims: bool,
     /// What its face shows; `None` leaves it to [`View::feel`] and what happens.
     pub mood: Option<Mood>,
     /// It falls by itself; needs [`Model::limbs`].
@@ -459,6 +466,8 @@ pub struct View<'d> {
     /// Of those what is near the figure of the moment.
     near: Vec<Block>,
     crates_drawn: bool,
+    /// Bodies, water and machines of a playground.
+    stations: Option<play::Stations>,
     /// Texture ids: masonry, slab, rings, hole, glow, planks.
     textures: [i32; 6],
     figure: figure::Figure,
@@ -584,6 +593,7 @@ impl<'d> View<'d> {
             blocks: yard_blocks().collect(),
             near: Vec::new(),
             crates_drawn: false,
+            stations: None,
             textures,
             figure,
             guards,
@@ -627,6 +637,28 @@ impl<'d> View<'d> {
         self.crates_drawn = !crates.is_empty();
         let mesh = self.scene.meshes.get_mut(self.crates).expect("crates");
         mesh.set_vertices(&self.scratch);
+    }
+
+    /// Makes the yard a playground; a sign is where it stands, which way it looks and what is
+    /// on it.
+    pub fn set_stations(&mut self, signs: Vec<(Vec3, f32, Texture)>) {
+        self.stations = Some(play::Stations::new(&mut self.scene, signs));
+    }
+
+    /// Shows the playground (see [`View::set_stations`]) as it is in `play`, `alpha` of the
+    /// way from the last tick to this one.
+    pub fn show_play(&mut self, play: &Play, alpha: f32) {
+        if let Some(stations) = &mut self.stations {
+            stations.show(&mut self.scene, play, alpha);
+            self.blocks.clear();
+            let solids = play.solids(play.figure.pos, NEAR);
+            self.blocks.extend(solids.map(|(low, high)| Block {
+                low,
+                high,
+                round: false,
+            }));
+            self.blocks.extend(yard_blocks());
+        }
     }
 
     /// Guard `i` moves its lips to a German `text`; returns the seconds it takes.
@@ -838,9 +870,20 @@ impl<'d> View<'d> {
             self.renderer.take_probe(cmd, &frame, PROBE_SIZE)?;
             self.probed = Some(self.night);
         }
-        self.list.push(DrawItem::Mesh(self.boards, solid(rings)));
+        // nobody shoots in a playground
+        if self.stations.is_none() {
+            self.list.push(DrawItem::Mesh(self.boards, solid(rings)));
+        }
         if self.crates_drawn {
             self.list.push(DrawItem::Mesh(self.crates, solid(planks)));
+        }
+        let mut flash = flash;
+        if let Some(stations) = &mut self.stations {
+            stations.draw(&mut self.list, view.eye, now);
+            if let Some((at, far)) = stations.blast() {
+                flash = Self::flash_light(at + UP * 0.5, 9.0 * (1.0 - far));
+                flash.radius = 14.0;
+            }
         }
         self.scene.lights.set(self.flash, flash);
         let torch = Self::torch_light(&view, self.flashlight);
@@ -937,6 +980,7 @@ impl<'d> View<'d> {
                 stiff: away > FACE_REACH,
                 mood,
                 stance: led.and_then(|l| l.stance),
+                reach: led.and_then(|l| l.reach),
                 limp: led.and_then(|l| l.limp),
                 interests: &self.interests,
             };
@@ -1027,8 +1071,10 @@ impl<'d> View<'d> {
                 alpha: 1.0,
             })
         };
-        if led.is_none() {
+        if led.is_none_or(|l| l.aims) {
             self.list.push(dot(near, 0.002, 0xff_ff_ff));
+        }
+        if led.is_none() {
             for (i, &down) in world.down.iter().enumerate() {
                 let x = (i as f32 - 0.5 * (BOARDS.len() - 1) as f32) * 0.009;
                 let color = if down == 0 { 0xd0_30_28 } else { 0x40_d0_50 };

@@ -2,8 +2,9 @@
 //! does, and a camera that goes round it.
 
 use knorke_animation::{Clip, Key, Limp, Mood, Skeleton, Stance, Xform};
-use knorke_math::{Quat, Vec2, Vec3, det};
+use knorke_math::{Quat, Vec2, Vec3, Vec3Ext, det};
 use knorke_range::arena;
+use knorke_range::play::Play;
 use knorke_range::stroll::{Act, BLAST_TICKS, CRATES, Motion, Stroller};
 use knorke_range::view::{Led, MOTIONS, Model, crate_block};
 use knorke_scene3d::Camera;
@@ -16,6 +17,10 @@ const UP: Vec3 = Vec3::new(0.0, 1.0, 0.0);
 const RUN_UP: f32 = 0.2;
 /// How far away the camera is and the height of what it looks at, above the feet.
 const CAMERA: [f32; 2] = [3.4, 1.0];
+/// How far beside it and how high above its feet that is for aiming.
+const BESIDE: [f32; 2] = [0.5, 1.35];
+/// Seconds the arm of a throw stays ahead.
+pub(crate) const THROW: f32 = 0.35;
 /// How far away it is when it looks at the face, and how high that is above the head's joint.
 const NEAR: [f32; 2] = [0.85, 0.06];
 /// Speed of the air from a blast at its start.
@@ -51,6 +56,14 @@ pub(crate) struct Steer {
     height: f32,
     /// Looks at the face from near by.
     pub(crate) near: bool,
+    /// Looks past its right shoulder, for aiming.
+    pub(crate) beside: bool,
+    /// What it holds: the middle and half the width.
+    pub(crate) holds: Option<(Vec3, f32)>,
+    /// How far its hands are there, 0 to 1, and where they were last.
+    grip: (f32, [Vec3; 2]),
+    /// Seconds until the arm of a throw is back.
+    pub(crate) threw: f32,
 }
 
 impl Steer {
@@ -80,6 +93,10 @@ impl Steer {
             pitch: -0.12,
             height: 0.0,
             near: false,
+            beside: false,
+            holds: None,
+            grip: (0.0, [Vec3::default(); 2]),
+            threw: 0.0,
         })
     }
 
@@ -103,6 +120,13 @@ impl Steer {
         (self.yaw, self.pitch) = (0.4 - f.yaw, if lies { -0.8 } else { -0.05 });
     }
 
+    /// The way from the figure to what the middle of the picture shows.
+    pub(crate) fn aim(&self, play: &Play, camera: &Camera) -> Vec3 {
+        let (sy, cy) = det::sin_cos(self.yaw);
+        let (sp, cp) = det::sin_cos(self.pitch);
+        play.aim(camera.position, Vec3::new(sy * cp, sp, -cy * cp))
+    }
+
     /// `ahead` and `right` as the camera sees them, as a direction in the yard.
     pub(crate) fn way(&self, ahead: f32, right: f32) -> Vec2 {
         let (s, c) = det::sin_cos(self.yaw);
@@ -117,6 +141,7 @@ impl Steer {
         alpha: f32,
         seconds: f32,
         head: Option<Vec3>,
+        sight: &dyn Fn(Vec3, Vec3, f32) -> f32,
     ) -> Led {
         let pos = a.pos + (b.pos - a.pos) * alpha;
         let turn = |yaw| Quat::from_axis_angle(UP, yaw);
@@ -135,22 +160,16 @@ impl Steer {
         let ahead = Vec3::new(sy * cp, sp, -cy * cp);
         let (middle, back) = match head.filter(|_| self.near) {
             Some(head) => (head + UP * NEAR[1], NEAR[0]),
+            None if self.beside => {
+                let side = Vec3::new(cy, 0.0, sy) * BESIDE[0];
+                let middle = Vec3::new(pos.x, self.height + BESIDE[1], pos.z);
+                let free = sight(middle, side.normalized(), BESIDE[0]);
+                (middle + side * (free / BESIDE[0]), CAMERA[0])
+            }
             None => (Vec3::new(pos.x, self.height + CAMERA[1], pos.z), CAMERA[0]),
         };
         // as far back as nothing is between it and the figure
-        let free = |far: f32| {
-            let p = middle - ahead * far;
-            let solid = |c| {
-                let block = crate_block(c);
-                let near = |v: f32, low: f32, high: f32| (low - 0.15..high + 0.15).contains(&v);
-                near(p.x, block.low.x, block.high.x)
-                    && near(p.y, block.low.y, block.high.y)
-                    && near(p.z, block.low.z, block.high.z)
-            };
-            p.y > 0.15 && arena::clearance(p) > 0.1 && !CRATES.iter().any(solid)
-        };
-        let steps = (1..=34).map(|k| 0.1 * k as f32);
-        let far = steps.take_while(|&far| far <= back && free(far)).last();
+        let far = sight(middle, ahead * -1.0, back);
         Led {
             place,
             clip: (MOTIONS.len() + i) as u32,
@@ -158,12 +177,14 @@ impl Steer {
             fade: shown(motion).1,
             stance: stance([a, b], place, alpha),
             mood: mood(b),
+            reach: self.reach(b, place, seconds),
+            aims: self.beside && !self.near,
             limp: b.limp().map(|hold| Limp {
                 push: push(b),
                 hold,
             }),
             camera: Camera {
-                position: middle - ahead * far.unwrap_or(0.1),
+                position: middle - ahead * far,
                 yaw: self.yaw,
                 pitch: self.pitch,
                 fov_y: 55.0,
@@ -171,6 +192,48 @@ impl Steer {
             },
         }
     }
+
+    /// Where its hands go: to both sides of what it holds, or one ahead in a throw.
+    fn reach(&mut self, f: &Stroller, place: Xform, seconds: f32) -> Option<[(Vec3, f32); 2]> {
+        let own = |p: Vec3| place.rotation.inv_rotate(p - place.translation);
+        let able = matches!(f.act(), Act::Stand | Act::Fly);
+        let holds = self.holds.filter(|_| able);
+        if let Some((at, wide)) = holds {
+            // a little nearer than its middle; the wrist is a hand's length before the palm
+            let at = own(at) - Vec3::new(0.0, 0.0, det::min(0.6 * wide, 0.2) + 0.06);
+            let side = Vec3::new(det::min(wide, 0.34) + 0.02, 0.0, 0.0);
+            self.grip.1 = [at + side, at - side];
+        }
+        let to = if holds.is_some() { 1.0 } else { 0.0 };
+        self.grip.0 += (to - self.grip.0) * (1.0 - det::exp(-12.0 * seconds));
+        self.threw = det::max(self.threw - seconds, 0.0);
+        let throw = det::sin(core::f32::consts::PI * self.threw / THROW);
+        let (hold, [left, right]) = self.grip;
+        if hold < 0.01 && throw <= 0.0 {
+            return None;
+        }
+        let ahead = Vec3::new(-0.12, 1.45, 0.6);
+        let right = right + (ahead - right) * if hold > 0.01 { throw } else { 1.0 };
+        Some([(left, hold), (right, det::max(hold, throw))])
+    }
+}
+
+/// How far back a camera sees between the crates of the yard.
+pub(crate) fn yard_sight(middle: Vec3, back: Vec3, most: f32) -> f32 {
+    let free = |far: f32| {
+        let p = middle + back * far;
+        let solid = |c| {
+            let block = crate_block(c);
+            let near = |v: f32, low: f32, high: f32| (low - 0.15..high + 0.15).contains(&v);
+            near(p.x, block.low.x, block.high.x)
+                && near(p.y, block.low.y, block.high.y)
+                && near(p.z, block.low.z, block.high.z)
+        };
+        p.y > 0.15 && arena::clearance(p) > 0.1 && !CRATES.iter().any(solid)
+    };
+    let steps = (1..=34).map(|k| 0.1 * k as f32);
+    let far = steps.take_while(|&far| far <= most && free(far)).last();
+    far.unwrap_or(0.1)
 }
 
 /// The posture of a figure that climbs or gets up, seen from its `place`, and how much of it.

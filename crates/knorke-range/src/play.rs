@@ -1,0 +1,1222 @@
+//! A playground for the figure of [`stroll`](crate::stroll): stations out of what
+//! `knorke-physics` can do, to walk on, push, carry, throw, blow up and wade through.
+//!
+//! [`Play`] is the simulation: one [`Wish`] per tick in; the figure and the bodies are read
+//! for the picture. The figure is a kinematic body: it pushes what is light, stops at what is
+//! heavy, rides on what moves and is knocked over by what hits it hard.
+//!
+//! World space of `knorke-scene3d` (y up). The physics works with z up (ADR 0038); only this
+//! module and [`level`] convert between the two.
+
+mod level;
+
+use knorke_math::{At, Quat, Vec2, Vec3, Vec3Ext, det};
+use knorke_observe::NoProbe;
+use knorke_physics::liquid::{BodyFilm, JetPulse, Liquid};
+use knorke_physics::{
+    Axis3, BodyDesc, BodyKind, CastHit, CupWater, D3, Event, Explosion, JointDesc, JointHandle,
+    Laser, Pose, PressureWave, QueryFilter, Settings, Shape3, ShapeOps, ThermalBody, ThermalZone,
+    Wind, World,
+};
+use knorke_replay::Simulation;
+use knorke_types::{
+    EventCursor, EventQueue, HandleMap, Reader, Serial, SnapshotBuf, SnapshotError, SnapshotValue,
+    Tick, Writer, by_fields, by_tag, restore,
+};
+
+use crate::stroll::{self, Act, GRAVITY, Ground, RADIUS, REACH, STEP, Stroller, heading};
+use crate::{DT, slide, walls};
+pub use level::{BLOWER, DROP, HEAT, LASER, LIFT, PLATE, PLATES, POOL, SIGNS, SPRINGBOARD, ZONES};
+use level::{Body, FERRY, FIGURE, Fixed, LOOSE, Level, phys, seen};
+
+/// What a body is made of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[repr(u8)]
+#[allow(missing_docs)]
+pub enum Look {
+    Wood,
+    Brick,
+    Stone,
+    Metal,
+    Iron,
+    Ice,
+    Rubber,
+    Beach,
+    Red,
+    /// Blows up when hit hard or hot.
+    Charge,
+    Rope,
+}
+
+impl Look {
+    /// All of them, in the order of their numbers.
+    pub const ALL: [Self; 11] = [
+        Self::Wood,
+        Self::Brick,
+        Self::Stone,
+        Self::Metal,
+        Self::Iron,
+        Self::Ice,
+        Self::Rubber,
+        Self::Beach,
+        Self::Red,
+        Self::Charge,
+        Self::Rope,
+    ];
+}
+
+by_tag! { Look, SnapshotError::Invalid("knorke.range: what a body is made of") => {
+    0 => Wood, 1 => Brick, 2 => Stone, 3 => Metal, 4 => Iron, 5 => Ice, 6 => Rubber,
+    7 => Beach, 8 => Red, 9 => Charge, 10 => Rope,
+} }
+
+/// What the playground knows of a body besides its motion.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Prop {
+    /// Its material.
+    pub look: Look,
+    /// Its warmth, if it can change.
+    pub heat: Option<ThermalBody>,
+    /// What a cup holds.
+    pub water: Option<CupWater>,
+}
+
+impl Prop {
+    fn new(look: Look) -> Self {
+        // joules per kelvin: little, so that a fire works within seconds
+        let heat = matches!(look, Look::Wood | Look::Charge | Look::Iron)
+            .then(|| ThermalBody::new(HEAT[0], 700.0))
+            .flatten();
+        Self {
+            look,
+            heat,
+            water: None,
+        }
+    }
+}
+
+/// What a throw sends off.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[allow(missing_docs)]
+pub enum Shot {
+    #[default]
+    None,
+    Ball,
+    /// Small, heavy and faster than a body is thick per tick.
+    Bullet,
+}
+
+/// What the player wants for one tick.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Wish {
+    /// The figure's own part; `blast` is an explosion ahead of it, which throws whatever is
+    /// near.
+    pub walk: stroll::Wish,
+    /// The way it aims.
+    pub aim: Vec3,
+    /// Takes hold of what is ahead, or lets go.
+    pub hold: bool,
+    /// Throws what it holds, or else a ball.
+    pub shot: Shot,
+    /// Wind on or off.
+    pub wind: bool,
+    /// The pull of the moon in place of the earth's, or back.
+    pub moon: bool,
+}
+
+by_tag! { Shot, SnapshotError::Invalid("knorke.range: what is thrown") => {
+    0 => None, 1 => Ball, 2 => Bullet,
+} }
+
+/// What the figure holds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Held {
+    joint: JointHandle<D3>,
+    body: Body,
+    /// Half its width.
+    wide: f32,
+}
+
+/// A blast on its way out.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Blast {
+    wave: PressureWave<D3>,
+    /// Ticks since it went off.
+    age: u32,
+}
+
+/// What changes besides bodies, water and figure.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct State {
+    ticks: u32,
+    held: Option<Held>,
+    blasts: Vec<Blast>,
+    /// What was thrown, the oldest first.
+    thrown: Vec<Body>,
+    wind: bool,
+    moon: bool,
+    /// Holds the wrecking ball back.
+    catch: Option<JointHandle<D3>>,
+    /// How many bodies are on each plate and on the springboard.
+    on: [i32; 3],
+    /// Water on the figure.
+    film: Option<BodyFilm>,
+}
+
+by_fields! {
+    Prop { look, heat, water };
+    Wish { walk, aim, hold, shot, wind, moon };
+    Held { joint, body, wide };
+    Blast { wave, age };
+    State { ticks, held, blasts, thrown, wind, moon, catch, on, film };
+}
+
+/// Most balls at a time; the oldest goes when one more is thrown.
+const THROWN: usize = 30;
+/// Speeds of a thrown ball and of a bullet, and the most momentum a throw gives.
+const SPEEDS: [f32; 2] = [15.0, 180.0];
+const PUSH: f32 = 150.0;
+/// The strongest the figure pulls: enough to lift about 50 kg.
+const PULL: f32 = 520.0;
+/// The heaviest body it pushes along, and how heavy one at half its speed is.
+const HEAVY: f32 = 80.0;
+const HALF_SPEED: f32 = 45.0;
+/// The figure: kilograms, half its height, and how far its body begins above its feet, so
+/// that a step does not stop it.
+const MASS: f32 = 60.0;
+const TALL: f32 = 0.86;
+/// Momentum that knocks it over.
+const KNOCK: f32 = 170.0;
+/// Approach speed at which a charge goes off.
+const JOLT: f32 = 7.0;
+/// A blast: how far it reaches, how hard it presses on a square metre and how fast it goes.
+const BLAST: [f32; 3] = [6.5, 260.0, 60.0];
+const WIND: Vec3 = Vec3::new(7.0, 0.0, 4.0);
+/// Watts of the laser.
+const POWER: f32 = 16_000.0;
+
+/// The playground.
+pub struct Play {
+    /// The figure; read it freely, change it only through wishes.
+    pub figure: Stroller,
+    world: World<D3>,
+    props: HandleMap<knorke_physics::Body<D3>, Prop>,
+    pool: Liquid,
+    state: State,
+    fixed: Fixed,
+    walls: knorke_collision::GridWorld,
+    events: EventQueue<Event<D3>>,
+    /// Where bodies were before the last tick, for the picture between two; not state.
+    was: Vec<(Body, Pose<D3>)>,
+    near: Vec<Body>,
+}
+
+/// The figure's body standing with its feet at `feet`, or lying the way it looks.
+fn stands(feet: Vec3, yaw: f32, lies: bool) -> (Vec3, Quat) {
+    if !lies {
+        return (
+            phys(feet + Vec3::new(0.0, TALL + STEP * 0.5, 0.0)),
+            Quat::IDENTITY,
+        );
+    }
+    let h = heading(yaw);
+    // the capsule's axis from upright to along the way it looks
+    let side = phys(Vec3::new(h.y, 0.0, -h.x));
+    let turn = Quat::from_axis_angle(side, core::f32::consts::FRAC_PI_2);
+    (phys(feet + Vec3::new(0.0, RADIUS + 0.02, 0.0)), turn)
+}
+
+fn capsule() -> Shape3 {
+    Shape3::capsule(Axis3::Z, TALL - 0.5 * STEP - RADIUS + 0.05, RADIUS)
+}
+
+/// The world as the figure walks through it.
+struct Among<'a> {
+    world: &'a World<D3>,
+    props: &'a HandleMap<knorke_physics::Body<D3>, Prop>,
+    walls: &'a knorke_collision::GridWorld,
+    held: Option<Body>,
+    near: core::cell::RefCell<&'a mut Vec<Body>>,
+}
+
+/// Everything but the figure itself.
+const OTHERS: QueryFilter<D3> = QueryFilter {
+    mask: !FIGURE,
+    exclude: None,
+    sensors: false,
+    static_only: false,
+};
+
+impl Among<'_> {
+    /// What is under feet at `pos` and where.
+    fn floor(&self, pos: Vec3) -> Option<CastHit<D3>> {
+        // the ball of a foot still holds when the middle is past the edge
+        const FOOT: f32 = 0.12;
+        const DOWN: f32 = 40.0;
+        let from = phys(pos + Vec3::new(0.0, STEP + FOOT + 0.01, 0.0));
+        let way = Vec3::new(0.0, 0.0, -1.0);
+        let mut others = QueryFilter {
+            exclude: self.held,
+            ..OTHERS
+        };
+        for _ in 0..3 {
+            let hit = self.world.shape_cast(
+                &Shape3::sphere(FOOT),
+                from,
+                Quat::IDENTITY,
+                way,
+                DOWN,
+                &others,
+            )?;
+            if hit.t > 0.0 {
+                return Some(hit);
+            }
+            // it stands in something light: what is below that carries it
+            others.exclude = Some(hit.body);
+        }
+        None
+    }
+
+    fn mass(&self, body: Body) -> f32 {
+        self.world.body(body).map_or(0.0, |b| b.mass())
+    }
+}
+
+impl Ground for Among<'_> {
+    fn gravity(&self) -> f32 {
+        -self.world.settings().gravity.z
+    }
+
+    fn grip(&self, pos: Vec3) -> f32 {
+        let hit = self.floor(pos);
+        let look = hit.and_then(|h| self.props.get(h.body)).map(|p| p.look);
+        if look == Some(Look::Ice) { 0.06 } else { 1.0 }
+    }
+
+    fn height(&self, pos: Vec3) -> f32 {
+        self.floor(pos).map_or(0.0, |h| h.point.z)
+    }
+
+    fn slide(&self, pos: Vec3, step: Vec2) -> Vec2 {
+        let mut at = slide(self.walls, Vec2::new(pos.x, pos.z), step, RADIUS);
+        let mut near = self.near.borrow_mut();
+        let (middle, turn) = stands(Vec3::new(at.x, pos.y, at.y), 0.0, false);
+        (self.world).overlap(&capsule(), middle, turn, &OTHERS, &mut near);
+        // out of all that is in the way, twice for corners
+        for _ in 0..2 {
+            for &body in near.iter() {
+                if self.held == Some(body) || self.mass(body) <= HEAVY {
+                    continue;
+                }
+                let Some(b) = self.world.body(body) else {
+                    continue;
+                };
+                for high in [STEP + RADIUS, 1.0, 1.45] {
+                    let p = Vec3::new(at.x, pos.y + high, at.y);
+                    let off = p - seen(b.closest_point(phys(p)));
+                    let away = Vec2::new(off.x, off.z);
+                    let far = away.length();
+                    // only what stands beside it; a slope underfoot carries it
+                    if off.length() < RADIUS && far > 1e-4 && off.y.abs() < 0.9 * RADIUS {
+                        at += away * (RADIUS / far - 1.0).clamp(0.0, 0.1 / far);
+                    }
+                }
+            }
+        }
+        at
+    }
+
+    fn climb(&self, pos: Vec3, yaw: f32) -> Option<(Vec3, Vec3)> {
+        let look = heading(yaw);
+        let ahead = Vec3::new(look.x, 0.0, look.y);
+        let others = QueryFilter {
+            exclude: self.held,
+            ..OTHERS
+        };
+        let over = pos + ahead * (RADIUS + 0.45) + Vec3::new(0.0, REACH, 0.0);
+        let down = Vec3::new(0.0, 0.0, -1.0);
+        let top = self
+            .world
+            .raycast(phys(over), down, REACH - STEP, &others)?;
+        let body = self.world.body(top.body)?;
+        let still = body.linear_velocity().length() < 0.1;
+        let rise = top.point.z - pos.y;
+        if top.t <= 0.0 || top.normal.z < 0.98 || !still || self.mass(top.body) < 10.0 {
+            return None;
+        }
+        // straight at the side it stands before
+        let from = phys(pos + Vec3::new(0.0, rise - 0.06, 0.0));
+        let side = self.world.raycast(from, phys(ahead), 1.3, &others)?;
+        let n = seen(side.normal);
+        let n = Vec3::new(n.x, 0.0, n.z);
+        if n.length() < 0.9 {
+            return None;
+        }
+        let n = n.normalized();
+        let edge = seen(side.point);
+        let from = Vec3::new(edge.x, pos.y, edge.z) + n * stroll::CLIMB_FROM;
+        let to = from - n * stroll::CLIMB + Vec3::new(0.0, rise, 0.0);
+        let mut near = self.near.borrow_mut();
+        let (middle, turn) = stands(to + Vec3::new(0.0, 0.05, 0.0), 0.0, false);
+        (self.world).overlap(&capsule(), middle, turn, &others, &mut near);
+        let free = near.iter().all(|&b| self.mass(b) <= HEAVY);
+        (free && (self.height(to) - to.y).abs() < 0.05).then_some((from, to))
+    }
+}
+
+fn blast(at: Vec3, strength: f32) -> Blast {
+    let pulse = Explosion::new(phys(at), BLAST[0], BLAST[1] * strength).occluded();
+    Blast {
+        wave: PressureWave {
+            pulse,
+            speed: BLAST[2],
+        },
+        age: 0,
+    }
+}
+
+impl Default for Play {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Play {
+    /// Everything in its place and the figure before the crates.
+    pub fn new() -> Self {
+        let figure = Stroller::at_the_start();
+        let (at, _) = stands(figure.pos, figure.yaw, false);
+        let desc = BodyDesc::kinematic(capsule())
+            .at(at)
+            .material(1.0, 0.3, 0.0)
+            .filter(FIGURE, u32::MAX);
+        let settings = Settings {
+            dt: DT,
+            ..Settings::new(Vec3::new(0.0, 0.0, -GRAVITY))
+        };
+        let Level {
+            world,
+            props,
+            pool,
+            fixed,
+            catch,
+        } = level::build(World::new(settings), &desc);
+        Self {
+            figure,
+            world,
+            props,
+            pool,
+            state: State {
+                catch: Some(catch),
+                film: BodyFilm::new(1.5),
+                ..State::default()
+            },
+            fixed,
+            walls: walls(),
+            events: EventQueue::default(),
+            was: Vec::new(),
+            near: Vec::new(),
+        }
+    }
+
+    /// The bodies with their shape and material, `alpha` of the way from the last tick to
+    /// this one.
+    pub fn bodies(&self, alpha: f32) -> impl Iterator<Item = Shown<'_>> {
+        let mut was = self.was.iter().peekable();
+        self.world.bodies().filter_map(move |(handle, body)| {
+            while was.next_if(|w| w.0 < handle).is_some() {}
+            let now = Pose {
+                position: body.position(),
+                rotation: body.rotation(),
+            };
+            let pose = match was.peek() {
+                Some((h, was)) if *h == handle => Pose::lerp(was, &now, alpha),
+                _ => now,
+            };
+            let q = pose.rotation;
+            Some(Shown {
+                id: handle,
+                shape: body.shape(),
+                at: seen(pose.position),
+                // the other way round than `level::turned`
+                turn: Quat {
+                    x: q.x,
+                    y: q.z,
+                    z: -q.y,
+                    w: q.w,
+                },
+                prop: self.props.get(handle)?,
+                still: body.kind() == BodyKind::Static,
+                held: self.state.held.is_some_and(|h| h.body == handle),
+            })
+        })
+    }
+
+    /// The ends of ropes, rods and springs, and what each is made of.
+    pub fn ropes(&self) -> impl Iterator<Item = ([Vec3; 2], Look)> {
+        (self.fixed.ropes.iter()).filter_map(|&(joint, look)| {
+            let [a, b] = self.world.joint_ends(joint)?;
+            Some(([seen(a), seen(b)], look))
+        })
+    }
+
+    /// Height of the water per cell of the basin, along x and then z; 0 where there is none.
+    pub fn water(&self, out: &mut Vec<f32>) {
+        let [nx, nz, ny] = POOL.1;
+        out.clear();
+        for z in 0..nz {
+            for x in 0..nx {
+                let row = (nz - 1 - z) as i32;
+                let fill = |y: usize| {
+                    let cell = knorke_math::IVec3::new(x as i32, row, y as i32);
+                    self.pool.fill(At::new(cell)).unwrap_or(0.0)
+                };
+                let high = (0..ny).map(fill).take_while(|f| *f > 0.001);
+                out.push(high.fold(0.0, |a, f| a + f) * DROP);
+            }
+        }
+    }
+
+    /// Corners of the water in each cup, the way round that shows from above.
+    pub fn cups(&self) -> impl Iterator<Item = [Vec3; 4]> {
+        self.props.iter().filter_map(|(handle, prop)| {
+            let b = self.world.body(handle)?;
+            let (n, off) =
+                (prop.water.as_ref()?).surface_plane(b, self.world.settings().gravity)?;
+            let Shape3::Cup(cup) = *b.shape() else {
+                return None;
+            };
+            let r = cup.inner_half();
+            Some([(-r, -r), (r, -r), (r, r), (-r, r)].map(|(x, y)| {
+                let z = (off - n.x * x - n.y * y) / det::max(n.z, 0.01);
+                let p = Vec3::new(x, y, z.clamp(cup.floor_z(), cup.rim_z()));
+                seen(b.position() + b.rotation().rotate(p))
+            }))
+        })
+    }
+
+    /// What stands within `reach` of `at` and is no slope, as lowest and highest corner: what
+    /// clothes lie on.
+    pub fn solids(&self, at: Vec3, reach: f32) -> impl Iterator<Item = (Vec3, Vec3)> {
+        let held = self.state.held.map(|h| h.body);
+        self.world.bodies().filter_map(move |(handle, b)| {
+            self.props.get(handle)?;
+            let level = b.rotation().rotate(Vec3::new(0.0, 0.0, 1.0)).z > 0.999;
+            let still = b.linear_velocity().length() < 0.1 || b.kind() == BodyKind::Kinematic;
+            let bounds = b.shape().bounds(b.position(), b.rotation());
+            let (a, z) = (seen(bounds.min), seen(bounds.max));
+            let (low, high) = (Vec3::new(a.x, a.y, z.z), Vec3::new(z.x, z.y, a.z));
+            let off = |v: f32, low: f32, high: f32| (v - v.clamp(low, high)).abs();
+            let near = off(at.x, low.x, high.x) < reach && off(at.z, low.z, high.z) < reach;
+            (near && level && still && held != Some(handle)).then_some((low, high))
+        })
+    }
+
+    /// Water in the air: where and how much.
+    pub fn drops(&self) -> impl Iterator<Item = (Vec3, f32)> {
+        let drops = self.pool.parcels().iter();
+        drops.map(|p| (seen(p.position), p.volume))
+    }
+
+    /// Where the laser starts and ends.
+    pub fn beam(&self) -> [Vec3; 2] {
+        let hit = laser().trace(&self.world, &QueryFilter::all(), DT);
+        [LASER, hit.map_or(LASER, |h| seen(h.contact.point))]
+    }
+
+    /// Blasts on their way: the middle and how far each is, 0 to 1.
+    pub fn blasts(&self) -> impl Iterator<Item = (Vec3, f32)> {
+        self.state.blasts.iter().map(|b| {
+            let far = b.age as f32 / BLAST_TICKS as f32;
+            (seen(b.wave.pulse.center), far)
+        })
+    }
+
+    /// Speed of the air at `at`.
+    pub fn air(&self, at: Vec3) -> Vec3 {
+        let wind = if self.state.wind { WIND } else { Vec3::ZERO };
+        wind + seen(blower().velocity_at(phys(at)))
+    }
+
+    /// Where the figure's hands hold something: its middle and half its width.
+    pub fn holds(&self) -> Option<(Vec3, f32)> {
+        let held = self.state.held?;
+        let body = self.world.body(held.body)?;
+        Some((seen(body.position()), held.wide))
+    }
+
+    /// How far one sees from `at` along `way` (length 1), `most` at best.
+    pub fn sight(&self, at: Vec3, way: Vec3, most: f32) -> f32 {
+        let hit = self.world.raycast(
+            phys(at),
+            phys(way),
+            most,
+            &QueryFilter {
+                static_only: true,
+                ..OTHERS
+            },
+        );
+        hit.map_or(most, |h| h.t)
+    }
+
+    /// What `way` from `eye` points at, as the way there from the figure's chest.
+    pub fn aim(&self, eye: Vec3, way: Vec3) -> Vec3 {
+        const FAR: f32 = 60.0;
+        let hit = self.world.raycast(phys(eye), phys(way), FAR, &OTHERS);
+        let there = eye + way * hit.map_or(FAR, |h| h.t);
+        let chest = self.chest();
+        let to = there - chest;
+        // what is between the camera and the figure is no aim
+        if to.dot(way) > 0.5 {
+            to.normalized()
+        } else {
+            way
+        }
+    }
+
+    /// Whether the moon pulls.
+    pub fn moon(&self) -> bool {
+        self.state.moon
+    }
+
+    /// The bodies of the simulation, for tests.
+    pub fn world(&self) -> &World<D3> {
+        &self.world
+    }
+
+    fn chest(&self) -> Vec3 {
+        self.figure.pos + Vec3::new(0.0, 1.25, 0.0)
+    }
+
+    fn ahead(&self) -> Vec3 {
+        let h = heading(self.figure.yaw);
+        Vec3::new(h.x, 0.0, h.y)
+    }
+
+    /// Moves the figure and its body.
+    fn walk(&mut self, mut walk: stroll::Wish) {
+        let held = self.state.held.map(|h| h.body);
+        let mut near = core::mem::take(&mut self.near);
+        let among = Among {
+            world: &self.world,
+            props: &self.props,
+            walls: &self.walls,
+            held,
+            near: core::cell::RefCell::new(&mut near),
+        };
+        let f = &mut self.figure;
+        let floor = among.floor(f.pos);
+        // what it stands on takes it along, and carries it
+        let under = floor.filter(|h| f.act() != Act::Fly && f.pos.y - h.point.z < STEP);
+        let mut carries = None;
+        if let Some(hit) = under
+            && let Some(b) = self.world.body(hit.body)
+        {
+            let arm = phys(f.pos) - b.position();
+            let v = seen(b.linear_velocity() + b.angular_velocity().cross(arm)) * DT;
+            if b.kind() == BodyKind::Kinematic {
+                f.pos.y += v.y;
+            }
+            if v.length() > 1e-5 {
+                let at = among.slide(f.pos, Vec2::new(v.x, v.z));
+                (f.pos.x, f.pos.z) = (at.x, at.y);
+            }
+            // down an icy slope without a hold
+            if self
+                .props
+                .get(hit.body)
+                .is_some_and(|p| p.look == Look::Ice)
+            {
+                let n = seen(hit.normal);
+                f.speed += Vec2::new(n.x, n.z) * (n.y * among.gravity() * DT);
+            }
+            if b.kind() == BodyKind::Dynamic {
+                carries = Some((hit.body, hit.point));
+            }
+        }
+        // wading and pushing take effort
+        // legs push the water aside, so around them
+        let wades = [(0.4, 0.0), (-0.4, 0.0), (0.0, 0.4), (0.0, -0.4)]
+            .into_iter()
+            .any(|(x, z)| {
+                let at = At::new(phys(f.pos + Vec3::new(x, 0.15, z)));
+                self.pool.fill_at(at) > 0.1
+            });
+        let (middle, turn) = stands(f.pos + Vec3::new(0.0, 0.1, 0.0), 0.0, false);
+        let around = Shape3::capsule(Axis3::Z, 0.5, RADIUS + 0.08);
+        let mut pushed = 0.0;
+        {
+            let mut near = among.near.borrow_mut();
+            (self.world).overlap(&around, middle, turn, &OTHERS, &mut near);
+            for &body in near.iter().filter(|b| Some(**b) != held) {
+                let Some(b) = self.world.body(body) else {
+                    continue;
+                };
+                let off = seen(b.position()) - f.pos;
+                let way = Vec2::new(off.x, off.z);
+                if b.kind() == BodyKind::Dynamic && way.x * walk.go.x + way.y * walk.go.y > 0.0 {
+                    pushed += b.mass();
+                }
+            }
+        }
+        let far = walk.go.length();
+        let ease = if wades { 0.6 } else { 1.0 } * HALF_SPEED / (HALF_SPEED + pushed);
+        if far > 1.0 && far.is_finite() {
+            walk.go *= 1.0 / far;
+        }
+        walk.go *= ease;
+
+        // the blower, a head against something
+        let lift = seen(blower().velocity_at(phys(f.pos + Vec3::new(0.0, 0.4, 0.0)))).y;
+        if lift > f.rise && matches!(f.act(), Act::Stand | Act::Fly) {
+            let rise = f.rise + (lift - f.rise) * 1.7 * DT;
+            if f.act() == Act::Fly {
+                f.rise = rise;
+            } else if (lift - f.rise) * 1.7 > among.gravity() {
+                f.launch(0.6);
+            }
+        }
+        if f.rise > 0.0 {
+            let up = Vec3::new(0.0, 0.0, 1.0);
+            let head = phys(f.pos + Vec3::new(0.0, 1.2, 0.0));
+            let most = 0.55 + f.rise * DT;
+            if (self.world)
+                .raycast(head, up, most, &OTHERS)
+                .is_some_and(|h| among.mass(h.body) > HEAVY)
+            {
+                f.rise = 0.0;
+            }
+        }
+        if self.state.on[2] > 0 && f.act() != Act::Blast {
+            let (at, half) = SPRINGBOARD;
+            let off = f.pos - at;
+            if off.x.abs() < half && off.z.abs() < half && off.y < 0.25 && f.rise <= 0.0 {
+                f.launch(6.6);
+            }
+        }
+        // what is too heavy to lift is dragged, facing it
+        let drags = (held.and_then(|h| self.world.body(h)))
+            .filter(|b| b.mass() * among.gravity() > PULL)
+            .map(|b| seen(b.position()) - f.pos);
+        if drags.is_some() {
+            walk.go *= 0.5;
+            (walk.run, walk.jump) = (false, false);
+        }
+        f.apply(&walk, &among);
+        if let Some(way) = drags {
+            f.yaw = det::atan2(way.x, way.z);
+        }
+        self.near = near;
+
+        if let Some((body, point)) = carries {
+            let weight = Vec3::new(0.0, 0.0, -MASS * self.gravity() * DT);
+            (self.world.apply_impulse(body, weight, Some(point))).expect("it was just there");
+        }
+        let lies = self.figure.act() == Act::Blast
+            && (20..stroll::BLAST_TICKS[1] + 60).contains(&self.figure.since);
+        let (to, turn) = stands(self.figure.pos, self.figure.yaw, lies);
+        let own = self.fixed.figure;
+        let body = self.world.body(own).expect("the figure's body");
+        let way = to - body.position();
+        if turn != body.rotation() || way.length() > 0.5 {
+            self.world.teleport(own, to, turn).expect("there");
+            (self.world.set_velocity(own, Vec3::ZERO, Vec3::ZERO)).expect("there");
+        } else {
+            (self.world.set_velocity(own, way * (1.0 / DT), Vec3::ZERO)).expect("there");
+        }
+    }
+
+    fn gravity(&self) -> f32 {
+        -self.world.settings().gravity.z
+    }
+
+    /// Holds, lets go and throws.
+    fn hands(&mut self, w: &Wish) {
+        let able = matches!(self.figure.act(), Act::Stand | Act::Fly);
+        let aim = if w.aim.length() > 0.1 && w.aim.length() < 10.0 {
+            w.aim.normalized()
+        } else {
+            self.ahead()
+        };
+        if able && w.shot != Shot::None && Vec2::new(aim.x, aim.z).length() > 0.1 {
+            self.figure.yaw = det::atan2(aim.x, aim.z);
+        }
+        if let Some(held) = self.state.held {
+            let hold = self.holding_at(held.wide);
+            let at = self.world.body(held.body).map(|b| b.position());
+            let lost = at.is_none_or(|at| (at - phys(hold)).length() > 1.7);
+            if w.hold || lost || !able || w.shot != Shot::None {
+                self.world.remove_joint(held.joint);
+                self.state.held = None;
+                if able && w.shot != Shot::None && !lost {
+                    let mass = self.world.body(held.body).map_or(1.0, |b| b.mass());
+                    let speed = det::min(PUSH / mass, SPEEDS[0]);
+                    // a little up, for it falls on its way
+                    let way = aim * speed + Vec3::new(0.0, 0.8, 0.0);
+                    let v = phys(way) + self.own_speed();
+                    let _ = self.world.set_velocity(held.body, v, Vec3::ZERO);
+                }
+            } else {
+                let _ = self.world.set_grab_target(held.joint, phys(hold));
+            }
+            return;
+        }
+        if !able {
+            return;
+        }
+        if w.hold {
+            self.take();
+        }
+        let (radius, mass, speed, look) = match w.shot {
+            Shot::None => return,
+            Shot::Ball => (0.12, 2.5, SPEEDS[0], Look::Beach),
+            Shot::Bullet => (0.06, 5.0, SPEEDS[1], Look::Iron),
+        };
+        if self.state.thrown.len() == THROWN {
+            let old = self.state.thrown.remove(0);
+            self.forget(old);
+        }
+        let volume = 4.0 / 3.0 * core::f32::consts::PI * radius * radius * radius;
+        let desc = BodyDesc::dynamic(Shape3::sphere(radius))
+            .at(phys(self.chest() + aim * 0.6))
+            .moving(phys(aim * speed) + self.own_speed(), Vec3::ZERO)
+            .material(mass / volume, 0.5, 0.45)
+            .rolling_resistance(0.03)
+            .filter(1 | LOOSE, u32::MAX);
+        let ball = self.world.insert(&desc).expect("a valid ball");
+        self.props.insert(ball, Prop::new(look));
+        self.state.thrown.push(ball);
+    }
+
+    fn own_speed(&self) -> Vec3 {
+        let v = self.figure.speed;
+        phys(Vec3::new(v.x, 0.0, v.y))
+    }
+
+    /// Where it holds something `wide`.
+    fn holding_at(&self, wide: f32) -> Vec3 {
+        self.figure.pos + self.ahead() * (RADIUS + 0.12 + wide) + Vec3::new(0.0, 1.12, 0.0)
+    }
+
+    /// Takes hold of what is ahead, first at the height of its hands.
+    fn take(&mut self) {
+        let loose = QueryFilter {
+            mask: LOOSE,
+            ..OTHERS
+        };
+        let ahead = phys(self.ahead());
+        let found = [0.9, 0.35, 1.4].into_iter().find_map(|high| {
+            let from = phys(self.figure.pos + Vec3::new(0.0, high, 0.0));
+            let hand = Shape3::sphere(0.28);
+            (self.world).shape_cast(&hand, from, Quat::IDENTITY, ahead, 1.0, &loose)
+        });
+        let Some(hit) = found else { return };
+        let Some(b) = self.world.body(hit.body) else {
+            return;
+        };
+        let bounds = b.shape().bounds(b.position(), b.rotation());
+        let size = (bounds.max - bounds.min) * 0.5;
+        let wide = det::min(det::max(size.x, size.y), 0.6);
+        let middle = b.position();
+        let mut desc = JointDesc::grab(hit.body, middle, phys(self.holding_at(wide)), PULL);
+        if let JointDesc::Grab {
+            angular_damping, ..
+        } = &mut desc
+        {
+            *angular_damping = 8.0;
+        }
+        if let Ok(joint) = self.world.insert_joint(&desc) {
+            self.state.held = Some(Held {
+                joint,
+                body: hit.body,
+                wide,
+            });
+        }
+    }
+
+    /// Takes a body out of the world.
+    fn forget(&mut self, body: Body) {
+        if self.state.held.is_some_and(|h| h.body == body) {
+            self.state.held = None;
+        }
+        self.world.remove(body);
+        self.props.remove(body);
+        self.state.thrown.retain(|b| *b != body);
+    }
+
+    /// Lift, ferry, flap and the catch of the wrecking ball.
+    fn machines(&mut self) {
+        // rests at both ends
+        let go = |ticks: u32, round: f32, from: f32, to: f32| {
+            let t = (ticks as f32 * DT / round).fract();
+            let part = ((0.5 - (2.0 * t - 1.0).abs()) * 1.8 + 0.5).clamp(0.0, 1.0);
+            from + (to - from) * part * part * (3.0 - 2.0 * part)
+        };
+        let t = self.state.ticks;
+        let lift = LIFT.0 + Vec3::new(0.0, go(t, 14.0, 0.1, LIFT.1 - 0.1), 0.0);
+        let world = &mut self.world;
+        let at =
+            |world: &World<D3>, body| seen(world.body(body).map_or(Vec3::ZERO, |b| b.position()));
+        let ferry = Vec3::new(
+            go(t, 12.0, FERRY[0], FERRY[1]),
+            at(world, self.fixed.ferry).y,
+            -8.0,
+        );
+        let mut flap = at(world, self.fixed.flap);
+        let open = if self.state.on[1] > 0 { 13.8 } else { 11.6 };
+        flap.x += (open - flap.x).clamp(-2.5 * DT, 2.5 * DT);
+        for (body, to) in [
+            (self.fixed.lift, lift),
+            (self.fixed.ferry, ferry),
+            (self.fixed.flap, flap),
+        ] {
+            let v = phys(to - at(world, body)) * (1.0 / DT);
+            (world.set_velocity(body, v, Vec3::ZERO)).expect("a machine");
+        }
+        if self.state.on[0] > 0
+            && let Some(catch) = self.state.catch.take()
+        {
+            self.world.remove_joint(catch);
+        }
+    }
+
+    /// Blasts, wind, heat and the laser.
+    fn elements(&mut self) {
+        let mut blasts = core::mem::take(&mut self.state.blasts);
+        let mut gone: Vec<(Body, Look)> = Vec::new();
+        for b in &mut blasts {
+            let (since, to) = (b.age as f32 * DT, (b.age + 1) as f32 * DT);
+            self.world.apply_pressure_wave(&b.wave, since, to);
+            // the figure feels it too, but behind a wall
+            let middle = phys(self.figure.pos + Vec3::new(0.0, 0.9, 0.0));
+            let way = middle - b.wave.pulse.center;
+            let far = way.length();
+            let front = (since * b.wave.speed..to * b.wave.speed).contains(&far);
+            let walls = QueryFilter {
+                static_only: true,
+                ..OTHERS
+            };
+            let from = b.wave.pulse.center;
+            let free = |way: Vec3| (self.world.raycast(from, way, 0.97, &walls)).is_none();
+            let knocks = front && far < 0.7 * b.wave.pulse.radius && free(way);
+            // charges near it go off too
+            for (handle, prop) in self.props.iter() {
+                if prop.look == Look::Charge
+                    && let Some(body) = self.world.body(handle)
+                {
+                    let way = body.position() - from;
+                    let far = way.length();
+                    let reach = det::min(to, 0.5 * b.wave.pulse.radius / b.wave.speed);
+                    if far < reach * b.wave.speed && free(way) {
+                        gone.push((handle, prop.look));
+                    }
+                }
+            }
+            if knocks {
+                self.knock(seen(way));
+            }
+            b.age += 1;
+        }
+        blasts.retain(|b| b.age < BLAST_TICKS);
+        self.state.blasts = blasts;
+
+        if self.state.wind {
+            self.world.apply_wind(&Wind::uniform(phys(WIND)), DT);
+        }
+        self.world.apply_wind(&blower(), DT);
+
+        let lit = laser().trace(&self.world, &QueryFilter::all(), DT);
+        for (handle, prop) in self.props.iter_mut() {
+            let Some(b) = self.world.body(handle) else {
+                continue;
+            };
+            if b.position().z < -5.0 {
+                gone.push((handle, Look::Stone));
+                continue;
+            }
+            let Some(heat) = &mut prop.heat else {
+                continue;
+            };
+            heat.exchange(HEAT[0], 40.0, DT);
+            for (at, radius, kelvin) in ZONES {
+                let zone: ThermalZone<D3> = ThermalZone {
+                    center: phys(at),
+                    radius,
+                    kelvin,
+                    conductance: 160.0,
+                };
+                zone.exchange_at(b.position(), heat, DT);
+            }
+            if let Some(hit) = lit.filter(|h| h.contact.body == handle) {
+                heat.add_energy(0.8 * hit.incident_energy);
+            }
+            let warm = heat.kelvin();
+            if prop.look == Look::Ice && warm > HEAT[1]
+                || prop.look == Look::Charge && warm > HEAT[2]
+            {
+                gone.push((handle, prop.look));
+            }
+        }
+        for (body, look) in gone {
+            self.end(body, look);
+        }
+    }
+
+    /// Ends `body`; a charge with a bang.
+    fn end(&mut self, body: Body, look: Look) {
+        if let Some(b) = self.world.body(body) {
+            let at = seen(b.position());
+            self.forget(body);
+            if look == Look::Charge {
+                self.state.blasts.push(blast(at, 1.0));
+            }
+        }
+    }
+
+    /// Throws the figure over, `way` from what does it.
+    fn knock(&mut self, way: Vec3) {
+        let blown = way.dot(self.ahead()) <= 0.0;
+        let wish = stroll::Wish {
+            blast: blown,
+            shove: !blown,
+            ..stroll::Wish::default()
+        };
+        if self.figure.act() != Act::Blast {
+            self.walk(wish);
+        }
+    }
+
+    /// The fountain, the cups and what is wet.
+    fn water_works(&mut self, tick: Tick) {
+        let [from, mouth] = level::fountain().map(|p| At::new(phys(p)));
+        let jet = JetPulse {
+            volume: self.pool.drain_at(from, 0.0002).unwrap_or(0.0),
+            speed: 5.0,
+            spread: 0.13,
+            parcels: 2,
+        };
+        let up = Vec3::new(0.0, 0.0, 1.0);
+        let sent = self.pool.emit_jet(jet, mouth, up, tick).unwrap_or(0.0);
+        let _ = (self.pool).pour_at(from, det::max(jet.volume - sent, 0.0));
+
+        let gravity = self.world.settings().gravity;
+        for (handle, prop) in self.props.iter_mut() {
+            let (Some(water), Some(b)) = (&mut prop.water, self.world.body(handle)) else {
+                continue;
+            };
+            if b.is_asleep() {
+                continue;
+            }
+            if let Some(parcel) = water.spill(b, gravity, DT, 0.0004) {
+                // beside the basin it is lost
+                let _ = self.pool.emit(parcel);
+            }
+            let volume = water.volume();
+            (self.world.set_cup_load(handle, 400.0, 1000.0, volume)).expect("a cup");
+        }
+
+        let Some(film) = &mut self.state.film else {
+            return;
+        };
+        let feet = self.figure.pos;
+        let _ = film.wet_on(
+            &mut self.pool,
+            At::new(phys(feet + Vec3::new(0.0, 0.1, 0.0))),
+        );
+        if film.volume() > 0.0 && tick.0.is_multiple_of(4) {
+            let r = |k: u64| knorke_types::unit_f32(knorke_types::splitmix64(tick.0 * 4 + k)) - 0.5;
+            let at = feet + Vec3::new(0.4 * r(0), 0.5, 0.4 * r(1));
+            // drops off the basin are lost, so the film dries there
+            let _ = film.drip(&mut self.pool, At::new(phys(at)), Vec3::ZERO, 1e-5);
+            let _ = film.dry(2e-5, DT);
+        }
+    }
+
+    /// What the step brought: plates, knocks and jolts.
+    fn answer(&mut self, new: &mut EventCursor) {
+        let mut events = core::mem::take(&mut self.events);
+        let mut hits: Vec<(Body, Look)> = Vec::new();
+        let mut knock = None;
+        let own = self.fixed.figure;
+        let pads = [
+            self.fixed.plates[0],
+            self.fixed.plates[1],
+            self.fixed.springboard,
+        ];
+        for event in events.read(new).since().unwrap_or(&[]) {
+            match *event {
+                Event::Entered { sensor, .. } | Event::Left { sensor, .. } => {
+                    let come = matches!(event, Event::Entered { .. });
+                    if let Some(i) = pads.iter().position(|p| *p == sensor) {
+                        self.state.on[i] += if come { 1 } else { -1 };
+                    }
+                }
+                Event::Began { a, b, speed, .. } => {
+                    if speed > JOLT {
+                        for body in [a, b] {
+                            let look = self.props.get(body).map(|p| p.look);
+                            if look == Some(Look::Charge) {
+                                hits.push((body, Look::Charge));
+                            }
+                        }
+                    }
+                    let other = match (a == own, b == own) {
+                        (true, _) => b,
+                        (_, true) => a,
+                        _ => continue,
+                    };
+                    if let Some(o) = self.world.body(other)
+                        && o.kind() == BodyKind::Dynamic
+                    {
+                        let way = self.figure.pos - seen(o.position());
+                        let way = Vec3::new(way.x, 0.0, way.z).normalized();
+                        let v = self.figure.speed;
+                        let own = -(v.x * way.x + v.y * way.z);
+                        // only what comes at it, not what it runs into
+                        if (speed - det::max(own, 0.0)) * o.mass() > KNOCK {
+                            knock = Some(way);
+                        }
+                    }
+                }
+                Event::Ended { .. } => {}
+            }
+        }
+        events.clear();
+        self.events = events;
+        for (body, look) in hits {
+            self.end(body, look);
+        }
+        if let Some(way) = knock {
+            self.knock(way);
+        }
+    }
+
+    fn apply(&mut self, tick: Tick, w: &Wish) {
+        self.was.clear();
+        (self.was).extend(self.world.bodies().filter_map(|(h, b)| {
+            let pose = Pose {
+                position: b.position(),
+                rotation: b.rotation(),
+            };
+            (b.kind() != BodyKind::Static).then_some((h, pose))
+        }));
+        self.state.ticks += 1;
+        self.state.wind ^= w.wind;
+        if w.moon {
+            self.state.moon ^= true;
+            let g = if self.state.moon { 1.62 } else { GRAVITY };
+            self.world.set_gravity(Vec3::new(0.0, 0.0, -g));
+        }
+        if w.walk.blast {
+            let at = self.figure.pos + self.ahead() * 2.4 + Vec3::new(0.0, 0.3, 0.0);
+            self.state.blasts.push(blast(at, 1.0));
+        }
+        self.machines();
+        self.walk(stroll::Wish {
+            blast: false,
+            ..w.walk
+        });
+        self.hands(w);
+        self.elements();
+        self.water_works(tick);
+        let mut new = self.events.cursor_at_end();
+        (self.world)
+            .step_with_liquid(
+                &mut self.pool,
+                tick,
+                &Serial,
+                &mut NoProbe,
+                &mut self.events,
+            )
+            .expect("gravity points down");
+        self.answer(&mut new);
+    }
+}
+
+/// Ticks until a blast has reached all it reaches, and its light is gone.
+const BLAST_TICKS: u32 = 20;
+
+fn laser() -> Laser<D3> {
+    Laser {
+        origin: phys(LASER),
+        direction: Vec3::new(1.0, 0.0, 0.0),
+        range: 30.0,
+        power: POWER,
+    }
+}
+
+fn blower() -> Wind<D3> {
+    let (mouth, speed, reach, wide) = BLOWER;
+    let up = Vec3::new(0.0, 0.0, speed);
+    Wind::jet(phys(mouth), up, reach, wide, 1.4 * wide)
+}
+
+/// A body for the picture.
+#[derive(Clone, Copy, Debug)]
+pub struct Shown<'a> {
+    /// Which one it is.
+    pub id: knorke_physics::BodyHandle<D3>,
+    /// Its shape, in the space of the physics: its z is up here.
+    pub shape: &'a Shape3,
+    /// Its middle.
+    pub at: Vec3,
+    /// How it is turned.
+    pub turn: Quat,
+    /// The rest.
+    pub prop: &'a Prop,
+    /// It never moves.
+    pub still: bool,
+    /// In the figure's hands.
+    pub held: bool,
+}
+
+impl knorke_types::Snapshot for State {
+    const ID: &'static str = "knorke.range.play";
+    const VERSION: u16 = 1;
+
+    fn save(&self, w: &mut Writer<'_>) {
+        w.put(self);
+    }
+
+    fn restore(&mut self, _: u16, r: &mut Reader<'_>) -> Result<(), SnapshotError> {
+        *self = r.get()?;
+        Ok(())
+    }
+}
+
+impl Simulation for Play {
+    type Command = Wish;
+
+    fn save(&self, out: &mut SnapshotBuf) {
+        out.save(&self.figure);
+        out.save(&self.state);
+        out.save(&self.world);
+        out.save(&self.pool);
+        out.write_section("knorke.range.props", 1, |w| w.put(&self.props));
+    }
+
+    fn restore(&mut self, bytes: &[u8]) -> Result<(), SnapshotError> {
+        let mut r = Reader::new(bytes);
+        restore(&mut r, &mut self.figure)?;
+        restore(&mut r, &mut self.state)?;
+        restore(&mut r, &mut self.world)?;
+        restore(&mut r, &mut self.pool)?;
+        let (_, mut props) = r.section("knorke.range.props")?;
+        self.props.get_into(&mut props)?;
+        props.finish("knorke.range.props")?;
+        if self.world.body(self.fixed.figure).is_none() {
+            return Err(SnapshotError::Invalid(
+                "knorke.range: no body of the figure",
+            ));
+        }
+        self.was.clear();
+        self.events.clear();
+        r.finish("knorke.range")
+    }
+
+    fn step(&mut self, tick: Tick, wishes: &[Wish]) {
+        for w in wishes {
+            self.apply(tick, w);
+        }
+    }
+}

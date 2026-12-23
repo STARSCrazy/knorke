@@ -11,6 +11,11 @@
 //! climbing, a jump down, a blast and shoves from behind. It
 //! needs the second library, `models/motions-2.glb`.
 //!
+//! `spiel <n> <nth> <x> <y> <z> <yaw> <script>` gives `n` pictures of the playground, one every
+//! `nth` tick, with the figure starting there, looking `yaw` degrees from north to the right.
+//! The script is a row of ticks and what to do, as `30w20.1e`: `w` `a` `s` `d` go, `W` run,
+//! `j` jump, `e` hold, `b` ball, `B` bullet, `x` blast, `v` wind, `m` moon, `.` nothing.
+//!
 //! With `rock` or `umhang` it gets clothes and long hair of cloth and swinging joints, more
 //! pictures of the walk, a stop and wind, and the time a frame takes.
 //!
@@ -26,6 +31,8 @@ mod model;
 mod motions;
 #[path = "shooting_range/moves.rs"]
 mod moves;
+#[path = "shooting_range/playing.rs"]
+mod playing;
 #[allow(dead_code, reason = "keys and sticks are for `stroll`")]
 #[path = "shooting_range/steer.rs"]
 mod steer;
@@ -43,6 +50,7 @@ use knorke_gpu::sys::gpu::{
 use knorke_gpu::test_support::{half_to_f32, read_texture, texture, vulkan_device_with_packs};
 use knorke_gpu::{CommandBuffer, Gpu, LiveCounter, Texture};
 use knorke_math::{Vec2, Vec3, det, linear_to_srgb};
+use knorke_range::play::{Play, Shot as Thrown, Wish as PlayWish};
 use knorke_range::stroll::{CRATES, Stroll, Wish};
 use knorke_range::view::{Model, View};
 use knorke_range::{EYE, Player, Sim};
@@ -205,6 +213,22 @@ fn main() -> Result<(), String> {
         steer.near = names.get(3).is_some_and(|n| n == "nah");
         return film(gpu, view, steer, folder, nth, from);
     }
+    if names.first().is_some_and(|n| n == "spiel") {
+        let number = |i: usize| names.get(i).and_then(|n| n.parse::<f32>().ok());
+        let all: Option<Vec<f32>> = (1..7).map(number).collect();
+        let (Some(all), Some(script)) = (all, names.get(7)) else {
+            return Err("spiel <n> <nth> <x> <y> <z> <yaw> <script>".into());
+        };
+        let (Some(first), Some(second)) = (&library, &second) else {
+            return Err("the playground needs both libraries of motions".into());
+        };
+        let mut figure = dressed()?;
+        let steer = Steer::new(&mut figure, [first, second])?;
+        let view = View::with_figure(gpu, packs, figure).map_err(|d| d.message)?;
+        let start = [all[2], all[3], all[4], all[5]];
+        let counts = [all[0] as u32, all[1] as u32];
+        return play_film(gpu, view, steer, folder, counts, start, script);
+    }
     let mut series: Vec<(Model, Vec<(String, Shot)>)> = Vec::new();
     if names.is_empty() {
         series.push((dressed()?, shots));
@@ -360,7 +384,8 @@ fn film<'d>(
             view.say(0, text);
         }
         let head = view.head(0);
-        view.led = Some(steer.led([&before, &sim.figure], 1.0, 1.0 / 60.0, head));
+        let sight = &steer::yard_sight;
+        view.led = Some(steer.led([&before, &sim.figure], 1.0, 1.0 / 60.0, head, sight));
         if t < from {
             continue;
         }
@@ -377,6 +402,90 @@ fn film<'d>(
             )?;
         }
     }
+    Ok(())
+}
+
+/// `n` pictures of the playground, one every `nth` tick: the figure `at` looks `yaw` (degrees
+/// from north to the right), as the camera does, and does what `script` says.
+#[allow(clippy::disallowed_methods)] // a tool: it reports the time a tick takes
+fn play_film<'d>(
+    gpu: Gpu<'d>,
+    mut view: View<'d>,
+    mut steer: Steer,
+    folder: &Path,
+    [n, nth]: [u32; 2],
+    [x, y, z, yaw]: [f32; 4],
+    script: &str,
+) -> Result<(), String> {
+    let target = target(gpu, FILM);
+    view.set_stations(playing::signs()?);
+    let yard = Sim::new();
+    let mut play = Play::new();
+    let yaw = yaw.to_radians();
+    (play.figure.pos, play.figure.yaw) = (Vec3::new(x, y, z), core::f32::consts::PI - yaw);
+    (steer.yaw, steer.pitch) = (yaw, -0.16);
+    // as `30w20.1e`: for 30 ticks ahead, 20 nothing, one time the key
+    let mut steps = Vec::new();
+    let mut count = 0;
+    for c in script.chars() {
+        match c.to_digit(10) {
+            Some(d) => count = 10 * count + d,
+            None => steps.extend(std::iter::repeat_n(c, std::mem::take(&mut count) as usize)),
+        }
+    }
+    let mut spent = [0.0_f32; 2];
+    for t in 0..n * nth {
+        let mut w = PlayWish::default();
+        let (ahead, right) = match steps.get(t as usize) {
+            Some('w' | 'W') => (1.0, 0.0),
+            Some('s') => (-1.0, 0.0),
+            Some('a') => (0.0, -1.0),
+            Some('d') => (0.0, 1.0),
+            _ => (0.0, 0.0),
+        };
+        w.walk.go = steer.way(ahead, right);
+        match steps.get(t as usize) {
+            Some('W') => w.walk.run = true,
+            Some('j') => w.walk.jump = true,
+            Some('x') => w.walk.blast = true,
+            Some('e') => w.hold = true,
+            Some('b') => w.shot = Thrown::Ball,
+            Some('B') => w.shot = Thrown::Bullet,
+            Some('v') => w.wind = true,
+            Some('m') => w.moon = true,
+            _ => {}
+        }
+        if w.shot != Thrown::None {
+            steer.threw = steer::THROW;
+        }
+        w.aim = view
+            .led
+            .map_or(Vec3::default(), |l| steer.aim(&play, &l.camera));
+        let before = play.figure;
+        let start = Instant::now();
+        play.step(Tick(u64::from(t)), &[w]);
+        spent[0] += start.elapsed().as_secs_f32();
+        let start = Instant::now();
+        playing::show(&mut view, &mut steer, &play, &before, 1.0, 1.0 / 60.0);
+        spent[1] += start.elapsed().as_secs_f32();
+        let mut cmd = CommandBuffer::acquire(gpu.device()).map_err(|d| d.message)?;
+        let (world, now) = (&yard.world, 120.0 + t as f32);
+        view.draw_into(&mut cmd, target.texture_ref(), world, &world.player, now)
+            .map_err(|d| d.message)?;
+        cmd.submit_and_wait().map_err(|d| d.message)?;
+        if t % nth == nth - 1 {
+            save(
+                gpu,
+                &target,
+                &folder.join(format!("film_{:04}.png", t / nth)),
+            )?;
+        }
+    }
+    let each = spent.map(|s| 1000.0 * s / (n * nth) as f32);
+    println!(
+        "per tick: {:.2} ms physics, {:.2} ms meshes",
+        each[0], each[1]
+    );
     Ok(())
 }
 

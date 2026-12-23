@@ -319,6 +319,14 @@ impl<K: ?Sized, V> HandleMap<K, V> {
             .filter_map(|(i, e)| e.as_ref().map(|(g, v)| (Handle::new(i as u32, *g), v)))
     }
 
+    /// [`iter`](Self::iter) with the values to change.
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = (Handle<K>, &mut V)> {
+        self.entries
+            .iter_mut()
+            .enumerate()
+            .filter_map(|(i, e)| e.as_mut().map(|(g, v)| (Handle::new(i as u32, *g), v)))
+    }
+
     /// Drops every entry whose handle `is_live` rejects, e.g. `|h| host.contains(h)`.
     pub fn retain_live(&mut self, mut is_live: impl FnMut(Handle<K>) -> bool) {
         for (i, slot) in self.entries.iter_mut().enumerate() {

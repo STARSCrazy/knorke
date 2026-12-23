@@ -121,7 +121,7 @@ impl<D: Dim> JointDesc<D> {
     }
 }
 
-const GRAB: u8 = 0;
+pub(crate) const GRAB: u8 = 0;
 const DISTANCE: u8 = 1;
 
 /// A joint in a world.

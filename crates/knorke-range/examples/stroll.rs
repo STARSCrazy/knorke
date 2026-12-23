@@ -1,4 +1,5 @@
-//! A figure to steer through the yard, to see how body, clothes and hair move.
+//! A figure to steer through a playground of the physics (`knorke_range::play`): signs in the
+//! yard say what there is to try. Also shows how body, clothes and hair move.
 //!
 //! | | keys | gamepad |
 //! |---|---|---|
@@ -7,9 +8,13 @@
 //! | run | Shift | right trigger |
 //! | duck | Ctrl or C | B |
 //! | jump, or climb the crate ahead | Space | A |
+//! | take what is ahead, let go of it | E | right shoulder |
+//! | throw it, or a ball | left button | left trigger |
+//! | shoot a bullet | right button | right stick |
 //! | explosion | X | X |
 //! | a shove from behind | F | left shoulder |
 //! | wind on and off | V | Y |
+//! | gravity of the moon and back | M | left stick |
 //! | cloak off and on | T | up |
 //! | next outfit | K | right |
 //! | its face from near by, and back | G | down |
@@ -37,15 +42,19 @@ mod model;
 mod motions;
 #[path = "shooting_range/moves.rs"]
 mod moves;
+#[path = "shooting_range/playing.rs"]
+mod playing;
+#[allow(dead_code, reason = "the crates alone are for `figure_pictures`")]
 #[path = "shooting_range/steer.rs"]
 mod steer;
 #[path = "shooting_range/wardrobe.rs"]
 mod wardrobe;
 
 use knorke_host::{Host, HostConfig};
-use knorke_input::{Button, InputState, PadAxis, PadButton, Scancode};
+use knorke_input::{Button, InputState, MouseButton, PadAxis, PadButton, Scancode};
 use knorke_math::{Vec2, Vec3};
-use knorke_range::stroll::{CRATES, Stroll, Wish};
+use knorke_range::play::{Play, Shot, Wish};
+use knorke_range::stroll;
 use knorke_range::view::View;
 use knorke_range::{Sim, TICKS_PER_SECOND};
 use knorke_replay::Simulation;
@@ -63,7 +72,6 @@ const LINES: [&str; 3] = [
     "Schau mal, wie mein Umhang fliegt.",
     "Wollen wir auf die Kisten klettern?",
 ];
-const WIND: Vec3 = Vec3::new(3.5, 0.0, 2.0);
 
 /// A stick without its dead middle.
 fn stick(input: &InputState, x: PadAxis, y: PadAxis) -> Vec2 {
@@ -86,26 +94,25 @@ fn main() -> Result<(), String> {
     };
     let (figure, mut steer) = load::stroller(0)?;
     let host = Host::new(&HostConfig {
-        title: "Knorke | WASD gehen, Umschalt rennen, Strg ducken, Leertaste springen/klettern, X Explosion, F Schubs, V Wind, T Umhang, K Outfit, G Gesicht, Q sprechen, R neu, Esc Ende".into(),
+        title: "Knorke | WASD gehen, Umschalt rennen, Strg ducken, Leertaste springen/klettern, X Explosion, F Schubs, V Wind, E greifen, Maus links werfen, Maus rechts schießen, M Mond, T Umhang, K Outfit, G Gesicht, Q sprechen, R neu, Esc Ende".into(),
         shader_packs: load::pack_specs()?,
         ..HostConfig::default()
     })
     .map_err(shown)?;
     let mut view =
         View::with_figure(host.gpu(), host.shader_packs().clone(), figure).map_err(shown)?;
-    view.set_crates(&CRATES);
+    view.set_stations(playing::signs()?);
     host.capture_mouse(true).map_err(shown)?;
 
-    // The yard with its boards down.
-    let mut yard = Sim::new();
-    yard.world.down.fill(1);
+    let yard = Sim::new();
     let player = yard.world.player;
-    let mut sim = Stroll::new();
+    let mut sim = Play::new();
     let mut step = FixedStep::new(1_000_000_000 / TICKS_PER_SECOND, 4);
     let mut next = Tick(120);
     let mut input = InputState::new();
     let mut before = sim.figure;
-    let (mut wind, mut total) = (false, 0u64);
+    // The trigger counts when it goes down.
+    let (mut pulled, mut total) = (false, 0u64);
     let (outfits, mut outfit) = (load::outfits(), 0);
     let mut line = 0;
     loop {
@@ -136,7 +143,6 @@ fn main() -> Result<(), String> {
             let tapped = |k, b| input.pressed(Button::Key(k)) || input.pressed(Button::Pad(b));
             let (dx, dy) = input.motion();
             steer.turn(dx * LOOK[0], -dy * LOOK[0]);
-            wind ^= tapped(Scancode::V, PadButton::North);
             if tapped(Scancode::T, PadButton::DpadUp) {
                 view.laid_off ^= load::CLOAK;
             }
@@ -152,15 +158,38 @@ fn main() -> Result<(), String> {
                 line = (line + 1) % LINES.len();
             }
             if tapped(Scancode::R, PadButton::Start) {
-                sim = Stroll::new();
+                sim = Play::new();
             }
+            let click = |m, b| input.pressed(Button::Mouse(m)) || b;
+            let pulls = input.axis(PadAxis::LeftTrigger) > 0.5;
+            let shot = if click(MouseButton::Left, pulls && !pulled) {
+                steer.threw = steer::THROW;
+                Shot::Ball
+            } else if click(
+                MouseButton::Right,
+                input.pressed(Button::Pad(PadButton::RightStick)),
+            ) {
+                Shot::Bullet
+            } else {
+                Shot::None
+            };
+            pulled = pulls;
             let wish = Wish {
-                go: steer.way(ahead, right),
-                run,
-                duck,
-                jump: tapped(Scancode::SPACE, PadButton::South),
-                blast: tapped(Scancode::X, PadButton::West),
-                shove: tapped(Scancode::F, PadButton::LeftShoulder),
+                walk: stroll::Wish {
+                    go: steer.way(ahead, right),
+                    run,
+                    duck,
+                    jump: tapped(Scancode::SPACE, PadButton::South),
+                    blast: tapped(Scancode::X, PadButton::West),
+                    shove: tapped(Scancode::F, PadButton::LeftShoulder),
+                },
+                aim: view
+                    .led
+                    .map_or(Vec3::default(), |l| steer.aim(&sim, &l.camera)),
+                hold: tapped(Scancode::E, PadButton::RightShoulder),
+                shot,
+                wind: tapped(Scancode::V, PadButton::North),
+                moon: tapped(Scancode::M, PadButton::LeftStick),
             };
             before = sim.figure;
             sim.step(next, &[wish]);
@@ -176,11 +205,9 @@ fn main() -> Result<(), String> {
             steer = dressed.looking_like(&steer);
             view = View::with_figure(host.gpu(), host.shader_packs().clone(), figure)
                 .map_err(shown)?;
-            view.set_crates(&CRATES);
+            view.set_stations(playing::signs()?);
         }
-        view.wind = steer::gust(&sim.figure) + if wind { WIND } else { Vec3::default() };
-        let head = view.head(0);
-        view.led = Some(steer.led([&before, &sim.figure], step.alpha(), seconds, head));
+        playing::show(&mut view, &mut steer, &sim, &before, step.alpha(), seconds);
         let now = next.0 as f32 - 1.0 + step.alpha();
         if let Some(target) = frame.target() {
             view.draw_into(frame.commands(), target, &yard.world, &player, now)

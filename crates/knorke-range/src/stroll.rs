@@ -29,14 +29,14 @@ pub const BLAST_TICKS: [u32; 3] = [50, 135, 311];
 const GATHER: u32 = 45;
 const STAND: u32 = 20;
 
-const RADIUS: f32 = 0.3;
-const GRAVITY: f32 = 9.81;
+pub(crate) const RADIUS: f32 = 0.3;
+pub(crate) const GRAVITY: f32 = 9.81;
 /// Speed upwards of a jump: half a metre high.
 const JUMP: f32 = 3.2;
 /// An edge this low is a step.
-const STEP: f32 = 0.2;
+pub(crate) const STEP: f32 = 0.2;
 /// The highest crate it climbs.
-const REACH: f32 = 1.3;
+pub(crate) const REACH: f32 = 1.3;
 /// Units a second a figure on the floor and one in the air change their speed by, per second.
 const GRIP: [f32; 2] = [14.0, 3.0];
 /// Radians a second it turns.
@@ -178,7 +178,7 @@ by_fields! {
     Wish { go, run, duck, jump, blast, shove };
 }
 
-fn heading(yaw: f32) -> Vec2 {
+pub(crate) fn heading(yaw: f32) -> Vec2 {
     let (s, c) = det::sin_cos(yaw);
     Vec2::new(s, c)
 }
@@ -259,30 +259,36 @@ impl Stroller {
     }
 }
 
-/// The figure in the yard.
-#[derive(Clone, Debug)]
-pub struct Stroll {
-    /// The figure; read it freely, change it only through wishes.
-    pub figure: Stroller,
-    /// Fixed, so not in the snapshot.
-    walls: GridWorld,
-}
+/// What a [`Stroller`] walks on and bumps into.
+pub trait Ground {
+    /// What pulls it down.
+    fn gravity(&self) -> f32 {
+        GRAVITY
+    }
 
-impl Stroll {
-    /// Before the crates, looking at them.
-    pub fn new() -> Self {
-        Self {
-            figure: Stroller {
-                pos: Vec3::new(0.0, 0.0, 16.0),
-                yaw: core::f32::consts::PI,
-                ..Stroller::default()
-            },
-            walls: walls(),
-        }
+    /// How well its feet hold at `pos`: 1 on a floor, near 0 on ice.
+    fn grip(&self, _pos: Vec3) -> f32 {
+        1.0
     }
 
     /// Height of what carries feet at `pos`.
-    fn ground(pos: Vec3) -> f32 {
+    fn height(&self, pos: Vec3) -> f32;
+
+    /// Where it ends up, as (x, z), when it moves from `pos` by `step`.
+    fn slide(&self, pos: Vec3, step: Vec2) -> Vec2;
+
+    /// The climb onto what is right ahead: where it starts and ends.
+    fn climb(&self, pos: Vec3, yaw: f32) -> Option<(Vec3, Vec3)>;
+}
+
+/// The yard with its [`CRATES`].
+#[derive(Clone, Debug)]
+struct Yard {
+    walls: GridWorld,
+}
+
+impl Ground for Yard {
+    fn height(&self, pos: Vec3) -> f32 {
         // the ball of a foot still holds when the middle is past the edge
         const HOLD: f32 = 0.1;
         CRATES
@@ -296,11 +302,9 @@ impl Stroll {
             .fold(0.0, |h, c| det::max(h, c.height))
     }
 
-    /// Moves the figure by `step` along walls, pillars and crates.
-    fn go(&mut self, step: Vec2) {
-        let f = &mut self.figure;
-        let mut at = slide(&self.walls, Vec2::new(f.pos.x, f.pos.z), step, RADIUS);
-        for c in CRATES.iter().filter(|c| c.height > f.pos.y + STEP) {
+    fn slide(&self, pos: Vec3, step: Vec2) -> Vec2 {
+        let mut at = slide(&self.walls, Vec2::new(pos.x, pos.z), step, RADIUS);
+        for c in CRATES.iter().filter(|c| c.height > pos.y + STEP) {
             let off = at - c.at;
             let near = Vec2::new(
                 off.x.clamp(-c.half.x, c.half.x),
@@ -323,16 +327,14 @@ impl Stroll {
                 }
             };
         }
-        (f.pos.x, f.pos.z) = (at.x, at.y);
+        at
     }
 
-    /// The climb onto a crate right ahead: where it starts and ends.
-    fn climb(&self) -> Option<(Vec3, Vec3)> {
-        let f = &self.figure;
-        let (at, look) = (Vec2::new(f.pos.x, f.pos.z), heading(f.yaw));
+    fn climb(&self, pos: Vec3, yaw: f32) -> Option<(Vec3, Vec3)> {
+        let (at, look) = (Vec2::new(pos.x, pos.z), heading(yaw));
         let c = CRATES.iter().find(|c| {
             let off = at + look * (RADIUS + 0.45) - c.at;
-            (STEP..REACH).contains(&(c.height - f.pos.y))
+            (STEP..REACH).contains(&(c.height - pos.y))
                 && off.x.abs() < c.half.x
                 && off.y.abs() < c.half.y
         })?;
@@ -354,13 +356,16 @@ impl Stroll {
         let from = foot + n * (half + CLIMB_FROM);
         let to = from - n * det::min(CLIMB, 2.0 * half + CLIMB_FROM - RADIUS);
         Some((
-            Vec3::new(from.x, f.pos.y, from.y),
+            Vec3::new(from.x, pos.y, from.y),
             Vec3::new(to.x, c.height, to.y),
         ))
     }
+}
 
-    fn apply(&mut self, w: &Wish) {
-        let f = &mut self.figure;
+impl Stroller {
+    /// Does what `w` wants for one tick.
+    pub fn apply(&mut self, w: &Wish, ground: &impl Ground) {
+        let f = &mut *self;
         f.since += 1;
         if (w.blast || w.shove) && matches!(f.act(), Act::Stand | Act::Fly) {
             f.begin(Act::Blast);
@@ -389,8 +394,8 @@ impl Stroll {
                     f.landed = false;
                     f.begin(Act::Stand);
                 }
-                self.go(way);
-                self.fall();
+                f.go(ground, way);
+                f.fall(ground);
             }
             act @ (Act::Stand | Act::Fly) => {
                 let stands = act == Act::Stand;
@@ -405,7 +410,8 @@ impl Stroll {
                 }
                 let speed = SPEEDS[if f.ducked { 0 } else { 1 + usize::from(w.run) }];
                 let change = go * speed - f.speed;
-                let most = GRIP[usize::from(!stands)] * DT;
+                let hold = if stands { ground.grip(f.pos) } else { 1.0 };
+                let most = GRIP[usize::from(!stands)] * hold * DT;
                 let much = change.length();
                 f.speed += if much > most {
                     change * (most / much)
@@ -419,35 +425,50 @@ impl Stroll {
                     f.yaw -= (f.yaw / TAU).round() * TAU;
                 }
                 if stands && w.jump {
-                    if let Some((from, to)) = self.climb() {
-                        let f = &mut self.figure;
+                    if let Some((from, to)) = ground.climb(f.pos, f.yaw) {
                         (f.from, f.to, f.speed, f.ducked) = (from, to, Vec2::ZERO, false);
                         let ahead = to - from;
                         f.yaw = det::atan2(ahead.x, ahead.z);
                         f.begin(Act::Climb);
                         return;
                     }
-                    let f = &mut self.figure;
                     (f.rise, f.landed, f.ducked) = (JUMP, true, false);
                     f.begin(Act::Fly);
                 }
-                let before = self.figure.pos;
-                self.go(self.figure.speed * DT);
+                let before = f.pos;
+                f.go(ground, f.speed * DT);
                 // what is in the way takes the speed
-                let f = &mut self.figure;
                 let way = Vec2::new(f.pos.x - before.x, f.pos.z - before.z) * TICKS;
                 if way.length() < f.speed.length() {
                     f.speed = way;
                 }
-                self.fall();
+                f.fall(ground);
             }
         }
     }
 
+    fn go(&mut self, ground: &impl Ground, step: Vec2) {
+        let at = ground.slide(self.pos, step);
+        (self.pos.x, self.pos.z) = (at.x, at.y);
+    }
+
+    /// Throws it up at `rise` units a second, if it is on its feet or in the air.
+    pub fn launch(&mut self, rise: f32) {
+        match self.act() {
+            Act::Stand => {
+                self.begin(Act::Fly);
+                (self.landed, self.ducked) = (true, false);
+            }
+            Act::Fly => {}
+            _ => return,
+        }
+        self.rise = rise;
+    }
+
     /// Up and down.
-    fn fall(&mut self) {
-        let f = &mut self.figure;
-        let ground = Self::ground(f.pos);
+    fn fall(&mut self, on: &impl Ground) {
+        let f = &mut *self;
+        let ground = on.height(f.pos);
         let flies = f.act() == Act::Fly;
         if !flies && f.pos.y - ground <= STEP {
             // up and down a step
@@ -459,7 +480,7 @@ impl Stroll {
             f.landed = false;
             f.begin(Act::Fly);
         }
-        f.rise -= GRAVITY * DT;
+        f.rise -= on.gravity() * DT;
         f.pos.y += f.rise * DT;
         if f.pos.y <= ground && f.rise <= 0.0 {
             f.pos.y = ground;
@@ -468,6 +489,36 @@ impl Stroll {
                 f.landed = true;
                 f.begin(Act::Stand);
             }
+        }
+    }
+}
+
+/// The figure in the yard.
+#[derive(Clone, Debug)]
+pub struct Stroll {
+    /// The figure; read it freely, change it only through wishes.
+    pub figure: Stroller,
+    /// Fixed, so not in the snapshot.
+    yard: Yard,
+}
+
+impl Stroller {
+    /// Before the crates, looking at them.
+    pub fn at_the_start() -> Self {
+        Self {
+            pos: Vec3::new(0.0, 0.0, 16.0),
+            yaw: core::f32::consts::PI,
+            ..Self::default()
+        }
+    }
+}
+
+impl Stroll {
+    /// The figure before the crates.
+    pub fn new() -> Self {
+        Self {
+            figure: Stroller::at_the_start(),
+            yard: Yard { walls: walls() },
         }
     }
 }
@@ -519,7 +570,7 @@ impl Simulation for Stroll {
 
     fn step(&mut self, _: Tick, wishes: &[Wish]) {
         for w in wishes {
-            self.apply(w);
+            self.figure.apply(w, &self.yard);
         }
     }
 }

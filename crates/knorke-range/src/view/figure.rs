@@ -217,6 +217,8 @@ pub(super) struct Moment<'a> {
     pub(super) stiff: bool,
     pub(super) mood: Mood,
     pub(super) stance: Option<(Stance, f32)>,
+    /// See [`Led::reach`](super::Led::reach).
+    pub(super) reach: Option<[(Vec3, f32); 2]>,
     pub(super) limp: Option<Limp>,
     pub(super) interests: &'a [Interest],
 }
@@ -670,6 +672,7 @@ impl Figure {
             stiff,
             mood,
             stance,
+            reach,
             limp,
             interests,
         } = moment;
@@ -687,6 +690,10 @@ impl Figure {
         if let (Some(limbs), Some((stance, weight))) = (&self.limbs, &stance) {
             let (skeleton, pose) = (&self.skeleton, &mut self.pose);
             (self.poser).pose(limbs, skeleton, pose, stance, *weight);
+        }
+        if let (Some(limbs), Some(hands)) = (&self.limbs, reach) {
+            let (skeleton, pose) = (&self.skeleton, &mut self.pose);
+            self.poser.reach(limbs, skeleton, pose, hands);
         }
         let mut eyes = [0.0; 2];
         if let Some(look) = &self.look {

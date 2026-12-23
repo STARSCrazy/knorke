@@ -527,6 +527,22 @@ impl<D: Dim> World<D> {
         self.joints.iter()
     }
 
+    /// Where a joint holds: its anchor on the first body, and that on the second, in the
+    /// world or the target of a grab. For drawing ropes.
+    pub fn joint_ends(&self, h: JointHandle<D>) -> Option<[D::Vector; 2]> {
+        let j = self.joints.get(h)?;
+        let on = |b: BodyHandle<D>, p| {
+            let b = self.bodies.get(b)?;
+            Some(b.position() + D::rotate(b.rotation(), p))
+        };
+        let b = match j.b {
+            Some(b) => on(b, j.local_b)?,
+            None if j.kind == crate::joint::GRAB => j.target,
+            None => j.local_b,
+        };
+        Some([on(j.a, j.local_a)?, b])
+    }
+
     /// Moves the target of a grab joint and wakes the held body.
     pub fn set_grab_target(
         &mut self,

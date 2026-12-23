@@ -1,0 +1,446 @@
+//! The playground without a window: every station does what its sign says.
+
+use knorke_math::{Vec2, Vec3, det};
+use knorke_range::play::{BLOWER, LASER, LIFT, Look, PLATES, Play, SPRINGBOARD, Shot, Wish};
+use knorke_range::stroll::{self, Act};
+use knorke_replay::{RecordOptions, Recorder, ReplayHeader, Simulation, seek, verify};
+use knorke_runtime::{FixedStep, Runtime};
+use knorke_types::{Seed, SnapshotBuf, Tick};
+
+const NONE: Wish = Wish {
+    walk: stroll::Wish {
+        go: Vec2::ZERO,
+        run: false,
+        duck: false,
+        jump: false,
+        blast: false,
+        shove: false,
+    },
+    aim: Vec3::ZERO,
+    hold: false,
+    shot: Shot::None,
+    wind: false,
+    moon: false,
+};
+
+fn go(x: f32, z: f32) -> Wish {
+    let mut w = NONE;
+    w.walk.go = Vec2::new(x, z);
+    w
+}
+
+struct Try {
+    sim: Play,
+    tick: u64,
+}
+
+impl Try {
+    /// With the figure at `at`, looking north or `yaw` further to the left.
+    fn at(at: Vec3, yaw: f32) -> Self {
+        let mut sim = Play::new();
+        (sim.figure.pos, sim.figure.yaw) = (at, core::f32::consts::PI + yaw);
+        let mut t = Self { sim, tick: 0 };
+        t.run(2, NONE);
+        t
+    }
+
+    fn run(&mut self, ticks: u32, wish: Wish) {
+        for _ in 0..ticks {
+            self.sim.step(Tick(self.tick), &[wish]);
+            self.tick += 1;
+        }
+    }
+
+    fn pos(&self) -> Vec3 {
+        self.sim.figure.pos
+    }
+
+    /// Where bodies of `look` are.
+    fn all(&self, look: Look) -> Vec<Vec3> {
+        let bodies = self.sim.bodies(1.0);
+        bodies
+            .filter(|b| b.prop.look == look && !b.still)
+            .map(|b| b.at)
+            .collect()
+    }
+}
+
+/// How far the bodies `now` are from where they were `before`, at most.
+fn moved(before: &[Vec3], now: &[Vec3]) -> f32 {
+    let far = before.iter().zip(now).map(|(a, b)| (*a - *b).length());
+    far.fold(0.0, det::max)
+}
+
+#[test]
+fn nothing_moves_much_until_someone_comes() {
+    let mut t = Try::at(Vec3::new(0.0, 0.0, 16.0), 0.0);
+    let looks = [Look::Brick, Look::Wood, Look::Charge, Look::Ice];
+    // what swims may drift
+    let dry = |t: &Try, look| {
+        let mut all = t.all(look);
+        all.retain(|p| p.x > -10.0 || p.z > -10.0);
+        all
+    };
+    let before = looks.map(|l| dry(&t, l));
+    t.run(300, NONE);
+    for (look, before) in looks.iter().zip(&before) {
+        let now = dry(&t, *look);
+        assert_eq!(now.len(), before.len(), "{look:?}");
+        let far = moved(before, &now);
+        println!("{look:?} {far}");
+        assert!(far < 0.7, "{look:?} moved {far}");
+    }
+    assert_eq!(t.sim.figure.act(), Act::Stand);
+}
+
+#[test]
+fn the_plate_lets_the_ball_go_and_the_wall_falls() {
+    let mut t = Try::at(PLATES[0] + Vec3::new(1.5, 0.0, 0.0), 0.0);
+    t.run(60, NONE);
+    let before = t.all(Look::Brick);
+    t.run(60, NONE);
+    assert!(moved(&before, &t.all(Look::Brick)) < 0.05);
+    t.run(60, go(-1.0, 0.0));
+    t.run(240, NONE);
+    let far = moved(&before, &t.all(Look::Brick));
+    assert!(far > 1.5, "bricks moved {far}");
+}
+
+#[test]
+fn the_hopper_lets_its_balls_out() {
+    let high = |t: &Try| {
+        let balls = t.all(Look::Rubber);
+        balls.iter().filter(|p| p.y > 2.5).count()
+    };
+    let mut t = Try::at(PLATES[1] + Vec3::new(-2.0, 0.0, 0.0), 0.0);
+    t.run(60, NONE);
+    assert_eq!(high(&t), 9);
+    (t.sim.figure.pos.x, t.sim.figure.pos.z) = (PLATES[1].x, PLATES[1].z);
+    t.run(180, NONE);
+    assert_eq!(high(&t), 0);
+}
+
+#[test]
+fn a_blast_throws_cases_and_sets_off_charges() {
+    let mut t = Try::at(Vec3::new(14.6, 0.0, 14.6), 0.0);
+    let (wood, red) = (t.all(Look::Wood), t.all(Look::Charge));
+    let mut w = NONE;
+    w.walk.blast = true;
+    t.run(1, w);
+    t.run(240, NONE);
+    println!("{} charges of {}", t.all(Look::Charge).len(), red.len());
+    assert!(t.all(Look::Charge).len() < red.len());
+    let far = moved(&wood, &t.all(Look::Wood));
+    assert!(far > 1.5, "{far}");
+}
+
+#[test]
+fn it_carries_a_case_and_throws_it() {
+    let mut t = Try::at(Vec3::new(-2.0, 0.0, 16.0), 0.0);
+    let hold = Wish { hold: true, ..NONE };
+    t.run(1, hold);
+    t.run(60, NONE);
+    let (at, _) = t.sim.holds().expect("in its hands");
+    println!("held at {at:?}");
+    assert!(at.y > 0.85, "{at:?}");
+    t.run(60, go(1.0, 0.0));
+    let (at, _) = t.sim.holds().expect("still in its hands");
+    assert!((at - t.pos()).length() < 1.7);
+    let shot = Wish {
+        shot: Shot::Ball,
+        aim: Vec3::new(1.0, 0.0, 0.0),
+        ..NONE
+    };
+    t.run(1, shot);
+    assert!(t.sim.holds().is_none());
+    t.run(60, NONE);
+    let far = t
+        .all(Look::Wood)
+        .iter()
+        .any(|p| p.x > at.x + 2.5 && p.z > 14.0);
+    assert!(far, "it did not fly");
+}
+
+#[test]
+fn heavy_things_are_dragged_not_lifted() {
+    let mut t = Try::at(Vec3::new(-4.0, 0.0, 17.1), 0.0);
+    t.run(1, Wish { hold: true, ..NONE });
+    t.run(30, NONE);
+    let (at, _) = t.sim.holds().expect("held");
+    assert!(at.y < 0.6, "{at:?}");
+    t.run(120, go(0.0, 1.0));
+    let (to, _) = t.sim.holds().expect("held");
+    println!("dragged {at:?} to {to:?}");
+    assert!(to.z > at.z + 0.5);
+}
+
+#[test]
+fn it_pushes_light_things_and_stops_at_walls_of_the_level() {
+    let mut t = Try::at(Vec3::new(-2.0, 0.0, 16.2), 0.0);
+    let before = t.all(Look::Wood);
+    t.run(45, go(0.0, -1.0));
+    assert!(moved(&before, &t.all(Look::Wood)) > 0.3);
+    // the shield among the charges
+    let mut t = Try::at(Vec3::new(18.6, 0.0, 10.6), 0.0);
+    t.run(120, go(0.0, -1.0));
+    assert!(t.pos().z > 9.6, "{:?}", t.pos());
+}
+
+#[test]
+fn the_lift_and_the_ferry_take_it_along() {
+    let mut t = Try::at(LIFT.0 + Vec3::new(0.0, 0.2, 0.0), 0.0);
+    let mut top = 0.0;
+    for _ in 0..500 {
+        t.run(1, NONE);
+        top = det::max(top, t.pos().y);
+        assert_eq!(t.sim.figure.act(), Act::Stand);
+    }
+    assert!((top - LIFT.1).abs() < 0.05, "{top}");
+    let mut t = Try::at(Vec3::new(4.0, 3.2, -8.0), 0.0);
+    let mut far = 0.0;
+    for _ in 0..500 {
+        t.run(1, NONE);
+        far = det::max(far, t.pos().x);
+    }
+    assert!(far > 8.3 && t.pos().y > 3.1, "{far} {:?}", t.pos());
+}
+
+#[test]
+fn the_springboard_and_the_blower_lift_it() {
+    let mut top = [0.0; 2];
+    for (top, at) in top.iter_mut().zip([SPRINGBOARD.0, BLOWER.0]) {
+        let mut t = Try::at(at + Vec3::new(1.4, 0.0, 0.0), 0.0);
+        for _ in 0..240 {
+            let near = (t.pos().x - at.x).abs() < 0.2;
+            t.run(1, if near { NONE } else { go(-1.0, 0.0) });
+            *top = det::max(*top, t.pos().y);
+        }
+    }
+    println!("{top:?}");
+    assert!(top[0] > 1.5 && top[1] > 1.2, "{top:?}");
+}
+
+#[test]
+fn the_seesaw_tips_under_it() {
+    let mut t = Try::at(Vec3::new(2.0, 0.0, 0.5), 0.0);
+    let mut top = 0.0;
+    let mut low = 9.0;
+    for _ in 0..200 {
+        t.run(1, go(1.0, 0.0));
+        top = det::max(top, t.pos().y);
+        if t.pos().x > 5.6 && t.pos().x < 6.6 {
+            low = det::min(low, t.pos().y);
+        }
+    }
+    println!("up to {top}, then down to {low}");
+    assert!(top > 0.35 && low < top - 0.1, "{top} {low}");
+}
+
+#[test]
+fn dominoes_fall_to_the_last() {
+    let mut t = Try::at(Vec3::new(-6.0, 0.0, -15.6), 0.0);
+    let tall = |t: &Try| {
+        let all = t.all(Look::Red);
+        all.iter().filter(|p| p.y > 0.3 && p.z < -12.0).count()
+    };
+    assert_eq!(tall(&t), 13);
+    t.run(75, go(1.0, 0.0));
+    t.run(400, NONE);
+    assert_eq!(tall(&t), 0);
+}
+
+#[test]
+fn it_slides_down_ice_and_walks_down_wood() {
+    let speed = [10.4, 12.0].map(|x| {
+        let mut t = Try::at(Vec3::new(x, 3.2, -9.0), 0.0);
+        let mut top = 0.0;
+        for tick in 0..160 {
+            t.run(1, if tick < 70 { go(0.0, -1.0) } else { NONE });
+            top = det::max(top, t.sim.figure.speed.length());
+        }
+        top
+    });
+    println!("{speed:?}");
+    assert!(speed[0] > 3.0 && speed[1] < 1.6, "{speed:?}");
+}
+
+#[test]
+fn the_moon_makes_jumps_high() {
+    let mut top = [0.0; 2];
+    for (top, moon) in top.iter_mut().zip([false, true]) {
+        let mut t = Try::at(Vec3::new(0.0, 0.0, 16.0), 0.0);
+        t.run(1, Wish { moon, ..NONE });
+        let mut w = NONE;
+        w.walk.jump = true;
+        t.run(1, w);
+        for _ in 0..200 {
+            t.run(1, NONE);
+            *top = det::max(*top, t.pos().y);
+        }
+    }
+    assert!(top[1] > 4.0 * top[0], "{top:?}");
+}
+
+#[test]
+fn the_water_floats_cases_slows_and_splashes() {
+    let mut t = Try::at(Vec3::new(-13.2, 0.0, -12.0), 0.0);
+    t.run(60, NONE);
+    let mut water = Vec::new();
+    t.sim.water(&mut water);
+    let high = water.iter().fold(0.0, |a, b| det::max(a, *b));
+    println!("deepest {high}, drops {}", t.sim.drops().count());
+    assert!(high > 0.25);
+    assert!(t.sim.drops().count() > 3);
+    let from = t.pos();
+    t.run(60, go(1.0, 0.0));
+    let slow = t.pos().x - from.x;
+    let mut dry = Try::at(Vec3::new(0.0, 0.0, 20.0), 0.0);
+    dry.run(60, go(1.0, 0.0));
+    assert!(slow < 0.75 * dry.pos().x, "{slow} {}", dry.pos().x);
+    let floats = t.all(Look::Wood);
+    let floats = floats.iter().filter(|p| p.x < -10.6 && p.z < -10.6);
+    let lowest = floats.fold(9.0, |a, p| det::min(a, p.y));
+    println!("lowest case {lowest}");
+    assert!(lowest > 0.2);
+}
+
+#[test]
+fn cold_ice_stays_and_warm_ice_melts() {
+    let mut t = Try::at(Vec3::new(14.0, 0.0, -6.0), 0.0);
+    assert_eq!(t.all(Look::Ice).len(), 4);
+    t.run(600, NONE);
+    assert_eq!(t.all(Look::Ice).len(), 4);
+    // one of them carried off into the warmth
+    let mut t = Try::at(Vec3::new(14.0, 0.0, -2.9), 0.0);
+    t.run(1, Wish { hold: true, ..NONE });
+    t.run(30, NONE);
+    assert!(t.sim.holds().is_some());
+    t.run(300, go(0.0, 1.0));
+    t.run(1500, NONE);
+    println!("{} left", t.all(Look::Ice).len());
+    assert!(t.all(Look::Ice).len() < 4);
+}
+
+#[test]
+fn the_laser_reaches_the_charge_once_the_way_is_free() {
+    let red = Vec3::new(19.6, 0.35, LASER.z);
+    let there = |t: &Try| {
+        let all = t.all(Look::Charge);
+        all.iter().any(|p| (*p - red).length() < 1.0)
+    };
+    let mut t = Try::at(Vec3::new(14.4, 0.0, 3.0), 0.0);
+    t.run(200, NONE);
+    assert!(there(&t) && t.sim.beam()[1].x < 14.5);
+    t.run(1, Wish { hold: true, ..NONE });
+    t.run(90, go(0.0, 1.0));
+    t.run(30, go(-1.0, 0.0));
+    let beam = t.sim.beam();
+    println!("{beam:?}");
+    assert!(beam[1].x > 19.0);
+    t.run(900, NONE);
+    assert!(!there(&t));
+}
+
+#[test]
+fn bullets_do_not_pass_through_a_thin_door() {
+    let mut t = Try::at(Vec3::new(5.0, 0.0, 2.8), 0.0);
+    let before = t.all(Look::Iron).len();
+    t.run(
+        1,
+        Wish {
+            shot: Shot::Bullet,
+            aim: Vec3::new(0.0, 0.0, -1.0),
+            ..NONE
+        },
+    );
+    assert_eq!(t.all(Look::Iron).len(), before + 1);
+    let mut least = 9.0;
+    for _ in 0..4 {
+        t.run(1, NONE);
+        let iron = t.all(Look::Iron);
+        least = det::min(least, iron.last().map_or(9.0, |p| p.z));
+    }
+    println!("reached z {least}");
+    assert!(least > -1.9);
+}
+
+#[test]
+fn the_wrecking_ball_knocks_it_over() {
+    let mut t = Try::at(Vec3::new(-15.0, 0.0, 9.0), 0.0);
+    // someone else steps on the plate: a ball
+    let mut fell = false;
+    t.sim.figure.pos = PLATES[0];
+    t.run(3, NONE);
+    t.sim.figure.pos = Vec3::new(-15.0, 0.0, 9.0);
+    for _ in 0..240 {
+        t.run(1, NONE);
+        fell |= t.sim.figure.act() == Act::Blast;
+    }
+    assert!(fell);
+}
+
+#[test]
+fn it_climbs_a_heavy_case() {
+    let mut t = Try::at(Vec3::new(5.0, 0.0, 11.2), 0.0);
+    t.sim.figure.pos = Vec3::new(-4.0, 0.0, 17.1);
+    let mut w = NONE;
+    w.walk.jump = true;
+    t.run(1, w);
+    assert_eq!(t.sim.figure.act(), Act::Climb);
+    t.run(160, NONE);
+    println!("{:?}", t.pos());
+    assert!((t.pos().y - 0.9).abs() < 0.08);
+}
+
+#[test]
+fn a_recorded_round_replays() {
+    const END: u64 = 420;
+    const MID: u64 = 260;
+    let script = |t: u64| {
+        let mut w = go(0.0, if t < 90 { -1.0 } else { 0.4 });
+        w.hold = matches!(t, 5 | 60);
+        w.wind = t == 30;
+        w.moon = t == 100;
+        w.walk.jump = t == 110;
+        w.walk.blast = t == 200;
+        w.shot = match t {
+            150 | 170 => Shot::Ball,
+            180 => Shot::Bullet,
+            _ => Shot::None,
+        };
+        w
+    };
+    let header = ReplayHeader {
+        app: "play".into(),
+        seed: Seed(0),
+    };
+    let opts = RecordOptions {
+        checksum_every: 1,
+        keyframe_every: 64,
+        window: None,
+    };
+    let start = || {
+        let mut sim = Play::new();
+        sim.figure.pos = Vec3::new(-2.0, 0.0, 16.0);
+        sim
+    };
+    let sim = start();
+    let recorder = Recorder::start(&sim, Tick::ZERO, header, opts);
+    let mut rt = Runtime::new(sim, recorder, FixedStep::new(1, 1), Tick::ZERO);
+    let mut middle = SnapshotBuf::new();
+    for t in 0..END {
+        if t == MID {
+            rt.sim.save(&mut middle);
+        }
+        rt.submit(script(t));
+        rt.tick();
+    }
+    let log = rt.driver.log();
+    let report = verify(&mut start(), log).unwrap();
+    assert_eq!((report.ticks, report.checked), (END as usize, END as usize));
+    let mut sought = Play::new();
+    seek(&mut sought, log, Tick(MID)).unwrap();
+    let mut there = SnapshotBuf::new();
+    sought.save(&mut there);
+    assert_eq!(middle.checksum(), there.checksum());
+}

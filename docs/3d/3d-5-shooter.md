@@ -165,3 +165,18 @@ cargo run --release -p knorke-range --features window,sdl-build-static --example
 - **Gesicht beim Steuern** (`Led::mood`, `mood` und `exclaims` in `steer.rs`): Angst und Schmerz beim Sturz, Anstrengung beim Klettern, Freude oben. G zeigt das Gesicht von nahem, Q lässt die Figur etwas sagen, nur mit den Lippen, ohne Ton.
 - **Grenzen:** Finger krümmen sich im Sturz nicht. Weite Kleidung (Hosensaum) kann beim Sturz einige Zentimeter in den Boden reichen. Nach einer Explosion stützt sich die Figur manchmal über eine Sekunde auf die Hände, bevor sie sich hinlegt. Die Abläufe rechnen mit ebenem Boden.
 - **Kleidung wechseln** (K): Figur, Kleidung und Haare aus einzelnen Dateien unter `figur/`, siehe [Figurenformat](figurenformat.md). Was ganz unter einem engen Stück mit höherer `layer` liegt, wird nicht gezeichnet (`covered` in `wardrobe.rs`), sonst kommt die Socke am gebeugten Knie durch die Hose. Gegen durchstechende Haut hilft `hides` aus dem Editor.
+
+### Physik zum Bespielen (2026-12-23)
+
+Das Beispiel `stroll` spielt in einem Hof voller Versuche (`knorke_range::play`). Die Figur ist die aus dem Abschnitt davor, die Körper rechnet `knorke-physics`. Tasten: `examples/stroll.rs`.
+
+- **Aufteilung:** `Play` besitzt Figur, Welt und Wasser. Ein `Wish` je Tick kommt hinein, `bodies`, `ropes`, `water`, `drops`, `beam` und `blasts` sagen, was zu zeichnen ist. `play/level.rs` stellt die Stationen auf, `view/play.rs` zeichnet sie. Die Steuerung der Figur kennt nur `stroll::Ground` und läuft auf dem Hof der Kisten genauso.
+- **Figur und Körper:** Sie ist ein kinematischer Körper. Sie schiebt, was sie wegschieben kann, steht mit ihrem Gewicht auf losen Dingen, fährt auf Aufzug und Fähre mit, rutscht auf Eis und fällt um, wenn sie etwas Schweres trifft.
+- **Hände:** Greifen über eine Verbindung mit begrenzter Kraft. Leichtes trägt sie, Schweres zieht sie langsam. `Poser::reach` legt die Hände daran.
+- **Stationen:** Abrissbirne und Ziegelmauer, Sprengfässer mit Kettenreaktion, Seil, Stab und Feder, Wippe, Pendeltür, Stapel, Bälle, Kugeltrichter, Balkon mit Fähre und drei Rutschen (Eis, Holz, Gummi), Domino, Sprungbrett, Gebläse, Feuer, Kälte und Laser mit schmelzendem Eis, Becken mit Springbrunnen, Becher mit Wasser.
+- **Überall:** Wind, Mond-Schwerkraft, Werfen, Schüsse (CCD), Explosion als Druckwelle mit Deckung.
+- **Zustand:** Snapshot-Abschnitt `knorke.range.play`; `tests/play.rs` hat einen Test je Station und einen Replay-Test.
+- **Zeichnen:** Alle losen Körper eines Materials sind ein Netz mit einem Gelenk je Körper. Neu gebaut wird es nur, wenn ein Körper dazukommt oder verschwindet.
+- **Kosten:** 2,8 ms Physik und 0,9 ms Netze je Tick (`figure_pictures spiel`, ein Lauf auf der Eisrutsche, i7-12700F, Release, 2026-12-23); mit mehreren Läufen nebeneinander bis 4,7 ms.
+- **Ansehen ohne Fenster:** `figure_pictures <Assets> <Ordner> spiel <Bilder> <jedes n-te> <x> <y> <z> <Blickrichtung> <Ablauf>`.
+- **Grenzen:** Es gibt nur eine Art Wasser zugleich, deshalb fehlen Regen und Höhenfeld-Wasser. Die elastischen Versuche des Labors gehören nicht zu `knorke-physics` und fehlen. Schilder haben keine Kollision. Beim Ziehen und Rutschen läuft die Figur ihre normale Bewegung. Ein ruhender Sensor bemerkt einen kinematischen Körper nicht, der hineinversetzt wird und dann still steht; Hineinlaufen wirkt.
