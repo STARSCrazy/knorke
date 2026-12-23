@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use knorke_assets::{Folder, MISSING, Mesh};
 use knorke_figure::dress::{self, Notes};
+use knorke_figure::gait::Shoes;
 use knorke_figure::model::Model;
 use knorke_figure::steer::Steer;
 use knorke_figure::{motions, wardrobe};
@@ -80,8 +81,7 @@ pub(crate) fn figure() -> Result<Model, Diagnostic> {
 
 /// The figures to steer: the guard, then the figure in parts in each of its outfits.
 pub(crate) fn outfits() -> usize {
-    let parts = wardrobe::has_parts(&assets());
-    1 + if parts { wardrobe::OUTFITS.len() } else { 0 }
+    1 + wardrobe::outfits(&assets()).len()
 }
 
 /// Figure `n` of [`outfits`] with the motions to steer it, and the names of its gestures.
@@ -90,12 +90,13 @@ pub(crate) fn stroller(n: usize) -> Result<(Model, Steer, Vec<String>), Diagnost
     let (mesh, notes) = if n == 0 {
         guard(&assets)?
     } else {
-        let (mesh, notes) = wardrobe::clothed(&assets, wardrobe::OUTFITS[n - 1])?;
+        let (mesh, notes) = wardrobe::clothed(&assets, wardrobe::outfits(&assets)[n - 1])?;
         (mesh, Some(notes))
     };
     let mut figure = model(&mesh, notes.as_ref())?;
     let rig = motions::standard()?;
-    let library = motions::Library::new(&rig, &mesh)?;
+    let shoes = notes.as_ref().map_or(Shoes::default(), |n| n.shoes);
+    let library = motions::Library::new(&rig, &mesh)?.in_shoes(shoes);
     let gestures: Vec<&str> = library.names().collect();
     let steer = Steer::new(&mut figure, &[library], &gestures)?;
     let gestures = gestures.into_iter().map(str::to_owned).collect();

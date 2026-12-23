@@ -4,7 +4,7 @@ use knorke_animation::{
     Around, Ball, Binding, Capsule, Chain, Cloth, FACE, Fabric, Face, Form, Garment, Gaze,
     Interest, Joint, Look, Mood, Morph, Skeleton, Swing, Tight, Xform,
 };
-use knorke_contract_tests::counting_alloc::{Counting, allocations};
+use knorke_contract_tests::counting_alloc::{Counting, thread_allocations};
 use knorke_math::{Vec3, det};
 use knorke_types::{Seed, Serial};
 
@@ -118,8 +118,9 @@ fn swinging_and_clothes_do_not_allocate() {
         cloth.corners(&garment).map(|(p, _)| p.z).sum::<f32>()
     };
     let warm: f32 = (0..180).map(&mut frame).sum();
-    let before = allocations();
+    // this thread's only: after a minute the test harness prints a notice from its own
+    let before = thread_allocations();
     let sum: f32 = (180..300).map(&mut frame).sum();
-    assert_eq!(allocations(), before);
+    assert_eq!(thread_allocations(), before);
     assert!((warm + sum).is_finite());
 }

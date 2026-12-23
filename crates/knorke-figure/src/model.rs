@@ -10,8 +10,8 @@
 use knorke_animation::{
     Binding, Capsule, Chain, Clip, Fabric, Form, Joint, Key, Limbs, Look, Track, Xform,
 };
-use knorke_assets::{Mesh, MeshShape, Rig, RigClip, RigJoint, RigKey, RigTrack, Surface};
-use knorke_math::{LinearRgba, Vec3, det};
+use knorke_assets::{Mesh, MeshShape, Relief, Rig, RigClip, RigJoint, RigKey, RigTrack, Surface};
+use knorke_math::{LinearRgba, Vec3, Vec3Ext, det};
 use knorke_scene3d::textures::{Finish, Surface as Finished};
 use knorke_scene3d::{Texture, Vertex};
 use knorke_types::{Diagnostic, splitmix64, unit_f32};
@@ -58,6 +58,8 @@ pub struct ModelPart {
     pub bindings: Vec<Binding>,
     /// Its colours.
     pub texture: Texture,
+    /// A normal map and how often it repeats within the coordinates of `texture`.
+    pub relief: Option<(Texture, u16)>,
     /// How it takes the light; `None`: matte.
     pub surface: Option<Finished>,
     /// How loose clothes hang; `None` for the body and what sits on it as a second skin.
@@ -116,6 +118,21 @@ fn finish(roughness: f32, finish: Finish) -> Option<Finished> {
         finish,
         ..Finished::default()
     })
+}
+
+/// A normal map with its strength worked in.
+fn relief(from: &Relief) -> Option<(Texture, u16)> {
+    let texel = |t: &[u8; 4]| {
+        let [x, y, z] = [t[0], t[1], t[2]].map(|c| f32::from(c) / 127.5 - 1.0);
+        let n = Vec3::new(x * from.strength, y * from.strength, z).normalized();
+        let [r, g, b] = [n.x, n.y, n.z].map(|c| ((c + 1.0) * 127.5).round() as u8);
+        [r, g, b, 255]
+    };
+    let image = &from.image;
+    let texels = image.rgba.as_chunks::<4>().0.iter();
+    let rgba: Vec<u8> = texels.flat_map(texel).collect();
+    let map = Texture::from_rgba(image.width as usize, image.height as usize, &rgba)?;
+    Some((map.smoothed(), from.repeat))
 }
 
 /// Strands along v, `color` (linear) in the mean, for [`comb`].
@@ -299,6 +316,7 @@ fn read(mesh: &Mesh) -> Result<Model, String> {
             normals,
             bindings,
             texture,
+            relief: part.relief.as_ref().and_then(relief),
             surface: if hair {
                 finish(0.6, Finish::Hair)
             } else if is(&["body", "koerper"]) {

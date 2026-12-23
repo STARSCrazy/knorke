@@ -257,3 +257,78 @@ fn the_environment_lights_and_mirrors() {
         }
     }
 }
+
+/// A wall lit from the upper right, with a normal map of one direction. Red leans it along u,
+/// green against v (up), as in glTF.
+#[test]
+fn a_normal_map_leans_the_surface() {
+    on_each_backend(|gpu, packs| {
+        let target = hdr_target(gpu, W, H);
+        // the light on the wall with the map's red and green, u from left to right or back
+        let light = |red: u8, green: u8, mirrored: bool, behind: bool| {
+            let mut scene = Scene3d::new();
+            let gray = Texture::from_rgba(1, 1, &[128, 128, 128, 255]).unwrap();
+            let gray = scene.textures.add(gray.smoothed());
+            let map = Texture::from_rgba(1, 1, &[red, green, 230, 255]).unwrap();
+            let map = scene.textures.add(map.smoothed());
+            assert!(scene.textures.set_relief(gray, Some((map, 3))));
+            let v = |x: f32, y: f32| Vertex {
+                x,
+                y,
+                z: -4.0,
+                u: if mirrored { 1.0 - x } else { x },
+                v: 1.0 - y,
+            };
+            let (a, b, c, d) = (v(-3.0, 3.0), v(3.0, 3.0), v(3.0, -3.0), v(-3.0, -3.0));
+            let (corners, out) = if behind {
+                ([a, c, b, a, d, c], -1.0)
+            } else {
+                ([a, b, c, a, c, d], 1.0)
+            };
+            let wall = Mesh::new(&corners).with_vertex_normals(vec![Vec3::new(0.0, 0.0, out); 6]);
+            let wall = scene.meshes.insert(wall);
+            scene.lights.ambient = (Srgba8::WHITE, 0.05);
+            scene.lights.create(PointLight {
+                pos: Vec3::new(4.0, 4.0, 0.0),
+                color: Srgba8::WHITE,
+                strength: 1.0,
+                radius: 20.0,
+                flicker: 0.0,
+                seed: 0,
+                shadows: false,
+                cone: None,
+            });
+            let mut list = DrawList::new();
+            list.push(DrawItem::Mesh(wall, MeshDraw::new(gray, 1.0, false)));
+            let cam = Camera::default();
+            let frame = Frame3d {
+                scene: &scene,
+                list: &list,
+                view: View::new(&cam, W, H, 0.0),
+                time: 0.0,
+                options: Options3d {
+                    lighting: true,
+                    ..Options3d::default()
+                },
+                palette: None,
+            };
+            // a renderer of its own: it knows the textures of one scene
+            let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+            let got = sums(&draw(gpu, &mut r, &frame, &target));
+            got[H / 2 * W + W / 2]
+        };
+        let flat = light(128, 128, false, false);
+        assert!(flat > 30, "the lamp reaches the wall: {flat}");
+        let (more, less) = (flat + 10, flat - 10);
+        assert!(light(200, 128, false, false) > more, "red leans it right");
+        assert!(light(56, 128, false, false) < less, "or left");
+        assert!(light(128, 200, false, false) > more, "green leans it up");
+        assert!(light(128, 56, false, false) < less, "or down");
+        assert!(light(200, 128, true, false) < less, "along u, not x");
+        assert!(
+            light(200, 128, false, true) < less,
+            "pressed in from behind"
+        );
+        assert!(light(128, 200, false, true) < less, "also upwards");
+    });
+}

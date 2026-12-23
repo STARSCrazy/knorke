@@ -7,6 +7,7 @@ use knorke_animation::{Aim, Clip, Pair, Skeleton, pace, retarget};
 use knorke_assets::{AssetId, Mesh, Rig, RigJoint};
 use knorke_types::Diagnostic;
 
+use crate::gait::{Legs, Shoes};
 use crate::model::{Model, clip_of, joints_of};
 use crate::wrong;
 
@@ -47,6 +48,8 @@ pub fn mannequin() -> Result<Mesh, Diagnostic> {
     Mesh::from_glb(file, &AssetId::parse("puppet")?)
 }
 
+/// Units a second from which on a motion that goes round is a walk.
+const WALKS: f32 = 0.4;
 const LOOP: &str = "_loop";
 
 fn plain(name: &str) -> &str {
@@ -62,6 +65,8 @@ pub struct Library<'a> {
     /// Ankles and toes.
     feet: Vec<[u16; 2]>,
     scale: f32,
+    legs: Legs,
+    shoes: Shoes,
 }
 
 impl<'a> Library<'a> {
@@ -118,7 +123,23 @@ impl<'a> Library<'a> {
         let ours = Skeleton::new(joints_of(own)).map_err(|d| d.message)?;
         let hip = both("thigh_l")?;
         let scale = ours.rest(hip[1]).translation.y / theirs.rest(hip[0]).translation.y;
+        let ours_of = |name: &str| both(name).map(|b| b[1]);
+        let side = |s: &str| {
+            let of = |name: &str| ours_of(&format!("{name}_{s}"));
+            Ok::<_, String>([of("thigh")?, of("calf")?, of("foot")?, of("ball")?])
+        };
+        let legs = Legs {
+            pelvis: ours_of("pelvis")?,
+            spine: [
+                ours_of("spine_01")?,
+                ours_of("spine_02")?,
+                ours_of("spine_03")?,
+            ],
+            sides: [side("l")?, side("r")?],
+        };
         Ok(Self {
+            legs,
+            shoes: Shoes::default(),
             rig,
             theirs,
             ours,
@@ -126,6 +147,11 @@ impl<'a> Library<'a> {
             feet,
             scale,
         })
+    }
+
+    /// Its motions from now on for a guard in `shoes`.
+    pub fn in_shoes(self, shoes: Shoes) -> Self {
+        Self { shoes, ..self }
     }
 
     /// The motion `name` for the guard; one whose name in the file ends in `_loop` starts over
@@ -137,14 +163,9 @@ impl<'a> Library<'a> {
             ..clip_of(clip)
         };
         let (from, to) = (&self.theirs, &self.ours);
-        Some(retarget(
-            &clip,
-            from,
-            to,
-            &self.pairs,
-            &self.feet,
-            self.scale,
-        ))
+        let clip = retarget(&clip, from, to, &self.pairs, &self.feet, self.scale);
+        let walks = clip.looped && self.pace(&clip) > WALKS;
+        Some(self.shoes.wear(clip, to, &self.legs, walks))
     }
 
     /// The names of its motions.

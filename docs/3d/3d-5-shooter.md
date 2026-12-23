@@ -204,3 +204,10 @@ Das Beispiel `stroll` spielt in einem Hof voller Versuche (`knorke_range::play`)
 - **Noch nicht genutzt:** auf der Stelle drehen (`turn-left-90` …) und kriechen (`crawl`) sind im Satz, die Steuerung kennt sie nicht.
 - **Alte Aufnahmen** des Spielplatzes gelten nicht mehr: Der Abschnitt der Figur heißt jetzt `knorke.figure.stroller`, Fassung 4.
 - **Nachweis:** `crates/knorke-figure/tests/standard.rs`; der Umzug in den Baustein allein ließ 43 Bilder bitgleich, danach haben Stehen und Gehen andere Bewegungen bekommen.
+
+### Schuhe und feine Oberflächen (2026-12-23)
+
+- **Schuhe:** Der Gang richtet sich nach Absatz und Gewicht (`knorke_figure::gait`), mit denselben Zahlen wie in Figure: [Schuhe und Gang](figurenformat.md#schuhe-und-gang). Gerechnet wird einmal beim Laden.
+- **Normalkarten:** `Textures::set_relief` gibt einer Textur eine Karte, die sagt, wohin die Fläche im Kleinen zeigt, auch oft wiederholt (Poren). Sichtbar auf glatten Texturen an Netzen mit Normalen je Punkt. Test: `a_normal_map_leans_the_surface` (Vulkan und D3D12, auch gespiegelt und von hinten).
+- **Kosten:** kein Unterschied außerhalb der Schwankung. CPU und GPU je Bild in der Mitte 12,2, 13,5 und 15,7 ms ohne, 14,2 und 12,7 ms mit (Radeon RX 6700 XT, i7-12700F, `figure_pictures`, 1600 × 1600, 2026-12-23).
+- **Offen:** Schatten der Haare liegen eckig auf Gesicht und Hemd, Dreieck für Dreieck (schon vorher so). Alle ruhigen Haltungen der Sammlung haben gebeugte Knie.

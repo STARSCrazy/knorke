@@ -95,19 +95,19 @@ Der Gang ist eine Schicht über jeder Gehbewegung, k = `heel`/30 (höchstens 1,3
 |---|---|
 | Beinschwung um seinen Mittelwert | × (1 − 0,25k) |
 | Beine zur Mitte / nach außen | 2,5° × k / 2,5° × h |
-| Knie im Stand | + (6k + 3h)°, ausgeblendet, während das Knie von 20° auf 50° beugt |
+| Knie im Stand | + (4k + 3h)°, ausgeblendet, während das Knie von 20° auf 50° beugt |
 | Schwungbein | + 8h° Hüfte |
 | Zehen hoch beim Aufsetzen, tief beim Abstoßen | × (1 − 0,6k), × (1 − 0,35k), danach erst `heel` |
 | Beckendrehung um ihren Mittelwert | × (1 + 0,6k + 0,15h) |
 | Oberkörper vorgebeugt | −1,5k + 2h Grad |
 
-Die Stärken sind nach Augenmaß, nur die Richtungen stützen sich auf Übersichten (PMC7984927, PMC10120101, PMC11310193; von Figure gelesen, hier nicht nachgeprüft). In Knorke bestimmt das Spiel das Tempo; der Clip läuft passend zur Schrittlänge schneller.
+Die Stärken sind nach Augenmaß, nur die Richtungen stützen sich auf Übersichten (PMC7984927, PMC10120101, PMC11310193; von Figure gelesen, hier nicht nachgeprüft). In Knorke bestimmt das Spiel das Tempo; der Clip läuft passend zur Schrittlänge schneller. Gemessen an der Puppe mit `walk-relaxed` und 30° Absatz: Der Oberschenkel schwingt ein Viertel weniger, der Schritt wird rund 6 % kürzer.
 
 ## Texturen und Größen
 
 - **Basisfarbe:** PNG, ja. **Alpha:** nur Loch oder kein Loch, Grenze 128 von 255. Halb durchsichtig gibt es bei Figuren nicht.
-- **Normalentextur** (vereinbart 2026-12-23): `normalTexture` nach glTF 2.0, Tangentenraum, +Y (OpenGL), PNG, dieselben Koordinaten wie die Farbe (`TEXCOORD_0`), `scale` gilt, Tangenten sind nicht nötig. **Knorke überliest sie noch.**
-- **Feine Haut** (vereinbart, noch nicht gelesen): in `figur.json` `"skinDetail": { "file": "haut_fein.png", "repeat": 26, "strength": 0.35 }`, eine nahtlose Normalenkachel, `repeat`-mal über die Koordinaten der Haut; `strength` wirkt wie `scale`.
+- **Normalentextur** (vereinbart 2026-12-23): `normalTexture` nach glTF 2.0, Tangentenraum, +Y (OpenGL), PNG, dieselben Koordinaten wie die Farbe (`TEXCOORD_0`), `scale` gilt, Tangenten sind nicht nötig. Ohne Basisfarbtextur wird sie überlesen.
+- **Feine Haut**: in `figur.json` `"skinDetail": { "file": "haut_fein.png", "repeat": 26, "strength": 0.35 }`, eine nahtlose Normalenkachel, `repeat`-mal über die Koordinaten der Haut; `strength` wirkt wie `scale`.
 - **Innenseite:** Knorke zeichnet jedes Dreieck einer Figur von beiden Seiten. Stoff also einfach liefern, nicht doppelt.
 - **Gelenke:** im Format bis 65 535, vier je Punkt. Es gibt keine feste Grenze je Stück; vernünftig sind bis etwa 150 Gelenke für eine ganze Figur.
 - **Dreiecke** (Schätzung, nicht gemessen): eng bis 10 000, Frisur bis 30 000, lose bis 3 000. Lose zählt am meisten, denn der Stoff wird auf dem Prozessor gerechnet. Belegt ist der Rock mit 1300 Punkten.

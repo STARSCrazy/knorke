@@ -40,6 +40,17 @@ pub enum Surface {
     },
 }
 
+/// A normal map as in glTF: tangent space, red along u, green against v.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Relief {
+    /// The decoded PNG.
+    pub image: Image,
+    /// How strong: a factor for red and green (`scale`).
+    pub strength: f32,
+    /// How often it goes into the coordinates of [`Surface::Texture`]; 1 in a file.
+    pub repeat: u16,
+}
+
 /// One part of a mesh: one node of the file, already in model space.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MeshPart {
@@ -57,6 +68,8 @@ pub struct MeshPart {
     pub base_color: [f32; 4],
     /// Animation kind, `None` for a static part.
     pub anim: Option<Anim>,
+    /// Which way it faces, finer than its triangles.
+    pub relief: Option<Relief>,
     /// The joints of [`Mesh::rig`] each vertex hangs on; `None` for a part that does not move
     /// with the skeleton.
     pub skin: Option<Skin>,
@@ -156,6 +169,7 @@ fn weighted(at: &Json) -> bool {
 /// | `NORMAL` | `VEC3` f32, optional |
 /// | `COLOR_0` | `VEC3`/`VEC4`, f32 or normalized u8/u16 → [`Surface::Colors`] |
 /// | `TEXCOORD_0` + `baseColorTexture` | `VEC2` f32 or normalized u8/u16, one PNG in the BIN chunk → [`Surface::Texture`] |
+/// | `normalTexture` | with a `baseColorTexture` and `TEXCOORD_0` only, one PNG, `scale` → [`MeshPart::relief`]; otherwise ignored |
 /// | `baseColorFactor` | [`MeshPart::base_color`]; the drawer multiplies it |
 /// | `extras` on the node | `{"knorke.anim": "uv_scroll", "speed": [u, v]}` or `{"knorke.anim": "ripple", "amplitude": a, "frequency": f}`; unknown kind → warning `knorke.assets.anim` in [`Mesh::notes`], part static |
 /// | Skin | at most one; joints move rigidly (the same scale on all axes, never animated) → [`Mesh::rig`], parents first |
@@ -163,7 +177,7 @@ fn weighted(at: &Json) -> bool {
 /// | Mesh below a joint, without `skin` | hangs rigidly on that joint |
 /// | `targets` | `POSITION` as `VEC3` f32, also sparse without a `bufferView` of its own; names from `extras.targetNames` of the mesh → [`MeshPart::shapes`]; `NORMAL` and `TANGENT` are ignored |
 /// | Animations | with a skin only: `translation` and `rotation` of joints, `LINEAR` → [`Rig::clips`] |
-/// | Ignored | metallic/roughness, normal, occlusion and emissive textures; cameras; `extras` elsewhere; `TEXCOORD_0` without base texture |
+/// | Ignored | metallic/roughness, occlusion and emissive textures; cameras; `extras` elsewhere; `TEXCOORD_0` without base texture |
 ///
 /// Everything else is `knorke.assets.decode`, and the message names the reason in
 /// backticks: `not_glb`, `json`, `webp`, `skinning` (a second skin, uneven or mirrored scale
@@ -561,6 +575,7 @@ impl<'a> Doc<'a> {
             surface: Surface::Plain,
             base_color: [1.0; 4],
             anim: None,
+            relief: None,
             skin: None,
             shapes: Vec::new(),
         };
@@ -701,6 +716,16 @@ impl<'a> Doc<'a> {
                 [1.0; 4],
                 "baseColorFactor",
             )?;
+            let map = mat.get("normalTexture");
+            let map = map.filter(|t| num(t.get("texCoord"), 0.0) == 0.0);
+            if let (Some(t), Surface::Texture { .. }) = (map, &part.surface) {
+                let at = format!("node {n}");
+                part.relief = Some(Relief {
+                    image: self.texture(t, "normalTexture", &at, images)?,
+                    strength: num(t.get("scale"), 1.0) as f32,
+                    repeat: 1,
+                });
+            }
         }
         if skinned.is_none() {
             transform(&mut part, &tree.world[n].unwrap_or(IDENTITY));
@@ -836,36 +861,36 @@ impl<'a> Doc<'a> {
                     fail("texture", format!("{at}: base texture without TEXCOORD_0"))
                 })?;
                 let (v, _) = self.floats(uv, &["VEC2"], at)?;
-                let texture = self.entry(
-                    "textures",
-                    t.get("index").unwrap_or(&Json::Null),
-                    "baseColorTexture",
-                )?;
-                if texture
-                    .get("extensions")
-                    .and_then(|e| e.get("EXT_texture_webp"))
-                    .is_some()
-                {
-                    return Err(fail("webp", format!("{at}: EXT_texture_webp")));
-                }
-                let source = texture
-                    .get("source")
-                    .ok_or_else(|| fail("texture", format!("{at}: texture without source")))?;
-                let i = index(source, images.len(), "images", "texture source")?;
-                // Parts often share one texture; decode it once.
-                let image = match &images[i] {
-                    Some(img) => img.clone(),
-                    None => {
-                        let img = self.image(i, at)?;
-                        images[i] = Some(img.clone());
-                        img
-                    }
-                };
+                let image = self.texture(t, "baseColorTexture", at, images)?;
                 let uv = v.as_chunks::<2>().0.to_vec();
                 check_len(Surface::Texture { uv, image }, count, at)
             }
             (None, None) => Ok(Surface::Plain),
         }
+    }
+
+    /// The picture of texture reference `t`. Parts often share one; it is decoded once.
+    fn texture(
+        &self,
+        t: &Json,
+        what: &str,
+        at: &str,
+        images: &mut [Option<Image>],
+    ) -> Result<Image, String> {
+        let texture = self.entry("textures", t.get("index").unwrap_or(&Json::Null), what)?;
+        let webp = (texture.get("extensions")).and_then(|e| e.get("EXT_texture_webp"));
+        if webp.is_some() {
+            return Err(fail("webp", format!("{at}: EXT_texture_webp")));
+        }
+        let source = texture
+            .get("source")
+            .ok_or_else(|| fail("texture", format!("{at}: texture without source")))?;
+        let i = index(source, images.len(), "images", "texture source")?;
+        if let Some(image) = &images[i] {
+            return Ok(image.clone());
+        }
+        let image = self.image(i, at)?;
+        Ok(images[i].insert(image).clone())
     }
 
     fn image(&self, i: usize, at: &str) -> Result<Image, String> {
@@ -1385,6 +1410,10 @@ pub(crate) mod tests {
 
     /// One textured triangle part; `node`, `prim`, `attrs` and `rest` are spliced into the JSON.
     fn variant(node: &str, prim: &str, attrs: &str, rest: &str) -> Vec<u8> {
+        with_material(node, prim, attrs, "", rest)
+    }
+
+    fn with_material(node: &str, prim: &str, attrs: &str, material: &str, rest: &str) -> Vec<u8> {
         let mut g = Glb::default();
         let pos = g.f32s(&TRI, "VEC3");
         let uv = g.f32s(&[0.0; 6], "VEC2");
@@ -1392,7 +1421,7 @@ pub(crate) mod tests {
         g.build(&format!(
             r#""nodes":[{{"mesh":0{node}}}],
             "meshes":[{{"primitives":[{{"attributes":{{"POSITION":{pos},"TEXCOORD_0":{uv}{attrs}}},"material":0{prim}}}]}}],
-            "materials":[{{"pbrMetallicRoughness":{{"baseColorTexture":{{"index":0}}}}}}],
+            "materials":[{{"pbrMetallicRoughness":{{"baseColorTexture":{{"index":0}}}}{material}}}],
             "textures":[{{"source":0}}],
             "images":[{{"bufferView":{img},"mimeType":"image/png"}}]{rest}"#
         ))
@@ -1402,6 +1431,23 @@ pub(crate) mod tests {
     fn reason(bytes: &[u8]) -> String {
         let e = decode(bytes, "t").unwrap_err();
         e.split('`').nth(1).unwrap_or("").to_owned()
+    }
+
+    #[test]
+    fn a_normal_map_comes_with_its_scale() {
+        let plain = variant("", "", "", "");
+        assert_eq!(decode(&plain, "t").unwrap().parts[0].relief, None);
+        let with = |map: &str| {
+            let map = format!(r#","normalTexture":{map}"#);
+            with_material("", "", "", &map, "")
+        };
+        let m = decode(&with(r#"{"index":0,"scale":0.5}"#), "t").unwrap();
+        let relief = m.parts[0].relief.as_ref().unwrap();
+        assert_eq!((relief.strength, relief.repeat), (0.5, 1));
+        assert_eq!(relief.image.rgba.len(), 4);
+        // other coordinates than the colour's: left out
+        let m = decode(&with(r#"{"index":0,"texCoord":1}"#), "t").unwrap();
+        assert_eq!(m.parts[0].relief, None);
     }
 
     #[test]

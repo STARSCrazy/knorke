@@ -1,7 +1,7 @@
 //! A guard from a mesh file in the yard as pictures, without a window: standing, walking,
 //! aiming and falling, from several sides. For checking a new `models/guard.glb`.
 //!
-//! `cargo run --release -p knorke-range --features view,sdl-build-static --example figure_pictures -- <asset folder> <folder> [rock|umhang|teile1|teile2] [motion…]`
+//! `cargo run --release -p knorke-range --features view,sdl-build-static --example figure_pictures -- <asset folder> <folder> [rock|umhang|teile1…] [motion…]`
 //!
 //! A `motion` is one of the standard set (see `knorke_figure::motions`), as
 //! `crouch-walk`, or of the guard's own file: then there are four pictures of each in place of the usual ones.
@@ -23,7 +23,7 @@
 //! With `rock` or `umhang` it gets clothes and long hair of cloth and swinging joints, more
 //! pictures of the walk, a stop and wind, and the time a frame takes.
 //!
-//! `teile1` and `teile2` take the outfits of `knorke_figure::wardrobe` in place of the guard.
+//! `teile1` and so on take the outfits of `knorke_figure::wardrobe` in place of the guard.
 //!
 //! Needs a Vulkan device and the packs of `cargo xtask shaders`.
 
@@ -37,6 +37,7 @@ use std::time::Instant;
 
 use knorke_assets::{Folder, MISSING, Rig};
 use knorke_exec::Rayon;
+use knorke_figure::gait::Shoes;
 use knorke_figure::model::{self, Model};
 use knorke_figure::steer::{self, Steer};
 use knorke_figure::{dress, motions, wardrobe};
@@ -135,7 +136,8 @@ fn main() -> Result<(), String> {
     let parts = parts.and_then(|n| n.parse::<usize>().ok());
     let (mesh, notes) = if let Some(n) = parts {
         names.remove(0);
-        let pieces = wardrobe::OUTFITS.get(n.wrapping_sub(1));
+        let pieces = wardrobe::outfits(&assets);
+        let pieces = pieces.get(n.wrapping_sub(1)).copied();
         let (mesh, notes) =
             wardrobe::clothed(&assets, pieces.ok_or("no such outfit")?).map_err(told)?;
         (mesh, Some(notes))
@@ -165,7 +167,10 @@ fn main() -> Result<(), String> {
     let counter = LiveCounter::new();
     let gpu = Gpu::new(&device, &counter);
     let rig = motions::standard().map_err(told)?;
-    let library = [motions::Library::new(&rig, &mesh).map_err(told)?];
+    let shoes = notes.as_ref().map_or(Shoes::default(), |n| n.shoes);
+    let library = [motions::Library::new(&rig, &mesh)
+        .map_err(told)?
+        .in_shoes(shoes)];
     let motion = |name: &str| library[0].clip(name);
     let dressed = || -> Result<Model, String> {
         let mut figure = Model::from_mesh(&mesh).map_err(told)?;

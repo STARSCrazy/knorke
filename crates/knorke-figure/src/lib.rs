@@ -7,6 +7,7 @@
 //!
 //! - [`model`]: its body as plain data, read from a mesh file.
 //! - [`motions`]: motions made for another skeleton.
+//! - [`gait`]: what heels and boots make of them.
 //! - [`moves`]: motions that meet what is there: up a crate, up from the floor.
 //! - [`wardrobe`] and [`dress`]: a figure put together from body, clothes and hair.
 //! - [`steer`]: which motion shows what it does, and the camera behind it.
@@ -17,6 +18,8 @@
 pub mod body;
 #[cfg(feature = "body")]
 pub mod dress;
+#[cfg(feature = "body")]
+pub mod gait;
 #[cfg(feature = "body")]
 pub mod model;
 #[cfg(feature = "body")]

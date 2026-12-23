@@ -8,9 +8,10 @@ use knorke_types::Revision;
 
 /// Table entry of one texture or level: first texel in the pool, width, height, and the entry
 /// of the next level (widest first; 0 = none). Entries 0..n are the textures by id, their levels
-/// follow, so 0 never names a level. If any texture has a [`Surface`](knorke_scene3d::textures::Surface),
-/// one more entry per texture id follows the levels: roughness and metallic as float bits
-/// (roughness 0 = matte) and the finish, starting at [`TexelPool::surfaces`]. The height of a
+/// follow, so 0 never names a level. If any texture has a [`Surface`](knorke_scene3d::textures::Surface)
+/// or a normal map, one more entry per texture id follows the levels: roughness and metallic as
+/// float bits (roughness 0 = matte), the finish, and the map's id with its repeats in the upper
+/// half (0 = none), starting at [`TexelPool::surfaces`]. The height of a
 /// [smooth](Texture::smooth) texture has its top bit set.
 pub type TexInfo = [u32; 4];
 
@@ -57,19 +58,23 @@ impl TexelPool {
             }
         }
         self.surfaces = 0;
-        if store.surfaces().iter().any(Option::is_some) {
+        let (surfaces, reliefs) = (store.surfaces(), store.reliefs());
+        if surfaces.iter().any(Option::is_some) || reliefs.iter().any(Option::is_some) {
             self.surfaces = self.infos.len() as u32;
-            self.infos.extend(store.surfaces().iter().map(|s| {
-                s.map_or([0; 4], |s| {
-                    let rough = s.roughness.clamp(MIN_ROUGHNESS, 1.0);
-                    [
-                        rough.to_bits(),
-                        s.metallic.clamp(0.0, 1.0).to_bits(),
-                        s.finish as u32,
-                        0,
-                    ]
-                })
-            }));
+            self.infos
+                .extend(surfaces.iter().zip(reliefs).map(|(s, relief)| {
+                    let map = relief.filter(|&(map, _)| map < 1 << 16);
+                    let map = map.map_or(0, |(map, repeat)| map as u32 | u32::from(repeat) << 16);
+                    s.map_or([0, 0, 0, map], |s| {
+                        let rough = s.roughness.clamp(MIN_ROUGHNESS, 1.0);
+                        [
+                            rough.to_bits(),
+                            s.metallic.clamp(0.0, 1.0).to_bits(),
+                            s.finish as u32,
+                            map,
+                        ]
+                    })
+                }));
         }
         self.revision = Some(store.levels_revision());
         true
@@ -227,6 +232,9 @@ mod tests {
             pool.infos()[n + 2],
             [MIN_ROUGHNESS.to_bits(), 1f32.to_bits(), 2, 0]
         );
+        assert!(store.set_relief(1, Some((3, 26))) && pool.refresh(&store));
+        assert_eq!(pool.infos()[n + 1], [0, 0, 0, 26 << 16 | 3]);
+        assert!(store.set_relief(1, None));
         assert!(store.set_surface(2, None) && pool.refresh(&store));
         assert_eq!((pool.surfaces(), pool.infos().len()), (0, n));
     }

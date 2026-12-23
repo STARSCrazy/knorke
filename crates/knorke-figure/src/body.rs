@@ -309,6 +309,10 @@ impl Figure {
             }
             let texture = scene.textures.add(p.texture);
             scene.textures.set_surface(texture, p.surface);
+            if let Some((map, repeat)) = p.relief {
+                let map = scene.textures.add(map);
+                scene.textures.set_relief(texture, Some((map, repeat)));
+            }
             let part = |(shape, stiff)| Part {
                 shape,
                 texture,

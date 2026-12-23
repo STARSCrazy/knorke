@@ -3,13 +3,14 @@
 
 use std::collections::BTreeMap;
 
-use knorke_assets::{Folder, Mesh, MeshPart, Surface};
+use knorke_assets::{Folder, Mesh, MeshPart, Relief, Surface};
 use knorke_math::{Vec3, Vec3Ext, det};
 use knorke_types::Diagnostic;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 use crate::dress::{self, Notes};
+use crate::gait::Shoes;
 use crate::{FIGURE, wrong};
 
 const BODY: &str = "figur/figur";
@@ -19,7 +20,7 @@ const LOOSE: f32 = 0.12;
 const BRIEFS: f32 = 0.24;
 
 /// What the figure can put on, below `figur/`.
-pub const OUTFITS: [&[&str]; 2] = [
+const OUTFITS: [&[&str]; 4] = [
     &[
         "kleidung/t_shirt",
         "kleidung/rock_lose",
@@ -31,6 +32,18 @@ pub const OUTFITS: [&[&str]; 2] = [
         "kleidung/t_shirt",
         "kleidung/cargohose",
         "kleidung/turnschuhe_weiss",
+        "haare/schulterlange_wellen",
+    ],
+    &[
+        "kleidung/zopfpullover",
+        "kleidung/cargohose",
+        "kleidung/stiletto_stiefeletten",
+        "haare/schulterlange_wellen",
+    ],
+    &[
+        "kleidung/t_shirt",
+        "kleidung/enge_hose",
+        "kleidung/bikerstiefel",
         "haare/schulterlange_wellen",
     ],
 ];
@@ -47,6 +60,17 @@ struct Body {
 struct Figure {
     format: String,
     figure: Body,
+    #[serde(rename = "skinDetail")]
+    detail: Option<Detail>,
+}
+
+/// Pores and fine wrinkles: a normal map that goes over the skin many times.
+#[derive(Deserialize)]
+struct Detail {
+    /// A PNG beside the figure's own notes.
+    file: String,
+    repeat: u16,
+    strength: f32,
 }
 
 #[derive(Deserialize)]
@@ -60,6 +84,8 @@ struct Piece {
     parts: BTreeMap<String, Part>,
     #[serde(default)]
     chains: Vec<Vec<String>>,
+    #[serde(flatten)]
+    shoes: Shoes,
 }
 
 #[derive(Deserialize)]
@@ -80,9 +106,12 @@ fn expect(id: &str, format: &str, known: &str) -> Result<(), String> {
         .ok_or_else(|| format!("{id}: format `{format}`, expected `{known}`"))
 }
 
-/// Whether the asset folder has a figure in parts.
-pub fn has_parts(assets: &Folder) -> bool {
-    assets.bytes(BODY, "json").is_ok()
+/// The outfits the asset folder has every piece of; none without a figure in parts.
+pub fn outfits(assets: &Folder) -> Vec<&'static [&'static str]> {
+    let there = |id: &str| assets.bytes(id, "json").is_ok();
+    let whole = |o: &&[&str]| o.iter().all(|piece| there(&format!("figur/{piece}")));
+    let outfits = OUTFITS.into_iter().filter(whole);
+    outfits.filter(|_| there(BODY)).collect()
 }
 
 /// The triangles of `part`.
@@ -219,6 +248,9 @@ fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
             layers.push(piece.layer);
             whole.parts.push(part);
         }
+        if piece.slot == "fuesse" {
+            out.shoes = piece.shoes;
+        }
         if piece.slot == "haare" {
             out.chains.insert("Haare".to_owned(), piece.chains);
         }
@@ -252,6 +284,15 @@ fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
 
     let body = whole.parts.iter_mut().find(|p| p.name == "Koerper");
     let body = body.ok_or("the figure has no part `Koerper`")?;
+    if let Some(detail) = &figure.detail {
+        let name = detail.file.strip_suffix(".png").unwrap_or(&detail.file);
+        let image = (assets.image(&format!("figur/{name}"))).map_err(|d| d.message)?;
+        body.relief = Some(Relief {
+            image,
+            strength: detail.strength,
+            repeat: detail.repeat,
+        });
+    }
     let found = (body.positions.len(), body.indices.len() / 3);
     if found != (figure.figure.points, figure.figure.triangles) {
         return Err(format!(
@@ -275,6 +316,7 @@ fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
             name: "Unterhose".into(),
             indices: cloth.concat(),
             surface: Surface::Plain,
+            relief: None,
             base_color: [0.02, 0.02, 0.025, 1.0],
             shapes: Vec::new(),
             ..body.clone()

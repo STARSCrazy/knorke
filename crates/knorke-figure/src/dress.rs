@@ -10,6 +10,7 @@ use knorke_math::{Quat, Vec3, Vec3Ext, det};
 use knorke_scene3d::{Texture, Vertex};
 use knorke_types::Diagnostic;
 
+use crate::gait::Shoes;
 use crate::model::{Loose, Model, ModelPart};
 use crate::wrong;
 
@@ -347,6 +348,7 @@ fn part(texture: Texture) -> ModelPart {
         normals: Vec::new(),
         bindings: Vec::new(),
         texture,
+        relief: None,
         surface: None,
         loose: None,
         forms: Vec::new(),
@@ -582,6 +584,9 @@ pub struct Notes {
     /// The body for cloth and hair; measured on what shows of it if there are none.
     #[serde(skip)]
     pub capsules: Vec<Capsule>,
+    /// What it has on its feet, for [`Library::in_shoes`](crate::motions::Library::in_shoes).
+    #[serde(skip)]
+    pub shoes: Shoes,
 }
 
 impl Notes {

@@ -364,6 +364,12 @@ uint FinishOf(uint id)
     return Counts.w == 0u ? 0u : STORAGE_LOAD(TexInfo, Infos, Counts.w + id).info.z;
 }
 
+// The normal map of texture `id` (pool.rs): its id, how often it repeats in the upper half; 0 = none.
+uint ReliefOf(uint id)
+{
+    return Counts.w == 0u ? 0u : STORAGE_LOAD(TexInfo, Infos, Counts.w + id).info.w;
+}
+
 // The highlight of strands along unit vector t (Kajiya and Kay, "Rendering Fur with Three Dimensional Textures",
 // 1989), in two bands as Marschner et al. measured them ("Light Scattering from Human Hair Fibers", 2003): a white one
 // off the outside, and further along the strand a wider one that went through and took on the hair's colour.

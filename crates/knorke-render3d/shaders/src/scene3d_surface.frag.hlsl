@@ -56,6 +56,7 @@ OpaqueOut main(SurfaceOut i)
         uint rank = kBayer4[pixel.y][pixel.x];
         if (rank < i.face.z || rank >= -i.face.w) discard;
     }
+    float4 normal = i.normal;
     float3 base;
     if (TextureSmooth(i.texture & 0x7fffffffu)) {
         float4 c = SmoothSample(base_info, i.uv, repeat, Lod.x != 0.0 ? foot + Lod.y : 0.0);
@@ -63,6 +64,22 @@ OpaqueOut main(SurfaceOut i)
             discard;
         }
         base = c.rgb;
+#ifdef SCENE3D_SMOOTH
+        uint relief = ReliefOf(i.texture & 0x7fffffffu);
+        if (relief != 0u) {
+            uint4 map = TextureInfo(relief & 0xffffu);
+            float often = float(relief >> 16);
+            float l = foot + log2(often * float(map.y) / float(whole)) + Lod.y;
+            float3 n = SmoothBytes(map, i.uv * often, true, Lod.x != 0.0 ? l : 0.0).rgb * 2.0 - 1.0;
+            // along u and against v in the world, square to the normal; seen from behind the relief is pressed in
+            float turn = ux.x * uy.y - uy.x * ux.y < 0.0 ? -1.0 : 1.0;
+            float3 along = (ax * uy.y - ay * ux.y) * turn;
+            float side = back ? -1.0 : 1.0;
+            float3 t = Normalized(along - normal.xyz * Dot3(along, normal.xyz)) * side;
+            float3 b = Normalized(Strand - normal.xyz * Dot3(Strand, normal.xyz)) * -side;
+            normal.xyz = Normalized(t * n.x + b * n.y + normal.xyz * n.z);
+        }
+#endif
     } else {
         uint texel = Sample(info, i.uv, repeat);
         if ((texel >> 24) < 128u) {
@@ -76,5 +93,5 @@ OpaqueOut main(SurfaceOut i)
     if (LookOn.w == kInspectLight) {
         base = 1.0;
     }
-    return Opaque(SurfaceColor(base, i.position, i.normal, i.axis, i.light, i.texture & 0x7fffffffu), i.normal.xyz, i.position);
+    return Opaque(SurfaceColor(base, i.position, normal, i.axis, i.light, i.texture & 0x7fffffffu), i.normal.xyz, i.position);
 }

@@ -52,6 +52,8 @@ pub struct Textures {
     scroll: Vec<[f32; 2]>,
     /// Per texture id: its surface, if it is not matte.
     surfaces: Vec<Option<Surface>>,
+    /// Per texture id: the texture that says which way it faces, and how often it goes into it.
+    reliefs: Vec<Option<(i32, u16)>>,
     /// Bumped on add, replace and new level; part of the light pass's shadow cache keys.
     revision: Revision,
     /// Bumped with `revision` and whenever far levels change without it (masks, falloff).
@@ -113,6 +115,7 @@ impl Textures {
         self.anims.push(None);
         self.scroll.push([0.0, 0.0]);
         self.surfaces.push(None);
+        self.reliefs.push(None);
         self.bump();
         self.list.len() as i32 - 1
     }
@@ -181,6 +184,28 @@ impl Textures {
     /// Per texture id its [`Surface`], `None` for matte.
     pub fn surfaces(&self) -> &[Option<Surface>] {
         &self.surfaces
+    }
+
+    /// Gives texture `id` a normal map (`None` = none): texture `map`, tangent space, red along
+    /// u and green against v as in glTF, repeated so often within the coordinates of `id`. Like
+    /// [`Finish`] only meshes with a normal per vertex show it, if `id` is
+    /// [smooth](Texture::smooth). False for an unknown id or 0 repeats.
+    pub fn set_relief(&mut self, id: i32, relief: Option<(i32, u16)>) -> bool {
+        let known = |id: i32| id >= 0 && (id as usize) < self.list.len();
+        if !known(id) || relief.is_some_and(|(map, repeat)| !known(map) || repeat == 0) {
+            return false;
+        }
+        if self.reliefs[id as usize] != relief {
+            self.reliefs[id as usize] = relief;
+            self.levels_revision.bump();
+        }
+        true
+    }
+
+    /// Per texture id its normal map and how often it repeats, see
+    /// [`set_relief`](Self::set_relief).
+    pub fn reliefs(&self) -> &[Option<(i32, u16)>] {
+        &self.reliefs
     }
 
     /// Gives texture `id` a far level of its own (see [`Texture::add_level`]).
@@ -364,5 +389,9 @@ mod tests {
         );
         assert!(t.replace(id, tex(0)) && t.surfaces() == [Some(s)]);
         assert!(t.set_surface(id, None) && t.surfaces() == [None]);
+        let (r, l) = (t.revision(), t.levels_revision());
+        assert!(t.set_relief(id, Some((id, 26))) && t.reliefs() == [Some((id, 26))]);
+        assert!(t.revision() == r && t.levels_revision() > l);
+        assert!(!t.set_relief(id, Some((id, 0))) && !t.set_relief(id, Some((1, 1))));
     }
 }

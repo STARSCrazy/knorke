@@ -238,6 +238,7 @@ fn post() -> Model {
             vertices,
             normals: Vec::new(),
             texture: knorke_scene3d::Texture::from_rgba(1, 1, &[220, 30, 20, 255]).unwrap(),
+            relief: None,
             surface: None,
             loose: None,
             forms: Vec::new(),
@@ -401,6 +402,7 @@ fn a_flag_on_the_post_blows_in_the_wind() {
             vertices,
             normals: Vec::new(),
             texture: knorke_scene3d::Texture::from_rgba(1, 1, &[20, 200, 40, 255]).unwrap(),
+            relief: None,
             surface: None,
             loose: Some(Loose {
                 freedom,

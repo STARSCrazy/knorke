@@ -2,11 +2,12 @@
 #![cfg(feature = "body")]
 
 use knorke_animation::Skeleton;
+use knorke_figure::gait::Shoes;
 use knorke_figure::model::{MOTIONS, Model};
 use knorke_figure::motions::{Library, mannequin, standard};
 use knorke_figure::steer::Steer;
 use knorke_figure::stroll::{Ground, Motion, Stroller, Wish};
-use knorke_math::{Vec2, Vec3};
+use knorke_math::{Vec2, Vec3, det};
 
 #[test]
 fn the_puppet_has_every_motion_and_stands_on_its_feet() {
@@ -26,7 +27,10 @@ fn the_puppet_has_every_motion_and_stands_on_its_feet() {
     let skeleton = Skeleton::new(figure.joints.clone()).unwrap();
     let foot = |name: &str| {
         let joints = &mesh.rig.as_ref().unwrap().joints;
-        joints.iter().position(|j| j.name == name).unwrap()
+        joints
+            .iter()
+            .position(|j| j.name.eq_ignore_ascii_case(name))
+            .unwrap()
     };
     let feet = [foot("ball_l"), foot("ball_r")];
     for motion in [
@@ -106,4 +110,64 @@ fn it_walks_sideways_and_backwards_without_turning() {
         assert_eq!(f.motion(), motion);
         assert!(f.yaw.abs() < 1e-3 && Vec2::new(f.pos.x, f.pos.z).dot(go) > 0.8);
     }
+}
+
+#[test]
+fn on_heels_the_toes_stand_and_the_steps_get_shorter() {
+    let mesh = mannequin().unwrap();
+    let figure = Model::from_mesh(&mesh).unwrap();
+    let skeleton = Skeleton::new(figure.joints.clone()).unwrap();
+    let rig = standard().unwrap();
+    let heels = Shoes {
+        heel: 30.0,
+        sole: 0.02,
+        heavy: 0.0,
+    };
+    let bare = Library::new(&rig, &mesh).unwrap();
+    let shod = Library::new(&rig, &mesh).unwrap().in_shoes(heels);
+    let joint = |name: &str| {
+        let joints = &mesh.rig.as_ref().unwrap().joints;
+        joints
+            .iter()
+            .position(|j| j.name.eq_ignore_ascii_case(name))
+            .unwrap()
+    };
+    let pose = |library: &Library<'_>, name: &str, at: f32| {
+        let clip = library.clip(name).unwrap();
+        let mut pose = Vec::new();
+        skeleton.rest_pose(&mut pose);
+        clip.sample(clip.duration * at, &mut pose);
+        skeleton.palette(&mut pose);
+        let rest: Vec<Vec3> = (0..pose.len())
+            .map(|j| skeleton.rest(j as u16).translation)
+            .collect();
+        move |j: usize| pose[j].apply(rest[j])
+    };
+    let (foot, ball, head) = (joint("foot_l"), joint("ball_l"), joint("head"));
+    let (flat, high) = (
+        pose(&bare, "idle-subtle", 0.0),
+        pose(&shod, "idle-subtle", 0.0),
+    );
+    let toes = high(ball).y - flat(ball).y;
+    assert!((toes - 0.02).abs() < 0.01, "only the sole below: {toes}");
+    let ankle = high(foot).y - flat(foot).y;
+    assert!((0.07..0.13).contains(&ankle), "the heel below: {ankle}");
+    assert!(high(head).y > flat(head).y + 0.05, "it is taller");
+    // how far the thigh swings, and the feet apart, in a round of a walk
+    let (other, hip, knee) = (joint("ball_r"), joint("thigh_l"), joint("calf_l"));
+    let walk = |l: &Library<'_>| {
+        let (mut low, mut high, mut apart) = (f32::MAX, f32::MIN, 0.0);
+        for k in 0..20 {
+            let at = pose(l, "walk-relaxed", k as f32 / 20.0);
+            let thigh = at(knee) - at(hip);
+            let ahead = det::atan2(thigh.z, -thigh.y);
+            (low, high) = (det::min(low, ahead), det::max(high, ahead));
+            apart = det::max(apart, (at(ball).z - at(other).z).abs());
+        }
+        [high - low, apart]
+    };
+    let ([swing, step], [less, shorter]) = (walk(&bare), walk(&shod));
+    let swing = less / swing;
+    assert!((0.7..0.8).contains(&swing), "a quarter less: {swing}");
+    assert!(shorter < 0.96 * step, "{shorter} of {step}");
 }

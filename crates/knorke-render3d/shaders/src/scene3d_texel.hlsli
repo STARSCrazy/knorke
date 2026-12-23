@@ -171,15 +171,22 @@ float4 Mixed(uint4 info, float2 uv, bool repeat)
     return lerp(lerp(c[0], c[1], part.x), lerp(c[2], c[3], part.x), part.y);
 }
 
-// A smooth texture at a footprint of 2^l texels: mixed within the two levels around it and between them. Linear
-// colour, alpha 0..1.
-float4 SmoothSample(uint4 info, float2 uv, bool repeat, float l)
+// A smooth texture at a footprint of 2^l texels: mixed within the two levels around it and between them. Bytes as
+// they are, 0..1.
+float4 SmoothBytes(uint4 info, float2 uv, bool repeat, float l)
 {
     float fl = floor(max(l, 0.0));
     float4 c = Mixed(Level(info, fl), uv, repeat);
     if (l > 0.0) {
         c = lerp(c, Mixed(Level(info, fl + 1.0), uv, repeat), l - fl);
     }
+    return c;
+}
+
+// SmoothBytes as linear colour, alpha 0..1.
+float4 SmoothSample(uint4 info, float2 uv, bool repeat, float l)
+{
+    float4 c = SmoothBytes(info, uv, repeat, l);
     float3 low = c.rgb / 12.92;
     float3 high = pow((c.rgb + 0.055) / 1.055, 2.4);
     return float4(select(c.rgb <= 0.04045, low, high), c.a);
