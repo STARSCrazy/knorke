@@ -171,6 +171,7 @@ fn weighted(at: &Json) -> bool {
 /// | `TEXCOORD_0` + `baseColorTexture` | `VEC2` f32 or normalized u8/u16, one PNG in the BIN chunk → [`Surface::Texture`] |
 /// | `normalTexture` | with a `baseColorTexture` and `TEXCOORD_0` only, one PNG, `scale` → [`MeshPart::relief`]; otherwise ignored |
 /// | `baseColorFactor` | [`MeshPart::base_color`]; the drawer multiplies it |
+/// | `alphaMode` `MASK` + `alphaCutoff` | the alpha of the texture is bent so that the cut lies at one half; `OPAQUE` and `BLEND` are ignored |
 /// | `extras` on the node | `{"knorke.anim": "uv_scroll", "speed": [u, v]}` or `{"knorke.anim": "ripple", "amplitude": a, "frequency": f}`; unknown kind → warning `knorke.assets.anim` in [`Mesh::notes`], part static |
 /// | Skin | at most one; joints move rigidly (the same scale on all axes, never animated) → [`Mesh::rig`], parents first |
 /// | `JOINTS_0` + `WEIGHTS_0` | on a node with `skin`: u8/u16 joints, f32 or normalized weights → [`MeshPart::skin`]; positions and normals arrive in the rest pose in model space |
@@ -207,6 +208,23 @@ const IDENTITY: Mat = [
 
 fn fail(reason: &str, detail: impl std::fmt::Display) -> String {
     format!("GLB `{reason}`: {detail}")
+}
+
+/// Bends the alpha of `image` so that what `cutoff` cuts away is what one half cuts away: the
+/// drawers know no other limit.
+fn cut_at_half(image: &mut Image, cutoff: f32) {
+    if cutoff == 0.5 {
+        return;
+    }
+    let cut = cutoff.clamp(0.0, 0.999) * 255.0;
+    for [.., alpha] in image.rgba.as_chunks_mut::<4>().0 {
+        let a = f32::from(*alpha);
+        *alpha = if a < cut {
+            a / cut * 127.0
+        } else {
+            128.0 + (a - cut) / (255.0 - cut) * 127.0
+        } as u8;
+    }
 }
 
 /// The nodes of the scene: where each one is and what it hangs on.
@@ -716,6 +734,11 @@ impl<'a> Doc<'a> {
                 [1.0; 4],
                 "baseColorFactor",
             )?;
+            if let Surface::Texture { image, .. } = &mut part.surface
+                && mat.get("alphaMode").and_then(Json::as_str) == Some("MASK")
+            {
+                cut_at_half(image, num(mat.get("alphaCutoff"), 0.5) as f32);
+            }
             let map = mat.get("normalTexture");
             let map = map.filter(|t| num(t.get("texCoord"), 0.0) == 0.0);
             if let (Some(t), Surface::Texture { .. }) = (map, &part.surface) {
@@ -1290,6 +1313,24 @@ pub(crate) mod tests {
 
     fn close(a: [f32; 3], b: [f32; 3]) -> bool {
         a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-6)
+    }
+
+    #[test]
+    fn a_cutoff_moves_to_one_half() {
+        let bent = |cutoff, alphas: [u8; 4]| {
+            let mut image = Image {
+                width: 4,
+                height: 1,
+                rgba: alphas.iter().flat_map(|&a| [9, 9, 9, a]).collect(),
+            };
+            cut_at_half(&mut image, cutoff);
+            [3, 7, 11, 15].map(|i| image.rgba[i])
+        };
+        assert_eq!(bent(0.5, [0, 127, 128, 255]), [0, 127, 128, 255]);
+        // 0.3 of 255 is 76.5
+        assert_eq!(bent(0.3, [0, 76, 77, 255]), [0, 126, 128, 255]);
+        assert_eq!(bent(0.0, [0, 1, 128, 255]), [128, 128, 191, 255]);
+        assert_eq!(bent(1.0, [0, 127, 254, 255]), [0, 63, 126, 255]);
     }
 
     #[test]

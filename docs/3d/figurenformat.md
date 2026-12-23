@@ -106,7 +106,7 @@ Die Stärken sind nach Augenmaß, nur die Richtungen stützen sich auf Übersich
 
 ## Texturen und Größen
 
-- **Basisfarbe:** PNG, ja. **Alpha:** nur Loch oder kein Loch, Grenze 128 von 255. Halb durchsichtig gibt es bei Figuren nicht.
+- **Basisfarbe:** PNG, ja. **Alpha:** nur Loch oder kein Loch, Grenze ist `alphaCutoff` aus der Datei (ohne Angabe 0,5). Halb durchsichtig gibt es bei Figuren nicht.
 - **Normalentextur** (vereinbart 2026-12-23): `normalTexture` nach glTF 2.0, Tangentenraum, +Y (OpenGL), PNG, dieselben Koordinaten wie die Farbe (`TEXCOORD_0`), `scale` gilt, Tangenten sind nicht nötig. Ohne Basisfarbtextur wird sie überlesen.
 - **Feine Haut**: in `figur.json` `"skinDetail": { "file": "haut_fein.png", "repeat": 26, "strength": 0.35 }`, eine nahtlose Normalenkachel, `repeat`-mal über die Koordinaten der Haut; `strength` wirkt wie `scale`.
 - **Innenseite:** Knorke zeichnet jedes Dreieck einer Figur von beiden Seiten. Stoff also einfach liefern, nicht doppelt.
