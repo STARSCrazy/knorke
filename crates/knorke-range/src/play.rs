@@ -226,6 +226,16 @@ fn stands(feet: Vec3, yaw: f32, lies: bool) -> (Vec3, Quat) {
     (phys(feet + Vec3::new(0.0, RADIUS + 0.02, 0.0)), turn)
 }
 
+/// A turn of the physics as the picture has it, the other way round than `level::turned`.
+fn seen_turn(q: Quat) -> Quat {
+    Quat {
+        x: q.x,
+        y: q.z,
+        z: -q.y,
+        w: q.w,
+    }
+}
+
 fn capsule() -> Shape3 {
     Shape3::capsule(Axis3::Z, TALL - 0.5 * STEP - RADIUS + 0.05, RADIUS)
 }
@@ -433,18 +443,11 @@ impl Play {
                 Some((h, was)) if *h == handle => Pose::lerp(was, &now, alpha),
                 _ => now,
             };
-            let q = pose.rotation;
             Some(Shown {
                 id: handle,
                 shape: body.shape(),
                 at: seen(pose.position),
-                // the other way round than `level::turned`
-                turn: Quat {
-                    x: q.x,
-                    y: q.z,
-                    z: -q.y,
-                    w: q.w,
-                },
+                turn: seen_turn(pose.rotation),
                 prop: self.props.get(handle)?,
                 still: body.kind() == BodyKind::Static,
                 held: self.state.held.is_some_and(|h| h.body == handle),
@@ -495,20 +498,28 @@ impl Play {
         })
     }
 
-    /// What stands within `reach` of `at` and is no slope, as lowest and highest corner: what
-    /// clothes lie on.
-    pub fn solids(&self, at: Vec3, reach: f32) -> impl Iterator<Item = (Vec3, Vec3)> {
+    /// What is within `reach` of `at` for clothes to lie on and a falling figure to hit: boxes
+    /// however they lie or fly, and what else stands still. Lowest and highest corner, and how
+    /// it is turned about its middle.
+    pub fn solids(&self, at: Vec3, reach: f32) -> impl Iterator<Item = (Vec3, Vec3, Quat)> {
         let held = self.state.held.map(|h| h.body);
         self.world.bodies().filter_map(move |(handle, b)| {
             self.props.get(handle)?;
-            let level = b.rotation().rotate(Vec3::new(0.0, 0.0, 1.0)).z > 0.999;
-            let still = b.linear_velocity().length() < 0.1 || b.kind() == BodyKind::Kinematic;
             let bounds = b.shape().bounds(b.position(), b.rotation());
             let (a, z) = (seen(bounds.min), seen(bounds.max));
             let (low, high) = (Vec3::new(a.x, a.y, z.z), Vec3::new(z.x, z.y, a.z));
             let off = |v: f32, low: f32, high: f32| (v - v.clamp(low, high)).abs();
             let near = off(at.x, low.x, high.x) < reach && off(at.z, low.z, high.z) < reach;
-            (near && level && still && held != Some(handle)).then_some((low, high))
+            if !near || held == Some(handle) {
+                return None;
+            }
+            if let Shape3::Cuboid { half } = *b.shape() {
+                let (middle, half) = (seen(b.position()), Vec3::new(half.x, half.z, half.y));
+                return Some((middle - half, middle + half, seen_turn(b.rotation())));
+            }
+            let level = b.rotation().rotate(Vec3::new(0.0, 0.0, 1.0)).z > 0.999;
+            let still = b.linear_velocity().length() < 0.1 || b.kind() == BodyKind::Kinematic;
+            (level && still).then_some((low, high, Quat::IDENTITY))
         })
     }
 

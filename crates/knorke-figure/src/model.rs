@@ -24,8 +24,8 @@ pub const MOTIONS: [&str; 6] = ["idle", "walk", "aim", "fire", "dead", "run"];
 
 /// How often a breast swings by itself, per second, and how far it goes for its size (the mean
 /// distance of its points from the middle). Both set by eye.
-const SWAY: f32 = 3.5;
-const REACH: f32 = 0.4;
+const SWAY: f32 = 3.0;
+const REACH: f32 = 0.5;
 
 /// A figure's body and motions as plain data. It stands on the floor at the origin of its own
 /// space, is about 1.8 units tall and looks along +z.

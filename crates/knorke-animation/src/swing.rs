@@ -13,6 +13,7 @@
 use knorke_math::{Quat, Vec3, Vec3Ext, det};
 use knorke_types::Diagnostic;
 
+use crate::cloth::shortened;
 use crate::{Cloth, Skeleton, Xform, code};
 
 /// Longest step in seconds; a frame takes as many as it needs.
@@ -25,6 +26,10 @@ const ROUNDS: usize = 3;
 pub(crate) const JUMP: f32 = 1.0;
 /// How far under a piece of cloth a strip still comes out again.
 const SUNK: f32 = 0.15;
+/// How fast cloth pushes a strip out of itself, or it would leap up as a fold moves below it.
+const OUT: f32 = 0.15;
+/// Pull of a strip back to its modelled bend, per second.
+const CURL: f32 = 20.0;
 /// How much farther than modelled two linked chains may part, and how close they may come.
 const LINK: (f32, f32) = (0.5, 1.15);
 
@@ -41,47 +46,99 @@ pub struct Capsule {
     pub radius: f32,
 }
 
-/// A solid box with sides along the axes, or the upright pillar in it: a crate hair and clothes
-/// lie on, a wall a figure falls against.
+/// A solid box, or the upright pillar in it: a crate hair and clothes lie on, a wall a figure
+/// falls against.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Block {
-    /// Its lowest corner.
+    /// Its lowest corner before it is turned.
     pub low: Vec3,
-    /// Its highest corner.
+    /// Its highest corner before it is turned.
     pub high: Vec3,
+    /// How it is turned about its middle; a pillar stands upright all the same.
+    pub turn: Quat,
     /// A pillar as wide as the box.
     pub round: bool,
 }
 
 impl Block {
+    /// A box with sides along the axes.
+    pub const fn new(low: Vec3, high: Vec3) -> Self {
+        Self {
+            low,
+            high,
+            turn: Quat::IDENTITY,
+            round: false,
+        }
+    }
+
+    /// Its middle and half of its size.
+    fn sizes(&self) -> (Vec3, Vec3) {
+        ((self.low + self.high) * 0.5, (self.high - self.low) * 0.5)
+    }
+
     /// The way out of the box and its length for a point closer than `gap` or inside. Never
-    /// down: a box stands on something.
+    /// down: what is over the floor next to a crate should not be put under it.
     pub(crate) fn out(&self, p: Vec3, gap: f32) -> Option<(Vec3, f32)> {
-        let (a, b) = (p - self.low, self.high - p);
+        let (middle, half) = self.sizes();
+        let off = p - middle;
+        let around = half.length() + gap;
+        if off.length_squared() > around * around {
+            return None;
+        }
         if self.round {
-            let off = Vec3::new(a.x - b.x, 0.0, a.z - b.z) * 0.5;
+            let (off, up) = (Vec3::new(off.x, 0.0, off.z), off.y);
             let far = off.length();
-            let side = (self.high.x - self.low.x) * 0.5 + gap - far;
-            let top = b.y + gap;
-            let up = Vec3::new(0.0, 1.0, 0.0);
+            let (side, top) = (half.x + gap - far, half.y + gap - up);
             let (n, deep) = if top < side {
-                (up, top)
+                (Vec3::new(0.0, 1.0, 0.0), top)
             } else {
                 (off * (1.0 / det::max(far, 1e-6)), side)
             };
-            return (deep > 0.0 && a.y > -gap).then_some((n, deep));
+            return (deep > 0.0 && up > -half.y - gap).then_some((n, deep));
         }
-        [
-            (Vec3::new(0.0, 1.0, 0.0), b.y),
-            (Vec3::new(-1.0, 0.0, 0.0), a.x),
-            (Vec3::new(1.0, 0.0, 0.0), b.x),
-            (Vec3::new(0.0, 0.0, -1.0), a.z),
-            (Vec3::new(0.0, 0.0, 1.0), b.z),
-        ]
-        .map(|(n, deep)| (n, deep + gap))
-        .into_iter()
-        .min_by(|x, y| x.1.total_cmp(&y.1))
-        .filter(|&(_, deep)| deep > 0.0 && a.y > -gap)
+        let own = self.turn.inv_rotate(off);
+        let mut best = (Vec3::default(), f32::INFINITY);
+        for (axis, at, half) in [
+            (Vec3::new(0.0, 1.0, 0.0), own.y, half.y),
+            (Vec3::new(1.0, 0.0, 0.0), own.x, half.x),
+            (Vec3::new(0.0, 0.0, 1.0), own.z, half.z),
+        ] {
+            if at.abs() >= half + gap {
+                return None;
+            }
+            let axis = self.turn.rotate(axis);
+            for (n, deep) in [(axis, half + gap - at), (axis * -1.0, half + gap + at)] {
+                // from under a side that leans over: along the floor, not into it
+                let flat = Vec3::new(n.x, 0.0, n.z);
+                let (n, deep) = if n.y < 0.0 {
+                    (flat.normalized(), deep / det::max(flat.length(), 1e-6))
+                } else {
+                    (n, deep)
+                };
+                if deep < best.1 {
+                    best = (n, deep);
+                }
+            }
+        }
+        Some(best)
+    }
+
+    /// How high its top is over or under `at`, if it is there at all.
+    pub(crate) fn top(&self, at: Vec3) -> Option<f32> {
+        let (middle, half) = self.sizes();
+        let from = self.turn.inv_rotate(at - middle).to_array();
+        let up = self.turn.inv_rotate(Vec3::new(0.0, 1.0, 0.0)).to_array();
+        let (mut enters, mut leaves) = (f32::NEG_INFINITY, f32::INFINITY);
+        for ((from, up), half) in from.into_iter().zip(up).zip(half.to_array()) {
+            if up.abs() > 1e-6 {
+                let [a, b] = [-half, half].map(|side| (side - from) / up);
+                enters = det::max(enters, det::min(a, b));
+                leaves = det::min(leaves, det::max(a, b));
+            } else if from.abs() > half {
+                return None;
+            }
+        }
+        (enters < leaves).then_some(at.y + leaves)
     }
 }
 
@@ -149,6 +206,8 @@ struct Point {
     link: Option<(u32, f32)>,
     /// The nearest place on the cloth it lies on, and outward there.
     cloth: Option<(Vec3, Vec3)>,
+    /// How fast it could go in this step by itself, as seen from the body.
+    most: f32,
 }
 
 /// The moving state of the chains of one figure.
@@ -252,6 +311,7 @@ impl Swing {
                 length: 0.0,
                 link: None,
                 cloth: None,
+                most: 0.0,
             };
             swing
                 .points
@@ -405,11 +465,13 @@ impl Swing {
                 let body = (p.target[1] - p.target[0]) * (share / h);
                 let push = gravity + (wind - p.speed) * c.air;
                 let speed = body + (p.speed + push * h - body) * keep;
+                p.most = (speed - body).length();
                 p.speed = p.pos;
                 p.pos += speed * h;
                 p.pos += (mix(p.target, t) - p.pos) * pull;
             }
         }
+        self.curl(h, t);
         for _ in 0..ROUNDS {
             for i in 0..self.points.len() {
                 let Some((other, rest)) = self.points[i].link else {
@@ -440,7 +502,8 @@ impl Swing {
                     let p = &self.points[k];
                     if let Some((at, n)) = p.cloth {
                         let at = at + (p.target[0] - p.target[1]) * (1.0 - t);
-                        pos += n * det::max(self.radius - (pos - at).dot(n), 0.0);
+                        let deep = self.radius - (pos - at).dot(n);
+                        pos += n * deep.clamp(0.0, OUT * h);
                     }
                     for block in blocks {
                         if let Some((n, deep)) = block.out(pos, self.radius) {
@@ -464,7 +527,24 @@ impl Swing {
         for i in 0..self.chains.len() {
             let (first, count) = self.row(i);
             for p in &mut self.points[first + 1..first + count] {
-                p.speed = (p.pos - p.speed) * (1.0 / h);
+                // as for cloth: contacts give it no speed
+                let body = (p.target[1] - p.target[0]) * (share / h);
+                p.speed = body + shortened((p.pos - p.speed) * (1.0 / h) - body, p.most);
+            }
+        }
+    }
+
+    /// Bends each strip towards its modelled form, seen from the piece before: curls stay curls
+    /// wherever they swing, and a strip does not hang as straight as a string.
+    fn curl(&mut self, h: f32, t: f32) {
+        let share = 1.0 - 1.0 / (1.0 + CURL * h);
+        for i in 0..self.chains.len() {
+            let (first, count) = self.row(i);
+            for row in 0..count - 2 {
+                let [a, b, c] = [0, 1, 2].map(|k| self.points[first + row + k]);
+                let [ta, tb, tc] = [a, b, c].map(|p| mix(p.target, t));
+                let to = b.pos + arc(tb - ta, b.pos - a.pos).rotate(tc - tb);
+                self.points[first + row + 2].pos += (to - c.pos) * share;
             }
         }
     }

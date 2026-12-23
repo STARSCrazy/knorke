@@ -341,6 +341,45 @@ impl Animator {
     }
 }
 
+/// Keeps the pose of an [`Animator`] from jumping when a cross-fade is cut short by the next
+/// one: that only knows two clips, so what was left of the first fade would vanish at once.
+/// Only for what is shown; one per figure.
+#[derive(Clone, Debug, Default)]
+pub struct Seam {
+    /// The pose shown last.
+    shown: Vec<Xform>,
+    /// Per joint how far the pose shown was off the new fade as that began.
+    off: Vec<Xform>,
+    /// Clip and whether it was still being faded in.
+    last: (u32, bool),
+}
+
+impl Seam {
+    /// Mends `pose`, just made by `animator`: what is left of the fade before goes away in the
+    /// time of the one now.
+    pub fn mend(&mut self, animator: &Animator, pose: &mut [Xform]) {
+        let (clip, cut) = self.last;
+        self.last = (animator.clip, animator.fading());
+        if self.shown.len() != pose.len() || !animator.fading() {
+            self.off.clear();
+        } else if cut && clip != animator.clip {
+            self.off.clear();
+            let pairs = self.shown.iter().zip(&*pose);
+            self.off.extend(pairs.map(|(was, now)| {
+                let turn = was.rotation * now.rotation.conjugate();
+                Xform::new(was.translation - now.translation, turn)
+            }));
+        }
+        let t = animator.faded / animator.fade;
+        for (p, off) in pose.iter_mut().zip(&self.off) {
+            let off = off.mix(Xform::IDENTITY, t * t * (3.0 - 2.0 * t));
+            *p = Xform::new(p.translation + off.translation, off.rotation * p.rotation);
+        }
+        self.shown.clear();
+        self.shown.extend_from_slice(pose);
+    }
+}
+
 /// The joints one point hangs on. Weights should add up to 1; a weight of 0 uses no joint.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Binding {

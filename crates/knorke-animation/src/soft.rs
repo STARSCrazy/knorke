@@ -20,7 +20,7 @@ const DAMPING: [f32; 2] = [0.18, 0.45];
 const HELD: f32 = 0.45;
 /// The hardest jerk of the body it feels, per second and second. A figure in a game starts and
 /// stops within a frame, which no body does.
-const JERK: f32 = 25.0;
+const JERK: f32 = 40.0;
 
 /// A soft part around one joint.
 #[derive(Clone, Copy, Debug, PartialEq)]

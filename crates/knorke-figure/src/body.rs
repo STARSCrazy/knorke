@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use knorke_animation::{
     Animator, Around, Ball, Block, Clip, Cloth, FACE, Face, Form, Garment, Gaze, Interest, Limbs,
-    Limp, Look, Mood, Morph, Poser, Skeleton, Stance, Swing, Tight, Tumble, Wobble, Xform,
+    Limp, Look, Mood, Morph, Poser, Seam, Skeleton, Stance, Swing, Tight, Tumble, Wobble, Xform,
 };
 use knorke_math::{Vec3, det};
 use knorke_scene3d::{DrawItem, DrawList, JointMotion, Mesh, MeshDraw, Scene3d, Skin, Vertex};
@@ -59,7 +59,7 @@ impl Bra {
     fn support(self) -> f32 {
         match self {
             Self::None => 0.0,
-            Self::Everyday => 0.5,
+            Self::Everyday => 0.3,
             Self::Sports => 1.0,
         }
     }
@@ -86,6 +86,7 @@ enum Shape {
 pub struct Actor {
     /// Its motion.
     pub animator: Animator,
+    seam: Seam,
     /// Its eyes.
     pub gaze: Gaze,
     /// Its face.
@@ -121,6 +122,17 @@ fn poke(ball: Option<Ball>, ray: [Vec3; 2], tight: &Cloth, seconds: f32) -> Ball
     Ball {
         at: [was, tight.free(was + step, radius + room)],
         radius,
+    }
+}
+
+impl Actor {
+    /// Hair, clothes and all that swings hangs as modelled at the next picture, for a figure
+    /// that was away for a while.
+    pub fn restart(&mut self) {
+        self.cloths.iter_mut().for_each(Cloth::restart);
+        self.swing.iter_mut().for_each(Swing::restart);
+        self.wobble.restart();
+        self.seam = Seam::default();
     }
 }
 
@@ -405,6 +417,7 @@ impl Figure {
         let meshes = self.parts.iter().map(mesh);
         Actor {
             animator: Animator::default(),
+            seam: Seam::default(),
             meshes: meshes.map(|m| scene.meshes.insert(m)).collect(),
             gaze: Gaze::new(seed.derive(0)),
             face: Face::new(seed.derive(1)),
@@ -452,6 +465,7 @@ impl Figure {
             &mut self.pose,
             &mut self.scratch,
         );
+        actor.seam.mend(&actor.animator, &mut self.pose);
         if let (Some(limbs), Some((stance, weight))) = (&self.limbs, &stance) {
             let (skeleton, pose) = (&self.skeleton, &mut self.pose);
             (self.poser).pose(limbs, skeleton, pose, stance, *weight);

@@ -216,7 +216,28 @@ Das Beispiel `stroll` spielt in einem Hof voller Versuche (`knorke_range::play`)
 
 - **Was:** Die Gelenke `breast_l` und `breast_r` hängen an einer gedämpften Feder (`knorke_animation::Wobble`). Haut und enge Kleidung folgen, weil sie am selben Gelenk hängen. Ohne diese Gelenke passiert nichts. Nur fürs Bild, die Simulation merkt nichts davon.
 - **BH:** `View::bra` (`Bra::{None, Everyday, Sports}`, Vorgabe Alltags-BH, in `stroll` Taste U) macht die Feder steifer, dämpft mehr und verkürzt den Weg. Ein Kleidungsstück kann mit `support` selbst halten.
-- **Gemessen:** Rennen auf der Stelle im Test: 49 mm Hub ohne, 22 mm mit Alltags-BH, 11 mm mit Sport-BH. An der Figur beim Gehen: 10, 5 und 3 mm. Vorlage: 21, 9 und 4 mm über die Ruhelage hinaus (ISBS 2011, Artikel 4910, nur Kurzfassung gelesen). Eigenfrequenz (3,5 Hz) und Höchstweg sind nach Augenmaß.
-- **Grenze gegen Rucke:** Eine Spielfigur startet und stoppt in einem Bild. Deshalb spürt die Feder höchstens 25 m/s².
+- **Gemessen:** Rennen auf der Stelle im Test: 49 mm Hub ohne, 22 mm mit Alltags-BH, 11 mm mit Sport-BH. An der Figur beim Gehen anfangs 10, 5 und 3 mm; seit 2026-12-24 mit Alltags-BH etwa doppelt so viel, weil es im Spiel kaum zu sehen war (`SWAY` 3,0, `REACH` 0,5, Alltags-BH hält 0,3). Vorlage: 21, 9 und 4 mm über die Ruhelage hinaus (ISBS 2011, Artikel 4910, nur Kurzfassung gelesen). Eigenfrequenz und Höchstweg sind nach Augenmaß.
+- **Grenze gegen Rucke:** Eine Spielfigur startet und stoppt in einem Bild. Deshalb spürt die Feder höchstens 40 m/s².
 - **Grenzen:** Ohne BH schlägt sie beim Losrennen und Wenden am Höchstweg an. Arme und Gegenstände drücken nicht darauf.
 - **Nachweis:** `crates/knorke-animation/tests/soft.rs`, vier Outfits im Bild ohne durchscheinende Haut.
+
+### Ruhige Kleidung und Haare (2026-12-24)
+
+Rückmeldung aus dem Spiel: Rock hängt an der Hand, Rock, Umhang und Haare zucken, Haare hängen wie Lappen, die stürzende Figur fliegt durch Kisten, Umziehen dauert Sekunden.
+
+- **Größte Ursache war der Körper:** Folgte auf eine laufende Überblendung gleich die nächste (rennen → ein Bild gehen → stehen), fiel der Rest der ersten weg. Der Kopf sprang um 28 cm. `knorke_animation::Seam` blendet den Rest aus.
+- **Stoff:** Was ein Punkt berührt, schiebt ihn nur noch begrenzt schnell heraus und gibt ihm kaum Schwung (`OUT`, `LEAN`, `KICK`, `MOST` in `cloth.rs`). Arme lehnen ohne Griff am Rock, ihre Haut zieht nicht mehr einzeln daran.
+- **Haare:** Sie liegen auf der gemittelten Fläche der Kleidung statt auf dem jeweils nächsten Punkt und behalten ihre modellierte Biegung (`CURL` in `swing.rs`).
+- **Hindernisse beim Sturz:** `Play::solids` liefert Kisten auch, wenn sie fliegen oder schräg liegen; `Block` hat dafür eine Drehung. Sprengung auf dem Kistenstapel: Körper vorher bis 18 cm in Kisten, jetzt in drei Versuchen nie.
+- **Umziehen:** `stroll` liest die Outfits ab dem Start in einem eigenen Thread. `View::fit` und `View::change` tauschen nur die Figur. Was schon getragen wurde, ist sofort da. Das erste Anziehen kostet etwa 0,2 s zum Anpassen und 0,2 bis 0,4 s im ersten Bild (vorher rund 3 s, von Manuel geschätzt; i7-12700F, RX 6700 XT, 2026-12-24).
+- **Gemessen** (`cargo run … --example unrest -- 1 0 …`, ungleiche Bildfolge, schlimmster Punkt neben dem gleichmäßigen Weg, Mitte / höchstens, in mm):
+
+| | Rock | Umhang | Haare |
+|---|---|---|---|
+| gehen, vorher | 20,6 / 78 | 5,4 / 77 | 7,4 / 73 |
+| gehen, jetzt | 5,1 / 42 | 2,9 / 9 | 0,7 / 6 |
+| rennen und anhalten, vorher | 17,3 / 166 | 8,1 / 327 | 5,1 / 184 |
+| rennen und anhalten, jetzt | 3,2 / 62 | 3,2 / 25 | 0,7 / 19 |
+
+- **Durchstechende Fläche** (`figure_pictures … film 0 60 400`): Rock im Mittel 63 cm², Umhang 6 cm²; mit dem Stoff von vorher 79 und 6 cm². Die neue Figur `2ea8524b` ist nur im neuen Wert enthalten.
+- **Grenzen:** Rennt die Figur gegen eine Kiste, ragen Kopf oder Hände für einige Bilder hinein, bis 20 cm. Der Fuß biegt sich in einzelnen Bildern bis 128°, wenn er an einer Kante hängt.

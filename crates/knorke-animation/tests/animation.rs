@@ -2,8 +2,10 @@
 
 use core::f32::consts::FRAC_PI_2;
 
-use knorke_animation::{Animator, Binding, Clip, Joint, Key, Skeleton, Track, Xform, blend, skin};
-use knorke_math::{Quat, Vec3};
+use knorke_animation::{
+    Animator, Binding, Clip, Joint, Key, Seam, Skeleton, Track, Xform, blend, skin,
+};
+use knorke_math::{Quat, Vec3, det};
 use knorke_types::{Reader, Writer};
 
 const Z: Vec3 = Vec3::new(0.0, 0.0, 1.0);
@@ -188,6 +190,34 @@ fn the_animator_fades_from_one_clip_to_the_next() {
     let mut bytes = Vec::new();
     Writer::new(&mut bytes).put(&a);
     assert_eq!(Reader::new(&bytes).get::<Animator>(), Ok(a));
+}
+
+#[test]
+fn a_fade_cut_short_by_the_next_does_not_jump() {
+    // running, one picture of walking, standing
+    let mut a = Animator::default();
+    let (mut seam, mut was) = (Seam::default(), 0.0);
+    let angles = [0.0, 0.4, 1.5];
+    for k in 0..60 {
+        match k {
+            20 => a.play(1, 0.2),
+            22 => a.play(2, 0.2),
+            _ => {}
+        }
+        a.advance(1.0 / 60.0, 1.0);
+        let of = |clip: u32| [turn(angles[clip as usize])];
+        let mut pose = of(a.clip);
+        if a.fading() {
+            let t = a.faded / a.fade;
+            blend(&mut pose, &of(a.from), 1.0 - t * t * (3.0 - 2.0 * t));
+        }
+        seam.mend(&a, &mut pose);
+        let way = pose[0].rotation.rotate(Vec3::new(1.0, 0.0, 0.0));
+        let now = det::atan2(way.y, way.x);
+        assert!((now - was).abs() < 0.25, "{k}: from {was} to {now}");
+        was = now;
+    }
+    assert!((was - angles[2]).abs() < 1e-3, "{was}");
 }
 
 #[test]

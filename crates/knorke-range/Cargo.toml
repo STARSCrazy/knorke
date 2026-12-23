@@ -47,6 +47,10 @@ required-features = ["view"]
 name = "figure_pictures"
 required-features = ["view"]
 
+[[example]]
+name = "unrest"
+required-features = ["view"]
+
 [[test]]
 name = "moves"
 required-features = ["view"]

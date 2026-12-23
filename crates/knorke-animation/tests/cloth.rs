@@ -436,11 +436,7 @@ fn a_cloth_lies_on_a_block_and_hangs_down_its_side() {
         |p| if p.z < 0.001 { 0.0 } else { f32::INFINITY },
         vec![],
     );
-    let block = Block {
-        low: Vec3::new(-1.0, 0.0, -1.0),
-        high: Vec3::new(2.0, 0.95, 0.3),
-        round: false,
-    };
+    let block = Block::new(Vec3::new(-1.0, 0.0, -1.0), Vec3::new(2.0, 0.95, 0.3));
     let around = Around {
         blocks: &[block],
         ..Around::default()

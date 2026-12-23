@@ -37,16 +37,21 @@ const CHUNK: usize = 256;
 /// How near a piece below is looked for, and how far a point sunk into it still comes out again.
 const NEAR: f32 = 0.045;
 const SUNK: f32 = 0.04;
-/// How far something may have come through the middle of a triangle: skin, and what lies on the
-/// piece, for behind that would be the other side of a finger.
-const THROUGH: [f32; 2] = [0.025, 0.01];
+/// How far skin may have come through the middle of a triangle.
+const THROUGH: f32 = 0.025;
 /// Nearer beside a point than this the skin is flat.
 const FLAT: f32 = 0.025;
 /// Farther than this from where two were seen to meet they do not meet any more.
 const LOST: f32 = 0.06;
-/// How far a point is put back at once: where an arm and a leg press from both sides it gives
-/// way and does not fly off.
-const MOST: f32 = 0.005;
+/// How far a point is put back at once from a piece below. More, and it is seen to jump where
+/// two press on it from both sides.
+const MOST: f32 = 0.001;
+/// How fast a limb pushes a point out of itself, beyond its own speed; one that swings through
+/// a skirt would throw it about otherwise. And an arm, which only leans on the piece.
+const OUT: f32 = 0.7;
+const LEAN: f32 = 0.5;
+/// How much speed a point gets per second from what holds it or presses on it.
+const KICK: f32 = 10.0;
 /// How often the pieces are parted once more at the end of a frame.
 const PARTED: usize = 4;
 /// How far beside a point something above a piece is no longer over it.
@@ -451,8 +456,6 @@ struct Meeting {
     at: [Vec3; 2],
     n: [Vec3; 2],
     gap: f32,
-    /// With something that lies on the cloth.
-    outer: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -596,15 +599,15 @@ fn normals(points: &[Vec3], corners: &[u32], out: &mut Vec<Vec3>) {
     }
 }
 
+/// `v`, at most `most` long.
+pub(crate) fn shortened(v: Vec3, most: f32) -> Vec3 {
+    let long = v.length();
+    if long > most { v * (most / long) } else { v }
+}
+
 /// The part of a move along a surface with normal `n` that grip takes back, at most `grip`.
 pub(crate) fn held(moved: Vec3, n: Vec3, grip: f32) -> Vec3 {
-    let slide = moved - n * moved.dot(n);
-    let far = slide.length();
-    if far > grip {
-        slide * (grip / far)
-    } else {
-        slide
-    }
+    shortened(moved - n * moved.dot(n), grip)
 }
 
 /// `off` its place on the body as far as the `leash` lets it. The way `up` to where the piece is
@@ -784,7 +787,7 @@ impl Cloth {
             // by now it meets them elsewhere
             self.look_below(pool, g, below);
             for _ in 0..PARTED {
-                self.part(g, 1.0);
+                self.part(g, 1.0, 0.0);
             }
         }
         normals(&self.points, &g.corners, &mut self.normals);
@@ -924,12 +927,24 @@ impl Cloth {
         }
     }
 
-    /// The place on it nearest to `p` and outward there, for a `p` less than `deep` inside or
-    /// outside.
+    /// The surface around the place nearest to `p`, a place on it and outward there, for a `p`
+    /// less than `deep` inside or outside. The mean of what is near, or it would jump from one
+    /// point to the next where something slides along.
     pub(crate) fn under(&self, p: Vec3, deep: f32) -> Option<(Vec3, Vec3)> {
-        let places = self.points.iter().zip(&self.normals);
+        let places = || self.points.iter().zip(&self.normals);
         let far = |at: Vec3| (at - p).length_squared();
-        let (&at, &n) = places.min_by(|a, b| far(*a.0).total_cmp(&far(*b.0)))?;
+        let near = places().map(|(at, _)| far(*at)).reduce(det::min)?;
+        // as wide around `p` as reaches a hand's breadth beside the nearest
+        let wide = near + BESIDE * BESIDE;
+        let (mut at, mut n, mut sum) = (Vec3::default(), Vec3::default(), 0.0);
+        for (&q, &out) in places() {
+            let share = det::max(1.0 - far(q) / wide, 0.0);
+            let share = share * share;
+            at += q * share;
+            n += out * share;
+            sum += share;
+        }
+        let (at, n) = (at * (1.0 / sum), n.normalized());
         let up = (p - at).dot(n);
         let beside = (p - at - n * up).length_squared();
         (up.abs() < deep && beside < BESIDE * BESIDE).then_some((at, n))
@@ -965,20 +980,23 @@ impl Cloth {
                 continue;
             }
             let (points, normals) = (&other.points, &other.normals);
+            // arms lean on it as capsules: their skin would tug at every point by itself
             let outer = |k: usize| other.joints.get(k).is_some_and(|&j| g.is_outer(j));
             let inside = |p: Vec3| {
                 let (a, b) = (p - room.0, room.1 - p);
                 [a, b].iter().all(|v| v.x > 0.0 && v.y > 0.0 && v.z > 0.0)
             };
             self.inside.clear();
-            let ks = (0..).zip(points).filter(|(_, p)| inside(**p));
+            let ks = (0..)
+                .zip(points)
+                .filter(|(k, p)| inside(**p) && !outer(*k as usize));
             self.inside.extend(ks.map(|(k, _)| k));
             let near = &self.inside;
             self.grid.fill(room, near.len(), |j| {
                 let p = points[near[j] as usize];
                 (p, p)
             });
-            let (own, facing, grid) = (&self.points, &self.normals, &self.grid);
+            let (own, grid) = (&self.points, &self.grid);
             let (finds, over) = (&mut self.finds.over, &mut self.over);
             gather(pool, own.len(), finds, over, |i, found| {
                 if g.freedom[i] <= 0.0 {
@@ -992,9 +1010,7 @@ impl Cloth {
                     grid.visit((p - far, p + far), |j| {
                         let k = near[j] as usize;
                         let far = (points[k] - p).length_squared();
-                        // arms lie on it with the side that looks at it
-                        let looks = || normals[k].dot(facing[i]) < 0.0;
-                        if far < best.0 && (!outer(k) || looks()) {
+                        if far < best.0 {
                             best = (far, k);
                         }
                     });
@@ -1024,7 +1040,6 @@ impl Cloth {
                         at: [at; 2],
                         n: [way; 2],
                         gap: g.fabric.thickness,
-                        outer: outer(k),
                     });
                 }
             });
@@ -1033,19 +1048,17 @@ impl Cloth {
                 let k = near[j] as usize;
                 let (q, n) = (points[k], normals[k]);
                 let gap = g.fabric.thickness * 0.5;
-                let is_outer = outer(k);
-                let deepest = THROUGH[usize::from(is_outer)];
-                let (from, to) = (q - n * deepest, q + n * SUNK);
+                let (from, to) = (q - n * THROUGH, q + n * SUNK);
                 let mut best = (f32::INFINITY, [0.0; 3], 0);
                 grid.visit(bounds([from, to].into_iter()), |t| {
                     let [a, ab, ac, across] = planes[t];
                     let (off, slope) = (q - a, across.dot(n));
-                    if (slope > 0.0) == is_outer {
+                    if slope <= 0.0 {
                         return;
                     }
                     let per = 1.0 / slope;
                     let up = -off.dot(across) * per;
-                    if up <= -deepest || up >= SUNK || up.abs() >= best.0 {
+                    if up <= -THROUGH || up >= SUNK || up.abs() >= best.0 {
                         return;
                     }
                     // Möller and Trumbore 1997, along the normal
@@ -1062,7 +1075,6 @@ impl Cloth {
                         at: [q; 2],
                         n: [n; 2],
                         gap,
-                        outer: is_outer,
                     });
                 }
             });
@@ -1070,35 +1082,27 @@ impl Cloth {
     }
 
     /// Brings the piece back over what it is worn over, as that lies `t` of the way through the
-    /// frame.
-    fn part(&mut self, g: &Garment, t: f32) {
-        // the outer ones first: where an arm and a leg meet, the leg has the last word
-        for outer in [true, false] {
-            for m in self.over.iter().filter(|m| m.outer == outer) {
-                let points = m.points.map(|i| i as usize);
-                let (mut at, mut give) = (Vec3::default(), 0.0);
-                for (i, w) in points.into_iter().zip(m.weights) {
-                    at += self.points[i] * w;
-                    if g.freedom[i] > 0.0 {
-                        give += w * w;
-                    }
+    /// frame; it came `share` of its way since the last time.
+    fn part(&mut self, g: &Garment, t: f32, share: f32) {
+        for m in &self.over {
+            let points = m.points.map(|i| i as usize);
+            let (mut at, mut give) = (Vec3::default(), 0.0);
+            for (i, w) in points.into_iter().zip(m.weights) {
+                at += self.points[i] * w;
+                if g.freedom[i] > 0.0 {
+                    give += w * w;
                 }
-                let n = mix(m.n, t);
-                let off = at - mix(m.at, t);
-                let deep = m.gap - off.dot(n);
-                if deep <= 0.0 || give <= 0.0 || off.length_squared() > LOST * LOST {
-                    continue;
-                }
-                for (i, w) in points.into_iter().zip(m.weights) {
-                    if g.freedom[i] <= 0.0 || w == 0.0 {
-                        continue;
-                    }
-                    let deep = det::min(deep * w / give, MOST);
-                    let (p, old) = (&mut self.points[i], &mut self.old[i]);
-                    // put back, not thrown off: it only takes the speed towards the piece below
-                    let speed = (*p - *old).dot(n);
-                    *old += n * det::min(deep, det::max(deep + speed, 0.0));
-                    *p += n * deep;
+            }
+            let n = mix(m.n, t);
+            let off = at - mix(m.at, t);
+            let deep = m.gap - off.dot(n);
+            if deep <= 0.0 || give <= 0.0 || off.length_squared() > LOST * LOST {
+                continue;
+            }
+            let comes = det::max((m.at[1] - m.at[0]).dot(n) * share, 0.0);
+            for (i, w) in points.into_iter().zip(m.weights) {
+                if g.freedom[i] > 0.0 {
+                    self.points[i] += n * det::min(deep * w / give, comes + MOST);
                 }
             }
         }
@@ -1178,7 +1182,8 @@ impl Cloth {
             let (off, gap) = (p - on, g.gaps[i * count + c]);
             let len = off.length();
             let finite = g.freedom[i] < f32::INFINITY;
-            let out = if finite && g.is_outer(g.capsules[c].joint) {
+            let leans = finite && g.is_outer(g.capsules[c].joint);
+            let out = if leans {
                 // from outside: to the side of the limb that faces the body
                 let along = (limb[1] - limb[0]).normalized();
                 let inward = self.outward[i] * -1.0;
@@ -1203,16 +1208,21 @@ impl Cloth {
                 on + n * gap - p
             };
             let n = out.normalized();
-            // grip: the limb takes the point along as far as it presses
             let carried = (mix(to, 0.5) - mix(from, 0.5)) * share;
-            let held = held(
-                p + out - self.old[i] - carried,
-                n,
-                g.fabric.friction * out.length(),
-            );
+            let (fast, grip) = if leans {
+                // no grip: the piece would hang on the hands
+                (LEAN * h, 0.0)
+            } else {
+                let comes = det::max((carried - (p - self.old[i])).dot(n), 0.0);
+                (comes + OUT * h, g.fabric.friction)
+            };
+            let deep = det::min(out.length(), fast);
+            // grip: the limb takes the point along as far as it presses
+            let moved = p + n * deep - self.old[i];
+            let held = held(moved - carried, n, grip * deep);
             // a limb never tears a point off its place: rather a little skin shows
             let at = target(i);
-            self.points[i] = at + leashed(p + out - held - at, g.freedom[i], self.up);
+            self.points[i] = at + leashed(p + n * deep - held - at, g.freedom[i], self.up);
         }
         for ball in around.balls {
             let (at, gap) = (mix(ball.at, t), ball.radius + 0.5 * g.fabric.thickness);
@@ -1227,15 +1237,16 @@ impl Cloth {
                 }
             }
         }
-        self.part(g, t);
+        self.part(g, t, share);
         let gap = g.fabric.thickness * 0.5;
         let floor = around.floor + gap;
-        for (((s, p), old), free) in self
+        for ((((s, p), old), free), push) in self
             .speeds
             .iter_mut()
             .zip(&mut self.points)
             .zip(&self.old)
             .zip(&g.freedom)
+            .zip(&self.push)
         {
             if *free > 0.0 {
                 // it lies where it fell, until something pulls harder than its weight holds
@@ -1252,7 +1263,9 @@ impl Cloth {
                     *p = lie(*p, (Vec3::new(0.0, 1.0, 0.0), floor - p.y));
                 }
             }
-            *s = (*p - *old) * (1.0 / h);
+            // what it was held by or pushed out of gives it little speed, or it bounces between them
+            let most = ((*s + *push * h - hung) * keep).length() + KICK * h;
+            *s = hung + shortened((*p - *old) * (1.0 / h) - hung, most);
         }
     }
 

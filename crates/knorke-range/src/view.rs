@@ -320,16 +320,18 @@ fn planks() -> Texture {
 /// The space `c` takes.
 pub fn crate_block(c: &Crate) -> Block {
     let (at, half) = (c.at, c.half);
-    Block {
-        low: Vec3::new(at.x - half.x, 0.0, at.y - half.y),
-        high: Vec3::new(at.x + half.x, c.height, at.y + half.y),
-        round: false,
-    }
+    Block::new(
+        Vec3::new(at.x - half.x, 0.0, at.y - half.y),
+        Vec3::new(at.x + half.x, c.height, at.y + half.y),
+    )
 }
 
 /// Walls and pillars of the yard as what a figure falls against: a pillar's foot and its shaft.
 fn yard_blocks() -> impl Iterator<Item = Block> {
-    let block = |low: Vec3, high: Vec3, round: bool| Block { low, high, round };
+    let block = |low: Vec3, high: Vec3, round: bool| Block {
+        round,
+        ..Block::new(low, high)
+    };
     let wall = move |n: Vec3| {
         let along = tangent(n) * HALF;
         let along = Vec3::new(along.x.abs(), 0.0, along.z.abs());
@@ -367,7 +369,6 @@ fn block_faces(block: &Block, out: &mut Vec<Vertex>) {
 
 /// What the picture remembers of one guard between two frames.
 struct Puppet {
-    actor: body::Actor,
     /// Where it stood in the last picture and the `now` it last moved at.
     pos: Vec2,
     moved: f32,
@@ -381,6 +382,23 @@ struct Puppet {
     head: Option<Vec3>,
     /// What [`View::feel`] asked for.
     mood: Option<Mood>,
+}
+
+/// A body with its clothes, ready for the guards ([`View::fit`], [`View::change`]).
+pub struct Dressed {
+    figure: body::Figure,
+    actors: [body::Actor; GUARD_STARTS.len()],
+}
+
+impl Dressed {
+    fn new(model: Model, scene: &mut Scene3d) -> Result<Self, Diagnostic> {
+        let figure = body::Figure::new(model, scene)?;
+        let actors = GUARD_STARTS.map(|pos| {
+            let seed = u64::from(pos.x.to_bits()) << 32 | u64::from(pos.y.to_bits());
+            figure.actor(Seed(seed), scene)
+        });
+        Ok(Self { figure, actors })
+    }
 }
 
 impl Puppet {
@@ -450,7 +468,7 @@ pub struct View<'d> {
     stations: Option<play::Stations>,
     /// Texture ids: masonry, slab, rings, hole, glow, planks.
     textures: [i32; 6],
-    figure: body::Figure,
+    worn: Dressed,
     guards: [Puppet; GUARD_STARTS.len()],
     /// The `now` of the last picture.
     drawn: f32,
@@ -515,7 +533,7 @@ impl<'d> View<'d> {
         let mut scene = Scene3d::new();
         let textures =
             [masonry(), slab(), rings(), hole(), glow(), planks()].map(|t| scene.textures.add(t));
-        let figure = body::Figure::new(figure, &mut scene)?;
+        let worn = Dressed::new(figure, &mut scene)?;
         let gloss = |roughness| {
             Some(Surface {
                 roughness,
@@ -555,10 +573,6 @@ impl<'d> View<'d> {
         scene.textures.set_surface(pearl, gloss(0.35));
         let pearl = (scene.meshes.insert(Mesh::default()), pearl);
         let guards = GUARD_STARTS.map(|pos| Puppet {
-            actor: figure.actor(
-                Seed(u64::from(pos.x.to_bits()) << 32 | u64::from(pos.y.to_bits())),
-                &mut scene,
-            ),
             pos,
             moved: f32::MIN,
             speed: 0.0,
@@ -586,7 +600,7 @@ impl<'d> View<'d> {
             crates_drawn: false,
             stations: None,
             textures,
-            figure,
+            worn,
             guards,
             drawn: 0.0,
             flash,
@@ -611,6 +625,19 @@ impl<'d> View<'d> {
             near_shadows: 5.0,
             large: None,
         })
+    }
+
+    /// Gets a body with its clothes ready for [`View::change`]: some tenths of a second. It
+    /// stays in the scene as long as the view, so fit each one once.
+    pub fn fit(&mut self, figure: Model) -> Result<Dressed, Diagnostic> {
+        Dressed::new(figure, &mut self.scene)
+    }
+
+    /// Lets the guards change into `next`, from [`View::fit`] of this view, at once. Afterwards
+    /// `next` is what they had on.
+    pub fn change(&mut self, next: &mut Dressed) {
+        core::mem::swap(&mut self.worn, next);
+        self.worn.actors.iter_mut().for_each(body::Actor::restart);
     }
 
     /// The renderer, for its counters and maps.
@@ -645,10 +672,9 @@ impl<'d> View<'d> {
             stations.show(&mut self.scene, play, alpha);
             self.blocks.clear();
             let solids = play.solids(play.figure.pos, NEAR);
-            self.blocks.extend(solids.map(|(low, high)| Block {
-                low,
-                high,
-                round: false,
+            self.blocks.extend(solids.map(|(low, high, turn)| Block {
+                turn,
+                ..Block::new(low, high)
             }));
             self.blocks.extend(yard_blocks());
             self.balls.clear();
@@ -666,7 +692,7 @@ impl<'d> View<'d> {
 
     /// Guard `i` moves its lips to a German `text`; returns the seconds it takes.
     pub fn say(&mut self, i: usize, text: &str) -> f32 {
-        self.guards[i].actor.face.say(text)
+        self.worn.actors[i].face.say(text)
     }
 
     /// Where guard `i` had its head in the last picture; needs [`Model::limbs`].
@@ -676,13 +702,13 @@ impl<'d> View<'d> {
 
     /// The body of the guard drawn last, as [`knorke_animation::skin`] takes it.
     pub fn palette(&self) -> &[Xform] {
-        self.figure.palette()
+        self.worn.figure.palette()
     }
 
     /// The triangles of each loose piece of clothing of guard `i` in the last picture, three
     /// corners each.
     pub fn worn(&self, i: usize) -> impl Iterator<Item = impl Iterator<Item = Vec3>> {
-        self.figure.worn(&self.guards[i].actor)
+        self.worn.figure.worn(&self.worn.actors[i])
     }
 
     /// Guard `i` shows `mood`; `None` leaves it to what happens in the game.
@@ -916,7 +942,7 @@ impl<'d> View<'d> {
         self.drawn = now;
         let shown = if led.is_some() { 1 } else { world.guards.len() };
         let guards = world.guards.iter().zip(&mut self.guards).take(shown);
-        for (own, (g, puppet)) in guards.enumerate() {
+        for (own, ((g, puppet), actor)) in guards.zip(&mut self.worn.actors).enumerate() {
             let since = |tick: u32| match tick {
                 0 => f32::MAX,
                 tick => now - (tick - 1) as f32,
@@ -938,7 +964,7 @@ impl<'d> View<'d> {
             } else if since(g.fired) < 0.3 * TICKS_PER_SECOND as f32 {
                 (body::FIRE, 0.04)
             } else if walking {
-                let (gait, faster) = self.figure.gait(puppet.speed);
+                let (gait, faster) = self.worn.figure.gait(puppet.speed);
                 rate = faster;
                 (gait, 0.2)
             } else if g.awake {
@@ -947,8 +973,8 @@ impl<'d> View<'d> {
                 (body::IDLE, 0.3)
             };
             let (clip, fade, rate) = led.map_or((clip, fade, rate), |l| (l.clip, l.fade, l.rate));
-            puppet.actor.animator.play(clip, fade);
-            puppet.actor.animator.advance(seconds, rate);
+            actor.animator.play(clip, fade);
+            actor.animator.advance(seconds, rate);
             if g.awake && g.health > 0 {
                 let to = world.player.pos - g.pos;
                 puppet.yaw = det::atan2(to.x, to.y);
@@ -1004,10 +1030,10 @@ impl<'d> View<'d> {
                 limp: led.and_then(|l| l.limp),
                 interests: &self.interests,
             };
-            let muzzle = (self.figure).pose(pool, &mut puppet.actor, &moment);
+            let muzzle = (self.worn.figure).pose(pool, actor, &moment);
             puppet.muzzle = muzzle.unwrap_or_else(|| place.apply(guard::MUZZLE));
-            puppet.head = self.figure.head();
-            if let Some(ball) = puppet.actor.poke {
+            puppet.head = self.worn.figure.head();
+            if let Some(ball) = actor.poke {
                 let mesh = self.scene.meshes.get_mut(self.pearl.0).expect("pearl");
                 mesh.set_round(play::globe(ball.at[1], ball.radius));
                 self.list
@@ -1016,7 +1042,7 @@ impl<'d> View<'d> {
             // Bright for a moment when hit.
             let light = if since(g.hit) < 5.0 { 3.0 } else { 1.0 };
             let how = (moment.stiff, light, self.laid_off);
-            (self.figure).draw(&puppet.actor, how, &mut self.scene, &mut self.list);
+            (self.worn.figure).draw(actor, how, &mut self.scene, &mut self.list);
         }
         let glowing = |position, size, color: u32, alpha, texture| {
             DrawItem::Particle(Particle {

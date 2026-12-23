@@ -475,12 +475,9 @@ impl Tumble {
         let (p, v) = (self.points[CHEST], self.speeds[CHEST]);
         let g = det::max(-around.gravity.y, 0.1);
         let under = |at: Vec3| {
-            let on = around.blocks.iter().filter(|b| {
-                (b.low.x..b.high.x).contains(&at.x)
-                    && (b.low.z..b.high.z).contains(&at.z)
-                    && b.high.y < p.y + 0.1
-            });
-            on.fold(around.floor, |h, b| det::max(h, b.high.y))
+            let tops = around.blocks.iter().filter_map(|b| b.top(at));
+            let below = tops.filter(|top| *top < p.y + 0.1);
+            below.fold(around.floor, det::max)
         };
         let mut ground = under(p);
         let mut t = 0.0;

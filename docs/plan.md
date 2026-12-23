@@ -599,6 +599,7 @@ Details in den ADRs unter `docs/adr/`, Inventuren unter `docs/inventory/`. **Aus
 | Physik zum Bespielen (2026-12-23): `knorke_range::play`, die steuerbare Figur im Hof mit den Versuchen des Physiklabors; greifen, werfen, mitfahren, Wasser, Feuer, Eis, Mond-Schwerkraft | [Stand](3d/3d-5-shooter.md#physik-zum-bespielen-2026-12-23) | – |
 | Standardfigur (2026-12-23): `knorke-figure`, steuerbare Figur mit Körper, Kleidung und 236 freien Bewegungen, ohne eigene Dateien spielbar | [Stand](3d/3d-5-shooter.md#standardfigur-2026-12-23) | 0001 |
 | Brust bewegt sich mit, gedämpft je nach BH (2026-12-23) | [Stand](3d/3d-5-shooter.md#brust-bewegt-sich-mit-2026-12-23) | 0001 |
+| Ruhige Kleidung und Haare, Sturz an fliegenden Kisten, Umziehen ohne Warten (2026-12-24) | [Stand](3d/3d-5-shooter.md#ruhige-kleidung-und-haare-2026-12-24) | 0001 |
 | Schuhe und feine Oberflächen (2026-12-23): Gang auf Absätzen und in Stiefeln, Normalkarten für Haut und Stoff | [Stand](3d/3d-5-shooter.md#schuhe-und-feine-oberflächen-2026-12-23) | 0002 |
 | Auftrieb neben dem verdrängten Wasser (2026-12-23): Körper schwimmen auch mit `with_inertial_flow`, Widerstand wächst mit dem Quadrat der Geschwindigkeit | `knorke-physics` | 0037 |
 | Skelett-Animation (2026-12-21): `knorke-animation` mit Skelett, Clips, Überblenden und CPU-Skinning; die Wachen im Schießstand stehen, laufen, zielen, schießen und fallen damit | [17.4](#174-animation), [Stand und Test](3d/3d-5-shooter.md) | – |
@@ -729,6 +730,7 @@ Zwei Modelle, beide brauchen dieselben Grundlagen:
 | Eckige Schatten auf Figuren | offen (2026-12-23) | Der Schatten der Haare auf Gesicht und Hemd springt von Dreieck zu Dreieck. Vermutung, nicht geprüft: Der Abstand gegen Selbstschatten richtet sich nach dem flachen Dreieck statt nach der Normale je Punkt. |
 | Aufrecht stehen | offen (2026-12-23) | `idle-subtle` und die anderen ruhigen Haltungen von Mesh2Motion stehen mit gebeugten Knien. Möglich: eine Schicht wie beim Gang, die die Knie streckt. |
 | Brustbewegung | erledigt (2026-12-23) | Feder an den Brustgelenken, drei BHs, siehe [Stand](3d/3d-5-shooter.md#brust-bewegt-sich-mit-2026-12-23). `support` ist mit Figure abgestimmt, aber noch in keinem Stück des Exports. Offen: Arme drücken nicht darauf |
+| Rennen gegen eine Kiste | offen (2026-12-24) | Kopf oder Hände ragen beim Aufprall einige Bilder lang bis 20 cm hinein, weil sich der Lauf vorbeugt. Möglich: im Lauf mehr Abstand halten oder den Oberkörper aufrichten. |
 | Feine Oberflächen für Haut und Stoff | offen (Vorschlag 2026-12-23) | Normal-Maps, danach Haut, durch die Licht scheint; siehe 17.20 A16 |
 | Anatomisches Lehrmodell in eigener, neutraler Ansicht | offen (Wunsch Manuel 2026-12-22) | nach der bekleideten Figur; Ebenen einzeln schaltbar; wartet auf die Datei aus dem Projekt Figure |
 | Skalierung in Gelenken, Inverse Kinematik, Animationen zwischen Figuren übertragen | offen | erst bei einem Verbraucher |

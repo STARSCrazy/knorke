@@ -39,15 +39,18 @@ mod load;
 #[path = "shooting_range/playing.rs"]
 mod playing;
 
+use std::collections::VecDeque;
+use std::sync::mpsc::{self, TryRecvError};
+
 use knorke_exec::Rayon;
-use knorke_figure::steer;
+use knorke_figure::steer::{self, Steer};
 use knorke_host::{Host, HostConfig};
 use knorke_input::{Button, InputState, MouseButton, PadAxis, PadButton, Scancode};
 use knorke_math::Vec2;
 use knorke_range::play::{Play, Shot, Wish};
 use knorke_range::stroll;
 use knorke_range::view::THREADS;
-use knorke_range::view::View;
+use knorke_range::view::{Dressed, View};
 use knorke_range::{Sim, TICKS_PER_SECOND};
 use knorke_replay::Simulation;
 use knorke_runtime::FixedStep;
@@ -106,7 +109,18 @@ fn main() -> Result<(), String> {
     let mut before = sim.figure;
     // The trigger counts when it goes down.
     let (mut pulled, mut total) = (false, 0u64);
-    let (outfits, mut outfit) = (load::outfits(), 0);
+    // Reading an outfit and fitting it to the body takes seconds: beside the game, from the start.
+    let (send, ready) = mpsc::channel();
+    std::thread::spawn(move || {
+        for outfit in 1..load::outfits() {
+            // the game is over
+            if send.send(load::stroller(outfit)).is_err() {
+                return;
+            }
+        }
+    });
+    let mut wardrobe: VecDeque<(Dressed, Steer)> = VecDeque::new();
+    let mut change = false;
     let (mut line, mut gesture) = (0, 0);
     loop {
         let mut frame = host.begin_frame().map_err(shown)?;
@@ -131,7 +145,6 @@ fn main() -> Result<(), String> {
         let duck = key(Scancode::LCTRL) || key(Scancode::C) || pad(PadButton::East);
 
         total += frame.elapsed_nanos();
-        let mut change = false;
         for _ in 0..step.advance(frame.elapsed_nanos()) {
             // The mouse and the taps count once, in the first tick of a frame.
             let tapped = |k, b| input.pressed(Button::Key(k)) || input.pressed(Button::Pad(b));
@@ -212,15 +225,23 @@ fn main() -> Result<(), String> {
             next = next.next();
             input.end_tick();
         }
-        if change && outfits > 1 {
-            outfit = (outfit + 1) % outfits;
-            let (figure, dressed, _) = load::stroller(outfit).map_err(shown)?;
-            steer = dressed.looking_like(&steer);
-            let bra = view.bra;
-            view = View::with_figure(host.gpu(), host.shader_packs().clone(), figure)
-                .map_err(shown)?;
-            view.bra = bra;
-            view.set_stations(playing::signs()?);
+        if change {
+            // each new one once, then what hangs in the wardrobe, around in a ring
+            let next = match ready.try_recv() {
+                Ok(outfit) => {
+                    let (figure, steer, _) = outfit.map_err(shown)?;
+                    Some((view.fit(figure).map_err(shown)?, steer))
+                }
+                Err(TryRecvError::Disconnected) => wardrobe.pop_front(),
+                Err(TryRecvError::Empty) => None,
+            };
+            if let Some((mut dressed, by)) = next {
+                view.change(&mut dressed);
+                let by = by.looking_like(&steer);
+                wardrobe.push_back((dressed, std::mem::replace(&mut steer, by)));
+                change = false;
+            }
+            // else it is not read yet: the next picture asks again
         }
         playing::show(&mut view, &mut steer, &sim, &before, step.alpha(), seconds);
         let now = next.0 as f32 - 1.0 + step.alpha();
