@@ -85,6 +85,15 @@ impl Block {
     }
 }
 
+/// A ball that moves and presses into clothes; hair does not feel it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Ball {
+    /// Its middle before this step and after it.
+    pub at: [Vec3; 2],
+    /// Its radius; clothes with threads longer than that slip around it.
+    pub radius: f32,
+}
+
 /// What pulls and pushes on hair and clothes, in the space the figure stands in.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Around<'a> {
@@ -96,6 +105,8 @@ pub struct Around<'a> {
     pub floor: f32,
     /// What stands on it.
     pub blocks: &'a [Block],
+    /// What moves about.
+    pub balls: &'a [Ball],
 }
 
 impl Default for Around<'_> {
@@ -106,6 +117,7 @@ impl Default for Around<'_> {
             wind: Vec3::default(),
             floor: 0.0,
             blocks: &[],
+            balls: &[],
         }
     }
 }
@@ -377,6 +389,7 @@ impl Swing {
             wind,
             floor,
             blocks,
+            balls: _,
         } = *around;
         for i in 0..self.chains.len() {
             let (first, count) = self.row(i);

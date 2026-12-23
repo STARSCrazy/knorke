@@ -24,6 +24,7 @@ pub struct Scancode(pub u16);
 #[allow(missing_docs)]
 impl Scancode {
     pub const A: Self = Self(4);
+    pub const B: Self = Self(5);
     pub const C: Self = Self(6);
     pub const D: Self = Self(7);
     /// E.

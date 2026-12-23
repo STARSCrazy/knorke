@@ -11,10 +11,14 @@
 //! climbing, a jump down, a blast and shoves from behind. It
 //! needs the second library, `models/motions-2.glb`.
 //!
+//! `film 0 <from> <to>` saves nothing and prints what comes through the loose clothes between
+//! those ticks instead (see `shooting_range/pierce.rs`), and the time a picture takes.
+//!
 //! `spiel <n> <nth> <x> <y> <z> <yaw> <script>` gives `n` pictures of the playground, one every
 //! `nth` tick, with the figure starting there, looking `yaw` degrees from north to the right.
 //! The script is a row of ticks and what to do, as `30w20.1e`: `w` `a` `s` `d` go, `W` run,
-//! `j` jump, `e` hold, `b` ball, `B` bullet, `x` blast, `v` wind, `m` moon, `.` nothing.
+//! `j` jump, `e` hold, `b` ball, `B` bullet, `x` blast, `v` wind, `m` moon, `k` a ball pressed into its
+//! clothes, `.` nothing.
 //!
 //! With `rock` or `umhang` it gets clothes and long hair of cloth and swinging joints, more
 //! pictures of the walk, a stop and wind, and the time a frame takes.
@@ -31,6 +35,8 @@ mod model;
 mod motions;
 #[path = "shooting_range/moves.rs"]
 mod moves;
+#[path = "shooting_range/pierce.rs"]
+mod pierce;
 #[path = "shooting_range/playing.rs"]
 mod playing;
 #[allow(dead_code, reason = "keys and sticks are for `stroll`")]
@@ -209,9 +215,11 @@ fn main() -> Result<(), String> {
         };
         let mut figure = dressed()?;
         let mut steer = Steer::new(&mut figure, [first, second])?;
+        let skin = (nth == 0).then(|| pierce::Skin::new(&figure));
         let view = View::with_figure(gpu, packs, figure).map_err(|d| d.message)?;
         steer.near = names.get(3).is_some_and(|n| n == "nah");
-        return film(gpu, view, steer, folder, nth, from);
+        let to = names.get(3).and_then(|n| n.parse().ok()).unwrap_or(2800);
+        return film(gpu, view, steer, folder, nth, from..to, skin);
     }
     if names.first().is_some_and(|n| n == "spiel") {
         let number = |i: usize| names.get(i).and_then(|n| n.parse::<f32>().ok());
@@ -349,21 +357,27 @@ fn script(t: u32) -> Wish {
     }
 }
 
-/// Saves every `nth` picture from tick `from` on.
+/// Saves every `nth` picture from tick `from` on, or with a `skin` tells what comes through.
+#[allow(clippy::disallowed_methods)] // a tool: it reports the time a picture takes
 fn film<'d>(
     gpu: Gpu<'d>,
     mut view: View<'d>,
     mut steer: Steer,
     folder: &Path,
     nth: u32,
-    from: u32,
+    ticks: std::ops::Range<u32>,
+    mut skin: Option<pierce::Skin>,
 ) -> Result<(), String> {
-    let target = target(gpu, FILM);
+    // nobody looks at it
+    let target = target(gpu, if skin.is_some() { (64, 64) } else { FILM });
+    // per hundred ticks and piece: the sum, and the worst picture
+    let mut found: Vec<Vec<[f32; 3]>> = Vec::new();
+    let mut times = Vec::new();
     view.set_crates(&CRATES);
     let mut yard = Sim::new();
     yard.world.down.fill(1);
     let mut sim = Stroll::new();
-    for t in 0..2800 {
+    for t in 0..ticks.end {
         // at last up a low and a high crate
         if let Some((_, c)) = [(2400, 0), (2600, 1)].iter().find(|s| s.0 == t) {
             let c = CRATES[*c];
@@ -386,21 +400,55 @@ fn film<'d>(
         let head = view.head(0);
         let sight = &steer::yard_sight;
         view.led = Some(steer.led([&before, &sim.figure], 1.0, 1.0 / 60.0, head, sight));
-        if t < from {
+        if t < ticks.start {
             continue;
         }
         let mut cmd = CommandBuffer::acquire(gpu.device()).map_err(|d| d.message)?;
         let (world, now) = (&yard.world, 120.0 + t as f32);
+        let start = Instant::now();
         view.draw_into(&mut cmd, target.texture_ref(), world, &world.player, now)
             .map_err(|d| d.message)?;
+        times.push(start.elapsed().as_secs_f32() * 1000.0);
         cmd.submit_and_wait().map_err(|d| d.message)?;
-        if t % nth == 0 {
+        if let Some(skin) = skin.as_mut().filter(|_| t % 10 == 0) {
+            let pierced = skin.pierced(&view, view.palette());
+            found.resize((t / 100 + 1) as usize, vec![[0.0; 3]; pierced.len()]);
+            for (sum, p) in found[(t / 100) as usize].iter_mut().zip(pierced) {
+                sum[0] += p.area / 10.0;
+                sum[1] = det::max(sum[1], p.area);
+                sum[2] += p.crossings as f32 / 10.0;
+            }
+        }
+        if nth > 0 && t % nth == 0 {
             save(
                 gpu,
                 &target,
                 &folder.join(format!("film_{:04}.png", t / nth)),
             )?;
         }
+    }
+    if skin.is_some() {
+        println!("tick, per piece: cm² through in the middle and at worst, crossing triangles");
+        let mut whole = vec![[0.0_f32; 3]; found.last().map_or(0, Vec::len)];
+        let first = (ticks.start / 100) as usize;
+        for (i, row) in found.iter().enumerate().skip(first) {
+            print!("{:5}", i * 100);
+            for (all, [area, worst, crossings]) in whole.iter_mut().zip(row) {
+                print!(" | {area:7.1} {worst:7.1} {crossings:7.1}");
+                all[0] += area / (found.len() - first) as f32;
+                all[1] = det::max(all[1], *worst);
+                all[2] += crossings / (found.len() - first) as f32;
+            }
+            println!();
+        }
+        println!("all: {whole:.1?}");
+        times.sort_by(f32::total_cmp);
+        let at = |share: usize| times[(times.len() - 1) * share / 100];
+        println!(
+            "CPU time of a picture: {:.2} ms, 95 % under {:.2} ms",
+            at(50),
+            at(95)
+        );
     }
     Ok(())
 }
@@ -434,6 +482,7 @@ fn play_film<'d>(
         }
     }
     let mut spent = [0.0_f32; 2];
+    let mut pokes = 0.0_f32;
     for t in 0..n * nth {
         let mut w = PlayWish::default();
         let (ahead, right) = match steps.get(t as usize) {
@@ -453,6 +502,13 @@ fn play_film<'d>(
             Some('B') => w.shot = Thrown::Bullet,
             Some('v') => w.wind = true,
             Some('m') => w.moon = true,
+            Some('k') => {
+                // up and down and slowly around
+                pokes += 1.0 / 60.0;
+                let at = Vec2::new(0.13 * det::sin(1.7 * pokes), 0.2 * det::sin(1.1 * pokes));
+                steer.poke = Some(at);
+                steer.yaw += 0.006;
+            }
             _ => {}
         }
         if w.shot != Thrown::None {

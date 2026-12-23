@@ -1,8 +1,8 @@
 //! Hair, clothes and face of a figure in motion allocate nothing after the first frames.
 
 use knorke_animation::{
-    Around, Binding, Capsule, Chain, Cloth, FACE, Fabric, Face, Form, Garment, Gaze, Interest,
-    Joint, Look, Mood, Morph, Skeleton, Swing, Xform,
+    Around, Ball, Binding, Capsule, Chain, Cloth, FACE, Fabric, Face, Form, Garment, Gaze,
+    Interest, Joint, Look, Mood, Morph, Skeleton, Swing, Tight, Xform,
 };
 use knorke_contract_tests::counting_alloc::{Counting, allocations};
 use knorke_math::{Vec3, det};
@@ -54,6 +54,11 @@ fn swinging_and_clothes_do_not_allocate() {
     let garment =
         Garment::new(&skeleton, &corners, &bindings, &freedom, vec![ball], fabric).unwrap();
     let mut cloth = Cloth::default();
+    let behind: Vec<Vec3> = (corners.iter())
+        .map(|&p| p - Vec3::new(0.0, 0.0, 0.02))
+        .collect();
+    let tight = Tight::new(&behind, &bindings);
+    let mut below = [Cloth::default()];
     let form = Form {
         name: "jawOpen".into(),
         moves: (0..60).map(|c| (c, Vec3::new(0.0, 0.0, 0.1))).collect(),
@@ -92,7 +97,16 @@ fn swinging_and_clothes_do_not_allocate() {
         skeleton.palette(&mut pose);
         pose.iter_mut().for_each(|x| *x = place.then(*x));
         morph.bend(face.weights(), &pose, &mut skin);
-        cloth.step(&garment, &skeleton, &pose, 1.0 / 60.0, &around);
+        below[0].lie(&tight, &pose);
+        let at = Vec3::new(0.0, 1.5, 0.2 * det::cos(k as f32 * 0.1));
+        let around = Around {
+            balls: &[Ball {
+                at: [at; 2],
+                radius: 0.1,
+            }],
+            ..around
+        };
+        cloth.step_over(&garment, &skeleton, &pose, 1.0 / 60.0, &around, &below);
         cloth.corners(&garment).map(|(p, _)| p.z).sum::<f32>()
     };
     let warm: f32 = (0..180).map(&mut frame).sum();

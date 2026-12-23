@@ -16,6 +16,7 @@
 //! | wind on and off | V | Y |
 //! | gravity of the moon and back | M | left stick |
 //! | cloak off and on | T | up |
+//! | a ball to press into the clothes: the mouse moves it | B | |
 //! | next outfit | K | right |
 //! | its face from near by, and back | G | down |
 //! | it says something (no sound) | Q | left |
@@ -94,7 +95,7 @@ fn main() -> Result<(), String> {
     };
     let (figure, mut steer) = load::stroller(0)?;
     let host = Host::new(&HostConfig {
-        title: "Knorke | WASD gehen, Umschalt rennen, Strg ducken, Leertaste springen/klettern, X Explosion, F Schubs, V Wind, E greifen, Maus links werfen, Maus rechts schießen, M Mond, T Umhang, K Outfit, G Gesicht, Q sprechen, R neu, Esc Ende".into(),
+        title: "Knorke | WASD gehen, Umschalt rennen, Strg ducken, Leertaste springen/klettern, X Explosion, F Schubs, V Wind, E greifen, Maus links werfen, Maus rechts schießen, M Mond, T Umhang, K Outfit, B Kugel an die Kleidung drücken, G Gesicht, Q sprechen, R neu, Esc Ende".into(),
         shader_packs: load::pack_specs()?,
         ..HostConfig::default()
     })
@@ -152,6 +153,10 @@ fn main() -> Result<(), String> {
                 if steer.near {
                     steer.face(&sim.figure);
                 }
+            }
+            if input.pressed(Button::Key(Scancode::B)) {
+                steer.poke = steer.poke.is_none().then_some(Vec2::ZERO);
+                steer.near = false;
             }
             if tapped(Scancode::Q, PadButton::DpadLeft) {
                 view.say(0, LINES[line]);

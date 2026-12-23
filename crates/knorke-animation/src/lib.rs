@@ -34,7 +34,7 @@ pub use face::{FACE, Face, Mood};
 pub use gaze::{Gaze, Interest, Look};
 pub use morph::{Form, Morph};
 pub use retarget::{Aim, Pair, pace, retarget};
-pub use swing::{Around, Block, Capsule, Chain, Swing};
+pub use swing::{Around, Ball, Block, Capsule, Chain, Swing};
 pub use tumble::{Limbs, Limp, Poser, Stance, Tumble};
 
 /// A rigid motion: rotate, then move.
@@ -363,6 +363,12 @@ impl Binding {
             joints: [a, b, 0, 0],
             weights: [1.0 - weight, weight, 0.0, 0.0],
         }
+    }
+
+    /// The joint it hangs on most.
+    pub fn most(&self) -> u16 {
+        let most = (0..4).max_by(|&i, &j| self.weights[i].total_cmp(&self.weights[j]));
+        self.joints[most.unwrap_or(0)]
     }
 }
 

@@ -13,7 +13,7 @@ use super::{Surface, UP, across, texture};
 use crate::TICKS_PER_SECOND;
 use crate::play::{BLOWER, DROP, HEAT, Look, POOL, Play, Shown, ZONES};
 
-type Round = Vec<(Vertex, Vec3)>;
+pub(super) type Round = Vec<(Vertex, Vec3)>;
 
 /// What a material looks like: its texture, roughness and how much of a metal it is.
 fn material(look: Look) -> (Texture, f32, f32) {
@@ -145,6 +145,13 @@ fn ball(out: &mut Round, at: Vec3, turn: Quat, radius: f32, long: f32) {
             out.extend([a, c, b, a, d, c]);
         }
     }
+}
+
+/// A plain ball.
+pub(super) fn globe(at: Vec3, radius: f32) -> Round {
+    let mut out = Round::new();
+    ball(&mut out, at, Quat::IDENTITY, radius, 0.0);
+    out
 }
 
 /// A rod from `a` to `b`.

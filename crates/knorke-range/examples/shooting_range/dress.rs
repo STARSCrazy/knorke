@@ -49,11 +49,8 @@ struct Spot {
 }
 
 impl Spot {
-    /// The joint it hangs on most.
     fn joint(&self) -> u16 {
-        let b = &self.binding;
-        let most = (0..4).max_by(|&i, &j| b.weights[i].total_cmp(&b.weights[j]));
-        b.joints[most.unwrap_or(0)]
+        self.binding.most()
     }
 }
 
@@ -195,11 +192,8 @@ impl<'a> Tailor<'a> {
             }
         };
         skirt.sag = vertices.iter().map(sag).collect();
-        let arms = ["upperarm_l", "lowerarm_l", "upperarm_r", "lowerarm_r"];
-        skirt.outer = arms
-            .iter()
-            .map(|a| self.joint(a))
-            .collect::<Result<_, _>>()?;
+        let joints = 0..self.names.len() as u16;
+        skirt.outer = joints.filter(|&j| self.is_arm(j)).collect();
         Ok(())
     }
 
@@ -341,7 +335,6 @@ fn loose(freedom: Vec<f32>, fabric: Fabric) -> Loose {
         cut: Vec::new(),
         sag: Vec::new(),
         outer: Vec::new(),
-        over: false,
     }
 }
 
@@ -489,7 +482,6 @@ fn cloak(t: &Tailor) -> Result<ModelPart, String> {
     }
     let mut loose = loose(free, cloak_fabric());
     loose.sag = part.vertices.iter().map(|v| 0.9 * (top - v.y)).collect();
-    loose.over = true;
     part.loose = Some(loose);
     Ok(part)
 }
@@ -658,7 +650,6 @@ pub(crate) fn wear(model: &mut Model, mesh: &Mesh, notes: &Notes) -> Result<(), 
                 Vec3::new(v.x * (1.0 + 0.6 * down), v.y, v.z)
             };
             loose.cut = part.vertices.iter().map(wide).collect();
-            loose.over = true;
         }
         part.loose = Some(loose);
     }

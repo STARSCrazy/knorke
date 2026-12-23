@@ -76,5 +76,7 @@ pub(crate) fn show(
         det::max(play.sight(middle, back, most + 0.2) - 0.2, 0.1)
     };
     let head = view.head(0);
-    view.led = Some(steer.led([before, f], alpha, seconds, head, &sight));
+    let led = steer.led([before, f], alpha, seconds, head, &sight);
+    view.poke = steer.ray(&led.camera);
+    view.led = Some(led);
 }

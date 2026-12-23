@@ -1,8 +1,8 @@
 //! Clothes: a curtain that hangs, a cloth over a ball, a sleeve that fits.
 
 use knorke_animation::{
-    Around, Binding, Block, Capsule, Chain, Cloth, Fabric, Garment, Joint, Skeleton, Swing, Tight,
-    Xform, skin,
+    Around, Ball, Binding, Block, Capsule, Chain, Cloth, Fabric, Garment, Joint, Skeleton, Swing,
+    Tight, Xform, skin,
 };
 use knorke_math::{Quat, Vec3, det};
 
@@ -477,7 +477,7 @@ fn a_cloth_stays_over_what_is_tight() {
     let sheet = |z: f32, wider: f32| {
         grid(24, 40, |u, v| {
             let (u, v) = (u as f32 - 12.0, v as f32 - 20.0);
-            Vec3::new(0.025 * u, 0.5 - 0.025 * v, 0.0) * (1.0 + wider) + Vec3::new(0.0, 0.0, z)
+            Vec3::new(0.025 * u, -0.025 * v, 0.0) * (1.0 + wider) + Vec3::new(0.0, 0.5, z)
         })
     };
     let shirt = sheet(0.0, 0.3);
@@ -504,6 +504,130 @@ fn a_cloth_stays_over_what_is_tight() {
     };
     let (with, without) = (lowest(true), lowest(false));
     assert!(with > 0.0 && without < -0.1, "{with} {without}");
+}
+
+/// A fine sheet of 1 m that something tight has at height `z`, facing `up` along z.
+fn wall(z: f32, up: f32) -> Tight {
+    let sheet = grid(80, 80, |u, v| {
+        Vec3::new(up * (0.0125 * u as f32 - 0.5), 0.5 - 0.0125 * v as f32, z)
+    });
+    Tight::new(&sheet, &vec![Binding::rigid(0); sheet.len()])
+}
+
+/// A coarse curtain before it: threads of 5 cm.
+fn coarse(z: f32) -> Garment {
+    let corners = grid(10, 14, |u, v| {
+        Vec3::new(0.05 * u as f32 - 0.25, 0.4 - 0.05 * v as f32, z)
+    });
+    let out = |p: Vec3| if p.y > 0.399 { 0.0 } else { f32::INFINITY };
+    dress(&corners, out, vec![])
+}
+
+#[test]
+fn a_fine_ball_does_not_come_through_a_coarse_cloth() {
+    // a ball as wide as a triangle comes towards the cloth and leaves again
+    let radius = 0.03;
+    let ball = grid(24, 12, |u, v| {
+        let (s, c) = det::sin_cos(u as f32 * core::f32::consts::TAU / 24.0);
+        let (y, r) = det::sin_cos((0.5 - v as f32 / 12.0) * core::f32::consts::PI);
+        Vec3::new(s * r, y, c * r) * radius
+    });
+    let ball = Tight::new(&ball, &vec![Binding::rigid(0); ball.len()]);
+    let g = coarse(0.02);
+    let deepest = |with: bool| {
+        let (mut tight, mut cloth) = (Cloth::default(), Cloth::default());
+        let mut deepest = f32::MAX;
+        for k in 0..180 {
+            let out = 0.04 - 0.06 * det::cos(k as f32 * 0.07);
+            // beside the threads, in the middle of a triangle
+            let middle = Vec3::new(0.0167, 0.0667, out - radius);
+            tight.lie(&ball, &[Xform::at(middle); 2]);
+            let below = if with {
+                core::slice::from_ref(&tight)
+            } else {
+                &[]
+            };
+            let at = [Xform::IDENTITY; 2];
+            cloth.step_over(&g, &skeleton(), &at, FRAME, &air(STILL), below);
+            // the cloth where the tip is
+            let at = places(&cloth, &g);
+            let over = at.as_chunks::<3>().0.iter().filter_map(|&[a, b, c]| {
+                let (ab, ac, off) = (b - a, c - a, middle - a);
+                let area = ab.x * ac.y - ab.y * ac.x;
+                let u = (off.x * ac.y - off.y * ac.x) / area;
+                let v = (ab.x * off.y - ab.y * off.x) / area;
+                let hit = u >= 0.0 && v >= 0.0 && u + v <= 1.0;
+                hit.then(|| a.z + ab.z * u + ac.z * v - out)
+            });
+            deepest = det::min(deepest, over.fold(f32::MIN, det::max));
+        }
+        deepest
+    };
+    let (with, without) = (deepest(true), deepest(false));
+    assert!(with > -0.004 && without < -0.05, "{with} {without}");
+}
+
+#[test]
+fn a_cloth_squeezed_from_both_sides_does_not_fly_off() {
+    let g = coarse(0.0);
+    let mut below = [Cloth::default(), Cloth::default()];
+    let mut cloth = Cloth::default();
+    for k in 0..180 {
+        // the walls meet and pass each other by 2 cm: there is no room at all
+        let near = 0.02 + 0.03 * det::cos(k as f32 * 0.1);
+        for (b, side) in below.iter_mut().zip([-1.0, 1.0]) {
+            b.lie(&wall(side * near, -side), &[Xform::IDENTITY; 2]);
+        }
+        let at = [Xform::IDENTITY; 2];
+        cloth.step_over(&g, &skeleton(), &at, FRAME, &air(STILL), &below);
+        for p in places(&cloth, &g) {
+            let fine = p.z.abs() < 0.08 && p.x.abs() < 0.35 && p.y > -0.4 && p.y < 0.45;
+            assert!(fine, "picture {k}: {p:?}");
+        }
+    }
+}
+
+#[test]
+fn a_ball_presses_a_cloth_to_what_is_below_it_and_lets_it_go() {
+    let g = coarse(0.06);
+    let radius = 0.1;
+    let (mut tight, mut cloth) = (Cloth::default(), Cloth::default());
+    let from = Vec3::new(0.0, 0.05, 0.6);
+    let mut was = from;
+    let mut pressed = f32::MAX;
+    for k in 0..180 {
+        tight.lie(&wall(0.0, 1.0), &[Xform::IDENTITY; 2]);
+        let touch = tight.stops([from, from - Vec3::new(0.0, 0.0, 2.0)], radius + 0.02);
+        let touch = touch.expect("the wall is in its way");
+        assert!((touch.z - 0.12).abs() < 0.002, "{touch:?}");
+        let to = if k < 90 { touch } else { from };
+        let step = to - was;
+        let now = was + step * det::min(1.0, 0.03 / det::max(step.length(), 1e-6));
+        let balls = [Ball {
+            at: [was, now],
+            radius,
+        }];
+        was = now;
+        let around = Around {
+            balls: &balls,
+            ..air(STILL)
+        };
+        let at = [Xform::IDENTITY; 2];
+        let below = core::slice::from_ref(&tight);
+        cloth.step_over(&g, &skeleton(), &at, FRAME, &around, below);
+        for p in places(&cloth, &g) {
+            assert!(p.z > -0.005, "picture {k}: through the wall {p:?}");
+            let far = (p - now).length();
+            assert!(far > radius - 0.01, "picture {k}: in the ball {far}");
+            if k == 89 {
+                pressed = det::min(pressed, p.z);
+            }
+        }
+    }
+    assert!(pressed < 0.03, "{pressed}");
+    // from inside it finds the way out
+    let out = tight.free(Vec3::new(0.0, 0.0, 0.05), radius);
+    assert!(out.z > radius * 0.98, "{out:?}");
 }
 
 #[test]

@@ -4,11 +4,11 @@
 use std::collections::BTreeSet;
 
 use knorke_animation::{
-    Animator, Around, Binding, Block, Capsule, Chain, Clip, Cloth, FACE, Fabric, Face, Form,
+    Animator, Around, Ball, Binding, Block, Capsule, Chain, Clip, Cloth, FACE, Fabric, Face, Form,
     Garment, Gaze, Interest, Joint, Key, Limbs, Limp, Look, Mood, Morph, Poser, Skeleton, Stance,
     Swing, Tight, Track, Tumble, Xform,
 };
-use knorke_math::{Quat, Vec3};
+use knorke_math::{Quat, Vec3, det};
 use knorke_scene3d::textures::Surface;
 use knorke_scene3d::{JointMotion, Mesh, Scene3d, Skin, Texture, Vertex};
 use knorke_types::{Diagnostic, DiagnosticCode, Handle, Seed};
@@ -79,8 +79,6 @@ pub struct Loose {
     pub sag: Vec<f32>,
     /// Joints of the limbs that lie on it ([`Garment::with_outer`]): the arms on a skirt.
     pub outer: Vec<u16>,
-    /// It lies on everything it is worn over, also on what is tight: a cloak.
-    pub over: bool,
 }
 
 /// Standing still, asleep.
@@ -184,9 +182,8 @@ pub(super) struct Part {
 pub(super) enum Shape {
     /// In the rest pose, with its skin.
     Body(Handle<Mesh>),
-    /// Loose clothes, and the texture coordinates of the corners; see
-    /// [`Loose::over`].
-    Cloth(Box<Garment>, Vec<[f32; 2]>, bool),
+    /// Loose clothes, and the texture coordinates of the corners.
+    Cloth(Box<Garment>, Vec<[f32; 2]>),
     /// Skin that changes its form, and the texture coordinates of the corners.
     Face(Box<Morph>, Vec<[f32; 2]>),
 }
@@ -201,6 +198,29 @@ pub(super) struct Wear {
     tumble: Tumble,
     /// What is tight, then one per part, unused for a body.
     cloths: Vec<Cloth>,
+    /// See [`View::poke`](super::View::poke).
+    pub(super) poke: Option<Ball>,
+}
+
+/// The ball of [`View::poke`](super::View::poke): its radius, how much room it leaves for
+/// clothes between itself and the skin, and its speed at most.
+const POKE: (f32, f32, f32) = (0.09, 0.022, 2.0);
+
+/// Moves the `ball` along the `ray` until it presses the clothes over `tight` to the skin.
+fn poke(ball: Option<Ball>, ray: [Vec3; 2], tight: &Cloth, seconds: f32) -> Ball {
+    let (radius, room, fastest) = POKE;
+    let [from, way] = ray;
+    // past the figure it stays as far away as it was
+    let far = ball.map_or(2.0, |b| (b.at[1] - from).dot(way));
+    let to = tight.stops([from, from + way * 9.0], radius + room);
+    let to = to.unwrap_or(from + way * far);
+    let was = ball.map_or(to - way * 0.4, |b| b.at[1]);
+    let step = to - was;
+    let step = step * det::min(1.0, fastest * seconds / det::max(step.length(), 1e-6));
+    Ball {
+        at: [was, tight.free(was + step, radius + room)],
+        radius,
+    }
 }
 
 /// What a guard is in the middle of when its picture is taken.
@@ -211,6 +231,10 @@ pub(super) struct Moment<'a> {
     pub(super) wind: Vec3,
     /// Crates it may brush against.
     pub(super) blocks: &'a [Block],
+    /// What flies and rolls about.
+    pub(super) balls: &'a [Ball],
+    /// Where the ball of [`View::poke`](super::View::poke) comes from and its way.
+    pub(super) poke: Option<[Vec3; 2]>,
     /// Too far away for clothes that move.
     pub(super) far: bool,
     /// Too far away for a face that moves.
@@ -223,6 +247,9 @@ pub(super) struct Moment<'a> {
     pub(super) interests: &'a [Interest],
 }
 
+/// So many balls at once move the clothes.
+const BALLS: usize = 7;
+
 /// Half the thickness of a strand of hair.
 const STRAND: f32 = 0.012;
 
@@ -234,7 +261,7 @@ pub(super) struct Figure {
     parts: Vec<Part>,
     /// The hair as modelled.
     swing: Option<Swing>,
-    /// See [`Loose::over`].
+    /// Skin and tight clothes, for loose ones to lie on.
     tight: Tight,
     look: Option<Look>,
     limbs: Option<Limbs>,
@@ -530,9 +557,9 @@ impl Figure {
             looped: false,
             tracks: Vec::new(),
         };
-        // what a cloak lies on; hair moves by itself
+        // what loose clothes lie on; hair moves by itself
         let mut tight = (Vec::new(), Vec::new());
-        if model.parts.iter().flat_map(|p| &p.loose).any(|l| l.over) {
+        if model.parts.iter().any(|p| p.loose.is_some()) {
             let swings = |j: &u16| model.chains.iter().any(|c| c.joints.contains(j));
             for p in model.parts.iter().filter(|p| p.loose.is_none()) {
                 if !p.bindings.iter().any(|b| b.joints.iter().any(swings)) {
@@ -575,8 +602,7 @@ impl Figure {
                 }
                 garment = garment.with_outer(&loose.outer);
                 let uv = p.vertices.iter().map(|v| [v.u, v.v]).collect();
-                let cloth = Shape::Cloth(Box::new(garment), uv, loose.over);
-                shapes.push((cloth, None));
+                shapes.push((Shape::Cloth(Box::new(garment), uv), None));
             } else {
                 let (joints, weights) = p.bindings.iter().map(|b| (b.joints, b.weights)).unzip();
                 let mut body = Mesh::new(&p.vertices).with_skin(Skin::new(joints, weights));
@@ -637,6 +663,7 @@ impl Figure {
             swing: self.swing.clone(),
             tumble: Tumble::default(),
             cloths: vec![Cloth::default(); self.parts.len() + 1],
+            poke: None,
         }
     }
 
@@ -668,6 +695,8 @@ impl Figure {
             seconds,
             wind,
             blocks,
+            balls,
+            poke: ray,
             far,
             stiff,
             mood,
@@ -716,25 +745,26 @@ impl Figure {
         self.scratch.clone_from(&self.pose);
         palette(&mut self.pose);
         wear.cloths[0].lie(&self.tight, &self.pose);
+        wear.poke = ray.map(|ray| poke(wear.poke, ray, &wear.cloths[0], seconds));
+        let mut all = [Ball::default(); BALLS + 1];
+        let known = balls.iter().take(BALLS).chain(&wear.poke);
+        let count = all.iter_mut().zip(known).map(|(a, b)| *a = *b).count();
+        let around = Around {
+            balls: &all[..count],
+            ..around
+        };
         for (i, part) in self.parts.iter().enumerate() {
             // what comes later in the list is worn over what comes before
             let (below, rest) = wear.cloths.split_at_mut(i + 1);
             let cloth = &mut rest[0];
-            if let Shape::Cloth(garment, _, over) = &part.shape {
+            if let Shape::Cloth(garment, _) = &part.shape {
                 let (skeleton, pose) = (&self.skeleton, &self.pose);
                 let mut seconds = seconds;
                 if far {
                     cloth.restart();
                     seconds = 0.0;
                 }
-                cloth.step_over(
-                    garment,
-                    skeleton,
-                    pose,
-                    seconds,
-                    &around,
-                    &below[usize::from(!over)..],
-                );
+                cloth.step_over(garment, skeleton, pose, seconds, &around, below);
             }
         }
         // the hair last: it falls over the clothes
@@ -761,6 +791,23 @@ impl Figure {
         Some(self.pose[usize::from(joint)].apply(rest))
     }
 
+    /// See [`View::palette`](super::View::palette).
+    pub(super) fn palette(&self) -> &[Xform] {
+        &self.pose
+    }
+
+    /// See [`View::worn`](super::View::worn).
+    pub(super) fn worn<'a>(
+        &'a self,
+        wear: &'a Wear,
+    ) -> impl Iterator<Item = impl Iterator<Item = Vec3> + 'a> + 'a {
+        let cloths = self.parts.iter().zip(&wear.cloths[1..]);
+        cloths.filter_map(|(part, cloth)| match &part.shape {
+            Shape::Cloth(garment, _) => Some(cloth.corners(garment).map(|c| c.0)),
+            _ => None,
+        })
+    }
+
     /// Brings the `mesh` of part `i` into the pose last taken.
     pub(super) fn show(&self, i: usize, wear: &Wear, mesh: &mut Mesh) {
         match &self.parts[i].shape {
@@ -775,7 +822,7 @@ impl Figure {
                     (Vertex { x, y, z, u, v }, n)
                 }));
             }
-            Shape::Cloth(garment, uv, _) => {
+            Shape::Cloth(garment, uv) => {
                 let corners = wear.cloths[i + 1].corners(garment).zip(uv);
                 mesh.set_round(corners.map(|((p, n), &[u, v])| {
                     let (x, y, z) = (p.x, p.y, p.z);

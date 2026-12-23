@@ -10,7 +10,7 @@
 
 use std::io::Cursor;
 
-use knorke_animation::{Animator, Block, Interest, Limp, Mood, Stance, Xform};
+use knorke_animation::{Animator, Ball, Block, Interest, Limp, Mood, Stance, Xform};
 use knorke_gpu::kpak::ShaderPacks;
 use knorke_gpu::sys::gpu::{
     SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, SDL_GPU_TEXTUREUSAGE_SAMPLER, SDL_GPUTextureUsageFlags,
@@ -465,6 +465,10 @@ pub struct View<'d> {
     blocks: Vec<Block>,
     /// Of those what is near the figure of the moment.
     near: Vec<Block>,
+    /// What flies and rolls about in the playground near the figure.
+    balls: Vec<Ball>,
+    /// The ball of [`View::poke`] and its texture.
+    pearl: (Handle<Mesh>, i32),
     crates_drawn: bool,
     /// Bodies, water and machines of a playground.
     stations: Option<play::Stations>,
@@ -493,6 +497,9 @@ pub struct View<'d> {
     pub wind: Vec3,
     /// Loose pieces of clothing the guards go without: bit 0 is the first one of the model.
     pub laid_off: u32,
+    /// A ball that presses the clothes of guard 0 to its skin where the way from the first place
+    /// in the direction of the second, one unit long, meets it.
+    pub poke: Option<[Vec3; 2]>,
     /// The host moves guard 0 and the camera; the other guards and the marks for the player
     /// are left out.
     pub led: Option<Led>,
@@ -564,6 +571,11 @@ impl<'d> View<'d> {
         let boards = scene.meshes.insert(Mesh::default());
         let marks = scene.meshes.insert(Mesh::default());
         let crates = scene.meshes.insert(Mesh::default());
+        let pearl = scene
+            .textures
+            .add(texture(4, 4, |_, _| [236, 230, 214, 255]));
+        scene.textures.set_surface(pearl, gloss(0.35));
+        let pearl = (scene.meshes.insert(Mesh::default()), pearl);
         let guards = GUARD_STARTS.map(|pos| Puppet {
             meshes: figure.meshes(&mut scene),
             wear: figure.wear(Seed(
@@ -592,6 +604,8 @@ impl<'d> View<'d> {
             crates,
             blocks: yard_blocks().collect(),
             near: Vec::new(),
+            balls: Vec::new(),
+            pearl,
             crates_drawn: false,
             stations: None,
             textures,
@@ -609,6 +623,7 @@ impl<'d> View<'d> {
             night: false,
             wind: Vec3::default(),
             laid_off: 0,
+            poke: None,
             led: None,
             flashlight: false,
             hold_detail: false,
@@ -658,6 +673,16 @@ impl<'d> View<'d> {
                 round: false,
             }));
             self.blocks.extend(yard_blocks());
+            self.balls.clear();
+            let late = (1.0 - alpha) / TICKS_PER_SECOND as f32;
+            let balls = play.balls(play.figure.pos, NEAR);
+            self.balls.extend(balls.map(|(at, speed, radius)| {
+                let at = at - speed * late;
+                Ball {
+                    at: [at - speed * (1.0 / TICKS_PER_SECOND as f32), at],
+                    radius,
+                }
+            }));
         }
     }
 
@@ -669,6 +694,17 @@ impl<'d> View<'d> {
     /// Where guard `i` had its head in the last picture; needs [`Model::limbs`].
     pub fn head(&self, i: usize) -> Option<Vec3> {
         self.guards[i].head
+    }
+
+    /// The body of the guard drawn last, as [`knorke_animation::skin`] takes it.
+    pub fn palette(&self) -> &[Xform] {
+        self.figure.palette()
+    }
+
+    /// The triangles of each loose piece of clothing of guard `i` in the last picture, three
+    /// corners each.
+    pub fn worn(&self, i: usize) -> impl Iterator<Item = impl Iterator<Item = Vec3>> {
+        self.figure.worn(&self.guards[i].wear)
     }
 
     /// Guard `i` shows `mood`; `None` leaves it to what happens in the game.
@@ -976,6 +1012,8 @@ impl<'d> View<'d> {
                 seconds,
                 wind: self.wind,
                 blocks: &self.near,
+                balls: &self.balls,
+                poke: self.poke.filter(|_| own == 0),
                 far: away > CLOTH_REACH,
                 stiff: away > FACE_REACH,
                 mood,
@@ -986,6 +1024,12 @@ impl<'d> View<'d> {
             };
             puppet.muzzle = (self.figure).pose(&puppet.animator, &mut puppet.wear, &moment);
             puppet.head = self.figure.head();
+            if let Some(ball) = puppet.wear.poke {
+                let mesh = self.scene.meshes.get_mut(self.pearl.0).expect("pearl");
+                mesh.set_round(play::globe(ball.at[1], ball.radius));
+                self.list
+                    .push(DrawItem::Mesh(self.pearl.0, solid(self.pearl.1)));
+            }
             // Bright for a moment when hit.
             let light = if since(g.hit) < 5.0 { 3.0 } else { 1.0 };
             let mut loose = 0;

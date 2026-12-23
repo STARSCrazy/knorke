@@ -512,6 +512,20 @@ impl Play {
         })
     }
 
+    /// The balls within `reach` of `at` that are more than pebbles: middle, speed and radius.
+    pub fn balls(&self, at: Vec3, reach: f32) -> impl Iterator<Item = (Vec3, Vec3, f32)> {
+        self.world
+            .bodies()
+            .filter_map(move |(_, b)| match *b.shape() {
+                Shape3::Sphere { radius } if radius > 0.05 => {
+                    let middle = seen(b.position());
+                    let near = (middle - at).length() < reach + radius;
+                    near.then(|| (middle, seen(b.linear_velocity()), radius))
+                }
+                _ => None,
+            })
+    }
+
     /// Water in the air: where and how much.
     pub fn drops(&self) -> impl Iterator<Item = (Vec3, f32)> {
         let drops = self.pool.parcels().iter();

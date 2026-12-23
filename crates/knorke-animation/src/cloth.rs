@@ -9,15 +9,15 @@
 //! Macklin et al. 2019), are pushed by wind and slide off [`Capsule`]s.
 //!
 //! For the picture only, like [`Swing`](crate::Swing). A piece feels the ones it is worn over
-//! ([`Cloth::step_over`]), not itself, and the ones below do not feel it.
+//! ([`Cloth::step_over`]) down to single points of the skin, but not itself, and the ones below do not feel it.
 
 use std::collections::BTreeMap;
 
 use knorke_math::{Quat, Vec3, Vec3Ext, det};
 use knorke_types::Diagnostic;
 
-use crate::swing::{Around, Capsule, JUMP, LONGEST, mix, nearest};
-use crate::{Binding, Skeleton, Xform, code, skin};
+use crate::swing::{Around, Capsule, JUMP, LONGEST, arc, mix, nearest};
+use crate::{Binding, Skeleton, Xform, blended, code, skin};
 
 /// Longest step in seconds, for a loose piece and for a snug one; a frame takes as many as it
 /// needs.
@@ -31,9 +31,23 @@ const NEARER: f32 = 0.9;
 const FLOOR_GRIP: f32 = 1.0;
 /// How far a limb may come within one frame and still be seen in time.
 const REACH: f32 = 0.06;
-/// How far a piece may have sunk into the one below it and still come out again, and how far
-/// beside a point of that one it is no longer over it.
-const SUNK: f32 = 0.08;
+/// How near a piece below is looked for, for the way of a frame and for what is left after it,
+/// and how far a point sunk into it still comes out again.
+const NEAR: [f32; 2] = [0.045, 0.025];
+const SUNK: f32 = 0.04;
+/// How far something may have come through the middle of a triangle: skin, and what lies on the
+/// piece, for behind that would be the other side of a finger.
+const THROUGH: [f32; 2] = [0.025, 0.01];
+/// Nearer beside a point than this the skin is flat.
+const FLAT: f32 = 0.025;
+/// Farther than this from where two were seen to meet they do not meet any more.
+const LOST: f32 = 0.06;
+/// How far a point is put back at once: where an arm and a leg press from both sides it gives
+/// way and does not fly off.
+const MOST: f32 = 0.005;
+/// How often the pieces are parted once more at the end of a frame.
+const PARTED: usize = 4;
+/// How far beside a point something above a piece is no longer over it.
 const BESIDE: f32 = 0.05;
 
 /// What a garment is made of.
@@ -295,8 +309,8 @@ impl Garment {
         self
     }
 
-    /// The capsules on `joints` lie on the piece, not in it, as arms on a skirt: they press it
-    /// towards the body and never come out from under it. For pieces without endless freedom.
+    /// What hangs on `joints` lies on the piece, not in it, as arms on a skirt: it presses it
+    /// towards the body and never comes out from under it. For pieces without endless freedom.
     pub fn with_outer(mut self, joints: &[u16]) -> Self {
         self.outer = joints.to_vec();
         let count = self.capsules.len();
@@ -336,13 +350,13 @@ impl Garment {
 #[derive(Clone, Debug)]
 pub struct Tight {
     points: Vec<Vec3>,
-    /// One unit above each point.
-    tips: Vec<Vec3>,
+    /// Outward at each point.
+    outward: Vec<Vec3>,
     bindings: Vec<Binding>,
 }
 
 impl Tight {
-    /// From triangles as [`Garment::new`] takes them, about one point every 2.5 cm.
+    /// From triangles as [`Garment::new`] takes them, about one point every 1.25 cm.
     ///
     /// # Panics
     /// If there is not one binding for each corner.
@@ -353,20 +367,20 @@ impl Tight {
         for (t, on) in triangles.zip(bindings.as_chunks::<3>().0) {
             let n = (t[2] - t[0]).cross(t[1] - t[0]);
             for (&p, &b) in t.iter().zip(on) {
-                let cell = (p * 40.0).to_array().map(|x| x.floor() as i32);
+                let cell = (p * 80.0).to_array().map(|x| x.floor() as i32);
                 cells.entry(cell).or_insert((p, Vec3::default(), b)).1 += n;
             }
         }
         let mut tight = Self {
             points: Vec::new(),
-            tips: Vec::new(),
+            outward: Vec::new(),
             bindings: Vec::new(),
         };
         for (p, n, b) in cells.into_values() {
             // two sides in one cell have no outside
             if n.length_squared() > 0.0 {
                 tight.points.push(p);
-                tight.tips.push(p + n.normalized());
+                tight.outward.push(n.normalized());
                 tight.bindings.push(b);
             }
         }
@@ -395,10 +409,131 @@ pub struct Cloth {
     ends: Vec<[[Vec3; 2]; 2]>,
     /// Point and capsule that may meet in this frame.
     near: Vec<(u32, u32)>,
-    /// Points over another piece: the nearest place on it and outward there.
-    over: Vec<(u32, Vec3, Vec3)>,
-    /// The points of that piece by height.
+    /// Where it may meet other pieces in this frame.
+    over: Vec<Meeting>,
+    /// Its points by height.
     heights: Vec<(f32, u32)>,
+    /// Of something tight per point the joint it hangs on most.
+    joints: Vec<u16>,
+    /// Its points and normals in the frame before.
+    before: [Vec<Vec3>; 2],
+    /// The points of the piece below, and its own triangles.
+    grid: Grid,
+    cloth_grid: Grid,
+    /// Per triangle a corner, the ways to the others and across them.
+    planes: Vec<[Vec3; 4]>,
+}
+
+/// A place on a cloth, mixed from three of its points, that stays `gap` beyond the plane
+/// through `at`.
+#[derive(Clone, Copy, Debug)]
+struct Meeting {
+    points: [u32; 3],
+    weights: [f32; 3],
+    /// At the start of the frame and at its end.
+    at: [Vec3; 2],
+    n: [Vec3; 2],
+    gap: f32,
+    /// With something that lies on the cloth.
+    outer: bool,
+}
+
+/// Lowest and highest corner of the box around `points`.
+fn bounds(points: impl Iterator<Item = Vec3>) -> (Vec3, Vec3) {
+    let ends = Vec3::new(f32::INFINITY, f32::INFINITY, f32::INFINITY);
+    let each =
+        |a: Vec3, b: Vec3, f: fn(f32, f32) -> f32| Vec3::new(f(a.x, b.x), f(a.y, b.y), f(a.z, b.z));
+    points.fold((ends, ends * -1.0), |(low, high), p| {
+        (each(low, p, det::min), each(high, p, det::max))
+    })
+}
+
+/// Which boxes are near a place.
+#[derive(Clone, Debug, Default)]
+struct Grid {
+    low: Vec3,
+    /// Cells per unit.
+    per: f32,
+    size: [usize; 3],
+    /// Per cell where its items begin; one more at the end.
+    starts: Vec<u32>,
+    items: Vec<u32>,
+}
+
+impl Grid {
+    /// A cell is this wide, or more in a large room.
+    const CELL: f32 = 0.04;
+    const MOST: f32 = 64.0;
+
+    /// Sorts in the `count` boxes `of` gives, those it gives `None` for not.
+    fn fill(
+        &mut self,
+        (low, high): (Vec3, Vec3),
+        count: usize,
+        of: impl Fn(usize) -> Option<(Vec3, Vec3)>,
+    ) {
+        let wide = high - low;
+        let widest = det::max(det::max(wide.x, wide.y), wide.z);
+        self.low = low;
+        self.per = 1.0 / det::max(Self::CELL, widest / Self::MOST);
+        self.size = wide.to_array().map(|w| (w * self.per) as usize + 1);
+        self.starts.clear();
+        self.starts
+            .resize(self.size.iter().product::<usize>() + 1, 0);
+        for i in 0..count {
+            if let Some(b) = of(i) {
+                self.cells(b).for_each(|c| self.starts[c] += 1);
+            }
+        }
+        let mut sum = 0;
+        for s in &mut self.starts {
+            sum += *s;
+            *s = sum;
+        }
+        self.items.clear();
+        self.items.resize(sum as usize, 0);
+        for i in (0..count).rev() {
+            if let Some(b) = of(i) {
+                for c in self.cells(b) {
+                    self.starts[c] -= 1;
+                    self.items[self.starts[c] as usize] = i as u32;
+                }
+            }
+        }
+    }
+
+    /// The first and the last cell a box touches, or those at the edge beside it.
+    fn ends(&self, (low, high): (Vec3, Vec3)) -> ([usize; 3], [usize; 3]) {
+        let [w, h, d] = self.size;
+        let cell = |p: Vec3| {
+            // below 0 it is 0
+            let [x, y, z] = ((p - self.low) * self.per).to_array().map(|v| v as usize);
+            [x.min(w - 1), y.min(h - 1), z.min(d - 1)]
+        };
+        (cell(low), cell(high))
+    }
+
+    /// The cells a box touches.
+    fn cells(&self, near: (Vec3, Vec3)) -> impl Iterator<Item = usize> + use<> {
+        let [w, h, _] = self.size;
+        let ([x, y, z], [u, v, t]) = self.ends(near);
+        (z..=t)
+            .flat_map(move |z| (y..=v).flat_map(move |y| (x..=u).map(move |x| (z * h + y) * w + x)))
+    }
+
+    /// What may touch the box; some of it more than once.
+    fn visit(&self, near: (Vec3, Vec3), mut each: impl FnMut(usize)) {
+        let [w, h, _] = self.size;
+        let ([x, y, z], [u, v, t]) = self.ends(near);
+        for z in z..=t {
+            for y in y..=v {
+                // cells side by side have their items one after the other
+                let row = (z * h + y) * w;
+                let items = self.starts[row + x] as usize..self.starts[row + u + 1] as usize;
+                self.items[items].iter().for_each(|&i| each(i as usize));
+            }
+        }
+    }
 }
 
 /// One outward normal per point, longer where the triangles around it are larger.
@@ -440,11 +575,60 @@ impl Cloth {
     /// # Panics
     /// If `palette` is not of the skeleton it was made for.
     pub fn lie(&mut self, tight: &Tight, palette: &[Xform]) {
-        skin(&tight.points, &tight.bindings, palette, &mut self.points);
-        skin(&tight.tips, &tight.bindings, palette, &mut self.normals);
-        for (tip, p) in self.normals.iter_mut().zip(&self.points) {
-            *tip -= *p;
+        core::mem::swap(&mut self.points, &mut self.before[0]);
+        core::mem::swap(&mut self.normals, &mut self.before[1]);
+        self.points.clear();
+        self.normals.clear();
+        for ((&p, &n), b) in tight.points.iter().zip(&tight.outward).zip(&tight.bindings) {
+            let moved = blended(b, palette);
+            self.points.push(moved.apply(p));
+            self.normals.push(moved.rotation.rotate(n));
         }
+        if self.joints.len() != tight.bindings.len() {
+            self.joints = tight.bindings.iter().map(Binding::most).collect();
+        }
+    }
+
+    /// Where a ball on its way from `from` to `to` touches the points of this piece, which may be
+    /// something tight ([`Cloth::lie`]); `None`: it passes.
+    pub fn stops(&self, [from, to]: [Vec3; 2], radius: f32) -> Option<Vec3> {
+        let way = to - from;
+        let square = way.length_squared();
+        let hit = |p: &Vec3| {
+            let off = *p - from;
+            let along = off.dot(way);
+            let beside = off.length_squared() - along * along / square;
+            let back = radius * radius - beside;
+            // what is behind it does not stop it
+            (back > 0.0 && along > 0.0).then(|| det::max(along - (back * square).sqrt(), 0.0))
+        };
+        let first = self.points.iter().filter_map(hit).reduce(det::min)?;
+        (first < square).then(|| from + way * (first / square))
+    }
+
+    /// The nearest place to `at` where a ball does not touch it, as good as one that is stuck
+    /// between two limbs finds it.
+    pub fn free(&self, mut at: Vec3, radius: f32) -> Vec3 {
+        for _ in 0..8 {
+            let far = |p: &Vec3| (*p - at).length_squared();
+            let near = self.points.iter().zip(&self.normals);
+            let Some((p, n)) = near.min_by(|a, b| far(a.0).total_cmp(&far(b.0))) else {
+                break;
+            };
+            let off = at - *p;
+            let len = off.length();
+            if len >= radius {
+                break;
+            }
+            // from inside the way out is along the skin's own direction
+            let out = if off.dot(*n) > 0.0 && len > 1e-6 {
+                off * (1.0 / len)
+            } else {
+                *n
+            };
+            at = *p + out * (radius * 1.001);
+        }
+        at
     }
 
     /// Moves the piece on by `dt` seconds on a body in `palette` (of [`Skeleton::palette`],
@@ -487,10 +671,13 @@ impl Cloth {
             let frame = palette[usize::from(c.joint)].then(skeleton.rest(c.joint));
             *e = [e[1], [frame.apply(c.a), frame.apply(c.b)]];
         }
+        self.before[0].clone_from(&self.points);
+        self.before[1].clone_from(&self.normals);
         let lost = self.points.iter().any(|p| !p.length_squared().is_finite());
         let jumped = |(a, b): (&Vec3, &Vec3)| (*b - *a).length_squared() > JUMP * JUMP;
         let [before, now] = &self.targets;
-        if lost || self.points.len() != now.len() || before.iter().zip(now).any(jumped) {
+        let anew = lost || self.points.len() != now.len() || before.iter().zip(now).any(jumped);
+        if anew {
             let now = now.clone();
             self.points.clone_from(&now);
             self.targets[0] = now;
@@ -501,13 +688,18 @@ impl Cloth {
         let dt = dt.clamp(0.0, LONGEST);
         let steps = (dt / g.step).ceil();
         if steps > 0.0 {
+            self.look_below(g, below, !anew);
             let wind = around.wind - self.carry(g) * (1.0 / dt);
             self.blow(g, around.gravity, wind, dt);
             self.look(g);
             self.look_within(g);
-            self.look_below(g, below);
             for k in 0..steps as u32 {
                 self.substep(g, dt / steps, 1.0 / steps, (k + 1) as f32 / steps, around);
+            }
+            // by now it meets them elsewhere
+            self.look_below(g, below, false);
+            for _ in 0..PARTED {
+                self.part(g, 1.0);
             }
         }
         normals(&self.points, &g.corners, &mut self.normals);
@@ -540,6 +732,10 @@ impl Cloth {
             .iter_mut()
             .for_each(|e| e[0].iter_mut().for_each(go));
         self.speeds.iter_mut().for_each(|s| *s = turn.rotate(*s));
+        for m in &mut self.over {
+            go(&mut m.at[0]);
+            m.n[0] = turn.rotate(m.n[0]);
+        }
         way
     }
 
@@ -633,31 +829,161 @@ impl Cloth {
         (up.abs() < deep && beside < BESIDE * BESIDE).then_some((at, n))
     }
 
-    /// Collects which points lie over another piece, and where.
-    fn look_below(&mut self, g: &Garment, below: &[Self]) {
+    /// Collects where the piece may meet others it is worn over: its points with their surface,
+    /// and their points with its triangles, for skin is finer than cloth and comes through in
+    /// the middle of a triangle first. Each pair is parted by a plane, after Chen et al.,
+    /// "Divide and Truncate", 2026; there both sides stop before it, here the body goes its
+    /// way and the cloth has to give.
+    ///
+    /// With `before` both are seen as the last frame left them, apart: the side something is on
+    /// then is the one it stays on, however far a limb goes until the next picture.
+    fn look_below(&mut self, g: &Garment, below: &[Self], before: bool) {
         self.over.clear();
+        if below.is_empty() {
+            return;
+        }
+        normals(&self.points, &g.corners, &mut self.normals);
+        let reach = NEAR[usize::from(!before)];
+        let far = Vec3::new(reach, reach, reach);
+        let around = |low: Vec3, high: Vec3| (low - far, high + far);
+        let (low, high) = bounds(self.points.iter().copied());
+        let room = around(low, high);
+        let triangles = g.corners.as_chunks::<3>().0;
+        let corners = |t: usize| triangles[t].map(|i| self.points[i as usize]);
+        self.cloth_grid.fill(room, triangles.len(), |t| {
+            Some(bounds(corners(t).into_iter()))
+        });
+        self.planes.clear();
+        self.planes.extend((0..triangles.len()).map(|t| {
+            let [a, b, c] = corners(t);
+            [a, b - a, c - a, (c - a).cross(b - a)]
+        }));
         for other in below {
-            self.heights.clear();
-            let heights = (0..).zip(&other.points).map(|(i, p)| (p.y, i));
-            self.heights.extend(heights);
-            self.heights.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+            let known = before && other.before[0].len() == other.points.len();
+            let [then, facing_then] = if known {
+                [&other.before[0], &other.before[1]]
+            } else {
+                [&other.points, &other.normals]
+            };
+            let outer = |k: usize| other.joints.get(k).is_some_and(|j| g.outer.contains(j));
+            let inside = |p: Vec3| {
+                let (a, b) = (p - room.0, room.1 - p);
+                det::min(det::min(a.x, a.y), a.z) > 0.0 && det::min(det::min(b.x, b.y), b.z) > 0.0
+            };
+            self.grid.fill(room, other.points.len(), |k| {
+                let p = then[k];
+                inside(p).then_some((p, p))
+            });
             for (i, &p) in self.points.iter().enumerate() {
                 if g.freedom[i] <= 0.0 {
                     continue;
                 }
-                let first = self.heights.partition_point(|h| h.0 < p.y - SUNK);
-                let near = self.heights[first..].iter();
-                let near = near.take_while(|h| h.0 < p.y + SUNK).map(|h| {
-                    let far = (other.points[h.1 as usize] - p).length_squared();
-                    (far, h.1 as usize)
+                let mut best = (f32::INFINITY, 0);
+                self.grid.visit(around(p, p), |k| {
+                    let far = (then[k] - p).length_squared();
+                    // arms lie on it with the side that looks at it
+                    let looks = || facing_then[k].dot(self.normals[i]) < 0.0;
+                    if far < best.0 && (!outer(k) || looks()) {
+                        best = (far, k);
+                    }
                 });
-                let Some((_, at)) = near.min_by(|a, b| a.0.total_cmp(&b.0)) else {
+                let (far, k) = best;
+                if far == f32::INFINITY {
                     continue;
-                };
-                let (at, n) = (other.points[at], other.normals[at]);
+                }
+                let (at, n) = (then[k], facing_then[k]);
                 let up = (p - at).dot(n);
-                if up.abs() < SUNK && (p - at - n * up).length_squared() < BESIDE * BESIDE {
-                    self.over.push((i as u32, at, n));
+                let off = far.sqrt();
+                // over it by the skin itself, from beside straight towards it
+                let flat = far - up * up < FLAT * FLAT;
+                let way = if flat || up <= 0.0 {
+                    n
+                } else {
+                    (p - at) * (1.0 / off)
+                };
+                if off < reach && (up > 0.0 || (flat && -up < SUNK)) {
+                    let turned = arc(n, other.normals[k]).rotate(way);
+                    self.over.push(Meeting {
+                        points: [i as u32; 3],
+                        weights: [1.0, 0.0, 0.0],
+                        at: [at, other.points[k]],
+                        n: [way, turned],
+                        gap: g.fabric.thickness,
+                        outer: outer(k),
+                    });
+                }
+            }
+            for (k, (&q, &n)) in then.iter().zip(facing_then).enumerate() {
+                if !inside(q) {
+                    continue;
+                }
+                let gap = g.fabric.thickness * 0.5;
+                let is_outer = outer(k);
+                let deepest = THROUGH[usize::from(is_outer)];
+                let ahead = if before { SUNK } else { 2.0 * gap };
+                let (from, to) = (q - n * deepest, q + n * ahead);
+                let mut best = (f32::INFINITY, [0.0; 3], 0);
+                self.cloth_grid.visit(bounds([from, to].into_iter()), |t| {
+                    let [a, ab, ac, across] = self.planes[t];
+                    let (off, slope) = (q - a, across.dot(n));
+                    if (slope > 0.0) == is_outer {
+                        return;
+                    }
+                    let per = 1.0 / slope;
+                    let up = -off.dot(across) * per;
+                    if up <= -deepest || up >= ahead || up.abs() >= best.0 {
+                        return;
+                    }
+                    // Möller and Trumbore 1997, along the normal
+                    let (u, v) = (off.dot(n.cross(ac)) * per, n.dot(off.cross(ab)) * per);
+                    if u >= 0.0 && v >= 0.0 && u + v <= 1.0 {
+                        best = (up.abs(), [1.0 - u - v, u, v], t);
+                    }
+                });
+                if best.0 < f32::INFINITY {
+                    self.over.push(Meeting {
+                        points: triangles[best.2],
+                        weights: best.1,
+                        at: [q, other.points[k]],
+                        n: [n, other.normals[k]],
+                        gap,
+                        outer: is_outer,
+                    });
+                }
+            }
+        }
+    }
+
+    /// Brings the piece back over what it is worn over, as that lies `t` of the way through the
+    /// frame.
+    fn part(&mut self, g: &Garment, t: f32) {
+        // the outer ones first: where an arm and a leg meet, the leg has the last word
+        for outer in [true, false] {
+            for m in self.over.iter().filter(|m| m.outer == outer) {
+                let points = m.points.map(|i| i as usize);
+                let (mut at, mut give) = (Vec3::default(), 0.0);
+                for (i, w) in points.into_iter().zip(m.weights) {
+                    at += self.points[i] * w;
+                    if g.freedom[i] > 0.0 {
+                        give += w * w;
+                    }
+                }
+                let n = mix(m.n, t);
+                let off = at - mix(m.at, t);
+                let deep = m.gap - off.dot(n);
+                if deep <= 0.0 || give <= 0.0 || off.length_squared() > LOST * LOST {
+                    continue;
+                }
+                for (i, w) in points.into_iter().zip(m.weights) {
+                    if g.freedom[i] <= 0.0 || w == 0.0 {
+                        continue;
+                    }
+                    let deep = det::min(deep * w / give, MOST);
+                    let (p, old) = (&mut self.points[i], &mut self.old[i]);
+                    // put back, not thrown off: it only takes the speed towards the piece below
+                    let speed = (*p - *old).dot(n);
+                    *old += n * det::min(deep, det::max(deep + speed, 0.0));
+                    *p += n * deep;
                 }
             }
         }
@@ -784,16 +1110,20 @@ impl Cloth {
                 at + off
             };
         }
-        for &(i, at, n) in &self.over {
-            let (p, old) = (&mut self.points[i as usize], &mut self.old[i as usize]);
-            let deep = g.fabric.thickness - (*p - at).dot(n);
-            if deep > 0.0 {
-                // put back, not thrown off: it only takes the speed towards the piece below
-                let speed = (*p - *old).dot(n);
-                *old += n * det::min(deep, det::max(deep + speed, 0.0));
-                *p += n * deep;
+        for ball in around.balls {
+            let (at, gap) = (mix(ball.at, t), ball.radius + 0.5 * g.fabric.thickness);
+            let way = (ball.at[1] - ball.at[0]) * share;
+            for ((p, old), free) in self.points.iter_mut().zip(&self.old).zip(&g.freedom) {
+                let off = *p - at;
+                let far = off.length();
+                if *free > 0.0 && far < gap && far > 1e-6 {
+                    let (n, deep) = (off * (1.0 / far), gap - far);
+                    let out = *p + n * deep;
+                    *p = out - held(out - *old - way, n, g.fabric.friction * deep);
+                }
             }
         }
+        self.part(g, t);
         let gap = g.fabric.thickness * 0.5;
         let floor = around.floor + gap;
         for (((s, p), old), free) in self

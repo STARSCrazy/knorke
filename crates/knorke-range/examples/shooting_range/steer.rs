@@ -23,6 +23,10 @@ const BESIDE: [f32; 2] = [0.5, 1.35];
 pub(crate) const THROW: f32 = 0.35;
 /// How far away it is when it looks at the face, and how high that is above the head's joint.
 const NEAR: [f32; 2] = [0.85, 0.06];
+/// How far away it is with a ball to press into the clothes, how high it looks, and how far
+/// from the middle of the picture the ball gets before the camera turns with it.
+const POKES: [f32; 2] = [2.1, 0.95];
+const EDGE: Vec2 = Vec2::new(0.4, 0.42);
 /// Speed of the air from a blast at its start.
 const GUST: f32 = 30.0;
 
@@ -56,6 +60,9 @@ pub(crate) struct Steer {
     height: f32,
     /// Looks at the face from near by.
     pub(crate) near: bool,
+    /// Where in the picture the mouse holds a ball to press into the clothes, as the tangents
+    /// of the angles from its middle, to the right and up.
+    pub(crate) poke: Option<Vec2>,
     /// Looks past its right shoulder, for aiming.
     pub(crate) beside: bool,
     /// What it holds: the middle and half the width.
@@ -93,6 +100,7 @@ impl Steer {
             pitch: -0.12,
             height: 0.0,
             near: false,
+            poke: None,
             beside: false,
             holds: None,
             grip: (0.0, [Vec3::default(); 2]),
@@ -108,8 +116,13 @@ impl Steer {
         }
     }
 
-    /// Turns the camera to the right and up.
-    pub(crate) fn turn(&mut self, right: f32, up: f32) {
+    /// Turns the camera to the right and up, or moves the ball.
+    pub(crate) fn turn(&mut self, mut right: f32, mut up: f32) {
+        if let Some(at) = &mut self.poke {
+            let to = *at + Vec2::new(right, up);
+            *at = Vec2::new(to.x.clamp(-EDGE.x, EDGE.x), to.y.clamp(-EDGE.y, EDGE.y));
+            (right, up) = (to.x - at.x, to.y - at.y);
+        }
         self.yaw += right;
         self.pitch = (self.pitch + up).clamp(-1.2, 0.5);
     }
@@ -125,6 +138,17 @@ impl Steer {
         let (sy, cy) = det::sin_cos(self.yaw);
         let (sp, cp) = det::sin_cos(self.pitch);
         play.aim(camera.position, Vec3::new(sy * cp, sp, -cy * cp))
+    }
+
+    /// Where the ball of `poke` comes from and its way.
+    pub(crate) fn ray(&self, camera: &Camera) -> Option<[Vec3; 2]> {
+        let at = self.poke?;
+        let (sy, cy) = det::sin_cos(self.yaw);
+        let (sp, cp) = det::sin_cos(self.pitch);
+        let ahead = Vec3::new(sy * cp, sp, -cy * cp);
+        let right = Vec3::new(cy, 0.0, sy);
+        let way = ahead + right * at.x + right.cross(ahead) * at.y;
+        Some([camera.position, way.normalized()])
     }
 
     /// `ahead` and `right` as the camera sees them, as a direction in the yard.
@@ -160,6 +184,9 @@ impl Steer {
         let ahead = Vec3::new(sy * cp, sp, -cy * cp);
         let (middle, back) = match head.filter(|_| self.near) {
             Some(head) => (head + UP * NEAR[1], NEAR[0]),
+            None if self.poke.is_some() => {
+                (Vec3::new(pos.x, self.height + POKES[1], pos.z), POKES[0])
+            }
             None if self.beside => {
                 let side = Vec3::new(cy, 0.0, sy) * BESIDE[0];
                 let middle = Vec3::new(pos.x, self.height + BESIDE[1], pos.z);
@@ -178,7 +205,7 @@ impl Steer {
             stance: stance([a, b], place, alpha),
             mood: mood(b),
             reach: self.reach(b, place, seconds),
-            aims: self.beside && !self.near,
+            aims: self.beside && !self.near && self.poke.is_none(),
             limp: b.limp().map(|hold| Limp {
                 push: push(b),
                 hold,
