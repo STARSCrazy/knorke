@@ -75,7 +75,7 @@ Abgestimmt mit Figure (2026-12-22), Wunsch von Manuel: Kleidung passt dicken, sc
 | `pinned` | nur `lose`: angenähte Punkte, Nummern wie in der GLB |
 | `fabric` | nur `lose`, jedes Feld darf fehlen; Vorgaben wie im Beispiel. `soft` 0 Brett … 1 Seide; `damping` wie schnell es zur Ruhe kommt; `air` Wind; `friction` Haftung am Körper; `thickness` Abstand in Metern |
 | `heel`, `sole`, `heavy` | nur Slot `fuesse`, fehlt = 0, siehe [Schuhe und Gang](#schuhe-und-gang) |
-| `support` | wie fest das Stück die Brust hält, 0 gar nicht bis 1 Sport-BH; fehlt = 0. Es gilt der größte Wert aller Stücke und des gewählten BHs. Vorschlag von Knorke, mit Figure noch nicht abgestimmt |
+| `support` | wie fest das Stück die Brust hält, 0 gar nicht bis 1 Sport-BH; fehlt = 0. Es gilt der größte Wert aller Stücke und des gewählten BHs. abgestimmt mit Figure (2026-12-23) |
 | `chains` | Gelenkreihen, die schwingen, von der Wurzel zur Spitze. Nachbarn stehen nebeneinander |
 
 ## Bewegungen
