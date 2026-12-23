@@ -108,6 +108,10 @@ nutzt fallende Flüsse. Überdeckte, gefüllte Passagen geben die Druckhöhe
 benachbarter Wassersäulen weiter. Körper reduzieren den freien Zellraum
 über Stichproben ihrer Kollisionsform und verdrängen Wasser in verfügbare
 Nachbarzellen. Der Solver verwendet lokale Strömung für die Gegenkraft.
+Weil in den Zellen des Körpers selbst kein Wasser mehr steht, zählt für den
+Auftrieb der Füllstand direkt neben ihm; der Widerstand wächst mit dem
+Quadrat der Geschwindigkeit (beides seit 2026-12-23, vorher sanken leichte
+Körper auf den Boden).
 In der Becherwand folgt die gezeichnete Oberfläche dem simulierten
 Füllgrad. Die Rechenmethode bleibt eine begrenzte Voxel-Näherung ohne
 globalen Druckprojektionssolver.

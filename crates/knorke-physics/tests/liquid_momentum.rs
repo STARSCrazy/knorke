@@ -1,9 +1,9 @@
 //! Momentum transport, liquid jets and rigid-body displacement.
 
-use knorke_math::{At, GridFrame3, IVec3, Vec3, Voxel};
+use knorke_math::{At, GridFrame3, IVec3, Vec3, Voxel, det};
 use knorke_observe::NoProbe;
 use knorke_physics::liquid::{BodyFilm, JetPulse, Liquid, Material, Nozzle, Options};
-use knorke_physics::{BodyDesc, D3, Shape3, World};
+use knorke_physics::{BodyDesc, D3, Settings, Shape3, World};
 use knorke_replay::{RecordOptions, Recorder, ReplayHeader, Simulation, seek, verify};
 use knorke_types::{EventQueue, Reader, Seed, Serial, SnapshotBuf, SnapshotError, Tick, restore};
 
@@ -275,6 +275,52 @@ fn falling_body_displaces_water_and_sheds_airborne_spray() {
     );
     assert!(!water.parcels().is_empty());
     assert!((water.volume() - before).abs() < 1e-5);
+}
+
+#[test]
+fn a_light_body_floats_in_the_water_it_displaces() {
+    let size = [10, 10, 5];
+    let edge = 0.2;
+    let frame = GridFrame3::cube(Vec3::ZERO, edge);
+    let options = Options::default();
+    let mut liquid = Liquid::new(frame, size, &[false; 500][..], Material::WATER, options)
+        .unwrap()
+        .with_inertial_flow();
+    for (z, full) in [(0, 1.0), (1, 1.0), (2, 0.5)] {
+        for i in 0..100 {
+            let cell = At::new(IVec3::new(i % 10, i / 10, z));
+            liquid.pour(cell, full * edge * edge * edge).unwrap();
+        }
+    }
+    let mut world = World::<D3>::new(Settings::new(Vec3::new(0.0, 0.0, -9.81)));
+    for (at, half) in [
+        (Vec3::new(1.0, 1.0, -0.5), Vec3::new(2.0, 2.0, 0.5)),
+        (Vec3::new(-0.5, 1.0, 1.0), Vec3::new(0.5, 2.0, 1.0)),
+        (Vec3::new(2.5, 1.0, 1.0), Vec3::new(0.5, 2.0, 1.0)),
+        (Vec3::new(1.0, -0.5, 1.0), Vec3::new(2.0, 0.5, 1.0)),
+        (Vec3::new(1.0, 2.5, 1.0), Vec3::new(2.0, 0.5, 1.0)),
+    ] {
+        let side = BodyDesc::fixed(Shape3::cuboid(half)).at(at);
+        world.insert(&side).unwrap();
+    }
+    let light = Shape3::cuboid(Vec3::new(0.25, 0.25, 0.2));
+    let light = BodyDesc::dynamic(light)
+        .at(Vec3::new(1.0, 1.0, 0.25))
+        .material(280.0, 0.5, 0.0);
+    let light = world.insert(&light).unwrap();
+    let mut events = EventQueue::new();
+    let (mut lowest, mut highest) = (f32::MAX, 0.0_f32);
+    for tick in 0..600 {
+        world
+            .step_with_liquid(&mut liquid, Tick(tick), &Serial, &mut NoProbe, &mut events)
+            .unwrap();
+        if tick > 300 {
+            let z = world.body(light).unwrap().position().z;
+            (lowest, highest) = (det::min(lowest, z), det::max(highest, z));
+        }
+    }
+    println!("its middle stays between {lowest} and {highest}");
+    assert!(lowest > 0.45 && highest < 0.95, "{lowest} {highest}");
 }
 
 #[test]

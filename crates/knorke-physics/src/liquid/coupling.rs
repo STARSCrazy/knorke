@@ -55,21 +55,44 @@ impl Coupled for Liquid {
         let bounds = body.shape().bounds(body.position(), body.rotation());
         let centre = (bounds.min + bounds.max) * 0.5;
         let offset = (bounds.max - bounds.min) * 0.25;
+        // A body that displaces has pushed the liquid out of its own cells: what stands
+        // beside it at the same height carries it.
+        let beside = self
+            .displaces()
+            .then(|| offset * 2.0 + Vec3::splat(self.cell_edge()));
         let mut wet = 0;
         for x in [-offset.x, offset.x] {
             for y in [-offset.y, offset.y] {
-                for z in [-offset.z, offset.z] {
-                    wet += u8::from(self.contains_raw(centre + Vec3::new(x, y, z)));
+                // four heights: with fewer a floating body never comes to rest
+                for z in [-1.5, -0.5, 0.5, 1.5].map(|k| k * offset.z) {
+                    let at = |x, y| self.contains_raw(centre + Vec3::new(x, y, z));
+                    let around = |out: Vec3| at(out.x.copysign(x), y) || at(x, out.y.copysign(y));
+                    wet += u8::from(at(x, y) || beside.is_some_and(around));
                 }
             }
         }
-        let immersed = f32::from(wet) * 0.125;
+        let immersed = f32::from(wet) * 0.0625;
         let volume = body.shape().mass(1.0).0 * immersed;
         let material = self.material();
         let drag = if self.viscosity_enabled() && wet != 0 {
             let viscosity = material.viscosity / material.density;
             let strength = body.mass() * (dt * immersed * (1.0 + viscosity)).clamp(0.0, 1.0);
-            (self.velocity_raw(body.position()) - body.linear_velocity()) * strength
+            let flow = self.velocity_raw(body.position()) - body.linear_velocity();
+            // Pushing through the liquid costs with the square of the speed: without it
+            // a light body shoots out of the water again and again.
+            let span = bounds.max - bounds.min;
+            let push = |flow: f32, span: f32| {
+                let mass = 0.5 * material.density * volume / span * flow.abs() * dt;
+                flow * det::min(
+                    strength + body.mass() * mass / (body.mass() + mass),
+                    body.mass(),
+                )
+            };
+            Vec3::new(
+                push(flow.x, span.x),
+                push(flow.y, span.y),
+                push(flow.z, span.z),
+            )
         } else {
             Vec3::ZERO
         };

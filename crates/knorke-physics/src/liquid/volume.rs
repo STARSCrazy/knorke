@@ -141,6 +141,11 @@ impl Liquid {
         }
     }
 
+    /// Whether bodies push liquid out of their cells.
+    pub(super) fn displaces(&self) -> bool {
+        self.momentum.is_some()
+    }
+
     pub(super) fn viscosity_enabled(&self) -> bool {
         self.options.viscosity
     }
