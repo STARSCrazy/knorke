@@ -41,6 +41,13 @@ pub enum Finish {
     /// An eyeball: the texture shows the iris in its middle, 0.24 of its width in radius. A clear
     /// wet cornea stands out before it, and the white grows darker towards the lids.
     Eye = 3,
+    /// Cloth with bands that send light back to where it came from, as on a safety vest: they
+    /// flare up for the one who holds the lamp. A texel's alpha says how much of it is band, from
+    /// one half (cloth) to 1.
+    Reflector = 4,
+    /// Cloth with bands that shine by themselves, in the texture's colour; alpha as with
+    /// [`Finish::Reflector`]. They light nothing around them: that takes a light of its own.
+    Glow = 5,
 }
 
 /// Textures by id (`i32`, as the draw calls take them; negative = none).

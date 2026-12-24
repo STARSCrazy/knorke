@@ -4,7 +4,8 @@
 use std::collections::BTreeMap;
 
 use knorke_assets::{Folder, Mesh, MeshPart, Relief, Surface};
-use knorke_math::{LinearRgba, Srgba8, Vec3, Vec3Ext, det};
+use knorke_math::{LUMA_709, LinearRgba, Srgba8, Vec2, Vec3, Vec3Ext, det};
+use knorke_scene3d::textures::{Finish, Surface as Finished};
 use knorke_types::Diagnostic;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -22,8 +23,8 @@ const BRIEFS: f32 = 0.24;
 /// How bright the brows are beside the hair.
 const BROWS: f32 = 0.45;
 
-/// What the figure can put on, below `figur/`.
-const OUTFITS: [&[&str]; 4] = [
+/// What the figure can put on, below `figur/`; after a `#` one of [`STYLES`].
+const OUTFITS: [&[&str]; 6] = [
     &[
         "kleidung/t_shirt",
         "kleidung/rock_lose",
@@ -49,7 +50,145 @@ const OUTFITS: [&[&str]; 4] = [
         "kleidung/bikerstiefel",
         "haare/schulterlange_wellen",
     ],
+    &[
+        "kleidung/t_shirt#warnweste",
+        "kleidung/cargohose#reflexstreifen",
+        "kleidung/turnschuhe_weiss",
+        "haare/schulterlange_wellen",
+    ],
+    &[
+        "kleidung/t_shirt#leuchtlinien",
+        "kleidung/enge_hose#glanz",
+        "kleidung/bikerstiefel",
+        "haare/schulterlange_wellen",
+    ],
 ];
+
+/// Another look for a piece: what is painted on it and how it takes the light.
+struct Style {
+    name: &'static str,
+    /// Dyes the cloth: its brightness stays, with it the folds and seams.
+    dye: Option<Srgba8>,
+    /// Bands around the body: how far to the side they reach from and to, from which height to
+    /// which.
+    bands: &'static [[f32; 4]],
+    band: Srgba8,
+    finish: Finish,
+    roughness: f32,
+}
+
+const CYAN: Srgba8 = Srgba8::rgb(0x20, 0xe0, 0xff);
+const SILVER: Srgba8 = Srgba8::rgb(0xa8, 0xac, 0xb0);
+/// Farther to the side than any part of the figure.
+const ALL: f32 = 9.0;
+
+const STYLES: [Style; 4] = [
+    Style {
+        name: "warnweste",
+        dye: Some(Srgba8::rgb(0xd8, 0xf0, 0x10)),
+        bands: &[
+            [0.0, ALL, 1.08, 1.13],
+            [0.0, ALL, 1.20, 1.25],
+            [0.075, 0.115, 1.25, ALL],
+        ],
+        band: SILVER,
+        finish: Finish::Reflector,
+        roughness: 0.6,
+    },
+    Style {
+        name: "reflexstreifen",
+        dye: None,
+        bands: &[[0.0, ALL, 0.27, 0.32], [0.0, ALL, 0.38, 0.43]],
+        band: SILVER,
+        finish: Finish::Reflector,
+        roughness: 0.8,
+    },
+    Style {
+        name: "leuchtlinien",
+        dye: Some(Srgba8::rgb(0x18, 0x18, 0x20)),
+        bands: &[
+            [0.0, ALL, 1.06, 1.075],
+            [0.085, 0.097, 1.06, ALL],
+            [0.0, 0.085, 1.19, 1.20],
+        ],
+        band: CYAN,
+        finish: Finish::Glow,
+        roughness: 0.5,
+    },
+    Style {
+        name: "glanz",
+        dye: None,
+        bands: &[],
+        band: SILVER,
+        finish: Finish::Plain,
+        roughness: 0.18,
+    },
+];
+
+/// Dyes and paints `part` as `style` says. With bands the alpha of what is no hole tells cloth
+/// (one half) from band (1), as [`Finish::Reflector`] and [`Finish::Glow`] read it.
+fn paint(part: &mut MeshPart, style: &Style) {
+    let Surface::Texture { uv, image } = &mut part.surface else {
+        return;
+    };
+    let texels = image.rgba.as_chunks_mut::<4>().0;
+    for texel in texels.iter_mut() {
+        let [r, g, b, a] = *texel;
+        if let Some(dye) = style.dye {
+            let (c, dye) = (Srgba8::rgb(r, g, b).to_linear(), dye.to_linear());
+            let light = LUMA_709[0] * c.r + LUMA_709[1] * c.g + LUMA_709[2] * c.b;
+            let c = LinearRgba::new(light * dye.r, light * dye.g, light * dye.b, 1.0).to_srgba8();
+            texel[..3].copy_from_slice(&[c.r, c.g, c.b]);
+        }
+        if !style.bands.is_empty() && a >= 128 {
+            texel[3] = 128;
+        }
+    }
+    let (w, h) = (image.width as i32, image.height as i32);
+    for t in part.indices.as_chunks::<3>().0 {
+        let [a, b, c] = t.map(|i| {
+            let [u, v] = uv[i as usize];
+            Vec2::new(u * w as f32 - 0.5, v * h as f32 - 0.5)
+        });
+        let at = t.map(|i| Vec3::from(part.positions[i as usize]));
+        let (ab, ac) = (b - a, c - a);
+        let area = ab.x * ac.y - ab.y * ac.x;
+        if area == 0.0 {
+            continue;
+        }
+        let span = |f: fn(Vec2) -> f32| {
+            let (lo, hi) = (
+                det::min(f(a), det::min(f(b), f(c))),
+                det::max(f(a), det::max(f(b), f(c))),
+            );
+            lo.floor() as i32 - 1..=hi.ceil() as i32 + 1
+        };
+        // a texel beyond the edge too, or the seam shows as a gap
+        let over =
+            1.5 * det::max(ab.length(), det::max(ac.length(), (c - b).length())) / area.abs();
+        for y in span(|p| p.y) {
+            for x in span(|p| p.x) {
+                let p = Vec2::new(x as f32, y as f32) - a;
+                let v = (p.x * ac.y - p.y * ac.x) / area;
+                let w2 = (ab.x * p.y - ab.y * p.x) / area;
+                if v < -over || w2 < -over || v + w2 > 1.0 + over {
+                    continue;
+                }
+                let on = at[0] + (at[1] - at[0]) * v + (at[2] - at[0]) * w2;
+                let hit = |&[x0, x1, y0, y1]: &[f32; 4]| {
+                    (x0..x1).contains(&on.x.abs()) && (y0..y1).contains(&on.y)
+                };
+                if style.bands.iter().any(hit) {
+                    let k = y.rem_euclid(h) * w + x.rem_euclid(w);
+                    let texel = &mut texels[k as usize];
+                    if texel[3] >= 128 {
+                        *texel = [style.band.r, style.band.g, style.band.b, 255];
+                    }
+                }
+            }
+        }
+    }
+}
 
 /// The body a piece was made for.
 #[derive(Deserialize)]
@@ -114,7 +253,8 @@ fn expect(id: &str, format: &str, known: &str) -> Result<(), String> {
 /// The outfits the asset folder has every piece of; none without a figure in parts.
 pub fn outfits(assets: &Folder) -> Vec<&'static [&'static str]> {
     let there = |id: &str| assets.bytes(id, "json").is_ok();
-    let whole = |o: &&[&str]| o.iter().all(|piece| there(&format!("figur/{piece}")));
+    let file = |piece: &str| piece.split('#').next().map(|p| format!("figur/{p}"));
+    let whole = |o: &&[&str]| o.iter().all(|piece| file(piece).is_some_and(|f| there(&f)));
     let outfits = OUTFITS.into_iter().filter(whole);
     outfits.filter(|_| there(BODY)).collect()
 }
@@ -208,6 +348,16 @@ fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
     // the tight pieces with their layer
     let mut tight: Vec<(f32, usize)> = Vec::new();
     for name in pieces {
+        let (name, style) = match name.split_once('#') {
+            Some((name, style)) => {
+                let known = STYLES.iter().find(|s| s.name == style);
+                (
+                    name,
+                    Some(known.ok_or_else(|| format!("no style `{style}`"))?),
+                )
+            }
+            None => (*name, None),
+        };
         let id = format!("figur/{name}");
         let piece: Piece = notes(assets, &id)?;
         expect(&id, &piece.format, "knorke-stueck/1")?;
@@ -282,6 +432,18 @@ fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
             }
             if known.is_none() {
                 tight.push((piece.layer, whole.parts.len()));
+            }
+            if let Some(style) = style {
+                paint(&mut part, style);
+                let finish = Finished {
+                    roughness: style.roughness,
+                    metallic: 0.0,
+                    finish: style.finish,
+                };
+                out.finishes.insert(part.name.clone(), finish);
+                if style.finish == Finish::Glow {
+                    out.glow = Some(style.band);
+                }
             }
             layers.push(piece.layer);
             whole.parts.push(part);
@@ -408,5 +570,63 @@ mod tests {
         dye_brows(&mut parts);
         let [r, g, b, a] = colour(&parts);
         assert!(r > g && g > b && r < 120 && a == 90, "{r} {g} {b} {a}");
+    }
+
+    /// A square upright in the figure's space, 1 wide and 2 high, dyed and with one band across.
+    #[test]
+    fn a_style_paints_bands_at_their_height_and_dyes_the_rest() {
+        let (w, h) = (4, 16);
+        let mut rgba = [200, 200, 200, 255].repeat(w * h);
+        rgba[3] = 0; // a hole
+        let mut part = MeshPart {
+            name: "T-Shirt".into(),
+            positions: vec![
+                [-0.5, 2.0, 0.0],
+                [0.5, 2.0, 0.0],
+                [0.5, 0.0, 0.0],
+                [-0.5, 0.0, 0.0],
+            ],
+            normals: None,
+            indices: vec![0, 1, 2, 0, 2, 3],
+            surface: Surface::Texture {
+                uv: vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+                image: Image {
+                    width: w as u32,
+                    height: h as u32,
+                    rgba,
+                },
+            },
+            base_color: [1.0; 4],
+            anim: None,
+            relief: None,
+            skin: None,
+            shapes: Vec::new(),
+        };
+        let style = Style {
+            name: "",
+            dye: Some(Srgba8::rgb(255, 0, 0)),
+            bands: &[[0.0, ALL, 1.0, 1.5]],
+            band: CYAN,
+            finish: Finish::Glow,
+            roughness: 0.5,
+        };
+        paint(&mut part, &style);
+        let Surface::Texture { image, .. } = &part.surface else {
+            unreachable!()
+        };
+        let texels = image.rgba.as_chunks::<4>().0;
+        assert_eq!(texels[0][3], 0, "a hole stays one");
+        for (k, t) in texels.iter().enumerate().skip(1) {
+            // the rows from the top: 2 - (row + 1/2) / 8 high
+            let high = 2.0 - (k / w) as f32 / 8.0 - 1.0 / 16.0;
+            if (1.0..1.5).contains(&high) {
+                assert_eq!(*t, [CYAN.r, CYAN.g, CYAN.b, 255], "{high}");
+            } else {
+                assert!(
+                    t[0].abs_diff(200) < 2 && t[1] == 0 && t[3] == 128,
+                    "{high}: {t:?}"
+                );
+            }
+        }
     }
 }

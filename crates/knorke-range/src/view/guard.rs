@@ -253,6 +253,7 @@ pub(super) fn model() -> Model {
         chains: Vec::new(),
         softs: Vec::new(),
         support: 0.0,
+        glow: None,
         capsules: Vec::new(),
         look: None,
         limbs: None,

@@ -6,7 +6,8 @@ use std::collections::BTreeMap;
 
 use knorke_animation::{Binding, Capsule, Chain, Fabric, Joint, Xform};
 use knorke_assets::Mesh;
-use knorke_math::{Quat, Vec3, Vec3Ext, det};
+use knorke_math::{Quat, Srgba8, Vec3, Vec3Ext, det};
+use knorke_scene3d::textures::Surface as Finished;
 use knorke_scene3d::{Texture, Vertex};
 use knorke_types::Diagnostic;
 
@@ -591,6 +592,12 @@ pub struct Notes {
     /// See [`Model::support`].
     #[serde(skip)]
     pub support: f32,
+    /// Per part how it takes the light, where that is not matte.
+    #[serde(skip)]
+    pub finishes: BTreeMap<String, Finished>,
+    /// See [`Model::glow`].
+    #[serde(skip)]
+    pub glow: Option<Srgba8>,
 }
 
 impl Notes {
@@ -626,12 +633,16 @@ pub fn wear(model: &mut Model, mesh: &Mesh, notes: &Notes) -> Result<(), Diagnos
 fn hang(model: &mut Model, mesh: &Mesh, notes: &Notes) -> Result<(), String> {
     let t = Tailor::new(model, mesh)?;
     model.support = notes.support;
+    model.glow = notes.glow;
     model.capsules = if notes.capsules.is_empty() {
         t.capsules()?
     } else {
         notes.capsules.clone()
     };
     for (part, from) in model.parts.iter_mut().zip(&mesh.parts) {
+        if let Some(finish) = notes.finishes.get(&from.name) {
+            part.surface = Some(*finish);
+        }
         let is_skirt = from.name == "Rock";
         if !is_skirt && from.name != "Umhang" {
             continue;

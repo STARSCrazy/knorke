@@ -11,7 +11,7 @@ use knorke_animation::{
     Binding, Capsule, Chain, Clip, Fabric, Form, Joint, Key, Limbs, Look, Soft, Track, Xform,
 };
 use knorke_assets::{Mesh, MeshShape, Relief, Rig, RigClip, RigJoint, RigKey, RigTrack, Surface};
-use knorke_math::{LinearRgba, Vec3, Vec3Ext, det};
+use knorke_math::{LinearRgba, Srgba8, Vec3, Vec3Ext, det};
 use knorke_scene3d::textures::{Finish, Surface as Finished};
 use knorke_scene3d::{Texture, Vertex};
 use knorke_types::{Diagnostic, splitmix64, unit_f32};
@@ -49,6 +49,8 @@ pub struct Model {
     pub softs: Vec<Soft>,
     /// How much its clothes hold them, whatever [`Bra`](crate::body::Bra) is below: 0 to 1.
     pub support: f32,
+    /// The light its clothes throw around it; `None`: they do not glow.
+    pub glow: Option<Srgba8>,
     /// The body as chains and clothes feel it.
     pub capsules: Vec<Capsule>,
     /// The joints that turn to what is interesting; `None`: it only looks where the clip does.
@@ -434,6 +436,7 @@ fn read(mesh: &Mesh) -> Result<Model, String> {
         chains: Vec::new(),
         softs,
         support: 0.0,
+        glow: None,
         capsules: Vec::new(),
     })
 }

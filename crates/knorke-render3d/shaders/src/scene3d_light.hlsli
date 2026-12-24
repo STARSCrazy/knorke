@@ -415,7 +415,11 @@ float2 SurfaceOf(uint id)
 static const uint kSkin = 1u;
 static const uint kHair = 2u;
 static const uint kEye = 3u;
+static const uint kReflector = 4u;
+static const uint kGlow = 5u;
 static uint Finish = 0u;
+// How much of a texel with one of the last two is band.
+static float Band = 0.0;
 // The normal that mirrors, where it is not the one that scatters.
 static float3 Shine = float3(0.0, 1.0, 0.0);
 static float3 Strand = float3(0.0, 1.0, 0.0);
@@ -545,6 +549,10 @@ void AddLight(float3 e, float shadow, float3 n, float3 v, float3 l, float3 f0, f
     if (ndl > 0.0) {
         // where a shadow ends, light seeps on under the skin, red the furthest
         lit += Finish == kSkin ? e * ndl * SkinLight(ndl) * pow(shadow, float3(0.7, 1.05, 1.15)) : e * (ndl * shadow);
+    }
+    if (Finish == kReflector && ndl > 0.0) {
+        // small beads send light back within a narrow cone, wide enough here for a lamp beside the eye
+        spec += e * (shadow * Band * 5.0 * pow(saturate(Dot3(v, l)), 60.0) * saturate(4.0 * ndl));
     }
     if (rough > 0.0 && glance > 0.0) {
         if (Finish == kEye) {
@@ -901,6 +909,9 @@ float3 SurfaceColor(float3 base, float4 position, float4 normal, float2 axis, fl
     if (surface.x > 0.0) {
         float3 m = base * (1.0 - surface.y) * l + spec;
 #ifdef SCENE3D_SMOOTH
+        if (Finish == kGlow) {
+            m += base * (1.5 * Band);
+        }
         if (Finish != 0u) {
             // too bright: paler, not another hue
             m /= max(max(m.x, max(m.y, m.z)), 1.0);

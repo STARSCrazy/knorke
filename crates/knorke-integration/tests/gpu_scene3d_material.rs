@@ -20,6 +20,7 @@ use knorke_render::camera::View;
 use knorke_render::texture::Texture;
 use knorke_render::{Camera, DrawItem, DrawList, Mesh, MeshDraw, Scene3d, Vec3, Vertex};
 use knorke_render3d::{Environment, Frame3d, Options3d, Renderer3d, Surface};
+use knorke_scene3d::textures::Finish;
 
 use common::render3d::{draw, hdr_target};
 
@@ -330,5 +331,95 @@ fn a_normal_map_leans_the_surface() {
             "pressed in from behind"
         );
         assert!(light(128, 200, false, true) < less, "also upwards");
+    });
+}
+
+/// A wall of dark cloth on the left and a band on the right (`Finish::Reflector`, `Finish::Glow`): the one sends a
+/// lamp's light back to the lamp only, the other shines without any.
+#[test]
+fn bands_send_light_back_or_shine() {
+    let v = Vec3::new;
+    on_each_backend(|gpu, packs| {
+        let target = hdr_target(gpu, W, H);
+        // what cloth and band show, in the light of a lamp at `lamp`
+        let shot = |finish: Finish, lamp: Option<Vec3>| {
+            let mut scene = Scene3d::new();
+            scene.lights.ambient = (Srgba8::WHITE, 0.0);
+            let texels = [[90, 90, 90, 128], [20, 120, 160, 255]].concat();
+            let texture = Texture::from_rgba(2, 1, &texels).unwrap().smoothed();
+            let texture = scene.textures.add(texture);
+            let surface = Surface {
+                roughness: 0.8,
+                metallic: 0.0,
+                finish,
+            };
+            assert!(scene.textures.set_surface(texture, Some(surface)));
+            if let Some(pos) = lamp {
+                scene.lights.create(PointLight {
+                    pos,
+                    color: Srgba8::WHITE,
+                    strength: 0.5,
+                    radius: 20.0,
+                    flicker: 0.0,
+                    seed: 0,
+                    shadows: false,
+                    cone: None,
+                });
+            }
+            let corner = |x: f32, y: f32| Vertex {
+                x: 2.0 * x,
+                y: 2.0 * y,
+                z: -2.0,
+                u: 0.5 + 0.5 * x,
+                v: 0.5,
+            };
+            let [a, b, c, d] = [
+                corner(-1.0, 1.0),
+                corner(1.0, 1.0),
+                corner(1.0, -1.0),
+                corner(-1.0, -1.0),
+            ];
+            let mesh =
+                Mesh::new(&[a, b, c, a, c, d]).with_vertex_normals(vec![v(0.0, 0.0, 1.0); 6]);
+            let mesh = scene.meshes.insert(mesh);
+            let mut list = DrawList::new();
+            list.push(DrawItem::Mesh(mesh, MeshDraw::new(texture, 1.0, false)));
+            let frame = Frame3d {
+                scene: &scene,
+                list: &list,
+                view: View::new(&Camera::default(), W, H, 0.0),
+                time: 0.0,
+                options: Options3d {
+                    lighting: true,
+                    // must not take the cloth's alpha for holes
+                    soft_cutouts: true,
+                    ..Options3d::default()
+                },
+                palette: None,
+            };
+            let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+            let picture = draw(gpu, &mut r, &frame, &target);
+            // 60 degrees from top to bottom, the wall two metres away
+            let at = |x: f32| {
+                let x = W as f32 * 0.5 + x / 2.0 * (H as f32 * 0.5 * 3.0_f32.sqrt());
+                let k = 4 * (H / 2 * W + x as usize);
+                [picture[k], picture[k + 1], picture[k + 2]]
+            };
+            [at(-1.0), at(1.0)]
+        };
+        let beside = Some(v(4.0, 0.0, 0.0));
+        let [cloth, band] = shot(Finish::Reflector, Some(v(0.0, 0.1, 0.0)));
+        assert!(band[0] > 200, "the lamp beside the eye: {band:?}");
+        assert!(cloth[0] < 100 && cloth[0] > 20, "cloth is cloth: {cloth:?}");
+        let [_, band] = shot(Finish::Reflector, beside);
+        assert!(band[0] < 60, "a lamp to the side: {band:?}");
+        let [cloth, band] = shot(Finish::Glow, None);
+        assert!(cloth[2] < 3, "cloth in the dark: {cloth:?}");
+        assert!(
+            band[2] > 160 && band[0] < 40,
+            "a band in its colour: {band:?}"
+        );
+        let [_, band] = shot(Finish::Reflector, None);
+        assert!(band[2] < 3, "no light, nothing to send back: {band:?}");
     });
 }

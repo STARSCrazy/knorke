@@ -387,17 +387,24 @@ struct Puppet {
 /// A body with its clothes, ready for the guards ([`View::fit`], [`View::change`]).
 pub struct Dressed {
     figure: body::Figure,
+    /// The light its clothes throw.
+    glow: Option<Srgba8>,
     actors: [body::Actor; GUARD_STARTS.len()],
 }
 
 impl Dressed {
     fn new(model: Model, scene: &mut Scene3d) -> Result<Self, Diagnostic> {
+        let glow = model.glow;
         let figure = body::Figure::new(model, scene)?;
         let actors = GUARD_STARTS.map(|pos| {
             let seed = u64::from(pos.x.to_bits()) << 32 | u64::from(pos.y.to_bits());
             figure.actor(Seed(seed), scene)
         });
-        Ok(Self { figure, actors })
+        Ok(Self {
+            figure,
+            glow,
+            actors,
+        })
     }
 }
 
@@ -473,6 +480,8 @@ pub struct View<'d> {
     /// The `now` of the last picture.
     drawn: f32,
     flash: u32,
+    /// What the clothes of the first figure throw around it.
+    halo: u32,
     torch: u32,
     /// What the board and mark meshes were built from.
     built: Option<([u8; BOARDS.len()], u32)>,
@@ -589,6 +598,7 @@ impl<'d> View<'d> {
         });
 
         let flash = scene.lights.create(Self::flash_light(Vec3::default(), 0.0));
+        let halo = scene.lights.create(Self::flash_light(Vec3::default(), 0.0));
         let torch = scene.lights.create(Self::flash_light(Vec3::default(), 0.0));
         Ok(Self {
             renderer,
@@ -610,6 +620,7 @@ impl<'d> View<'d> {
             guards,
             drawn: 0.0,
             flash,
+            halo,
             torch,
             built: None,
             scratch: Vec::new(),
@@ -955,6 +966,9 @@ impl<'d> View<'d> {
             self.scene
                 .lights
                 .set(self.torch, Self::torch_light(&view, false, 0.0));
+            self.scene
+                .lights
+                .set(self.halo, Self::flash_light(muzzle, 0.0));
             // Once by day and by night, of what never moves: the walls, the pillars and the floor under the sky.
             let middle = Camera {
                 position: PROBE_AT,
@@ -987,6 +1001,14 @@ impl<'d> View<'d> {
             }
         }
         self.scene.lights.set(self.flash, flash);
+        let glows = self.worn.glow.zip(self.guards[0].head);
+        // from inside the chest: it lights the arms, the floor and the mist, not the shirt itself
+        let halo = glows.map_or(Self::flash_light(muzzle, 0.0), |(color, head)| PointLight {
+            color,
+            radius: 2.5,
+            ..Self::flash_light(head - UP * 0.4, 0.06)
+        });
+        self.scene.lights.set(self.halo, halo);
         // held straight it would miss a face near by
         let turned = det::max(0.1, 1.0 / det::max(nearest, 0.3) - 0.4);
         // a led figure holds it itself, so its beam shows from behind; in its face it is the camera's

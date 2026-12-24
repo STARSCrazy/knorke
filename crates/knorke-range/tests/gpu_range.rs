@@ -251,6 +251,7 @@ fn post() -> Model {
         chains: Vec::new(),
         softs: Vec::new(),
         support: 0.0,
+        glow: None,
         limbs: None,
         capsules: Vec::new(),
     }

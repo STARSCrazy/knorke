@@ -529,3 +529,14 @@ Stand 2026-12-24. Plan 17.20, Liste A, Nr. 9.
 - **Test** (`gpu_scene3d_lens.rs`, Vulkan und D3D12): Vom hellen zum dunklen Bild öffnet sich das Auge Schritt für Schritt, ohne vergangene Zeit gar nicht. Weiß bleibt weiß. Ferne Streifen verschwimmen, das nahe Brett behält seine Kante. Faktor 1 und Unschärfe 0 sind bitgleich zu ohne.
 - **Messung** (RX 6700 XT, Windows 11, 2026-12-24, Release, ein Lauf, je 16 Bilder am Stück, Median, abwechselnd): Belichtung im Schießstand bei 1920×1080 (innen 3840×2160) +0,18 ms (Vulkan) und +0,25 ms (D3D12). Unschärfe einzeln gemessen, 3840×2160 ganz mit fernem Hintergrund gefüllt, also der schlechteste Fall: +3,5 ms und +3,8 ms. Vor einem Gesicht ist es weniger, weil nur der Hintergrund rechnet; das habe ich nicht einzeln gemessen.
 - **Grenzen:** Nur was hinten liegt, wird unscharf, Nahes bleibt scharf. Durchsichtiges nimmt die Unschärfe von dem an, was dahinter liegt. Vergeht zwischen zwei Bildern keine `Frame3d::time`, ändert sich die Belichtung nicht. Nur GPU.
+
+### C18 Reflexstoff und Leuchtstoff
+
+Stand 2026-12-24.
+
+- **Verbraucher und Problem:** `stroll`. Kleidung war immer matt und verschwand nachts.
+- **Angabe:** `Finish::Reflector` wirft das Licht einer Lampe zu ihr zurück, wie die Streifen einer Warnweste. `Finish::Glow` leuchtet von selbst in der Farbe der Textur. Beides gilt nur für Flächen mit Normalen je Punkt. Das Alpha der Textur sagt, wie viel davon Streifen ist: 128 = Stoff, 255 = Streifen, darunter ist ein Loch.
+- **Kleidung** (`knorke_figure::wardrobe`): Ein Stück bekommt mit `#` einen Stil, zum Beispiel `kleidung/t_shirt#warnweste`. Ein Stil färbt den Stoff, malt Streifen in festen Höhen des Körpers auf die Textur und setzt Glanz oder Leuchten. Neue Dateien braucht es dafür nicht. Stile: `warnweste`, `reflexstreifen`, `leuchtlinien`, `glanz`. Daraus sind zwei neue Outfits gebaut (Taste K in `stroll`).
+- **Schein:** Leuchtende Kleidung setzt `Model::glow`. Der Schießstand stellt dafür ein schwaches Licht in die Brust der ersten Figur, das Boden und Dunst färbt.
+- **Tests:** `bands_send_light_back_or_shine` (Vulkan und D3D12) prüft: Der Streifen ist hell mit der Lampe am Auge, dunkel mit der Lampe daneben, und ohne Licht leuchtet nur der Leuchtstoff. `a_style_paints_bands_at_their_height_and_dyes_the_rest` prüft das Bemalen.
+- **Grenzen:** Der Schein ist ein einzelner Lichtpunkt. Auf dem glatten Boden spiegelt er sich deshalb als kleiner Fleck, nicht als Linie. Nur die erste Figur wirft ihn. Wer die Taschenlampe selbst hält, sieht die eigenen Streifen nicht aufblitzen, weil das Licht nach vorn geht.
