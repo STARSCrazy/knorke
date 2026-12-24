@@ -259,6 +259,7 @@ fn steady_state_render3d_allocates_nothing() {
                         dither: true,
                         outlines: Some(Outlines::default()),
                         ambient_occlusion: Some(AmbientOcclusion::default()),
+                        mist: Some(knorke_render3d::Mist::default()),
                         probe: Some(Probe {
                             room: None,
                             strength: 1.0,

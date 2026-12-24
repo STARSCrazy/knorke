@@ -20,7 +20,7 @@ use knorke_math::{Quat, Srgba8, Vec2, Vec3, Vec3Ext, det};
 use knorke_render3d::geometry::{Geometry, cook};
 use knorke_render3d::{
     AmbientOcclusion, Environment, Frame3d, GeometryBudget, GeometryDetail, GeometryInstance,
-    Inspect, Options3d, Probe, Renderer3d, Surface,
+    Inspect, Mist, Options3d, Probe, Renderer3d, Surface,
 };
 use knorke_scene3d::blend::BLEND_ALPHA;
 use knorke_scene3d::particles::{PARTICLE_ADDITIVE, PARTICLE_EMISSIVE, hash01};
@@ -483,6 +483,8 @@ pub struct View<'d> {
     /// Shade where walls, pillars, boards and guards meet the floor and each other; `None` =
     /// without.
     pub ambient_occlusion: Option<AmbientOcclusion>,
+    /// Haze that shows the beams of the sun and the flashlight.
+    pub mist: Option<Mist>,
     /// Shows depth, normals, light or texture levels in place of the picture.
     pub inspect: Option<Inspect>,
     /// Moonlight in place of the sun.
@@ -610,6 +612,7 @@ impl<'d> View<'d> {
             interests: Vec::new(),
             probed: None,
             ambient_occlusion: Some(AmbientOcclusion::default()),
+            mist: Some(Self::MIST),
             inspect: None,
             night: false,
             wind: Vec3::default(),
@@ -747,11 +750,30 @@ impl<'d> View<'d> {
         (sun, (Srgba8::WHITE, ambient))
     }
 
+    /// The usual [`View::mist`].
+    pub const MIST: Mist = Mist {
+        density: 0.03,
+        floor: 0.0,
+        height: 6.0,
+        reach: 80.0,
+        ahead: 0.6,
+        around: 0.4,
+        lamps: 14.0,
+    };
+
     /// The flashlight, held low on the right, so its shadows show beside what casts them. Its cone meets the middle
     /// of the picture `1 / turned` metres away.
     fn torch_light(view: &Projection, on: bool, turned: f32) -> PointLight {
+        Self::torch_at(
+            view.eye + view.right * 0.22 - view.up * 0.2,
+            view.forward + (view.up * 0.2 - view.right * 0.22) * turned,
+            on,
+        )
+    }
+
+    fn torch_at(pos: Vec3, dir: Vec3, on: bool) -> PointLight {
         PointLight {
-            pos: view.eye + view.right * 0.22 - view.up * 0.2,
+            pos,
             color: Srgba8::from_rgb_u32(0xff_f2_d8),
             strength: if on { 1.3 } else { 0.0 },
             radius: 45.0,
@@ -759,7 +781,7 @@ impl<'d> View<'d> {
             seed: 0,
             shadows: true,
             cone: Some(Cone {
-                dir: view.forward + (view.up * 0.2 - view.right * 0.22) * turned,
+                dir,
                 inner: 9.0,
                 outer: 24.0,
             }),
@@ -876,6 +898,11 @@ impl<'d> View<'d> {
             }),
             soft_cutouts: shrunk,
             ambient_occlusion: self.ambient_occlusion,
+            // by day it is no more than a haze over the far wall
+            mist: self.mist.map(|m| Mist {
+                density: m.density * if self.night { 1.0 } else { 0.1 },
+                ..m
+            }),
             inspect: self.inspect,
             shadow_res: 2048,
             shadow_half: 32.0,
@@ -942,7 +969,18 @@ impl<'d> View<'d> {
         self.scene.lights.set(self.flash, flash);
         // held straight it would miss a face near by
         let turned = det::max(0.1, 1.0 / det::max(nearest, 0.3) - 0.4);
-        let torch = Self::torch_light(&view, self.flashlight, turned);
+        // a led figure holds it itself, so its beam shows from behind; in its face it is the camera's
+        let torch = match led.zip(self.guards[0].head) {
+            Some((l, head)) if !close => {
+                let to = |x, y, z| l.place.rotation.rotate(Vec3::new(x, y, z));
+                Self::torch_at(
+                    head - UP * 0.4 + to(-0.2, 0.0, 0.4),
+                    to(0.0, -0.12, 1.0),
+                    self.flashlight,
+                )
+            }
+            _ => Self::torch_light(&view, self.flashlight, turned),
+        };
         self.scene.lights.set(self.torch, torch);
         if world.impacts.iter().any(|i| i.mark) {
             let mut draw = solid(hole);

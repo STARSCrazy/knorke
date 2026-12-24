@@ -501,3 +501,18 @@ Stand 2026-12-22. Verbraucher: die Wachen im Schießstand; Haut und Haare sahen 
 - **Offen:** Aufgemaltes auf der Haut (das grüne Oberteil) glänzt wie Haut mit; mit eigenen Kleidungsstücken entfällt das.
 
 **Volle Abnahme** (RX 6700 XT, Windows 11, 2026-12-18): `xtask shaders`, `fmt`, `deps` und `standalone` grün. `clippy --all-features` lief durch, meldete aber 5 Warnungen in `knorke-stealth` (aus `c3f1306`, nicht aus 3D-3); behoben am selben Tag mit dem GPU-Bild für Wizardry. `test --all-features` mit `KNORKE_REQUIRE_GPU=1` in Debug und Release je 2157 Tests, `--no-default-features` 1919 Tests. Ein Test fiel in allen drei Läufen aus: `reflection_counts_match_the_shader_contracts` in `knorke-gpu` kannte die Licht-Eingänge der 3D-Shader noch nicht (Schattenkarten, Look-Pass, Licht- und Look-Uniforms). Er prüft nur mit frischen Shader-Paketen und fiel deshalb in den Schritt-Prüfungen nicht auf. Er ist nachgezogen und grün, alle übrigen Tests liefen grün. Dauer: Debug 25 min, Release 44 min, ohne Features 13 min.
+
+### C16 Dunst mit Lichtstrahlen
+
+Stand 2026-12-24. Plan 17.20, Liste A, Nr. 6 und 8.
+
+- **Verbraucher und Problem:** `stroll` und der Schießstand. Die Luft war leer: Der Strahl der Taschenlampe war nur dort zu sehen, wo er auftraf, und die ferne Mauer stand so klar da wie die nahe Kiste.
+- **Angabe:** `Options3d::mist = Some(Mist { density, floor, height, reach, ahead, around, lamps })`, nur mit `lighting`. `None` = aus und ohne Kosten. Der Schießstand schaltet ihn ein (`View::mist`, `View::MIST`), am Tag mit einem Zehntel der Dichte. In `stroll` schaltet I um.
+- **Verfahren** (`renderer/mist.rs`): zwei Vollbild-Pässe nach den dunklen Ecken und vor den durchsichtigen Flächen.
+  1. `scene3d_mist.frag` geht für eines von 4×4 Pixeln den Sehstrahl in 32 Schritten bis zur Fläche. An jedem Schritt beleuchten Sonne und Lampen den Dunst durch dieselben Schattenkarten wie die Flächen. Nach oben wird er dünner.
+  2. `scene3d_mist_lay.frag` mittelt 4×4 Punkte der Karte. Punkte in anderer Tiefe zählen kaum, sonst liefe der Dunst über die Kante einer Figur.
+- **Nicht wie in echt:** `lamps` macht die Strahlen der Lampen heller als echter Dunst (im Schießstand 14-fach), `around` nimmt das gleichmäßige Grau zurück. Beides ist nach Augenmaß eingestellt.
+- **Taschenlampe:** In der Ansicht von hinten hält sie jetzt die Figur, vorher hing sie an der Kamera. Von dort sieht man ihren Strahl kaum, weil man in ihm steht.
+- **Test** (`gpu_scene3d_mist.rs`, Vulkan und D3D12): schwarze Bretter in leerer Luft. Der Strahl einer Lampe ist zu sehen und endet am Brett, daneben bleibt es dunkel. Die Sonne macht die freie Luft hell und die unter einem Dach nicht. Dichte 0 ist bitgleich zu ohne.
+- **Messung** (RX 6700 XT, Windows 11, 2026-12-24, Release, ein Lauf): Schießstand am Tag mit Taschenlampe, Bild 3840×2160 (für 1920×1080 doppelt groß gezeichnet), Median aus 75 Runden zu je 16 Bildern, abwechselnd ohne und mit. Vulkan 5,48 → 6,47 ms und 5,30 → 6,38 ms, D3D12 5,12 → 6,20 ms und 5,06 → 6,13 ms. Aufschlag rund 1 ms. Die Zeiten enthalten die Arbeit der CPU.
+- **Grenzen:** Durchsichtige Flächen (Funken, Glas) liegen klar über dem Dunst. Unter dem tiefsten Ding, das Schatten wirft, gilt alles als besonnt. Der Dunst ist überall gleich dicht, es ziehen keine Schwaden. Nur GPU.

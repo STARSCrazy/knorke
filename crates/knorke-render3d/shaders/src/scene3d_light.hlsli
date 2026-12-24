@@ -46,10 +46,15 @@ cbuffer Light : register(b1, space3)
 };
 
 // The sun shadow map (R32F, linear depth along SunDir), read with Load only.
-Texture2D<float> SunShadowMap : register(t0, space2);
+// A program with samplers of its own says where the maps come after them.
+#ifndef SCENE3D_SUN_MAP
+#define SCENE3D_SUN_MAP t0
+#define SCENE3D_CUBE_MAP t1
+#endif
+Texture2D<float> SunShadowMap : register(SCENE3D_SUN_MAP, space2);
 // The cube atlas (R32F): per shadowing point light a row of its six faces, +x -x +y -y +z -z, linear depth along
 // each face's axis.
-Texture2D<float> CubeShadowMap : register(t1, space2);
+Texture2D<float> CubeShadowMap : register(SCENE3D_CUBE_MAP, space2);
 
 // The probe's table (scene3d_probe.comp.hlsl): the scene around ProbeAt as six pictures, +x -x +y -y +z -z, level
 // after level of half the size down to one texel a face, then per side the light of a matte surface facing it.

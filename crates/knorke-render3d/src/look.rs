@@ -177,6 +177,64 @@ pub fn occlusion_uniform(
     ])
 }
 
+/// Mist that shows the light in it: the beam of a flashlight, the sun between pillars. It lies
+/// on the floor and thins out upwards, hides what is far and glows where sun and lamps reach it
+/// past their shadows. Only the GPU renderer knows it, and only with `lighting`. It lies over the
+/// opaque picture; transparent draws come after it and stay clear. Below the lowest thing that
+/// casts a shadow the sun counts as shining everywhere.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mist {
+    /// Share of the light lost per world unit at the floor (0.02 = a haze); not above 0 = off.
+    pub density: f32,
+    /// Height of the floor (world y); below it the mist is as thick as there.
+    pub floor: f32,
+    /// This far above the floor about a third of the mist is left.
+    pub height: f32,
+    /// The mist ends this far from the eye; the sky is seen through that much of it.
+    pub reach: f32,
+    /// How much of the light goes on ahead, 0 (everywhere alike) to 0.9: the higher, the more it
+    /// glows towards the sun and the less with it in the back.
+    pub ahead: f32,
+    /// Share of the light from everywhere the mist takes: the less, the less it greys the
+    /// picture and the more the beams stand out. 1 = as real mist.
+    pub around: f32,
+    /// How much brighter the beams of the lamps are than in real mist. Their light falls off
+    /// slower than a real lamp's, which is brightest where it starts.
+    pub lamps: f32,
+}
+
+impl Default for Mist {
+    /// A light haze as high as a room.
+    fn default() -> Self {
+        Self {
+            density: 0.02,
+            floor: 0.0,
+            height: 4.0,
+            reach: 60.0,
+            ahead: 0.5,
+            around: 0.5,
+            lamps: 6.0,
+        }
+    }
+}
+
+/// Fragment uniform of the mist programs (`scene3d_mist.hlsli`), `float4` rows: projection (cx,
+/// cy, focal, near, as `ViewUniform`); density, floor, 1 / height, reach; target width and height
+/// in pixels, the share that goes on ahead; the factors of the light around and the lamps.
+pub type MistUniform = [[f32; 4]; 4];
+
+/// The uniform of `mist` for a frame with the view uniform `view`, `None` while it is off.
+pub fn mist_uniform(mist: &Mist, view: &[[f32; 4]; 6]) -> Option<MistUniform> {
+    (mist.density > 0.0 && mist.height > 0.0 && mist.reach > 0.0).then(|| {
+        [
+            view[4],
+            [mist.density, mist.floor, 1.0 / mist.height, mist.reach],
+            [view[5][0], view[5][1], mist.ahead.clamp(0.0, 0.9), 0.0],
+            [mist.around, mist.lamps, 0.0, 0.0],
+        ]
+    })
+}
+
 /// Fragment uniform of the look pass, `float4` rows: switches as bits (quantize to the palette,
 /// dither, lighting, outlines); dither strength, outline depth, outline normal and outline mix
 /// (clamped to 0..1); outline colour (sRGB, 0..255) and the palette size (bits).

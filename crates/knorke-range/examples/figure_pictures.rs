@@ -7,7 +7,8 @@
 //! `crouch-walk`, or of the guard's own file: then there are four pictures of each in place of the usual ones.
 //! The name of a usual picture, as `idle_face`, gives only that one.
 //!
-//! With `night` or `flashlight` among the words the usual pictures are taken in that light.
+//! With `night` or `flashlight` among the words the usual pictures are taken in that light, with
+//! `clear` without mist.
 //!
 //! `film [n] [from]` gives every frame, or every `n`th from tick `from` on, of a walk through
 //! the yard instead, 60 a second, as `film_0001.png`: walking, running, a jump, ducking,
@@ -136,6 +137,7 @@ fn main() -> Result<(), String> {
         at.map(|i| names.remove(i)).is_some()
     };
     let (night, flashlight) = (word("night"), word("flashlight"));
+    let clear = word("clear");
     let is_outfit = |n: &String| dress::Outfit::named(n).is_some();
     let outfit = names
         .first()
@@ -225,7 +227,9 @@ fn main() -> Result<(), String> {
         };
         let mut figure = dressed()?;
         let steer = Steer::new(&mut figure, &library, &[]).map_err(told)?;
-        let view = View::with_figure(gpu, packs, figure).map_err(|d| d.message)?;
+        let mut view = View::with_figure(gpu, packs, figure).map_err(|d| d.message)?;
+        (view.night, view.flashlight) = (night, flashlight);
+        view.mist = view.mist.filter(|_| !clear);
         let start = [all[2], all[3], all[4], all[5]];
         let counts = [all[0] as u32, all[1] as u32];
         return play_film(gpu, view, steer, folder, counts, start, script);
@@ -259,6 +263,7 @@ fn main() -> Result<(), String> {
     for (figure, shots) in series {
         let mut view = View::with_figure(gpu, packs.clone(), figure).map_err(|d| d.message)?;
         (view.night, view.flashlight) = (night, flashlight);
+        view.mist = view.mist.filter(|_| !clear);
         for (name, (_, motion, seconds, around, distance, height)) in shots {
             view.wind = if motion == Motion::Wind {
                 WIND

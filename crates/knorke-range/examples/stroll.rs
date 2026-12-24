@@ -18,6 +18,7 @@
 //! | gravity of the moon and back | M | left stick |
 //! | day and night | L | |
 //! | flashlight on and off | O | |
+//! | mist on and off | I | |
 //! | cloak off and on | T | up |
 //! | up on its hands and down | H | |
 //! | a ball to press into the clothes: the mouse moves it | B | |
@@ -157,6 +158,9 @@ fn main() -> Result<(), String> {
             }
             view.night ^= input.pressed(Button::Key(Scancode::L));
             view.flashlight ^= input.pressed(Button::Key(Scancode::O));
+            if input.pressed(Button::Key(Scancode::I)) {
+                view.mist = view.mist.is_none().then_some(View::MIST);
+            }
             if input.pressed(Button::Key(Scancode::U)) {
                 view.bra = view.bra.next();
                 eprintln!("{:?}", view.bra);

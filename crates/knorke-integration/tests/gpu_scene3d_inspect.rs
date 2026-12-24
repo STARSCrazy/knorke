@@ -131,6 +131,7 @@ fn views_show_the_parts_of_a_frame() {
                 color: Srgba8::rgb(20, 200, 40),
             },
             ambient_occlusion: Some(AmbientOcclusion::default()),
+            mist: Some(knorke_render3d::Mist::default()),
             ..Options3d::default()
         };
         let (grey, white) = (yard(90), yard(255));
@@ -146,6 +147,7 @@ fn views_show_the_parts_of_a_frame() {
             background: Srgba8::BLACK,
             fog: Fog::default(),
             ambient_occlusion: None,
+            mist: None,
             ..options
         };
         let mut opaque = white;

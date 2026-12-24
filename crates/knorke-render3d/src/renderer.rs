@@ -37,6 +37,7 @@
 use std::hash::{Hash, Hasher};
 
 mod ambient;
+mod mist;
 #[cfg(feature = "virtual-geometry")]
 mod occlusion;
 mod probe;
@@ -81,8 +82,8 @@ use crate::grid_chunks::{CHUNK, GridChunks, GridQuad, NO_CAST, build_shadow, gri
 use crate::inspect::{Inspect, Map};
 use crate::light::{FrameLight, LightUniform, NO_LIGHT};
 use crate::look::{
-    AmbientOcclusion, Fog, LookUniform, OcclusionUniform, Outlines, PixelUniform, look_uniform,
-    palette_table, pixel_uniform,
+    AmbientOcclusion, Fog, LookUniform, Mist, MistUniform, OcclusionUniform, Outlines,
+    PixelUniform, look_uniform, palette_table, pixel_uniform,
 };
 use crate::material::{Material, materials};
 use crate::pool::TexelPool;
@@ -136,6 +137,9 @@ const LOOK: ProgramIndex = 29;
 /// Ambient occlusion (C10): what each pixel is open to, then its shade over the picture.
 const OCCLUSION: ProgramIndex = 30;
 const SHADE: ProgramIndex = 31;
+/// Mist: walked through the light, then laid over the picture.
+const MIST: ProgramIndex = 32;
+const MIST_LAY: ProgramIndex = 33;
 
 /// Format of the second target of the opaque programs with outlines: face normal and view depth
 /// in full floats, as the CPU's G-buffer compares them.
@@ -293,9 +297,9 @@ const LOOK_PROGRAM: ProgramDesc =
     ProgramDesc::new("scene3d_backdrop.vert", "scene3d_look.frag", Blend::Opaque);
 
 /// The scene programs, the opaque ones again with the outlines' second target, the look pass
-/// and the two passes of the ambient occlusion.
-const PROGRAMS: [ProgramDesc; SHADE + 1] = {
-    let mut all = [LOOK_PROGRAM; SHADE + 1];
+/// and the two passes each of ambient occlusion and mist.
+const PROGRAMS: [ProgramDesc; MIST_LAY + 1] = {
+    let mut all = [LOOK_PROGRAM; MIST_LAY + 1];
     let mut i = 0;
     while i < LOOK {
         all[i] = if i < NORMALS {
@@ -320,6 +324,12 @@ const PROGRAMS: [ProgramDesc; SHADE + 1] = {
     all[SHADE] = ProgramDesc::new(
         "scene3d_backdrop.vert",
         "scene3d_ambient_shade.frag",
+        Blend::AlphaRgb,
+    );
+    all[MIST] = ProgramDesc::new("scene3d_backdrop.vert", "scene3d_mist.frag", Blend::Opaque);
+    all[MIST_LAY] = ProgramDesc::new(
+        "scene3d_backdrop.vert",
+        "scene3d_mist_lay.frag",
         Blend::AlphaRgb,
     );
     all
@@ -424,6 +434,8 @@ pub struct Options3d {
     /// Shade in creases, corners and under things, from the frame's depth (3D-3 C10); `None` =
     /// off. Lit or not, over the opaque draws only.
     pub ambient_occlusion: Option<AmbientOcclusion>,
+    /// With `lighting`: mist that shows the beams of sun and lamps; `None` = clear air.
+    pub mist: Option<Mist>,
     /// Shows depth, normals, light or texture levels in place of the picture (3D-3 C11);
     /// `None` = the picture.
     pub inspect: Option<Inspect>,
@@ -458,6 +470,7 @@ impl Default for Options3d {
             outlines: None,
             soft_cutouts: false,
             ambient_occlusion: None,
+            mist: None,
             inspect: None,
             environment: None,
             probe: None,
@@ -976,6 +989,9 @@ pub struct Renderer3d<'d> {
     /// first frame with it on.
     ambient: Option<OcclusionUniform>,
     ambient_maps: Option<ambient::AmbientMaps<'d>>,
+    /// The same of the mist.
+    mist: Option<MistUniform>,
+    mist_map: Option<mist::MistMap<'d>>,
 }
 
 impl<'d> Renderer3d<'d> {
@@ -1078,6 +1094,8 @@ impl<'d> Renderer3d<'d> {
             probe: None,
             ambient: None,
             ambient_maps: None,
+            mist: None,
+            mist_map: None,
         })
     }
 
@@ -1142,6 +1160,7 @@ impl<'d> Renderer3d<'d> {
                     look: Look::default(),
                     outlines: None,
                     ambient_occlusion: None,
+                    mist: None,
                     ..frame.options
                 },
                 palette: None,
@@ -1159,7 +1178,7 @@ impl<'d> Renderer3d<'d> {
             ));
         }
         let o = &frame.options;
-        self.ensure_depth(w, h, o.ambient_occlusion.is_some())?;
+        self.ensure_depth(w, h, o.ambient_occlusion.is_some() || o.mist.is_some())?;
         self.prepare_look(frame, (w, h), format)?;
         for p in 0..LOOK {
             if p >= NORMALS && !self.outlines {
@@ -1177,6 +1196,7 @@ impl<'d> Renderer3d<'d> {
         }
         self.view = view_uniform(&frame.view, w, h);
         self.prepare_ambient(frame, w, h)?;
+        self.prepare_mist(o, w, h)?;
         let flag = |b: bool| if b { 1.0 } else { 0.0 };
         self.lod = [
             flag(o.texture_lod),
@@ -2545,8 +2565,8 @@ impl<'d> Renderer3d<'d> {
             map_ref(&self.cube_map, "the cube atlas")?,
         ];
         // with the look pass the scene draws into the picture, the opaque surfaces with outlines
-        // into a second target; the transparent draws then get a pass without it. The ambient
-        // occlusion shades the opaque picture, so the transparent draws wait for it too.
+        // into a second target; the transparent draws then get a pass without it. Ambient
+        // occlusion and mist lie over the opaque picture, so the transparent draws wait for it too.
         let (picture, surface) = match self.pixel {
             Some(_) => (
                 map_ref(&self.picture, "the picture")?,
@@ -2554,7 +2574,8 @@ impl<'d> Renderer3d<'d> {
             ),
             None => (target, None),
         };
-        let split = if self.outlines || self.ambient.is_some() {
+        let after = self.ambient.is_some() || self.mist.is_some();
+        let split = if self.outlines || after {
             let blend = |d: &Draw| matches!(d, Draw::Blend { .. });
             self.draws
                 .iter()
@@ -2869,7 +2890,7 @@ impl<'d> Renderer3d<'d> {
                 DepthTarget {
                     texture: depth.texture_ref(),
                     clear: (start == 0).then_some(0.0),
-                    store: split < self.draws.len() || self.ambient.is_some(),
+                    store: split < self.draws.len() || after,
                 },
             )?;
             for d in &self.draws[start..split] {
@@ -2878,6 +2899,9 @@ impl<'d> Renderer3d<'d> {
         }
         if let Some(uniform) = &self.ambient {
             self.record_ambient(cmd, picture, uniform)?;
+        }
+        if let Some(uniform) = &self.mist {
+            self.record_mist(cmd, picture, &shadow_map, uniform)?;
         }
         if split < self.draws.len() {
             let mut pass = cmd.render_pass_with_depth(

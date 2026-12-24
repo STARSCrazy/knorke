@@ -145,6 +145,9 @@ fn reflection_counts_match_the_shader_contracts() {
     // ambient occlusion: the depth buffer; for the shade the map too; their uniform
     check("scene3d_ambient_occlusion.frag", F, r(1, 0, 1));
     check("scene3d_ambient_shade.frag", F, r(2, 0, 1));
+    // mist: the depth buffer, both shadow maps; mist, light and look uniforms; then depth and map
+    check("scene3d_mist.frag", F, rt(1, 2, 0, 3));
+    check("scene3d_mist_lay.frag", F, r(2, 0, 1));
     // shadow casters: quads or vertices, material table; sun box and draw uniforms
     check("scene3d_shadow_grid.vert", V, r(0, 2, 2));
     check("scene3d_shadow_mesh.vert", V, r(0, 1, 2));
