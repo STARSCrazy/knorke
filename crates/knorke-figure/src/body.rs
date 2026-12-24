@@ -4,8 +4,9 @@
 use std::collections::BTreeSet;
 
 use knorke_animation::{
-    Animator, Around, Ball, Block, Clip, Cloth, FACE, Face, Form, Garment, Gaze, Interest, Limbs,
-    Limp, Look, Mood, Morph, Poser, Seam, Skeleton, Stance, Swing, Tight, Tumble, Wobble, Xform,
+    Animator, Around, Ball, Block, Blow, Clip, Cloth, FACE, Face, Flinch, Form, Garment, Gaze,
+    Interest, Limbs, Limp, Look, Mood, Morph, Poser, Seam, Skeleton, Stance, Swing, Tight, Tumble,
+    Wobble, Xform,
 };
 use knorke_math::{Vec3, det};
 use knorke_scene3d::{DrawItem, DrawList, JointMotion, Mesh, MeshDraw, Scene3d, Skin, Vertex};
@@ -98,6 +99,7 @@ pub struct Actor {
     swing: Option<Swing>,
     wobble: Wobble,
     tumble: Tumble,
+    flinch: Flinch,
     /// What is tight, then one per part, unused for a body.
     cloths: Vec<Cloth>,
     /// The ball of [`Moment::poke`].
@@ -165,6 +167,8 @@ pub struct Moment<'a> {
     pub reach: Option<[(Vec3, f32); 2]>,
     /// It falls by itself.
     pub limp: Option<Limp>,
+    /// What has just hit it; one that falls does not need it.
+    pub blow: Option<Blow>,
     /// What it may look at.
     pub interests: &'a [Interest],
 }
@@ -428,6 +432,7 @@ impl Figure {
             swing: self.swing.clone(),
             wobble: self.wobble.clone(),
             tumble: Tumble::default(),
+            flinch: Flinch::default(),
             cloths: vec![Cloth::default(); self.parts.len() + 1],
             poke: None,
         }
@@ -455,6 +460,7 @@ impl Figure {
             stance,
             reach,
             limp,
+            blow,
             interests,
         } = moment;
         let around = Around {
@@ -487,6 +493,8 @@ impl Figure {
         actor.face.step(seconds, eyes);
         if let Some(limbs) = &self.limbs {
             let (skeleton, pose) = (&self.skeleton, &mut self.pose);
+            let blow = blow.filter(|_| limp.is_none());
+            (actor.flinch).step(limbs, skeleton, pose, place, seconds, blow);
             (actor.tumble).step(limbs, skeleton, pose, place, seconds, &around, limp);
         }
         let support = det::max(bra.support(), self.support);

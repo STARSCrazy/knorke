@@ -274,3 +274,16 @@ Rückmeldung aus dem Spiel: Rock hängt an der Hand, Rock, Umhang und Haare zuck
 - **Kosten der Abdunkelung:** kein Unterschied außerhalb der Schwankung. CPU und GPU je Bild in der Mitte 32,5, 34,2 und 35,3 ms vorher, 33,2, 33,6 und 38,3 ms jetzt (abwechselnd, nur die Shader getauscht, 1600 × 1600, i7-12700F, RX 6700 XT, Rechner nebenher belastet).
 - **Nachweis:** `a_round_thing_shows_no_sides_in_its_shade` (Sprung an der Kante 6 Stufen vorher, 2 jetzt), `the_flashlight_finds_a_face_near_by`; beide ohne die Änderung rot.
 - **Grenzen:** Der Lampenschatten hat weiter nur neun Messpunkte, feine Strähnen werfen harte Schatten.
+
+### Treffermodell (2026-12-24)
+
+- **Wucht:** Gezählt wird, wie schnell der Stoß den ganzen Körper macht (Masse mal Geschwindigkeit, 60 kg). `Figure::hit(Hit { push, at })` in `knorke_figure::stroll` nimmt ihn an, `Figure::throw` ist für Explosionen.
+- **Stufen** (`BLOWS`, in m/s): darunter nur zucken, ab 0,35 Ausfallschritte, ab 1,4 auf die Knie, ab 1,9 Sturz. `WORSE` macht es schlimmer: von vorn 1,2, gegen die Beine 1,6, am Kopf 1,2, auf einem Bein, im Lauf oder in der Luft 1,25. Mehrere Stöße kurz nacheinander zählen zusammen.
+- **Trefferstelle:** Oben getroffen fällt sie mit dem Stoß. An den Beinen getroffen werden die Füße weggezogen, und sie fällt dem Angreifer entgegen. In den Bauch getroffen krümmt sie sich.
+- **Reflexe:** Hände gehen an Kopf oder Bauch, beim Taumeln zur Seite. Beim Sturz fangen die Hände ab. Wird sie schneller als 3,5 m/s geschleudert, schützen die Arme den Kopf und die Knie gehen hoch (`Tumble`).
+- **Bild und Simulation:** `Flinch` (Federn für Rumpf und Kopf) und `Tumble` rechnen nur für das Bild. Zustand, Weg und Stufe liegen in der Simulation und im Snapshot (Version 5). Ältere Aufnahmen passen nicht mehr.
+- **Zum Ausprobieren** in `stroll`: 1 Faust, 2 Medizinball (8 kg), 3 Auto. Alles kommt von der Kamera her. In `figure_pictures` die Buchstaben `f`, `o`, `c`, mit `u` geht die Kamera herum.
+- **Behobene Fehler im Sturz:** Die Figur stand auf den Fingerspitzen wie auf Stelzen, weil nur die Handfläche als Stütze zählte. Nach einem seitlichen Sturz drehte sie sich beim Aufstehen auf der Stelle.
+- **Nachweis:** `blows_do_what_their_force_and_place_do`, `blow_after_blow_brings_it_down`, `who_loses_the_feet_falls_the_other_way`, `thrown_fast_it_covers_its_head`, `a_blow_bends_it_and_it_swings_back`. Die Gelenkgrenzen gelten auch bei weggezogenen Beinen und beim Auto (`no_joint_bends_too_far_and_nothing_goes_through_an_obstacle`), `a_recorded_round_replays` spielt alle drei Treffer ab.
+- **Annahmen:** Die Schwellen sind gewählt, nicht gemessen. Die Überlegung dahinter ist das umgekehrte Pendel: Ein Stoß `v` trägt den Schwerpunkt um etwa 0,32 s · `v` weiter (Hof 2005, aus dem Gedächtnis, nicht nachgelesen). Vom Verlust des Gleichgewichts bis zum Aufprall vergehen etwa 0,7 s (Hsiao und Robinovitch 1998, nur Sekundärquelle: [PMC7054927](https://pmc.ncbi.nlm.nih.gov/articles/PMC7054927)). Versuche mit Zug an der Hüfte ([PMC6501204](https://pmc.ncbi.nlm.nih.gov/articles/PMC6501204)) nennen keine einzelne Schwelle.
+- **Grenzen:** Keine Verletzungen und kein Schaden. Das Auto ist langsam (7 m/s) und hebt niemanden auf die Haube. Wer fällt oder liegt, spürt neue Stöße nicht.

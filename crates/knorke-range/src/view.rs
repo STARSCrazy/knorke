@@ -1139,6 +1139,7 @@ impl<'d> View<'d> {
                 stance: led.and_then(|l| l.stance),
                 reach: led.and_then(|l| l.reach),
                 limp: led.and_then(|l| l.limp),
+                blow: led.and_then(|l| l.blow),
                 interests: &self.interests,
             };
             let muzzle = (self.worn.figure).pose(pool, actor, &moment);

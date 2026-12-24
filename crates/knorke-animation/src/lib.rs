@@ -23,6 +23,7 @@ use knorke_types::{Diagnostic, DiagnosticCode, by_fields};
 
 mod cloth;
 mod face;
+mod flinch;
 mod gaze;
 mod morph;
 mod retarget;
@@ -32,6 +33,7 @@ mod tumble;
 
 pub use cloth::{Cloth, Fabric, Garment, Tight};
 pub use face::{FACE, Face, Mood};
+pub use flinch::{Blow, Flinch, HEAD_HIGH};
 pub use gaze::{Gaze, Interest, Look};
 pub use morph::{Form, Morph};
 pub use retarget::{Aim, Pair, pace, retarget};

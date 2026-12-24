@@ -1,6 +1,6 @@
 //! A figure of sticks that is knocked over.
 
-use knorke_animation::{Around, Block, Joint, Limbs, Limp, Skeleton, Tumble, Xform};
+use knorke_animation::{Around, Block, Blow, Flinch, Joint, Limbs, Limp, Skeleton, Tumble, Xform};
 use knorke_math::{Quat, Vec3, det};
 
 const FRAME: f32 = 1.0 / 60.0;
@@ -90,7 +90,9 @@ impl Fall {
 
 fn pushed(z: f32) -> Option<Limp> {
     Some(Limp {
-        push: Vec3::new(0.0, 0.0, z),
+        // at this height the feet stay: the head gets `z`
+        push: Vec3::new(0.0, 0.0, 0.56 * z),
+        high: 1.06,
         hold: 0.0,
     })
 }
@@ -153,7 +155,14 @@ fn led_back_it_ends_in_the_clip() {
     for k in 1..=60 {
         let hold = k as f32 / 60.0;
         let push = Vec3::default();
-        fall.step(Some(Limp { push, hold }), &[]);
+        fall.step(
+            Some(Limp {
+                push,
+                high: 1.06,
+                hold,
+            }),
+            &[],
+        );
         for (a, b) in last.iter().zip(&fall.joints) {
             assert!((*a - *b).length() < 0.2, "{k}: jumps from {a:?} to {b:?}");
         }
@@ -212,13 +221,20 @@ fn no_joint_bends_too_far_and_nothing_goes_through_an_obstacle() {
     let mut worst = [0.0_f32; 8];
     for blocks in &scenes {
         for way in 0..8 {
-            for speed in [1.5, 3.0, 5.0] {
+            // pushed over, the legs knocked away, a car
+            for (speed, high) in [
+                (0.85, 1.06),
+                (1.7, 1.06),
+                (2.8, 1.06),
+                (1.3, 0.35),
+                (6.0, 0.6),
+            ] {
                 let (s, c) = det::sin_cos(way as f32 * core::f32::consts::FRAC_PI_4);
                 let push = Vec3::new(s * speed, 0.5, c * speed);
                 let mut fall = Fall::new();
                 for k in 0..200 {
                     let hold = det::max(k as f32 - 140.0, 0.0) / 60.0 * 0.8;
-                    fall.step(Some(Limp { push, hold }), blocks);
+                    fall.step(Some(Limp { push, high, hold }), blocks);
                     let j = &fall.joints;
                     let bone = |a: usize, b: usize| j[b] - j[a];
                     let mut now = [0.0; 8];
@@ -254,5 +270,87 @@ fn no_joint_bends_too_far_and_nothing_goes_through_an_obstacle() {
     let most = [145.0, 150.0, 85.0, 60.0, 50.0, 25.0, 130.0, 0.02];
     for (i, (w, most)) in worst.iter().zip(most).enumerate() {
         assert!(*w <= most, "{i}: {w}, not {most}; all: {worst:.3?}");
+    }
+}
+
+#[test]
+fn who_loses_the_feet_falls_the_other_way() {
+    for (high, z) in [(1.3, 1.0), (0.3, -1.0)] {
+        let mut fall = Fall::new();
+        let limp = Some(Limp {
+            push: Vec3::new(0.0, 0.0, 2.0),
+            high,
+            hold: 0.0,
+        });
+        for _ in 0..90 {
+            fall.step(limp, &[]);
+        }
+        let [hips, head] = [0, 3].map(|i| fall.joints[i]);
+        assert!(head.y < 0.4, "{high}: {head:?}");
+        assert!((head.z - hips.z) * z > 0.3, "{high}: {hips:?} {head:?}");
+    }
+}
+
+#[test]
+fn thrown_fast_it_covers_its_head() {
+    for (z, covers) in [(5.0, true), (-5.0, true), (1.7, false)] {
+        let mut fall = Fall::new();
+        let limp = Some(Limp {
+            push: Vec3::new(0.0, 0.5, z),
+            high: 1.06,
+            hold: 0.0,
+        });
+        let mut near = f32::MAX;
+        for _ in 0..30 {
+            fall.step(limp, &[]);
+            let [head, a, b] = [3, 6, 9].map(|i| fall.joints[i]);
+            let far = det::max((a - head).length(), (b - head).length());
+            near = det::min(near, far);
+        }
+        assert_eq!(near < 0.35, covers, "{z}: {near}");
+    }
+}
+
+#[test]
+fn a_blow_bends_it_and_it_swings_back() {
+    let skeleton = skeleton();
+    let mut rest = Vec::new();
+    skeleton.rest_pose(&mut rest);
+    let place = Xform::new(
+        Vec3::new(3.0, 0.0, 1.0),
+        Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), 1.0),
+    );
+    let world = |pose: &[Xform]| {
+        let mut world: Vec<Xform> = Vec::new();
+        for (x, j) in pose.iter().zip(skeleton.joints()) {
+            world.push(j.parent.map_or(place, |p| world[usize::from(p)]).then(*x));
+        }
+        world
+    };
+    let still = world(&rest);
+    // the way of the blow in the world, whichever way the figure looks: over at the chest,
+    // folded round it at the belly
+    for (high, over) in [(1.35, 1.0), (1.0, -1.0)] {
+        for push in [0.6, 6.0] {
+            let mut flinch = Flinch::default();
+            let mut blow = Some(Blow {
+                push: Vec3::new(push, 0.0, 0.0),
+                at: Vec3::new(0.0, high, 0.0),
+            });
+            let mut most = 0.0;
+            for k in 0..180 {
+                let mut pose = rest.clone();
+                flinch.step(&LIMBS, &skeleton, &mut pose, place, FRAME, blow.take());
+                let now = world(&pose);
+                assert_eq!(now[0], still[0], "the hips stay");
+                assert_eq!(now[12], still[12], "and the feet");
+                let off = (now[2].translation.x - still[2].translation.x) * over;
+                most = det::max(most, off);
+                if k > 150 {
+                    assert!(off.abs() < 0.005, "{high} {push}: still {off} off");
+                }
+            }
+            assert!((0.02..0.3).contains(&most), "{high} {push}: {most}");
+        }
     }
 }

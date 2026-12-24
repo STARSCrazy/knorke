@@ -42,6 +42,11 @@ const FORESIGHT: f32 = 0.7;
 /// length it lets go.
 const YIELD: f32 = 1.3;
 const FOLDED: f32 = 0.45;
+/// Speed upwards of legs that are knocked away, by how much faster than the body they go.
+const LIFTS: f32 = 0.6;
+/// Faster than that the hands go to the head, and how long they stay there once it lies.
+const GUARDS: f32 = 3.5;
+const COVERS: f32 = 0.6;
 /// Grip on the ground, as [`Fabric::friction`](crate::Fabric::friction).
 const GRIP: f32 = 0.7;
 /// Speed lost per second, in the air and lying.
@@ -79,9 +84,10 @@ pub struct Limbs {
 /// What the host wants of a falling figure.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Limp {
-    /// Speed that knocks it over, at the height of its head; the feet get none of it. Counts
-    /// once, when the fall begins.
+    /// Speed the body as a whole is knocked over with. Counts once, when the fall begins.
     pub push: Vec3,
+    /// How high above the feet: up there it goes over, low down its feet go first.
+    pub high: f32,
     /// 0 lies and falls by itself, 1 is back in the clip; in between it is led there.
     pub hold: f32,
 }
@@ -210,7 +216,7 @@ pub struct Tumble {
     clip: [Points; 2],
     /// Per hand that carries: how long its arm may still be.
     brace: [Option<f32>; 2],
-    /// Level, the way it was pushed, and how high its hips were then.
+    /// Level, the way its head goes, and how high its hips were then.
     way: Vec3,
     tall: f32,
     /// Per hand how flat it lies, 0 to 1, and out of what.
@@ -221,6 +227,8 @@ pub struct Tumble {
     /// Seconds since the fall began.
     since: f32,
     falls: bool,
+    /// Thrown too fast to catch itself: it covers its head.
+    guards: bool,
     /// The joints of the clip in the world, for a frame.
     joints: Vec<Xform>,
 }
@@ -382,7 +390,7 @@ impl Tumble {
             return;
         };
         if !self.falls {
-            self.begin(limp.push);
+            self.begin(limp);
             self.rest = Self::rest(limbs, skeleton);
         }
         let dt = dt.clamp(0.0, LONGEST);
@@ -454,15 +462,32 @@ impl Tumble {
         p
     }
 
-    fn begin(&mut self, push: Vec3) {
+    fn begin(&mut self, Limp { push, high, .. }: Limp) {
         let now = &self.clip[1];
         let low = det::min(now[FEET[0]].y, now[FEET[1]].y);
         let tall = det::max(now[HEAD].y - low, 0.3);
-        for i in 0..COUNT {
-            self.speeds[i] += push * ((now[i].y - low) / tall).clamp(0.0, 1.0);
-        }
+        // a rod hit there: it moves and turns about its middle
+        let (middle, spread) = (0.56 * tall, 0.26 * 0.26 * tall * tall);
+        let arm = high - middle;
+        // the floor holds the feet of one that goes over
+        let least = if arm > 0.0 { 0.0 } else { -0.8 };
         let flat = Vec3::new(push.x, 0.0, push.z);
-        self.way = flat * (1.0 / det::max(flat.length(), 1e-3));
+        for i in 0..COUNT {
+            let part = 1.0 + arm * (now[i].y - low - middle) / spread;
+            let part = part.clamp(least, 2.5);
+            // legs knocked away leave the floor, or they would only slide a little
+            let up = if arm < 0.0 {
+                det::max(part - 1.0, 0.0)
+            } else {
+                0.0
+            };
+            let up = push.y + LIFTS * up * flat.length();
+            self.speeds[i] += flat * part + Vec3::new(0.0, up, 0.0);
+        }
+        self.guards = push.length() > GUARDS;
+        // with its feet knocked away it falls over what did it
+        let over = if arm > 0.0 { 1.0 } else { -1.0 };
+        self.way = flat * (over / det::max(flat.length(), 1e-3));
         self.tall = det::max(now[PELVIS].y - low, 0.3);
         self.points = *now;
         (self.brace, self.lies, self.falls) = ([None; 2], None, true);
@@ -526,7 +551,8 @@ impl Tumble {
         let own = self.points;
         let (landing, seconds) = self.landing(around);
         let fall = self.speeds[CHEST].y < 0.5;
-        let reaches = self.lies.is_none() && fall && seconds < FORESIGHT;
+        let covers = self.guards && self.lies.unwrap_or(0.0) < COVERS;
+        let reaches = !self.guards && self.lies.is_none() && fall && seconds < FORESIGHT;
         // lying it goes limp
         let muscles = match self.lies {
             None => MUSCLES[0] * strength,
@@ -535,6 +561,9 @@ impl Tumble {
         self.flex(pull(muscles), reaches);
         if reaches {
             self.reach(landing, around, pull(MUSCLES[1]));
+        }
+        if covers {
+            self.cover(pull(MUSCLES[1]));
         }
         if self.lies.is_none() {
             self.lean(landing.y, strength, pull(BALANCE * strength));
@@ -565,16 +594,15 @@ impl Tumble {
         }
         for i in 0..2 {
             let far = (self.points[HANDS[i]] - self.points[SHOULDERS[i]]).length();
+            // also on its fingertips, or it would stand on them like on stilts
+            let on = touched[HANDS[i]].or(touched[FINGERS[i]]);
             self.brace[i] = match self.brace[i] {
-                _ if hold > 0.0 || !(touched[HANDS[i]].is_some() || self.brace[i].is_some()) => {
-                    None
-                }
+                _ if hold > 0.0 || !(on.is_some() || self.brace[i].is_some()) => None,
                 // carries until the arm is folded
                 Some(long) => Some(det::max(long - YIELD * h, 0.0)),
                 None => Some(far),
             };
             let (flat, out) = &mut self.palms[i];
-            let on = touched[HANDS[i]].or(touched[FINGERS[i]]);
             *flat += (f32::from(on.is_some()) - *flat) * pull(12.0);
             *out = on.unwrap_or(*out);
         }
@@ -700,6 +728,25 @@ impl Tumble {
         }
     }
 
+    /// Both hands to the sides of the head, the knees drawn up.
+    fn cover(&mut self, k: f32) {
+        let [[_, ahead, left], _] = frames(&self.points);
+        for (i, side) in [1.0, -1.0].into_iter().enumerate() {
+            let goal = self.points[HEAD] + left * (0.13 * side) + ahead * 0.08;
+            let by = (goal - self.points[HANDS[i]]) * k;
+            self.points[HANDS[i]] += by;
+            self.points[FINGERS[i]] += by;
+            self.points[ELBOWS[i]] += by * 0.5;
+            self.points[CHEST] -= by * 0.1;
+            let knee = self.points[HIPS[i]] + ahead * 0.38 + left * (0.05 * side);
+            let by = (knee - self.points[KNEES[i]]) * (0.4 * k);
+            self.points[KNEES[i]] += by;
+            self.points[FEET[i]] += by;
+            self.points[TOES[i]] += by;
+            self.points[PELVIS] -= by * 0.2;
+        }
+    }
+
     /// Both hands to where the chest will come down, a little ahead and to the sides.
     fn reach(&mut self, landing: Vec3, around: &Around<'_>, k: f32) {
         let level = |v: Vec3| Vec3::new(v.x, 0.0, v.z);
@@ -770,7 +817,8 @@ impl Tumble {
                 let least = FOLDED * bone(SHOULDERS[i], ELBOWS[i], HANDS[i]);
                 // folded that far it has done its part and lets go
                 if long > least {
-                    self.stick(SHOULDERS[i], HANDS[i], long, 9.0);
+                    // no longer either: a straight arm would carry the body like a stilt
+                    self.stick(SHOULDERS[i], HANDS[i], long, long + 0.03);
                 }
             }
             if hold < 0.5 {

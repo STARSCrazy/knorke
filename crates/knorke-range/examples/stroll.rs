@@ -14,6 +14,7 @@
 //! | shoot a bullet | right button | right stick |
 //! | explosion | X | X |
 //! | a shove from behind | F | left shoulder |
+//! | hit it, from where the camera is: a fist, a heavy ball, a car | 1, 2, 3 | |
 //! | wind on and off | V | Y |
 //! | gravity of the moon and back | M | left stick |
 //! | day and night | L | |
@@ -50,7 +51,7 @@ use knorke_figure::steer::{self, Steer};
 use knorke_host::{Host, HostConfig};
 use knorke_input::{Button, InputState, MouseButton, PadAxis, PadButton, Scancode};
 use knorke_math::Vec2;
-use knorke_range::play::{Play, Shot, Wish};
+use knorke_range::play::{Play, Shot, Strike, Wish};
 use knorke_range::stroll;
 use knorke_range::view::THREADS;
 use knorke_range::view::{Dressed, View};
@@ -205,6 +206,15 @@ fn main() -> Result<(), String> {
                 Shot::None
             };
             pulled = pulls;
+            // the digits 1 to 3 of SDL
+            let strikes = [
+                (Scancode(30), Strike::Fist),
+                (Scancode(31), Strike::Ball),
+                (Scancode(32), Strike::Car),
+            ];
+            let strike = strikes
+                .iter()
+                .find(|(key, _)| input.pressed(Button::Key(*key)));
             let wish = Wish {
                 walk: stroll::Wish {
                     go: steer.way(ahead, right),
@@ -222,6 +232,7 @@ fn main() -> Result<(), String> {
                 aim: playing::aim(&view, &steer, &sim),
                 hold: tapped(Scancode::E, PadButton::RightShoulder),
                 shot,
+                strike: strike.map_or(Strike::None, |s| s.1),
                 wind: tapped(Scancode::V, PadButton::North),
                 moon: tapped(Scancode::M, PadButton::LeftStick),
             };

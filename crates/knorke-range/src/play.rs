@@ -46,11 +46,13 @@ pub enum Look {
     /// Blows up when hit hard or hot.
     Charge,
     Rope,
+    /// A small car.
+    Car,
 }
 
 impl Look {
     /// All of them, in the order of their numbers.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Wood,
         Self::Brick,
         Self::Stone,
@@ -62,12 +64,13 @@ impl Look {
         Self::Red,
         Self::Charge,
         Self::Rope,
+        Self::Car,
     ];
 }
 
 by_tag! { Look, SnapshotError::Invalid("knorke.range: what a body is made of") => {
     0 => Wood, 1 => Brick, 2 => Stone, 3 => Metal, 4 => Iron, 5 => Ice, 6 => Rubber,
-    7 => Beach, 8 => Red, 9 => Charge, 10 => Rope,
+    7 => Beach, 8 => Red, 9 => Charge, 10 => Rope, 11 => Car,
 } }
 
 /// What the playground knows of a body besides its motion.
@@ -106,6 +109,19 @@ pub enum Shot {
     Bullet,
 }
 
+/// What shall hit the figure, from where the player looks at it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[allow(missing_docs)]
+pub enum Strike {
+    #[default]
+    None,
+    /// A boxing glove: at the head, the chest and the belly in turn.
+    Fist,
+    /// A heavy ball: at the chest, the legs and the head in turn.
+    Ball,
+    Car,
+}
+
 /// What the player wants for one tick.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Wish {
@@ -118,6 +134,8 @@ pub struct Wish {
     pub hold: bool,
     /// Throws what it holds, or else a ball.
     pub shot: Shot,
+    /// Something that hits the figure.
+    pub strike: Strike,
     /// Wind on or off.
     pub wind: bool,
     /// The pull of the moon in place of the earth's, or back.
@@ -126,6 +144,10 @@ pub struct Wish {
 
 by_tag! { Shot, SnapshotError::Invalid("knorke.range: what is thrown") => {
     0 => None, 1 => Ball, 2 => Bullet,
+} }
+
+by_tag! { Strike, SnapshotError::Invalid("knorke.range: what hits the figure") => {
+    0 => None, 1 => Fist, 2 => Ball, 3 => Car,
 } }
 
 /// What the figure holds.
@@ -153,6 +175,11 @@ struct State {
     blasts: Vec<Blast>,
     /// What was thrown, the oldest first.
     thrown: Vec<Body>,
+    /// The car, and when it came.
+    car: Option<Body>,
+    came: u32,
+    /// How many strikes there were.
+    strikes: u32,
     wind: bool,
     moon: bool,
     /// Holds the wrecking ball back.
@@ -165,10 +192,10 @@ struct State {
 
 by_fields! {
     Prop { look, heat, water };
-    Wish { walk, aim, hold, shot, wind, moon };
+    Wish { walk, aim, hold, shot, strike, wind, moon };
     Held { joint, body, wide };
     Blast { wave, age };
-    State { ticks, held, blasts, thrown, wind, moon, catch, on, film };
+    State { ticks, held, blasts, thrown, car, came, strikes, wind, moon, catch, on, film };
 }
 
 /// Most balls at a time; the oldest goes when one more is thrown.
@@ -185,8 +212,18 @@ const HALF_SPEED: f32 = 45.0;
 /// that a step does not stop it.
 const MASS: f32 = 60.0;
 const TALL: f32 = 0.86;
-/// Momentum that knocks it over.
-const KNOCK: f32 = 170.0;
+/// How much faster than just carried along a blow makes it: a body is hardly elastic.
+const BOUNCE: f32 = 1.2;
+/// Glove and ball: radius, kilograms, speed and how far away they start.
+const GLOVE: [f32; 4] = [0.09, 4.0, 9.0, 1.2];
+const MEDICINE: [f32; 4] = [0.14, 8.0, 10.0, 3.0];
+/// The car: half its size (x ahead, z up), kilograms, speed, how far away it starts at least
+/// and at most, and the ticks it stays.
+const CAR: Vec3 = Vec3::new(1.8, 0.8, 0.42);
+const DRIVES: [f32; 4] = [900.0, 7.0, 3.0, 9.0];
+const STAYS: u32 = 240;
+/// What a blast gives the figure, away from it and up.
+const BLOWN: [f32; 2] = [3.6, 1.5];
 /// Approach speed at which a charge goes off.
 const JOLT: f32 = 7.0;
 /// A blast: how far it reaches, how hard it presses on a square metre and how fast it goes.
@@ -842,6 +879,87 @@ impl Play {
         self.state.thrown.push(ball);
     }
 
+    /// Sends off what shall hit the figure, along `aim`.
+    fn strike(&mut self, strike: Strike, aim: Vec3) {
+        if let Some(car) = self.state.car
+            && self.state.ticks - self.state.came > STAYS
+        {
+            self.forget(car);
+        }
+        let way = Vec3::new(aim.x, 0.0, aim.z);
+        let way = if way.length() > 0.1 && way.length() < 10.0 {
+            way.normalized()
+        } else {
+            self.ahead() * -1.0
+        };
+        let feet = self.figure.pos;
+        let turn = self.state.strikes as usize % 3;
+        let ([radius, mass, speed, far], high, look) = match strike {
+            Strike::None => return,
+            Strike::Fist => (GLOVE, [1.55, 1.3, 1.05][turn], Look::Red),
+            Strike::Ball => (MEDICINE, [1.3, 0.3, 1.55][turn], Look::Rubber),
+            Strike::Car => {
+                self.drive(way);
+                return;
+            }
+        };
+        self.state.strikes += 1;
+        // a little beside the middle, now left, now right
+        let side = Vec3::new(-way.z, 0.0, way.x) * if turn == 1 { 0.08 } else { -0.08 };
+        // it falls on its way
+        let time = (far - RADIUS) / speed;
+        let up = 0.5 * self.gravity() * time * time;
+        if self.state.thrown.len() == THROWN {
+            let old = self.state.thrown.remove(0);
+            self.forget(old);
+        }
+        let volume = 4.0 / 3.0 * core::f32::consts::PI * radius * radius * radius;
+        let from = feet - way * far + side + Vec3::new(0.0, high + up, 0.0);
+        let desc = BodyDesc::dynamic(Shape3::sphere(radius))
+            .at(phys(from))
+            .moving(phys(way * speed), Vec3::ZERO)
+            .material(mass / volume, 0.5, 0.2)
+            .rolling_resistance(0.05)
+            .filter(1 | LOOSE, u32::MAX);
+        let ball = self.world.insert(&desc).expect("a valid ball");
+        self.props.insert(ball, Prop::new(look));
+        self.state.thrown.push(ball);
+    }
+
+    /// A car at the figure along `way`, or from the next side with room for its run-up.
+    fn drive(&mut self, way: Vec3) {
+        if let Some(car) = self.state.car {
+            self.forget(car);
+        }
+        let [mass, speed, least, most] = DRIVES;
+        let up = Vec3::new(0.0, 0.0, 1.0);
+        let middle = phys(self.figure.pos + Vec3::new(0.0, CAR.z + 0.03, 0.0));
+        let slim = Shape3::cuboid(CAR - Vec3::new(1.5, 0.0, 0.05));
+        let sides = [0.0, 1.0, -1.0, 2.0, -2.0, 3.0, -3.0, 4.0];
+        let free = sides.into_iter().find_map(|eighths| {
+            let round = Quat::from_axis_angle(up, core::f32::consts::FRAC_PI_4 * eighths);
+            let along = round.rotate(phys(way));
+            let turn = Quat::from_axis_angle(up, det::atan2(along.y, along.x));
+            let hit = (self.world).shape_cast(&slim, middle, turn, along * -1.0, most, &OTHERS);
+            let far = hit.map_or(most, |h| h.t) - 1.5;
+            (far >= least).then_some((along, turn, far))
+        });
+        let Some((along, turn, far)) = free else {
+            return;
+        };
+        let volume = 8.0 * CAR.x * CAR.y * CAR.z;
+        let desc = BodyDesc::dynamic(Shape3::cuboid(CAR))
+            .at(middle - along * far)
+            .rotated(turn)
+            .moving(along * speed, Vec3::ZERO)
+            // it rolls
+            .material(mass / volume, 0.03, 0.0);
+        if let Ok(car) = self.world.insert(&desc) {
+            self.props.insert(car, Prop::new(Look::Car));
+            (self.state.car, self.state.came) = (Some(car), self.state.ticks);
+        }
+    }
+
     fn own_speed(&self) -> Vec3 {
         let v = self.figure.speed;
         phys(Vec3::new(v.x, 0.0, v.y))
@@ -896,6 +1014,7 @@ impl Play {
         self.world.remove(body);
         self.props.remove(body);
         self.state.thrown.retain(|b| *b != body);
+        self.state.car = self.state.car.filter(|b| *b != body);
     }
 
     /// Lift, ferry, flap and the catch of the wrecking ball.
@@ -967,7 +1086,13 @@ impl Play {
                 }
             }
             if knocks {
-                self.knock(seen(way));
+                let [away, up] = BLOWN;
+                let way = seen(way);
+                let way = Vec3::new(way.x, 0.0, way.z).normalized() * away;
+                self.figure.throw(stroll::Hit {
+                    push: way + Vec3::new(0.0, up, 0.0),
+                    at: Vec3::new(0.0, stroll::TOPPLES, 0.0),
+                });
             }
             b.age += 1;
         }
@@ -1027,19 +1152,6 @@ impl Play {
         }
     }
 
-    /// Throws the figure over, `way` from what does it.
-    fn knock(&mut self, way: Vec3) {
-        let blown = way.dot(self.ahead()) <= 0.0;
-        let wish = stroll::Wish {
-            blast: blown,
-            shove: !blown,
-            ..stroll::Wish::default()
-        };
-        if self.figure.act() != Act::Blast {
-            self.walk(wish);
-        }
-    }
-
     /// The fountain, the cups and what is wet.
     fn water_works(&mut self, tick: Tick) {
         let [from, mouth] = level::fountain().map(|p| At::new(phys(p)));
@@ -1090,7 +1202,7 @@ impl Play {
     fn answer(&mut self, new: &mut EventCursor) {
         let mut events = core::mem::take(&mut self.events);
         let mut hits: Vec<(Body, Look)> = Vec::new();
-        let mut knock = None;
+        let mut blow = None::<stroll::Hit>;
         let own = self.fixed.figure;
         let pads = [
             self.fixed.plates[0],
@@ -1105,7 +1217,14 @@ impl Play {
                         self.state.on[i] += if come { 1 } else { -1 };
                     }
                 }
-                Event::Began { a, b, speed, .. } => {
+                Event::Began {
+                    a,
+                    b,
+                    speed,
+                    point,
+                    normal,
+                    ..
+                } => {
                     if speed > JOLT {
                         for body in [a, b] {
                             let look = self.props.get(body).map(|p| p.look);
@@ -1121,14 +1240,22 @@ impl Play {
                     };
                     if let Some(o) = self.world.body(other)
                         && o.kind() == BodyKind::Dynamic
+                        && self.state.held.is_none_or(|h| h.body != other)
                     {
-                        let way = self.figure.pos - seen(o.position());
-                        let way = Vec3::new(way.x, 0.0, way.z).normalized();
+                        // away from what it is; what falls on it from above, from its middle
+                        let out = seen(normal) * if a == own { -1.0 } else { 1.0 };
+                        let out = Vec3::new(out.x, 0.0, out.z);
+                        let off = self.figure.pos - seen(o.position());
+                        let off = Vec3::new(off.x, 0.0, off.z);
+                        let way = if out.length() > 0.5 { out } else { off }.normalized();
                         let v = self.figure.speed;
                         let own = -(v.x * way.x + v.y * way.z);
                         // only what comes at it, not what it runs into
-                        if (speed - det::max(own, 0.0)) * o.mass() > KNOCK {
-                            knock = Some(way);
+                        let fast = det::max(speed - det::max(own, 0.0), 0.0);
+                        let push = way * (fast * BOUNCE * o.mass() / (o.mass() + MASS));
+                        if blow.is_none_or(|b| b.push.length() < push.length()) {
+                            let at = seen(point) - self.figure.pos;
+                            blow = Some(stroll::Hit { push, at });
                         }
                     }
                 }
@@ -1140,8 +1267,9 @@ impl Play {
         for (body, look) in hits {
             self.end(body, look);
         }
-        if let Some(way) = knock {
-            self.knock(way);
+        // a touch is no blow
+        if let Some(blow) = blow.filter(|b| b.push.length() > 0.1) {
+            self.figure.hit(blow);
         }
     }
 
@@ -1171,6 +1299,7 @@ impl Play {
             ..w.walk
         });
         self.hands(w);
+        self.strike(w.strike, w.aim);
         self.elements();
         self.water_works(tick);
         let mut new = self.events.cursor_at_end();

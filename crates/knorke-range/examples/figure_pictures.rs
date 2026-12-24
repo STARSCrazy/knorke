@@ -22,7 +22,8 @@
 //! `nth` tick, with the figure starting there, looking `yaw` degrees from north to the right.
 //! The script is a row of ticks and what to do, as `30w20.1e`: `w` `a` `s` `d` go, `W` run,
 //! `A` `S` `D` go without turning,
-//! `j` jump, `e` hold, `b` ball, `B` bullet, `x` blast, `v` wind, `m` moon, `h` handstand, `k` a ball pressed into its
+//! `j` jump, `e` hold, `b` ball, `B` bullet, `x` blast, `f` fist, `o` heavy ball, `c` car, `u` the camera
+//! round (60 are half a turn), `v` wind, `m` moon, `h` handstand, `k` a ball pressed into its
 //! clothes, `.` nothing.
 //!
 //! With `rock` or `umhang` it gets clothes and long hair of cloth and swinging joints, more
@@ -53,7 +54,7 @@ use knorke_gpu::test_support::{half_to_f32, read_texture, texture, vulkan_device
 use knorke_gpu::{CommandBuffer, Gpu, LiveCounter, Texture};
 use knorke_math::{Vec2, Vec3, det, linear_to_srgb};
 use knorke_range::arena;
-use knorke_range::play::{Play, Shot as Thrown, Wish as PlayWish};
+use knorke_range::play::{Play, Shot as Thrown, Strike, Wish as PlayWish};
 use knorke_range::stroll::{CRATES, Stroll, Wish};
 use knorke_range::view::THREADS;
 use knorke_range::view::{View, crate_block};
@@ -539,6 +540,10 @@ fn play_film<'d>(
             Some('e') => w.hold = true,
             Some('b') => w.shot = Thrown::Ball,
             Some('B') => w.shot = Thrown::Bullet,
+            Some('u') => steer.yaw += core::f32::consts::PI / 60.0,
+            Some('f') => w.strike = Strike::Fist,
+            Some('o') => w.strike = Strike::Ball,
+            Some('c') => w.strike = Strike::Car,
             Some('v') => w.wind = true,
             Some('m') => w.moon = true,
             Some('h') => steer.flips = !steer.flips,

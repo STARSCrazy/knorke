@@ -1,7 +1,7 @@
 //! The body and the camera for a [`Stroller`]: which motion of the libraries shows what it
 //! does, and a camera that goes round it.
 
-use knorke_animation::{Clip, Key, Limp, Mood, Skeleton, Stance, Xform};
+use knorke_animation::{Blow, Clip, HEAD_HIGH, Key, Limp, Mood, Skeleton, Stance, Xform};
 use knorke_math::{Quat, Vec2, Vec3, Vec3Ext, det};
 use knorke_scene3d::Camera;
 use knorke_types::Diagnostic;
@@ -47,6 +47,7 @@ fn shown(motion: Motion) -> (&'static str, f32) {
         Motion::Thrown => ("hit-knockback", 0.06),
         Motion::Lie => ("laytoidle", 0.25),
         Motion::GetUp | Motion::Rise => ("idle-subtle", 0.3),
+        Motion::Kneel => ("idle-subtle", 0.15),
         Motion::Shoved => ("idle-subtle", 0.1),
     }
 }
@@ -73,6 +74,8 @@ pub struct Led {
     pub mood: Option<Mood>,
     /// It falls by itself; needs [`Model::limbs`].
     pub limp: Option<Limp>,
+    /// What has hit it since the last picture.
+    pub blow: Option<Blow>,
     /// Where the picture is taken from.
     pub camera: Camera,
 }
@@ -103,6 +106,8 @@ pub struct Steer {
     grip: (f32, [Vec3; 2]),
     /// Seconds until the arm of a throw is back.
     pub threw: f32,
+    /// How many blows it has shown, and the seconds since the last one.
+    struck: (u32, f32),
     /// How long each gesture takes; endless if it goes round.
     gestures: Vec<f32>,
     /// Which gesture it makes while it stands, and since when.
@@ -165,6 +170,7 @@ impl Steer {
             holds: None,
             grip: (0.0, [Vec3::default(); 2]),
             threw: 0.0,
+            struck: (0, f32::INFINITY),
         })
     }
 
@@ -233,6 +239,11 @@ impl Steer {
         sight: &dyn Fn(Vec3, Vec3, f32) -> f32,
     ) -> Led {
         let pos = a.pos + (b.pos - a.pos) * alpha;
+        // a body that falls is not quite where the host has it
+        let seen = match (head, b.limp()) {
+            (Some(head), Some(hold)) => pos + (head - pos) * (0.7 * (1.0 - hold)),
+            _ => pos,
+        };
         let turn = |yaw| Quat::from_axis_angle(UP, yaw);
         let at = |f: &Stroller| Xform::new(f.pos, turn(f.yaw));
         let place = at(a).mix(at(b), alpha);
@@ -248,16 +259,19 @@ impl Steer {
         let (middle, back) = match head.filter(|_| self.near) {
             Some(head) => (head + UP * NEAR[1], NEAR[0]),
             None if self.poke.is_some() => {
-                (Vec3::new(pos.x, self.height + POKES[1], pos.z), POKES[0])
+                (Vec3::new(seen.x, self.height + POKES[1], seen.z), POKES[0])
             }
             None if self.beside => {
                 let (s, c) = det::sin_cos(self.yaw);
                 let side = Vec3::new(c, 0.0, s) * BESIDE[0];
-                let middle = Vec3::new(pos.x, self.height + BESIDE[1], pos.z);
+                let middle = Vec3::new(seen.x, self.height + BESIDE[1], seen.z);
                 let free = sight(middle, side.normalized(), BESIDE[0]);
                 (middle + side * (free / BESIDE[0]), CAMERA[0])
             }
-            None => (Vec3::new(pos.x, self.height + CAMERA[1], pos.z), CAMERA[0]),
+            None => (
+                Vec3::new(seen.x, self.height + CAMERA[1], seen.z),
+                CAMERA[0],
+            ),
         };
         // as far back as nothing is between it and the figure
         let far = sight(middle, ahead * -1.0, back);
@@ -265,18 +279,28 @@ impl Steer {
             .map(|(number, since)| (number, since + seconds))
             .filter(|&(number, since)| since < self.gestures[number]);
         let clip = (self.gesture).map_or(i, |(number, _)| Motion::ALL.len() + number);
+        self.struck.1 += seconds;
+        let struck = b.hits != self.struck.0 && b.hits != 0;
+        if struck {
+            self.struck = (b.hits, 0.0);
+        }
         Led {
             place,
             clip: (MOTIONS.len() + clip) as u32,
             rate,
             fade: shown(motion).1,
             stance: stance([a, b], place, alpha).or_else(|| self.flip(b, seconds)),
-            mood: mood(b),
+            mood: mood(b).or((self.struck.1 < 0.8).then_some(Mood::Pain)),
             reach: self.reach(b, place, seconds),
             aims: self.beside && !self.near && self.poke.is_none(),
             limp: b.limp().map(|hold| Limp {
-                push: push(b),
+                push: b.hit.push,
+                high: b.hit.at.y,
                 hold,
+            }),
+            blow: struck.then_some(Blow {
+                push: b.hit.push,
+                at: b.hit.at,
             }),
             camera: Camera {
                 position: middle - ahead * far,
@@ -298,6 +322,25 @@ impl Steer {
         (self.flipped > 0.0).then(|| (Stance::at(&keys, self.flipped), weight))
     }
 
+    /// The hands after a blow, as soon as it can have noticed: to where it hurts, or out to the
+    /// sides to keep its balance.
+    fn guard(&self, f: &Stroller) -> Option<[(Vec3, f32); 2]> {
+        let since = self.struck.1;
+        let weight = smooth((since - 0.07) / 0.16) * smooth((1.0 - since) / 0.45);
+        let high = f.hit.at.y;
+        let staggers = f.act() == Act::Stagger;
+        if weight <= 0.0 || !(staggers || f.act() == Act::Stand) || f.hit.push.length() < 0.15 {
+            return None;
+        }
+        let ([x, y, z], much) = match high {
+            h if h > HEAD_HIGH => ([0.13, 1.5, 0.27], 0.9),
+            h if h > 0.8 && !staggers => ([0.1, 1.08, 0.2], 0.8),
+            _ if staggers => ([0.5, 1.12, 0.3], 0.65),
+            _ => return None,
+        };
+        Some([1.0, -1.0].map(|side| (Vec3::new(x * side, y, z), much * weight)))
+    }
+
     /// Where its hands go: to both sides of what it holds, or one ahead in a throw.
     fn reach(&mut self, f: &Stroller, place: Xform, seconds: f32) -> Option<[(Vec3, f32); 2]> {
         let own = |p: Vec3| place.rotation.inv_rotate(p - place.translation);
@@ -315,7 +358,7 @@ impl Steer {
         let throw = det::sin(core::f32::consts::PI * self.threw / THROW);
         let (hold, [left, right]) = self.grip;
         if hold < 0.01 && throw <= 0.0 {
-            return None;
+            return self.guard(f);
         }
         let ahead = Vec3::new(-0.12, 1.45, 0.6);
         let right = right + (ahead - right) * if hold > 0.01 { throw } else { 1.0 };
@@ -323,20 +366,29 @@ impl Steer {
     }
 }
 
+/// `t` from 0 to 1 with a soft start and end.
+fn smooth(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 /// The posture of a figure that climbs or gets up, seen from its `place`, and how much of it.
 fn stance([a, b]: [&Stroller; 2], place: Xform, alpha: f32) -> Option<(Stance, f32)> {
-    let fade = |t: f32| {
-        let t = t.clamp(0.0, 1.0);
-        t * t * (3.0 - 2.0 * t)
-    };
     let between = |a: Option<f32>, b: f32| a.map_or(b, |a| a + (b - a) * alpha);
     if let Some((from, rise, t)) = b.climb() {
         let t = between(a.climb().map(|c| c.2), t);
         let keys = moves::climb(rise);
         let end = keys[keys.len() - 1].0;
         let by = place.rotation.inv_rotate(from - place.translation);
-        let weight = fade(t * end / 0.2) * fade((1.0 - t) * end / 0.25);
+        let weight = smooth(t * end / 0.2) * smooth((1.0 - t) * end / 0.25);
         return Some((Stance::at(&keys, t * end).moved(by), weight));
+    }
+    if let Some(t) = b.kneels() {
+        let t = between(a.kneels(), t);
+        let keys = moves::knees();
+        let end = keys[keys.len() - 1].0;
+        let weight = smooth(t * end / 0.12) * smooth((1.0 - t) * end / 0.3);
+        return Some((Stance::at(&keys, t * end), weight));
     }
     let (t, front) = b.gets_up()?;
     let t = between(a.gets_up().map(|g| g.0), t);
@@ -346,7 +398,7 @@ fn stance([a, b]: [&Stroller; 2], place: Xform, alpha: f32) -> Option<(Stance, f
         moves::from_back()
     };
     let end = keys[keys.len() - 1].0;
-    Some((Stance::at(&keys, t * end), fade((1.0 - t) * end / 0.3)))
+    Some((Stance::at(&keys, t * end), smooth((1.0 - t) * end / 0.3)))
 }
 
 /// What happens to it shows on its face.
@@ -359,22 +411,13 @@ fn mood(f: &Stroller) -> Option<Mood> {
             Motion::Rise if f.since > (up + stands) / 2 => Mood::Angry,
             _ => Mood::Pain,
         }),
+        Act::Stagger => Some(Mood::Fear),
+        Act::Kneel => Some(Mood::Pain),
         // it has to pull itself up
         Act::Climb => (f.climb()?.1 > 0.6).then_some(Mood::Angry),
         Act::Fly => (f.rise < -3.5).then_some(Mood::Fear),
         // up there
         Act::Stand => (f.pos.y > 0.3 && f.since < 100).then_some(Mood::Happy),
-    }
-}
-
-/// Speed that knocks `f` over.
-fn push(f: &Stroller) -> Vec3 {
-    let (s, c) = det::sin_cos(f.yaw);
-    let ahead = Vec3::new(s, 0.0, c);
-    if f.motion() == Motion::Shoved {
-        ahead * 2.6
-    } else {
-        ahead * -3.0 + UP * 1.8
     }
 }
 

@@ -1,8 +1,10 @@
 //! The playground without a window: every station does what its sign says.
 
 use knorke_math::{Vec2, Vec3, det};
-use knorke_range::play::{BLOWER, LASER, LIFT, Look, PLATES, Play, SPRINGBOARD, Shot, Wish};
-use knorke_range::stroll::{self, Act};
+use knorke_range::play::{
+    BLOWER, LASER, LIFT, Look, PLATES, Play, SPRINGBOARD, Shot, Strike, Wish,
+};
+use knorke_range::stroll::{self, Act, Hit};
 use knorke_replay::{RecordOptions, Recorder, ReplayHeader, Simulation, seek, verify};
 use knorke_runtime::{FixedStep, Runtime};
 use knorke_types::{Seed, SnapshotBuf, Tick};
@@ -20,6 +22,7 @@ const NONE: Wish = Wish {
     aim: Vec3::ZERO,
     hold: false,
     shot: Shot::None,
+    strike: Strike::None,
     wind: false,
     moon: false,
 };
@@ -409,6 +412,12 @@ fn a_recorded_round_replays() {
             180 => Shot::Bullet,
             _ => Shot::None,
         };
+        w.strike = match t {
+            250 => Strike::Fist,
+            300 => Strike::Ball,
+            340 => Strike::Car,
+            _ => Strike::None,
+        };
         w
     };
     let header = ReplayHeader {
@@ -461,4 +470,102 @@ fn it_slows_down_before_a_heavy_case_and_still_climbs_it() {
     w.walk.jump = true;
     t.run(1, w);
     assert_eq!(t.sim.figure.act(), Act::Climb);
+}
+
+/// What the strike number `turn` does to a figure that looks along +z, from behind or from the
+/// front, and where it ends up from there.
+fn struck(strike: Strike, turn: u32, from_behind: bool) -> (Act, Vec3) {
+    let home = Vec3::new(0.0, 0.0, 4.5);
+    let mut t = Try::at(home, 0.0);
+    t.sim.figure.yaw = 0.0;
+    let aim = Vec3::new(0.0, 0.0, if from_behind { 1.0 } else { -1.0 });
+    let wish = Wish {
+        strike,
+        aim,
+        ..NONE
+    };
+    for _ in 0..turn {
+        // those before hit nothing
+        t.sim.figure.pos = Vec3::new(-2.0, 0.0, 13.0);
+        t.run(1, wish);
+    }
+    t.sim.figure.pos = home;
+    t.run(90, NONE);
+    let hits = t.sim.figure.hits;
+    t.run(1, wish);
+    for _ in 0..120 {
+        if t.sim.figure.hits == hits {
+            t.run(1, NONE);
+        }
+    }
+    let f = t.sim.figure;
+    println!("{strike:?} {turn} {from_behind} {:?} {:?}", f.hit, f.act());
+    assert!(f.hits > hits, "missed");
+    t.run(420, NONE);
+    assert_eq!(t.sim.figure.act(), Act::Stand, "on its feet again");
+    (f.act(), t.pos() - home)
+}
+
+#[test]
+fn blows_do_what_their_force_and_place_do() {
+    let (stagger, kneel, falls) = (Act::Stagger, Act::Kneel, Act::Blast);
+    for (strike, turn, behind, does) in [
+        // a fist costs a step, wherever it hits
+        (Strike::Fist, 0, true, stagger),
+        (Strike::Fist, 1, false, stagger),
+        (Strike::Fist, 2, false, stagger),
+        // the ball at the chest, the legs and the head
+        (Strike::Ball, 0, true, stagger),
+        (Strike::Ball, 0, false, stagger),
+        (Strike::Ball, 1, true, falls),
+        (Strike::Ball, 1, false, falls),
+        (Strike::Ball, 2, true, kneel),
+        (Strike::Ball, 2, false, falls),
+        (Strike::Car, 0, true, falls),
+        (Strike::Car, 0, false, falls),
+    ] {
+        let (did, way) = struck(strike, turn, behind);
+        assert_eq!(did, does, "{strike:?} {turn} {behind}");
+        let far = Vec3::new(way.x, 0.0, way.z).length();
+        println!("{far} m");
+        let most = if strike == Strike::Car { 8.0 } else { 1.5 };
+        assert!(
+            far > 0.05 && far < most,
+            "{strike:?} {turn} {behind}: {way:?}"
+        );
+    }
+}
+
+#[test]
+fn blow_after_blow_brings_it_down() {
+    let hit = Hit {
+        push: Vec3::new(0.0, 0.0, 0.9),
+        at: Vec3::new(0.0, 1.3, 0.0),
+    };
+    let mut t = Try::at(Vec3::new(0.0, 0.0, 4.5), 0.0);
+    t.sim.figure.yaw = 0.0;
+    let mut acts = Vec::new();
+    for _ in 0..3 {
+        t.sim.figure.hit(hit);
+        acts.push(t.sim.figure.act());
+        t.run(6, NONE);
+    }
+    assert_eq!(acts, [Act::Stagger, Act::Kneel, Act::Blast]);
+    // from its left it goes over to the right and lies along the way
+    let mut t = Try::at(Vec3::new(0.0, 0.0, 4.5), 0.0);
+    t.sim.figure.yaw = 0.0;
+    t.sim.figure.hit(Hit {
+        push: Vec3::new(-2.5, 0.0, 0.1),
+        ..hit
+    });
+    t.run(90, NONE);
+    let ahead = stroll::heading(t.sim.figure.yaw);
+    assert!(ahead.x < -0.99, "on its front: {ahead:?}");
+    // a touch is none, and nonsense does nothing
+    let mut f = Try::at(Vec3::new(0.0, 0.0, 4.5), 0.0).sim.figure;
+    for push in [0.1, f32::NAN, f32::INFINITY] {
+        let push = Vec3::new(push, 0.0, 0.0);
+        f.hit(Hit { push, ..hit });
+        assert_eq!(f.act(), Act::Stand);
+    }
 }

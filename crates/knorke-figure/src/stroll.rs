@@ -48,8 +48,31 @@ const GAP: f32 = 0.2;
 const TURN: f32 = 9.0;
 /// Ticks a landing shows.
 const LAND_TICKS: u32 = 60;
-/// How far a blast throws it back and a shove ahead.
-const THROWN: [f32; 2] = [-3.0, 0.8];
+/// Ticks on its knees until it stands again.
+pub const KNEEL_TICKS: u32 = 186;
+/// Speeds a blow gives the body from which on it needs a step, goes to its knees and falls.
+///
+/// A body leans over like a pendulum turned up: at speed v its weight gets v·√(l/g) ≈ 0.32 v
+/// ahead of the feet (Hof, "The condition for dynamic stability", 2005). A foot is good for a
+/// tenth of a metre, two quick steps for about 0.6. The rest is chosen, not measured.
+pub const BLOWS: [f32; 3] = [0.35, 1.4, 1.9];
+/// How much worse than from behind at the chest it is from the front, for steps back are
+/// short; against the legs; at the head; and on one leg, running or in the air.
+const WORSE: [f32; 4] = [1.2, 1.6, 1.2, 1.25];
+/// Below this height a blow takes the legs away, and up to where it takes the breath.
+const LOW: f32 = 0.6;
+const BELLY: f32 = 1.15;
+/// The height of its middle: hit below, it falls the other way than it is thrown.
+const MIDDLE: f32 = 0.87;
+/// The fastest it is thrown.
+const FASTEST: f32 = 6.0;
+/// Units a second it loses per second with quick steps, on its knees and sliding on the floor.
+const HALTS: [f32; 3] = [2.0, 2.2, 5.0];
+/// Height above its feet at which a push throws the body over the feet.
+pub const TOPPLES: f32 = 1.06;
+/// What a shove from behind and a blast give it: ahead and up.
+const SHOVE: [f32; 2] = [1.46, 0.0];
+const THROWN: [f32; 2] = [-3.6, 1.5];
 
 /// What the player wants for one tick.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -82,8 +105,21 @@ pub enum Act {
     Fly,
     /// Up a crate.
     Climb,
-    /// Thrown over by a blast or a shove, lying and getting up.
+    /// Knocked over, lying and getting up.
     Blast,
+    /// Keeps itself up with quick steps.
+    Stagger,
+    /// Knocked down to its knees, and up again.
+    Kneel,
+}
+
+/// Something that hits a figure.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Hit {
+    /// The speed it gives the whole body: its momentum by the mass of both.
+    pub push: Vec3,
+    /// Where, as seen from between the feet; the axes are the world's.
+    pub at: Vec3,
 }
 
 /// What the body shows.
@@ -109,11 +145,13 @@ pub enum Motion {
     /// Falling on its front, then up from there.
     Shoved,
     Rise,
+    /// On its knees.
+    Kneel,
 }
 
 impl Motion {
     /// All of them, in the order of their numbers.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::Idle,
         Self::Walk,
         Self::Back,
@@ -131,6 +169,7 @@ impl Motion {
         Self::GetUp,
         Self::Shoved,
         Self::Rise,
+        Self::Kneel,
     ];
 }
 
@@ -149,7 +188,7 @@ pub struct Stroller {
     pub ducked: bool,
     /// Keeps looking one way, see [`Wish::face`].
     faces: bool,
-    /// 0 to 3, see [`Stroller::act`].
+    /// 0 to 5, see [`Stroller::act`].
     act: u8,
     /// Ticks in this act.
     pub since: u32,
@@ -158,12 +197,17 @@ pub struct Stroller {
     to: Vec3,
     /// Came down from a jump and not from an edge or a climb.
     landed: bool,
-    /// Shoved from behind, not blown over from the front.
+    /// Falls on its front, not on its back.
     ahead: bool,
+    /// What hit it last.
+    pub hit: Hit,
+    /// How many times it was hit.
+    pub hits: u32,
 }
 
 by_fields! {
-    Stroller { pos, yaw, speed, rise, ducked, faces, act, since, from, to, landed, ahead };
+    Stroller { pos, yaw, speed, rise, ducked, faces, act, since, from, to, landed, ahead, hit, hits };
+    Hit { push, at };
     Wish { go, face, run, duck, jump, blast, shove };
 }
 
@@ -189,6 +233,8 @@ impl Stroller {
             1 => Act::Fly,
             2 => Act::Climb,
             3 => Act::Blast,
+            4 => Act::Stagger,
+            5 => Act::Kneel,
             _ => Act::Stand,
         }
     }
@@ -232,6 +278,24 @@ impl Stroller {
             .then(|| 0.8 * part(up - GATHER, GATHER) + 0.2 * part(stands - STAND, STAND))
     }
 
+    /// How far it is on its way down to its knees and up, 0 to 1.
+    pub fn kneels(&self) -> Option<f32> {
+        (self.act() == Act::Kneel).then(|| self.since as f32 / KNEEL_TICKS as f32)
+    }
+
+    /// The motion for going `speed` fast without turning that way.
+    fn steps(&self, speed: f32) -> Motion {
+        let ahead = heading(self.yaw);
+        // as seen from above, its left is on this side of the way it looks
+        let left = Vec2::new(ahead.y, -ahead.x).dot(self.speed);
+        match (ahead.dot(self.speed), left) {
+            (ahead, _) if ahead > 0.6 * speed => Motion::Walk,
+            (ahead, _) if ahead < -0.6 * speed => Motion::Back,
+            (_, left) if left > 0.0 => Motion::Left,
+            _ => Motion::Right,
+        }
+    }
+
     /// What the body shows.
     pub fn motion(&self) -> Motion {
         let speed = self.speed.length();
@@ -246,23 +310,16 @@ impl Stroller {
             Act::Blast if self.since < BLAST_TICKS[0] => Motion::Thrown,
             Act::Blast if self.since < BLAST_TICKS[1] => Motion::Lie,
             Act::Blast => Motion::GetUp,
+            Act::Kneel => Motion::Kneel,
+            Act::Stagger if speed > 0.15 => self.steps(speed),
+            Act::Stagger => Motion::Idle,
             Act::Stand => match (self.ducked, speed > 0.15) {
                 (true, false) => Motion::DuckIdle,
                 (true, true) => Motion::DuckWalk,
                 (false, false) if self.landed && self.since < LAND_TICKS => Motion::Land,
                 (false, false) => Motion::Idle,
                 (false, true) if speed > 0.5 * (SPEEDS[1] + SPEEDS[2]) => Motion::Run,
-                (false, true) if self.faces => {
-                    let ahead = heading(self.yaw);
-                    // as seen from above, its left is on this side of the way it looks
-                    let left = Vec2::new(ahead.y, -ahead.x).dot(self.speed);
-                    match (ahead.dot(self.speed), left) {
-                        (ahead, _) if ahead > 0.6 * speed => Motion::Walk,
-                        (ahead, _) if ahead < -0.6 * speed => Motion::Back,
-                        (_, left) if left > 0.0 => Motion::Left,
-                        _ => Motion::Right,
-                    }
-                }
+                (false, true) if self.faces => self.steps(speed),
                 (false, true) => Motion::Walk,
             },
         }
@@ -303,9 +360,12 @@ impl Stroller {
         let f = &mut *self;
         f.since += 1;
         if (w.blast || w.shove) && matches!(f.act(), Act::Stand | Act::Fly) {
-            f.begin(Act::Blast);
-            (f.speed, f.rise, f.ducked) = (Vec2::ZERO, 0.0, false);
-            f.ahead = !w.blast;
+            let [ahead, up] = if w.blast { THROWN } else { SHOVE };
+            let way = heading(f.yaw) * ahead;
+            f.throw(Hit {
+                push: Vec3::new(way.x, up, way.y),
+                at: Vec3::new(0.0, TOPPLES, 0.0),
+            });
         }
         match f.act() {
             Act::Climb => {
@@ -321,16 +381,47 @@ impl Stroller {
                 }
             }
             Act::Blast => {
-                let left = 1.0 - f.since as f32 / BLAST_TICKS[0] as f32;
-                let far = THROWN[usize::from(f.ahead)];
-                let way =
-                    heading(f.yaw) * (2.0 * far / BLAST_TICKS[0] as f32 * det::max(left, 0.0));
+                // through the air first, then over the floor: its middle comes down half a metre
+                let up = f.hit.push.y;
+                let flies = (up + (up * up + GRAVITY).sqrt()) / GRAVITY;
+                if f.since as f32 * DT > flies {
+                    f.halt(HALTS[2]);
+                }
+                // One knocked over sideways gets up the way it lies: with its head behind it on
+                // its back, ahead on its front.
+                if f.since > BLAST_TICKS[0] {
+                    let over = if f.ahead == (f.hit.at.y > MIDDLE) {
+                        1.0
+                    } else {
+                        -1.0
+                    };
+                    f.turn(Vec2::new(f.hit.push.x, f.hit.push.z) * over);
+                }
+                // as long as it slides it does not get up
+                if f.since == BLAST_TICKS[1] - GATHER && f.speed.length() > 0.3 {
+                    f.since -= 1;
+                }
                 if f.since >= BLAST_TICKS[2] {
                     f.landed = false;
                     f.begin(Act::Stand);
                 }
-                f.go(ground, way);
-                f.fall(ground);
+                f.drift(ground);
+            }
+            Act::Stagger => {
+                f.halt(HALTS[0] * ground.grip(f.pos));
+                if f.speed.length() < 0.1 && f.since > 20 {
+                    f.landed = false;
+                    f.begin(Act::Stand);
+                }
+                f.drift(ground);
+            }
+            Act::Kneel => {
+                f.halt(HALTS[1]);
+                if f.since >= KNEEL_TICKS {
+                    f.landed = false;
+                    f.begin(Act::Stand);
+                }
+                f.drift(ground);
             }
             act @ (Act::Stand | Act::Fly) => {
                 let stands = act == Act::Stand;
@@ -372,10 +463,7 @@ impl Stroller {
                     change
                 };
                 if look.length() > 0.1 {
-                    let mut turn = det::atan2(look.x, look.y) - f.yaw;
-                    turn -= (turn / TAU).round() * TAU;
-                    f.yaw += turn.clamp(-TURN * DT, TURN * DT);
-                    f.yaw -= (f.yaw / TAU).round() * TAU;
+                    f.turn(look);
                 }
                 if stands && w.jump {
                     if let Some((from, to)) = ground.climb(f.pos, f.yaw) {
@@ -388,21 +476,98 @@ impl Stroller {
                     (f.rise, f.landed, f.ducked) = (JUMP, true, false);
                     f.begin(Act::Fly);
                 }
-                let before = f.pos;
-                f.go(ground, f.speed * DT);
-                // what is in the way takes the speed
-                let way = Vec2::new(f.pos.x - before.x, f.pos.z - before.z) * TICKS;
-                if way.length() < f.speed.length() {
-                    f.speed = way;
-                }
-                f.fall(ground);
+                f.drift(ground);
             }
         }
     }
 
-    fn go(&mut self, ground: &impl Ground, step: Vec2) {
-        let at = ground.slide(self.pos, step);
+    /// Goes on at its speed, and up and down.
+    fn drift(&mut self, ground: &impl Ground) {
+        let at = ground.slide(self.pos, self.speed * DT);
+        let way = Vec2::new(at.x - self.pos.x, at.y - self.pos.z) * TICKS;
         (self.pos.x, self.pos.z) = (at.x, at.y);
+        // what is in the way takes the speed
+        if way.length() < self.speed.length() {
+            self.speed = way;
+        }
+        self.fall(ground);
+    }
+
+    /// Turns a little towards `look`.
+    fn turn(&mut self, look: Vec2) {
+        let mut turn = det::atan2(look.x, look.y) - self.yaw;
+        turn -= (turn / TAU).round() * TAU;
+        self.yaw += turn.clamp(-TURN * DT, TURN * DT);
+        self.yaw -= (self.yaw / TAU).round() * TAU;
+    }
+
+    /// Slows down by `much` a second.
+    fn halt(&mut self, much: f32) {
+        let fast = self.speed.length();
+        self.speed *= det::max(fast - much * DT, 0.0) / det::max(fast, 1e-6);
+    }
+
+    /// Something hits it. By how fast that makes it and where, it only flinches, keeps itself up
+    /// with quick steps, goes to its knees or falls. One blow after the other adds up.
+    pub fn hit(&mut self, hit: Hit) {
+        let Hit { push, at } = hit;
+        let push_level = Vec2::new(push.x, push.z);
+        let act = self.act();
+        if !(push.length() + at.length()).is_finite() || act == Act::Blast {
+            return;
+        }
+        let unsteady = matches!(act, Act::Stagger | Act::Kneel);
+        let way = push_level + if unsteady { self.speed } else { Vec2::ZERO };
+        let fast = way.length();
+        let ahead = heading(self.yaw).dot(way) / det::max(fast, 1e-6);
+        let [back, low, head, running] = WORSE;
+        let mut worse = 1.0 + (back - 1.0) * det::max(-ahead, 0.0);
+        if at.y < LOW {
+            worse *= low;
+        } else if at.y > knorke_animation::HEAD_HIGH {
+            worse *= head;
+        }
+        if act == Act::Fly || act == Act::Climb || self.speed.length() > 2.0 {
+            worse *= running;
+        }
+        let felt = fast * worse;
+        let [steps, knees, falls] = BLOWS;
+        let on_feet = matches!(act, Act::Stand | Act::Stagger | Act::Kneel);
+        if felt >= falls || !on_feet && felt >= 1.0 {
+            self.throw(hit);
+            return;
+        }
+        (self.hit, self.hits) = (hit, self.hits.wrapping_add(1));
+        if !on_feet || felt < steps || act == Act::Kneel {
+            return;
+        }
+        // on its back one does not go to one's knees, but for a blow that takes the breath
+        let folds = ahead > -0.3 || (LOW..BELLY).contains(&at.y);
+        self.speed += push_level;
+        self.ducked = false;
+        self.begin(if felt >= knees && folds {
+            Act::Kneel
+        } else {
+            Act::Stagger
+        });
+    }
+
+    /// Something throws it over, however hard.
+    pub fn throw(&mut self, hit: Hit) {
+        if self.act() == Act::Blast {
+            return;
+        }
+        if let Some((_, _, part)) = self.climb() {
+            // back down, or onto what it climbs
+            let at = if part < 0.5 { self.from } else { self.to };
+            (self.pos.x, self.pos.z) = (at.x, at.z);
+        }
+        self.begin(Act::Blast);
+        (self.hit, self.hits) = (hit, self.hits.wrapping_add(1));
+        let way = Vec2::new(hit.push.x, hit.push.z);
+        self.speed = way * det::min(FASTEST / det::max(way.length(), 1e-6), 1.0);
+        self.ahead = (heading(self.yaw).dot(way) > 0.0) == (hit.at.y > MIDDLE);
+        (self.rise, self.ducked) = (0.0, false);
     }
 
     /// Throws it up at `rise` units a second, if it is on its feet or in the air.
@@ -448,7 +613,7 @@ impl Stroller {
 
 impl Snapshot for Stroller {
     const ID: &'static str = "knorke.figure.stroller";
-    const VERSION: u16 = 4;
+    const VERSION: u16 = 5;
 
     fn save(&self, w: &mut Writer<'_>) {
         w.put(self);
@@ -457,9 +622,17 @@ impl Snapshot for Stroller {
     fn restore(&mut self, _: u16, r: &mut Reader<'_>) -> Result<(), SnapshotError> {
         let f: Self = r.get()?;
         let numbers = [
-            f.pos.x, f.pos.y, f.pos.z, f.yaw, f.speed.x, f.speed.y, f.rise,
+            f.pos.x,
+            f.pos.y,
+            f.pos.z,
+            f.yaw,
+            f.speed.x,
+            f.speed.y,
+            f.rise,
+            f.hit.push.length(),
+            f.hit.at.length(),
         ];
-        if f.act > 3 || !numbers.iter().all(|n| n.is_finite()) {
+        if f.act > 5 || !numbers.iter().all(|n| n.is_finite()) {
             return Err(SnapshotError::Invalid(
                 "knorke.figure: the figure is nowhere",
             ));

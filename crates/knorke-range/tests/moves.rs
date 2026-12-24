@@ -3,7 +3,7 @@
 use knorke_animation::{Around, Joint, Limbs, Limp, Poser, Skeleton, Stance, Tumble, Xform};
 use knorke_figure::moves;
 use knorke_math::{Vec3, det};
-use knorke_range::stroll::{BLAST_TICKS, CLIMB_FROM, Stroll, Wish};
+use knorke_range::stroll::{BLAST_TICKS, CLIMB_FROM, Stroll, TOPPLES, Wish};
 use knorke_replay::Simulation;
 use knorke_types::Tick;
 
@@ -89,8 +89,12 @@ fn a_fallen_body_gets_up_as_planned() {
                 pose = posed(&skeleton, &Stance::at(&keys, part * end));
             }
             let plan = joints(&skeleton, &pose);
-            let push = Vec3::new(0.0, 0.0, if shove { 2.6 } else { -3.0 });
-            let limp = sim.figure.limp().map(|hold| Limp { push, hold });
+            let push = Vec3::new(0.0, 0.0, if shove { 1.46 } else { -1.69 });
+            let limp = sim.figure.limp().map(|hold| Limp {
+                push,
+                high: TOPPLES,
+                hold,
+            });
             let around = Around::default();
             let place = Xform::IDENTITY;
             tumble.step(&LIMBS, &skeleton, &mut pose, place, FRAME, &around, limp);

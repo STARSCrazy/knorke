@@ -352,6 +352,40 @@ pub fn from_front() -> Keys {
     ]
 }
 
+/// Down on its knees, a moment to catch its breath, and up again.
+pub fn knees() -> Keys {
+    let start = stands(0.0, 0.0);
+    let buckles = Stance {
+        hips: v(0.0, 0.7, -0.2),
+        lean: [0.2, 0.5, 0.35],
+        hands: [v(0.3, 0.78, 0.22), v(-0.3, 0.78, 0.22)],
+        feet: [v(0.11, 0.11, -0.35), v(-0.11, 0.11, -0.35)],
+        toes: [0.6; 2],
+        ..start
+    };
+    let kneels = Stance {
+        hips: v(0.0, 0.49, -0.5),
+        lean: [0.25, 0.7, 0.55],
+        hands: [v(0.15, 0.63, -0.36), v(-0.15, 0.63, -0.36)],
+        feet: [v(0.12, 0.11, -0.92), v(-0.12, 0.11, -0.92)],
+        toes: [1.4; 2],
+        ..start
+    };
+    let breathes = Stance {
+        lean: [0.2, 0.5, 0.3],
+        ..kneels
+    };
+    let mut keys = vec![
+        (0.0, start),
+        (0.2, buckles),
+        (0.45, kneels),
+        (1.2, breathes),
+    ];
+    // from there as one gets up from the floor
+    keys.extend(from_front().drain(3..).map(|(t, s)| (t + 0.15, s)));
+    keys
+}
+
 /// From standing up on its hands, half a step ahead; backwards down again.
 pub fn handstand() -> Keys {
     use core::f32::consts::PI;

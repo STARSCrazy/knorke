@@ -132,6 +132,7 @@ fn watch(outfit: usize, rate: f32, script: &str) -> Result<(), String> {
             stance: led.stance,
             reach: led.reach,
             limp: led.limp,
+            blow: led.blow,
             interests: &[],
         };
         figure.pose(&pool, &mut actor, &moment);

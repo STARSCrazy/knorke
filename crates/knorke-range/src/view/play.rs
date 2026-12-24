@@ -71,6 +71,16 @@ fn material(look: Look) -> (Texture, f32, f32) {
             (t.smoothed(), 0.5, 0.0)
         }
         Look::Rope => (plain([150, 122, 80]), 0.9, 0.0),
+        // paint, glass, tyres and lamps, a quarter each
+        Look::Car => {
+            let t = texture(64, 64, |x, y| match (x < 32, y < 32) {
+                (true, true) => [38, 92, 150, 255],
+                (false, true) => [26, 32, 38, 255],
+                (true, false) => [24, 24, 26, 255],
+                (false, false) => [250, 246, 226, 255],
+            });
+            (t, 0.25, 0.2)
+        }
     }
 }
 
@@ -184,6 +194,37 @@ fn tiles(w: f32, h: f32) -> [f32; 4] {
     [0.0, 0.0, w.round().max(1.0), h.round().max(1.0)]
 }
 
+/// A small car around its box: hull, cabin, wheels and lamps. It drives along x.
+fn car(out: &mut Round, at: Vec3, turn: Quat, half: Vec3) {
+    let quarter = |x: f32, y: f32| move |_, _| [x + 0.1, y + 0.1, x + 0.4, y + 0.4];
+    let mut part = |p: Vec3, roll: Quat, size: Vec3, [x, y]: [f32; 2]| {
+        cuboid(out, at + turn.rotate(p), turn * roll, size, quarter(x, y));
+    };
+    let (paint, glass, tyre, lamp) = ([0.0, 0.0], [0.5, 0.0], [0.0, 0.5], [0.5, 0.5]);
+    let (v, flat) = (Vec3::new, Quat::IDENTITY);
+    let (x, y, z) = (half.x, half.y, half.z);
+    part(v(0.0, 0.1, 0.0), flat, v(x, y - 0.1, z), paint);
+    part(v(-0.35, y + 0.22, 0.0), flat, v(0.95, 0.22, z - 0.1), glass);
+    part(v(-0.4, y + 0.47, 0.0), flat, v(0.85, 0.03, z - 0.08), paint);
+    for side in [-1.0, 1.0] {
+        part(
+            v(x, 0.12, side * (z - 0.2)),
+            flat,
+            v(0.02, 0.08, 0.13),
+            lamp,
+        );
+        for end in [-1.15, 1.15] {
+            let wheel = v(end, 0.3 - y, side * (z - 0.08));
+            // boxes turned against each other are round enough
+            for k in 0..4 {
+                let angle = core::f32::consts::FRAC_PI_8 * k as f32;
+                let roll = Quat::from_axis_angle(v(0.0, 0.0, 1.0), angle);
+                part(wheel, roll, v(0.24, 0.24, 0.1), tyre);
+            }
+        }
+    }
+}
+
 /// The body with its middle at `at`.
 fn body(out: &mut Round, b: &Shown<'_>, at: Vec3, turn: Quat) {
     match *b.shape {
@@ -195,7 +236,11 @@ fn body(out: &mut Round, b: &Shown<'_>, at: Vec3, turn: Quat) {
         } => ball(out, at, turn, radius, half_height),
         Shape3::Cuboid { half } => {
             let half = Vec3::new(half.x, half.z, half.y);
-            cuboid(out, at, turn, half, tiles);
+            if b.prop.look == Look::Car {
+                car(out, at, turn, half);
+            } else {
+                cuboid(out, at, turn, half, tiles);
+            }
         }
         Shape3::Cup(cup) => {
             for (p, half) in cup.parts() {
