@@ -48,6 +48,7 @@ OpaqueOut main(SurfaceOut i)
     float2 ux = ddx_fine(i.uv);
     float2 uy = ddy_fine(i.uv);
     Strand = (ay * ux.x - ax * uy.x) * (ux.x * uy.y - uy.x * ux.y < 0.0 ? -1.0 : 1.0);
+    Round = i.normal.xyz;
     Finish = FinishOf(i.texture & 0x7fffffffu);
 #endif
     info = SurfaceLevel(info, i.uv, i.position, i.near, i.face, repeat, Lod);

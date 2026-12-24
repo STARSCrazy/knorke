@@ -445,3 +445,20 @@ fn a_recorded_round_replays() {
     sought.save(&mut there);
     assert_eq!(middle.checksum(), there.checksum());
 }
+
+#[test]
+fn it_slows_down_before_a_heavy_case_and_still_climbs_it() {
+    // the case's side is at 12
+    let mut t = Try::at(Vec3::new(0.0, 0.0, 17.0), 0.0);
+    let mut w = go(0.0, -1.0);
+    w.walk.run = true;
+    t.run(50, w);
+    assert!(t.sim.figure.speed.length() > 4.0, "it runs");
+    t.run(120, w);
+    let z = t.pos().z;
+    assert!((12.4..12.6).contains(&z), "a knee fits between: {z}");
+    assert!(t.sim.figure.speed.length() < 0.15, "it stands");
+    w.walk.jump = true;
+    t.run(1, w);
+    assert_eq!(t.sim.figure.act(), Act::Climb);
+}

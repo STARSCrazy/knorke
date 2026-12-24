@@ -258,6 +258,59 @@ float SunShadow(float4 position, float3 pos, float3 n, float ndl)
     return SunTap(pos, pos, 0.0, bias);
 }
 
+#ifdef SCENE3D_SMOOTH
+// The normal between the vertices without a normal map; the program sets it before SurfaceColor.
+static float3 Round = float3(0.0, 1.0, 0.0);
+
+// The sun's shadow on a round mesh: the lit share of a square SunSoft.w wide, each texel by how much of it lies in the
+// square, so no texel shows. The mesh is flat between its vertices and would shade itself triangle by triangle where
+// Round is not: the point is lifted off along Round, more where the light grazes.
+float RoundSunShadow(float3 pos)
+{
+    if (Shadow.x == 0.0) {
+        return 1.0;
+    }
+    float ndl = saturate(-Dot3(Round, SunDir.xyz));
+    pos += Round * (0.004 + 0.012 * (1.0 - ndl));
+    float n = Shadow.z;
+    float3 d = pos - ShadowOrigin.xyz;
+    float z = Dot3(d, SunDir.xyz);
+    float size = 2.0 * ShadowOrigin.w / n;
+    float2 at = float2(0.5 * n + Dot3(d, ShadowRight.xyz) / size, 0.5 * n - Dot3(d, ShadowUp.xyz) / size);
+    float left = 0.0;
+    if (ShadowNear.w > 0.0) {
+        float3 e = pos - ShadowNear.xyz;
+        float fine = 2.0 * ShadowNear.w / n;
+        float2 by = float2(0.5 * n + Dot3(e, ShadowRight.xyz) / fine, 0.5 * n - Dot3(e, ShadowUp.xyz) / fine);
+        if (all(by >= 4.0) && all(by < n - 4.0)) {
+            at = by;
+            size = fine;
+            left = n;
+        }
+    }
+    if (z < ShadowRight.w || z > ShadowUp.w || any(at < 4.0) || any(at >= n - 4.0)) {
+        return 1.0;
+    }
+    float h = clamp(0.5 * SunSoft.w / size, 0.5, 3.5);
+    // how the depth of the surface grows from texel to texel
+    float2 slope = float2(Dot3(Round, ShadowRight.xyz), -Dot3(Round, ShadowUp.xyz)) / max(ndl, 0.3) * size;
+    float bias = 0.006 + 0.5 * size;
+    int2 lo = int2(at - h);
+    int2 hi = int2(at + h);
+    float lit = 0.0;
+    for (int y = lo.y; y <= hi.y; y++) {
+        for (int x = lo.x; x <= hi.x; x++) {
+            float2 t = float2(x, y);
+            float2 part = min(at + h, t + 1.0) - max(at - h, t);
+            float2 off = t + 0.5 - at;
+            float mine = z + dot(slope, off) - bias - 0.5 * size * length(off);
+            lit += SunShadowMap.Load(int3(int(left) + x, y, 0)) < mine ? 0.0 : part.x * part.y;
+        }
+    }
+    return lit / (4.0 * h * h);
+}
+#endif
+
 // The shadow of point light `k` (at `lp`, distance d, n.l = ndl) on a surface point, as light_at_impl: pushed about one
 // texel at its distance along the normal (normal offset); a billboard (normal.w 1) looks up on its axis at the pixel's
 // height, about one texel towards the light (billboard_point_shadow), where its own caster stands.
@@ -653,7 +706,12 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
     if (SunDir.w != 0.0) {
         float ndl = max(-Dot3(n, SunDir.xyz), 0.0);
         if (ndl > 0.0) {
-            precise float3 e = SunColor.rgb * ndl * SunShadow(position, pos, n, ndl);
+#ifdef SCENE3D_SMOOTH
+            float shadow = RoundSunShadow(pos);
+#else
+            float shadow = SunShadow(position, pos, n, ndl);
+#endif
+            precise float3 e = SunColor.rgb * ndl * shadow;
             l += Diffuse(e, ndl);
             if (rough > 0.0) {
                 s += e * Mirrored(n, v, -SunDir.xyz, ndl, f0, rough);

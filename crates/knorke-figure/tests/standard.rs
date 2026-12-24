@@ -171,3 +171,34 @@ fn on_heels_the_toes_stand_and_the_steps_get_shorter() {
     assert!((0.7..0.8).contains(&swing), "a quarter less: {swing}");
     assert!(shorter < 0.96 * step, "{shorter} of {step}");
 }
+
+#[test]
+fn it_stands_upright_at_ease() {
+    let mesh = mannequin().unwrap();
+    let rig = standard().unwrap();
+    let clip = Library::new(&rig, &mesh).unwrap().clip("idle-subtle");
+    let clip = clip.unwrap();
+    let figure = Model::from_mesh(&mesh).unwrap();
+    let skeleton = Skeleton::new(figure.joints.clone()).unwrap();
+    let joint = |name: &str| {
+        let joints = &mesh.rig.as_ref().unwrap().joints;
+        let at = joints
+            .iter()
+            .position(|j| j.name.eq_ignore_ascii_case(name));
+        at.unwrap()
+    };
+    for side in ["l", "r"] {
+        let leg = ["thigh", "calf", "foot", "ball"].map(|n| joint(&format!("{n}_{side}")));
+        for k in 0..20 {
+            let mut pose = Vec::new();
+            skeleton.rest_pose(&mut pose);
+            clip.sample(clip.duration * k as f32 / 20.0, &mut pose);
+            skeleton.palette(&mut pose);
+            let at = leg.map(|j| pose[j].apply(skeleton.rest(j as u16).translation));
+            let along = |v: Vec3| v * (1.0 / v.length());
+            let [up, down] = [along(at[1] - at[0]), along(at[2] - at[1])];
+            assert!(up.dot(down) > 0.97, "knee {side} {k}: {}", up.dot(down));
+            assert!(at[3].y < 0.06, "foot {side} {k}: {}", at[3].y);
+        }
+    }
+}

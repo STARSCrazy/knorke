@@ -52,6 +52,35 @@ fn widened(turn: Quat, mean: Quat, much: f32) -> Quat {
     Quat::from_axis_angle(axis * (1.0 / sin), angle * much) * mean
 }
 
+/// What a motion is to the legs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Walk,
+    /// Standing at ease.
+    Stand,
+    Other,
+}
+
+/// Takes the lasting bend out of the knees, ahead and sideways, and leaves the feet where they
+/// are under the hips: the calm stances of the collection stand ready to jump.
+fn upright(turns: &mut [Quat], mean: &[Quat], legs: &Legs) {
+    const BEND: f32 = 3.0;
+    for [thigh, calf, ..] in legs.sides {
+        let parts = [thigh, calf].map(usize::from);
+        let ahead = parts.map(|j| pitch(mean[j]));
+        let aside = parts.map(|j| {
+            let d = mean[j].rotate(Vec3::new(0.0, -1.0, 0.0));
+            det::atan2(d.x, -d.y).to_degrees()
+        });
+        let leg = [ahead, aside].map(|[up, down]| 0.5 * (up + down));
+        for (i, bend) in [(0, BEND), (1, -BEND)] {
+            // about x, ahead is the negative way
+            let turn = about(Z, leg[1] - aside[i]) * about(X, ahead[i] - leg[0] - bend);
+            turns[parts[i]] = turn * turns[parts[i]];
+        }
+    }
+}
+
 impl Shoes {
     /// 1 at 30 degrees, a heel of about 8 cm.
     fn high(&self) -> f32 {
@@ -88,10 +117,10 @@ impl Shoes {
         }
     }
 
-    /// `clip` in these shoes, `walks` with their gait too. Every track has a key at the same
+    /// `clip` in these shoes, with what its `kind` asks for. Every track has a key at the same
     /// times, as [`knorke_animation::retarget`] makes them.
-    pub(crate) fn wear(&self, clip: Clip, skeleton: &Skeleton, legs: &Legs, walks: bool) -> Clip {
-        if *self == Self::default() {
+    pub(crate) fn wear(&self, clip: Clip, skeleton: &Skeleton, legs: &Legs, kind: Kind) -> Clip {
+        if *self == Self::default() && kind != Kind::Stand {
             return clip;
         }
         let count = clip.tracks.first().map_or(0, |t| t.keys.len());
@@ -153,8 +182,10 @@ impl Shoes {
         let mut out = clip.clone();
         for (k, (mut local, world)) in poses.into_iter().zip(&worlds).enumerate() {
             let mut turns: Vec<Quat> = world.iter().map(|w| w.rotation).collect();
-            if walks {
-                self.stride(&mut turns, &mean, legs);
+            match kind {
+                Kind::Walk => self.stride(&mut turns, &mean, legs),
+                Kind::Stand => upright(&mut turns, &mean, legs),
+                Kind::Other => {}
             }
             for [_, _, foot, _] in legs.sides {
                 turns[usize::from(foot)] = turns[usize::from(foot)] * tips;

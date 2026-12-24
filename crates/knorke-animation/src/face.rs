@@ -86,7 +86,7 @@ impl Mood {
         match self {
             Self::Neutral => &[],
             Self::Happy => &[
-                ("mouthSmileLeft", 0.65), ("mouthSmileRight", 0.65),
+                ("mouthSmileLeft", 0.3), ("mouthSmileRight", 0.3),
                 ("cheekSquintLeft", 0.5), ("cheekSquintRight", 0.5), ("browInnerUp", 0.15),
             ],
             Self::Angry => &[

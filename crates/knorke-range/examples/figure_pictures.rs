@@ -5,6 +5,7 @@
 //!
 //! A `motion` is one of the standard set (see `knorke_figure::motions`), as
 //! `crouch-walk`, or of the guard's own file: then there are four pictures of each in place of the usual ones.
+//! The name of a usual picture, as `idle_face`, gives only that one.
 //!
 //! `film [n] [from]` gives every frame, or every `n`th from tick `from` on, of a walk through
 //! the yard instead, 60 a second, as `film_0001.png`: walking, running, a jump, ducking,
@@ -187,7 +188,11 @@ fn main() -> Result<(), String> {
     if outfit.is_some() || notes.is_some() {
         shots.extend(DRESSED);
     }
-    let shots = shots.into_iter().map(|s| (s.0.to_string(), s)).collect();
+    let usual = |name: &String| shots.iter().any(|s| s.0 == *name);
+    let (some, names): (Vec<_>, Vec<_>) = names.iter().cloned().partition(usual);
+    let all = some.is_empty() && names.is_empty();
+    shots.retain(|s| all || some.iter().any(|n| n == s.0));
+    let shots: Vec<_> = shots.into_iter().map(|s| (s.0.to_string(), s)).collect();
     if names.first().is_some_and(|n| n == "film") {
         let nth = names.get(1).map_or(Ok(1), |n| n.parse());
         let nth = nth.map_err(|_| "film [every nth picture] [from tick]")?;
@@ -215,7 +220,7 @@ fn main() -> Result<(), String> {
         return play_film(gpu, view, steer, folder, counts, start, script);
     }
     let mut series: Vec<(Model, Vec<(String, Shot)>)> = Vec::new();
-    if names.is_empty() {
+    if !shots.is_empty() {
         series.push((dressed()?, shots));
     }
     for name in &names {

@@ -336,6 +336,29 @@ impl Ground for Among<'_> {
         at
     }
 
+    fn ahead(&self, pos: Vec3, way: Vec2, far: f32) -> Option<(f32, Vec2)> {
+        let others = QueryFilter {
+            exclude: self.held,
+            ..OTHERS
+        };
+        let ball = Shape3::sphere(0.8 * RADIUS);
+        let to = phys(Vec3::new(way.x, 0.0, way.y));
+        let hit = |high: f32| {
+            let from = phys(pos + Vec3::new(0.0, high, 0.0));
+            let turn = Quat::IDENTITY;
+            let hit = (self.world).shape_cast(&ball, from, turn, to, far, &others)?;
+            let out = seen(hit.normal);
+            // a slope is no obstacle
+            let stops = self.mass(hit.body) > HEAVY && out.y.abs() < 0.6;
+            let side = Vec2::new(out.x, out.z);
+            stops.then(|| (hit.t, side * (1.0 / side.length())))
+        };
+        [STEP + RADIUS, 1.0, 1.45]
+            .into_iter()
+            .filter_map(hit)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+    }
+
     fn climb(&self, pos: Vec3, yaw: f32) -> Option<(Vec3, Vec3)> {
         let look = heading(yaw);
         let ahead = Vec3::new(look.x, 0.0, look.y);

@@ -41,6 +41,9 @@ pub const STEP: f32 = 0.2;
 pub const REACH: f32 = 1.3;
 /// Units a second a figure on the floor and one in the air change their speed by, per second.
 const GRIP: [f32; 2] = [14.0, 3.0];
+/// Units a second it gives up per second before an obstacle, and how far before it stands.
+const BRAKE: f32 = 10.0;
+const GAP: f32 = 0.2;
 /// Radians a second it turns.
 const TURN: f32 = 9.0;
 /// Ticks a landing shows.
@@ -284,6 +287,12 @@ pub trait Ground {
     /// Where it ends up, as (x, z), when it moves from `pos` by `step`.
     fn slide(&self, pos: Vec3, step: Vec2) -> Vec2;
 
+    /// What is in its way within `far` from `pos` along `way` (1 long): how far off, and the way
+    /// out of it, as (x, z) and 1 long.
+    fn ahead(&self, _pos: Vec3, _way: Vec2, _far: f32) -> Option<(f32, Vec2)> {
+        None
+    }
+
     /// The climb onto what is right ahead: where it starts and ends.
     fn climb(&self, pos: Vec3, yaw: f32) -> Option<(Vec3, Vec3)>;
 }
@@ -341,7 +350,19 @@ impl Stroller {
                 } else {
                     1 + usize::from(w.run)
                 }];
-                let change = go * speed - f.speed;
+                let mut goal = go * speed;
+                // it slows down before what it cannot push away: a body leans ahead of its feet and
+                // a knee swings ahead of the body
+                let fast = goal.length();
+                let far = GAP + fast * fast / (2.0 * BRAKE);
+                let goes = stands && fast > 1e-3;
+                let way = goal * (1.0 / det::max(fast, 1e-3));
+                if let Some((off, out)) = goes.then(|| ground.ahead(f.pos, way, far)).flatten() {
+                    let most = (2.0 * BRAKE * det::max(off - GAP, 0.0)).sqrt();
+                    // along a wall it goes on
+                    goal += out * det::max(-goal.dot(out) - most, 0.0);
+                }
+                let change = goal - f.speed;
                 let hold = if stands { ground.grip(f.pos) } else { 1.0 };
                 let most = GRIP[usize::from(!stands)] * hold * DT;
                 let much = change.length();

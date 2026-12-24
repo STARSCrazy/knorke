@@ -600,6 +600,7 @@ Details in den ADRs unter `docs/adr/`, Inventuren unter `docs/inventory/`. **Aus
 | Standardfigur (2026-12-23): `knorke-figure`, steuerbare Figur mit Körper, Kleidung und 236 freien Bewegungen, ohne eigene Dateien spielbar | [Stand](3d/3d-5-shooter.md#standardfigur-2026-12-23) | 0001 |
 | Brust bewegt sich mit, gedämpft je nach BH (2026-12-23) | [Stand](3d/3d-5-shooter.md#brust-bewegt-sich-mit-2026-12-23) | 0001 |
 | Ruhige Kleidung und Haare, Sturz an fliegenden Kisten, Umziehen ohne Warten (2026-12-24) | [Stand](3d/3d-5-shooter.md#ruhige-kleidung-und-haare-2026-12-24) | 0001 |
+| Weiche Sonnenschatten auf Figuren, Bremsen vor Hindernissen, aufrechter Stand (2026-12-24) | [Stand](3d/3d-5-shooter.md#schatten-bremsen-haltung-2026-12-24) | 0014 |
 | Schuhe und feine Oberflächen (2026-12-23): Gang auf Absätzen und in Stiefeln, Normalkarten für Haut und Stoff | [Stand](3d/3d-5-shooter.md#schuhe-und-feine-oberflächen-2026-12-23) | 0002 |
 | Auftrieb neben dem verdrängten Wasser (2026-12-23): Körper schwimmen auch mit `with_inertial_flow`, Widerstand wächst mit dem Quadrat der Geschwindigkeit | `knorke-physics` | 0037 |
 | Skelett-Animation (2026-12-21): `knorke-animation` mit Skelett, Clips, Überblenden und CPU-Skinning; die Wachen im Schießstand stehen, laufen, zielen, schießen und fallen damit | [17.4](#174-animation), [Stand und Test](3d/3d-5-shooter.md) | – |
@@ -727,10 +728,10 @@ Zwei Modelle, beide brauchen dieselben Grundlagen:
 | Kleidung in Extremfällen | erledigt 2026-12-23 | Handstand und Gebläse von unten, Einzelheiten in [3D-5](3d/3d-5-shooter.md). Stoffrechnung dabei schneller als vor der Hautprüfung |
 | Stoffrechnung auf mehrere Kerne verteilen | erledigt 2026-12-23 | Die Suchen laufen über `Parallel`, ein Stück Stoff kostet rund ein Drittel weniger ([3D-5](3d/3d-5-shooter.md)). Offen: die Fadenrechnung, sie ist jetzt der größte Rest |
 | Spielbare Figur als Baustein | erledigt (2026-12-23) | `knorke-figure` mit Puppe und 236 Bewegungen, siehe [Stand](3d/3d-5-shooter.md#standardfigur-2026-12-23). Offen: Bewegungen und Outfits im laufenden Spiel neu laden; auf der Stelle drehen, kriechen. Quellen geprüft: Mesh2Motion (CC0) genommen, enthält viele Bewegungen von Quaternius; KayKit (CC0) frei nur mit 6 Gelenken ohne Knie; 100STYLE (CC BY 4.0, Namensnennung) nicht nötig; LaFAN1 und Bandai Namco nur nicht-kommerziell |
-| Eckige Schatten auf Figuren | offen (2026-12-23) | Der Schatten der Haare auf Gesicht und Hemd springt von Dreieck zu Dreieck. Vermutung, nicht geprüft: Der Abstand gegen Selbstschatten richtet sich nach dem flachen Dreieck statt nach der Normale je Punkt. |
-| Aufrecht stehen | offen (2026-12-23) | `idle-subtle` und die anderen ruhigen Haltungen von Mesh2Motion stehen mit gebeugten Knien. Möglich: eine Schicht wie beim Gang, die die Knie streckt. |
+| Eckige Schatten auf Figuren | erledigt (2026-12-24) | Ursache waren vor allem die Punkte der Schattenkarte, siehe [Stand](3d/3d-5-shooter.md#schatten-bremsen-haltung-2026-12-24). Offen: dasselbe für Boden und Wände (heute gleich der CPU) und für Taschenlampe und Punktlichter |
+| Aufrecht stehen | erledigt (2026-12-24) | [Stand](3d/3d-5-shooter.md#schatten-bremsen-haltung-2026-12-24) |
 | Brustbewegung | erledigt (2026-12-23) | Feder an den Brustgelenken, drei BHs, siehe [Stand](3d/3d-5-shooter.md#brust-bewegt-sich-mit-2026-12-23). `support` ist mit Figure abgestimmt, aber noch in keinem Stück des Exports. Offen: Arme drücken nicht darauf |
-| Rennen gegen eine Kiste | offen (2026-12-24) | Kopf oder Hände ragen beim Aufprall einige Bilder lang bis 20 cm hinein, weil sich der Lauf vorbeugt. Möglich: im Lauf mehr Abstand halten oder den Oberkörper aufrichten. |
+| Rennen gegen eine Kiste | erledigt (2026-12-24) | bremst vorher ab, [Stand](3d/3d-5-shooter.md#schatten-bremsen-haltung-2026-12-24) |
 | Feine Oberflächen für Haut und Stoff | offen (Vorschlag 2026-12-23) | Normal-Maps, danach Haut, durch die Licht scheint; siehe 17.20 A16 |
 | Anatomisches Lehrmodell in eigener, neutraler Ansicht | offen (Wunsch Manuel 2026-12-22) | nach der bekleideten Figur; Ebenen einzeln schaltbar; wartet auf die Datei aus dem Projekt Figure |
 | Skalierung in Gelenken, Inverse Kinematik, Animationen zwischen Figuren übertragen | offen | erst bei einem Verbraucher |

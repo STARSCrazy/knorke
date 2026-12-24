@@ -269,3 +269,70 @@ fn skin_and_hair_take_the_light_their_own_way() {
     });
     println!("backends: {}", runs.len());
 }
+
+/// On a mesh with a normal each vertex the edge of the sun's shadow runs evenly: no texel of the
+/// map shows, however coarse it is.
+#[test]
+fn a_round_mesh_has_no_steps_in_its_shadow() {
+    on_each_backend(|gpu, packs| {
+        let target = hdr_target(gpu, W, H);
+        let mut scene = Scene3d::new();
+        scene.lights.ambient = (Srgba8::WHITE, 0.2);
+        scene.lights.sun = Some(Sun {
+            dir: Vec3::new(0.4, -1.0, 0.3),
+            color: Srgba8::WHITE,
+            strength: 0.6,
+            shadows: true,
+        });
+        let white = Texture::from_rgba(1, 1, &[200, 200, 200, 255]).unwrap();
+        let white = scene.textures.add(white.smoothed());
+        let mut list = DrawList::new();
+        let at = Vec3::new;
+        let floor = quad(
+            at(-10.0, 0.0, -10.0),
+            at(20.0, 0.0, 0.0),
+            at(0.0, 0.0, 20.0),
+            1.0,
+        );
+        let floor = floor.with_vertex_normals(vec![at(0.0, 1.0, 0.0); 6]);
+        let lid = quad(
+            at(-5.0, 1.0, -6.0),
+            at(5.0, 0.0, 0.0),
+            at(0.0, 0.0, 8.0),
+            1.0,
+        );
+        for mesh in [floor, lid] {
+            let mesh = scene.meshes.insert(mesh);
+            list.push(DrawItem::Mesh(mesh, MeshDraw::new(white, 1.0, false)));
+        }
+        // straight down on the edge, which runs up the picture
+        let camera = Camera {
+            position: at(0.45, 0.9, -2.0),
+            pitch: -core::f32::consts::FRAC_PI_2,
+            ..Camera::default()
+        };
+        let frame = Frame3d {
+            scene: &scene,
+            list: &list,
+            view: View::new(&camera, W, H, 0.0),
+            time: 0.0,
+            options: Options3d {
+                lighting: true,
+                shadow_res: 256,
+                shadow_half: 4.0,
+                shadow_soft: 0.2,
+                ..Options3d::default()
+            },
+            palette: None,
+        };
+        let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+        let got = draw(gpu, &mut r, &frame, &target);
+        let row: Vec<i32> = (0..W)
+            .map(|x| i32::from(got[(H / 2 * W + x) * 4]))
+            .collect();
+        let (dark, light) = (*row.iter().min().unwrap(), *row.iter().max().unwrap());
+        assert!(light - dark > 40, "the edge is in the picture: {row:?}");
+        let step = row.windows(2).map(|p| (p[1] - p[0]).abs()).max().unwrap();
+        assert!(step * 8 < light - dark, "{step} of {}", light - dark);
+    });
+}

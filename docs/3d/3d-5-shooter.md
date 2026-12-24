@@ -210,7 +210,7 @@ Das Beispiel `stroll` spielt in einem Hof voller Versuche (`knorke_range::play`)
 - **Schuhe:** Der Gang richtet sich nach Absatz und Gewicht (`knorke_figure::gait`), mit denselben Zahlen wie in Figure: [Schuhe und Gang](figurenformat.md#schuhe-und-gang). Gerechnet wird einmal beim Laden.
 - **Normalkarten:** `Textures::set_relief` gibt einer Textur eine Karte, die sagt, wohin die Fläche im Kleinen zeigt, auch oft wiederholt (Poren). Sichtbar auf glatten Texturen an Netzen mit Normalen je Punkt. Test: `a_normal_map_leans_the_surface` (Vulkan und D3D12, auch gespiegelt und von hinten).
 - **Kosten:** kein Unterschied außerhalb der Schwankung. CPU und GPU je Bild in der Mitte 12,2, 13,5 und 15,7 ms ohne, 14,2 und 12,7 ms mit (Radeon RX 6700 XT, i7-12700F, `figure_pictures`, 1600 × 1600, 2026-12-23).
-- **Offen:** Schatten der Haare liegen eckig auf Gesicht und Hemd, Dreieck für Dreieck (schon vorher so). Alle ruhigen Haltungen der Sammlung haben gebeugte Knie.
+- Eckige Schatten und gebeugte Knie: behoben, siehe [Schatten, Bremsen, Haltung](#schatten-bremsen-haltung-2026-12-24).
 
 ### Brust bewegt sich mit (2026-12-23)
 
@@ -240,4 +240,14 @@ Rückmeldung aus dem Spiel: Rock hängt an der Hand, Rock, Umhang und Haare zuck
 | rennen und anhalten, jetzt | 3,2 / 62 | 3,2 / 25 | 0,7 / 19 |
 
 - **Durchstechende Fläche** (`figure_pictures … film 0 60 400`): Rock im Mittel 63 cm², Umhang 6 cm²; mit dem Stoff von vorher 79 und 6 cm². Die neue Figur `2ea8524b` ist nur im neuen Wert enthalten.
-- **Grenzen:** Rennt die Figur gegen eine Kiste, ragen Kopf oder Hände für einige Bilder hinein, bis 20 cm. Der Fuß biegt sich in einzelnen Bildern bis 128°, wenn er an einer Kante hängt.
+- **Grenzen:** Der Fuß biegt sich in einzelnen Bildern bis 128°, wenn er an einer Kante hängt.
+
+### Schatten, Bremsen, Haltung (2026-12-24)
+
+- **Schatten auf runden Netzen** (`RoundSunShadow` in `scene3d_light.hlsli`): Die Klötzchen auf Gesicht und Hemd waren einzelne Punkte der Schattenkarte, die Flecken auf der Wange Dreiecke, die sich selbst beschatten. Netze mit Normalen je Punkt mitteln jetzt über ein Quadrat von `shadow_soft` Breite, jeder Kartenpunkt zählt mit seinem Anteil. Der Messpunkt ist 4 bis 16 mm von der Fläche abgehoben. Gilt nur für die Sonne. Flache Netze (Boden, Wände) rechnen weiter wie die CPU.
+- **Kosten:** kein Unterschied außerhalb der Schwankung. CPU und GPU je Bild in der Mitte 53,0, 35,6 und 35,3 ms vorher, 38,0, 32,4 und 33,7 ms jetzt (abwechselnd gemessen, Nahaufnahmen 1600 × 1600, i7-12700F, RX 6700 XT, Rechner nebenher belastet).
+- **Bremsen vor Hindernissen** (`Ground::ahead`): Vor allem, was die Figur nicht wegschieben kann, wird sie langsamer und steht einen halben Schritt davor (`BRAKE`, `GAP`). An einer Wand entlang läuft sie weiter. Körper in Kisten beim Gehen und Rennen dagegen: vorher bis 197 mm, jetzt 0. Beim Hochklettern streift ein Knie bis 36 mm die Kante.
+- **Haltung:** `idle-subtle` verliert die dauernde Beuge der Knie nach vorn und zur Seite (`gait::upright`), die Füße bleiben, wo sie sind.
+- **Lächeln:** halb so stark (0,3), mit dem vollen Gesicht von `2ea8524b` wirkte es aufgesetzt.
+- **Nachweis:** `a_round_mesh_has_no_steps_in_its_shadow` (mit dem alten Schatten rot), `it_slows_down_before_a_heavy_case_and_still_climbs_it`, `it_stands_upright_at_ease`.
+- **Aufnahmen** von früher spielen vor Kisten anders ab.

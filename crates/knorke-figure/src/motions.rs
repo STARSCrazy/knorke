@@ -7,7 +7,7 @@ use knorke_animation::{Aim, Clip, Pair, Skeleton, pace, retarget};
 use knorke_assets::{AssetId, Mesh, Rig, RigJoint};
 use knorke_types::Diagnostic;
 
-use crate::gait::{Legs, Shoes};
+use crate::gait::{Kind, Legs, Shoes};
 use crate::model::{Model, clip_of, joints_of};
 use crate::wrong;
 
@@ -164,8 +164,14 @@ impl<'a> Library<'a> {
         };
         let (from, to) = (&self.theirs, &self.ours);
         let clip = retarget(&clip, from, to, &self.pairs, &self.feet, self.scale);
-        let walks = clip.looped && self.pace(&clip) > WALKS;
-        Some(self.shoes.wear(clip, to, &self.legs, walks))
+        let kind = if name == USED[0] {
+            Kind::Stand
+        } else if clip.looped && self.pace(&clip) > WALKS {
+            Kind::Walk
+        } else {
+            Kind::Other
+        };
+        Some(self.shoes.wear(clip, to, &self.legs, kind))
     }
 
     /// The names of its motions.
