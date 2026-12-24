@@ -38,6 +38,7 @@ use std::hash::{Hash, Hasher};
 
 mod ambient;
 mod lens;
+mod mirror;
 mod mist;
 #[cfg(feature = "virtual-geometry")]
 mod occlusion;
@@ -144,6 +145,8 @@ const MIST_LAY: ProgramIndex = 33;
 /// The lens: how bright the picture is, then the picture through it.
 const METER: ProgramIndex = 34;
 const LENS: ProgramIndex = 35;
+/// The picture the next frame's smooth surfaces mirror.
+const MIRROR: ProgramIndex = 36;
 
 /// Format of the second target of the opaque programs with outlines: face normal and view depth
 /// in full floats, as the CPU's G-buffer compares them.
@@ -301,9 +304,9 @@ const LOOK_PROGRAM: ProgramDesc =
     ProgramDesc::new("scene3d_backdrop.vert", "scene3d_look.frag", Blend::Opaque);
 
 /// The scene programs, the opaque ones again with the outlines' second target, the look pass
-/// and the two passes each of ambient occlusion, mist and lens.
-const PROGRAMS: [ProgramDesc; LENS + 1] = {
-    let mut all = [LOOK_PROGRAM; LENS + 1];
+/// and the passes of ambient occlusion, mist, lens and mirror.
+const PROGRAMS: [ProgramDesc; MIRROR + 1] = {
+    let mut all = [LOOK_PROGRAM; MIRROR + 1];
     let mut i = 0;
     while i < LOOK {
         all[i] = if i < NORMALS {
@@ -338,6 +341,11 @@ const PROGRAMS: [ProgramDesc; LENS + 1] = {
         Blend::AlphaRgb,
     );
     all[LENS] = ProgramDesc::new("scene3d_backdrop.vert", "scene3d_lens.frag", Blend::Opaque);
+    all[MIRROR] = ProgramDesc::new(
+        "scene3d_backdrop.vert",
+        "scene3d_mirror.frag",
+        Blend::Opaque,
+    );
     all[MIST_LAY] = ProgramDesc::new(
         "scene3d_backdrop.vert",
         "scene3d_mist_lay.frag",
@@ -451,6 +459,10 @@ pub struct Options3d {
     pub exposure: Option<Exposure>,
     /// Blur of what is far behind; `None` = all sharp.
     pub focus: Option<Focus>,
+    /// With `lighting`: smooth surfaces mirror what the last frame showed around them, so things
+    /// that move too, in place of the probe's picture of the place. What was not in that picture
+    /// comes from the probe as before; transparent draws and mist are never mirrored.
+    pub reflections: bool,
     /// Shows depth, normals, light or texture levels in place of the picture (3D-3 C11);
     /// `None` = the picture.
     pub inspect: Option<Inspect>,
@@ -488,6 +500,7 @@ impl Default for Options3d {
             mist: None,
             exposure: None,
             focus: None,
+            reflections: false,
             inspect: None,
             environment: None,
             probe: None,
@@ -1015,6 +1028,8 @@ pub struct Renderer3d<'d> {
     /// Frame time of the last metered picture; whether the frame starts the meter anew.
     metered: Option<f64>,
     meter_fresh: bool,
+    /// What the next frame mirrors, while the reflections are on.
+    mirror: Option<mirror::Mirror<'d>>,
 }
 
 impl<'d> Renderer3d<'d> {
@@ -1121,6 +1136,7 @@ impl<'d> Renderer3d<'d> {
             mist_map: None,
             lens: None,
             lens_maps: None,
+            mirror: None,
             metered: None,
             meter_fresh: true,
         })
@@ -1190,6 +1206,7 @@ impl<'d> Renderer3d<'d> {
                     mist: None,
                     exposure: None,
                     focus: None,
+                    reflections: false,
                     ..frame.options
                 },
                 palette: None,
@@ -1207,7 +1224,7 @@ impl<'d> Renderer3d<'d> {
             ));
         }
         let o = &frame.options;
-        let lens = o.exposure.is_some() || o.focus.is_some();
+        let lens = o.exposure.is_some() || o.focus.is_some() || o.reflections;
         self.ensure_depth(
             w,
             h,
@@ -1255,6 +1272,7 @@ impl<'d> Renderer3d<'d> {
         {
             light.set_probe(&p, at, size);
         }
+        self.prepare_mirror(o, &mut light, w, h)?;
         self.light = light.uniform;
         // with lighting the sky tint multiplies the background (and backdrops with BACKDROP_TINT)
         let tint = o.lighting.then(|| frame.scene.lights.sky_tint());
@@ -2599,6 +2617,13 @@ impl<'d> Renderer3d<'d> {
             map_ref(&self.shadow_map, "the shadow map")?,
             map_ref(&self.cube_map, "the cube atlas")?,
         ];
+        // the opaque programs mirror the last picture; without one any texture does
+        let mirror = self.mirror.as_ref().map(|m| m.picture());
+        let opaque_maps = [
+            shadow_map[0],
+            shadow_map[1],
+            mirror.unwrap_or(shadow_map[0]),
+        ];
         // with the look pass the scene draws into the picture, the opaque surfaces with outlines
         // into a second target; the transparent draws then get a pass without it. Ambient
         // occlusion and mist lie over the opaque picture, so the transparent draws wait for it too.
@@ -2614,7 +2639,7 @@ impl<'d> Renderer3d<'d> {
             (Some(_), Some(maps)) => maps.picture(),
             _ => finished,
         };
-        let after = self.ambient.is_some() || self.mist.is_some();
+        let after = self.ambient.is_some() || self.mist.is_some() || self.mirror.is_some();
         let split = if self.outlines || after {
             let blend = |d: &Draw| matches!(d, Draw::Blend { .. });
             self.draws
@@ -2808,7 +2833,7 @@ impl<'d> Renderer3d<'d> {
                             ..Default::default()
                         },
                         fragment: StageBindings {
-                            storage_textures: &shadow_map,
+                            storage_textures: &opaque_maps,
                             storage_buffers: &lit,
                             uniforms: &[bytemuck::bytes_of(&self.lod), light, look],
                             ..Default::default()
@@ -2939,6 +2964,9 @@ impl<'d> Renderer3d<'d> {
         }
         if let Some(uniform) = &self.ambient {
             self.record_ambient(cmd, picture, uniform)?;
+        }
+        if let Some(mirror) = &self.mirror {
+            self.record_mirror(cmd, picture, mirror)?;
         }
         if let Some(uniform) = &self.mist {
             self.record_mist(cmd, picture, &shadow_map, uniform)?;

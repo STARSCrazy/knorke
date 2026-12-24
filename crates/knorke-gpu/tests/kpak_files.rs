@@ -130,8 +130,8 @@ fn reflection_counts_match_the_shader_contracts() {
     check("scene3d_probe.comp", Stage::Compute, r(1, 0, 1));
     // sun shadow map, point shadow atlas; texture table, texel pool, sRGB decode table, probe;
     // draw (texture LOD), light and look uniforms
-    check("scene3d_surface.frag", F, rt(0, 2, 4, 3));
-    check("scene3d_smooth.frag", F, rt(0, 2, 4, 3));
+    check("scene3d_surface.frag", F, rt(0, 3, 4, 3));
+    check("scene3d_smooth.frag", F, rt(0, 3, 4, 3));
     check("scene3d_backdrop.vert", V, r(0, 0, 0));
     // the pool's three buffers and the layers; right, up, forward, projection, background; look
     check("scene3d_backdrop.frag", F, r(0, 4, 2));
@@ -151,6 +151,8 @@ fn reflection_counts_match_the_shader_contracts() {
     // the lens: the picture; then depth and the metered brightness too
     check("scene3d_meter.frag", F, r(1, 0, 1));
     check("scene3d_lens.frag", F, r(3, 0, 1));
+    // what the next frame mirrors: picture and depth
+    check("scene3d_mirror.frag", F, r(2, 0, 1));
     // shadow casters: quads or vertices, material table; sun box and draw uniforms
     check("scene3d_shadow_grid.vert", V, r(0, 2, 2));
     check("scene3d_shadow_mesh.vert", V, r(0, 1, 2));

@@ -496,6 +496,8 @@ pub struct View<'d> {
     pub mist: Option<Mist>,
     /// The eye gets used to the dark and to the light.
     pub exposure: Option<Exposure>,
+    /// The smooth floor mirrors who walks over it.
+    pub reflections: bool,
     /// What lies behind a face near by is blurred.
     pub focus: bool,
     /// Shows depth, normals, light or texture levels in place of the picture.
@@ -556,7 +558,12 @@ impl<'d> View<'d> {
                 ..Surface::default()
             })
         };
-        scene.textures.set_surface(textures[1], gloss(0.1));
+        // polished stone: a little of a metal, or its reflections show at a flat angle only
+        let polished = gloss(0.1).map(|s| Surface {
+            metallic: 0.25,
+            ..s
+        });
+        scene.textures.set_surface(textures[1], polished);
         scene.textures.set_surface(textures[2], gloss(0.45));
 
         let (models, instances) = yard();
@@ -629,6 +636,7 @@ impl<'d> View<'d> {
             ambient_occlusion: Some(AmbientOcclusion::default()),
             mist: Some(Self::MIST),
             exposure: Some(Self::EXPOSURE),
+            reflections: true,
             focus: true,
             inspect: None,
             night: false,
@@ -929,6 +937,7 @@ impl<'d> View<'d> {
                 ..m
             }),
             exposure: self.exposure,
+            reflections: self.reflections,
             // comes in softly from two metres on
             focus: (self.focus && nearest < 2.0).then(|| Focus {
                 distance: nearest + 0.25,

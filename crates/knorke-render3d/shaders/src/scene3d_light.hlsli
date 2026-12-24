@@ -43,6 +43,11 @@ cbuffer Light : register(b1, space3)
     float4 Points[2 * MAX_LIGHTS]; // per light: position, radius; colour times flickered strength, cube atlas row + 1
     float4 Cones[3 * MAX_LIGHTS];  // per light its cone (ConeShape): axis, scale (0 = none); map x axis, offset; map
                                    // y axis, atlas column
+    float4 MirrorEye;     // the view of the last frame's picture (Mirrored), in its pixels: eye; w: 1 = there is one
+    float4 MirrorRight;   // xyz; w: width
+    float4 MirrorUp;      // xyz; w: height
+    float4 MirrorForward; // xyz
+    float4 MirrorProj;    // cx, cy, focal, near
 };
 
 // The sun shadow map (R32F, linear depth along SunDir), read with Load only.
@@ -63,7 +68,13 @@ struct ProbeTexel
 {
     uint t; // 10 bits per channel of the square root of the linear colour, r lowest
 };
+#ifdef SCENE3D_MIRROR
+STORAGE_BUFFER(ProbeTexel, Probe, t6, space2);
+// The last frame's opaque picture and its view depth, 0 = nothing (scene3d_mirror.frag.hlsl).
+Texture2D<float4> Mirrored : register(t2, space2);
+#else
 STORAGE_BUFFER(ProbeTexel, Probe, t5, space2);
+#endif
 
 // Vec3::dot, left to right.
 float Dot3(float3 a, float3 b)
@@ -736,6 +747,81 @@ float3 ProbeDir(float3 pos, float3 r)
     return from + r * min(t.x, min(t.y, t.z)) - ProbeAt.xyz;
 }
 
+#ifdef SCENE3D_MIRROR
+// How far a mirror looks for things, and in how many steps.
+static const float kMirrorFar = 12.0;
+static const int kMirrorSteps = 48;
+
+// What a smooth surface at `pos` sees along unit direction d in the last frame's picture, alpha = how sure: 0 where
+// that picture does not show it, and what the probe knows stands. A step over the picture at a time, so that nothing
+// is skipped near by and nothing is walked twice far off; `dither` (0..1) hides the steps.
+float4 MirrorAlong(float3 pos, float3 d, float rough, float dither)
+{
+    float sure = 1.0 - smoothstep(0.2, 0.4, rough);
+    if (MirrorEye.w == 0.0 || sure <= 0.0) {
+        return 0.0;
+    }
+    float3 from = pos - MirrorEye.xyz;
+    float3 a = float3(Dot3(from, MirrorRight.xyz), Dot3(from, MirrorUp.xyz), Dot3(from, MirrorForward.xyz));
+    float3 b = float3(Dot3(d, MirrorRight.xyz), Dot3(d, MirrorUp.xyz), Dot3(d, MirrorForward.xyz));
+    // a ray back to the eye would need the far side of things
+    sure *= saturate(1.0 + 3.0 * b.z);
+    float nearest = 2.0 * MirrorProj.w;
+    if (a.z <= nearest || sure <= 0.0) {
+        return 0.0;
+    }
+    b = a + b * (b.z < 0.0 ? min(kMirrorFar, 0.99 * (nearest - a.z) / b.z) : kMirrorFar);
+    // x, y and 1 / depth change evenly over the picture
+    float3 p = float3(MirrorProj.xy + float2(a.x, -a.y) * (MirrorProj.z / a.z), 1.0 / a.z);
+    float3 q = float3(MirrorProj.xy + float2(b.x, -b.y) * (MirrorProj.z / b.z), 1.0 / b.z);
+    float2 size = float2(MirrorRight.w, MirrorUp.w);
+    // only as far as the picture goes
+    float2 way = q.xy - p.xy;
+    float2 room = float2(way.x > 0.0 ? size.x - p.x : p.x, way.y > 0.0 ? size.y - p.y : p.y);
+    float part = saturate(min(room.x / max(abs(way.x), 1e-3), room.y / max(abs(way.y), 1e-3)));
+    float3 by = (q - p) * part;
+    int n = int(clamp(max(abs(by.x), abs(by.y)), 1.0, float(kMirrorSteps)));
+    by /= float(n);
+    float last = a.z;
+    for (int k = 0; k < n; k++) {
+        float3 s = p + by * (float(k) + dither);
+        float z = 1.0 / s.z;
+        float there = Mirrored.Load(int3(int2(s.xy), 0)).a;
+        // behind what is drawn, but not so far that it passes behind it
+        float slack = 0.01 + 0.01 * z;
+        if (there > 0.0 && z > there + slack && min(last, z) < there + 0.25) {
+            float3 lo = s - by;
+            float3 hi = s;
+            for (int j = 0; j < 4; j++) {
+                float3 mid = 0.5 * (lo + hi);
+                float t = Mirrored.Load(int3(int2(mid.xy), 0)).a;
+                if (t > 0.0 && 1.0 / mid.z > t + slack) {
+                    hi = mid;
+                } else {
+                    lo = mid;
+                }
+            }
+            // rougher and farther away: wider
+            float wide = 0.4 * rough * abs(1.0 / hi.z - a.z) * MirrorProj.z * hi.z;
+            // without what stands before the thing hit
+            float4 c = 0.0;
+            for (int j = 0; j < 5; j++) {
+                float2 off = j == 0 ? 0.0 : wide * float2(j < 3 ? 1.0 : -1.0, (j & 1) != 0 ? 1.0 : -1.0);
+                float4 t = Mirrored.Load(int3(int2(clamp(hi.xy + off, 0.0, size - 1.0)), 0));
+                c += t.a > 1.0 / hi.z - 0.3 ? float4(t.rgb, 1.0) : 0.0;
+            }
+            if (c.a == 0.0) {
+                break;
+            }
+            float2 edge = saturate(10.0 * min(hi.xy, size - hi.xy) / size);
+            return float4(c.rgb / c.a, sure * edge.x * edge.y);
+        }
+        last = z;
+    }
+    return 0.0;
+}
+#endif
+
 // The light factor of a lit surface pixel (SV_Position `position`), with its front normal (xyz, w = 1 billboard), a
 // billboard's axis and the draw light. With rough > 0 `spec` takes the mirrored light of a surface with reflectance
 // f0 (stepped and clamped like the factor, to add to the colour); else 0.
@@ -792,6 +878,15 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
             float3 r = m * (2.0 * ndv) - v;
             around = lerp(EnvAlong(r), EnvAround(r), rough);
         }
+#ifdef SCENE3D_MIRROR
+#ifdef SCENE3D_SMOOTH
+        if (Finish == 0u)
+#endif
+        {
+            float4 seen = MirrorAlong(pos, m * (2.0 * ndv) - v, rough, DitherAt(position));
+            around = lerp(around, seen.rgb, seen.a);
+        }
+#endif
         s = around * AmbientSpecular(f0, rough, saturate(ndv));
 #ifdef SCENE3D_SMOOTH
         if (Finish == kEye) {

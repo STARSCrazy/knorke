@@ -19,8 +19,10 @@ use crate::view::ViewUniform;
 const HEAD: usize = 21;
 /// Row of the first point light's cone, three rows each.
 const CONES: usize = HEAD + 2 * MAX_LIGHTS;
+/// Row of the eye of the picture smooth surfaces mirror; its axes, size and projection follow.
+const MIRROR: usize = CONES + 3 * MAX_LIGHTS;
 /// Rows of [`LightUniform`].
-const ROWS: usize = CONES + 3 * MAX_LIGHTS;
+const ROWS: usize = MIRROR + 5;
 /// Row of the environment's zenith; horizon and ground follow.
 const ENVIRONMENT: usize = 14;
 /// Row of the probe's place; the corners of its room follow.
@@ -41,7 +43,9 @@ const NEAR: usize = 20;
 /// the lower corner of its room (w = texels a side of a picture) and the upper (w = levels of
 /// its table); the finer sun shadow box (origin, half; 0 = none); per point light (position, radius) and (colour times flickered strength, cube
 /// atlas row + 1 or 0 = no shadow); then per point light its cone (`ConeShape`): (axis, scale,
-/// 0 = no cone), (map x axis, offset) and (map y axis, atlas column).
+/// 0 = no cone), (map x axis, offset) and (map y axis, atlas column); then the view of the last
+/// frame's picture in its pixels (eye, 1 = there is one), (right, width), (up, height), forward and
+/// projection.
 pub type LightUniform = [[f32; 4]; ROWS];
 
 /// Light from the surroundings in place of the flat ambient light: the sky above, the horizon
@@ -164,6 +168,19 @@ impl FrameLight {
     /// the same texture.
     pub fn set_near_sun_shadow(&mut self, near: &SunBox) {
         self.uniform[NEAR] = sun_rows(near)[0];
+    }
+
+    /// Smooth surfaces mirror the picture of `width` x `height` pixels taken with `view`, whose
+    /// target had twice as many each way.
+    pub fn set_mirror(&mut self, view: &ViewUniform, width: u32, height: u32) {
+        let rows = &mut self.uniform[MIRROR..];
+        rows.copy_from_slice(&view[..5]);
+        for (row, w) in rows.iter_mut().zip([1.0, width as f32, height as f32]) {
+            row[3] = w;
+        }
+        for v in &mut rows[4][..3] {
+            *v *= 0.5;
+        }
     }
 
     /// Softens the shadows as the CPU's `shadow_soft` (sun) and `point_shadow_soft` (point

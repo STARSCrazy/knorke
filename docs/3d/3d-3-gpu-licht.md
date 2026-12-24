@@ -540,3 +540,15 @@ Stand 2026-12-24.
 - **Schein:** Leuchtende Kleidung setzt `Model::glow`. Der Schießstand stellt dafür ein schwaches Licht in die Brust der ersten Figur, das Boden und Dunst färbt.
 - **Tests:** `bands_send_light_back_or_shine` (Vulkan und D3D12) prüft: Der Streifen ist hell mit der Lampe am Auge, dunkel mit der Lampe daneben, und ohne Licht leuchtet nur der Leuchtstoff. `a_style_paints_bands_at_their_height_and_dyes_the_rest` prüft das Bemalen.
 - **Grenzen:** Der Schein ist ein einzelner Lichtpunkt. Auf dem glatten Boden spiegelt er sich deshalb als kleiner Fleck, nicht als Linie. Nur die erste Figur wirft ihn. Wer die Taschenlampe selbst hält, sieht die eigenen Streifen nicht aufblitzen, weil das Licht nach vorn geht.
+
+### C19 Spiegelungen von Bewegtem
+
+Stand 2026-12-24.
+
+- **Verbraucher und Problem:** `stroll` und Schießstand. Der glatte Boden zeigte nur das Umgebungsbild (Probe) von einer Stelle, ohne Figuren und Kisten.
+- **Angabe:** `Options3d::reflections`, nur mit `lighting`. Es wirkt auf Flächen mit einer Rauheit bis 0,4, ab 0,2 schwächer. Haut, Haar, Augen und Kleidung mit Sonderstoff sind ausgenommen.
+- **Weg:** `scene3d_mirror.frag` hebt das deckende Bild und seine Tiefe in halber Breite und Höhe auf, vor Dunst und Durchsichtigem. Die Flächen des nächsten Bilds gehen darin ihren gespiegelten Strahl ab (`MirrorAlong` in `scene3d_light.hlsli`, höchstens 48 Schritte, 12 Meter). Je rauer und je weiter weg, desto breiter wird gemittelt. Was das alte Bild nicht zeigt, kommt wie bisher aus der Probe.
+- **Schießstand:** Der Boden ist jetzt polierter Stein (`metallic` 0,25), sonst sähe man die Spiegelung nur bei flachem Blick.
+- **Test** (`gpu_scene3d_mirror.rs`, Vulkan und D3D12): Vor einem roten Brett wird der Boden rot, daneben nicht. Das erste Bild spiegelt nichts, und nach dem Entfernen ist das Rot ein Bild später weg. Ein rauer Boden und der ausgeschaltete Zustand bleiben schwarz.
+- **Messung** (RX 6700 XT, Windows 11, 2026-12-24, Release, ein Lauf, je 16 Bilder am Stück, Median, Testszene mit Boden über einen großen Teil des Bilds und acht Brettern, 3840×2160, Belichtung in beiden Fällen an): 0,74 → 2,45 ms (Vulkan), 0,83 → 2,62 ms (D3D12). Im Schießstand selbst nicht gemessen.
+- **Grenzen:** Gespiegelt wird nur, was im vorigen Bild zu sehen war: keine Unterseiten, keine Rückseiten und nichts außerhalb des Bildrands. Feuer, Dunst und anderes Durchsichtiges fehlen. Bewegtes hängt ein Bild nach.

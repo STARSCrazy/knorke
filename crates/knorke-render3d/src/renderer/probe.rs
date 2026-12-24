@@ -170,6 +170,7 @@ impl<'d> Renderer3d<'d> {
             mist: None,
             exposure: None,
             focus: None,
+            reflections: false,
             inspect: None,
             look: Look {
                 grade: None,

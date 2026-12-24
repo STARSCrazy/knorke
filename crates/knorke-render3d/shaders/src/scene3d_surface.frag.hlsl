@@ -7,6 +7,7 @@
 // and view depth for the outlines (3D-3 C6).
 #define SCENE3D_FRAGMENT
 #define SCENE3D_SUN_SHADOW
+#define SCENE3D_MIRROR
 #include "scene3d.hlsli"
 #include "scene3d_texel.hlsli"
 #define SCENE3D_LOOK b2
