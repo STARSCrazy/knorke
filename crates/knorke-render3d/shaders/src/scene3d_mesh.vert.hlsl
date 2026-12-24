@@ -2,6 +2,7 @@
 // scroll offset (the CPU's draw_tris adds it to every vertex); meshes always repeat their texture.
 #include "scene3d.hlsli"
 #include "storage.hlsli"
+#include "scene3d_strand.hlsli"
 
 // `MeshVertex` of knorke-render3d (renderer.rs).
 struct MeshVertex
@@ -25,7 +26,12 @@ SurfaceOut main(uint vertexId : SV_VertexID)
     o.uv = uv;
     o.texture = asuint(Draw.w) | 0x80000000u;
     o.light = Draw.z;
-    o.normal = float4(v.b.yzw, 0.0);
+    float3 normal = v.b.yzw;
+    float3 strand = TakeStrand(normal);
+#ifdef SCENE3D_SMOOTH
+    o.strand = strand;
+#endif
+    o.normal = float4(normal, 0.0);
     o.axis = float2(0.0, 0.0);
     float3 p = ToView(v.a.xyz);
     o.near = Proj.w;

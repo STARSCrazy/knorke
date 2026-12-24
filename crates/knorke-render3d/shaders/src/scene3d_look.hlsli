@@ -14,7 +14,7 @@ cbuffer Look : register(SCENE3D_LOOK, space3)
     float4 Sky;       // zenith linear rgb; w: sine of the gradient height, 0 = no gradient
     float4 SkyTint;   // linear rgb
     float4 Luma;      // LUMA_709
-    uint4 LookOn;     // x: grade on, y: sky tint on (lighting), w: the view in place of the picture (kInspect*)
+    uint4 LookOn;     // x: grade on, y: sky tint on (lighting), z: soft cutouts, w: the view in place of the picture (kInspect*)
     float4 LegacySun; // the CPU's sun_dir (normalized, the way the light travels); w: sun_strength, 0 = off (C6)
 };
 

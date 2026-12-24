@@ -14,6 +14,7 @@ use knorke_render::camera::View;
 use knorke_render::texture::Texture;
 use knorke_render::{Camera, DrawItem, DrawList, Mesh, MeshDraw, Scene3d, Vec3, Vertex};
 use knorke_render3d::{Frame3d, Options3d, Renderer3d};
+use knorke_scene3d::mesh::Skin;
 use knorke_scene3d::textures::{Finish, Surface};
 
 use common::render3d::{draw, hdr_target};
@@ -240,9 +241,11 @@ fn skin_and_hair_take_the_light_their_own_way() {
         let ahead = at(0.0, 0.0, -1.0);
         let grazing = at(-1.0, 0.0, -0.2);
 
-        // Skin: as any other in full light, redder where the light only grazes it.
+        // Skin: in full light as any other beside the highlight, where its film of oil shows;
+        // redder where the light only grazes it.
         let (plain, skin) = (Some(Finish::Plain), Some(Finish::Skin));
-        assert!(shot(plain, ahead, true, false) == shot(skin, ahead, true, false));
+        let corner = |finish| pixel(&shot(finish, ahead, true, false), 5, 5)[1];
+        assert!(corner(plain).abs_diff(corner(skin)) <= 3);
         let middle = |finish| pixel(&shot(finish, grazing, true, false), W / 2, H / 2);
         let (p, s) = (middle(plain), middle(skin));
         assert!(
@@ -335,4 +338,161 @@ fn a_round_mesh_has_no_steps_in_its_shadow() {
         let step = row.windows(2).map(|p| (p[1] - p[0]).abs()).max().unwrap();
         assert!(step * 8 < light - dark, "{step} of {}", light - dark);
     });
+}
+
+/// A wall straight ahead with `texture` once across it, seen in the light of `sun`; its normals
+/// look at the eye.
+fn wall(scene: &mut Scene3d, texture: Texture, finish: Finish, sun: Vec3) -> (Mesh, i32) {
+    scene.lights.ambient = (Srgba8::WHITE, 0.2);
+    scene.lights.sun = Some(Sun {
+        dir: sun,
+        color: Srgba8::WHITE,
+        strength: 0.6,
+        shadows: false,
+    });
+    let texture = scene.textures.add(texture);
+    let surface = Surface {
+        roughness: 0.3,
+        finish,
+        ..Surface::default()
+    };
+    assert!(scene.textures.set_surface(texture, Some(surface)));
+    let at = Vec3::new;
+    let (du, dv) = (at(6.0, 0.0, 0.0), at(0.0, 6.0, 0.0));
+    let wall = quad(at(-3.0, -3.0, -2.0), du, dv, 1.0);
+    let normals = vec![at(0.0, 0.0, -1.0); 6];
+    (wall.with_vertex_normals(normals), texture)
+}
+
+fn lit(scene: &Scene3d, list: &DrawList, soft_cutouts: bool) -> (Vec<u8>, bool) {
+    let runs = on_each_backend(|gpu, packs| {
+        let frame = Frame3d {
+            scene,
+            list,
+            view: View::new(&Camera::default(), W, H, 0.0),
+            time: 0.0,
+            options: Options3d {
+                lighting: true,
+                soft_cutouts,
+                ..Options3d::default()
+            },
+            palette: None,
+        };
+        let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+        draw(gpu, &mut r, &frame, &hdr_target(gpu, W, H))
+    });
+    let ran = !runs.is_empty();
+    (runs.into_iter().last().unwrap_or_default(), ran)
+}
+
+#[test]
+fn soft_cutouts_cover_pixels_by_alpha() {
+    let covered = |alpha: u8, soft: bool| {
+        let mut scene = Scene3d::new();
+        let grey = Texture::from_rgba(1, 1, &[200, 200, 200, alpha]).unwrap();
+        let ahead = Vec3::new(0.0, 0.0, -1.0);
+        let (mesh, id) = wall(&mut scene, grey.smoothed(), Finish::Plain, ahead);
+        let mesh = scene.meshes.insert(mesh);
+        let mut list = DrawList::new();
+        list.push(DrawItem::Mesh(mesh, MeshDraw::new(id, 1.0, false)));
+        let (picture, ran) = lit(&scene, &list, soft);
+        let count = picture.as_chunks::<4>().0.iter().filter(|p| p[0] > 0);
+        ran.then(|| count.count())
+    };
+    if covered(255, false).is_none() {
+        return;
+    }
+    let of = |alpha, soft| covered(alpha, soft).map(|n| 4 * n / (W * H));
+    assert_eq!([60, 128, 255].map(|a| of(a, false)), [0, 4, 4].map(Some));
+    let soft = [60, 100, 128, 150, 255].map(|a| of(a, true));
+    assert_eq!(soft, [0, 1, 2, 3, 4].map(Some));
+}
+
+/// Told which way its strands run, hair shines across them whatever its texture does, also when
+/// joints turn it.
+#[test]
+fn hair_shines_across_the_strands_of_its_vertices() {
+    let at = Vec3::new;
+    let shot = |lying: bool, strands: bool, posed: bool| {
+        let mut scene = Scene3d::new();
+        let grey = Texture::from_rgba(1, 1, &[120, 120, 120, 255]).unwrap();
+        let (mut mesh, id) = wall(&mut scene, grey, Finish::Hair, at(0.0, 0.0, -1.0));
+        // a quarter turn about the way it looks, which its joint takes back
+        let turned = |p: Vec3| if posed { at(p.y, -p.x, p.z) } else { p };
+        let bent = mesh.vertices().iter().map(|&v| {
+            let p = turned(at(v.x, v.y, v.z));
+            let (u, v) = if lying { (v.v, v.u) } else { (v.u, v.v) };
+            let Vec3 { x, y, z } = p;
+            Vertex { x, y, z, u, v }
+        });
+        mesh =
+            Mesh::new(&bent.collect::<Vec<_>>()).with_vertex_normals(vec![at(0.0, 0.0, -1.0); 6]);
+        if strands {
+            mesh = mesh.with_strands(vec![turned(at(0.0, 1.0, 0.0)); 6]);
+        }
+        let mesh = if posed {
+            let all = Skin::new(vec![[0; 4]; 6], vec![[1.0, 0.0, 0.0, 0.0]; 6]);
+            let body = scene.meshes.insert(mesh.with_skin(all));
+            let mut mesh = Mesh::posed(body);
+            let half = core::f32::consts::FRAC_1_SQRT_2;
+            mesh.set_pose([[[0.0, 0.0, half, half], [0.0; 4]]]);
+            mesh
+        } else {
+            mesh
+        };
+        let mesh = scene.meshes.insert(mesh);
+        let mut list = DrawList::new();
+        list.push(DrawItem::Mesh(mesh, MeshDraw::new(id, 1.0, false)));
+        lit(&scene, &list, false)
+    };
+    let (upright, ran) = shot(false, false, false);
+    if !ran {
+        return;
+    }
+    let off = |other: Vec<u8>| {
+        let pairs = upright.iter().zip(&other);
+        pairs.map(|(a, b)| a.abs_diff(*b)).max().unwrap()
+    };
+    assert!(
+        off(shot(true, false, false).0) > 20,
+        "the texture's own way"
+    );
+    let told = [
+        shot(false, true, false),
+        shot(true, true, false),
+        shot(true, true, true),
+    ];
+    let told = told.map(|(picture, _)| off(picture));
+    assert!(
+        told.iter().all(|&o| o <= 1),
+        "{told:?}, the last by a joint"
+    );
+}
+
+/// An eye has a spark in its iris, on the side the light comes from.
+#[test]
+fn an_eye_has_a_spark() {
+    let brightest = |finish| {
+        let mut scene = Scene3d::new();
+        let dark = Texture::from_rgba(1, 1, &[20, 20, 20, 255]).unwrap();
+        let sun = Vec3::new(-0.6, -0.6, -0.6);
+        let (mesh, id) = wall(&mut scene, dark, finish, sun);
+        let mesh = scene.meshes.insert(mesh);
+        let mut list = DrawList::new();
+        list.push(DrawItem::Mesh(mesh, MeshDraw::new(id, 1.0, false)));
+        let (picture, _) = lit(&scene, &list, false);
+        let pixels = picture.as_chunks::<4>().0.iter().enumerate();
+        let (k, p) = pixels.max_by_key(|(_, p)| p[1])?;
+        Some((
+            (k % W) as i32 - W as i32 / 2,
+            (k / W) as i32 - H as i32 / 2,
+            p[1],
+        ))
+    };
+    let (Some(plain), Some(eye)) = (brightest(Finish::Plain), brightest(Finish::Eye)) else {
+        return;
+    };
+    assert!(eye.2 > 200 && eye.2 > plain.2 + 100, "{plain:?} {eye:?}");
+    // the iris is 1.4 units wide in radius, 2 away
+    assert!(eye.0 > 0 && eye.1 < 0 && eye.0 < 60, "{eye:?}");
 }

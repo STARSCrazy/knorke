@@ -243,6 +243,7 @@ pub(super) fn model() -> Model {
             normals: Vec::new(),
             bindings,
             texture: colors(),
+            strands: Vec::new(),
             relief: None,
             surface: None,
             loose: None,

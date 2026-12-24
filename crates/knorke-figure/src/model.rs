@@ -63,6 +63,8 @@ pub struct ModelPart {
     pub vertices: Vec<Vertex>,
     /// Shades it round: one outward unit normal per vertex. Empty: flat faces.
     pub normals: Vec<Vec3>,
+    /// The way strands of hair run at each vertex ([`Mesh::with_strands`](knorke_scene3d::Mesh::with_strands)); empty: none.
+    pub strands: Vec<Vec3>,
     /// The joints each vertex hangs on.
     pub bindings: Vec<Binding>,
     /// Its colours.
@@ -119,6 +121,40 @@ pub fn clip_of(clip: &RigClip) -> Clip {
         looped: false,
         tracks: clip.tracks.iter().map(track).collect(),
     }
+}
+
+/// The way the texture's v grows at each vertex, the mean of its triangles, square to its normal.
+fn strands_of(at: &[[f32; 3]], normals: &[[f32; 3]], uv: &[[f32; 2]], tris: &[u32]) -> Vec<Vec3> {
+    let mut runs = vec![Vec3::default(); at.len()];
+    for t in tris.as_chunks::<3>().0 {
+        let [a, b, c] = t.map(|i| Vec3::from(at[i as usize]));
+        let [p, q, r] = t.map(|i| uv[i as usize]);
+        let (du1, du2) = (q[0] - p[0], r[0] - p[0]);
+        let (dv1, dv2) = (q[1] - p[1], r[1] - p[1]);
+        let turned = du1 * dv2 - du2 * dv1;
+        // as long as the triangle is large: a sliver says little
+        let way = ((c - a) * du1 - (b - a) * du2) * turned.signum();
+        for &i in t {
+            runs[i as usize] += way;
+        }
+    }
+    for (run, &n) in runs.iter_mut().zip(normals) {
+        let n = Vec3::from(n);
+        *run = (*run - n * n.dot(*run)).normalized();
+        if *run == Vec3::default() {
+            *run = any_across(n);
+        }
+    }
+    runs
+}
+
+fn any_across(n: Vec3) -> Vec3 {
+    let least = if n.x.abs() < 0.7 {
+        Vec3::new(1.0, 0.0, 0.0)
+    } else {
+        Vec3::new(0.0, 1.0, 0.0)
+    };
+    n.cross(least).normalized()
 }
 
 fn finish(roughness: f32, finish: Finish) -> Option<Finished> {
@@ -317,12 +353,22 @@ fn read(mesh: &Mesh) -> Result<Model, String> {
                 (vertex, binding)
             })
             .unzip::<_, _, Vec<_>, _>();
+        let strands = match (&part.normals, uv) {
+            (Some(normals), Some(uv)) if hair => {
+                let runs = strands_of(&part.positions, normals, uv, &part.indices);
+                let corners = part.indices.as_chunks::<3>().0.iter();
+                let corners = corners.flat_map(|&[a, b, c]| [a, c, b]);
+                corners.map(|i| runs[i as usize]).collect()
+            }
+            _ => Vec::new(),
+        };
         if hair && uv.is_none() {
             comb(&mut vertices);
         }
         parts.push(ModelPart {
             vertices,
             normals,
+            strands,
             bindings,
             texture,
             relief: part.relief.as_ref().and_then(relief),
@@ -331,7 +377,7 @@ fn read(mesh: &Mesh) -> Result<Model, String> {
             } else if is(&["body", "koerper"]) {
                 finish(0.5, Finish::Skin)
             } else if is(&["eyes", "augen"]) {
-                finish(0.12, Finish::Plain)
+                finish(0.12, Finish::Eye)
             } else {
                 None
             },
@@ -425,4 +471,34 @@ fn soft(joints: &[Joint], parts: &[ModelPart], joint: u16) -> Option<Soft> {
         reach: REACH * wide.sum::<f32>().sqrt(),
         share: points().map(|(_, w)| w).fold(0.0, det::max),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strands_run_along_v_and_bend_evenly() {
+        // a strip up y that bends towards z in its middle, u to the left
+        let at = [0.0, 1.0, 2.0].map(|v: f32| {
+            [
+                [0.0, det::min(v, 1.0), det::max(v - 1.0, 0.0)],
+                [-1.0, det::min(v, 1.0), det::max(v - 1.0, 0.0)],
+            ]
+        });
+        let uv = [0.0, 1.0, 2.0].map(|v| [[0.0, v], [1.0, v]]);
+        let normals = [
+            [0.0, 0.0, 1.0],
+            [0.0, 0.0, 1.0],
+            [0.0, -0.6, 0.8],
+            [0.0, -0.6, 0.8],
+        ];
+        let normals = [normals.as_slice(), &[[0.0, -1.0, 0.0]; 2]].concat();
+        let tris = [0, 2, 1, 1, 2, 3, 2, 4, 3, 3, 4, 5];
+        let runs = strands_of(at.as_flattened(), &normals, uv.as_flattened(), &tris);
+        let near = |a: Vec3, b: Vec3| (a - b).length() < 1e-5;
+        assert!(near(runs[0], Vec3::new(0.0, 1.0, 0.0)), "{runs:?}");
+        assert!(near(runs[2], Vec3::new(0.0, 0.8, 0.6)), "{runs:?}");
+        assert!(near(runs[5], Vec3::new(0.0, 0.0, 1.0)), "{runs:?}");
+    }
 }

@@ -417,6 +417,10 @@ pub struct Options3d {
     pub dither_strength: f32,
     /// Outlines from depth jumps and normal creases (the CPU's `outlines` and `outline_*`).
     pub outlines: Option<Outlines>,
+    /// Smooth textures with holes (hair, lashes, leaves) cover of each 2 x 2 pixels as many as
+    /// their alpha says, in place of all or none: for hosts that shrink the picture to half its
+    /// width and height, where it gives soft edges. At full size it shows as a fine pattern.
+    pub soft_cutouts: bool,
     /// Shade in creases, corners and under things, from the frame's depth (3D-3 C10); `None` =
     /// off. Lit or not, over the opaque draws only.
     pub ambient_occlusion: Option<AmbientOcclusion>,
@@ -452,6 +456,7 @@ impl Default for Options3d {
             dither: false,
             dither_strength: 24.0,
             outlines: None,
+            soft_cutouts: false,
             ambient_occlusion: None,
             inspect: None,
             environment: None,
@@ -640,9 +645,26 @@ enum Source {
 /// face's.
 type MeshVertex = [[f32; 4]; 2];
 
+/// Puts the way `strand` runs into the length of the unit normal `n`, as
+/// `scene3d_strand.hlsli` reads it.
+fn with_strand(n: Vec3, strand: Vec3) -> Vec3 {
+    let s = if n.z >= 0.0 { 1.0 } else { -1.0 };
+    let k = -1.0 / (s + n.z);
+    let m = n.x * n.y * k;
+    let a = Vec3::new(1.0 + s * n.x * n.x * k, s * m, -s * n.x);
+    let b = Vec3::new(m, s + n.y * n.y * k, -n.y);
+    let turn = strand.dot(b).atan2(strand.dot(a));
+    n * (2.0 + turn * (0.9 / core::f32::consts::PI))
+}
+
 fn mesh_vertices(mesh: &Mesh) -> impl Iterator<Item = MeshVertex> + '_ {
     let (own, face) = (mesh.vertex_normals(), mesh.normals());
-    let normal = move |i: usize| own.map_or_else(|| face[i / 3], |own| own[i]);
+    let strands = mesh.strands();
+    let normal = move |i: usize| match (own, strands.get(i)) {
+        (Some(own), Some(&strand)) => with_strand(own[i], strand),
+        (Some(own), None) => own[i],
+        (None, _) => face[i / 3],
+    };
     mesh.vertices()
         .iter()
         .enumerate()
@@ -1183,6 +1205,7 @@ impl<'d> Renderer3d<'d> {
         let tint = o.lighting.then(|| frame.scene.lights.sky_tint());
         let legacy_sun = (o.sun_dir, if o.lighting { 0.0 } else { o.sun_strength });
         self.look = look_uniform(&o.fog, &o.look, tint, frame.view.near, legacy_sun);
+        self.look[6][2] = f32::from_bits(u32::from(o.soft_cutouts));
         self.look[6][3] = f32::from_bits(o.inspect.map_or(0, |i| i as u32 + 1));
         let bg = frame.options.background.to_linear();
         let background = [bg.r, bg.g, bg.b, 1.0];

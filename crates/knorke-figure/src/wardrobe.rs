@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use knorke_assets::{Folder, Mesh, MeshPart, Relief, Surface};
-use knorke_math::{Vec3, Vec3Ext, det};
+use knorke_math::{LinearRgba, Srgba8, Vec3, Vec3Ext, det};
 use knorke_types::Diagnostic;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -18,6 +18,9 @@ const BODY: &str = "figur/figur";
 const LOOSE: f32 = 0.12;
 /// How far below its belt the briefs under a skirt end.
 const BRIEFS: f32 = 0.24;
+
+/// How bright the brows are beside the hair.
+const BROWS: f32 = 0.45;
 
 /// What the figure can put on, below `figur/`.
 const OUTFITS: [&[&str]; 4] = [
@@ -114,6 +117,39 @@ pub fn outfits(assets: &Folder) -> Vec<&'static [&'static str]> {
     let whole = |o: &&[&str]| o.iter().all(|piece| there(&format!("figur/{piece}")));
     let outfits = OUTFITS.into_iter().filter(whole);
     outfits.filter(|_| there(BODY)).collect()
+}
+
+/// Gives the brows a dark shade of the hair's colour: black ones over red hair look glued on.
+fn dye_brows(parts: &mut [MeshPart]) {
+    fn image(part: &MeshPart) -> Option<&[[u8; 4]]> {
+        match &part.surface {
+            Surface::Texture { image, .. } => Some(image.rgba.as_chunks().0),
+            _ => None,
+        }
+    }
+    let linear = |[r, g, b, _]: [u8; 4]| Srgba8::new(r, g, b, 255).to_linear();
+    let hair = parts.iter().find(|p| p.name == "Haare").and_then(image);
+    let strands = hair.into_iter().flatten().filter(|t| t[3] >= 128);
+    let (sum, n) = strands.fold(([0.0_f32; 3], 0.0), |(s, n), &t| {
+        let c = linear(t);
+        ([s[0] + c.r, s[1] + c.g, s[2] + c.b], n + 1.0)
+    });
+    if n == 0.0 {
+        return;
+    }
+    let brows = parts.iter_mut().filter(|p| p.name.starts_with("Brauen"));
+    for part in brows {
+        let Surface::Texture { image, .. } = &mut part.surface else {
+            continue;
+        };
+        for texel in image.rgba.as_chunks_mut::<4>().0 {
+            let c = linear(*texel);
+            let dyed = |own: f32, hair: f32| 0.4 * own + 0.6 * (BROWS * hair / n);
+            let c = LinearRgba::new(dyed(c.r, sum[0]), dyed(c.g, sum[1]), dyed(c.b, sum[2]), 1.0);
+            let c = c.to_srgba8();
+            texel[..3].copy_from_slice(&[c.r, c.g, c.b]);
+        }
+    }
 }
 
 /// The triangles of `part`.
@@ -329,6 +365,48 @@ fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
         body.indices = shown.flatten().collect();
     }
     whole.parts.extend(briefs);
+    dye_brows(&mut whole.parts);
     whole.rig = Some(rig);
     Ok((whole, out))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use knorke_assets::Image;
+
+    #[test]
+    fn brows_take_a_dark_shade_of_the_hair() {
+        let part = |name: &str, texel: [u8; 4]| MeshPart {
+            name: name.into(),
+            positions: Vec::new(),
+            normals: None,
+            indices: Vec::new(),
+            surface: Surface::Texture {
+                uv: Vec::new(),
+                image: Image {
+                    width: 1,
+                    height: 1,
+                    rgba: texel.to_vec(),
+                },
+            },
+            base_color: [1.0; 4],
+            anim: None,
+            relief: None,
+            skin: None,
+            shapes: Vec::new(),
+        };
+        let brow = [20, 20, 20, 90];
+        let colour = |parts: &[MeshPart]| match &parts[0].surface {
+            Surface::Texture { image, .. } => <[u8; 4]>::try_from(&image.rgba[..]).unwrap(),
+            _ => unreachable!(),
+        };
+        let mut parts = vec![part("Brauen hoher Bogen", brow)];
+        dye_brows(&mut parts);
+        assert_eq!(colour(&parts), brow, "no hair, no change");
+        parts.push(part("Haare", [180, 90, 50, 255]));
+        dye_brows(&mut parts);
+        let [r, g, b, a] = colour(&parts);
+        assert!(r > g && g > b && r < 120 && a == 90, "{r} {g} {b} {a}");
+    }
 }

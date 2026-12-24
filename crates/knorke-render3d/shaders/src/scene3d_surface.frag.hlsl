@@ -50,6 +50,12 @@ OpaqueOut main(SurfaceOut i)
     Strand = (ay * ux.x - ax * uy.x) * (ux.x * uy.y - uy.x * ux.y < 0.0 ? -1.0 : 1.0);
     Round = i.normal.xyz;
     Finish = FinishOf(i.texture & 0x7fffffffu);
+    Shine = Round;
+    Eye eye = (Eye)0;
+    if (Finish == kEye) {
+        eye = EyeAt(i.uv, at, ax, ay, ux, uy);
+        i.uv = eye.uv;
+    }
 #endif
     info = SurfaceLevel(info, i.uv, i.position, i.near, i.face, repeat, Lod);
     if (i.face.w < 0.0) {
@@ -61,7 +67,10 @@ OpaqueOut main(SurfaceOut i)
     float3 base;
     if (TextureSmooth(i.texture & 0x7fffffffu)) {
         float4 c = SmoothSample(base_info, i.uv, repeat, Lod.x != 0.0 ? foot + Lod.y : 0.0);
-        if (c.a < 0.5) {
+        // soft: of each 2 x 2 pixels as many as the texel covers, without the haze around the strands
+        static const float kCut[4] = { 0.35, 0.55, 0.65, 0.45 };
+        uint2 corner = uint2(i.position.xy) & 1u;
+        if (c.a < (LookOn.z != 0u ? kCut[corner.y * 2u + corner.x] : 0.5)) {
             discard;
         }
         base = c.rgb;
@@ -79,6 +88,11 @@ OpaqueOut main(SurfaceOut i)
             float3 t = Normalized(along - normal.xyz * Dot3(along, normal.xyz)) * side;
             float3 b = Normalized(Strand - normal.xyz * Dot3(Strand, normal.xyz)) * -side;
             normal.xyz = Normalized(t * n.x + b * n.y + normal.xyz * n.z);
+            Shine = normal.xyz;
+            if (Finish == kSkin) {
+                // light spreads inside the skin and washes the pores out; only the gloss shows them all
+                normal.xyz = Normalized(lerp(normal.xyz, Round, 0.5));
+            }
         }
 #endif
     } else {
@@ -88,6 +102,16 @@ OpaqueOut main(SurfaceOut i)
         }
         base = Decoded(texel);
     }
+#ifdef SCENE3D_SMOOTH
+    if (any(i.strand != 0.0)) {
+        Strand = i.strand;
+    }
+    if (Finish == kEye) {
+        base *= eye.tint;
+        normal.xyz = eye.deep;
+        Shine = eye.wet;
+    }
+#endif
     if (LookOn.w == kInspectLevels) {
         return Opaque(LevelColor(whole, info.y), i.normal.xyz, i.position);
     }

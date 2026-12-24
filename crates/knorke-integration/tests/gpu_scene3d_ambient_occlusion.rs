@@ -489,3 +489,39 @@ fn creases_are_shaded_and_open_faces_are_not() {
         }
     }
 }
+
+/// What hangs right before the eye, a sight or a number, shades nothing behind it.
+#[test]
+fn a_thing_before_the_eye_shades_no_wall() {
+    on_each_backend(|gpu, packs| {
+        let target = hdr_target(gpu, W, H);
+        let shot = |hung: bool| {
+            let mut scene = Scene3d::new();
+            scene.lights.ambient = (Srgba8::WHITE, 1.0);
+            let white = Texture::from_rgba(1, 1, &[255; 4]).unwrap();
+            let white = scene.textures.add(white);
+            let mut list = DrawList::new();
+            let sizes = [(8.0, -1.0), (0.03, -0.2)];
+            for &(size, z) in &sizes[..1 + usize::from(hung)] {
+                let low = Vec3::new(-0.5 * size, -0.5 * size, z);
+                let (du, dv) = (Vec3::new(size, 0.0, 0.0), Vec3::new(0.0, size, 0.0));
+                let mesh = quad(&mut scene, low, du, dv);
+                list.push(DrawItem::Mesh(mesh, MeshDraw::new(white, 1.0, false)));
+            }
+            let frame = Frame3d {
+                scene: &scene,
+                list: &list,
+                view: View::new(&Camera::default(), W, H, 0.0),
+                time: 0.0,
+                options: Options3d {
+                    ambient_occlusion: Some(AmbientOcclusion::default()),
+                    ..Options3d::default()
+                },
+                palette: None,
+            };
+            let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+            draw(gpu, &mut r, &frame, &target)
+        };
+        assert!(shot(true) == shot(false));
+    });
+}

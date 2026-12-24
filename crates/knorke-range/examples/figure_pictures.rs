@@ -84,11 +84,15 @@ enum Motion {
 /// Speed of the air in [`Motion::Wind`].
 const WIND: Vec3 = Vec3::new(3.5, 0.0, 2.0);
 
-const SHOTS: [Shot; 14] = [
+const SHOTS: [Shot; 18] = [
     ("idle_front", Motion::Idle, 1.0, 0.0, 2.6, 0.95),
     ("idle_side", Motion::Idle, 1.0, 90.0, 2.6, 0.95),
     ("idle_back", Motion::Idle, 1.0, 180.0, 2.6, 0.95),
     ("idle_face", Motion::Idle, 1.0, 20.0, 0.8, 1.62),
+    ("head_front", Motion::Idle, 1.0, 0.0, 0.42, 1.68),
+    ("head_side", Motion::Idle, 1.0, 65.0, 0.42, 1.68),
+    ("head_shade", Motion::Idle, 1.0, -50.0, 0.42, 1.68),
+    ("eyes", Motion::Idle, 1.0, 8.0, 0.24, 1.69),
     ("walk_1", Motion::Walk, 1.1, 90.0, 2.6, 0.95),
     ("walk_2", Motion::Walk, 1.375, 90.0, 2.6, 0.95),
     ("walk_3", Motion::Walk, 1.65, 90.0, 2.6, 0.95),

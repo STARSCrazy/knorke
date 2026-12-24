@@ -356,6 +356,9 @@ impl Figure {
                 let mut body = Mesh::new(&p.vertices).with_skin(Skin::new(joints, weights));
                 if !p.normals.is_empty() {
                     body = body.with_vertex_normals(p.normals);
+                    if !p.strands.is_empty() {
+                        body = body.with_strands(p.strands);
+                    }
                 }
                 shapes.push((Shape::Body(scene.meshes.insert(body)), None));
             }

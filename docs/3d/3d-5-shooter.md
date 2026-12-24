@@ -251,3 +251,16 @@ Rückmeldung aus dem Spiel: Rock hängt an der Hand, Rock, Umhang und Haare zuck
 - **Lächeln:** halb so stark (0,3), mit dem vollen Gesicht von `2ea8524b` wirkte es aufgesetzt.
 - **Nachweis:** `a_round_mesh_has_no_steps_in_its_shadow` (mit dem alten Schatten rot), `it_slows_down_before_a_heavy_case_and_still_climbs_it`, `it_stands_upright_at_ease`.
 - **Aufnahmen** von früher spielen vor Kisten anders ab.
+
+### Gesicht, Augen, Haare (2026-12-24)
+
+- **Augen** (`Finish::Eye`, `EyeAt` in `scene3d_light.hlsli`): Die Hornhaut wölbt sich vor und spiegelt, die Iris liegt dahinter und verschiebt sich beim Blick von der Seite, zu den Lidern hin wird das Weiße dunkler und röter. Die Textur zeigt die Iris in der Mitte, Radius 0,24 der Breite. Der Lichtpunkt ist geschönt: Er rückt zur Mitte und bleibt auch im Schatten der Braue, sonst läge er meist unter dem Oberlid.
+- **Haut:** Die Poren stehen voll im Glanz, aber nur halb im Streulicht. Dazu ein dünner Ölfilm, glänzende Lippen (erkannt an der Farbe der Textur) und rötliche Schattenkanten. Zu helle Stellen werden blasser statt grünlich.
+- **Haare:** `Mesh::with_strands` sagt je Punkt, wohin die Strähnen laufen. Vorher kam die Richtung aus dem einzelnen Dreieck, und der Glanz sprang von Fläche zu Fläche. Die Richtung steckt in der Länge der Normale (`scene3d_strand.hlsli`), der Punkt wird nicht größer. Gegenlicht scheint in der Haarfarbe durch, die Umgebung spiegelt sich nicht mehr als grauer Fleck.
+- **Feine Ränder** (`Options3d::soft_cutouts`): Von je 2 × 2 Bildpunkten werden so viele gezeichnet, wie die Deckkraft sagt. Nur für Hosts, die das Bild danach halbieren; `View` schaltet es mit `smooth_edges` ein.
+- **Brauen** bekommen beim Anziehen einen dunklen Ton der Haarfarbe (`dye_brows`).
+- **Dunkle Ecken:** Ein Bildpunkt sucht höchstens ein Viertel seiner Entfernung weit. Vorher warf die Anzeige vor der Kamera Flecken auf das Hemd, und an Nase und Lidern fehlte die Abdunkelung. Betrifft alles, was näher als viermal `radius` ist.
+- **Schatten im Nahblick:** Ist ein Kopf näher als 1,5 m, wird der feine Schattenbereich 2,5-mal feiner.
+- **Kosten:** kein Unterschied außerhalb der Schwankung. CPU und GPU je Bild in der Mitte 33,2, 33,1 und 30,2 ms vorher, 40,9, 31,9 und 33,1 ms jetzt (abwechselnd, nur die Shader getauscht, 1600 × 1600, i7-12700F, RX 6700 XT, Rechner nebenher belastet).
+- **Nachweis:** `an_eye_has_a_spark`, `hair_shines_across_the_strands_of_its_vertices`, `soft_cutouts_cover_pixels_by_alpha`, `a_thing_before_the_eye_shades_no_wall` (alle vier mit den alten Shadern rot), `strands_run_along_v_and_bend_evenly`, `brows_take_a_dark_shade_of_the_hair`. Bilder: `figure_pictures … head_front head_side head_shade eyes`.
+- **Grenzen:** Stärken nach Augenmaß. Am Rand der Wangen sind einzelne Dreiecke der Abdunkelung zu ahnen. Über 2560 × 1440 bleiben Haarränder hart.

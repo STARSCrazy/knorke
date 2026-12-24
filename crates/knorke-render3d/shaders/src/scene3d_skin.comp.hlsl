@@ -3,6 +3,7 @@
 // quaternions (Kavan et al., "Skinning with Dual Quaternions", 2007): bent knees and hips keep their volume, which a
 // mean of the moved points loses.
 #include "storage.hlsli"
+#include "scene3d_strand.hlsli"
 
 // `SkinVertex` of knorke-render3d (renderer/skin.rs).
 struct SkinVertex
@@ -61,5 +62,12 @@ void main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     dual *= s;
     float3 p = Turn(turn, v.a.xyz) + 2.0 * (turn.w * dual.xyz - dual.w * turn.xyz + cross(turn.xyz, dual.xyz));
     Posed.Store4(32 * i, asuint(float4(p, v.a.w)));
-    Posed.Store4(32 * i + 16, asuint(float4(v.b.x, Turn(turn, v.b.yzw))));
+    float3 normal = v.b.yzw;
+    float3 strand = TakeStrand(normal);
+    bool strands = any(strand != 0.0);
+    normal = Turn(turn, normal);
+    if (strands) {
+        normal = WithStrand(normal, Turn(turn, strand));
+    }
+    Posed.Store4(32 * i + 16, asuint(float4(v.b.x, normal)));
 }

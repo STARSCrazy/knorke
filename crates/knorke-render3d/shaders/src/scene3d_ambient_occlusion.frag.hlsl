@@ -14,6 +14,10 @@
 
 static const int kSteps = 4;
 static const float kQuarterTurn = 1.5707963;
+// Of its view depth a pixel looks at most this share around itself, however large the radius is: four steps across
+// half the picture would miss the creases and hit whatever hangs before the eye.
+static const float kNear = 0.25;
+static const float kFlat = 0.1;
 // nothing shut, full say
 static const float4 kOpen = float4(0.0, 1.0, 0.0, 0.0);
 
@@ -35,7 +39,7 @@ bool Before(float a, float b, float z)
 // half disc through the point itself and the line to the eye (`view`): the pixel lies a little off the line the
 // samples follow, and in that line's disc a point of the face itself would seem to stand above it. From half the
 // radius to the radius the height fades to 0.
-float Rise(float3 c, float3 n, float3 view, int2 q)
+float Rise(float3 c, float3 n, float3 view, int2 q, float radius)
 {
     float z = Deep(DepthAt(q));
     if (z <= 0.0) {
@@ -54,8 +58,10 @@ float Rise(float3 c, float3 n, float3 view, int2 q)
     float2 up = float2(dot(n, view), dot(n, w) / across);
     float far = length(at);
     float sine = min(above / (far * length(up)), 1.0);
+    // a round thing out of flat triangles has faint hollows along its edges: what rises that little does not count
+    sine = saturate((sine - kFlat) / (1.0 - kFlat));
     // beyond the normal's part in the disc the point folds back over the face
-    return (at.y * up.x < at.x * up.y ? 2.0 - sine : sine) * saturate(2.0 - 2.0 * far / Reach.x);
+    return (at.y * up.x < at.x * up.y ? 2.0 - sine : sine) * saturate(2.0 - 2.0 * far / radius);
 }
 
 // x: the share of the light that is shut off along the pixel's line; y: the say of that line in the mean of a block.
@@ -69,7 +75,8 @@ float4 main(float4 position : SV_Position) : SV_Target0
         return kOpen;
     }
     // the radius in pixels; under one nothing rises within it
-    float reach = Proj.z * Reach.x / z;
+    float radius = min(Reach.x, kNear * z);
+    float reach = Proj.z * radius / z;
     if (reach < 1.0) {
         return kOpen;
     }
@@ -114,8 +121,8 @@ float4 main(float4 position : SV_Position) : SV_Target0
         // close steps near the pixel, where a horizon is steep; at least a pixel away
         float t = (float(s) + first) / float(kSteps);
         int2 o = int2(round(along * max(t * t * reach, 1.0)));
-        high.x = max(high.x, Rise(c, n, view, p + o));
-        high.y = max(high.y, Rise(c, n, view, p - o));
+        high.x = max(high.x, Rise(c, n, view, p + o, radius));
+        high.y = max(high.y, Rise(c, n, view, p - o, radius));
     }
     // as angles above the face in the disc, which ends at `view`
     float2 rise = asin(min(high, 2.0 - high));

@@ -38,6 +38,9 @@ pub enum Finish {
     /// Strands along the texture's v axis: the highlight is a band across them, broken up by
     /// how bright each strand is in the texture.
     Hair = 2,
+    /// An eyeball: the texture shows the iris in its middle, 0.24 of its width in radius. A clear
+    /// wet cornea stands out before it, and the white grows darker towards the lids.
+    Eye = 3,
 }
 
 /// Textures by id (`i32`, as the draw calls take them; negative = none).

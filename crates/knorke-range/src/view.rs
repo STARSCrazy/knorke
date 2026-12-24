@@ -781,7 +781,7 @@ impl<'d> View<'d> {
     ) -> Result<(), Diagnostic> {
         let small = target.width() * target.height() <= SMOOTH_PIXELS;
         if !self.smooth_edges || !small || self.inspect.is_some() {
-            return self.draw(pool, cmd, target, world, eye, now);
+            return self.draw(pool, cmd, target, false, world, eye, now);
         }
         let usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET.0 | SDL_GPU_TEXTUREUSAGE_SAMPLER.0;
         let desc = TextureDesc::new(
@@ -795,17 +795,20 @@ impl<'d> View<'d> {
             None => GpuTexture::new(self.gpu, desc)?,
         };
         let drawn = self
-            .draw(pool, cmd, large.texture_ref(), world, eye, now)
+            .draw(pool, cmd, large.texture_ref(), true, world, eye, now)
             .and_then(|()| cmd.blit(large.texture_ref(), target));
         self.large = Some(large);
         drawn
     }
 
+    /// [`View::draw_into`] at the size of `target`; `shrunk` = it is made smaller afterwards.
+    #[allow(clippy::too_many_arguments)] // those of `draw_into` and one more
     fn draw(
         &mut self,
         pool: &impl Parallel,
         cmd: &mut CommandBuffer<'d>,
         target: TextureRef<'_>,
+        shrunk: bool,
         world: &World,
         eye: &Player,
         now: f32,
@@ -848,6 +851,9 @@ impl<'d> View<'d> {
         // After the probe's pictures (below), which show the yard without it.
         let flash = Self::flash_light(muzzle, 2.5 * glow);
 
+        // On a face that fills the picture the shadow of a strand is finer than anywhere else.
+        let heads = self.guards.iter().filter_map(|p| p.head);
+        let close = heads.into_iter().any(|h| (h - view.eye).length() < 1.5);
         let mut options = Options3d {
             background: Srgba8::from_rgb_u32(if self.night { NIGHT_SKY } else { SKY }),
             texture_lod: true,
@@ -865,11 +871,12 @@ impl<'d> View<'d> {
                 room: Some((Vec3::new(-HALF, 0.0, -HALF), Vec3::new(HALF, 1.0e4, HALF))),
                 strength: 1.0,
             }),
+            soft_cutouts: shrunk,
             ambient_occlusion: self.ambient_occlusion,
             inspect: self.inspect,
             shadow_res: 2048,
             shadow_half: 32.0,
-            shadow_near: self.near_shadows,
+            shadow_near: self.near_shadows * if close { 0.4 } else { 1.0 },
             shadow_soft: 0.035,
             // Only the flashlight's: one map, it sees the whole yard.
             point_shadow_res: 1024,

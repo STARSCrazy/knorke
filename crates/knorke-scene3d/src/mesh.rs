@@ -30,6 +30,8 @@ pub struct Mesh {
     normals: Vec<Vec3>,
     /// One per vertex, or none.
     smooth: Option<Vec<Vec3>>,
+    /// One per vertex, or none.
+    strands: Vec<Vec3>,
     skin: Option<Skin>,
     pose: Option<Pose>,
     /// Bumped by every change, so a GPU copy knows when it is stale.
@@ -157,6 +159,29 @@ impl Mesh {
         m
     }
 
+    /// Says for each vertex which way the strands of hair run there: a unit vector square to its
+    /// normal. [`Finish::Hair`](crate::textures::Finish::Hair) shines across them; without, across
+    /// the texture's v axis on each triangle by itself, so the shine jumps where hair bends.
+    ///
+    /// # Panics
+    /// If there is not one for each vertex, or the mesh has no vertex normals.
+    pub fn with_strands(mut self, strands: Vec<Vec3>) -> Self {
+        let normals = self.smooth.as_ref().map(Vec::len);
+        assert_eq!(
+            normals,
+            Some(strands.len()),
+            "a normal and a strand per vertex"
+        );
+        self.strands = strands;
+        self.revision.bump();
+        self
+    }
+
+    /// See [`Mesh::with_strands`]; empty without.
+    pub fn strands(&self) -> &[Vec3] {
+        &self.strands
+    }
+
     /// Shades the mesh round: one unit normal per vertex, towards the front.
     ///
     /// # Panics
@@ -209,6 +234,7 @@ impl Mesh {
     /// normals, skin and pose belong to the old ones and go.
     pub fn set_vertices(&mut self, verts: &[Vertex]) {
         (self.smooth, self.skin, self.pose) = (None, None, None);
+        self.strands.clear();
         let tris = verts.as_chunks::<3>().0;
         self.verts.clear();
         self.verts.extend_from_slice(&verts[..tris.len() * 3]);
@@ -236,6 +262,7 @@ impl Mesh {
             .extend(verts_new.as_chunks::<3>().0.iter().map(face_normal));
         self.verts = verts_new;
         self.smooth = Some(smooth);
+        self.strands.clear();
         self.skin = None;
         self.pose = None;
         self.revision.bump();
@@ -335,6 +362,7 @@ mod tests {
         );
         let mut m = Mesh::new(&verts)
             .with_vertex_normals(vec![Vec3::new(0.0, 0.0, 1.0); 3])
+            .with_strands(vec![Vec3::new(0.0, 1.0, 0.0); 3])
             .with_skin(skin);
         let skin = m.skin().unwrap();
         assert_eq!(skin.joint_count(), 3);
@@ -345,6 +373,7 @@ mod tests {
         assert!(high.x < 1.2 && high.y < 6.2, "{high:?}");
         m.set_vertices(&verts);
         assert!(m.skin().is_none() && m.vertex_normals().is_none());
+        assert!(m.strands().is_empty());
 
         let mut posed = Mesh::posed(knorke_types::Slots::new().insert(Mesh::default()));
         assert!(posed.pose().is_none(), "no joints yet");

@@ -409,7 +409,10 @@ float2 SurfaceOf(uint id)
 // which the texture's v grows (any length).
 static const uint kSkin = 1u;
 static const uint kHair = 2u;
+static const uint kEye = 3u;
 static uint Finish = 0u;
+// The normal that mirrors, where it is not the one that scatters.
+static float3 Shine = float3(0.0, 1.0, 0.0);
 static float3 Strand = float3(0.0, 1.0, 0.0);
 
 uint FinishOf(uint id)
@@ -423,6 +426,52 @@ uint ReliefOf(uint id)
     return Counts.w == 0u ? 0u : STORAGE_LOAD(TexInfo, Infos, Counts.w + id).info.w;
 }
 
+// An eyeball: its texture shows the iris in the middle, kIris of its width in radius.
+static const float kIris = 0.24;
+
+struct Eye
+{
+    float2 uv;   // where the texture is seen, through the cornea
+    float3 tint; // of the texture's colour
+    float3 deep; // the normal that scatters: the iris is a bowl, lit on the side away from the light
+    float3 wet;  // the normal that mirrors: the cornea stands out of the ball
+};
+
+// The eyeball at `uv`, `at` from the camera (world); the rest is how both change to the next pixel right and down.
+Eye EyeAt(float2 uv, float3 at, float3 ax, float3 ay, float2 ux, float2 uy)
+{
+    Eye e;
+    e.uv = uv;
+    e.tint = 1.0;
+    e.deep = Round;
+    e.wet = Round;
+    float turn = ux.x * uy.y - uy.x * ux.y;
+    if (abs(turn) < 1e-12) {
+        return e;
+    }
+    // the world along u and v
+    float3 pu = (ax * uy.y - ay * ux.y) / turn;
+    float3 pv = (ay * ux.x - ax * uy.x) / turn;
+    float2 d = uv - 0.5;
+    float r = length(d) / kIris;
+    float3 off = pu * d.x + pv * d.y;
+    float3 away = Normalized(off - Round * Dot3(off, Round));
+    float wide = kIris * sqrt(Dot3(pu, pu)); // the iris' radius in the world
+    float inside = 1.0 - smoothstep(0.92, 1.12, r);
+    e.wet = Normalized(Round + away * (0.45 * min(r, 1.0) * inside));
+    e.deep = Normalized(Round - away * (0.7 * min(r, 1.0) * inside));
+    // down through the cornea to the iris behind it
+    float3 ray = refract(Normalized(at), e.wet, 1.0 / 1.336);
+    float down = max(-Dot3(ray, Round), 0.3);
+    float3 slip = (ray + Round * down) * (0.4 * wide * saturate(1.0 - r * r) / down);
+    e.uv = uv + float2(Dot3(slip, pu) / max(Dot3(pu, pu), 1e-12), Dot3(slip, pv) / max(Dot3(pv, pv), 1e-12));
+    // redder and darker towards the lids, the most below the upper one
+    float lid = smoothstep(0.9, 2.0, r);
+    e.tint = lerp(float3(1.0, 1.0, 1.0), float3(0.70, 0.50, 0.45), lid);
+    e.tint *= 1.0 - 0.5 * smoothstep(0.25, 1.15, off.y / wide);
+    return e;
+}
+
 // The highlight of strands along unit vector t (Kajiya and Kay, "Rendering Fur with Three Dimensional Textures",
 // 1989), in two bands as Marschner et al. measured them ("Light Scattering from Human Hair Fibers", 2003): a white one
 // off the outside, and further along the strand a wider one that went through and took on the hair's colour.
@@ -434,9 +483,17 @@ float3 HairSpecular(float3 n, float3 v, float3 l, float3 base)
     float turn = 0.08 * sin(3.0 * log2(max(base.g, 1e-4)));
     float a = Dot3(Normalized(t + n * (turn + 0.08)), h);
     float b = Dot3(Normalized(t + n * (turn - 0.12)), h);
-    float outer = pow(saturate(1.0 - a * a), 60.0);
-    float inner = pow(saturate(1.0 - b * b), 10.0);
-    return float3(0.10, 0.10, 0.10) * outer + base * (2.5 * inner);
+    float outer = pow(saturate(1.0 - a * a), 90.0);
+    float inner = pow(saturate(1.0 - b * b), 14.0);
+    return float3(0.14, 0.13, 0.12) * outer + base * (2.2 * inner);
+}
+
+// Light from behind through the strands towards the eye, in the hair's colour.
+float3 HairGlow(float3 v, float3 l, float3 base)
+{
+    float through = saturate(-Dot3(v, l));
+    through *= through;
+    return sqrt(base) * (0.8 * through * through);
 }
 
 // Factor on a Lambert term n.l = ndl > 0 of skin: light that seeps through it, red the furthest, fills the slope
@@ -466,26 +523,42 @@ float3 Specular(float3 n, float3 v, float3 l, float ndl, float3 f0, float rough)
     return f * (a2 / (d * d) * vis);
 }
 
-// A light's Lambert term `e` = light * ndl and what of it is mirrored (Specular), by the Finish.
-float3 Diffuse(float3 e, float ndl)
-{
 #ifdef SCENE3D_SMOOTH
-    if (Finish == kSkin) {
-        return e * SkinLight(ndl);
-    }
-#endif
-    return e;
-}
-
-float3 Mirrored(float3 n, float3 v, float3 l, float ndl, float3 f0, float rough)
+// What light `e` from unit direction l, `shadow` of it arriving, adds to the light on a round mesh and to what it
+// mirrors, by the Finish. n scatters, `Shine` mirrors.
+void AddLight(float3 e, float shadow, float3 n, float3 v, float3 l, float3 f0, float rough, inout float3 lit,
+              inout float3 spec)
 {
-#ifdef SCENE3D_SMOOTH
+    float ndl = Dot3(n, l);
+    float glance = Dot3(Shine, l);
     if (Finish == kHair) {
-        return HairSpecular(n, v, l, f0);
+        // strands scatter all around themselves: light reaches past the edge a solid thing has
+        lit += e * (shadow * saturate((ndl + 0.25) / 1.25));
+        spec += e * shadow * (HairSpecular(n, v, l, f0) * saturate(glance + 0.1) + HairGlow(v, l, f0));
+        return;
     }
-#endif
-    return Specular(n, v, l, ndl, f0, rough);
+    if (ndl > 0.0) {
+        // where a shadow ends, light seeps on under the skin, red the furthest
+        lit += Finish == kSkin ? e * ndl * SkinLight(ndl) * pow(shadow, float3(0.7, 1.05, 1.15)) : e * (ndl * shadow);
+    }
+    if (rough > 0.0 && glance > 0.0) {
+        if (Finish == kEye) {
+            // The spark that makes an eye look alive. The sun's own often lies under the upper lid and in the shade of
+            // brow and lashes, so it moves half way to the middle and keeps a part of its strength there.
+            l = Normalized(l + v * 1.2);
+            glance = saturate(Dot3(Shine, l));
+            shadow = max(shadow, 0.6) * 4.0;
+            rough = max(rough, 0.2);
+        }
+        float3 m = Specular(Shine, v, l, glance, f0, rough);
+        if (Finish == kSkin) {
+            // a thin film of oil over the matte skin
+            m = lerp(m, Specular(Shine, v, l, glance, f0, 0.6 * rough), 0.25);
+        }
+        spec += e * (glance * shadow) * m;
+    }
 }
+#endif
 
 // What the surface mirrors of the ambient light, taken as the same from every direction (Karis, "Physically Based
 // Shading on Mobile", 2014: a fit of the pre-integrated environment term). Keeps metals from going black where no
@@ -664,6 +737,11 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
     precise float len = sqrt(Dot3(ray, ray));
     precise float3 r = len > 0.0 ? ray * (1.0 / len) : float3(0.0, 0.0, 0.0);
     precise float3 pos = LightEye.xyz + r * (z / Dot3(r, LightForward.xyz));
+#ifdef SCENE3D_SMOOTH
+    if (Dot3(Shine, r) > 0.0) {
+        Shine = Normalized(Shine - r * Dot3(Shine, r));
+    }
+#endif
     // the normal faces the eye, as the CPU's light samples
     float3 n = normal.xyz;
     float away = Dot3(n, pos - LightEye.xyz);
@@ -687,36 +765,45 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
     float3 s = float3(0.0, 0.0, 0.0);
     if (rough > 0.0) {
         v = Normalized(LightEye.xyz - pos);
-        float ndv = Dot3(n, v);
+#ifdef SCENE3D_SMOOTH
+        float3 m = Shine;
+#else
+        float3 m = n;
+#endif
+        float ndv = Dot3(m, v);
         float3 around = Ambient.rgb;
         if (probe) {
-            around = ProbeAlong(ProbeDir(pos, n * (2.0 * ndv) - v), rough);
+            around = ProbeAlong(ProbeDir(pos, m * (2.0 * ndv) - v), rough);
         } else if (env) {
             // the mirrored view direction; a rough surface gathers light from all around it
-            float3 r = n * (2.0 * ndv) - v;
+            float3 r = m * (2.0 * ndv) - v;
             around = lerp(EnvAlong(r), EnvAround(r), rough);
         }
         s = around * AmbientSpecular(f0, rough, saturate(ndv));
 #ifdef SCENE3D_SMOOTH
+        if (Finish == kEye) {
+            s *= 2.0; // the sky in the cornea, a little plainer than it is
+        }
         if (Finish == kHair) {
-            s *= 0.4; // strands shade each other
+            // strands mirror a whole ring of the surroundings each, which leaves no picture of them
+            s = l * f0 * 0.3;
         }
 #endif
     }
     if (SunDir.w != 0.0) {
+#ifdef SCENE3D_SMOOTH
+        AddLight(SunColor.rgb, RoundSunShadow(pos), n, v, -SunDir.xyz, f0, rough, l, s);
+#else
         float ndl = max(-Dot3(n, SunDir.xyz), 0.0);
         if (ndl > 0.0) {
-#ifdef SCENE3D_SMOOTH
-            float shadow = RoundSunShadow(pos);
-#else
             float shadow = SunShadow(position, pos, n, ndl);
-#endif
             precise float3 e = SunColor.rgb * ndl * shadow;
-            l += Diffuse(e, ndl);
+            l += e;
             if (rough > 0.0) {
-                s += e * Mirrored(n, v, -SunDir.xyz, ndl, f0, rough);
+                s += e * Specular(n, v, -SunDir.xyz, ndl, f0, rough);
             }
         }
+#endif
     }
     for (uint k = 0u; k < Counts.x; k++) {
         float4 p = Points[2u * k];
@@ -736,16 +823,27 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
             continue;
         }
         precise float ndl = normal.w != 0.0 ? 1.0 : Dot3(n, to) / d;
+#ifdef SCENE3D_SMOOTH
+        float shadow = PointShadow(k, position, pos, n, normal, axis, p.xyz, d, max(ndl, 0.0));
+        AddLight(Points[2u * k + 1u].rgb * fall, shadow, n, v, to / d, f0, rough, l, s);
+#else
         if (ndl <= 0.0) {
             continue;
         }
         float shadow = PointShadow(k, position, pos, n, normal, axis, p.xyz, d, ndl);
         precise float3 e = Points[2u * k + 1u].rgb * ndl * fall * shadow;
-        l += Diffuse(e, ndl);
+        l += e;
         if (rough > 0.0) {
-            s += e * Mirrored(n, v, to / d, ndl, f0, rough);
+            s += e * Specular(n, v, to / d, ndl, f0, rough);
         }
+#endif
     }
+#ifdef SCENE3D_SMOOTH
+    if (Finish == kSkin) {
+        // red is full first; cut off by itself it would turn bright skin green
+        l /= max(max(l.x, max(l.y, l.z)), 1.0);
+    }
+#endif
     precise float3 lit = l * light;
     spec = saturate(StepLight(s * light, Counts.y));
     return saturate(StepLight(lit, Counts.y));
@@ -787,13 +885,23 @@ float3 SurfaceColor(float3 base, float4 position, float4 normal, float2 axis, fl
 #ifdef SCENE3D_SMOOTH
     if (Finish == kHair) {
         f0 = base; // HairSpecular tints with it
+    } else if (Finish == kSkin) {
+        // lips: thin and moist, so red and glossy
+        surface.x *= 1.0 - 0.45 * smoothstep(2.6, 3.6, base.r / max(base.g, 0.01));
     }
 #endif
     float3 spec;
     float3 l = SurfaceLight(position, normal, axis, light, f0, surface.x, spec);
     float f = fogOn ? FogBlend(z) : 1.0;
     if (surface.x > 0.0) {
-        float3 m = saturate(base * (1.0 - surface.y) * l + spec);
+        float3 m = base * (1.0 - surface.y) * l + spec;
+#ifdef SCENE3D_SMOOTH
+        if (Finish != 0u) {
+            // too bright: paler, not another hue
+            m /= max(max(m.x, max(m.y, m.z)), 1.0);
+        }
+#endif
+        m = saturate(m);
         return m * f + FogColor.rgb * (1.0 - f);
     }
     precise float3 c = base * l * f + FogColor.rgb * (1.0 - f);

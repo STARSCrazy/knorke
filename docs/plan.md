@@ -600,6 +600,7 @@ Details in den ADRs unter `docs/adr/`, Inventuren unter `docs/inventory/`. **Aus
 | Standardfigur (2026-12-23): `knorke-figure`, steuerbare Figur mit Körper, Kleidung und 236 freien Bewegungen, ohne eigene Dateien spielbar | [Stand](3d/3d-5-shooter.md#standardfigur-2026-12-23) | 0001 |
 | Brust bewegt sich mit, gedämpft je nach BH (2026-12-23) | [Stand](3d/3d-5-shooter.md#brust-bewegt-sich-mit-2026-12-23) | 0001 |
 | Ruhige Kleidung und Haare, Sturz an fliegenden Kisten, Umziehen ohne Warten (2026-12-24) | [Stand](3d/3d-5-shooter.md#ruhige-kleidung-und-haare-2026-12-24) | 0001 |
+| Augen mit Hornhaut und Lichtpunkt, Haut mit Glanz, Haare mit Strähnenrichtung, feine Haarränder (2026-12-24) | [Stand](3d/3d-5-shooter.md#gesicht-augen-haare-2026-12-24) | 0014 |
 | Weiche Sonnenschatten auf Figuren, Bremsen vor Hindernissen, aufrechter Stand (2026-12-24) | [Stand](3d/3d-5-shooter.md#schatten-bremsen-haltung-2026-12-24) | 0014 |
 | Schuhe und feine Oberflächen (2026-12-23): Gang auf Absätzen und in Stiefeln, Normalkarten für Haut und Stoff | [Stand](3d/3d-5-shooter.md#schuhe-und-feine-oberflächen-2026-12-23) | 0002 |
 | Auftrieb neben dem verdrängten Wasser (2026-12-23): Körper schwimmen auch mit `with_inertial_flow`, Widerstand wächst mit dem Quadrat der Geschwindigkeit | `knorke-physics` | 0037 |
@@ -732,6 +733,7 @@ Zwei Modelle, beide brauchen dieselben Grundlagen:
 | Aufrecht stehen | erledigt (2026-12-24) | [Stand](3d/3d-5-shooter.md#schatten-bremsen-haltung-2026-12-24) |
 | Brustbewegung | erledigt (2026-12-23) | Feder an den Brustgelenken, drei BHs, siehe [Stand](3d/3d-5-shooter.md#brust-bewegt-sich-mit-2026-12-23). `support` ist mit Figure abgestimmt, aber noch in keinem Stück des Exports. Offen: Arme drücken nicht darauf |
 | Rennen gegen eine Kiste | erledigt (2026-12-24) | bremst vorher ab, [Stand](3d/3d-5-shooter.md#schatten-bremsen-haltung-2026-12-24) |
+| Dreiecke in den dunklen Ecken runder Netze | offen (2026-12-24) | Die Abdunkelung nimmt die Fläche aus der Tiefe, also das flache Dreieck. Möglich: die Normale je Punkt mitgeben. |
 | Feine Oberflächen für Haut und Stoff | offen (Vorschlag 2026-12-23) | Normal-Maps, danach Haut, durch die Licht scheint; siehe 17.20 A16 |
 | Anatomisches Lehrmodell in eigener, neutraler Ansicht | offen (Wunsch Manuel 2026-12-22) | nach der bekleideten Figur; Ebenen einzeln schaltbar; wartet auf die Datei aus dem Projekt Figure |
 | Skalierung in Gelenken, Inverse Kinematik, Animationen zwischen Figuren übertragen | offen | erst bei einem Verbraucher |
