@@ -10,7 +10,7 @@ use knorke_gpu::kpak::ShaderFormat;
 use knorke_gpu::sys::events::{
     SDL_EVENT_GAMEPAD_ADDED, SDL_EVENT_GAMEPAD_AXIS_MOTION, SDL_EVENT_GAMEPAD_BUTTON_DOWN,
     SDL_EVENT_GAMEPAD_BUTTON_UP, SDL_EVENT_KEY_DOWN, SDL_EVENT_KEY_UP, SDL_EVENT_MOUSE_BUTTON_DOWN,
-    SDL_EVENT_MOUSE_BUTTON_UP, SDL_EVENT_MOUSE_MOTION, SDL_EVENT_QUIT,
+    SDL_EVENT_MOUSE_BUTTON_UP, SDL_EVENT_MOUSE_MOTION, SDL_EVENT_MOUSE_WHEEL, SDL_EVENT_QUIT,
     SDL_EVENT_WINDOW_CLOSE_REQUESTED, SDL_Event, SDL_EventType, SDL_PollEvent,
 };
 use knorke_gpu::sys::gamepad::SDL_OpenGamepad;
@@ -362,6 +362,11 @@ fn translate(ev: &SDL_Event) -> Option<InputEvent> {
         let m = unsafe { ev.motion };
         return Some(InputEvent::MouseMotion { x: m.x, y: m.y });
     }
+    if kind == SDL_EVENT_MOUSE_WHEEL {
+        // As the system reports it, so a reversed ("natural") wheel stays reversed.
+        let w = unsafe { ev.wheel };
+        return Some(InputEvent::MouseWheel { dx: w.x, dy: w.y });
+    }
     if kind == SDL_EVENT_GAMEPAD_BUTTON_DOWN || kind == SDL_EVENT_GAMEPAD_BUTTON_UP {
         let b = unsafe { ev.gbutton };
         // Same order as SDL_GamepadButton (South … DpadRight).
@@ -416,7 +421,9 @@ fn sdl_error() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use knorke_gpu::sys::events::{SDL_KeyboardEvent, SDL_MouseButtonEvent, SDL_PushEvent};
+    use knorke_gpu::sys::events::{
+        SDL_KeyboardEvent, SDL_MouseButtonEvent, SDL_MouseWheelEvent, SDL_PushEvent,
+    };
     use knorke_gpu::sys::scancode::SDL_SCANCODE_UP;
 
     /// Translation through SDL's real queue on the dummy video driver: no window, no GPU.
@@ -447,6 +454,13 @@ mod tests {
                 ..Default::default()
             },
         };
+        let mut wheel = SDL_Event {
+            wheel: SDL_MouseWheelEvent {
+                r#type: SDL_EVENT_MOUSE_WHEEL,
+                y: -2.0,
+                ..Default::default()
+            },
+        };
         let mut quit = SDL_Event::default();
         quit.r#type = SDL_EVENT_QUIT.0;
         let mut out = Vec::new();
@@ -455,6 +469,7 @@ mod tests {
             poll_events(&mut out); // whatever the driver queued at init
             assert!(SDL_PushEvent(&mut key));
             assert!(SDL_PushEvent(&mut click));
+            assert!(SDL_PushEvent(&mut wheel));
             assert!(SDL_PushEvent(&mut quit));
         }
         out.clear();
@@ -470,6 +485,7 @@ mod tests {
                     button: Button::Mouse(MouseButton::Right),
                     down: false
                 },
+                InputEvent::MouseWheel { dx: 0.0, dy: -2.0 },
             ]
         );
         // SAFETY: balances the init above.
