@@ -614,6 +614,8 @@ fn corners_are_shaded() {
             None,
         );
         let mut view = View::new(gpu, packs.clone()).expect("view");
+        // both change from one picture to the next
+        (view.reflections, view.places) = (false, false);
         let shade = view.ambient_occlusion;
         assert!(shade.is_some(), "on unless the host turns it off");
         let mut sim = Sim::new();

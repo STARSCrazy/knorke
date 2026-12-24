@@ -8,7 +8,8 @@
 //! The name of a usual picture, as `idle_face`, gives only that one.
 //!
 //! With `night` or `flashlight` among the words the usual pictures are taken in that light, with
-//! `clear` without mist, with `plain` without a lens, with `dull` without reflections of what moves.
+//! `clear` without mist, with `plain` without a lens, with `dull` without reflections of what moves,
+//! with `same` with the same light everywhere.
 //!
 //! `film [n] [from]` gives every frame, or every `n`th from tick `from` on, of a walk through
 //! the yard instead, 60 a second, as `film_0001.png`: walking, running, a jump, ducking,
@@ -137,7 +138,8 @@ fn main() -> Result<(), String> {
         at.map(|i| names.remove(i)).is_some()
     };
     let (night, flashlight) = (word("night"), word("flashlight"));
-    let (clear, plain, dull) = (word("clear"), word("plain"), word("dull"));
+    let (clear, plain) = (word("clear"), word("plain"));
+    let (dull, same) = (word("dull"), word("same"));
     let is_outfit = |n: &String| dress::Outfit::named(n).is_some();
     let outfit = names
         .first()
@@ -230,7 +232,7 @@ fn main() -> Result<(), String> {
         let mut view = View::with_figure(gpu, packs, figure).map_err(|d| d.message)?;
         (view.night, view.flashlight) = (night, flashlight);
         view.mist = view.mist.filter(|_| !clear);
-        view.reflections = !dull;
+        (view.reflections, view.places) = (!dull, !same);
         if plain {
             (view.exposure, view.focus) = (None, false);
         }
@@ -268,7 +270,7 @@ fn main() -> Result<(), String> {
         let mut view = View::with_figure(gpu, packs.clone(), figure).map_err(|d| d.message)?;
         (view.night, view.flashlight) = (night, flashlight);
         view.mist = view.mist.filter(|_| !clear);
-        view.reflections = !dull;
+        (view.reflections, view.places) = (!dull, !same);
         if plain {
             (view.exposure, view.focus) = (None, false);
         }

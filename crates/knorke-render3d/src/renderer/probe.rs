@@ -8,12 +8,17 @@
 //! the strip into the table, with every halved size down to one texel a picture, the blur of a
 //! rough surface, and at the end the light of a matte surface facing each side.
 use super::*;
+use crate::light::Places;
 use knorke_gpu::sys::gpu::SDL_GPU_TEXTUREUSAGE_SAMPLER;
 use knorke_gpu::{Compute64, ComputeInput, Filter, Samplers, Storage};
 
 /// Largest picture size: one compute pass reaches 65535 groups of 64 entries, and the table
 /// has about `8 * size * size` of them.
 const MAX_SIZE: u32 = 512;
+/// Texels a side of a picture of one of the [`Places`]: enough for the light of a matte surface.
+const PLACE: u32 = 16;
+/// Seconds until the light of the places counts in full, so that it does not jump.
+const FADE: f32 = 1.0;
 
 /// Forward and up of the six views (right is forward x up, as a camera's), in the order of the
 /// table: +x -x +y -y +z -z. `ProbeForward` and `ProbeUp` of `scene3d_light.hlsli`.
@@ -62,35 +67,76 @@ pub(super) struct ProbeMaps<'d> {
     /// the frame's depth target keeps its size.
     face: Texture<'d>,
     depth: Option<Texture<'d>>,
-    /// All six pictures side by side, as the compute program samples them.
+    /// The same for a picture of one of the places.
+    small: Texture<'d>,
+    small_depth: Option<Texture<'d>>,
+    /// All six pictures side by side, as the compute program samples them, and below them the
+    /// small ones of the places.
     strip: Texture<'d>,
     kernel: Compute64<'d>,
     samplers: Samplers<'d>,
     table: Storage<'d>,
     /// Where the table's pictures were taken; `None` before the first.
     at: Option<Vec3>,
+    /// The places being taken, how many are and the time of the last.
+    places: Option<(Places, u32, f64)>,
 }
 
 impl<'d> ProbeMaps<'d> {
     fn new(gpu: Gpu<'d>, shaders: &ShaderLibrary<'d>, size: u32) -> Result<Self, Diagnostic> {
-        let picture =
-            |width, usage| Texture::new(gpu, TextureDesc::new(width, size, PICTURE_FORMAT, usage));
+        let picture = |width, height, usage| {
+            Texture::new(gpu, TextureDesc::new(width, height, PICTURE_FORMAT, usage))
+        };
         Ok(Self {
             size,
-            face: picture(size, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET)?,
+            face: picture(size, size, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET)?,
             depth: None,
-            strip: picture(6 * size, SDL_GPU_TEXTUREUSAGE_SAMPLER)?,
+            small: picture(PLACE, PLACE, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET)?,
+            small_depth: None,
+            strip: picture(6 * size, 2 * size, SDL_GPU_TEXTUREUSAGE_SAMPLER)?,
             kernel: Compute64::new(shaders, "scene3d_probe.comp")?,
             samplers: Samplers::new(gpu)?,
             // four bytes an entry; storage comes in multiples of 16
-            table: Storage::computed(gpu, (entries(size) * 4).next_multiple_of(16))?,
+            table: Storage::computed(
+                gpu,
+                ((entries(size) + 6 * most(size)) * 4).next_multiple_of(16),
+            )?,
             at: None,
+            places: None,
         })
     }
 
     /// Where the pictures were taken and their size, once there are any.
     pub(super) fn taken(&self) -> Option<(Vec3, u32)> {
         Some((self.at?, self.size))
+    }
+
+    /// The places, once the table holds the light of all, and how much it counts at `time`.
+    pub(super) fn lit(&self, time: f64) -> Option<(&Places, f32)> {
+        let (places, taken, since) = self.places.as_ref()?;
+        let share = ((time - since) as f32 / FADE).clamp(0.0, 1.0);
+        (*taken == places.len()).then_some((places, share))
+    }
+
+    /// Where a picture goes in the strip, and whether it starts a new one.
+    fn strip_at(&self, at: [u32; 2], anew: bool) -> (TextureRef<'_>, [u32; 2], bool) {
+        (self.strip.texture_ref(), at, anew)
+    }
+
+    /// Records the pass that makes the table of the strip, with the light of so many places.
+    fn tabulate(&self, cmd: &mut CommandBuffer<'d>, places: u32) -> Result<(), Diagnostic> {
+        // `Size` of scene3d_probe.comp.hlsl
+        let uniform = [[self.size, self.size.trailing_zeros() + 1], [PLACE, places]];
+        self.kernel.run(
+            cmd,
+            ComputeInput::Sampled(
+                self.strip.texture_ref(),
+                self.samplers.sampler(Filter::Linear),
+            ),
+            self.table.buffer(),
+            bytemuck::bytes_of(&uniform),
+            (entries(self.size) + 6 * places).div_ceil(64),
+        )
     }
 
     /// The table, once it holds pictures.
@@ -101,8 +147,13 @@ impl<'d> ProbeMaps<'d> {
 
 /// Entries of the table for pictures of `size` a side: six pictures of every halved size down
 /// to one texel, then the light of each side.
-fn entries(size: u32) -> u32 {
+pub(super) fn entries(size: u32) -> u32 {
     8 * size * size - 2 + 6
+}
+
+/// Most places beside pictures of `size` a side: as many as fit below them in the strip.
+fn most(size: u32) -> u32 {
+    (size / PLACE) * (size / PLACE)
 }
 
 impl<'d> Renderer3d<'d> {
@@ -145,23 +196,87 @@ impl<'d> Renderer3d<'d> {
         // out of the renderer while the pictures are drawn: they are frames without a probe
         let mut maps = self.probe.take().ok_or_else(|| not_prepared("the probe"))?;
         std::mem::swap(&mut self.depth, &mut maps.depth);
-        let taken = self.record_probe(cmd, frame, &maps);
+        let taken = self
+            .record_faces(cmd, frame, &maps.face, size, |face| {
+                maps.strip_at([face * size, 0], face == 0)
+            })
+            .and_then(|()| maps.tabulate(cmd, 0));
         std::mem::swap(&mut self.depth, &mut maps.depth);
         self.target = None;
         if taken.is_ok() {
             maps.at = Some(frame.view.eye);
+            maps.places = None;
         }
         self.probe = Some(maps);
         taken
     }
 
-    fn record_probe(
+    /// Takes the light of the next `many` of the [`Places`], as [`take_probe`](Self::take_probe)
+    /// takes its pictures: of the scene and list of `frame`, wherever its view looks. A few with
+    /// every frame spread the work. Once all are taken (`true`, and then nothing is left to do)
+    /// matte surfaces are lit by them, more and more for a second of [`Frame3d::time`]. Other places or new pictures of the probe start over.
+    ///
+    /// The probe's pictures come first, and there is room for (size / 16)² places beside pictures
+    /// of `size`. Fails with [`RENDER3D_PROBE_SIZE`] otherwise.
+    pub fn take_light(
         &mut self,
         cmd: &mut CommandBuffer<'d>,
         frame: &Frame3d<'_>,
-        maps: &ProbeMaps<'d>,
+        places: &Places,
+        many: u32,
+    ) -> Result<bool, Diagnostic> {
+        let room = self
+            .probe
+            .as_ref()
+            .and_then(|maps| maps.taken())
+            .map_or(0, |(_, size)| most(size));
+        if !(1..=room).contains(&places.len()) {
+            return Err(Diagnostic::error(
+                RENDER3D_PROBE_SIZE,
+                format!("{} places where {room} have room", places.len()),
+            ));
+        }
+        let mut maps = self.probe.take().ok_or_else(|| not_prepared("the probe"))?;
+        let from = match maps.places {
+            Some((p, taken, _)) if p == *places => taken,
+            _ => 0,
+        };
+        let to = (from + many).min(places.len());
+        std::mem::swap(&mut self.depth, &mut maps.small_depth);
+        let mut taken = Ok(());
+        for k in from..to {
+            let mut at = *frame;
+            at.view.eye = places.at(k);
+            let row = maps.size / PLACE;
+            let corner = [k % row * 6 * PLACE, maps.size + k / row * PLACE];
+            taken = taken.and_then(|()| {
+                self.record_faces(cmd, &at, &maps.small, PLACE, |face| {
+                    maps.strip_at([corner[0] + face * PLACE, corner[1]], false)
+                })
+            });
+        }
+        if from < to && to == places.len() {
+            taken = taken.and_then(|()| maps.tabulate(cmd, to));
+        }
+        std::mem::swap(&mut self.depth, &mut maps.small_depth);
+        self.target = None;
+        if taken.is_ok() && from < to {
+            maps.places = Some((*places, to, frame.time));
+        }
+        self.probe = Some(maps);
+        taken.map(|()| to == places.len())
+    }
+
+    /// Draws the six pictures around the eye of `frame` into `target`, `size` texels a side, and
+    /// copies each to where `to` says.
+    fn record_faces<'t>(
+        &mut self,
+        cmd: &mut CommandBuffer<'d>,
+        frame: &Frame3d<'_>,
+        target: &Texture<'d>,
+        size: u32,
+        to: impl Fn(u32) -> (TextureRef<'t>, [u32; 2], bool),
     ) -> Result<(), Diagnostic> {
-        let size = maps.size;
         let o = frame.options;
         let options = Options3d {
             quantize: false,
@@ -178,8 +293,10 @@ impl<'d> Renderer3d<'d> {
             },
             ..o
         };
-        let target = maps.face.texture_ref();
-        for face in 0..FACES.len() {
+        let target = target.texture_ref();
+        // what the frames mirror outlasts the pictures
+        let mirror = self.mirror.take();
+        let drawn = (0..FACES.len()).try_for_each(|face| {
             let shot = Frame3d {
                 view: face_view(frame.view.eye, frame.view.near, face, size),
                 options,
@@ -187,28 +304,12 @@ impl<'d> Renderer3d<'d> {
             };
             self.prepare(&shot, target)?;
             self.record(cmd, target)?;
-            cmd.copy_pass()?.copy_texture_region(
-                target,
-                [0, 0],
-                maps.strip.texture_ref(),
-                [face as u32 * size, 0],
-                [size, size],
-                // the first copy starts a new strip
-                face == 0,
-            )?;
-        }
-        // `Size` of scene3d_probe.comp.hlsl: picture size and levels
-        let uniform = [size, size.trailing_zeros() + 1, 0, 0];
-        maps.kernel.run(
-            cmd,
-            ComputeInput::Sampled(
-                maps.strip.texture_ref(),
-                maps.samplers.sampler(Filter::Linear),
-            ),
-            maps.table.buffer(),
-            bytemuck::bytes_of(&uniform),
-            entries(size).div_ceil(64),
-        )
+            let (strip, at, anew) = to(face as u32);
+            cmd.copy_pass()?
+                .copy_texture_region(target, [0, 0], strip, at, [size, size], anew)
+        });
+        self.mirror = mirror;
+        drawn
     }
 }
 
@@ -255,6 +356,6 @@ mod tests {
         assert_eq!(entries(1), 6 + 6);
         assert_eq!(entries(4), 6 * (16 + 4 + 1) + 6);
         // the largest size fits one compute pass
-        assert!(entries(MAX_SIZE).div_ceil(64) <= 65535);
+        assert!((entries(MAX_SIZE) + 6 * most(MAX_SIZE)).div_ceil(64) <= 65535);
     }
 }

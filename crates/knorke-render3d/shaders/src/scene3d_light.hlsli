@@ -48,6 +48,9 @@ cbuffer Light : register(b1, space3)
     float4 MirrorUp;      // xyz; w: height
     float4 MirrorForward; // xyz
     float4 MirrorProj;    // cx, cy, focal, near
+    float4 PlaceMin;      // the places the probe's light was taken at (Places of light.rs): the first; w: its entry
+    float4 PlaceStep;     // 1 / distance of two neighbours
+    float4 PlaceCount;    // how many each way; w: how much they count beside the one place
 };
 
 // The sun shadow map (R32F, linear depth along SunDir), read with Load only.
@@ -716,15 +719,41 @@ float3 ProbeAlong(float3 d, float rough)
 
 // The probe's light on a matte surface facing unit direction n: the table ends with that light for the six sides
 // (scene3d_probe.comp.hlsl), and the squares of n mix the three sides the surface faces.
-float3 ProbeAround(float3 n)
+float3 ProbeSides(uint first, float3 n)
 {
-    uint whole = uint(ProbeMin.w);
-    uint first = 8u * whole * whole - 2u;
     float3 w = n * n;
     float3 c = ProbeColor(first + (n.x > 0.0 ? 0u : 1u)) * w.x
         + ProbeColor(first + (n.y > 0.0 ? 2u : 3u)) * w.y
         + ProbeColor(first + (n.z > 0.0 ? 4u : 5u)) * w.z;
     return c * ProbeAt.w;
+}
+
+// The same at `pos`: mixed from the eight places around it, where the light was taken at places.
+float3 ProbeAround(float3 pos, float3 n)
+{
+    float3 one = 0.0;
+    if (PlaceCount.w < 1.0) {
+        uint whole = uint(ProbeMin.w);
+        one = ProbeSides(8u * whole * whole - 2u, n);
+        if (PlaceCount.w <= 0.0) {
+            return one;
+        }
+    }
+    float3 last = PlaceCount.xyz - 1.0;
+    float3 t = clamp((pos - PlaceMin.xyz) * PlaceStep.xyz, 0.0, last);
+    float3 lo = min(floor(t), max(last - 1.0, 0.0));
+    float3 w = t - lo;
+    float3 sum = 0.0;
+    for (uint k = 0u; k < 8u; k++) {
+        float3 corner = float3(float(k & 1u), float((k >> 1u) & 1u), float(k >> 2u));
+        float3 part = lerp(1.0 - w, w, corner);
+        float share = part.x * part.y * part.z;
+        if (share > 0.0) {
+            float3 p = lo + corner;
+            sum += share * ProbeSides(uint(PlaceMin.w + 6.0 * ((p.z * PlaceCount.y + p.y) * PlaceCount.x + p.x)), n);
+        }
+    }
+    return lerp(one, sum, PlaceCount.w);
 }
 
 // Where to look the probe up for a ray from `pos` along unit direction r: towards the point where the ray leaves
@@ -856,7 +885,7 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
     bool probe = ProbeAt.w != 0.0;
     precise float3 l = Ambient.rgb;
     if (probe) {
-        l = ProbeAround(n);
+        l = ProbeAround(pos, n);
     } else if (env) {
         l = EnvAround(n);
     }

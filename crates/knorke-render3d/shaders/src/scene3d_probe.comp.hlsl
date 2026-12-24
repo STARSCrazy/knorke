@@ -4,12 +4,14 @@
 // Six more entries follow, one per side: the light of a matte surface that faces it. From the middle of a cube such
 // a surface gets 0.554 of its light from the side it faces and 0.1115 from each of the four around it (their shares
 // of the cosine-weighted half space).
+// Below the six pictures the strip holds small ones of the same six sides, Place texels square, for `Places` places of
+// the scene (`Places` of light.rs), Face / Place of them in a row; the table ends with six such entries for each.
 // An entry holds 10 bits per channel of the square root of the linear colour (clamped to 1); the levels go face
 // after face, row after row, as ProbeLevel of scene3d_light.hlsli reads them.
 Texture2D<float4> Faces : register(t0, space0);
 SamplerState LinearClamp : register(s0, space0);
 RWByteAddressBuffer Probe : register(u0, space1);
-cbuffer Size : register(b0, space2) { uint Face; uint Levels; uint2 Pad; };
+cbuffer Size : register(b0, space2) { uint Face; uint Levels; uint Place; uint Places; };
 
 // Mean of the `block` x `block` texels of the strip from texel `origin` on.
 float3 Mean(float2 origin, uint block)
@@ -21,7 +23,7 @@ float3 Mean(float2 origin, uint block)
     for (uint y = 0; y < taps; y++) {
         for (uint x = 0; x < taps; x++) {
             float2 at = origin + (float2(x, y) + 0.5) * pitch;
-            sum += Faces.SampleLevel(LinearClamp, at / float2(6 * Face, Face), 0).rgb;
+            sum += Faces.SampleLevel(LinearClamp, at / float2(6 * Face, 2 * Face), 0).rgb;
         }
     }
     return sum / float(taps * taps);
@@ -45,14 +47,22 @@ void main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     if (level < Levels) {
         uint block = Face / n;
         color = Mean(float2((k / (n * n)) * Face + (k % n) * block, ((k / n) % n) * block), block);
-    } else if (k < 6) {
+    } else if (k < 6 + 6 * Places) {
+        float2 corner = float2(0, 0);
+        uint wide = Face;
+        if (k >= 6) {
+            uint place = k / 6 - 1;
+            wide = Place;
+            corner = float2(place % (Face / Place) * 6 * Place, Face + place / (Face / Place) * Place);
+            k %= 6;
+        }
         float3 around = float3(0.0, 0.0, 0.0);
         for (uint side = 0; side < 6; side++) {
             if (side / 2 != k / 2) {
-                around += Mean(float2(side * Face, 0), Face);
+                around += Mean(corner + float2(side * wide, 0), wide);
             }
         }
-        color = Mean(float2(k * Face, 0), Face) * 0.554 + around * 0.1115;
+        color = Mean(corner + float2(k * wide, 0), wide) * 0.554 + around * 0.1115;
     } else {
         // the last group reaches past the table
         return;

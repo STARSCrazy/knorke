@@ -20,7 +20,8 @@ use knorke_render::camera::View;
 use knorke_render::texture::Texture;
 use knorke_render::{Camera, DrawItem, DrawList, Mesh, MeshDraw, Scene3d, Vec3, Vertex};
 use knorke_render3d::{
-    Frame3d, Options3d, Probe, RENDER3D_NOT_PREPARED, RENDER3D_PROBE_SIZE, Renderer3d, Surface,
+    Frame3d, Options3d, Places, Probe, RENDER3D_NOT_PREPARED, RENDER3D_PROBE_SIZE, Renderer3d,
+    Surface,
 };
 
 use common::render3d::{draw, encode, hdr_target};
@@ -400,4 +401,97 @@ fn a_probe_lights_and_mirrors_the_room() {
             );
         }
     }
+}
+
+/// Takes the next of the places.
+fn step<'d>(
+    gpu: Gpu<'d>,
+    r: &mut Renderer3d<'d>,
+    frame: &Frame3d<'_>,
+    places: &Places,
+) -> Result<bool, knorke_types::Diagnostic> {
+    let mut cmd = CommandBuffer::acquire(gpu.device()).unwrap();
+    let done = r.take_light(&mut cmd, frame, places, 1);
+    cmd.submit_and_wait().unwrap();
+    done
+}
+
+/// Two places, near the red wall and near the blue one: a floor between them goes from the one's light to the other's.
+#[test]
+fn light_is_taken_at_places() {
+    on_each_backend(|gpu, packs| {
+        let room = room();
+        let cam = Camera {
+            position: Vec3::new(0.0, 3.0, 2.9),
+            pitch: -0.7,
+            ..Camera::default()
+        };
+        let target: GpuTexture<'_> = hdr_target(gpu, W, H);
+        let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+        let probe = Probe {
+            room: None,
+            strength: 1.0,
+        };
+        let places = Places {
+            lo: Vec3::new(-2.5, 1.0, 0.0),
+            hi: Vec3::new(2.5, 1.0, 0.0),
+            count: [2, 1, 1],
+        };
+        let at = |time| Frame3d {
+            time,
+            ..frame(&room, &room.list, &cam, Some(probe))
+        };
+        let early = step(gpu, &mut r, &at(0.0), &places).expect_err("before the probe");
+        assert_eq!(early.code, RENDER3D_PROBE_SIZE);
+        take(gpu, &mut r, &room, 32);
+        let many = Places {
+            count: [5, 1, 1],
+            ..places
+        };
+        let full = step(gpu, &mut r, &at(0.0), &many).expect_err("32 texels have room for four");
+        assert_eq!(full.code, RENDER3D_PROBE_SIZE);
+        let one = draw(gpu, &mut r, &at(9.0), &target);
+        assert_eq!(step(gpu, &mut r, &at(0.0), &places), Ok(false));
+        assert!(draw(gpu, &mut r, &at(9.0), &target) == one, "half of them");
+        assert_eq!(step(gpu, &mut r, &at(0.0), &places), Ok(true));
+        assert!(draw(gpu, &mut r, &at(0.0), &target) == one, "fades in");
+        let lit = draw(gpu, &mut r, &at(9.0), &target);
+        save("places", &lit);
+        // red less blue of the floor by where it lies
+        let view = View::new(&cam, W, H, 0.0);
+        let hue = |picture: &[u8], from: f32, to: f32| {
+            let (mut sum, mut n) = (0, 0);
+            for k in floor_pixels(&view) {
+                let ray = view.ray(k % W, k / W);
+                let x = view.eye.x - ray.x * view.eye.y / ray.y;
+                if x > from && x < to {
+                    sum += i32::from(picture[4 * k]) - i32::from(picture[4 * k + 2]);
+                    n += 1;
+                }
+            }
+            assert!(n > 50, "{n} pixels");
+            sum / n
+        };
+        let [left, middle, right] =
+            [(-2.9, -2.0), (-0.4, 0.4), (2.0, 2.9)].map(|(a, b)| hue(&lit, a, b));
+        assert!(
+            right > middle + 8 && middle > left + 8,
+            "red on the right, blue on the left: {left} {middle} {right}"
+        );
+        let even = hue(&one, 1.0, 2.9) - hue(&one, -2.9, -1.0);
+        assert!(
+            even.abs() < 3,
+            "the one place is the same everywhere: {even}"
+        );
+        assert_eq!(
+            step(gpu, &mut r, &at(0.0), &places),
+            Ok(true),
+            "nothing left to do"
+        );
+        take(gpu, &mut r, &room, 32);
+        assert!(
+            draw(gpu, &mut r, &at(9.0), &target) == one,
+            "new pictures start over"
+        );
+    });
 }

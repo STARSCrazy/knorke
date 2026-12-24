@@ -21,8 +21,10 @@ const HEAD: usize = 21;
 const CONES: usize = HEAD + 2 * MAX_LIGHTS;
 /// Row of the eye of the picture smooth surfaces mirror; its axes, size and projection follow.
 const MIRROR: usize = CONES + 3 * MAX_LIGHTS;
+/// Row of the first of the [`Places`]; what lies between them and how many there are follow.
+const PLACES: usize = MIRROR + 5;
 /// Rows of [`LightUniform`].
-const ROWS: usize = MIRROR + 5;
+const ROWS: usize = PLACES + 3;
 /// Row of the environment's zenith; horizon and ground follow.
 const ENVIRONMENT: usize = 14;
 /// Row of the probe's place; the corners of its room follow.
@@ -45,7 +47,8 @@ const NEAR: usize = 20;
 /// atlas row + 1 or 0 = no shadow); then per point light its cone (`ConeShape`): (axis, scale,
 /// 0 = no cone), (map x axis, offset) and (map y axis, atlas column); then the view of the last
 /// frame's picture in its pixels (eye, 1 = there is one), (right, width), (up, height), forward and
-/// projection.
+/// projection; then the places of the probe's light (first, its entry in the table), 1 / (their
+/// distance) and (how many each way, how much they count, 0..1).
 pub type LightUniform = [[f32; 4]; ROWS];
 
 /// Light from the surroundings in place of the flat ambient light: the sky above, the horizon
@@ -84,6 +87,46 @@ pub struct Probe {
     pub room: Option<(Vec3, Vec3)>,
     /// Factor on the probe's light; not above 0 = no probe.
     pub strength: f32,
+}
+
+/// A grid of places in the world whose light `Renderer3d::take_light` takes one by one: matte
+/// surfaces are then lit by what is around the places next to them and no longer by the light
+/// of the probe's one place, so a figure beside a red wall is red on that side.
+///
+/// Keep the places clear of walls and out of things. A wall between two places lets light through.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Places {
+    /// The first place.
+    pub lo: Vec3,
+    /// The last place, not below the first.
+    pub hi: Vec3,
+    /// How many each way, at least one.
+    pub count: [u8; 3],
+}
+
+impl Places {
+    /// All of them.
+    pub fn len(&self) -> u32 {
+        self.count.iter().map(|&n| u32::from(n)).product()
+    }
+
+    /// Whether there is none.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Place `k`, along x first, then y.
+    pub(crate) fn at(&self, k: u32) -> Vec3 {
+        let [x, y, _] = self.count.map(u32::from);
+        let along = |k: u32, n: u8, lo: f32, hi: f32| {
+            lo + (hi - lo) * k as f32 / f32::from(n.saturating_sub(1).max(1))
+        };
+        Vec3::new(
+            along(k % x, self.count[0], self.lo.x, self.hi.x),
+            along(k / x % y, self.count[1], self.lo.y, self.hi.y),
+            along(k / x / y, self.count[2], self.lo.z, self.hi.z),
+        )
+    }
 }
 
 /// The table before the first frame.
@@ -173,7 +216,7 @@ impl FrameLight {
     /// Smooth surfaces mirror the picture of `width` x `height` pixels taken with `view`, whose
     /// target had twice as many each way.
     pub fn set_mirror(&mut self, view: &ViewUniform, width: u32, height: u32) {
-        let rows = &mut self.uniform[MIRROR..];
+        let rows = &mut self.uniform[MIRROR..PLACES];
         rows.copy_from_slice(&view[..5]);
         for (row, w) in rows.iter_mut().zip([1.0, width as f32, height as f32]) {
             row[3] = w;
@@ -211,6 +254,17 @@ impl FrameLight {
         self.uniform[PROBE] = [at.x, at.y, at.z, probe.strength];
         self.uniform[PROBE + 1] = [lo.x, lo.y, lo.z, size as f32];
         self.uniform[PROBE + 2] = [hi.x, hi.y, hi.z, levels as f32];
+    }
+
+    /// Takes the matte light from the `places`, whose entries in the probe's table start at `first`,
+    /// as far as `share` (0..1) says.
+    pub(crate) fn set_places(&mut self, places: &Places, first: u32, share: f32) {
+        let (lo, size) = (places.lo, places.hi - places.lo);
+        let [x, y, z] = places.count.map(f32::from);
+        let per = |n: f32, size: f32| if size > 0.0 { (n - 1.0) / size } else { 0.0 };
+        self.uniform[PLACES] = [lo.x, lo.y, lo.z, first as f32];
+        self.uniform[PLACES + 1] = [per(x, size.x), per(y, size.y), per(z, size.z), 0.0];
+        self.uniform[PLACES + 2] = [x, y, z, share];
     }
 
     /// Lets the surface programs read the textures' surfaces from entry `first` of the texel

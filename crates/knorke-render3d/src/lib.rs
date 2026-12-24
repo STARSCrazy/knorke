@@ -48,7 +48,7 @@ pub use grid_chunks::{
     CHUNK, GridChunks, GridQuad, NO_CAST, REPEAT, SOLID, SUN_ONLY, build_shadow, grid_quad,
 };
 pub use inspect::{Inspect, Map};
-pub use light::{Environment, FrameLight, LightUniform, Probe};
+pub use light::{Environment, FrameLight, LightUniform, Places, Probe};
 pub use look::{
     AmbientOcclusion, Exposure, Focus, Fog, LensUniform, LookUniform, Mist, MistUniform,
     OcclusionUniform, Outlines, PixelUniform, lens_uniform, look_uniform, mist_uniform,

@@ -552,3 +552,15 @@ Stand 2026-12-24.
 - **Test** (`gpu_scene3d_mirror.rs`, Vulkan und D3D12): Vor einem roten Brett wird der Boden rot, daneben nicht. Das erste Bild spiegelt nichts, und nach dem Entfernen ist das Rot ein Bild später weg. Ein rauer Boden und der ausgeschaltete Zustand bleiben schwarz.
 - **Messung** (RX 6700 XT, Windows 11, 2026-12-24, Release, ein Lauf, je 16 Bilder am Stück, Median, Testszene mit Boden über einen großen Teil des Bilds und acht Brettern, 3840×2160, Belichtung in beiden Fällen an): 0,74 → 2,45 ms (Vulkan), 0,83 → 2,62 ms (D3D12). Im Schießstand selbst nicht gemessen.
 - **Grenzen:** Gespiegelt wird nur, was im vorigen Bild zu sehen war: keine Unterseiten, keine Rückseiten und nichts außerhalb des Bildrands. Feuer, Dunst und anderes Durchsichtiges fehlen. Bewegtes hängt ein Bild nach.
+
+### C20 Licht je Ort
+
+Stand 2026-12-24.
+
+- **Verbraucher und Problem:** Schießstand und `stroll`. Die Probe kennt nur das Licht von der Mitte des Hofs. Eine Figur in der schattigen Ecke bekam deshalb gleich viel Himmel wie eine im Freien und wirkte aufgeklebt.
+- **Angabe:** `Places` ist ein Raster von Orten. `Renderer3d::take_light` nimmt je Aufruf ein paar davon auf, bis alle fertig sind (`true`). Danach mischen matte Flächen das Licht der acht Orte um sich herum, eine Sekunde lang weich eingeblendet. Spiegelbilder kommen weiter aus der einen Probe.
+- **Weg:** Je Ort sechs Bilder mit 16×16 Pixeln. Sie liegen im selben Streifen unter den Bildern der Probe, und derselbe Rechenschritt hängt je Ort sechs Lichtwerte an ihre Tabelle. Platz ist für (Größe / 16)² Orte, bei 256 also 256.
+- **Schießstand:** 11 × 2 × 11 Orte, ein Ort je Bild, einmal am Tag und einmal in der Nacht.
+- **Test** (`light_is_taken_at_places`, Vulkan und D3D12): Zwischen einer roten und einer blauen Wand geht der Boden von Rot nach Blau über, vorher war er überall gleich. Vor dem letzten Ort und bei Zeit 0 bleibt das Bild bitgleich, neue Probenbilder beginnen von vorn, zu viele Orte werden abgelehnt.
+- **Messung** (RX 6700 XT, Windows 11, 2026-12-24, Release, ein Lauf, je 16 Bilder am Stück, Median, Testraum bildfüllend, 3840×2160): 0,65 → 0,91 ms (Vulkan), 0,64 → 0,96 ms (D3D12). Das Aufnehmen kostet zusätzlich Zeit, solange es läuft; einzeln nicht gemessen.
+- **Grenzen:** Aufgenommen werden nur Wände, Säulen und Boden, nicht die Kisten und Stationen. Eine Wand zwischen zwei Orten lässt Licht durch, deshalb taugt das Raster noch nicht für Gebäude mit Zimmern.

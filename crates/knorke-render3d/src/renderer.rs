@@ -1268,9 +1268,13 @@ impl<'d> Renderer3d<'d> {
             light.set_environment(&environment);
         }
         if let Some(p) = o.probe.filter(|_| o.lighting)
-            && let Some((at, size)) = self.probe.as_ref().and_then(|maps| maps.taken())
+            && let Some(maps) = &self.probe
+            && let Some((at, size)) = maps.taken()
         {
             light.set_probe(&p, at, size);
+            if let Some((places, share)) = maps.lit(frame.time) {
+                light.set_places(places, probe::entries(size), share);
+            }
         }
         self.prepare_mirror(o, &mut light, w, h)?;
         self.light = light.uniform;

@@ -20,7 +20,7 @@ use knorke_math::{Quat, Srgba8, Vec2, Vec3, Vec3Ext, det};
 use knorke_render3d::geometry::{Geometry, cook};
 use knorke_render3d::{
     AmbientOcclusion, Environment, Exposure, Focus, Frame3d, GeometryBudget, GeometryDetail,
-    GeometryInstance, Inspect, Mist, Options3d, Probe, Renderer3d, Surface,
+    GeometryInstance, Inspect, Mist, Options3d, Places, Probe, Renderer3d, Surface,
 };
 use knorke_scene3d::blend::BLEND_ALPHA;
 use knorke_scene3d::particles::{PARTICLE_ADDITIVE, PARTICLE_EMISSIVE, hash01};
@@ -68,6 +68,14 @@ const HUD: f32 = 0.2;
 const PROBE_AT: Vec3 = Vec3::new(0.0, 1.6, 0.0);
 /// Texels a side of a probe picture.
 const PROBE_SIZE: u32 = 256;
+/// Where the light of walls and floor is taken for what stands there, a metre off the walls, and
+/// how many places with every picture.
+const PLACES: Places = Places {
+    lo: Vec3::new(1.0 - HALF, 0.6, 1.0 - HALF),
+    hi: Vec3::new(HALF - 1.0, 5.0, HALF - 1.0),
+    count: [11, 2, 11],
+};
+const PLACES_AT_ONCE: u32 = 1;
 
 /// A texture from a function of the pixel.
 fn texture(w: usize, h: usize, pixel: impl Fn(usize, usize) -> [u8; 4]) -> Texture {
@@ -489,6 +497,8 @@ pub struct View<'d> {
     interests: Vec<Interest>,
     /// The probe's pictures of the yard are taken, and whether at night.
     probed: Option<bool>,
+    /// The light of all [`PLACES`] too.
+    placed: bool,
     /// Shade where walls, pillars, boards and guards meet the floor and each other; `None` =
     /// without.
     pub ambient_occlusion: Option<AmbientOcclusion>,
@@ -498,6 +508,8 @@ pub struct View<'d> {
     pub exposure: Option<Exposure>,
     /// The smooth floor mirrors who walks over it.
     pub reflections: bool,
+    /// Light from the walls near by and not from the middle of the yard.
+    pub places: bool,
     /// What lies behind a face near by is blurred.
     pub focus: bool,
     /// Shows depth, normals, light or texture levels in place of the picture.
@@ -633,6 +645,8 @@ impl<'d> View<'d> {
             scratch: Vec::new(),
             interests: Vec::new(),
             probed: None,
+            placed: false,
+            places: true,
             ambient_occlusion: Some(AmbientOcclusion::default()),
             mist: Some(Self::MIST),
             exposure: Some(Self::EXPOSURE),
@@ -967,7 +981,8 @@ impl<'d> View<'d> {
         self.list.push(DrawItem::Mesh(self.floor, solid(slab)));
         let (sun, ambient) = Self::sky_light(self.night);
         (self.scene.lights.sun, self.scene.lights.ambient) = (Some(sun), ambient);
-        if self.probed != Some(self.night) {
+        let anew = self.probed != Some(self.night);
+        if anew || (self.places && !self.placed) {
             // Without the player's lights.
             self.scene
                 .lights
@@ -991,8 +1006,14 @@ impl<'d> View<'d> {
                 options,
                 palette: None,
             };
-            self.renderer.take_probe(cmd, &frame, PROBE_SIZE)?;
-            self.probed = Some(self.night);
+            if anew {
+                self.renderer.take_probe(cmd, &frame, PROBE_SIZE)?;
+                self.probed = Some(self.night);
+            }
+            self.placed = self.places
+                && self
+                    .renderer
+                    .take_light(cmd, &frame, &PLACES, PLACES_AT_ONCE)?;
         }
         // nobody shoots in a playground
         if self.stations.is_none() {
