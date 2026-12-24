@@ -1,10 +1,11 @@
-//! The lens: [`Exposure`] and [`Focus`] of `look.rs`. With either the scene draws into a picture of
+//! The lens: [`Exposure`], [`Focus`] and [`Film`] of `look.rs`. With any the scene draws into a picture of
 //! the renderer's own (so with [`Options3d::reflections`], which keep it for the next frame); after the transparent draws `scene3d_meter.frag` measures how bright it is
 //! into one pixel that keeps what it held before, and `scene3d_lens.frag` draws it blurred and
 //! exposed into the target, or into the picture of the look pass.
 //!
 //! [`Exposure`]: crate::Exposure
 //! [`Focus`]: crate::Focus
+//! [`Film`]: crate::Film
 use super::*;
 use knorke_gpu::{Filter, SamplerBinding, Samplers};
 
@@ -35,7 +36,7 @@ impl<'d> Renderer3d<'d> {
     ) -> Result<(), Diagnostic> {
         let o = &frame.options;
         self.lens = None;
-        if o.exposure.is_none() && o.focus.is_none() && !o.reflections {
+        if !o.lens() {
             return Ok(());
         }
         let format = std::mem::replace(&mut self.scene_format, PICTURE_FORMAT);
@@ -61,7 +62,9 @@ impl<'d> Renderer3d<'d> {
         self.meter_fresh = since.is_none();
         self.metered = o.exposure.map(|_| frame.time);
         let near = self.view[4][3];
-        let uniform = lens_uniform(o.exposure.as_ref(), o.focus.as_ref(), near, (w, h), since);
+        let film = o.film.map(|f| (f, frame.time));
+        let (exposure, focus) = (o.exposure.as_ref(), o.focus.as_ref());
+        let uniform = lens_uniform(exposure, focus, near, (w, h), since, film);
         self.lens = Some((uniform, format));
         self.pipelines
             .get(&mut self.shaders, METER, PICTURE_FORMAT)?;

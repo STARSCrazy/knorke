@@ -201,6 +201,12 @@ pub struct Mist {
     /// How much brighter the beams of the lamps are than in real mist. Their light falls off
     /// slower than a real lamp's, which is brightest where it starts.
     pub lamps: f32,
+    /// How uneven it is, 0 (the same everywhere) to 1 (from none to twice as thick).
+    pub patches: f32,
+    /// How wide a patch is, in world units.
+    pub patch: f32,
+    /// How far the patches drift, in world units a second of `Frame3d::time`.
+    pub drift: Vec3,
 }
 
 impl Default for Mist {
@@ -214,23 +220,46 @@ impl Default for Mist {
             ahead: 0.5,
             around: 0.5,
             lamps: 6.0,
+            patches: 0.0,
+            patch: 4.0,
+            drift: Vec3::default(),
         }
     }
 }
 
 /// Fragment uniform of the mist programs (`scene3d_mist.hlsli`), `float4` rows: projection (cx,
 /// cy, focal, near, as `ViewUniform`); density, floor, 1 / height, reach; target width and height
-/// in pixels, the share that goes on ahead; the factors of the light around and the lamps.
-pub type MistUniform = [[f32; 4]; 4];
+/// in pixels, the share that goes on ahead; the factors of the light around and the lamps; how
+/// far the patches have drifted and how uneven they are; 1 / their size.
+pub type MistUniform = [[f32; 4]; 6];
 
-/// The uniform of `mist` for a frame with the view uniform `view`, `None` while it is off.
-pub fn mist_uniform(mist: &Mist, view: &[[f32; 4]; 6]) -> Option<MistUniform> {
+/// The uniform of `mist` for a frame with the view uniform `view` at `time` seconds, `None` while it
+/// is off.
+pub fn mist_uniform(mist: &Mist, view: &[[f32; 4]; 6], time: f64) -> Option<MistUniform> {
+    let size = mist.patch.max(1e-3);
+    // the pattern comes again after 256 patches; they are half as high as wide
+    let gone = |speed: f32, per: f64| {
+        let far = f64::from(speed) * time * per / f64::from(size);
+        if far.is_finite() {
+            far.rem_euclid(256.0) as f32
+        } else {
+            0.0
+        }
+    };
+    let d = mist.drift;
     (mist.density > 0.0 && mist.height > 0.0 && mist.reach > 0.0).then(|| {
         [
             view[4],
             [mist.density, mist.floor, 1.0 / mist.height, mist.reach],
             [view[5][0], view[5][1], mist.ahead.clamp(0.0, 0.9), 0.0],
             [mist.around, mist.lamps, 0.0, 0.0],
+            [
+                gone(d.x, 1.0),
+                gone(d.y, 2.0),
+                gone(d.z, 1.0),
+                mist.patches.clamp(0.0, 1.0),
+            ],
+            [1.0 / size, 0.0, 0.0, 0.0],
         ]
     })
 }
@@ -272,19 +301,30 @@ pub struct Focus {
     pub blur: f32,
 }
 
+/// What a film camera adds to the finished picture. Only the GPU renderer knows it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Film {
+    /// How dark the corners get: 0 = as they are, 1 = black.
+    pub rim: f32,
+    /// How strong its grain is, 24 pictures a second: 0 = none, 0.1 = plain to see. A grain is as
+    /// large as a pixel of a picture 1080 high.
+    pub grain: f32,
+}
+
 /// Fragment uniform of the lens programs (`scene3d_lens.hlsli`), `float4` rows: near plane, sharp
-/// distance, blur in pixels; width and height, share of the way the exposure goes; aim, factors,
-/// 1 = exposure on.
-pub type LensUniform = [[f32; 4]; 3];
+/// distance, blur in pixels; width and height, share of the way the exposure goes, grain; aim,
+/// factors, 1 = exposure on; how dark the corners are, pixels a side of a grain, its picture.
+pub type LensUniform = [[f32; 4]; 4];
 
 /// The uniform of a frame of `size` pixels, `since` seconds after the last one (`None` = there
-/// was none).
+/// was none), with what the film adds at a time in seconds.
 pub fn lens_uniform(
     exposure: Option<&Exposure>,
     focus: Option<&Focus>,
     near: f32,
     size: (u32, u32),
     since: Option<f32>,
+    film: Option<(Film, f64)>,
 ) -> LensUniform {
     let (w, h) = (size.0 as f32, size.1 as f32);
     let share = |e: &Exposure| {
@@ -292,12 +332,20 @@ pub fn lens_uniform(
             .filter(|_| e.seconds > 0.0)
             .map_or(1.0, |t| 1.0 - (-t / e.seconds).exp())
     };
+    let (film, time) = film.unwrap_or_default();
+    let picture = (time * 24.0).rem_euclid(4096.0) as f32;
     [
         focus.map_or([near, 0.0, 0.0, 0.0], |f| {
             [near, f.distance, f.blur.max(0.0) * h, 0.0]
         }),
-        [w, h, exposure.map_or(0.0, share), 0.0],
+        [w, h, exposure.map_or(0.0, share), film.grain.max(0.0)],
         exposure.map_or([0.0; 4], |e| [e.aim, e.factor.0, e.factor.1, 1.0]),
+        [
+            film.rim.clamp(0.0, 1.0),
+            (h / 1080.0).round().max(1.0),
+            picture.floor(),
+            0.0,
+        ],
     ]
 }
 

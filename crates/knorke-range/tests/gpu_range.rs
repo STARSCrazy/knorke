@@ -529,6 +529,39 @@ fn the_flashlight_shines_ahead_at_night() {
     println!("backends: {runs:?}");
 }
 
+/// Dread takes the light and puts lamps in the mist; without it the night is as it was.
+#[test]
+fn dread_darkens_the_yard_and_goes_again() {
+    on_each_backend(|gpu, packs| {
+        let api = format!("{:?}", packs.format().unwrap());
+        let target = texture(
+            gpu,
+            (W as u32, H as u32),
+            SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
+            SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
+            None,
+        );
+        let mut view = View::new(gpu, packs.clone()).expect("view");
+        // both take many pictures: the eye gets used to the dark, the light of places is taken
+        (view.exposure, view.places) = (None, false);
+        let sim = Sim::new();
+        let mut shot = |night, dread| {
+            (view.night, view.dread) = (night, dread);
+            let name = format!("range_dread_{night}_{dread}_{api}");
+            // twice: the floor mirrors the picture before
+            picture(gpu, &mut view, &target, &sim, 0.0, &name);
+            picture(gpu, &mut view, &target, &sim, 0.0, &name)
+        };
+        shot(false, 0.0);
+        let day = shot(false, 0.0);
+        let steps = [shot(false, 0.5), shot(false, 1.0)];
+        let light = |p: &[u8]| p.iter().map(|&v| u64::from(v)).sum::<u64>();
+        let [some, all] = [&steps[0], &steps[1]].map(|p| light(p));
+        assert!(light(&day) > some && some > all, "{some} half way, {all}");
+        assert!(shot(false, 0.0) == day, "nothing stays of it");
+    });
+}
+
 /// Held straight ahead the flashlight would miss a face an arm's length away: it turns towards it.
 #[test]
 fn the_flashlight_finds_a_face_near_by() {

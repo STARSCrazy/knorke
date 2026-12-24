@@ -37,6 +37,7 @@ use crate::{
     TICKS_PER_SECOND, World,
 };
 
+mod dread;
 mod guard;
 mod play;
 
@@ -489,6 +490,7 @@ pub struct View<'d> {
     /// What the clothes of the first figure throw around it.
     halo: u32,
     torch: u32,
+    lamps: dread::Lamps,
     /// What the board and mark meshes were built from.
     built: Option<([u8; BOARDS.len()], u32)>,
     scratch: Vec<Vertex>,
@@ -514,6 +516,10 @@ pub struct View<'d> {
     pub inspect: Option<Inspect>,
     /// Moonlight in place of the sun.
     pub night: bool,
+    /// From 0 to 1: how frightening the yard is. Failing lamps in drifting mist take the place of
+    /// sun or moon, and the figures are afraid. For a passage of a game: bring it in and take it back
+    /// over some seconds.
+    pub dread: f32,
     /// Speed of the air that moves hair and clothes.
     pub wind: Vec3,
     /// Loose pieces of clothing the guards go without: bit 0 is the first one of the model.
@@ -616,6 +622,7 @@ impl<'d> View<'d> {
         let flash = scene.lights.create(Self::flash_light(Vec3::default(), 0.0));
         let halo = scene.lights.create(Self::flash_light(Vec3::default(), 0.0));
         let torch = scene.lights.create(Self::flash_light(Vec3::default(), 0.0));
+        let lamps = dread::Lamps::new(&mut scene);
         Ok(Self {
             renderer,
             scene,
@@ -637,6 +644,7 @@ impl<'d> View<'d> {
             flash,
             halo,
             torch,
+            lamps,
             built: None,
             scratch: Vec::new(),
             interests: Vec::new(),
@@ -650,6 +658,7 @@ impl<'d> View<'d> {
             focus: true,
             inspect: None,
             night: false,
+            dread: 0.0,
             wind: Vec3::default(),
             laid_off: 0,
             bra: body::Bra::default(),
@@ -802,6 +811,9 @@ impl<'d> View<'d> {
         ahead: 0.6,
         around: 0.4,
         lamps: 14.0,
+        patches: 0.0,
+        patch: 4.0,
+        drift: Vec3::new(0.0, 0.0, 0.0),
     };
 
     /// The flashlight, held low on the right, so its shadows show beside what casts them. Its cone meets the middle
@@ -987,6 +999,7 @@ impl<'d> View<'d> {
             self.scene
                 .lights
                 .set(self.halo, Self::flash_light(muzzle, 0.0));
+            self.lamps.light(&mut self.scene, 0.0, 0.0).for_each(drop);
             // Once by day and by night, of what never moves: the walls, the pillars and the floor under the sky.
             let middle = Camera {
                 position: PROBE_AT,
@@ -1008,6 +1021,20 @@ impl<'d> View<'d> {
                 && self
                     .renderer
                     .take_light(cmd, &frame, &PLACES, PLACES_AT_ONCE)?;
+        }
+        let dread = self.dread.clamp(0.0, 1.0);
+        dread::darken(dread, &mut options, &mut self.scene);
+        for (at, color, bright) in self.lamps.light(&mut self.scene, dread, time) {
+            if bright > 0.0 {
+                self.list.push(DrawItem::Particle(Particle {
+                    position: at,
+                    size: 0.9,
+                    color,
+                    texture: soft,
+                    flags: PARTICLE_EMISSIVE | PARTICLE_ADDITIVE,
+                    alpha: bright,
+                }));
+            }
         }
         // nobody shoots in a playground
         if self.stations.is_none() {
@@ -1036,7 +1063,7 @@ impl<'d> View<'d> {
         // held straight it would miss a face near by
         let turned = det::max(0.1, 1.0 / det::max(nearest, 0.3) - 0.4);
         // a led figure holds it itself, so its beam shows from behind; in its face it is the camera's
-        let torch = match led.zip(self.guards[0].head) {
+        let mut torch = match led.zip(self.guards[0].head) {
             Some((l, head)) if !close => {
                 let to = |x, y, z| l.place.rotation.rotate(Vec3::new(x, y, z));
                 Self::torch_at(
@@ -1047,6 +1074,8 @@ impl<'d> View<'d> {
             }
             _ => Self::torch_light(&view, self.flashlight, turned),
         };
+        // the only light one has, but its battery is no better than the lamps
+        torch.strength *= 1.0 + dread * (1.7 * dread::loose(time, 99) - 1.0);
         self.scene.lights.set(self.torch, torch);
         // The guards: each picks its motion from the game and fades into it.
         let seconds = ((now - self.drawn) / TICKS_PER_SECOND as f32).clamp(0.0, 0.1);
@@ -1113,6 +1142,8 @@ impl<'d> View<'d> {
                 mood
             } else if g.awake {
                 Mood::Angry
+            } else if dread > 0.5 {
+                Mood::Fear
             } else {
                 Mood::Neutral
             };

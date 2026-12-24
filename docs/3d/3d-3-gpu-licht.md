@@ -515,7 +515,7 @@ Stand 2026-12-24. Plan 17.20, Liste A, Nr. 6 und 8.
 - **Taschenlampe:** In der Ansicht von hinten hält sie jetzt die Figur, vorher hing sie an der Kamera. Von dort sieht man ihren Strahl kaum, weil man in ihm steht.
 - **Test** (`gpu_scene3d_mist.rs`, Vulkan und D3D12): schwarze Bretter in leerer Luft. Der Strahl einer Lampe ist zu sehen und endet am Brett, daneben bleibt es dunkel. Die Sonne macht die freie Luft hell und die unter einem Dach nicht. Dichte 0 ist bitgleich zu ohne.
 - **Messung** (RX 6700 XT, Windows 11, 2026-12-24, Release, ein Lauf): Schießstand am Tag mit Taschenlampe, Bild 3840×2160 (für 1920×1080 doppelt groß gezeichnet), Median aus 75 Runden zu je 16 Bildern, abwechselnd ohne und mit. Vulkan 5,48 → 6,47 ms und 5,30 → 6,38 ms, D3D12 5,12 → 6,20 ms und 5,06 → 6,13 ms. Aufschlag rund 1 ms. Die Zeiten enthalten die Arbeit der CPU.
-- **Grenzen:** Durchsichtige Flächen (Funken, Glas) liegen klar über dem Dunst. Unter dem tiefsten Ding, das Schatten wirft, gilt alles als besonnt. Der Dunst ist überall gleich dicht, es ziehen keine Schwaden. Nur GPU.
+- **Grenzen:** Durchsichtige Flächen (Funken, Glas) liegen klar über dem Dunst. Unter dem tiefsten Ding, das Schatten wirft, gilt alles als besonnt. Schwaden: seit [C22](#c22-schwaden-dunkle-ränder-filmkorn). Nur GPU.
 
 ### C17 Linse: Belichtung und Unschärfe
 
@@ -576,3 +576,13 @@ Stand 2026-12-24.
 - **Test** (`gpu_scene3d_stain.rs`, Vulkan und D3D12): Eine Spur an einer Stufe färbt Oberseite und Stirnseite, flach nur die Oberseite. Außerhalb bleibt das Bild gleich, zwei Spuren wirken doppelt, eine um das Auge herum färbt alles, eine hinter dem Auge nichts.
 - **Messung** (RX 6700 XT, Windows 11, 2026-12-24, Release, ein Lauf, je 16 Bilder am Stück, Median, 24 große Spuren vor einer Wand, 3840×2160): 0,43 → 1,13 ms (Vulkan), 0,41 → 1,08 ms (D3D12). Ohne Spuren entsteht kein Durchgang.
 - **Grenzen:** Auch was sich in die Reichweite stellt, wird gefärbt. Spuren haften am Ort und nicht an bewegten Kisten. In dichtem Nebel dunkeln sie den Nebel mit ab. Nur im GPU-Renderer.
+
+### C22 Schwaden, dunkle Ränder, Filmkorn
+
+Stand 2026-12-24.
+
+- **Verbraucher:** die Gruselstimmung im Hof ([3D-5](3d-5-shooter.md#gruselstimmung-2026-12-24)).
+- **Schwaden** (`Mist::patches`, `patch`, `drift`): Zwei Lagen Rauschen machen den Dunst stellenweise dicker und dünner, im Mittel gleich dicht. Sie ziehen mit `drift`. Bei `patches = 0` rechnet der Shader nichts davon.
+- **Film** (`Options3d::film = Some(Film { rim, grain })`): dunkle Ecken und Korn, 24 Körnungen je Sekunde, im Pass der Linse. `None` = aus und ohne Kosten.
+- **Test:** `gpu_scene3d_mist.rs` (dicker, dünner, Vulkan gegen D3D12), `a_film_has_dark_corners_and_grain`.
+- **Grenzen:** Schwaden und Korn gibt es nur auf der GPU. Der Dunst weicht Figuren nicht aus.

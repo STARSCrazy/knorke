@@ -7,7 +7,7 @@
 //! `crouch-walk`, or of the guard's own file: then there are four pictures of each in place of the usual ones.
 //! The name of a usual picture, as `idle_face`, gives only that one.
 //!
-//! With `night` or `flashlight` among the words the usual pictures are taken in that light, with
+//! With `night`, `dread` (`uneasy`: half of it) or `flashlight` among the words the usual pictures are taken in that light, with
 //! `clear` without mist, with `plain` without a lens, with `dull` without reflections of what moves,
 //! with `same` with the same light everywhere.
 //!
@@ -139,6 +139,14 @@ fn main() -> Result<(), String> {
         at.map(|i| names.remove(i)).is_some()
     };
     let (night, flashlight) = (word("night"), word("flashlight"));
+    let half = word("uneasy");
+    let dread = if word("dread") {
+        1.0
+    } else if half {
+        0.5
+    } else {
+        0.0
+    };
     let (clear, plain) = (word("clear"), word("plain"));
     let (dull, same) = (word("dull"), word("same"));
     let is_outfit = |n: &String| dress::Outfit::named(n).is_some();
@@ -232,6 +240,7 @@ fn main() -> Result<(), String> {
         let steer = Steer::new(&mut figure, &library, &[]).map_err(told)?;
         let mut view = View::with_figure(gpu, packs, figure).map_err(|d| d.message)?;
         (view.night, view.flashlight) = (night, flashlight);
+        view.dread = dread;
         view.mist = view.mist.filter(|_| !clear);
         (view.reflections, view.places) = (!dull, !same);
         if plain {
@@ -270,6 +279,7 @@ fn main() -> Result<(), String> {
     for (figure, shots) in series {
         let mut view = View::with_figure(gpu, packs.clone(), figure).map_err(|d| d.message)?;
         (view.night, view.flashlight) = (night, flashlight);
+        view.dread = dread;
         view.mist = view.mist.filter(|_| !clear);
         (view.reflections, view.places) = (!dull, !same);
         if plain {

@@ -11,7 +11,7 @@ use knorke_gpu::test_support::on_each_backend;
 use knorke_render::camera::View;
 use knorke_render::texture::Texture;
 use knorke_render::{Camera, DrawItem, DrawList, Mesh, MeshDraw, Scene3d, Vertex};
-use knorke_render3d::{Exposure, Focus, Frame3d, Options3d, Outlines, Renderer3d};
+use knorke_render3d::{Exposure, Film, Focus, Frame3d, Options3d, Outlines, Renderer3d};
 
 use common::render3d::{draw, hdr_target};
 
@@ -147,6 +147,42 @@ fn the_eye_gets_used_to_the_light() {
             signed[W / 2],
             signed[8]
         );
+    });
+}
+
+#[test]
+fn a_film_has_dark_corners_and_grain() {
+    on_each_backend(|gpu, packs| {
+        let target = hdr_target(gpu, W, H);
+        let wall = scene(&[(&[128], 9.0, 0.0, 2.0)]);
+        let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+        let mut shot = |rim, grain, time| {
+            let options = Options3d {
+                film: Some(Film { rim, grain }),
+                ..Options3d::default()
+            };
+            draw(
+                gpu,
+                &mut r,
+                &frame(&wall.0, &wall.1, time, options),
+                &target,
+            )
+        };
+        let plain = shot(0.0, 0.0, 0.0);
+        assert!(row(&plain).iter().all(|&v| v == 128), "neither: as it is");
+        let dark = shot(0.8, 0.0, 0.0);
+        let (corner, middle) = (dark[0], row(&dark)[W / 2]);
+        assert!(
+            corner < 70 && middle == 128,
+            "{corner} in the corner, {middle}"
+        );
+        let grain = shot(0.0, 0.1, 0.0);
+        let red: Vec<f64> = grain.iter().step_by(4).map(|&v| f64::from(v)).collect();
+        let mean = red.iter().sum::<f64>() / red.len() as f64;
+        assert!((mean - 128.0).abs() < 2.0, "as bright on average: {mean}");
+        assert!(red.iter().any(|v| *v > 134.0) && red.iter().any(|v| *v < 122.0));
+        assert!(shot(0.0, 0.1, 0.01) == grain, "one picture of the film");
+        assert!(shot(0.0, 0.1, 0.05) != grain, "and the next");
     });
 }
 

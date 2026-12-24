@@ -25,11 +25,12 @@ impl<'d> Renderer3d<'d> {
     pub(super) fn prepare_mist(
         &mut self,
         options: &Options3d,
+        time: f64,
         w: u32,
         h: u32,
     ) -> Result<(), Diagnostic> {
         let mist = options.mist.as_ref().filter(|_| options.lighting);
-        self.mist = mist.and_then(|m| mist_uniform(m, &self.view));
+        self.mist = mist.and_then(|m| mist_uniform(m, &self.view, time));
         if self.mist.is_none() {
             return Ok(());
         }

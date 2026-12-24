@@ -50,7 +50,7 @@ pub use grid_chunks::{
 pub use inspect::{Inspect, Map};
 pub use light::{Environment, FrameLight, LightUniform, Places, Probe};
 pub use look::{
-    AmbientOcclusion, Exposure, Focus, Fog, LensUniform, LookUniform, Mist, MistUniform,
+    AmbientOcclusion, Exposure, Film, Focus, Fog, LensUniform, LookUniform, Mist, MistUniform,
     OcclusionUniform, Outlines, PixelUniform, lens_uniform, look_uniform, mist_uniform,
     occlusion_uniform, palette_table, pixel_uniform,
 };

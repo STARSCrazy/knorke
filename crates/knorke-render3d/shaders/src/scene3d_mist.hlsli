@@ -13,6 +13,8 @@ cbuffer MistFrame : register(b0, space3)
     float4 Thick;    // density at the floor per world unit, the floor's height, 1 / height of the mist, reach
     float4 Grain;    // target width and height (pixels), how much light goes on ahead (0..1)
     float4 Glow;     // factors of the light from everywhere and of the lamps
+    float4 Patches;  // how far the patches have drifted (in patches, from 0 to 256), how uneven they are (0 = even)
+    float4 Patch;    // 1 / size of a patch
 };
 
 // Pixels of the picture a side of a texel of the map: mist is smooth, and so its cost hardly grows with the picture.

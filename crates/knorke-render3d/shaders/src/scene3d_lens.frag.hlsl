@@ -1,5 +1,5 @@
 // The lens (`Exposure` and `Focus` of look.rs), second pass: the finished picture, blurred where it lies behind what
-// is in focus, times the factor scene3d_meter.frag found.
+// is in focus, times the factor scene3d_meter.frag found; then the dark corners and the grain of `Film`.
 #include "scene3d_lens.hlsli"
 
 // The frame's depth buffer: near / view depth, 0 = nothing drawn.
@@ -39,6 +39,20 @@ float4 main(float4 position : SV_Position) : SV_Target0
         float e = clamp(Aim.x / exp2(Met.Load(int3(0, 0, 0)).r), Aim.y, Aim.z);
         // brighter: white stays white, and what is near it does not burn out
         c *= e / (1.0 + max(e - 1.0, 0.0) * saturate(max(c.r, max(c.g, c.b))));
+    }
+    if (Rim.x > 0.0) {
+        // 1 in the corners of any picture
+        float2 off = (position.xy / Meter.xy - 0.5) * 1.41421356;
+        c *= 1.0 - Rim.x * smoothstep(0.3, 1.0, length(off));
+    }
+    if (Meter.w > 0.0) {
+        // on the root of the light, about as the eye sees it
+        uint3 g = uint3(uint2(position.xy / Rim.y), uint(Rim.z));
+        uint h = ((g.x * 1597334677u) ^ (g.y * 3812015801u) ^ (g.z * 2798796415u)) * 747796405u + 2891336453u;
+        h = ((h >> ((h >> 28) + 4u)) ^ h) * 277803737u;
+        float grain = float(((h >> 22) ^ h) & 0xffffffu) / 16777216.0 - 0.5;
+        float3 seen = max(sqrt(max(c, 0.0)) + Meter.w * grain, 0.0);
+        c = seen * seen;
     }
     return float4(c, 1.0);
 }

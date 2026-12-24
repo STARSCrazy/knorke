@@ -85,7 +85,7 @@ use crate::grid_chunks::{CHUNK, GridChunks, GridQuad, NO_CAST, build_shadow, gri
 use crate::inspect::{Inspect, Map};
 use crate::light::{FrameLight, LightUniform, NO_LIGHT};
 use crate::look::{
-    AmbientOcclusion, Exposure, Focus, Fog, LensUniform, LookUniform, Mist, MistUniform,
+    AmbientOcclusion, Exposure, Film, Focus, Fog, LensUniform, LookUniform, Mist, MistUniform,
     OcclusionUniform, Outlines, PixelUniform, look_uniform, palette_table, pixel_uniform,
 };
 use crate::material::{Material, materials};
@@ -467,6 +467,8 @@ pub struct Options3d {
     pub exposure: Option<Exposure>,
     /// Blur of what is far behind; `None` = all sharp.
     pub focus: Option<Focus>,
+    /// Dark corners and grain; `None` = neither.
+    pub film: Option<Film>,
     /// With `lighting`: smooth surfaces mirror what the last frame showed around them, so things
     /// that move too, in place of the probe's picture of the place. What was not in that picture
     /// comes from the probe as before; transparent draws and mist are never mirrored.
@@ -508,11 +510,19 @@ impl Default for Options3d {
             mist: None,
             exposure: None,
             focus: None,
+            film: None,
             reflections: false,
             inspect: None,
             environment: None,
             probe: None,
         }
+    }
+}
+
+impl Options3d {
+    /// Whether the picture goes through the lens passes.
+    fn lens(&self) -> bool {
+        self.exposure.is_some() || self.focus.is_some() || self.film.is_some() || self.reflections
     }
 }
 
@@ -1217,6 +1227,7 @@ impl<'d> Renderer3d<'d> {
                     mist: None,
                     exposure: None,
                     focus: None,
+                    film: None,
                     reflections: false,
                     ..frame.options
                 },
@@ -1235,7 +1246,7 @@ impl<'d> Renderer3d<'d> {
             ));
         }
         let o = &frame.options;
-        let lens = o.exposure.is_some() || o.focus.is_some() || o.reflections;
+        let lens = o.lens();
         self.ensure_depth(
             w,
             h,
@@ -1262,7 +1273,7 @@ impl<'d> Renderer3d<'d> {
             self.pipelines.get(&mut self.shaders, LOOK, format)?;
         }
         self.prepare_ambient(frame, w, h)?;
-        self.prepare_mist(o, w, h)?;
+        self.prepare_mist(o, frame.time, w, h)?;
         self.prepare_stains(frame)?;
         let flag = |b: bool| if b { 1.0 } else { 0.0 };
         self.lod = [

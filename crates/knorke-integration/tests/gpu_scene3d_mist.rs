@@ -140,10 +140,51 @@ fn beams_show_in_the_air_and_end_at_what_stands_in_them() {
         let even = shot(&roof, Some(Mist { ahead: 0.0, ..mist }));
         let (high, low) = (at(&even, v(-1.0, 1.5, -3.0)), at(&even, v(-1.0, 0.0, -3.0)));
         assert!(high < low, "{high} above, {low} below");
-        (cut, sunny)
+
+        // patches: here thicker and there thinner than the even mist, elsewhere after a while, and in no wind the same
+        let wide = Mist {
+            patches: 1.0,
+            patch: 1.0,
+            ..mist
+        };
+        let uneven = shot(&roof, Some(wide));
+        let left = |p: &[u8]| -> Vec<u8> {
+            (0..W * H)
+                .filter(|i| i % W < W / 2 - 40)
+                .map(|i| p[4 * i])
+                .collect()
+        };
+        let (even, patched) = (left(&sunny), left(&uneven));
+        let off = |by: i32| {
+            let both = even.iter().zip(&patched);
+            both.filter(|(a, b)| (i32::from(**b) - i32::from(**a)) * by > 8)
+                .count()
+        };
+        let some = even.len() / 100;
+        assert!(
+            off(1) > some && off(-1) > some,
+            "{} more, {} less",
+            off(1),
+            off(-1)
+        );
+        assert!(
+            shot(
+                &roof,
+                Some(Mist {
+                    drift: v(1.0, 0.0, 0.0),
+                    ..wide
+                })
+            ) == uneven,
+            "at the start"
+        );
+        (cut, sunny, uneven)
     });
     if let [vulkan, d3d12] = &runs[..] {
-        for (a, b) in [(&vulkan.0, &d3d12.0), (&vulkan.1, &d3d12.1)] {
+        for (a, b) in [
+            (&vulkan.0, &d3d12.0),
+            (&vulkan.1, &d3d12.1),
+            (&vulkan.2, &d3d12.2),
+        ] {
             let budget = ParityBudget::LIT3D;
             let report = compare_rgba8(a, b, W as u32, H as u32, &[], &budget).expect("same size");
             assert!(

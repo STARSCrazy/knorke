@@ -287,3 +287,13 @@ Rückmeldung aus dem Spiel: Rock hängt an der Hand, Rock, Umhang und Haare zuck
 - **Nachweis:** `blows_do_what_their_force_and_place_do`, `blow_after_blow_brings_it_down`, `who_loses_the_feet_falls_the_other_way`, `thrown_fast_it_covers_its_head`, `a_blow_bends_it_and_it_swings_back`. Die Gelenkgrenzen gelten auch bei weggezogenen Beinen und beim Auto (`no_joint_bends_too_far_and_nothing_goes_through_an_obstacle`), `a_recorded_round_replays` spielt alle drei Treffer ab.
 - **Annahmen:** Die Schwellen sind gewählt, nicht gemessen. Die Überlegung dahinter ist das umgekehrte Pendel: Ein Stoß `v` trägt den Schwerpunkt um etwa 0,32 s · `v` weiter (Hof 2005, aus dem Gedächtnis, nicht nachgelesen). Vom Verlust des Gleichgewichts bis zum Aufprall vergehen etwa 0,7 s (Hsiao und Robinovitch 1998, nur Sekundärquelle: [PMC7054927](https://pmc.ncbi.nlm.nih.gov/articles/PMC7054927)). Versuche mit Zug an der Hüfte ([PMC6501204](https://pmc.ncbi.nlm.nih.gov/articles/PMC6501204)) nennen keine einzelne Schwelle.
 - **Grenzen:** Keine Verletzungen und kein Schaden. Das Auto ist langsam (7 m/s) und hebt niemanden auf die Haube. Wer fällt oder liegt, spürt neue Stöße nicht.
+
+### Gruselstimmung (2026-12-24)
+
+- **Ein Regler:** `View::dread` von 0 bis 1. Ein Spiel dreht ihn für eine Passage in ein paar Sekunden auf und danach zurück. Geht am Tag und in der Nacht, bei 0 ist das Bild wie vorher.
+- **Was er tut** (`view/dread.rs`): Sonne und Himmel gehen fast aus. Der Nebel wird dicht und niedrig und zieht in Schwaden. Die Farben werden blass und grünlich, die Bildränder dunkel, dazu Filmkorn. Fünf Lampen an den Säulen gehen an: drei mit Wackelkontakt, zwei rote, die langsam an- und abschwellen. Die Taschenlampe wird heller und setzt manchmal aus. Figuren sehen ängstlich aus.
+- **Blitze:** Eine Lampe mit Wackelkontakt geht höchstens dreimal in der Sekunde an, weil schnellere Blitze bei Epilepsie gefährlich sein können (Grenze wie in WCAG 2.3.1, aus dem Gedächtnis). Der Test prüft jede Lampe einzeln, nicht alle zusammen.
+- **Zum Ausprobieren** in `stroll`: J (4 Sekunden Übergang), dazu O für die Taschenlampe. In `figure_pictures` die Wörter `dread` und `uneasy` (halb).
+- **Kosten** (RX 6700 XT, i7-12700F, 2026-12-24, Release, ein Lauf, 1920×1080 innen doppelt so groß, je 16 Bilder am Stück, Median aus 50 Runden, abwechselnd, CPU und GPU zusammen): Nacht mit Taschenlampe 10,5 → 14,4 ms (Vulkan) und 11,3 → 14,6 ms (D3D12). Das meiste davon sind die fünf Lampen.
+- **Nachweis:** `dread_darkens_the_yard_and_goes_again`, `a_loose_contact_never_flashes_fast`.
+- **Grenzen:** Kein Ton. Die Lampen haben kein Gehäuse, nur eine wirft Schatten. Alle Stärken nach Augenmaß.

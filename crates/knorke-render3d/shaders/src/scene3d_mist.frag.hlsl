@@ -26,6 +26,36 @@ float Onward(float3 to, float3 on)
     return (1.0 - g * g) / (a * sqrt(a));
 }
 
+// A number from 0 to 1 for a cell; the same again after 256 cells, where the drift starts over.
+float Cell(int3 c)
+{
+    uint3 u = uint3(c & 255);
+    uint h = (u.x | (u.y << 8) | (u.z << 16)) * 747796405u + 2891336453u;
+    h = ((h >> ((h >> 28) + 4u)) ^ h) * 277803737u;
+    return float(((h >> 22) ^ h) & 0xffffffu) / 16777216.0;
+}
+
+float Smoothly(float3 p)
+{
+    int3 c = int3(floor(p));
+    float3 f = p - floor(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float4 x;
+    for (int k = 0; k < 4; k++) {
+        int3 at = c + int3(0, k & 1, k >> 1);
+        x[k] = lerp(Cell(at), Cell(at + int3(1, 0, 0)), f.x);
+    }
+    return lerp(lerp(x[0], x[1], f.y), lerp(x[2], x[3], f.y), f.z);
+}
+
+// How thick the mist is at `pos`, 1 on average: patches half as high as wide, with smaller ones in them.
+float Uneven(float3 pos)
+{
+    float3 p = pos * float3(1.0, 2.0, 1.0) * Patch.x - Patches.xyz;
+    float n = (2.0 * Smoothly(p) + Smoothly(2.0 * p + 0.5)) / 3.0;
+    return 1.0 + Patches.w * (2.0 * smoothstep(0.3, 0.7, n) - 1.0);
+}
+
 float4 main(float4 position : SV_Position) : SV_Target0
 {
     int2 texel = int2(position.xy);
@@ -47,6 +77,9 @@ float4 main(float4 position : SV_Position) : SV_Target0
         float to = z * u * u;
         float3 pos = LightEye.xyz + ray * lerp(from, to, first);
         float thick = Thick.x * exp(-max(pos.y - Thick.y, 0.0) * Thick.z);
+        if (Patches.w > 0.0) {
+            thick *= Uneven(pos);
+        }
         float passed = exp(-thick * (to - from) * along);
         from = to;
         float3 light = around;
