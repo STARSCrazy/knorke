@@ -58,6 +58,9 @@ pub struct HairShow {
     pub texture: i32,
     /// How much of them, 0 to 1.
     pub share: f32,
+    /// They cast shadows of their own, on each other too, where the sun's finer map reaches;
+    /// else only the cards do.
+    pub cast: bool,
 }
 
 /// How [`Hairs::combed`] lays hairs over cards.

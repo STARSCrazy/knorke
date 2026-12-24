@@ -281,6 +281,9 @@ float SunShadow(float4 position, float3 pos, float3 n, float ndl)
 // The normal between the vertices without a normal map; the program sets it before SurfaceColor.
 static float3 Round = float3(0.0, 1.0, 0.0);
 
+// 1 = a single hair among others that cast: it lies nearer to what shades it than any other surface.
+static float Fine = 0.0;
+
 // The sun's shadow on a round mesh: the lit share of a square SunSoft.w wide, each texel by how much of it lies in the
 // square, so no texel shows. The mesh is flat between its vertices and would shade itself triangle by triangle where
 // Round is not: the point is lifted off along Round, more where the light grazes.
@@ -290,7 +293,7 @@ float RoundSunShadow(float3 pos)
         return 1.0;
     }
     float ndl = saturate(-Dot3(Round, SunDir.xyz));
-    pos += Round * (0.004 + 0.012 * (1.0 - ndl));
+    pos += Round * ((0.004 + 0.012 * (1.0 - ndl)) * (1.0 - 0.8 * Fine));
     float n = Shadow.z;
     float3 d = pos - ShadowOrigin.xyz;
     float z = Dot3(d, SunDir.xyz);
@@ -313,7 +316,7 @@ float RoundSunShadow(float3 pos)
     float h = clamp(0.5 * SunSoft.w / size, 0.5, 3.5);
     // how the depth of the surface grows from texel to texel
     float2 slope = float2(Dot3(Round, ShadowRight.xyz), -Dot3(Round, ShadowUp.xyz)) / max(ndl, 0.3) * size;
-    float bias = 0.006 + 0.5 * size;
+    float bias = 0.006 - 0.0045 * Fine + 0.5 * size;
     int2 lo = int2(at - h);
     int2 hi = int2(at + h);
     float lit = 0.0;

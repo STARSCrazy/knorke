@@ -137,33 +137,34 @@ const SHADOW_QUADS: ProgramIndex = 19;
 const SHADOW_MESH: ProgramIndex = 20;
 /// Clears one row of the cube atlas.
 const SHADOW_CLEAR: ProgramIndex = 21;
+const SHADOW_HAIR: ProgramIndex = 22;
 /// `program + NORMALS`: the opaque programs `GRID..=HAIR` with the second target the
 /// outlines read (3D-3 C6).
-const NORMALS: ProgramIndex = 22;
+const NORMALS: ProgramIndex = 23;
 /// The look pass: palette, dither and outlines into the host's target.
-const LOOK: ProgramIndex = 31;
+const LOOK: ProgramIndex = 32;
 /// Ambient occlusion (C10): what each pixel is open to, then its shade over the picture.
-const OCCLUSION: ProgramIndex = 32;
-const SHADE: ProgramIndex = 33;
+const OCCLUSION: ProgramIndex = 33;
+const SHADE: ProgramIndex = 34;
 /// Mist: walked through the light, then laid over the picture.
-const MIST: ProgramIndex = 34;
-const MIST_LAY: ProgramIndex = 35;
+const MIST: ProgramIndex = 35;
+const MIST_LAY: ProgramIndex = 36;
 /// The lens: how bright the picture is, then the picture through it.
-const METER: ProgramIndex = 36;
-const LENS: ProgramIndex = 37;
+const METER: ProgramIndex = 37;
+const LENS: ProgramIndex = 38;
 /// The picture the next frame's smooth surfaces mirror.
-const MIRROR: ProgramIndex = 38;
+const MIRROR: ProgramIndex = 39;
 /// The scene's stains over the opaque picture.
-const STAIN: ProgramIndex = 39;
+const STAIN: ProgramIndex = 40;
 /// Sea and sky: the waves' tiles, the foam's pattern, what shows through the water, the surface,
 /// sun and clouds.
-const SEA_WAVES: ProgramIndex = 40;
-const SEA_FOAM: ProgramIndex = 41;
-const SEA_GROUND: ProgramIndex = 42;
-const SEA: ProgramIndex = 43;
-const SKY: ProgramIndex = 44;
+const SEA_WAVES: ProgramIndex = 41;
+const SEA_FOAM: ProgramIndex = 42;
+const SEA_GROUND: ProgramIndex = 43;
+const SEA: ProgramIndex = 44;
+const SKY: ProgramIndex = 45;
 /// The water between an eye under it and what stands there.
-const SEA_UNDER: ProgramIndex = 45;
+const SEA_UNDER: ProgramIndex = 46;
 
 /// Format of the second target of the opaque programs with outlines: face normal and view depth
 /// in full floats, as the CPU's G-buffer compares them.
@@ -319,6 +320,7 @@ const SCENE_PROGRAMS: [ProgramDesc; NORMALS] = [
             Blend::Opaque,
         )
     },
+    shadow("scene3d_shadow_hair.vert"),
 ];
 
 /// The look pass: every pixel once, no depth.
@@ -802,7 +804,7 @@ enum Draw {
     Hairs {
         mesh: Handle<Mesh>,
         vertices: u32,
-        /// points of a hair (bits), unused, light, texture id (bits), wet as `Mesh`
+        /// points of a hair (bits), 1 = hairs shade each other, light, texture id (bits), wet as `Mesh`
         params: GridParams,
     },
     /// A transparent draw: one quad or mesh, or a run of particles of one mode.
@@ -1009,6 +1011,8 @@ pub struct Renderer3d<'d> {
     draws: Vec<Draw>,
     /// Single hairs, drawn after all other opaque things.
     hair_draws: Vec<Draw>,
+    /// Those that cast into the finer sun map; second parameter: its texels.
+    hair_casts: Vec<Draw>,
     uploads: Vec<Upload>,
     stale: BitSet,
     quad_scratch: Vec<GridQuad>,
@@ -1159,6 +1163,7 @@ impl<'d> Renderer3d<'d> {
             look: [[0.0; 4]; 8],
             draws: Vec::new(),
             hair_draws: Vec::new(),
+            hair_casts: Vec::new(),
             uploads: Vec::new(),
             stale: BitSet::default(),
             quad_scratch: Vec::new(),
@@ -1262,6 +1267,7 @@ impl<'d> Renderer3d<'d> {
         }
         self.draws.clear();
         self.hair_draws.clear();
+        self.hair_casts.clear();
         self.uploads.clear();
         self.sprite_quads.clear();
         self.particle_list.clear();
@@ -1665,15 +1671,35 @@ impl<'d> Renderer3d<'d> {
                             && scene.textures.get(h.texture).is_some()
                         {
                             let cards = (mesh.revision(), body.triangle_count());
-                            let vertices = self.write_hair(handle, cards, h, hairs, &frame.view)?;
+                            let texels = o.shadow_res.max(1) as f32;
+                            let casts = h.cast && casting && d.cast && o.shadow_near > 0.0;
+                            let texel = casts.then(|| 2.0 * o.shadow_near / texels);
+                            let (vertices, cast) =
+                                self.write_hair(handle, cards, h, hairs, (&frame.view, texel))?;
                             if vertices > 0 {
                                 let per = f32::from_bits(hairs.per() as u32);
                                 let texture = f32::from_bits(h.texture as u32);
                                 self.hair_draws.push(Draw::Hairs {
                                     mesh: handle,
                                     vertices,
-                                    params: [per, 0.0, d.light, texture, wet.0, wet.1, 0.0, 0.0],
+                                    params: [
+                                        per,
+                                        f32::from(u8::from(casts)),
+                                        d.light,
+                                        texture,
+                                        wet.0,
+                                        wet.1,
+                                        0.0,
+                                        0.0,
+                                    ],
                                 });
+                                if casts {
+                                    self.hair_casts.push(Draw::Hairs {
+                                        mesh: handle,
+                                        vertices: cast,
+                                        params: [per, texels, 0.0, texture, 0.0, 0.0, 0.0, 0.0],
+                                    });
+                                }
                             }
                         }
                         if casting && d.cast {
@@ -1923,7 +1949,7 @@ impl<'d> Renderer3d<'d> {
             .sum();
         if self.shadow_pending.is_some() {
             let maps = 1 + u32::from(self.sun_near.is_some());
-            s.shadow_draws += maps * self.shadow_draws.len() as u32;
+            s.shadow_draws += maps * self.shadow_draws.len() as u32 + self.hair_casts.len() as u32;
         }
         for d in self.draws.iter().chain(&self.hair_draws) {
             s.vertices += match *d {
@@ -2257,6 +2283,11 @@ impl<'d> Renderer3d<'d> {
         h.write_u64(self.texture_key(frame.scene));
         for d in &self.shadow_draws {
             self.hash_draw(frame.scene, d, &mut h);
+        }
+        for d in &self.hair_casts {
+            if let Draw::Hairs { vertices, .. } = d {
+                h.write_u32(*vertices);
+            }
         }
         h.finish()
     }
@@ -3209,6 +3240,10 @@ impl<'d> Renderer3d<'d> {
             for d in &self.shadow_draws {
                 self.draw_shadow(&mut pass, d, rows, anchor)?;
             }
+            let hairs = if x > 0 { &self.hair_casts[..] } else { &[] };
+            for d in hairs {
+                self.draw_hair_shadow(&mut pass, d, rows, anchor)?;
+            }
         }
         Ok(())
     }
@@ -3268,6 +3303,51 @@ impl<'d> Renderer3d<'d> {
             }
         }
         Ok(())
+    }
+
+    /// Single hairs into the finer sun map.
+    fn draw_hair_shadow(
+        &self,
+        pass: &mut RenderPass<'_>,
+        d: &Draw,
+        rows: &SunRows,
+        anchor: [i32; 4],
+    ) -> Result<(), Diagnostic> {
+        let (
+            Draw::Hairs {
+                mesh,
+                vertices,
+                params,
+            },
+            Some(hair),
+        ) = (d, &self.hair)
+        else {
+            return Ok(());
+        };
+        let pipeline = self.pipelines.pipeline(SHADOW_HAIR, SHADOW_FORMAT);
+        pass.bind_program(
+            pipeline.ok_or_else(|| not_prepared("a pipeline"))?,
+            &Bindings {
+                vertex: StageBindings {
+                    storage_buffers: &[hair.points(*mesh)?],
+                    uniforms: &[
+                        bytemuck::cast_slice(&rows[..]),
+                        bytemuck::cast_slice(params),
+                    ],
+                    ..Default::default()
+                },
+                fragment: StageBindings {
+                    storage_buffers: &[
+                        self.infos.buffer()?,
+                        self.texels.buffer()?,
+                        self.srgb.buffer()?,
+                    ],
+                    uniforms: &[bytemuck::cast_slice(&anchor)],
+                    ..Default::default()
+                },
+            },
+        )?;
+        pass.draw(*vertices, 1, 0, 0)
     }
 
     /// Draws `d` into a shadow map seen through `rows` (the sun's box or a cube face) with the

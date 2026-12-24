@@ -645,11 +645,11 @@ impl Figure {
 
     /// Adds `actor` in the pose last taken to `list`: `light` times as bright, without the loose
     /// pieces of clothing whose bit is set in `laid_off`; `stiff` as in its [`Moment`]. `near`,
-    /// from 0 to 1, is how much of its single hairs shows.
+    /// from 0 to 1, is how much of its single hairs shows, `cast` whether they cast shadows.
     pub fn draw(
         &self,
         actor: &Actor,
-        (stiff, light, laid_off, near): (bool, f32, u32, f32),
+        (stiff, light, laid_off, (near, cast)): (bool, f32, u32, (f32, bool)),
         scene: &mut Scene3d,
         list: &mut DrawList,
     ) {
@@ -675,6 +675,7 @@ impl Figure {
                     hairs,
                     texture,
                     share: near,
+                    cast,
                 }),
                 ..MeshDraw::new(part.texture, light, !cloth)
             };

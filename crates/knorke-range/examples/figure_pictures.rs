@@ -9,7 +9,7 @@
 //!
 //! With `night`, `dread` (`uneasy`: half of it) or `flashlight` among the words the usual pictures are taken in that light, with
 //! `clear` without mist, with `plain` without a lens, with `dull` without reflections of what moves,
-//! with `cards` without single hairs, with `open` without ambient occlusion, with `same` with the same light everywhere, with `haunted` the corner of the playground frightens
+//! with `cards` without single hairs, with `unshaded` without shadows of single hairs, with `open` without ambient occlusion, with `same` with the same light everywhere, with `haunted` the corner of the playground frightens
 //! who comes there.
 //!
 //! `film [n] [from]` gives every frame, or every `n`th from tick `from` on, of a walk through
@@ -158,6 +158,7 @@ fn main() -> Result<(), String> {
     let (dull, same) = (word("dull"), word("same"));
     let open = word("open");
     let hairs = if word("cards") { 0.0 } else { 1.0 };
+    let shaded = !word("unshaded");
     let haunted = word("haunted");
     let is_outfit = |n: &String| dress::Outfit::named(n).is_some();
     let outfit = names
@@ -253,6 +254,7 @@ fn main() -> Result<(), String> {
         view.dread = dread;
         view.mist = view.mist.filter(|_| !clear);
         (view.reflections, view.places, view.hairs) = (!dull, !same, hairs);
+        view.hair_shadows = shaded;
         view.ambient_occlusion = view.ambient_occlusion.filter(|_| !open);
         if plain {
             (view.exposure, view.focus) = (None, false);
@@ -304,6 +306,7 @@ fn main() -> Result<(), String> {
         view.dread = dread;
         view.mist = view.mist.filter(|_| !clear);
         (view.reflections, view.places, view.hairs) = (!dull, !same, hairs);
+        view.hair_shadows = shaded;
         view.ambient_occlusion = view.ambient_occlusion.filter(|_| !open);
         if plain {
             (view.exposure, view.focus) = (None, false);

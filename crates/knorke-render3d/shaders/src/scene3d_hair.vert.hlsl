@@ -10,7 +10,7 @@ STORAGE_BUFFER(uint4, Points, t0, space0);
 
 cbuffer HairDraw : register(b1, space1)
 {
-    float4 Draw;   // points of a hair (bits), unused, light, texture id (bits)
+    float4 Draw;   // points of a hair (bits), 1 = hairs shade each other, light, texture id (bits)
     float4 Soaked; // up to which height (world y), how much
 };
 
@@ -65,6 +65,7 @@ SurfaceOut main(uint vertexId : SV_VertexID)
     o.normal = float4(normal, 0.0);
     o.strand = float4(strand, Soaked.y * saturate((Soaked.x - p.y) / 0.08 + 0.5));
     o.near = Proj.w;
+    o.axis = float2(Draw.y, 0.0);
     o.position = ClipPosition(v);
     return o;
 }

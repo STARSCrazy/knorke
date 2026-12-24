@@ -540,6 +540,9 @@ pub struct View<'d> {
     pub laid_off: u32,
     /// How many of their single hairs guards near the eye show, 0 to 1; they cost time.
     pub hairs: f32,
+    /// Those hairs cast shadows of their own, on each other too, instead of only the cards they
+    /// lie on; costs more time.
+    pub hair_shadows: bool,
     /// What the guards wear under their clothes.
     pub bra: body::Bra,
     /// A ball that presses the clothes of guard 0 to its skin where the way from the first place
@@ -680,6 +683,7 @@ impl<'d> View<'d> {
             wind: Vec3::default(),
             laid_off: 0,
             hairs: 1.0,
+            hair_shadows: true,
             bra: body::Bra::default(),
             poke: None,
             led: None,
@@ -1275,7 +1279,8 @@ impl<'d> View<'d> {
             // Bright for a moment when hit.
             let light = if since(g.hit) < 5.0 { 3.0 } else { 1.0 };
             let near = ((HAIR_REACH[1] - away) / (HAIR_REACH[1] - HAIR_REACH[0])).clamp(0.0, 1.0);
-            let how = (moment.stiff, light, self.laid_off, near * self.hairs);
+            let hairs = (near * self.hairs, self.hair_shadows);
+            let how = (moment.stiff, light, self.laid_off, hairs);
             (self.worn.figure).draw(actor, how, &mut self.scene, &mut self.list);
         }
         let glowing = |position, size, color: u32, alpha, texture| {

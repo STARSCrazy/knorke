@@ -50,6 +50,7 @@ OpaqueOut main(SurfaceOut i)
     float2 uy = ddy_fine(i.uv);
     Strand = (ay * ux.x - ax * uy.x) * (ux.x * uy.y - uy.x * ux.y < 0.0 ? -1.0 : 1.0);
     Round = i.normal.xyz;
+    Fine = i.axis.x;
     Finish = FinishOf(i.texture & 0x7fffffffu);
     Shine = Round;
     Eye eye = (Eye)0;

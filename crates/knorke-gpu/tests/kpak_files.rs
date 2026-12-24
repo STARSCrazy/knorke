@@ -130,6 +130,7 @@ fn reflection_counts_match_the_shader_contracts() {
     check("scene3d_hair.comp", Stage::Compute, r(0, 2, 1));
     // points of the hairs; view and draw uniforms
     check("scene3d_hair.vert", V, r(0, 1, 2));
+    check("scene3d_shadow_hair.vert", V, r(0, 1, 2));
     // the probe's six pictures; its size
     check("scene3d_probe.comp", Stage::Compute, r(1, 0, 1));
     // sun shadow map, point shadow atlas; texture table, texel pool, sRGB decode table, probe;

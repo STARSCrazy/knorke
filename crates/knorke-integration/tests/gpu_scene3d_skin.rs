@@ -222,12 +222,12 @@ fn single_hairs_go_where_the_cards_go() {
             .with_vertex_normals(vec![ahead; 6])
             .with_skin(Skin::new(vec![[0; 4]; 6], vec![[1.0, 0.0, 0.0, 0.0]; 6]));
         let body = scene.meshes.insert(body);
-        // one hair down the middle of the card's first triangle's long side, 2 cm before it
+        // one hair down the middle of the card's first triangle's long side, 10 cm before it
         let hair = |triangle| {
             let points = [0.05, 0.35, 0.65, 0.95].map(|s| HairPoint {
                 triangle,
                 shares: [0.0, s],
-                out: 0.02,
+                out: 0.1,
                 side: 0.0,
             });
             let look = HairLook {
@@ -250,6 +250,7 @@ fn single_hairs_go_where_the_cards_go() {
                 hairs,
                 texture: green,
                 share,
+                cast: false,
             }),
             ..how
         };
@@ -267,7 +268,11 @@ fn single_hairs_go_where_the_cards_go() {
         assert!((20..200).contains(&count), "{count} pixels of a hair");
         place(&mut scene, 0.6);
         let (moved, right) = see(&scene, &list);
-        assert!(moved.abs_diff(count) < 20, "{moved} for {count}");
+        // a slanted line one pixel wide meets one or two pixels of a row
+        assert!(
+            moved <= 2 * count + 4 && count <= 2 * moved + 4,
+            "{moved} for {count}"
+        );
         assert!(right > middle + 15, "{middle} to {right}");
         // the same once more without a new pose
         assert_eq!(see(&scene, &list), (moved, right));
@@ -279,6 +284,26 @@ fn single_hairs_go_where_the_cards_go() {
         list.push(DrawItem::Mesh(posed, show(hairs[1], 1.0)));
         let wrong = r3.prepare(&frame(&scene, &list), target.texture_ref());
         assert_eq!(wrong.expect_err("no such triangle").code, RENDER3D_HAIR);
+
+        // in the finer sun map it shades its card, and nothing else changes; the sun comes from
+        // the side, or the shadow hides behind the hair
+        scene.lights.sun.as_mut().unwrap().dir = Vec3::new(0.5, -0.5, -1.0);
+        let [bare, shaded] = [false, true].map(|cast| {
+            let mut how = show(hairs[0], 1.0);
+            how.hairs.as_mut().unwrap().cast = cast;
+            list.clear();
+            list.push(DrawItem::Mesh(posed, how));
+            let mut near = frame(&scene, &list);
+            (near.options.shadow_near, near.options.shadow_res) = (4.0, 512);
+            draw(gpu, &mut r3, &near, &target)
+        });
+        let pairs = || bare.chunks(4).zip(shaded.chunks(4));
+        let darker = pairs()
+            .filter(|(b, s)| s[0] < b[0].saturating_sub(5))
+            .count();
+        assert!((10..400).contains(&darker), "{darker} pixels in the shadow");
+        let brighter = pairs().filter(|(b, s)| s[0] > b[0]).count();
+        assert_eq!(brighter, 0, "a shadow only takes light");
     });
     println!("backends: {runs:?}");
 }

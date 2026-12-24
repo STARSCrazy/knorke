@@ -56,18 +56,19 @@ fn docks(hairs: &Hairs) -> impl Iterator<Item = [u32; 4]> {
 
 impl<'d> Renderer3d<'d> {
     /// Plans hairs of `show` on the posed mesh `handle` of `triangles`: as many as cover, each a
-    /// pixel wide, what all would. Returns the vertices to draw.
+    /// pixel wide, what all would, and the same for a shadow map
+    /// with such a `texel`. Returns the vertices to draw into the picture and into the map.
     pub(super) fn write_hair(
         &mut self,
         handle: Handle<Mesh>,
         (revision, triangles): (Revision, usize),
         show: HairShow,
         hairs: &Hairs,
-        view: &View,
-    ) -> Result<u32, Diagnostic> {
+        (view, texel): (&View, Option<f32>),
+    ) -> Result<(u32, u32), Diagnostic> {
         let all = hairs.looks().len();
         if all == 0 || show.share <= 0.0 {
-            return Ok(0);
+            return Ok((0, 0));
         }
         let gpu = self.gpu;
         if self.hair.is_none() {
@@ -108,8 +109,12 @@ impl<'d> Renderer3d<'d> {
         }
         let centre = self.meshes.get(handle).map_or(view.eye, |m| m.centre);
         let pixel = (centre - view.eye).length().max(0.05) / view.focal;
-        let share = (width / pixel).min(1.0) * show.share.min(1.0);
-        let count = (all as f32 * share).ceil() as u32;
+        let enough = |pixel: f32| {
+            let share = (width / pixel).min(1.0) * show.share.min(1.0);
+            (all as f32 * share).ceil() as u32
+        };
+        let (drawn, cast) = (enough(pixel), texel.map_or(0, enough));
+        let count = drawn.max(cast);
         let per = hairs.per() as u32;
         let of = (revision, style);
         let known = hair.heads.get(handle);
@@ -121,7 +126,8 @@ impl<'d> Renderer3d<'d> {
             hair.heads.insert(handle, Head { of, count, points });
             hair.jobs.push((handle, count * per));
         }
-        Ok(count * (per - 1) * 6)
+        let vertices = (per - 1) * 6;
+        Ok((drawn * vertices, cast * vertices))
     }
 }
 
