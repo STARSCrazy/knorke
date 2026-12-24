@@ -44,6 +44,7 @@ mod mist;
 mod occlusion;
 mod probe;
 mod skin;
+mod stains;
 #[cfg(feature = "virtual-geometry")]
 pub(crate) mod stream;
 
@@ -147,6 +148,8 @@ const METER: ProgramIndex = 34;
 const LENS: ProgramIndex = 35;
 /// The picture the next frame's smooth surfaces mirror.
 const MIRROR: ProgramIndex = 36;
+/// The scene's stains over the opaque picture.
+const STAIN: ProgramIndex = 37;
 
 /// Format of the second target of the opaque programs with outlines: face normal and view depth
 /// in full floats, as the CPU's G-buffer compares them.
@@ -304,9 +307,9 @@ const LOOK_PROGRAM: ProgramDesc =
     ProgramDesc::new("scene3d_backdrop.vert", "scene3d_look.frag", Blend::Opaque);
 
 /// The scene programs, the opaque ones again with the outlines' second target, the look pass
-/// and the passes of ambient occlusion, mist, lens and mirror.
-const PROGRAMS: [ProgramDesc; MIRROR + 1] = {
-    let mut all = [LOOK_PROGRAM; MIRROR + 1];
+/// and the passes of ambient occlusion, mist, lens, mirror and stains.
+const PROGRAMS: [ProgramDesc; STAIN + 1] = {
+    let mut all = [LOOK_PROGRAM; STAIN + 1];
     let mut i = 0;
     while i < LOOK {
         all[i] = if i < NORMALS {
@@ -341,6 +344,11 @@ const PROGRAMS: [ProgramDesc; MIRROR + 1] = {
         Blend::AlphaRgb,
     );
     all[LENS] = ProgramDesc::new("scene3d_backdrop.vert", "scene3d_lens.frag", Blend::Opaque);
+    all[STAIN] = ProgramDesc::new(
+        "scene3d_stain.vert",
+        "scene3d_stain.frag",
+        Blend::MultiplyRgb,
+    );
     all[MIRROR] = ProgramDesc::new(
         "scene3d_backdrop.vert",
         "scene3d_mirror.frag",
@@ -1030,6 +1038,8 @@ pub struct Renderer3d<'d> {
     meter_fresh: bool,
     /// What the next frame mirrors, while the reflections are on.
     mirror: Option<mirror::Mirror<'d>>,
+    /// From the first stain on.
+    stains: Option<stains::Stains<'d>>,
 }
 
 impl<'d> Renderer3d<'d> {
@@ -1137,6 +1147,7 @@ impl<'d> Renderer3d<'d> {
             lens: None,
             lens_maps: None,
             mirror: None,
+            stains: None,
             metered: None,
             meter_fresh: true,
         })
@@ -1228,7 +1239,10 @@ impl<'d> Renderer3d<'d> {
         self.ensure_depth(
             w,
             h,
-            o.ambient_occlusion.is_some() || o.mist.is_some() || lens,
+            o.ambient_occlusion.is_some()
+                || o.mist.is_some()
+                || lens
+                || !frame.scene.stains.is_empty(),
         )?;
         self.prepare_look(frame, (w, h), format)?;
         self.view = view_uniform(&frame.view, w, h);
@@ -1249,6 +1263,7 @@ impl<'d> Renderer3d<'d> {
         }
         self.prepare_ambient(frame, w, h)?;
         self.prepare_mist(o, w, h)?;
+        self.prepare_stains(frame)?;
         let flag = |b: bool| if b { 1.0 } else { 0.0 };
         self.lod = [
             flag(o.texture_lod),
@@ -2540,6 +2555,9 @@ impl<'d> Renderer3d<'d> {
             if matches!(self.draws.first(), Some(Draw::Backdrop { .. })) {
                 self.backdrop.upload(&mut copy)?;
             }
+            if let Some(stains) = self.stained() {
+                stains.upload(&mut copy)?;
+            }
             if !self.particle_list.is_empty() {
                 self.particles.upload(&mut copy)?;
             }
@@ -2643,7 +2661,10 @@ impl<'d> Renderer3d<'d> {
             (Some(_), Some(maps)) => maps.picture(),
             _ => finished,
         };
-        let after = self.ambient.is_some() || self.mist.is_some() || self.mirror.is_some();
+        let after = self.ambient.is_some()
+            || self.mist.is_some()
+            || self.mirror.is_some()
+            || self.stained().is_some();
         let split = if self.outlines || after {
             let blend = |d: &Draw| matches!(d, Draw::Blend { .. });
             self.draws
@@ -2965,6 +2986,9 @@ impl<'d> Renderer3d<'d> {
             for d in &self.draws[start..split] {
                 draw(&mut pass, d)?;
             }
+        }
+        if let Some(stains) = self.stained() {
+            self.record_stains(cmd, picture, stains)?;
         }
         if let Some(uniform) = &self.ambient {
             self.record_ambient(cmd, picture, uniform)?;

@@ -1,6 +1,6 @@
 //! The picture of the shooting range on the GPU 3D renderer: the yard as virtual geometry, lit
 //! by a sun with shadows, a glossy floor that mirrors the walls and the sky (a probe), the
-//! boards, bullet marks as small quads on the surface, the guards as jointed bodies that stand,
+//! boards, bullet marks as stains on the surface, the guards as jointed bodies that stand,
 //! walk, aim, shoot and fall (`knorke-animation`), sparks and muzzle flashes as particles, and
 //! a cross with one dot per board below and one per hit the player takes above.
 //!
@@ -22,11 +22,10 @@ use knorke_render3d::{
     AmbientOcclusion, Environment, Exposure, Focus, Frame3d, GeometryBudget, GeometryDetail,
     GeometryInstance, Inspect, Mist, Options3d, Places, Probe, Renderer3d, Surface,
 };
-use knorke_scene3d::blend::BLEND_ALPHA;
 use knorke_scene3d::particles::{PARTICLE_ADDITIVE, PARTICLE_EMISSIVE, hash01};
 use knorke_scene3d::{
-    Camera, Cone, DrawItem, DrawList, Mesh, MeshDraw, Particle, PointLight, Scene3d, Sun, Texture,
-    Vertex, View as Projection,
+    Camera, Cone, DrawItem, DrawList, Mesh, MeshDraw, Particle, PointLight, Scene3d, Stain, Sun,
+    Texture, Vertex, View as Projection,
 };
 use knorke_types::{Diagnostic, Handle, Parallel, Seed};
 
@@ -125,18 +124,6 @@ fn rings() -> Texture {
             [200, 36, 30, 255]
         } else {
             [232, 228, 216, 255]
-        }
-    })
-}
-
-/// A bullet mark: a dark hole with a scorched rim, nothing around it.
-fn hole() -> Texture {
-    texture(16, 16, |x, y| {
-        let (dx, dy) = (x as f32 - 7.5, y as f32 - 7.5);
-        match (dx * dx + dy * dy).sqrt() {
-            r if r < 3.5 => [12, 11, 10, 255],
-            r if r < 6.5 => [46, 40, 36, 150],
-            _ => [0, 0, 0, 0],
         }
     })
 }
@@ -288,15 +275,27 @@ fn across(n: Vec3) -> (Vec3, Vec3) {
     (a, n.cross(a))
 }
 
-/// The marks as quads just above the surface they are on.
-fn marks(world: &World, out: &mut Vec<Vertex>) {
+/// The bullet marks: a dark hole with a scorched rim, over whatever edges the relief has there.
+fn marks(world: &World, out: &mut Vec<Stain>) {
     out.clear();
     for i in world.impacts.iter().filter(|i| i.mark) {
-        let (a, b) = across(i.normal);
-        // Above the bulge of the relief under a quad this wide.
-        let origin = i.pos + i.normal * 0.015 - (a + b) * MARK_RADIUS;
-        let side = 2.0 * MARK_RADIUS;
-        quad(out, origin, a * side, b * side, [0.0, 0.0, 1.0, 1.0]);
+        let hole = Stain {
+            at: i.pos,
+            radius: 0.55 * MARK_RADIUS,
+            normal: Vec3::default(),
+            depth: 0.0,
+            color: Srgba8::rgb(30, 28, 26),
+            soft: 0.25,
+            ragged: 0.0,
+        };
+        let rim = Stain {
+            radius: 1.3 * MARK_RADIUS,
+            color: Srgba8::rgb(125, 112, 100),
+            soft: 0.5,
+            ragged: 0.4,
+            ..hole
+        };
+        out.extend([rim, hole]);
     }
 }
 
@@ -468,7 +467,6 @@ pub struct View<'d> {
     yard: Handle<Mesh>,
     floor: Handle<Mesh>,
     boards: Handle<Mesh>,
-    marks: Handle<Mesh>,
     crates: Handle<Mesh>,
     /// What stands in the yard: the crates, then walls and pillars.
     blocks: Vec<Block>,
@@ -481,8 +479,8 @@ pub struct View<'d> {
     crates_drawn: bool,
     /// Bodies, water and machines of a playground.
     stations: Option<play::Stations>,
-    /// Texture ids: masonry, slab, rings, hole, glow, planks.
-    textures: [i32; 6],
+    /// Texture ids: masonry, slab, rings, glow, planks.
+    textures: [i32; 5],
     worn: Dressed,
     guards: [Puppet; GUARD_STARTS.len()],
     /// The `now` of the last picture.
@@ -561,7 +559,7 @@ impl<'d> View<'d> {
         let mut renderer = Renderer3d::new(gpu, packs)?;
         let mut scene = Scene3d::new();
         let textures =
-            [masonry(), slab(), rings(), hole(), glow(), planks()].map(|t| scene.textures.add(t));
+            [masonry(), slab(), rings(), glow(), planks()].map(|t| scene.textures.add(t));
         let worn = Dressed::new(figure, &mut scene)?;
         let gloss = |roughness| {
             Some(Surface {
@@ -599,7 +597,6 @@ impl<'d> View<'d> {
         )?;
         let floor = scene.meshes.insert(floor());
         let boards = scene.meshes.insert(Mesh::default());
-        let marks = scene.meshes.insert(Mesh::default());
         let crates = scene.meshes.insert(Mesh::default());
         let pearl = scene
             .textures
@@ -626,7 +623,6 @@ impl<'d> View<'d> {
             yard,
             floor,
             boards,
-            marks,
             crates,
             blocks: yard_blocks().collect(),
             near: Vec::new(),
@@ -889,9 +885,7 @@ impl<'d> View<'d> {
             boards(world, &fall, &mut self.scratch);
             let mesh = self.scene.meshes.get_mut(self.boards).expect("boards");
             mesh.set_vertices(&self.scratch);
-            marks(world, &mut self.scratch);
-            let mesh = self.scene.meshes.get_mut(self.marks).expect("marks");
-            mesh.set_vertices(&self.scratch);
+            marks(world, &mut self.scene.stains);
             self.built = Some(key);
         }
 
@@ -974,7 +968,7 @@ impl<'d> View<'d> {
         );
         let time = f64::from(now) / TICKS_PER_SECOND as f64;
 
-        let [masonry, slab, rings, hole, soft, planks] = self.textures;
+        let [masonry, slab, rings, soft, planks] = self.textures;
         self.list.clear();
         let solid = |texture| MeshDraw::new(texture, 1.0, false);
         self.list.push(DrawItem::Mesh(self.yard, solid(masonry)));
@@ -1054,12 +1048,6 @@ impl<'d> View<'d> {
             _ => Self::torch_light(&view, self.flashlight, turned),
         };
         self.scene.lights.set(self.torch, torch);
-        if world.impacts.iter().any(|i| i.mark) {
-            let mut draw = solid(hole);
-            draw.cast = false;
-            draw.blend = BLEND_ALPHA;
-            self.list.push(DrawItem::Mesh(self.marks, draw));
-        }
         // The guards: each picks its motion from the game and fades into it.
         let seconds = ((now - self.drawn) / TICKS_PER_SECOND as f32).clamp(0.0, 0.1);
         self.drawn = now;

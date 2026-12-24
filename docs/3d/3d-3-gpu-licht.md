@@ -564,3 +564,15 @@ Stand 2026-12-24.
 - **Test** (`light_is_taken_at_places`, Vulkan und D3D12): Zwischen einer roten und einer blauen Wand geht der Boden von Rot nach Blau über, vorher war er überall gleich. Vor dem letzten Ort und bei Zeit 0 bleibt das Bild bitgleich, neue Probenbilder beginnen von vorn, zu viele Orte werden abgelehnt.
 - **Messung** (RX 6700 XT, Windows 11, 2026-12-24, Release, ein Lauf, je 16 Bilder am Stück, Median, Testraum bildfüllend, 3840×2160): 0,65 → 0,91 ms (Vulkan), 0,64 → 0,96 ms (D3D12). Das Aufnehmen kostet zusätzlich Zeit, solange es läuft; einzeln nicht gemessen.
 - **Grenzen:** Aufgenommen werden nur Wände, Säulen und Boden, nicht die Kisten und Stationen. Eine Wand zwischen zwei Orten lässt Licht durch, deshalb taugt das Raster noch nicht für Gebäude mit Zimmern.
+
+### C21 Spuren auf Flächen
+
+Stand 2026-12-24.
+
+- **Verbraucher und Problem:** Schießstand und `stroll`. Einschusslöcher waren kleine schwebende Vierecke, die an Fugen und runden Säulen abstanden. Explosionen hinterließen nichts.
+- **Angabe:** `Scene3d::stains`, eine Liste von `Stain`: Ort, Reichweite, Farbe, weicher und ausgefranster Rand. Alles Deckende in der Reichweite nimmt die Farbe an. Eine Spur läuft deshalb ohne Lücke über Kanten und runde Formen. Mit `normal` und `depth` bleibt sie flach auf ihrer Fläche.
+- **Weg:** `scene3d_stain.vert` zeichnet je Spur ein Rechteck, `scene3d_stain.frag` holt den Ort des Pixels aus der Tiefe und multipliziert die Farbe auf das beleuchtete Bild (`Blend::MultiplyRgb`). Das geschieht vor Abdunkelung, Spiegelung und Dunst.
+- **Schießstand:** Je Einschuss ein dunkles Loch und ein ausgefranster Rand. In `stroll` bleibt nach einer Explosion Ruß am Boden, höchstens 24 Flecken.
+- **Test** (`gpu_scene3d_stain.rs`, Vulkan und D3D12): Eine Spur an einer Stufe färbt Oberseite und Stirnseite, flach nur die Oberseite. Außerhalb bleibt das Bild gleich, zwei Spuren wirken doppelt, eine um das Auge herum färbt alles, eine hinter dem Auge nichts.
+- **Messung** (RX 6700 XT, Windows 11, 2026-12-24, Release, ein Lauf, je 16 Bilder am Stück, Median, 24 große Spuren vor einer Wand, 3840×2160): 0,43 → 1,13 ms (Vulkan), 0,41 → 1,08 ms (D3D12). Ohne Spuren entsteht kein Durchgang.
+- **Grenzen:** Auch was sich in die Reichweite stellt, wird gefärbt. Spuren haften am Ort und nicht an bewegten Kisten. In dichtem Nebel dunkeln sie den Nebel mit ab. Nur im GPU-Renderer.

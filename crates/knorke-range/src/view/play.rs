@@ -5,13 +5,16 @@ use knorke_physics::{BodyHandle, D3, Shape3};
 use knorke_scene3d::blend::{BLEND_ADD, BLEND_ALPHA};
 use knorke_scene3d::particles::{PARTICLE_ADDITIVE, PARTICLE_EMISSIVE, hash01};
 use knorke_scene3d::{
-    DrawItem, DrawList, Mesh, MeshDraw, Particle, Scene3d, Skin, Texture, Vertex,
+    DrawItem, DrawList, Mesh, MeshDraw, Particle, Scene3d, Skin, Stain, Texture, Vertex,
 };
 use knorke_types::Handle;
 
 use super::{Surface, UP, across, texture};
 use crate::TICKS_PER_SECOND;
 use crate::play::{BLOWER, DROP, HEAT, Look, POOL, Play, Shown, ZONES};
+
+/// Most burnt patches at a time.
+const SOOT: usize = 24;
 
 pub(super) type Round = Vec<(Vertex, Vec3)>;
 
@@ -444,6 +447,24 @@ impl Stations {
         self.drops.extend(play.drops());
         self.blasts.clear();
         self.blasts.extend(play.blasts());
+        for &(at, _) in self.blasts.iter().filter(|(at, _)| at.y < 1.2) {
+            // soot on the ground, thin enough that it leaves the shoes alone
+            let at = Vec3::new(at.x, 0.0, at.z);
+            if scene.stains.iter().all(|s| s.at != at) {
+                if scene.stains.len() == SOOT {
+                    scene.stains.remove(0);
+                }
+                scene.stains.push(Stain {
+                    at,
+                    radius: 1.1,
+                    normal: UP,
+                    depth: 0.03,
+                    color: Srgba8::rgb(48, 44, 42),
+                    soft: 0.9,
+                    ragged: 0.6,
+                });
+            }
+        }
         self.wind = play.air(UP * 3.0);
     }
 

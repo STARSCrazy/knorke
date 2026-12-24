@@ -32,13 +32,14 @@ use knorke_types::{Diagnostic, DiagnosticCode};
 use sdl3_sys::gpu::{
     SDL_CreateGPUGraphicsPipeline, SDL_GPU_BLENDFACTOR_ONE,
     SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, SDL_GPU_BLENDFACTOR_SRC_ALPHA,
-    SDL_GPU_BLENDFACTOR_ZERO, SDL_GPU_BLENDOP_ADD, SDL_GPU_BLENDOP_MAX, SDL_GPU_COLORCOMPONENT_B,
-    SDL_GPU_COLORCOMPONENT_G, SDL_GPU_COLORCOMPONENT_R, SDL_GPU_CULLMODE_BACK,
-    SDL_GPU_CULLMODE_FRONT, SDL_GPU_CULLMODE_NONE, SDL_GPU_FILLMODE_FILL,
-    SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE, SDL_GPU_PRIMITIVETYPE_TRIANGLELIST, SDL_GPU_SAMPLECOUNT_1,
-    SDL_GPU_TEXTUREFORMAT_INVALID, SDL_GPUBlendOp, SDL_GPUColorTargetBlendState,
-    SDL_GPUColorTargetDescription, SDL_GPUCompareOp, SDL_GPUGraphicsPipeline,
-    SDL_GPUGraphicsPipelineCreateInfo, SDL_GPUPrimitiveType, SDL_GPUTextureFormat,
+    SDL_GPU_BLENDFACTOR_SRC_COLOR, SDL_GPU_BLENDFACTOR_ZERO, SDL_GPU_BLENDOP_ADD,
+    SDL_GPU_BLENDOP_MAX, SDL_GPU_COLORCOMPONENT_B, SDL_GPU_COLORCOMPONENT_G,
+    SDL_GPU_COLORCOMPONENT_R, SDL_GPU_CULLMODE_BACK, SDL_GPU_CULLMODE_FRONT, SDL_GPU_CULLMODE_NONE,
+    SDL_GPU_FILLMODE_FILL, SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE, SDL_GPU_PRIMITIVETYPE_TRIANGLELIST,
+    SDL_GPU_SAMPLECOUNT_1, SDL_GPU_TEXTUREFORMAT_INVALID, SDL_GPUBlendOp,
+    SDL_GPUColorTargetBlendState, SDL_GPUColorTargetDescription, SDL_GPUCompareOp,
+    SDL_GPUGraphicsPipeline, SDL_GPUGraphicsPipelineCreateInfo, SDL_GPUPrimitiveType,
+    SDL_GPUTextureFormat,
 };
 
 use crate::formats::format_text;
@@ -69,6 +70,8 @@ pub enum Blend {
     MaxRgbAddA,
     /// SRC_ALPHA / ONE_MINUS_SRC_ALPHA into RGB, A not written.
     AlphaRgb,
+    /// ZERO / SRC_COLOR into RGB, A not written: the target times the source.
+    MultiplyRgb,
 }
 
 fn make_blend(
@@ -109,6 +112,12 @@ pub fn blend_state(blend: Blend) -> SDL_GPUColorTargetBlendState {
             s.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
             s.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
             s.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+            s
+        }
+        Blend::MultiplyRgb => {
+            let mut s = make_blend(SDL_GPU_BLENDOP_ADD, true, None);
+            s.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
+            s.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_COLOR;
             s
         }
     }

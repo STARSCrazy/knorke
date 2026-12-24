@@ -151,6 +151,9 @@ fn reflection_counts_match_the_shader_contracts() {
     // the lens: the picture; then depth and the metered brightness too
     check("scene3d_meter.frag", F, r(1, 0, 1));
     check("scene3d_lens.frag", F, r(3, 0, 1));
+    // stains: their buffer and the view; the depth buffer too
+    check("scene3d_stain.vert", V, r(0, 1, 1));
+    check("scene3d_stain.frag", F, r(1, 1, 1));
     // what the next frame mirrors: picture and depth
     check("scene3d_mirror.frag", F, r(2, 0, 1));
     // shadow casters: quads or vertices, material table; sun box and draw uniforms

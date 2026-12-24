@@ -7,6 +7,7 @@
 //!
 //! No `Snapshot`: render input, rebuilt by the host after a replay seek.
 
+use knorke_math::{Srgba8, Vec3};
 use knorke_types::{Handle, Slots};
 
 use crate::backdrop::Backdrops;
@@ -56,6 +57,29 @@ pub struct Scene3d {
     pub emitters: Emitters,
     /// Sun, ambient light and point lights; used by renderers with lighting on.
     pub lights: Lights,
+    /// Traces on what is solid, over everything opaque; the GPU renderer's alone.
+    pub stains: Vec<Stain>,
+}
+
+/// A trace on a surface, such as a bullet hole, soot or blood. It has no surface of its own: all
+/// opaque things within it take its colour, so it runs over edges and round shapes without a
+/// gap. What comes to stand in it is stained too, which `depth` keeps small.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stain {
+    /// Its middle, on the surface.
+    pub at: Vec3,
+    /// How far it reaches.
+    pub radius: f32,
+    /// Along this unit vector it reaches only `depth` far; the zero vector makes it a ball.
+    pub normal: Vec3,
+    /// See `normal`.
+    pub depth: f32,
+    /// What the light of the surface is multiplied by: white leaves it as it is. Alpha is ignored.
+    pub color: Srgba8,
+    /// Share of the radius (0..1) over which it fades out.
+    pub soft: f32,
+    /// How ragged its edge is: 0 = round, 1 = splashed.
+    pub ragged: f32,
 }
 
 impl Scene3d {
