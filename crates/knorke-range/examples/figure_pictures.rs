@@ -673,10 +673,6 @@ fn beach_film<'d>(
             1.0,
             1.0 / 60.0,
         );
-        // only the pictures that are kept, and a few before each for the clothes
-        if t % nth + 20 < nth {
-            continue;
-        }
         let mut cmd = CommandBuffer::acquire(gpu.device()).map_err(|d| d.message)?;
         let (world, now) = (&yard.world, 120.0 + t as f32);
         let start = Instant::now();

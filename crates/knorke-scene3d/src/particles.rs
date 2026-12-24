@@ -45,6 +45,65 @@ pub struct Particle {
     pub alpha: f32,
 }
 
+/// Drops thrown up all at once, such as where a foot hits water. Like an emitter it keeps no
+/// state: where each drop is follows from the time alone.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Burst {
+    /// Where they start, on the surface they fall back to.
+    pub at: Vec3,
+    /// How far around it.
+    pub wide: f32,
+    /// The speed they have in the mean; `loose` = how much each differs from it, sideways and up.
+    pub speed: Vec3,
+    /// See `speed`.
+    pub loose: f32,
+    /// How many.
+    pub drops: u32,
+    /// Size of a large one.
+    pub size: f32,
+    /// When, in seconds.
+    pub born: f64,
+    /// Tells it from the others.
+    pub seed: u32,
+}
+
+impl Burst {
+    /// The drops in the air at `time`: where, how large and how opaque.
+    pub fn drops(&self, time: f64) -> impl Iterator<Item = (Vec3, f32, f32)> + '_ {
+        const PULL: f32 = 9.81;
+        let age = (time - self.born) as f32;
+        (0..self.drops).filter_map(move |i| {
+            let r = |k| hash01(self.seed, i64::from(i), k);
+            let (s, c) = (core::f32::consts::TAU * r(0)).sin_cos();
+            let way = Vec3::new(c, 0.0, s);
+            // few fly far
+            let far = self.loose * r(1) * r(1);
+            let speed = self.speed * (0.4 + 0.8 * r(2)) + way * far;
+            let up = speed.y + self.loose * 0.8 * r(3) * r(3);
+            let long = 2.0 * up / PULL;
+            if !(age >= 0.0 && age < long) {
+                return None;
+            }
+            let from = self.at + way * (self.wide * r(4).sqrt());
+            let at = from
+                + Vec3::new(
+                    speed.x * age,
+                    up * age - 0.5 * PULL * age * age,
+                    speed.z * age,
+                );
+            // torn apart on its way
+            let left = 1.0 - age / long;
+            Some((at, self.size * (0.35 + 0.65 * r(5)), 0.35 + 0.55 * left))
+        })
+    }
+
+    /// Whether the last drop has fallen at `time`.
+    pub fn over(&self, time: f64) -> bool {
+        let up = 1.2 * self.speed.y + 0.8 * self.loose;
+        !((time - self.born) as f32 <= 2.0 * up / 9.81)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 /// A persistent particle source (see `Renderer::create_emitter`).
 pub struct Emitter {
@@ -494,5 +553,23 @@ mod tests {
             let h = hash01(3, i * 1_000_003, 2);
             assert!((0.0..1.0).contains(&h));
         }
+    }
+
+    #[test]
+    fn a_burst_goes_up_and_comes_down_where_it_started() {
+        let b = Burst {
+            at: Vec3::new(1.0, 2.0, 3.0),
+            wide: 0.1,
+            speed: Vec3::new(0.0, 2.0, 0.0),
+            loose: 1.0,
+            drops: 40,
+            size: 0.02,
+            born: 5.0,
+            seed: 3,
+        };
+        let count = |t| b.drops(t).count();
+        assert_eq!((count(4.9), count(5.05), count(6.0)), (0, 40, 0));
+        assert!(!b.over(5.1) && b.over(6.0));
+        assert!((0..60).all(|k| b.drops(5.0 + 0.01 * f64::from(k)).all(|d| d.0.y >= 2.0)));
     }
 }

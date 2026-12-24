@@ -303,6 +303,7 @@ impl RendererCore {
             tag,
             alpha,
             blend,
+            ..MeshDraw::new(texture, light, cull)
         };
         self.draw_tris(store, verts, None, &d);
     }
@@ -329,6 +330,7 @@ impl RendererCore {
             tag,
             alpha,
             blend,
+            wet: _,
         } = *d;
         if !self.frame_open {
             return;

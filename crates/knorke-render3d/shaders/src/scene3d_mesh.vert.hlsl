@@ -16,6 +16,9 @@ STORAGE_BUFFER(MeshVertex, Vertices, t0, space0);
 cbuffer MeshDraw : register(b1, space1)
 {
     float4 Draw; // du, dv, light, texture id (bits)
+#ifdef SCENE3D_SMOOTH
+    float4 Soaked; // up to which height (world y), how much
+#endif
 };
 
 SurfaceOut main(uint vertexId : SV_VertexID)
@@ -29,7 +32,8 @@ SurfaceOut main(uint vertexId : SV_VertexID)
     float3 normal = v.b.yzw;
     float3 strand = TakeStrand(normal);
 #ifdef SCENE3D_SMOOTH
-    o.strand = strand;
+    // water climbs a little in cloth: no hard line
+    o.strand = float4(strand, Soaked.y * saturate((Soaked.x - v.a.y) / 0.08 + 0.5));
 #endif
     o.normal = float4(normal, 0.0);
     o.axis = float2(0.0, 0.0);

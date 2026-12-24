@@ -51,6 +51,7 @@ pub use grid_chunks::{
     CHUNK, GridChunks, GridQuad, NO_CAST, REPEAT, SOLID, SUN_ONLY, build_shadow, grid_quad,
 };
 pub use inspect::{Inspect, Map};
+pub use knorke_scene3d::{Sea, Shore, Sky};
 pub use light::{Environment, FrameLight, LightUniform, Places, Probe};
 pub use look::{
     AmbientOcclusion, Exposure, Film, Focus, Fog, LensUniform, LookUniform, Mist, MistUniform,
@@ -69,7 +70,7 @@ pub use renderer::{
     RENDER3D_POSE, RENDER3D_PROBE_SIZE, RENDER3D_STALE_GRID, Renderer3d, SHADER_PACKS,
     SHADOW_FORMAT, Stats3d,
 };
-pub use sea::{Sea, SeaUniform, Shore, Sky};
+pub use sea::SeaUniform;
 pub use shadow::{
     SunRows, billboard_caster, cone_rows, face_anchor, face_rows, sun_anchor, sun_rows,
 };

@@ -513,6 +513,7 @@ impl Stations {
                     color: Srgba8::rgb(48, 44, 42),
                     soft: 0.9,
                     ragged: 0.6,
+                    ..Stain::default()
                 });
             }
         }

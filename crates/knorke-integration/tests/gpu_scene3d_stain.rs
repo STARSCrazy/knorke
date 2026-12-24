@@ -12,7 +12,7 @@ use knorke_render::camera::View;
 use knorke_render::texture::Texture;
 use knorke_render::{Camera, DrawItem, DrawList, Mesh, MeshDraw, Scene3d, Vec3, Vertex};
 use knorke_render3d::{Frame3d, Options3d, Renderer3d};
-use knorke_scene3d::Stain;
+use knorke_scene3d::{Stain, Sun};
 
 use common::render3d::{draw, hdr_target};
 
@@ -67,18 +67,23 @@ fn a_stain_runs_over_an_edge() {
         };
         let view = View::new(&camera, W, H, 0.0);
         let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
-        let mut shot = |stains: &[Stain]| {
+        let mut shot_in = |stains: &[Stain], sun: Option<Sun>| {
             scene.stains = stains.to_vec();
+            scene.lights.sun = sun;
             let frame = Frame3d {
                 scene: &scene,
                 list: &list,
                 view,
                 time: 0.0,
-                options: Options3d::default(),
+                options: Options3d {
+                    lighting: scene.lights.sun.is_some(),
+                    ..Options3d::default()
+                },
                 palette: None,
             };
             draw(gpu, &mut r, &frame, &target)
         };
+        let mut shot = |stains: &[Stain]| shot_in(stains, None);
         let at = |picture: &[u8], p: Vec3| {
             let q = view.to_view(p);
             let x = view.cx + q.x / q.z * view.focal;
@@ -90,11 +95,9 @@ fn a_stain_runs_over_an_edge() {
         let red = Stain {
             at: v(0.0, 0.0, -3.0),
             radius: 0.5,
-            normal: Vec3::default(),
-            depth: 0.0,
             color: Srgba8::rgb(255, 0, 0),
             soft: 0.1,
-            ragged: 0.0,
+            ..Stain::default()
         };
         let stained = shot(&[red]);
         let (top, side) = (v(0.0, 0.0, -3.3), v(0.0, -0.3, -3.0));
@@ -143,5 +146,31 @@ fn a_stain_runs_over_an_edge() {
             ..red
         }]);
         assert!(behind == plain, "behind the eye");
+        // drawn out sideways it reaches there and no further ahead
+        let long = shot(&[Stain {
+            along: v(0.8, 0.0, 0.0),
+            ..red
+        }]);
+        let (beside, ahead) = (v(0.9, 0.0, -3.1), v(0.0, 0.0, -3.7));
+        assert!(at(&stained, beside) == at(&plain, beside) && at(&long, beside)[1] < 2);
+        assert!(at(&long, ahead) == at(&plain, ahead));
+
+        // pressed into the ground: the wall next to the sun lies in shade, the other one shines
+        let sun = Some(Sun {
+            dir: v(-0.7, -0.7, 0.0),
+            color: Srgba8::WHITE,
+            strength: 0.5,
+            shadows: false,
+        });
+        let print = Stain {
+            at: v(0.0, 0.0, -4.0),
+            color: Srgba8::WHITE,
+            dent: 1.0,
+            ..red
+        };
+        let (flat, pressed) = (shot_in(&[], sun), shot_in(&[print], sun));
+        let (east, west) = (v(0.32, 0.0, -4.0), v(-0.32, 0.0, -4.0));
+        assert!(at(&pressed, east)[0] + 8 < at(&flat, east)[0]);
+        assert!(at(&pressed, west)[0] > at(&flat, west)[0] + 8);
     });
 }

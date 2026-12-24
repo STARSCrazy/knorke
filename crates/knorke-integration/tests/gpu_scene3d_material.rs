@@ -20,6 +20,7 @@ use knorke_render::camera::View;
 use knorke_render::texture::Texture;
 use knorke_render::{Camera, DrawItem, DrawList, Mesh, MeshDraw, Scene3d, Vec3, Vertex};
 use knorke_render3d::{Environment, Frame3d, Options3d, Renderer3d, Surface};
+use knorke_scene3d::Wet;
 use knorke_scene3d::textures::Finish;
 
 use common::render3d::{draw, hdr_target};
@@ -421,5 +422,66 @@ fn bands_send_light_back_or_shine() {
         );
         let [_, band] = shot(Finish::Reflector, None);
         assert!(band[2] < 3, "no light, nothing to send back: {band:?}");
+    });
+}
+
+/// A cloth without a surface of its own, wet from the middle down: darker there, unchanged above, and dry it is the
+/// picture as before.
+#[test]
+fn wet_cloth_is_darker_as_far_up_as_it_is_wet() {
+    on_each_backend(|gpu, packs| {
+        let target = hdr_target(gpu, W, H);
+        let mut scene = Scene3d::new();
+        let tex = Texture::from_rgba(1, 1, &[180, 150, 120, 255]).unwrap();
+        let tex = scene.textures.add(tex);
+        scene.lights.ambient = (Srgba8::WHITE, 0.7);
+        // in fine rows, for how wet it is goes from point to point
+        let v = |x: i32, y: i32| Vertex {
+            x: x as f32 * 2.0,
+            y: y as f32 * 0.05,
+            z: -3.0,
+            u: 0.0,
+            v: 0.0,
+        };
+        let rows = (-30..30).flat_map(|y| {
+            let [a, b, c, d] = [v(-1, y), v(1, y), v(1, y + 1), v(-1, y + 1)];
+            // its front faces the eye
+            [a, c, b, a, d, c]
+        });
+        let rows: Vec<_> = rows.collect();
+        let normals = vec![Vec3::new(0.0, 0.0, 1.0); rows.len()];
+        let cloth = scene
+            .meshes
+            .insert(Mesh::new(&rows).with_vertex_normals(normals));
+        let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+        let mut shot = |wet: Wet| {
+            let mut list = DrawList::new();
+            let how = MeshDraw {
+                wet,
+                ..MeshDraw::new(tex, 1.0, false)
+            };
+            list.push(DrawItem::Mesh(cloth, how));
+            let frame = Frame3d {
+                scene: &scene,
+                list: &list,
+                view: View::new(&Camera::default(), W, H, 0.0),
+                time: 0.0,
+                options: Options3d {
+                    lighting: true,
+                    ..Options3d::default()
+                },
+                palette: None,
+            };
+            draw(gpu, &mut r, &frame, &target)
+        };
+        let dry = shot(Wet::default());
+        let wet = shot(Wet { to: 0.0, much: 1.0 });
+        let damp = shot(Wet { to: 0.0, much: 0.3 });
+        let light = |p: &[u8], y: usize| sums(p)[y * W + W / 2];
+        let (above, below) = (H / 2 - H / 6, H / 2 + H / 6);
+        assert_eq!(light(&wet, above), light(&dry, above));
+        let [d, m, w] = [&dry, &damp, &wet].map(|p| light(p, below));
+        assert!(w + 60 < d && w < m && m < d, "{d} dry, {m} damp, {w} wet");
+        assert!(shot(Wet { to: 9.0, much: 0.0 }) == dry, "not wet at all");
     });
 }

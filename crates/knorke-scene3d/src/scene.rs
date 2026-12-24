@@ -80,6 +80,28 @@ pub struct Stain {
     pub soft: f32,
     /// How ragged its edge is: 0 = round, 1 = splashed.
     pub ragged: f32,
+    /// It is drawn out this far to both sides of `at`; the zero vector leaves it round.
+    pub along: Vec3,
+    /// How deep it is pressed in, 0 to 1, as a foot into sand: its wall towards the sun lies in
+    /// shade and the other one shines, with a low rim around it. Shows in the sun only.
+    pub dent: f32,
+}
+
+impl Default for Stain {
+    /// Leaves everything as it is: no reach, no colour, round and flat.
+    fn default() -> Self {
+        Self {
+            at: Vec3::default(),
+            radius: 0.0,
+            normal: Vec3::default(),
+            depth: 0.0,
+            color: Srgba8::WHITE,
+            soft: 0.0,
+            ragged: 0.0,
+            along: Vec3::default(),
+            dent: 0.0,
+        }
+    }
 }
 
 impl Scene3d {

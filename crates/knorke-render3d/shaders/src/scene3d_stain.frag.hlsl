@@ -47,7 +47,10 @@ float4 main(StainOut i) : SV_Target0
     float2 at = (i.position.xy - Proj.xy) / Proj.z;
     float3 p = Eye.xyz + (Forward.xyz + Right.xyz * at.x - Up.xyz * at.y) * (Proj.w / d) - s.at.xyz;
     p += s.normal.xyz * (dot(p, s.normal.xyz) * s.normal.w);
-    float r = length(p) / s.at.w;
+    // from the nearest point of the line it is drawn out along
+    float far = dot(s.along.xyz, s.along.xyz);
+    float3 off = far > 0.0 ? p - s.along.xyz * clamp(dot(p, s.along.xyz) / far, -1.0, 1.0) : p;
+    float r = length(off) / s.at.w;
     if (r >= 1.0 + s.more.x) {
         discard;
     }
@@ -57,5 +60,13 @@ float4 main(StainOut i) : SV_Target0
         r *= 1.0 + s.more.x * (2.0 * lerp(Noise(q), Noise(3.0 * q), 0.35) - 1.0);
     }
     float covered = 1.0 - smoothstep(1.0 - s.color.w, 1.0, r);
-    return float4(lerp(1.0, s.color.rgb, covered), 1.0);
+    float3 c = lerp(1.0, s.color.rgb, covered);
+    if (s.along.w > 0.0) {
+        // down the wall, and up the rim that was pushed out around it
+        float wall = smoothstep(0.35, 0.6, r) * (1.0 - smoothstep(0.7, 0.82, r));
+        float rim = smoothstep(0.74, 0.88, r) * (1.0 - smoothstep(0.88, 1.0, r));
+        float faces = dot(off, s.more.yzw) / max(length(off), 1e-5);
+        c *= 1.0 + s.along.w * faces * (0.6 * rim - 0.85 * wall);
+    }
+    return float4(c, 1.0);
 }

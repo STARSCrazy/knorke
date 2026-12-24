@@ -434,6 +434,8 @@ static const uint kGlow = 5u;
 static uint Finish = 0u;
 // How much of a texel with one of the last two is band.
 static float Band = 0.0;
+// How wet it is, 0..1.
+static float Damp = 0.0;
 // The normal that mirrors, where it is not the one that scatters.
 static float3 Shine = float3(0.0, 1.0, 0.0);
 static float3 Strand = float3(0.0, 1.0, 0.0);
@@ -1025,6 +1027,11 @@ float3 SurfaceColor(float3 base, float4 position, float4 normal, float2 axis, fl
     } else if (Finish == kSkin) {
         // lips: thin and moist, so red and glossy
         surface.x *= 1.0 - 0.45 * smoothstep(2.6, 3.6, base.r / max(base.g, 0.01));
+    }
+    if (Damp > 0.0) {
+        // a film of water: smooth over skin, broken by the threads of cloth
+        float film = Finish == kSkin ? 0.22 : 0.42;
+        surface.x = lerp(surface.x > 0.0 ? surface.x : 1.0, min(surface.x > 0.0 ? surface.x : 1.0, film), Damp);
     }
 #endif
     float3 spec;

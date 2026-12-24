@@ -91,11 +91,11 @@ use crate::look::{
 };
 use crate::material::{Material, materials};
 use crate::pool::TexelPool;
-use crate::sea::{Sea, Sky};
 use crate::shadow::{
     SunRows, billboard_caster, cone_rows, face_anchor, face_rows, sun_anchor, sun_rows,
 };
 use crate::view::{ViewUniform, view_uniform};
+use knorke_scene3d::{Sea, Sky};
 
 /// The shader packs [`Renderer3d::new`] needs, by file stem (`<stem>.<format>.kpak`, ADR 0014 §3).
 pub const SHADER_PACKS: [&str; 1] = ["knorke-render3d"];
@@ -713,7 +713,7 @@ enum GlassKind {
     Mesh {
         mesh: Handle<Mesh>,
         vertices: u32,
-        /// as `Draw::Mesh`
+        /// the first four of `Draw::Mesh`
         params: [f32; 4],
         cull: bool,
         alpha: f32,
@@ -781,8 +781,8 @@ enum Draw {
     Mesh {
         mesh: Handle<Mesh>,
         vertices: u32,
-        /// du, dv, light, texture id (bits)
-        params: [f32; 4],
+        /// du, dv, light, texture id (bits), up to which height it is wet, how much
+        params: GridParams,
         cull: bool,
         /// A normal per vertex.
         smooth: bool,
@@ -792,7 +792,7 @@ enum Draw {
         program: ProgramIndex,
         source: Source,
         vertices: u32,
-        /// Vertex uniform: `GridParams` for quads, `Draw::Mesh` params for meshes, the first
+        /// Vertex uniform: `GridParams` for quads, the first four of `Draw::Mesh` for meshes, the first
         /// particle (bits) for particles; the rest unused.
         params: GridParams,
         /// Fragment uniform of `scene3d_blend.frag`: draw alpha, 1 = additive.
@@ -831,7 +831,7 @@ enum ShadowDraw {
         vertices: u32,
         #[cfg(feature = "virtual-geometry")]
         virtual_pages: bool,
-        /// as `Draw::Mesh`, the caster alpha in place of the light
+        /// du, dv, texture id (bits) last, the caster alpha in place of the light
         params: [f32; 4],
     },
 }
@@ -1628,7 +1628,16 @@ impl<'d> Renderer3d<'d> {
                         self.draws.push(Draw::Mesh {
                             mesh: handle,
                             vertices,
-                            params,
+                            params: [
+                                du,
+                                dv,
+                                d.light,
+                                params[3],
+                                d.wet.to,
+                                d.wet.much.clamp(0.0, 1.0),
+                                0.0,
+                                0.0,
+                            ],
                             cull: d.cull,
                             smooth: body.vertex_normals().is_some(),
                         });

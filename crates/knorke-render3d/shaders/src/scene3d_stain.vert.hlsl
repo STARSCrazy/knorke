@@ -9,7 +9,7 @@ StainOut main(uint vertexId : SV_VertexID)
     static const uint kCorner[6] = { 0u, 1u, 3u, 0u, 3u, 2u };
     GpuStain s = STORAGE_LOAD(GpuStain, Stains, vertexId / 6u);
     uint c = kCorner[vertexId % 6u];
-    float r = s.at.w * (1.0 + s.more.x);
+    float r = s.at.w * (1.0 + s.more.x) + length(s.along.xyz);
     float3 d = s.at.xyz - Eye.xyz;
     float3 v = float3(dot(d, Right.xyz), -dot(d, Up.xyz), dot(d, Forward.xyz));
     float2 lo = 0.0;

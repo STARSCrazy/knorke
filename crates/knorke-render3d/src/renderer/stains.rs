@@ -5,7 +5,7 @@ use knorke_gpu::{Filter, SamplerBinding, Samplers};
 use knorke_scene3d::Stain;
 
 /// `GpuStain` of `scene3d_stain.hlsli`.
-type GpuStain = [[f32; 4]; 4];
+type GpuStain = [[f32; 4]; 5];
 
 #[derive(Debug)]
 pub(super) struct Stains<'d> {
@@ -14,7 +14,8 @@ pub(super) struct Stains<'d> {
     list: Vec<GpuStain>,
 }
 
-fn gpu_stain(s: &Stain) -> GpuStain {
+/// `sun` = the way to it, 0 long: there is none.
+fn gpu_stain(s: &Stain, sun: Vec3) -> GpuStain {
     let c = s.color.to_linear();
     let flat = if s.normal == Vec3::default() {
         0.0
@@ -25,7 +26,8 @@ fn gpu_stain(s: &Stain) -> GpuStain {
         [s.at.x, s.at.y, s.at.z, s.radius],
         [s.normal.x, s.normal.y, s.normal.z, flat],
         [c.r, c.g, c.b, s.soft.clamp(1e-3, 1.0)],
-        [s.ragged.clamp(0.0, 1.0), 0.0, 0.0, 0.0],
+        [s.ragged.clamp(0.0, 1.0), sun.x, sun.y, sun.z],
+        [s.along.x, s.along.y, s.along.z, s.dent.clamp(0.0, 1.0)],
     ]
 }
 
@@ -51,7 +53,9 @@ impl<'d> Renderer3d<'d> {
                 list: Vec::new(),
             }),
         };
-        stains.list.extend(all.map(gpu_stain));
+        let sun = frame.scene.lights.sun.filter(|_| frame.options.lighting);
+        let sun = sun.map_or(Vec3::default(), |s| s.dir.normalized() * -1.0);
+        stains.list.extend(all.map(|s| gpu_stain(s, sun)));
         if !stains.list.is_empty() {
             stains.buffer.write(bytemuck::cast_slice(&stains.list))?;
             self.pipelines

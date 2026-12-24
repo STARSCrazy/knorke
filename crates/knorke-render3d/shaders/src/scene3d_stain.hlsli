@@ -10,7 +10,8 @@ struct GpuStain
     float4 at;     // middle, radius
     float4 normal; // normal, radius / depth - 1 (0 = a ball)
     float4 color;  // linear rgb, share of the radius that fades
-    float4 more;   // how ragged
+    float4 more;   // how ragged, towards the sun (0 = no sun)
+    float4 along;  // drawn out to both sides, how deep it is pressed in
 };
 
 struct StainOut

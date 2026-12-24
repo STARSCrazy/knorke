@@ -28,6 +28,7 @@ pub mod mesh;
 pub mod palette;
 pub mod particles;
 pub mod scene;
+pub mod sea;
 pub mod sprite;
 pub mod texture;
 pub mod textures;
@@ -43,10 +44,11 @@ pub use light::{
     flickered_strength, frame_color, light_basis, light_point, noise, pick_lights, point_base,
     slope_bias, step_light, sun_box,
 };
-pub use mesh::{JointMotion, Mesh, MeshDraw, Pose, Skin, face_normal};
+pub use mesh::{JointMotion, Mesh, MeshDraw, Pose, Skin, Wet, face_normal};
 pub use palette::Palette;
-pub use particles::{Emitter, Particle, emit_one};
+pub use particles::{Burst, Emitter, Particle, emit_one};
 pub use scene::{DrawItem, DrawList, Scene3d, SceneGrid, Stain};
+pub use sea::{Sea, Shore, Sky};
 pub use sprite::{Sprite, Vertex};
 pub use texture::Texture;
 pub use textures::Textures;

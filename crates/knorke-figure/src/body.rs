@@ -9,7 +9,7 @@ use knorke_animation::{
     Wobble, Xform,
 };
 use knorke_math::{Vec3, det};
-use knorke_scene3d::{DrawItem, DrawList, JointMotion, Mesh, MeshDraw, Scene3d, Skin, Vertex};
+use knorke_scene3d::{DrawItem, DrawList, JointMotion, Mesh, MeshDraw, Scene3d, Skin, Vertex, Wet};
 use knorke_types::{Diagnostic, Handle, Parallel, Seed};
 
 use crate::model::{Model, ModelPart};
@@ -104,6 +104,8 @@ pub struct Actor {
     cloths: Vec<Cloth>,
     /// The ball of [`Moment::poke`].
     pub poke: Option<Ball>,
+    /// How wet it is ([`Traces::wet`](crate::trace::Traces::wet)).
+    pub wet: Wet,
 }
 
 /// The ball of [`Moment::poke`]: its radius, how much room it leaves for
@@ -435,6 +437,7 @@ impl Figure {
             flinch: Flinch::default(),
             cloths: vec![Cloth::default(); self.parts.len() + 1],
             poke: None,
+            wet: Wet::default(),
         }
     }
 
@@ -553,6 +556,19 @@ impl Figure {
         Some(self.pose[usize::from(joint)].apply(rest))
     }
 
+    /// The soles in the pose last taken, left before right: below the ankle and below the ball
+    /// of the foot; needs [`Model::limbs`].
+    pub fn soles(&self) -> Option<[[Vec3; 2]; 2]> {
+        let limbs = self.limbs.as_ref()?;
+        Some([0, 1].map(|side| {
+            [limbs.legs[side][2], limbs.toes[side]].map(|joint| {
+                let rest = self.skeleton.rest(joint).translation;
+                let sole = Vec3::new(rest.x, 0.0, rest.z);
+                self.pose[usize::from(joint)].apply(sole)
+            })
+        }))
+    }
+
     /// Per joint how it moves the skin of the pose last taken, already in the world.
     pub fn palette(&self) -> &[Xform] {
         &self.pose
@@ -595,7 +611,10 @@ impl Figure {
             let mesh = scene.meshes.get_mut(handle).expect("the actor's scene");
             self.show(i, actor, mesh);
             // cloth shows its lining
-            let draw = MeshDraw::new(part.texture, light, !cloth);
+            let draw = MeshDraw {
+                wet: actor.wet,
+                ..MeshDraw::new(part.texture, light, !cloth)
+            };
             list.push(DrawItem::Mesh(handle, draw));
         }
     }

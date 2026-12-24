@@ -1,7 +1,9 @@
 //! The picture of the beach (`crate::beach`): sand, sea and sky, and what stands on the sand.
 
+use knorke_figure::trace::Floor;
 use knorke_math::{Quat, Srgba8, Vec2, Vec3, Vec3Ext};
 use knorke_render3d::{AmbientOcclusion, Environment, Exposure, Options3d, Sea, Shore, Sky};
+use knorke_scene3d::sea::{Moment, Swell};
 use knorke_scene3d::{DrawItem, DrawList, Mesh, MeshDraw, Scene3d, Sun, Texture};
 use knorke_types::Handle;
 
@@ -28,6 +30,9 @@ const SHORE: Shore = Shore {
     runs: 2.6,
 };
 
+/// What a footprint does to the colour of the sand.
+const PRESSED: Srgba8 = Srgba8::rgb(176, 166, 154);
+
 /// The haze over the horizon, and straight up.
 const HORIZON: u32 = 0xc4_dd_ee;
 const ZENITH: u32 = 0x2a_66_b8;
@@ -36,6 +41,7 @@ const GRAIN: f32 = 3.0;
 const RIPPLES: u16 = 2;
 
 pub(super) struct Beach {
+    swell: Swell,
     /// Each mesh with its texture, and whether both of its sides are seen.
     meshes: Vec<(Handle<Mesh>, i32, bool)>,
 }
@@ -374,7 +380,23 @@ impl Beach {
             0.0,
         );
         add(scene, toy, red, false);
-        Self { meshes }
+        Self {
+            meshes,
+            swell: Swell::new(SEA.wind, SEA.to),
+        }
+    }
+
+    /// What is where the figure steps at `time` seconds.
+    pub(super) fn floor(&self, time: f64) -> impl Fn(Vec2) -> Floor {
+        let sea = Moment::new(&SEA, &self.swell, time);
+        move |at| {
+            let (ground, water) = (height(at), sea.at(at));
+            Floor {
+                ground,
+                water: water.level.max(ground + water.sheet),
+                soft: Some(PRESSED),
+            }
+        }
     }
 
     pub(super) fn draw(&self, list: &mut DrawList) {

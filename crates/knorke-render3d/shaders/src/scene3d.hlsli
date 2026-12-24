@@ -27,7 +27,7 @@ struct SurfaceOut
     // a billboard's axis x and z: point lights look up its shadow there (C3)
     nointerpolation float2 axis : TEXCOORD6;
 #ifdef SCENE3D_SMOOTH
-    float3 strand : TEXCOORD7; // the way the strands of hair run, 0 = the texture's v
+    float4 strand : TEXCOORD7; // the way the strands of hair run, 0 = the texture's v; w: how wet, 0..1
 #endif
     float4 position : SV_Position;
 };

@@ -11,6 +11,7 @@
 //! - [`moves`]: motions that meet what is there: up a crate, up from the floor.
 //! - [`wardrobe`] and [`dress`]: a figure put together from body, clothes and hair.
 //! - [`steer`]: which motion shows what it does, and the camera behind it.
+//! - [`trace`]: footprints, splashes and wet clothes.
 //! - [`body`]: all that in a [`Scene3d`](knorke_scene3d::Scene3d), one [`Actor`](body::Actor)
 //!   per figure.
 
@@ -29,6 +30,8 @@ pub mod moves;
 #[cfg(feature = "body")]
 pub mod steer;
 pub mod stroll;
+#[cfg(feature = "body")]
+pub mod trace;
 #[cfg(feature = "body")]
 pub mod wardrobe;
 

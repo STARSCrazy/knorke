@@ -321,6 +321,18 @@ pub struct MeshDraw {
     pub alpha: f32,
     /// `BLEND_NONE`, `BLEND_ALPHA` or `BLEND_ADD`.
     pub blend: i32,
+    /// Darker and shinier where it is wet; the GPU renderer's alone, on opaque meshes with a
+    /// normal per vertex.
+    pub wet: Wet,
+}
+
+/// How wet a mesh is ([`MeshDraw::wet`]); by default dry.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Wet {
+    /// Wet up to this height (world y).
+    pub to: f32,
+    /// 0 = dry to 1 = soaked.
+    pub much: f32,
 }
 
 impl MeshDraw {
@@ -334,6 +346,7 @@ impl MeshDraw {
             tag: 0,
             alpha: 1.0,
             blend: BLEND_NONE,
+            wet: Wet::default(),
         }
     }
 }

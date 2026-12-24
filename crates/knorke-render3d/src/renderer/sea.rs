@@ -8,7 +8,8 @@
 use super::*;
 use knorke_gpu::{Filter, SamplerBinding, Samplers};
 
-use crate::sea::{SeaUniform, Spectrum, TILES, Waves, sea_uniform};
+use crate::sea::{SeaUniform, sea_uniform};
+use knorke_scene3d::sea::{Swell, TILES, Waves};
 
 /// `kRings` and `kSpokes` of `scene3d_sea.vert.hlsl`.
 const RINGS: u32 = 1000;
@@ -25,7 +26,7 @@ pub(super) struct SeaMaps<'d> {
     foamed: std::cell::Cell<bool>,
     ground: Texture<'d>,
     samplers: Samplers<'d>,
-    spectrum: Spectrum,
+    swell: Swell,
 }
 
 /// What a frame shows: the uniform, and the waves if there is a sea.
@@ -66,12 +67,12 @@ impl<'d> Renderer3d<'d> {
                 foamed: false.into(),
                 ground: texture(w, h)?,
                 samplers: Samplers::new(self.gpu)?,
-                spectrum: Spectrum::new(sea.wind, sea.to),
+                swell: Swell::new(sea.wind, sea.to),
             }));
         }
         let maps = (self.sea_maps.as_mut()).ok_or_else(|| not_prepared("the sea"))?;
-        if !maps.spectrum.is_of(&sea) {
-            maps.spectrum = Spectrum::new(sea.wind, sea.to);
+        if !maps.swell.is_of(&sea) {
+            maps.swell = Swell::new(sea.wind, sea.to);
         }
         let bg = o.background.to_linear();
         let tint = frame.scene.lights.sky_tint();
@@ -82,10 +83,10 @@ impl<'d> Renderer3d<'d> {
             sun: 0.0,
             ..Sky::default()
         });
-        let steep = &maps.spectrum.steep;
+        let steep = &maps.swell.steep;
         let uniform = sea_uniform(&sea, &sky, steep, &self.view, background, frame.time);
         let waves = o.sea.map(|_| {
-            let now = maps.spectrum.at(frame.time);
+            let now = maps.swell.at(frame.time);
             match waves {
                 Some(mut kept) => {
                     *kept = now;

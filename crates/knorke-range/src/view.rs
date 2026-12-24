@@ -49,6 +49,7 @@ pub use dread::Haunts;
 use knorke_figure::body;
 use knorke_figure::model::Model;
 pub use knorke_figure::steer::Led;
+use knorke_figure::trace::Traces;
 
 /// The shader packs the view needs.
 pub use knorke_render3d::SHADER_PACKS;
@@ -288,11 +289,9 @@ fn marks(world: &World, out: &mut Vec<Stain>) {
         let hole = Stain {
             at: i.pos,
             radius: 0.55 * MARK_RADIUS,
-            normal: Vec3::default(),
-            depth: 0.0,
             color: Srgba8::rgb(30, 28, 26),
             soft: 0.25,
-            ragged: 0.0,
+            ..Stain::default()
         };
         let rim = Stain {
             radius: 1.3 * MARK_RADIUS,
@@ -487,6 +486,8 @@ pub struct View<'d> {
     stations: Option<play::Stations>,
     /// In place of the yard.
     beach: Option<beach::Beach>,
+    /// What the figure leaves there.
+    traces: Traces,
     /// Texture ids: masonry, slab, rings, glow, planks.
     textures: [i32; 5],
     worn: Dressed,
@@ -645,6 +646,7 @@ impl<'d> View<'d> {
             crates_drawn: false,
             stations: None,
             beach: None,
+            traces: Traces::default(),
             textures,
             worn,
             guards,
@@ -1202,6 +1204,23 @@ impl<'d> View<'d> {
                 mesh.set_round(play::globe(ball.at[1], ball.radius));
                 self.list
                     .push(DrawItem::Mesh(self.pearl.0, solid(self.pearl.1)));
+            }
+            if let (Some(beach), Some(soles)) = (&self.beach, self.worn.figure.soles()) {
+                let traces = &mut self.traces;
+                traces.follow(soles, seconds, time, beach.floor(time));
+                actor.wet = traces.wet();
+                self.scene.stains.clear();
+                self.scene.stains.extend(traces.prints());
+                for (position, size, alpha) in traces.drops(time) {
+                    self.list.push(DrawItem::Particle(Particle {
+                        position,
+                        size,
+                        color: Srgba8::rgb(236, 244, 250),
+                        texture: soft,
+                        flags: PARTICLE_EMISSIVE,
+                        alpha,
+                    }));
+                }
             }
             // Bright for a moment when hit.
             let light = if since(g.hit) < 5.0 { 3.0 } else { 1.0 };

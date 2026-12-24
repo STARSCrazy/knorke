@@ -111,8 +111,14 @@ OpaqueOut main(SurfaceOut i)
         base = Decoded(texel);
     }
 #ifdef SCENE3D_SMOOTH
-    if (any(i.strand != 0.0)) {
-        Strand = i.strand;
+    if (any(i.strand.xyz != 0.0)) {
+        Strand = i.strand.xyz;
+    }
+    Damp = Finish == kEye ? 0.0 : i.strand.w;
+    if (Damp > 0.0) {
+        // cloth and hair drink the water: light is caught between wet threads. Skin does not.
+        float drinks = Finish == kSkin ? 0.12 : Finish == kHair ? 0.55 : 0.5;
+        base *= 1.0 - drinks * Damp * (1.0 - 0.35 * base);
     }
     if (Finish == kEye) {
         base *= eye.tint;
