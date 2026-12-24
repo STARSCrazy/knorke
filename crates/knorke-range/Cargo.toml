@@ -22,14 +22,18 @@ knorke-gpu = { workspace = true, optional = true }
 knorke-scene3d = { workspace = true, optional = true }
 knorke-render3d = { workspace = true, optional = true, features = ["virtual-geometry"] }
 knorke-animation = { workspace = true, optional = true }
+# What the yard sounds like (feature `sound`).
+knorke-audio = { workspace = true, optional = true }
 
 [features]
 # The yard as a picture: needs a GPU device and the shader pack of knorke-render3d.
 view = ["dep:knorke-gpu", "knorke-gpu/sdl", "dep:knorke-scene3d", "dep:knorke-render3d", "knorke-render3d/gpu", "dep:knorke-animation", "knorke-figure/body"]
+# What dread sounds like (`view::sound`): commands for a mixer, no device.
+sound = ["view", "dep:knorke-audio"]
 # `view` with SDL3 built from source and linked statically (needs CMake), as in knorke-gpu.
 sdl-build-static = ["view", "knorke-gpu/sdl-build-static"]
 # The window program `shooting_range` on the window host (dev-dependency, ADR 0022).
-window = ["view", "knorke-host/sdl"]
+window = ["sound", "knorke-host/audio"]
 
 [[example]]
 name = "shooting_range"

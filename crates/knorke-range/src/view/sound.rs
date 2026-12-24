@@ -1,0 +1,340 @@
+//! What dread ([`View::dread`](super::View::dread)) sounds like: wind around the walls, the hum
+//! of each lamp as brightly as it burns, a crackle when a loose contact closes, and a heart that
+//! beats faster the worse it gets.
+//!
+//! No files and no device: [`clips`] makes the sounds, [`Sound::hear`] gives the commands for a
+//! [`Mixer`](knorke_audio::Mixer) set up with [`CONFIG`]. Without dread nothing plays.
+
+use core::f32::consts::TAU;
+
+use knorke_audio::{Command, Config, Listener, Play, Room, SoundId, VoiceId};
+use knorke_math::{At, Vec2, Vec3, World2};
+use knorke_scene3d::Camera;
+use knorke_scene3d::particles::hash01;
+
+use super::dread::{LAMPS, Lamps};
+
+/// Samples a second of the [`clips`]; they are mono.
+pub const RATE: u32 = 48_000;
+
+/// How the mixer has to be set up: a yard needs sounds that reach further than in a dungeon.
+pub const CONFIG: Config = Config {
+    rate: RATE,
+    voices: 32,
+    buses: 1,
+    unit: 2.0,
+    rolloff: 0.39,
+    air: 0.25,
+    range: 24.0,
+    headphones: false,
+    sound_speed: 0.0,
+};
+
+const WIND: SoundId = SoundId(0);
+const HUM: SoundId = SoundId(1);
+const CRACKLE: SoundId = SoundId(2);
+const HEART: SoundId = SoundId(3);
+
+/// Voices: the hum and the crackle of lamp `i` are `i` and `i + LAMPS.len()`.
+const WIND_VOICE: VoiceId = VoiceId(100);
+const HEART_VOICE: VoiceId = VoiceId(101);
+
+/// Frames a gain takes to follow the picture.
+const FOLLOW: u32 = RATE / 40;
+/// From this brightness on a lamp counts as on.
+const ON: f32 = 0.4;
+/// Heartbeats a minute, calm and at full dread.
+const HEART_RATE: [f32; 2] = [60.0, 110.0];
+
+fn clip(seconds: f32, at: impl FnMut(f32) -> f32) -> Vec<f32> {
+    let samples = (seconds * RATE as f32) as usize;
+    (0..samples)
+        .map(|i| i as f32 / RATE as f32)
+        .map(at)
+        .collect()
+}
+
+/// The sounds, in the order of their ids.
+pub fn clips() -> [Vec<f32>; 4] {
+    [wind(), hum(), crackle(), heart()]
+}
+
+/// Noise through a narrow filter whose pitch goes up and down as gusts do. Everything repeats
+/// after the length of the clip, and the first time around only fills the filter: no seam.
+fn wind() -> Vec<f32> {
+    const SECONDS: usize = 12;
+    let around = SECONDS * RATE as usize;
+    let (mut low, mut band) = (0.0, 0.0);
+    let mut out = Vec::with_capacity(around);
+    for i in 0..2 * around {
+        let i = i % around;
+        let turn = TAU * i as f32 / around as f32;
+        let gust = 0.5 + 0.3 * (2.0 * turn).sin() + 0.2 * (5.0 * turn + 1.0).sin();
+        let noise = 2.0 * hash01(1, i as i64, 0) - 1.0;
+        // a state variable filter
+        let f = 2.0 * (TAU / 2.0 * (180.0 + 420.0 * gust) / RATE as f32).sin();
+        low += f * band;
+        band += f * (noise - low - 0.12 * band);
+        out.push((0.14 * low + 0.35 * band) * (0.25 + 0.75 * gust));
+    }
+    out.split_off(around)
+}
+
+/// The mains in a bad lamp: 100 Hz and what is above it. Whole waves only, so it has no seam.
+fn hum() -> Vec<f32> {
+    let above = [0.30, 0.22, 0.16, 0.10, 0.0, 0.07, 0.05, 0.0, 0.04, 0.03];
+    clip(1.0, |t| {
+        let waves = above.iter().zip(1u8..);
+        let tone: f32 = waves
+            .map(|(a, n)| a * (TAU * 100.0 * f32::from(n) * t).sin())
+            .sum();
+        tone * (0.9 + 0.1 * (TAU * 3.0 * t).sin())
+    })
+}
+
+/// Sparks: short bursts of noise, fewer and weaker towards the end.
+fn crackle() -> Vec<f32> {
+    let (mut spark, mut before) = (0.0, 0.0);
+    let mut i = 0;
+    clip(0.25, |t| {
+        i += 1;
+        if hash01(2, i, 0) < 0.004 {
+            spark = 1.0 - t / 0.25;
+        }
+        spark *= 0.985;
+        let noise = 2.0 * hash01(3, i, 0) - 1.0;
+        let sharp = 0.5 * (noise - before);
+        before = noise;
+        sharp * spark
+    })
+}
+
+/// Two thuds. Each falls in pitch and starts with a knock that small speakers can play too.
+fn heart() -> Vec<f32> {
+    let thud = |t: f32| {
+        if t < 0.0 {
+            return 0.0;
+        }
+        let wave = TAU * (48.0 * t + 1.4 * (1.0 - (-t * 30.0).exp()));
+        let rise = (t * 200.0).min(1.0);
+        rise * (-t * 16.0).exp() * (wave.sin() + 0.35 * (2.0 * wave).sin())
+    };
+    // faded, for the thuds never end quite
+    clip(0.5, |t| {
+        (0.6 * thud(t) + 0.4 * thud(t - 0.2)) * ((0.5 - t) * 20.0).min(1.0)
+    })
+}
+
+/// Where a place in the yard is for the mixer: seen from above, x east and y south.
+fn flat(v: Vec3) -> Vec2 {
+    Vec2::new(v.x, v.z)
+}
+
+/// What plays now.
+#[derive(Default)]
+pub struct Sound {
+    /// Whether the loops play.
+    on: bool,
+    /// How brightly each lamp burned.
+    burned: [f32; LAMPS.len()],
+    /// Part of the time to the next heartbeat that is over.
+    pulse: f32,
+    time: f64,
+}
+
+impl Sound {
+    /// Follows the picture: once a frame, with its [`View::dread`](super::View::dread), its
+    /// camera and its time in seconds.
+    pub fn hear(&mut self, dread: f32, camera: &Camera, time: f64, mut send: impl FnMut(Command)) {
+        let seconds = ((time - self.time) as f32).clamp(0.0, 0.1);
+        self.time = time;
+        let dread = dread.clamp(0.0, 1.0);
+        let hums = || (0..).map(VoiceId).take(LAMPS.len());
+        if dread <= 0.0 {
+            if self.on {
+                for voice in hums().chain([WIND_VOICE]) {
+                    send(Command::Stop {
+                        voice,
+                        fade: FOLLOW,
+                    });
+                }
+                *self = Self {
+                    time,
+                    ..Self::default()
+                };
+            }
+            return;
+        }
+        let (sin, cos) = camera.yaw.sin_cos();
+        send(Command::Listener(Listener {
+            at: At::new(flat(camera.position)),
+            forward: Vec2::new(sin, -cos),
+            right: Vec2::new(cos, sin),
+            room: Room::STONE,
+        }));
+        let place = |i: usize| -> At<World2, Vec2> { At::new(flat(LAMPS[i].0)) };
+        if !self.on {
+            self.on = true;
+            let silent = Play {
+                gain: 0.0,
+                looped: true,
+                priority: 200,
+                ..Play::default()
+            };
+            send(Command::Play {
+                voice: WIND_VOICE,
+                play: Play {
+                    sound: WIND,
+                    ..silent
+                },
+            });
+            for (i, voice) in hums().enumerate() {
+                send(Command::Play {
+                    voice,
+                    play: Play {
+                        sound: HUM,
+                        // no two alike
+                        pitch: [1.0, 0.98, 0.5, 0.505, 1.03][i],
+                        at: Some(place(i)),
+                        ..silent
+                    },
+                });
+            }
+        }
+        let gain = |voice, gain| Command::Gain {
+            voice,
+            gain,
+            fade: FOLLOW,
+        };
+        send(gain(WIND_VOICE, 0.8 * dread));
+        for (i, voice) in hums().enumerate() {
+            let burns = Lamps::burns(i, time);
+            send(gain(voice, 0.5 * dread * burns));
+            if self.burned[i] < ON && burns >= ON && LAMPS[i].4.fails() {
+                send(Command::Play {
+                    voice: VoiceId(voice.0 + LAMPS.len() as u32),
+                    play: Play {
+                        sound: CRACKLE,
+                        gain: 0.9 * dread,
+                        at: Some(place(i)),
+                        priority: 100,
+                        ..Play::default()
+                    },
+                });
+            }
+            self.burned[i] = burns;
+        }
+        let [calm, worst] = HEART_RATE;
+        self.pulse += seconds * (calm + (worst - calm) * dread) / 60.0;
+        if self.pulse >= 1.0 {
+            self.pulse -= 1.0;
+            send(Command::Play {
+                voice: HEART_VOICE,
+                play: Play {
+                    sound: HEART,
+                    gain: 0.5 * dread,
+                    priority: 150,
+                    ..Play::default()
+                },
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use knorke_audio::{Mixer, Pcm};
+
+    /// Plays `seconds` of dread at a place, 60 pictures a second; what is heard, left and right.
+    fn listen(
+        sound: &mut Sound,
+        mixer: &mut Mixer,
+        dread: f32,
+        camera: Camera,
+        seconds: u32,
+    ) -> Vec<f32> {
+        let clips = clips();
+        let pcm = clips.each_ref().map(|samples| Pcm {
+            samples,
+            rate: RATE,
+            stereo: false,
+        });
+        let frame = RATE as usize / 60 * 2;
+        let mut out = vec![0.0; frame * 60 * seconds as usize];
+        for part in out.chunks_exact_mut(frame) {
+            let time = sound.time + 1.0 / 60.0;
+            sound.hear(dread, &camera, time, |c| mixer.apply(c));
+            mixer.render(&pcm[..], part);
+        }
+        out
+    }
+
+    fn loud(samples: &[f32]) -> f32 {
+        (samples.iter().map(|s| s * s).sum::<f32>() / samples.len() as f32).sqrt()
+    }
+
+    #[test]
+    fn only_dread_is_heard_and_it_goes_again() {
+        let (mut sound, mut mixer) = (Sound::default(), Mixer::new(CONFIG));
+        let middle = Camera::default();
+        let quiet = listen(&mut sound, &mut mixer, 0.0, middle, 1);
+        assert!(quiet.iter().all(|&s| s == 0.0) && mixer.stats().voices == 0);
+        let dread = listen(&mut sound, &mut mixer, 1.0, middle, 4);
+        assert!(loud(&dread) > 0.01, "{}", loud(&dread));
+        assert!(dread.iter().all(|s| s.abs() < 0.95), "too loud");
+        listen(&mut sound, &mut mixer, 0.0, middle, 2);
+        assert_eq!(mixer.stats().voices, 0);
+        let after = listen(&mut sound, &mut mixer, 0.0, middle, 1);
+        assert!(loud(&after) < 1e-4);
+    }
+
+    #[test]
+    fn a_lamp_is_heard_from_where_it_is() {
+        // west of the red one in the east; heart and wind are the same in both ears
+        let position = LAMPS[2].0 + Vec3::new(-3.0, 0.0, 0.0);
+        let right_over_left = |yaw| {
+            let (mut sound, mut mixer) = (Sound::default(), Mixer::new(CONFIG));
+            let camera = Camera {
+                position,
+                yaw,
+                ..Camera::default()
+            };
+            let out = listen(&mut sound, &mut mixer, 1.0, camera, 4);
+            let ear = |e| loud(&out.iter().skip(e).step_by(2).copied().collect::<Vec<_>>());
+            ear(1) / ear(0)
+        };
+        let (north, south) = (right_over_left(0.0), right_over_left(TAU / 2.0));
+        assert!(north > 1.05 && south < 0.95, "{north} {south}");
+    }
+
+    #[test]
+    fn the_heart_beats_faster_the_worse_it_gets() {
+        let beats = |dread| {
+            let (mut sound, mut n) = (Sound::default(), 0);
+            for k in 0..60 * 60 {
+                let time = f64::from(k) / 60.0;
+                sound.hear(dread, &Camera::default(), time, |c| {
+                    n +=
+                        u32::from(matches!(c, Command::Play { voice, .. } if voice == HEART_VOICE));
+                });
+            }
+            n
+        };
+        assert!((83..=86).contains(&beats(0.5)), "{}", beats(0.5));
+        assert!((108..=111).contains(&beats(1.0)), "{}", beats(1.0));
+    }
+
+    #[test]
+    fn loops_have_no_seam_and_no_clip_is_too_loud() {
+        for (i, clip) in clips().iter().enumerate() {
+            let peak = clip.iter().fold(0.0, |a, s| f32::max(a, s.abs()));
+            assert!((0.2..=1.0).contains(&peak), "{i}: {peak}");
+            let most = clip
+                .windows(2)
+                .fold(0.0, |a, w| f32::max(a, (w[1] - w[0]).abs()));
+            let seam = (clip[0] - clip[clip.len() - 1]).abs();
+            assert!(seam <= most, "{i}: {seam} of {most}");
+        }
+    }
+}

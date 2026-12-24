@@ -296,4 +296,6 @@ Rückmeldung aus dem Spiel: Rock hängt an der Hand, Rock, Umhang und Haare zuck
 - **Zum Ausprobieren** in `stroll`: J (4 Sekunden Übergang), dazu O für die Taschenlampe. In `figure_pictures` die Wörter `dread` und `uneasy` (halb).
 - **Kosten** (RX 6700 XT, i7-12700F, 2026-12-24, Release, ein Lauf, 1920×1080 innen doppelt so groß, je 16 Bilder am Stück, Median aus 50 Runden, abwechselnd, CPU und GPU zusammen): Nacht mit Taschenlampe 10,5 → 14,4 ms (Vulkan) und 11,3 → 14,6 ms (D3D12). Das meiste davon sind die fünf Lampen.
 - **Nachweis:** `dread_darkens_the_yard_and_goes_again`, `a_loose_contact_never_flashes_fast`.
-- **Grenzen:** Kein Ton. Die Lampen haben kein Gehäuse, nur eine wirft Schatten. Alle Stärken nach Augenmaß.
+- **Geräusche** (Feature `sound`, `view/sound.rs`): Wind, das Brummen jeder Lampe, ein Knistern beim Wiederangehen und ein Herzschlag (60 bis 110 Schläge je Minute, je nach Regler). Das Brummen hängt an der Helligkeit der Lampe und kommt aus ihrer Richtung. Alle Klänge werden beim Start berechnet, es gibt keine Dateien. Bei `dread` = 0 läuft keine Stimme. Das Modul liefert nur Befehle für `knorke-audio`; das Gerät öffnet `stroll`, ohne Lautsprecher läuft es stumm weiter.
+- **Nachweis Ton:** vier Tests in `view/sound.rs` (still ohne Grusel, Richtung, Puls, keine Naht in den Schleifen).
+- **Grenzen:** Säulen und Wände dämpfen den Ton nicht. Lautstärken nach Messwerten, nicht nach Gehör. Die Lampen haben kein Gehäuse, nur eine wirft Schatten. Alle Stärken nach Augenmaß.

@@ -20,7 +20,7 @@
 //! | day and night | L | |
 //! | flashlight on and off | O | |
 //! | mist on and off | I | |
-//! | a frightening place, and back | J | |
+//! | a frightening place with its sounds, and back | J | |
 //! | cloak off and on | T | up |
 //! | up on its hands and down | H | |
 //! | a ball to press into the clothes: the mouse moves it | B | |
@@ -49,13 +49,13 @@ use std::sync::mpsc::{self, TryRecvError};
 
 use knorke_exec::Rayon;
 use knorke_figure::steer::{self, Steer};
-use knorke_host::{Host, HostConfig};
+use knorke_host::{Host, HostConfig, audio};
 use knorke_input::{Button, InputState, MouseButton, PadAxis, PadButton, Scancode};
 use knorke_math::Vec2;
 use knorke_range::play::{Play, Shot, Strike, Wish};
 use knorke_range::stroll;
-use knorke_range::view::THREADS;
-use knorke_range::view::{Dressed, View};
+use knorke_range::view::sound::{self, Sound};
+use knorke_range::view::{Dressed, THREADS, View};
 use knorke_range::{Sim, TICKS_PER_SECOND};
 use knorke_replay::Simulation;
 use knorke_runtime::FixedStep;
@@ -105,6 +105,17 @@ fn main() -> Result<(), String> {
         View::with_figure(host.gpu(), host.shader_packs().clone(), figure).map_err(shown)?;
     view.set_stations(playing::signs()?);
     host.capture_mouse(true).map_err(shown)?;
+    let clips = sound::clips().map(|samples| audio::Clip {
+        samples,
+        rate: sound::RATE,
+        stereo: false,
+    });
+    // without speakers it is a silent game, not none
+    let speakers = host
+        .open_audio(sound::CONFIG, clips.into())
+        .map_err(|e| eprintln!("{}", shown(e)))
+        .ok();
+    let mut sound = Sound::default();
 
     let pool = Rayon::with_threads(THREADS).map_err(|e| e.to_string())?;
     let yard = Sim::new();
@@ -271,6 +282,13 @@ fn main() -> Result<(), String> {
         }
         playing::show(&mut view, &mut steer, &sim, &before, step.alpha(), seconds);
         let now = next.0 as f32 - 1.0 + step.alpha();
+        if let Some((speakers, led)) = speakers.as_ref().zip(view.led) {
+            let time = f64::from(now) / TICKS_PER_SECOND as f64;
+            sound.hear(view.dread, &led.camera, time, |c| {
+                // a full inbox means the device stalls: a sound lost is better than waiting
+                let _ = speakers.send(c);
+            });
+        }
         if let Some(target) = frame.target() {
             view.draw_into(&pool, frame.commands(), target, &yard.world, &player, now)
                 .map_err(shown)?;

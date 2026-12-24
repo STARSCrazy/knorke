@@ -9,16 +9,23 @@ use knorke_scene3d::{PointLight, Scene3d};
 
 /// How a lamp burns.
 #[derive(Clone, Copy)]
-enum Burns {
+pub(super) enum Burns {
     /// Mostly; now and then its contact is loose.
     Failing,
     /// Swells and fades like an alarm.
     Alarm,
 }
 
+impl Burns {
+    #[cfg(feature = "sound")]
+    pub(super) fn fails(self) -> bool {
+        matches!(self, Self::Failing)
+    }
+}
+
 /// Lamps before the pillars: where, colour, strength, reach and how each burns. The first one
 /// casts shadows: each that does costs a map.
-const LAMPS: [(Vec3, u32, f32, f32, Burns); 5] = [
+pub(super) const LAMPS: [(Vec3, u32, f32, f32, Burns); 5] = [
     (
         Vec3::new(1.5, 4.2, -21.9),
         0xd8_f0_dc,
@@ -87,16 +94,20 @@ impl Lamps {
         }))
     }
 
-    fn lamp(i: usize, dread: f32, time: f64) -> PointLight {
-        let (pos, color, strength, radius, burns) = LAMPS[i];
-        let now = match burns {
+    /// How much of its light lamp `i` gives at `time`.
+    pub(super) fn burns(i: usize, time: f64) -> f32 {
+        match LAMPS[i].4 {
             Burns::Failing => loose(time, 10 * i as u32),
             Burns::Alarm => 0.55 + 0.45 * (time as f32 * 1.7 + i as f32).sin(),
-        };
+        }
+    }
+
+    fn lamp(i: usize, dread: f32, time: f64) -> PointLight {
+        let (pos, color, strength, radius, _) = LAMPS[i];
         PointLight {
             pos,
             color: Srgba8::from_rgb_u32(color),
-            strength: strength * dread * now,
+            strength: strength * dread * Self::burns(i, time),
             radius,
             flicker: 0.0,
             seed: 0,

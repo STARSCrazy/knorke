@@ -40,6 +40,8 @@ use crate::{
 mod dread;
 mod guard;
 mod play;
+#[cfg(feature = "sound")]
+pub mod sound;
 
 use knorke_figure::body;
 use knorke_figure::model::Model;
