@@ -66,9 +66,9 @@ pub use renderer::stream::{
 };
 #[cfg(feature = "gpu")]
 pub use renderer::{
-    DEPTH_FORMAT, Frame3d, Options3d, RENDER3D_INVALID_TARGET, RENDER3D_NOT_PREPARED,
-    RENDER3D_POSE, RENDER3D_PROBE_SIZE, RENDER3D_STALE_GRID, Renderer3d, SHADER_PACKS,
-    SHADOW_FORMAT, Stats3d,
+    DEPTH_FORMAT, Frame3d, Options3d, RENDER3D_HAIR, RENDER3D_INVALID_TARGET,
+    RENDER3D_NOT_PREPARED, RENDER3D_POSE, RENDER3D_PROBE_SIZE, RENDER3D_STALE_GRID, Renderer3d,
+    SHADER_PACKS, SHADOW_FORMAT, Stats3d,
 };
 pub use sea::SeaUniform;
 pub use shadow::{

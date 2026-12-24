@@ -13,6 +13,7 @@ use knorke_types::{Handle, Slots};
 use crate::backdrop::Backdrops;
 use crate::grid::GridMap;
 use crate::grid_mesh::GridMesh;
+use crate::hair::Hairs;
 use crate::light::Lights;
 use crate::mesh::{Mesh, MeshDraw};
 use crate::particles::{Emitters, Particle};
@@ -51,6 +52,8 @@ pub struct Scene3d {
     pub grids: Slots<SceneGrid>,
     /// Triangle meshes with cached normals.
     pub meshes: Slots<Mesh>,
+    /// Single hairs for hairstyles near the eye ([`MeshDraw::hairs`]).
+    pub hairs: Slots<Hairs>,
     /// Backdrops and the legacy sky (texture ids checked against `textures`).
     pub backdrops: Backdrops,
     /// Persistent particle emitters, drawn by [`DrawItem::Emitters`].

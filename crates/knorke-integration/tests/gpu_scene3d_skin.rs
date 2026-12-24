@@ -17,8 +17,8 @@ use knorke_math::{Quat, Srgba8};
 use knorke_render::camera::View;
 use knorke_render::texture::Texture;
 use knorke_render::{Camera, DrawItem, DrawList, Mesh, MeshDraw, Scene3d, Vec3, Vertex};
-use knorke_render3d::{Frame3d, Options3d, RENDER3D_POSE, Renderer3d};
-use knorke_scene3d::{JointMotion, Skin};
+use knorke_render3d::{Frame3d, Options3d, RENDER3D_HAIR, RENDER3D_POSE, Renderer3d};
+use knorke_scene3d::{HairLook, HairPoint, HairShow, Hairs, JointMotion, Skin};
 
 use common::render3d::{draw, hdr_target};
 
@@ -206,6 +206,79 @@ fn vertex_normals_shade_round() {
         assert!(even.iter().all(|s| s.abs_diff(flat[0]) <= 1), "{even:?}");
         let round = shades(Mesh::new(&face).with_vertex_normals(face.iter().map(tilted).collect()));
         assert!(round.is_sorted_by(|a, b| a > b), "{round:?}");
+    });
+    println!("backends: {runs:?}");
+}
+
+#[test]
+fn single_hairs_go_where_the_cards_go() {
+    let runs = on_each_backend(|gpu, packs| {
+        let target = hdr_target(gpu, W, H);
+        let ahead = Vec3::new(0.0, 0.0, 1.0);
+        let mut scene = Scene3d::new();
+        let (mut list, how) = build(&mut scene);
+        let card = board(Vec3::new(-0.5, 1.0, 0.0), Vec3::new(0.5, 2.0, 0.0));
+        let body = Mesh::new(&card)
+            .with_vertex_normals(vec![ahead; 6])
+            .with_skin(Skin::new(vec![[0; 4]; 6], vec![[1.0, 0.0, 0.0, 0.0]; 6]));
+        let body = scene.meshes.insert(body);
+        // one hair down the middle of the card's first triangle's long side, 2 cm before it
+        let hair = |triangle| {
+            let points = [0.05, 0.35, 0.65, 0.95].map(|s| HairPoint {
+                triangle,
+                shares: [0.0, s],
+                out: 0.02,
+                side: 0.0,
+            });
+            let look = HairLook {
+                width: 0.0005,
+                light: 1.0,
+            };
+            Hairs::new(4, points.to_vec(), vec![look])
+        };
+        let hairs = [0, 2].map(|t| scene.hairs.insert(hair(t)));
+        let green = Texture::from_rgba(1, 1, &[0, 255, 0, 255]).unwrap();
+        let green = scene.textures.add(green);
+        let posed = scene.meshes.insert(Mesh::posed(body));
+        let place = |scene: &mut Scene3d, x| {
+            let there = motion(turn(0.0), Vec3::default(), Vec3::new(x, 0.0, 0.0));
+            scene.meshes.get_mut(posed).unwrap().set_pose([there]);
+        };
+        place(&mut scene, 0.0);
+        let show = |hairs, share| MeshDraw {
+            hairs: Some(HairShow {
+                hairs,
+                texture: green,
+                share,
+            }),
+            ..how
+        };
+        let mut r3 = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+        // columns with green in them
+        let mut see = |scene: &Scene3d, list: &DrawList| {
+            let picture = draw(gpu, &mut r3, &frame(scene, list), &target);
+            let pixels = picture.chunks(4).enumerate();
+            let green = pixels.filter(|(_, p)| p[1] > 40 && p[1] / 2 > p[0]);
+            let x: Vec<_> = green.map(|(i, _)| i % W).collect();
+            (x.len(), x.iter().sum::<usize>() / x.len().max(1))
+        };
+        list.push(DrawItem::Mesh(posed, show(hairs[0], 1.0)));
+        let (count, middle) = see(&scene, &list);
+        assert!((20..200).contains(&count), "{count} pixels of a hair");
+        place(&mut scene, 0.6);
+        let (moved, right) = see(&scene, &list);
+        assert!(moved.abs_diff(count) < 20, "{moved} for {count}");
+        assert!(right > middle + 15, "{middle} to {right}");
+        // the same once more without a new pose
+        assert_eq!(see(&scene, &list), (moved, right));
+
+        list.clear();
+        list.push(DrawItem::Mesh(posed, show(hairs[0], 0.0)));
+        assert_eq!(see(&scene, &list).0, 0, "none asked for");
+        list.clear();
+        list.push(DrawItem::Mesh(posed, show(hairs[1], 1.0)));
+        let wrong = r3.prepare(&frame(&scene, &list), target.texture_ref());
+        assert_eq!(wrong.expect_err("no such triangle").code, RENDER3D_HAIR);
     });
     println!("backends: {runs:?}");
 }

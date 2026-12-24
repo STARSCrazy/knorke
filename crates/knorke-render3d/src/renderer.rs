@@ -37,6 +37,7 @@
 use std::hash::{Hash, Hasher};
 
 mod ambient;
+mod hair;
 mod lens;
 mod mirror;
 mod mist;
@@ -79,6 +80,7 @@ use knorke_scene3d::sprite::{SPRITE_BILLBOARD, SPRITE_NO_SHADOW, Sprite};
 use knorke_scene3d::view::View;
 use knorke_types::{BitSet, Diagnostic, DiagnosticCode, Handle, HandleMap, Revision, StableHasher};
 
+pub use hair::RENDER3D_HAIR;
 pub use skin::RENDER3D_POSE;
 
 use crate::backdrop::{BackLayer, back_layers};
@@ -124,43 +126,44 @@ const PARTICLES: ProgramIndex = 5;
 /// `MESH_CULL` and `MESH` for meshes with a normal per vertex (C13).
 const SMOOTH_CULL: ProgramIndex = 6;
 const SMOOTH: ProgramIndex = 7;
+const HAIR: ProgramIndex = 8;
 /// Transparent programs: `+ 2` with back faces culled, `+ 1` additive (see [`blended`]).
-const BLEND_QUADS: ProgramIndex = 8;
-const BLEND_MESH: ProgramIndex = 12;
+const BLEND_QUADS: ProgramIndex = 9;
+const BLEND_MESH: ProgramIndex = 13;
 /// `+ 1` additive.
-const BLEND_PARTICLES: ProgramIndex = 16;
+const BLEND_PARTICLES: ProgramIndex = 17;
 /// Into the sun shadow map: grid quads (chunks, shadow-only quads, sprite casters), meshes.
-const SHADOW_QUADS: ProgramIndex = 18;
-const SHADOW_MESH: ProgramIndex = 19;
+const SHADOW_QUADS: ProgramIndex = 19;
+const SHADOW_MESH: ProgramIndex = 20;
 /// Clears one row of the cube atlas.
-const SHADOW_CLEAR: ProgramIndex = 20;
-/// `program + NORMALS`: the opaque programs `GRID..=SMOOTH` with the second target the
+const SHADOW_CLEAR: ProgramIndex = 21;
+/// `program + NORMALS`: the opaque programs `GRID..=HAIR` with the second target the
 /// outlines read (3D-3 C6).
-const NORMALS: ProgramIndex = 21;
+const NORMALS: ProgramIndex = 22;
 /// The look pass: palette, dither and outlines into the host's target.
-const LOOK: ProgramIndex = 29;
+const LOOK: ProgramIndex = 31;
 /// Ambient occlusion (C10): what each pixel is open to, then its shade over the picture.
-const OCCLUSION: ProgramIndex = 30;
-const SHADE: ProgramIndex = 31;
+const OCCLUSION: ProgramIndex = 32;
+const SHADE: ProgramIndex = 33;
 /// Mist: walked through the light, then laid over the picture.
-const MIST: ProgramIndex = 32;
-const MIST_LAY: ProgramIndex = 33;
+const MIST: ProgramIndex = 34;
+const MIST_LAY: ProgramIndex = 35;
 /// The lens: how bright the picture is, then the picture through it.
-const METER: ProgramIndex = 34;
-const LENS: ProgramIndex = 35;
+const METER: ProgramIndex = 36;
+const LENS: ProgramIndex = 37;
 /// The picture the next frame's smooth surfaces mirror.
-const MIRROR: ProgramIndex = 36;
+const MIRROR: ProgramIndex = 38;
 /// The scene's stains over the opaque picture.
-const STAIN: ProgramIndex = 37;
+const STAIN: ProgramIndex = 39;
 /// Sea and sky: the waves' tiles, the foam's pattern, what shows through the water, the surface,
 /// sun and clouds.
-const SEA_WAVES: ProgramIndex = 38;
-const SEA_FOAM: ProgramIndex = 39;
-const SEA_GROUND: ProgramIndex = 40;
-const SEA: ProgramIndex = 41;
-const SKY: ProgramIndex = 42;
+const SEA_WAVES: ProgramIndex = 40;
+const SEA_FOAM: ProgramIndex = 41;
+const SEA_GROUND: ProgramIndex = 42;
+const SEA: ProgramIndex = 43;
+const SKY: ProgramIndex = 44;
 /// The water between an eye under it and what stands there.
-const SEA_UNDER: ProgramIndex = 43;
+const SEA_UNDER: ProgramIndex = 45;
 
 /// Format of the second target of the opaque programs with outlines: face normal and view depth
 /// in full floats, as the CPU's G-buffer compares them.
@@ -274,6 +277,11 @@ const SCENE_PROGRAMS: [ProgramDesc; NORMALS] = [
         cull: Cull::None,
         depth: DEPTH,
         ..ProgramDesc::new("scene3d_smooth.vert", "scene3d_smooth.frag", Blend::Opaque)
+    },
+    ProgramDesc {
+        cull: Cull::None,
+        depth: DEPTH,
+        ..ProgramDesc::new("scene3d_hair.vert", "scene3d_smooth.frag", Blend::Opaque)
     },
     blended("scene3d_grid.vert", "scene3d_blend.frag", false, false),
     blended("scene3d_grid.vert", "scene3d_blend.frag", false, true),
@@ -790,6 +798,13 @@ enum Draw {
         /// A normal per vertex.
         smooth: bool,
     },
+    /// Single hairs on a posed mesh.
+    Hairs {
+        mesh: Handle<Mesh>,
+        vertices: u32,
+        /// points of a hair (bits), unused, light, texture id (bits), wet as `Mesh`
+        params: GridParams,
+    },
     /// A transparent draw: one quad or mesh, or a run of particles of one mode.
     Blend {
         program: ProgramIndex,
@@ -962,6 +977,7 @@ pub struct Renderer3d<'d> {
     meshes: HandleMap<Mesh, GpuMesh<'d>>,
     /// The posed meshes' bodies and joints, from the first one on.
     skins: Option<skin::Skins<'d>>,
+    hair: Option<hair::Hair<'d>>,
     #[cfg(feature = "virtual-geometry")]
     streams: HandleMap<Mesh, stream::Stream<'d>>,
     #[cfg(feature = "virtual-geometry")]
@@ -991,6 +1007,8 @@ pub struct Renderer3d<'d> {
     /// Fragment uniform of every colour program: fog, grade, sky gradient and tint.
     look: LookUniform,
     draws: Vec<Draw>,
+    /// Single hairs, drawn after all other opaque things.
+    hair_draws: Vec<Draw>,
     uploads: Vec<Upload>,
     stale: BitSet,
     quad_scratch: Vec<GridQuad>,
@@ -1110,6 +1128,7 @@ impl<'d> Renderer3d<'d> {
             grids: HandleMap::new(),
             meshes: HandleMap::new(),
             skins: None,
+            hair: None,
             #[cfg(feature = "virtual-geometry")]
             streams: HandleMap::new(),
             #[cfg(feature = "virtual-geometry")]
@@ -1139,6 +1158,7 @@ impl<'d> Renderer3d<'d> {
             light: NO_LIGHT,
             look: [[0.0; 4]; 8],
             draws: Vec::new(),
+            hair_draws: Vec::new(),
             uploads: Vec::new(),
             stale: BitSet::default(),
             quad_scratch: Vec::new(),
@@ -1241,6 +1261,7 @@ impl<'d> Renderer3d<'d> {
             o.active = false;
         }
         self.draws.clear();
+        self.hair_draws.clear();
         self.uploads.clear();
         self.sprite_quads.clear();
         self.particle_list.clear();
@@ -1422,6 +1443,9 @@ impl<'d> Renderer3d<'d> {
         self.meshes.retain_live(|h| scene.meshes.contains(h));
         if let Some(skins) = &mut self.skins {
             skins.retain(scene);
+        }
+        if let Some(hair) = &mut self.hair {
+            hair.retain(scene);
         }
         #[cfg(feature = "virtual-geometry")]
         {
@@ -1628,22 +1652,30 @@ impl<'d> Renderer3d<'d> {
                             self.active_streams.push(handle);
                             stream.prepare(self.frozen.as_ref().unwrap_or(&frame.view))?;
                         }
+                        let wet = (d.wet.to, d.wet.much.clamp(0.0, 1.0));
                         self.draws.push(Draw::Mesh {
                             mesh: handle,
                             vertices,
-                            params: [
-                                du,
-                                dv,
-                                d.light,
-                                params[3],
-                                d.wet.to,
-                                d.wet.much.clamp(0.0, 1.0),
-                                0.0,
-                                0.0,
-                            ],
+                            params: [du, dv, d.light, params[3], wet.0, wet.1, 0.0, 0.0],
                             cull: d.cull,
                             smooth: body.vertex_normals().is_some(),
                         });
+                        let of = d.hairs.and_then(|h| Some((h, scene.hairs.get(h.hairs)?)));
+                        if let (Some((h, hairs)), Some(_)) = (of, posed)
+                            && scene.textures.get(h.texture).is_some()
+                        {
+                            let cards = (mesh.revision(), body.triangle_count());
+                            let vertices = self.write_hair(handle, cards, h, hairs, &frame.view)?;
+                            if vertices > 0 {
+                                let per = f32::from_bits(hairs.per() as u32);
+                                let texture = f32::from_bits(h.texture as u32);
+                                self.hair_draws.push(Draw::Hairs {
+                                    mesh: handle,
+                                    vertices,
+                                    params: [per, 0.0, d.light, texture, wet.0, wet.1, 0.0, 0.0],
+                                });
+                            }
+                        }
                         if casting && d.cast {
                             #[cfg(feature = "virtual-geometry")]
                             if let Some(s) = self
@@ -1881,7 +1913,7 @@ impl<'d> Renderer3d<'d> {
     /// The counters of [`Stats3d`] over the frame's finished draws.
     fn count_draws(&mut self) {
         let s = &mut self.stats;
-        s.draws = self.draws.len() as u32;
+        s.draws = (self.draws.len() + self.hair_draws.len()) as u32;
         s.shadow_draws = self
             .cube_jobs
             .iter()
@@ -1893,11 +1925,13 @@ impl<'d> Renderer3d<'d> {
             let maps = 1 + u32::from(self.sun_near.is_some());
             s.shadow_draws += maps * self.shadow_draws.len() as u32;
         }
-        for d in &self.draws {
+        for d in self.draws.iter().chain(&self.hair_draws) {
             s.vertices += match *d {
                 #[cfg(feature = "virtual-geometry")]
                 Draw::Mesh { mesh, .. } if self.streams.get(mesh).is_some() => 0,
-                Draw::Grid { vertices, .. } | Draw::Mesh { vertices, .. } => vertices,
+                Draw::Grid { vertices, .. }
+                | Draw::Mesh { vertices, .. }
+                | Draw::Hairs { vertices, .. } => vertices,
                 Draw::Blend { vertices, .. } => {
                     s.transparent += 1;
                     vertices
@@ -2644,6 +2678,9 @@ impl<'d> Renderer3d<'d> {
             if let Some(skins) = &mut self.skins {
                 skins.upload(&mut copy)?;
             }
+            if let Some(hair) = &mut self.hair {
+                hair.upload(&mut copy)?;
+            }
             if self.casters_pending {
                 self.casters.upload(&mut copy)?;
                 self.casters_pending = false;
@@ -2663,6 +2700,9 @@ impl<'d> Renderer3d<'d> {
         }
         if let Some(skins) = &mut self.skins {
             skins.run(cmd, &self.meshes)?;
+        }
+        if let Some(hair) = &mut self.hair {
+            hair.run(cmd, &self.meshes)?;
         }
         #[cfg(feature = "virtual-geometry")]
         let pyramid = self.pyramid.as_deref().filter(|p| p.split > 0);
@@ -2870,6 +2910,14 @@ impl<'d> Renderer3d<'d> {
                 Draw::Sprites { quads, ref params } => {
                     (QUADS, self.sprites.buffer()?, quads * 6, &params[..])
                 }
+                Draw::Hairs {
+                    mesh,
+                    vertices,
+                    ref params,
+                } => {
+                    let hair = self.hair.as_ref().ok_or_else(|| not_prepared("hair"))?;
+                    (HAIR, hair.points(mesh)?, vertices, &params[..])
+                }
                 Draw::Backdrop { .. } | Draw::Particles { .. } | Draw::Blend { .. } => {
                     return Ok(());
                 }
@@ -3018,6 +3066,7 @@ impl<'d> Renderer3d<'d> {
                     )?;
             }
         }
+        let n = if self.outlines { 2 } else { 1 };
         {
             let targets = [
                 ColorTarget::new(
@@ -3037,13 +3086,15 @@ impl<'d> Renderer3d<'d> {
                     },
                 ),
             ];
-            let n = if self.outlines { 2 } else { 1 };
             let mut pass = cmd.render_pass_with_depth(
                 &targets[..n],
                 DepthTarget {
                     texture: depth.texture_ref(),
                     clear: (start == 0).then_some(0.0),
-                    store: split < self.draws.len() || after || self.lens.is_some(),
+                    store: split < self.draws.len()
+                        || after
+                        || self.lens.is_some()
+                        || !self.hair_draws.is_empty(),
                 },
             )?;
             for d in &self.draws[start..split] {
@@ -3055,6 +3106,21 @@ impl<'d> Renderer3d<'d> {
         }
         if let Some(uniform) = &self.ambient {
             self.record_ambient(cmd, picture, uniform)?;
+        }
+        if !self.hair_draws.is_empty() {
+            // after ambient occlusion, which would take a thousand hairs for as many creases
+            let targets = [picture, surface.unwrap_or(picture)];
+            let mut pass = cmd.render_pass_with_depth(
+                &targets.map(|t| ColorTarget::new(t, Load::Load))[..n],
+                DepthTarget {
+                    texture: depth.texture_ref(),
+                    clear: None,
+                    store: true,
+                },
+            )?;
+            for d in &self.hair_draws {
+                draw(&mut pass, d)?;
+            }
         }
         if let Some(mirror) = &self.mirror {
             self.record_mirror(cmd, picture, mirror)?;

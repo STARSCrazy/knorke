@@ -22,6 +22,7 @@ pub mod blend;
 pub mod camera;
 pub mod grid;
 pub mod grid_mesh;
+pub mod hair;
 pub mod light;
 pub mod look;
 pub mod mesh;
@@ -39,6 +40,7 @@ pub use backdrop::{Backdrop, Backdrops, Layer};
 pub use camera::{Camera, NearFade};
 pub use grid::{Cell, DoorMode, GridHit, GridMap, Part, Quad, Span, Wall};
 pub use grid_mesh::GridMesh;
+pub use hair::{Comb, HairLook, HairPoint, HairShow, Hairs};
 pub use light::{
     Cone, ConeShape, Lights, MAX_CONE, MAX_LIGHTS, PointLight, Sun, SunBox, color_scaled, falloff,
     flickered_strength, frame_color, light_basis, light_point, noise, pick_lights, point_base,

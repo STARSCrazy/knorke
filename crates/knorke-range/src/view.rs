@@ -316,6 +316,8 @@ const CLOTH_REACH: f32 = 12.0;
 const NEAR: f32 = 2.5;
 /// Beyond this a guard's face stays stiff; head and eyes still turn.
 const FACE_REACH: f32 = 8.0;
+/// Up to the first distance all single hairs show, from the second on none.
+const HAIR_REACH: [f32; 2] = [2.5, 5.0];
 
 /// Planks with a frame around them.
 fn planks() -> Texture {
@@ -536,6 +538,8 @@ pub struct View<'d> {
     pub wind: Vec3,
     /// Loose pieces of clothing the guards go without: bit 0 is the first one of the model.
     pub laid_off: u32,
+    /// How many of their single hairs guards near the eye show, 0 to 1; they cost time.
+    pub hairs: f32,
     /// What the guards wear under their clothes.
     pub bra: body::Bra,
     /// A ball that presses the clothes of guard 0 to its skin where the way from the first place
@@ -675,6 +679,7 @@ impl<'d> View<'d> {
             dread: 0.0,
             wind: Vec3::default(),
             laid_off: 0,
+            hairs: 1.0,
             bra: body::Bra::default(),
             poke: None,
             led: None,
@@ -1269,7 +1274,8 @@ impl<'d> View<'d> {
             }
             // Bright for a moment when hit.
             let light = if since(g.hit) < 5.0 { 3.0 } else { 1.0 };
-            let how = (moment.stiff, light, self.laid_off);
+            let near = ((HAIR_REACH[1] - away) / (HAIR_REACH[1] - HAIR_REACH[0])).clamp(0.0, 1.0);
+            let how = (moment.stiff, light, self.laid_off, near * self.hairs);
             (self.worn.figure).draw(actor, how, &mut self.scene, &mut self.list);
         }
         let glowing = |position, size, color: u32, alpha, texture| {

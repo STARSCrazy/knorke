@@ -331,6 +331,7 @@ impl RendererCore {
             alpha,
             blend,
             wet: _,
+            hairs: _,
         } = *d;
         if !self.frame_open {
             return;

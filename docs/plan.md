@@ -756,7 +756,8 @@ Zwei Modelle, beide brauchen dieselben Grundlagen:
 | Tauchen mit Unterwasser-Ansicht, Brecher werfen um, Haare und Stoff schweben im Wasser, Sprühnebel | erledigt 2026-12-24 (Auftrag Manuel) | [3D-5 Badestrand](3d/3d-5-shooter.md#badestrand-2026-12-24), [3D-3 C23](3d/3d-3-gpu-licht.md) |
 | Luftblasen, Atem, Kamera durch die Wasserlinie, Kraft der Wellen nach Messungen | erledigt 2026-12-24 (Auftrag Manuel) | [3D-5 Badestrand](3d/3d-5-shooter.md#badestrand-2026-12-24) |
 | Kraulen, Stoß der Wellenfront | offen (2026-12-24) | Grenzen des Schwimmens |
-| Einzelhaare nah an der Kamera, sonst Haarflächen | geplant (Auftrag Manuel 2026-12-24; wartet auf Format und Probedatei vom Figureneditor) | Jeder Haarpunkt hängt an einem Dreieck der Haarflächen, die `scene3d_skin.comp` schon verformt. Eigene Datei neben der GLB. Anzahl erst messen, Probe mit 20.000 Haaren zu 8 Punkten. |
+| Einzelhaare nah an der Kamera, sonst Haarflächen | erledigt 2026-12-25 (Auftrag Manuel) | Knorke legt sie selbst über jede Frisur ([3D-3 C25](3d/3d-3-gpu-licht.md#c25-einzelhaare)) |
+| Einzelhaare aus einer Datei des Figureneditors | geplant (Auftrag Manuel 2026-12-24; wartet auf Format und Probedatei) | Aufnahme über `Hairs::new` steht bereit, es fehlt der Leser |
 | Haarrichtung aus der Modell-Datei | offen (Hinweis vom Figureneditor, 2026-12-24) | Der Export liefert je Punkt `_STRAND` (Einheitsvektor längs der Strähne, Modellraum in Ruhe, Vorzeichen beliebig). Bei fünf Frisuren laufen die Strähnen nicht längs v, beim welligen Bob liegt `strands_of` laut Editor im Median 71 Grad daneben. Vorschlag: `_STRAND` nehmen, wenn vorhanden, sonst wie bisher |
 | Weicher Schatten der Taschenlampe | offen (2026-12-24) | Neun Messpunkte reichen für Haare nicht. Möglich: auf runden Netzen mitteln wie `RoundSunShadow`. |
 | Feine Oberflächen für Haut und Stoff | offen (Vorschlag 2026-12-23) | Normal-Maps, danach Haut, durch die Licht scheint; siehe 17.20 A16 |

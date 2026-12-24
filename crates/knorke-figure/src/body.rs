@@ -9,7 +9,11 @@ use knorke_animation::{
     Tumble, Wobble, Xform,
 };
 use knorke_math::{Vec3, det};
-use knorke_scene3d::{DrawItem, DrawList, JointMotion, Mesh, MeshDraw, Scene3d, Skin, Vertex, Wet};
+use knorke_scene3d::textures::Finish;
+use knorke_scene3d::{
+    Comb, DrawItem, DrawList, HairShow, Hairs, JointMotion, Mesh, MeshDraw, Scene3d, Skin, Texture,
+    Vertex, Wet,
+};
 use knorke_types::{Diagnostic, Handle, Parallel, Seed};
 
 use crate::model::{Model, ModelPart};
@@ -71,6 +75,8 @@ struct Part {
     texture: i32,
     /// Drawn only in place of a face that moves (true) or as one (false); `None`: always.
     stiff: Option<bool>,
+    /// Single hairs for close by, and the texture of their colour.
+    hairs: Option<(Handle<Hairs>, i32)>,
 }
 
 enum Shape {
@@ -211,6 +217,39 @@ pub struct Figure {
     scratch: Vec<Xform>,
 }
 
+/// The colour of `hairs` from root to tip: that of the opaque texels of the `cards` below them.
+fn dye(hairs: &Hairs, cards: &Mesh, texture: &Texture) -> Texture {
+    const STEPS: usize = 16;
+    let mut sums = [[0.0f32; 4]; STEPS];
+    let per = hairs.per();
+    for (i, p) in hairs.points().iter().enumerate() {
+        let t = 3 * p.triangle as usize;
+        let [a, b, c] = [0, 1, 2].map(|k| &cards.vertices()[t + k]);
+        let at = |a: f32, b: f32, c: f32| a + (b - a) * p.shares[0] + (c - a) * p.shares[1];
+        let [r, g, b, alpha] = texture.sample(at(a.u, b.u, c.u), at(a.v, b.v, c.v));
+        if alpha >= 128 {
+            let sum = &mut sums[i % per * (STEPS - 1) / (per - 1)];
+            for (s, x) in sum
+                .iter_mut()
+                .zip([f32::from(r), f32::from(g), f32::from(b), 1.0])
+            {
+                *s += x;
+            }
+        }
+    }
+    let mut last = [128.0; 3];
+    let texels = sums.iter().flat_map(|&[r, g, b, n]| {
+        if n > 0.0 {
+            last = [r / n, g / n, b / n];
+        }
+        let [r, g, b] = last.map(|x| x.round() as u8);
+        [r, g, b, 255]
+    });
+    let texels: Vec<u8> = texels.collect();
+    let texture = Texture::from_rgba(1, STEPS, &texels).expect("texture size");
+    texture.smoothed()
+}
+
 impl ModelPart {
     /// Splits off the triangles whose points change their form, and one row around them that
     /// both keep, so that no gap shows between the two.
@@ -336,6 +375,7 @@ impl Figure {
         let mut parts = Vec::with_capacity(model.parts.len());
         for p in model.parts {
             let mut shapes = Vec::new();
+            let mut hairs = None;
             if p.loose.is_none() && !p.forms.is_empty() && !p.normals.is_empty() {
                 let (body, face) = p.split();
                 if !body.is_empty() {
@@ -370,6 +410,14 @@ impl Figure {
                         body = body.with_strands(p.strands);
                     }
                 }
+                if p.surface.is_some_and(|s| s.finish == Finish::Hair) {
+                    let single = Hairs::combed(&body, &p.texture, Comb::default(), Seed(1));
+                    if !single.looks().is_empty() {
+                        let colour = scene.textures.add(dye(&single, &body, &p.texture));
+                        scene.textures.set_surface(colour, p.surface);
+                        hairs = Some((scene.hairs.insert(single), colour));
+                    }
+                }
                 shapes.push((Shape::Body(scene.meshes.insert(body)), None));
             }
             let texture = scene.textures.add(p.texture);
@@ -382,6 +430,7 @@ impl Figure {
                 shape,
                 texture,
                 stiff,
+                hairs,
             };
             parts.extend(shapes.into_iter().map(part));
         }
@@ -595,11 +644,12 @@ impl Figure {
     }
 
     /// Adds `actor` in the pose last taken to `list`: `light` times as bright, without the loose
-    /// pieces of clothing whose bit is set in `laid_off`; `stiff` as in its [`Moment`].
+    /// pieces of clothing whose bit is set in `laid_off`; `stiff` as in its [`Moment`]. `near`,
+    /// from 0 to 1, is how much of its single hairs shows.
     pub fn draw(
         &self,
         actor: &Actor,
-        (stiff, light, laid_off): (bool, f32, u32),
+        (stiff, light, laid_off, near): (bool, f32, u32, f32),
         scene: &mut Scene3d,
         list: &mut DrawList,
     ) {
@@ -621,6 +671,11 @@ impl Figure {
             // cloth shows its lining
             let draw = MeshDraw {
                 wet: actor.wet,
+                hairs: part.hairs.map(|(hairs, texture)| HairShow {
+                    hairs,
+                    texture,
+                    share: near,
+                }),
                 ..MeshDraw::new(part.texture, light, !cloth)
             };
             list.push(DrawItem::Mesh(handle, draw));

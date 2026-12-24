@@ -9,7 +9,7 @@
 //!
 //! With `night`, `dread` (`uneasy`: half of it) or `flashlight` among the words the usual pictures are taken in that light, with
 //! `clear` without mist, with `plain` without a lens, with `dull` without reflections of what moves,
-//! with `same` with the same light everywhere, with `haunted` the corner of the playground frightens
+//! with `cards` without single hairs, with `open` without ambient occlusion, with `same` with the same light everywhere, with `haunted` the corner of the playground frightens
 //! who comes there.
 //!
 //! `film [n] [from]` gives every frame, or every `n`th from tick `from` on, of a walk through
@@ -94,11 +94,13 @@ enum Motion {
 /// Speed of the air in [`Motion::Wind`].
 const WIND: Vec3 = Vec3::new(3.5, 0.0, 2.0);
 
-const SHOTS: [Shot; 18] = [
+const SHOTS: [Shot; 20] = [
     ("idle_front", Motion::Idle, 1.0, 0.0, 2.6, 0.95),
     ("idle_side", Motion::Idle, 1.0, 90.0, 2.6, 0.95),
     ("idle_back", Motion::Idle, 1.0, 180.0, 2.6, 0.95),
     ("idle_face", Motion::Idle, 1.0, 20.0, 0.8, 1.62),
+    ("idle_hair", Motion::Idle, 1.0, 100.0, 0.5, 1.62),
+    ("idle_nape", Motion::Idle, 1.0, 170.0, 0.7, 1.55),
     ("head_front", Motion::Idle, 1.0, 0.0, 0.42, 1.68),
     ("head_side", Motion::Idle, 1.0, 65.0, 0.42, 1.68),
     ("head_shade", Motion::Idle, 1.0, -50.0, 0.42, 1.68),
@@ -154,6 +156,8 @@ fn main() -> Result<(), String> {
     };
     let (clear, plain) = (word("clear"), word("plain"));
     let (dull, same) = (word("dull"), word("same"));
+    let open = word("open");
+    let hairs = if word("cards") { 0.0 } else { 1.0 };
     let haunted = word("haunted");
     let is_outfit = |n: &String| dress::Outfit::named(n).is_some();
     let outfit = names
@@ -248,7 +252,8 @@ fn main() -> Result<(), String> {
         (view.night, view.flashlight) = (night, flashlight);
         view.dread = dread;
         view.mist = view.mist.filter(|_| !clear);
-        (view.reflections, view.places) = (!dull, !same);
+        (view.reflections, view.places, view.hairs) = (!dull, !same, hairs);
+        view.ambient_occlusion = view.ambient_occlusion.filter(|_| !open);
         if plain {
             (view.exposure, view.focus) = (None, false);
         }
@@ -298,7 +303,8 @@ fn main() -> Result<(), String> {
         (view.night, view.flashlight) = (night, flashlight);
         view.dread = dread;
         view.mist = view.mist.filter(|_| !clear);
-        (view.reflections, view.places) = (!dull, !same);
+        (view.reflections, view.places, view.hairs) = (!dull, !same, hairs);
+        view.ambient_occlusion = view.ambient_occlusion.filter(|_| !open);
         if plain {
             (view.exposure, view.focus) = (None, false);
         }

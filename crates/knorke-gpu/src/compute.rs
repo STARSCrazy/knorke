@@ -33,13 +33,14 @@ impl<'d> Storage<'d> {
             ),
         )
     }
-    /// A table a compute pass writes whole and graphics programs read.
+    /// A table a compute pass writes whole; graphics programs and later compute passes read it.
     pub fn computed(gpu: Gpu<'d>, bytes: u32) -> Result<Self, Diagnostic> {
         Self::new(
             gpu,
             bytes,
             SDL_GPUBufferUsageFlags(
                 SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE.0
+                    | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ.0
                     | SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ.0,
             ),
         )

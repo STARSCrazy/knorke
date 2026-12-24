@@ -613,3 +613,16 @@ Stand 2026-12-24.
 - **Spritzer** (`knorke_scene3d::Burst`): Tropfen, die auf einmal hochfliegen und zurückfallen. Wo jeder ist, folgt allein aus der Zeit. `Burst::spray` gibt dazu den feinen Sprühnebel für ein Bild mit vielen kleinen Tropfen.
 - **Test:** `wet_cloth_is_darker_as_far_up_as_it_is_wet` (Vulkan und D3D12), `a_burst_goes_up_and_comes_down_where_it_started`.
 - **Grenzen:** Nässe ist eine Höhe in der Welt. Hebt die Figur ein nasses Bein darüber, sieht es oben trocken aus. Der CPU-Renderer zeigt keine Nässe.
+
+### C25 Einzelhaare
+
+Stand 2026-12-25. Auftrag Manuel: nah an der Kamera sollen einzelne Haare zu sehen sein statt flacher Haarflächen.
+
+- **Idee:** Die Haarflächen bleiben. Darüber liegen einzelne Haare (`knorke_scene3d::Hairs`), deren Punkte an Dreiecken der Haarflächen hängen (`HairPoint`: Dreieck, zwei Anteile, Abstand nach außen und zur Seite). Sie gehen mit, wohin die Flächen gehen, und brauchen keine eigene Physik.
+- **Woher:** `Hairs::combed` legt sie beim Laden selbst über jede Frisur mit Strähnenrichtung (`Mesh::with_strands`): 20 000 Haare zu 12 Punkten, nur wo das Bild der Fläche nicht durchsichtig ist. `Hairs::new` nimmt fertige Haare, etwa aus einer Datei des Figureneditors. Die Farbe kommt aus dem Bild der Haarflächen, von der Wurzel zur Spitze.
+- **Zeichnen:** `MeshDraw::hairs`. `scene3d_hair.comp` setzt die Punkte auf die verformten Flächen, `scene3d_hair.vert` macht daraus Bänder zur Kamera. Kein Haar ist schmaler als ein Pixel; dafür zeichnet der Renderer nur so viele, dass die Deckung gleich bleibt. Die Reihenfolge ist zufällig, also ist jeder Anfang der Liste eine dünnere ganze Frisur.
+- **Nach den Eckenschatten:** Sie halten sonst jedes Haar für eine Kante und machen die Frisur dunkel und fleckig.
+- **Schießstand:** bis 2,5 m alle, bis 5 m auslaufend (`HAIR_REACH`); ab etwa 4 m ist kein Unterschied zu sehen. `View::hairs` = 0 schaltet sie ab.
+- **Kosten** (RX 6700 XT, i7-12700F, Windows 11, Vulkan, 2026-12-25, Release, 1600×1600, `figure_pictures`, je vier Läufe im Wechsel, nebenher lief anderes; jeweils der schnellste Median): Kopf aus 0,8 m 28,1 ms ohne und 30,4 ms mit Haaren, aus 0,5 m 31,2 und 37,2 ms. Die Läufe streuten stark (bis 67 ms), die Zahlen sind also nur ein Anhalt. Das Verteilen beim Laden dauert 0,11 bis 0,13 s je Frisur.
+- **Tests:** `hair.rs` (von der Wurzel zur Spitze, Ende am Rand des Bildes), `gpu_scene3d_skin.rs` auf Vulkan und D3D12 (Haare gehen mit den Flächen, falsches Dreieck: `knorke.render3d.mesh.hair`).
+- **Grenzen:** Schatten werfen nur die Haarflächen. Haare haben keine Eckenschatten, tiefer liegende sind nur etwas dunkler. Spuren (`Stain`) färben sie nicht. Nur bei Figuren mit Haltung (`Mesh::posed`), nur im GPU-Renderer. Gesehen nur mit einer Frisur. Die Datei des Figureneditors wird noch nicht gelesen, ihr Format steht noch nicht fest.

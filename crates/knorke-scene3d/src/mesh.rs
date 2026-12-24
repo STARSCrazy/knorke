@@ -13,6 +13,7 @@ use knorke_math::{Quat, Vec3, Vec3Ext, det};
 use knorke_types::{Handle, Revision};
 
 use crate::blend::BLEND_NONE;
+use crate::hair::HairShow;
 use crate::sprite::Vertex;
 
 /// Face normal of one triangle. Clockwise on screen when seen from the front, matching the grid
@@ -324,6 +325,8 @@ pub struct MeshDraw {
     /// Darker and shinier where it is wet; the GPU renderer's alone, on opaque meshes with a
     /// normal per vertex.
     pub wet: Wet,
+    /// Single hairs over the cards of a [`Mesh::posed`].
+    pub hairs: Option<HairShow>,
 }
 
 /// How wet a mesh is ([`MeshDraw::wet`]); by default dry.
@@ -347,6 +350,7 @@ impl MeshDraw {
             alpha: 1.0,
             blend: BLEND_NONE,
             wet: Wet::default(),
+            hairs: None,
         }
     }
 }
