@@ -26,7 +26,9 @@ use knorke_types::{
 
 use crate::stroll::{self, Act, GRAVITY, Ground, RADIUS, REACH, STEP, Stroller, heading};
 use crate::{DT, slide, walls};
-pub use level::{BLOWER, DROP, HEAT, LASER, LIFT, PLATE, PLATES, POOL, SIGNS, SPRINGBOARD, ZONES};
+pub use level::{
+    BLOWER, DROP, HAUNTED, HEAT, LASER, LIFT, PLATE, PLATES, POOL, SIGNS, SPRINGBOARD, ZONES,
+};
 use level::{Body, FERRY, FIGURE, Fixed, LOOSE, Level, phys, seen};
 
 /// What a body is made of.

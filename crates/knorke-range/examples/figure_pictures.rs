@@ -9,7 +9,8 @@
 //!
 //! With `night`, `dread` (`uneasy`: half of it) or `flashlight` among the words the usual pictures are taken in that light, with
 //! `clear` without mist, with `plain` without a lens, with `dull` without reflections of what moves,
-//! with `same` with the same light everywhere.
+//! with `same` with the same light everywhere, with `haunted` the corner of the playground frightens
+//! who comes there.
 //!
 //! `film [n] [from]` gives every frame, or every `n`th from tick `from` on, of a walk through
 //! the yard instead, 60 a second, as `film_0001.png`: walking, running, a jump, ducking,
@@ -54,10 +55,10 @@ use knorke_gpu::test_support::{half_to_f32, read_texture, texture, vulkan_device
 use knorke_gpu::{CommandBuffer, Gpu, LiveCounter, Texture};
 use knorke_math::{Vec2, Vec3, det, linear_to_srgb};
 use knorke_range::arena;
-use knorke_range::play::{Play, Shot as Thrown, Strike, Wish as PlayWish};
+use knorke_range::play::{HAUNTED, Play, Shot as Thrown, Strike, Wish as PlayWish};
 use knorke_range::stroll::{CRATES, Stroll, Wish};
 use knorke_range::view::THREADS;
-use knorke_range::view::{View, crate_block};
+use knorke_range::view::{Haunts, View, crate_block};
 use knorke_range::{EYE, Player, Sim};
 use knorke_replay::Simulation;
 use knorke_types::{Diagnostic, Tick};
@@ -149,6 +150,7 @@ fn main() -> Result<(), String> {
     };
     let (clear, plain) = (word("clear"), word("plain"));
     let (dull, same) = (word("dull"), word("same"));
+    let haunted = word("haunted");
     let is_outfit = |n: &String| dress::Outfit::named(n).is_some();
     let outfit = names
         .first()
@@ -248,7 +250,8 @@ fn main() -> Result<(), String> {
         }
         let start = [all[2], all[3], all[4], all[5]];
         let counts = [all[0] as u32, all[1] as u32];
-        return play_film(gpu, view, steer, folder, counts, start, script);
+        let haunts = haunted.then(|| Haunts::new(vec![(HAUNTED, 1.0)]));
+        return play_film(gpu, view, (steer, haunts), folder, counts, start, script);
     }
     let mut series: Vec<(Model, Vec<(String, Shot)>)> = Vec::new();
     if !shots.is_empty() {
@@ -507,7 +510,7 @@ fn film<'d>(
 fn play_film<'d>(
     gpu: Gpu<'d>,
     mut view: View<'d>,
-    mut steer: Steer,
+    (mut steer, mut haunts): (Steer, Option<Haunts>),
     folder: &Path,
     [n, nth]: [u32; 2],
     [x, y, z, yaw]: [f32; 4],
@@ -575,6 +578,10 @@ fn play_film<'d>(
         play.step(Tick(u64::from(t)), &[w]);
         spent[0] += start.elapsed().as_secs_f32();
         let start = Instant::now();
+        if let Some(haunts) = &mut haunts {
+            let at = play.figure.pos;
+            view.dread = haunts.follow(Vec2::new(at.x, at.z), 1.0 / 60.0);
+        }
         playing::show(&mut view, &mut steer, &play, &before, 1.0, 1.0 / 60.0);
         spent[1] += start.elapsed().as_secs_f32();
         let mut cmd = CommandBuffer::acquire(gpu.device()).map_err(|d| d.message)?;

@@ -43,6 +43,7 @@ mod play;
 #[cfg(feature = "sound")]
 pub mod sound;
 
+pub use dread::Haunts;
 use knorke_figure::body;
 use knorke_figure::model::Model;
 pub use knorke_figure::steer::Led;

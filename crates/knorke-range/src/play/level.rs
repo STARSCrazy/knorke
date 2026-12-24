@@ -1,7 +1,7 @@
 //! What stands in the playground. Places are in the world of the yard (y up); [`phys`] turns
 //! them into those of `knorke-physics` (z up).
 
-use knorke_math::{At, GridFrame3, Quat, Vec3, det};
+use knorke_math::{Aabb2, At, GridFrame3, Quat, Vec2, Vec3, det};
 use knorke_physics::liquid::{Liquid, Material, Options};
 use knorke_physics::{
     Axis3, BodyDesc, BodyHandle, CupShape, CupWater, D3, JointDesc, JointHandle, Shape3, Spring,
@@ -48,13 +48,18 @@ pub const ZONES: [(Vec3, f32, f32); 2] = [
     (Vec3::new(18.0, 0.3, -2.5), 1.4, 1300.0),
     (Vec3::new(14.0, 0.3, -4.0), 1.6, 210.0),
 ];
+/// The haunted corner, as (x, z): between the pillars and the wall in the south.
+pub const HAUNTED: Aabb2 = Aabb2 {
+    min: Vec2::new(-22.0, 17.5),
+    max: Vec2::new(-3.0, HALF),
+};
 /// The laser: where it starts; it shines along +x.
 pub const LASER: Vec3 = Vec3::new(12.2, 0.45, 1.5);
 /// Kelvin of the yard, at which ice melts and at which a charge goes off.
 pub const HEAT: [f32; 3] = [293.0, 273.15, 480.0];
 
 /// A station and what to do there: where its sign stands, the way that looks, and the text.
-pub const SIGNS: [(Vec3, f32, &str); 11] = [
+pub const SIGNS: [(Vec3, f32, &str); 12] = [
     (
         Vec3::new(-9.2, 0.0, 11.4),
         0.5,
@@ -105,6 +110,11 @@ pub const SIGNS: [(Vec3, f32, &str); 11] = [
         Vec3::new(-5.4, 0.0, -14.4),
         0.2,
         "Dominosteine\nStups den ersten an",
+    ),
+    (
+        Vec3::new(-6.5, 0.0, 17.0),
+        core::f32::consts::PI,
+        "Gruselecke\nLauf hinein, wenn du dich traust",
     ),
 ];
 

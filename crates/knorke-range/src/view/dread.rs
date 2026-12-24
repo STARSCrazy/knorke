@@ -2,10 +2,44 @@
 //! light but failing lamps on the pillars, mist in patches that drift, pale colours, dark
 //! corners and grain.
 
-use knorke_math::{Srgba8, Vec3};
+use knorke_math::{Aabb2, Srgba8, Vec2, Vec3};
 use knorke_render3d::{Film, Mist, Options3d};
 use knorke_scene3d::light::noise;
 use knorke_scene3d::{PointLight, Scene3d};
+
+/// Places that frighten who comes there. Gives [`View::dread`](super::View::dread), which grows
+/// and goes slowly: at the edge of a place nothing jumps.
+#[derive(Clone, Debug, Default)]
+pub struct Haunts {
+    /// The places as (x, z) and the dread in each; where they overlap the worst counts.
+    pub places: Vec<(Aabb2, f32)>,
+    /// The whole yard, as if a place of 1 covered it.
+    pub everywhere: bool,
+    now: f32,
+}
+
+impl Haunts {
+    /// Seconds from no dread to all of it, and back.
+    pub const SECONDS: f32 = 4.0;
+
+    /// No dread yet.
+    pub fn new(places: Vec<(Aabb2, f32)>) -> Self {
+        Self {
+            places,
+            ..Self::default()
+        }
+    }
+
+    /// The dread now, `seconds` after the last call, with the figure at `at` (x, z).
+    pub fn follow(&mut self, at: Vec2, seconds: f32) -> f32 {
+        let here = self.places.iter().filter(|(area, _)| area.contains(at));
+        let all = if self.everywhere { 1.0 } else { 0.0 };
+        let aim = here.fold(all, |worst, &(_, dread)| f32::max(worst, dread));
+        let step = seconds / Self::SECONDS;
+        self.now += (aim - self.now).clamp(-step, step);
+        self.now
+    }
+}
 
 /// How a lamp burns.
 #[derive(Clone, Copy)]
@@ -184,6 +218,43 @@ pub(super) fn darken(dread: f32, options: &mut Options3d, scene: &mut Scene3d) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_haunted_place_frightens_slowly_and_lets_go() {
+        let area = |x: f32| Aabb2 {
+            min: Vec2::new(x, 0.0),
+            max: Vec2::new(x + 10.0, 10.0),
+        };
+        let mut haunts = Haunts::new(vec![(area(0.0), 1.0), (area(5.0), 0.5)]);
+        let mut stay = |x: f32, everywhere: bool| {
+            haunts.everywhere = everywhere;
+            let before = haunts.follow(Vec2::new(x, 5.0), 0.0);
+            let mut last = before;
+            for _ in 0..60 * 5 {
+                let now = haunts.follow(Vec2::new(x, 5.0), 1.0 / 60.0);
+                assert!((now - last).abs() < 0.005, "{last} {now}");
+                last = now;
+            }
+            last
+        };
+        assert_eq!(stay(-1.0, false), 0.0);
+        // where two overlap, the worst
+        assert_eq!(stay(7.0, false), 1.0);
+        assert_eq!(stay(12.0, false), 0.5);
+        assert_eq!(stay(-1.0, true), 1.0);
+        assert_eq!(stay(-1.0, false), 0.0);
+    }
+
+    #[test]
+    fn the_haunted_corner_has_a_lamp_and_is_not_where_one_starts() {
+        let haunted = crate::play::HAUNTED;
+        let start = crate::play::Play::new().figure.pos;
+        assert!(!haunted.contains(Vec2::new(start.x, start.z)));
+        assert!(
+            (LAMPS.iter()).any(|(at, ..)| haunted.contains(Vec2::new(at.x, at.z))),
+            "no lamp"
+        );
+    }
 
     #[test]
     fn a_loose_contact_never_flashes_fast() {

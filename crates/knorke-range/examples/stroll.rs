@@ -20,7 +20,7 @@
 //! | day and night | L | |
 //! | flashlight on and off | O | |
 //! | mist on and off | I | |
-//! | a frightening place with its sounds, and back | J | |
+//! | the whole yard as frightening as its haunted corner, and back | J | |
 //! | cloak off and on | T | up |
 //! | up on its hands and down | H | |
 //! | a ball to press into the clothes: the mouse moves it | B | |
@@ -52,10 +52,10 @@ use knorke_figure::steer::{self, Steer};
 use knorke_host::{Host, HostConfig, audio};
 use knorke_input::{Button, InputState, MouseButton, PadAxis, PadButton, Scancode};
 use knorke_math::Vec2;
-use knorke_range::play::{Play, Shot, Strike, Wish};
+use knorke_range::play::{HAUNTED, Play, Shot, Strike, Wish};
 use knorke_range::stroll;
 use knorke_range::view::sound::{self, Sound};
-use knorke_range::view::{Dressed, THREADS, View};
+use knorke_range::view::{Dressed, Haunts, THREADS, View};
 use knorke_range::{Sim, TICKS_PER_SECOND};
 use knorke_replay::Simulation;
 use knorke_runtime::FixedStep;
@@ -64,8 +64,6 @@ use load::shown;
 
 /// Radians per pixel of mouse movement, and a second at the end of the stick.
 const LOOK: [f32; 2] = [0.0022, 2.8];
-/// Seconds until the place is frightening, or is no more.
-const DREAD: f32 = 4.0;
 /// A stick this near its middle is let go.
 const IDLE: f32 = 0.2;
 /// What it says when asked to, in turn.
@@ -139,7 +137,7 @@ fn main() -> Result<(), String> {
     });
     let mut wardrobe: VecDeque<(Dressed, Steer)> = VecDeque::new();
     let mut change = false;
-    let mut dread = false;
+    let mut haunts = Haunts::new(vec![(HAUNTED, 1.0)]);
     let (mut line, mut gesture) = (0, 0);
     loop {
         let mut frame = host.begin_frame().map_err(shown)?;
@@ -173,7 +171,7 @@ fn main() -> Result<(), String> {
                 view.laid_off ^= load::CLOAK;
             }
             view.night ^= input.pressed(Button::Key(Scancode::L));
-            dread ^= input.pressed(Button::Key(Scancode::J));
+            haunts.everywhere ^= input.pressed(Button::Key(Scancode::J));
             view.flashlight ^= input.pressed(Button::Key(Scancode::O));
             if input.pressed(Button::Key(Scancode::I)) {
                 view.mist = view.mist.is_none().then_some(View::MIST);
@@ -260,8 +258,8 @@ fn main() -> Result<(), String> {
             next = next.next();
             input.end_tick();
         }
-        let step_to = seconds / if dread { DREAD } else { -DREAD };
-        view.dread = (view.dread + step_to).clamp(0.0, 1.0);
+        let at = sim.figure.pos;
+        view.dread = haunts.follow(Vec2::new(at.x, at.z), seconds);
         if change {
             // each new one once, then what hangs in the wardrobe, around in a ring
             let next = match ready.try_recv() {
