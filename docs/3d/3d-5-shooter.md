@@ -263,4 +263,14 @@ Rückmeldung aus dem Spiel: Rock hängt an der Hand, Rock, Umhang und Haare zuck
 - **Schatten im Nahblick:** Ist ein Kopf näher als 1,5 m, wird der feine Schattenbereich 2,5-mal feiner.
 - **Kosten:** kein Unterschied außerhalb der Schwankung. CPU und GPU je Bild in der Mitte 33,2, 33,1 und 30,2 ms vorher, 40,9, 31,9 und 33,1 ms jetzt (abwechselnd, nur die Shader getauscht, 1600 × 1600, i7-12700F, RX 6700 XT, Rechner nebenher belastet).
 - **Nachweis:** `an_eye_has_a_spark`, `hair_shines_across_the_strands_of_its_vertices`, `soft_cutouts_cover_pixels_by_alpha`, `a_thing_before_the_eye_shades_no_wall` (alle vier mit den alten Shadern rot), `strands_run_along_v_and_bend_evenly`, `brows_take_a_dark_shade_of_the_hair`. Bilder: `figure_pictures … head_front head_side head_shade eyes`.
-- **Grenzen:** Stärken nach Augenmaß. Am Rand der Wangen sind einzelne Dreiecke der Abdunkelung zu ahnen. Über 2560 × 1440 bleiben Haarränder hart.
+- **Grenzen:** Stärken nach Augenmaß. Über 2560 × 1440 bleiben Haarränder hart.
+
+### Nacht, Taschenlampe, glatte Abdunkelung (2026-12-24)
+
+- **Abdunkelung auf runden Netzen:** Sie nahm die Richtung der Fläche vom einzelnen Dreieck, an Wangen und Schultern sah man deshalb Ecken. Jetzt misst sie über 15 % des Umkreises (`Along`, `kRound` in `scene3d_ambient_occlusion.frag.hlsl`). Jede Seite zählt nur, wenn sie zur selben Fläche gehört. Kanten und Ecken von Räumen bleiben scharf.
+- **Nacht:** Mond und Himmel sind gut doppelt so hell wie vorher, die Figur war kaum zu sehen.
+- **Taschenlampe:** Der Kegel traf die Bildmitte erst in 10 m und ging an einem nahen Gesicht vorbei. Jetzt dreht er sich zum nächsten Kopf (`torch_light`). Ist ein Kopf näher als 1,5 m, ist der Schattenrand 8 statt 30 mm breit, sonst sieht man jede Strähne mehrfach.
+- **Tasten in `stroll`:** L Tag und Nacht, O Taschenlampe. `figure_pictures` nimmt `night` und `flashlight`.
+- **Kosten der Abdunkelung:** kein Unterschied außerhalb der Schwankung. CPU und GPU je Bild in der Mitte 32,5, 34,2 und 35,3 ms vorher, 33,2, 33,6 und 38,3 ms jetzt (abwechselnd, nur die Shader getauscht, 1600 × 1600, i7-12700F, RX 6700 XT, Rechner nebenher belastet).
+- **Nachweis:** `a_round_thing_shows_no_sides_in_its_shade` (Sprung an der Kante 6 Stufen vorher, 2 jetzt), `the_flashlight_finds_a_face_near_by`; beide ohne die Änderung rot.
+- **Grenzen:** Der Lampenschatten hat weiter nur neun Messpunkte, feine Strähnen werfen harte Schatten.

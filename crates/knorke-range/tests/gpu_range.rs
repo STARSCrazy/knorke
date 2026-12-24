@@ -7,8 +7,8 @@
 #![cfg(feature = "view")]
 
 use knorke_animation::{Binding, Clip, Fabric, Form, Joint, Key, Mood, Track, Xform};
-use knorke_figure::FIGURE;
 use knorke_figure::model::{Loose, Model, ModelPart};
+use knorke_figure::{FIGURE, motions};
 use knorke_gpu::sys::gpu::{
     SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
 };
@@ -476,8 +476,6 @@ fn a_flag_on_the_post_blows_in_the_wind() {
     println!("backends: {runs:?}");
 }
 
-/// Held, the yard keeps the detail of the place it was picked from: seen from elsewhere the
-/// picture is another one, let go the usual one again.
 /// At night the flashlight brightens what lies ahead and nothing beside it; by day everything is
 /// as before the night.
 #[test]
@@ -504,7 +502,7 @@ fn the_flashlight_shines_ahead_at_night() {
         let (n, sum) = changed(&day, &night);
         assert!(n > W * H / 2 && sum > 0, "the night is darker: {n}, {sum}");
         let (n, sum) = changed(&lamp, &night);
-        assert!(n > W * H / 50 && sum > 0, "the lamp shines: {n}, {sum}");
+        assert!(n > W * H / 60 && sum > 0, "the lamp shines: {n}, {sum}");
         // The lamp also picks finer detail for the yard's shadows, so single pixels may differ.
         let sides = |p: &[u8]| -> Vec<u8> {
             let px = p.as_chunks::<4>().0.iter().enumerate();
@@ -528,6 +526,43 @@ fn the_flashlight_shines_ahead_at_night() {
     println!("backends: {runs:?}");
 }
 
+/// Held straight ahead the flashlight would miss a face an arm's length away: it turns towards it.
+#[test]
+fn the_flashlight_finds_a_face_near_by() {
+    on_each_backend(|gpu, packs| {
+        let api = format!("{:?}", packs.format().unwrap());
+        let target = texture(
+            gpu,
+            (W as u32, H as u32),
+            SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
+            SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
+            None,
+        );
+        let puppet = motions::mannequin()
+            .and_then(|m| Model::from_mesh(&m))
+            .expect("puppet");
+        let mut sim = Sim::new();
+        sim.world.player.yaw = 0.0;
+        sim.world.guards[0].pos = sim.world.player.pos + Vec2::new(0.0, -0.7);
+        let mut view = View::with_figure(gpu, packs.clone(), puppet).expect("view");
+        view.night = true;
+        let mut middle = |flashlight| {
+            view.flashlight = flashlight;
+            let mut last = Vec::new();
+            for t in 1..3 {
+                let name = format!("range_near_{flashlight}_{api}");
+                last = picture(gpu, &mut view, &target, &sim, t as f32, &name);
+            }
+            assert!(view.head(0).is_some());
+            last[4 * (H / 2 * W + W / 2 - W / 32)]
+        };
+        let (dark, lit) = (middle(false), middle(true));
+        assert!(lit > dark + 60, "{dark} without, {lit} with the lamp");
+    });
+}
+
+/// Held, the yard keeps the detail of the place it was picked from: seen from elsewhere the
+/// picture is another one, let go the usual one again.
 #[test]
 fn held_detail_stays_with_the_place_it_was_picked_from() {
     let runs = on_each_backend(|gpu, packs| {

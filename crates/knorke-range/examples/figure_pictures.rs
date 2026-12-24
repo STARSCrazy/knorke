@@ -7,6 +7,8 @@
 //! `crouch-walk`, or of the guard's own file: then there are four pictures of each in place of the usual ones.
 //! The name of a usual picture, as `idle_face`, gives only that one.
 //!
+//! With `night` or `flashlight` among the words the usual pictures are taken in that light.
+//!
 //! `film [n] [from]` gives every frame, or every `n`th from tick `from` on, of a walk through
 //! the yard instead, 60 a second, as `film_0001.png`: walking, running, a jump, ducking,
 //! climbing, a jump down, a blast and shoves from behind.
@@ -129,6 +131,11 @@ fn main() -> Result<(), String> {
         return Err("usage: <asset folder> <folder> [rock|umhang]".into());
     };
     let mut names: Vec<String> = args.collect();
+    let mut word = |w: &str| {
+        let at = names.iter().position(|n| n == w);
+        at.map(|i| names.remove(i)).is_some()
+    };
+    let (night, flashlight) = (word("night"), word("flashlight"));
     let is_outfit = |n: &String| dress::Outfit::named(n).is_some();
     let outfit = names
         .first()
@@ -251,6 +258,7 @@ fn main() -> Result<(), String> {
     let target = target(gpu, PICTURE);
     for (figure, shots) in series {
         let mut view = View::with_figure(gpu, packs.clone(), figure).map_err(|d| d.message)?;
+        (view.night, view.flashlight) = (night, flashlight);
         for (name, (_, motion, seconds, around, distance, height)) in shots {
             view.wind = if motion == Motion::Wind {
                 WIND

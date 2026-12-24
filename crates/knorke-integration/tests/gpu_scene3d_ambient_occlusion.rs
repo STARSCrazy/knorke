@@ -525,3 +525,56 @@ fn a_thing_before_the_eye_shades_no_wall() {
         assert!(shot(true) == shot(false));
     });
 }
+
+/// A cheek beside hair: the shade on a round post out of flat sides, a board close before it, has no step from side to
+/// side.
+#[test]
+fn a_round_thing_shows_no_sides_in_its_shade() {
+    on_each_backend(|gpu, packs| {
+        let (w, h) = (4 * W, 4 * H);
+        let mut scene = Scene3d::new();
+        scene.lights.ambient = (Srgba8::WHITE, 1.0);
+        let white = Texture::from_rgba(1, 1, &[255; 4]).unwrap();
+        let white = scene.textures.add(white);
+        let up = Vec3::new(0.0, 4.0, 0.0);
+        let rim = |k: i32| {
+            let (sin, cos) = det::sin_cos((k as f32 * 20.0).to_radians());
+            Vec3::new(sin, -2.0, cos - 1.7)
+        };
+        let mut faces = vec![(Vec3::new(0.05, -2.0, -0.66), Vec3::new(2.0, 0.0, 0.0))];
+        faces.extend((-5..5).map(|k| (rim(k), rim(k + 1) - rim(k))));
+        let mut list = DrawList::new();
+        for (at, along) in faces {
+            let mesh = quad(&mut scene, at, along, up);
+            list.push(DrawItem::Mesh(mesh, MeshDraw::new(white, 1.0, false)));
+        }
+        let target = hdr_target(gpu, w, h);
+        let frame = Frame3d {
+            scene: &scene,
+            list: &list,
+            view: View::new(&Camera::default(), w, h, 0.0),
+            time: 0.0,
+            options: Options3d {
+                ambient_occlusion: Some(AmbientOcclusion {
+                    radius: 0.8,
+                    strength: 1.0,
+                }),
+                ..Options3d::default()
+            },
+            palette: None,
+        };
+        let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+        let picture = draw(gpu, &mut r, &frame, &target);
+        // the means of the 4 x 4 blocks to the left of the board, across the edge between two sides in the middle
+        let mean = |x: usize| {
+            let block = (0..16).map(|k| u32::from(picture[4 * ((h / 2 + k / 4) * w + x + k % 4)]));
+            block.sum::<u32>() as f32 / 16.0
+        };
+        let row: Vec<f32> = (0..5).map(|k| mean(w / 2 - 8 + 4 * k)).collect();
+        assert!(row[4] < 250.0, "the board shades the post: {row:?}");
+        assert!(
+            row.windows(2).all(|w| (w[0] - w[1]).abs() < 4.0),
+            "no step at the edge: {row:?}"
+        );
+    });
+}

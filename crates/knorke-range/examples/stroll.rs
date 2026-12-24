@@ -16,6 +16,8 @@
 //! | a shove from behind | F | left shoulder |
 //! | wind on and off | V | Y |
 //! | gravity of the moon and back | M | left stick |
+//! | day and night | L | |
+//! | flashlight on and off | O | |
 //! | cloak off and on | T | up |
 //! | up on its hands and down | H | |
 //! | a ball to press into the clothes: the mouse moves it | B | |
@@ -153,6 +155,8 @@ fn main() -> Result<(), String> {
             if tapped(Scancode::T, PadButton::DpadUp) {
                 view.laid_off ^= load::CLOAK;
             }
+            view.night ^= input.pressed(Button::Key(Scancode::L));
+            view.flashlight ^= input.pressed(Button::Key(Scancode::O));
             if input.pressed(Button::Key(Scancode::U)) {
                 view.bra = view.bra.next();
                 eprintln!("{:?}", view.bra);

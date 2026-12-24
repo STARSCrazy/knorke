@@ -732,7 +732,7 @@ impl<'d> View<'d> {
     /// The sun, or the moon, and the plain ambient light particles take.
     fn sky_light(night: bool) -> (Sun, (Srgba8, f32)) {
         let (color, strength, ambient) = if night {
-            (0x9a_b4_ff, 0.05, 0.02)
+            (0x9a_b4_ff, 0.14, 0.04)
         } else {
             (0xff_ec_c9, 1.15, 0.35)
         };
@@ -747,8 +747,9 @@ impl<'d> View<'d> {
         (sun, (Srgba8::WHITE, ambient))
     }
 
-    /// The flashlight, held low on the right, so its shadows show beside what casts them.
-    fn torch_light(view: &Projection, on: bool) -> PointLight {
+    /// The flashlight, held low on the right, so its shadows show beside what casts them. Its cone meets the middle
+    /// of the picture `1 / turned` metres away.
+    fn torch_light(view: &Projection, on: bool, turned: f32) -> PointLight {
         PointLight {
             pos: view.eye + view.right * 0.22 - view.up * 0.2,
             color: Srgba8::from_rgb_u32(0xff_f2_d8),
@@ -758,8 +759,7 @@ impl<'d> View<'d> {
             seed: 0,
             shadows: true,
             cone: Some(Cone {
-                // meets the middle of the picture some 10 m away
-                dir: view.forward - view.right * 0.022 + view.up * 0.02,
+                dir: view.forward + (view.up * 0.2 - view.right * 0.22) * turned,
                 inner: 9.0,
                 outer: 24.0,
             }),
@@ -853,7 +853,10 @@ impl<'d> View<'d> {
 
         // On a face that fills the picture the shadow of a strand is finer than anywhere else.
         let heads = self.guards.iter().filter_map(|p| p.head);
-        let close = heads.into_iter().any(|h| (h - view.eye).length() < 1.5);
+        let nearest = heads
+            .map(|h| (h - view.eye).length())
+            .fold(f32::MAX, det::min);
+        let close = nearest < 1.5;
         let mut options = Options3d {
             background: Srgba8::from_rgb_u32(if self.night { NIGHT_SKY } else { SKY }),
             texture_lod: true,
@@ -864,7 +867,7 @@ impl<'d> View<'d> {
                 zenith: Srgba8::from_rgb_u32(0x80_a8_dc),
                 horizon: Srgba8::from_rgb_u32(0xc0_d8_ec),
                 ground: Srgba8::from_rgb_u32(0x9a_90_80),
-                strength: if self.night { 0.02 } else { 0.6 },
+                strength: if self.night { 0.045 } else { 0.6 },
             }),
             probe: Some(Probe {
                 // The walls and the floor; no lid, the sky is far away.
@@ -880,7 +883,8 @@ impl<'d> View<'d> {
             shadow_soft: 0.035,
             // Only the flashlight's: one map, it sees the whole yard.
             point_shadow_res: 1024,
-            point_shadow_soft: 0.03,
+            // near by the taps of a wide edge would show as copies of each strand
+            point_shadow_soft: if close { 0.008 } else { 0.03 },
             ..Options3d::default()
         };
         options.look.set_sky_gradient(
@@ -903,7 +907,7 @@ impl<'d> View<'d> {
                 .set(self.flash, Self::flash_light(muzzle, 0.0));
             self.scene
                 .lights
-                .set(self.torch, Self::torch_light(&view, false));
+                .set(self.torch, Self::torch_light(&view, false, 0.0));
             // Once by day and by night, of what never moves: the walls, the pillars and the floor under the sky.
             let middle = Camera {
                 position: PROBE_AT,
@@ -936,7 +940,9 @@ impl<'d> View<'d> {
             }
         }
         self.scene.lights.set(self.flash, flash);
-        let torch = Self::torch_light(&view, self.flashlight);
+        // held straight it would miss a face near by
+        let turned = det::max(0.1, 1.0 / det::max(nearest, 0.3) - 0.4);
+        let torch = Self::torch_light(&view, self.flashlight, turned);
         self.scene.lights.set(self.torch, torch);
         if world.impacts.iter().any(|i| i.mark) {
             let mut draw = solid(hole);

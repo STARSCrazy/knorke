@@ -18,6 +18,8 @@ static const float kQuarterTurn = 1.5707963;
 // half the picture would miss the creases and hit whatever hangs before the eye.
 static const float kNear = 0.25;
 static const float kFlat = 0.1;
+// The share of the radius over which a round thing's normal is taken, so that its triangles do not show.
+static const float kRound = 0.15;
 // nothing shut, full say
 static const float4 kOpen = float4(0.0, 1.0, 0.0, 0.0);
 
@@ -64,6 +66,22 @@ float Rise(float3 c, float3 n, float3 view, int2 q, float radius)
     return (at.y * up.x < at.x * up.y ? 2.0 - sine : sine) * saturate(2.0 - 2.0 * far / radius);
 }
 
+// The way from c, a point of a face with the normal n, to what pixel q shows, one long; 0 where that is another thing
+// or lies behind an edge or a crease: too far from where q would see the face if it went on flat. A round thing bends
+// away from there only a little.
+float3 Along(int2 q, float3 c, float3 n)
+{
+    float z = Deep(DepthAt(q));
+    float3 ray = Place(q, 1.0);
+    float flat = dot(c, n) / dot(ray, n);
+    if (z <= 0.0 || !(flat > 0.0)) {
+        return 0.0;
+    }
+    float3 way = ray * z - c;
+    float off = length(ray) * abs(z - flat) / length(ray * flat - c);
+    return normalize(way) * saturate(2.0 - 4.0 * off);
+}
+
 // x: the share of the light that is shut off along the pixel's line; y: the say of that line in the mean of a block.
 float4 main(float4 position : SV_Position) : SV_Target0
 {
@@ -97,6 +115,13 @@ float4 main(float4 position : SV_Position) : SV_Target0
         return kOpen;
     }
     n /= len;
+    int wide = int(kRound * reach);
+    if (wide > 1) {
+        // each side by itself: beside a strand of hair the other one still tells how the cheek bends
+        dx = 0.05 * normalize(dx) + Along(p + ex * wide, c, n) - Along(p - ex * wide, c, n);
+        dy = 0.05 * normalize(dy) + Along(p + ey * wide, c, n) - Along(p - ey * wide, c, n);
+        n = normalize(cross(dx, dy));
+    }
     uint k = kBayer4[p.y & 3][p.x & 3];
     float turn = (float(k) + 0.5) * (3.14159265 / 16.0);
     float2 along = float2(cos(turn), sin(turn));
