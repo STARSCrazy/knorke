@@ -19,7 +19,7 @@ knorke-physics = { workspace = true }
 knorke-observe = { workspace = true }
 # The picture (feature `view`): the yard as virtual geometry on the GPU 3D renderer.
 knorke-gpu = { workspace = true, optional = true }
-knorke-scene3d = { workspace = true, optional = true }
+knorke-scene3d = { workspace = true }
 knorke-render3d = { workspace = true, optional = true, features = ["virtual-geometry"] }
 knorke-animation = { workspace = true, optional = true }
 # What the yard sounds like (feature `sound`).
@@ -27,7 +27,7 @@ knorke-audio = { workspace = true, optional = true }
 
 [features]
 # The yard as a picture: needs a GPU device and the shader pack of knorke-render3d.
-view = ["dep:knorke-gpu", "knorke-gpu/sdl", "dep:knorke-scene3d", "dep:knorke-render3d", "knorke-render3d/gpu", "dep:knorke-animation", "knorke-figure/body"]
+view = ["dep:knorke-gpu", "knorke-gpu/sdl", "dep:knorke-render3d", "knorke-render3d/gpu", "dep:knorke-animation", "knorke-figure/body"]
 # What dread sounds like (`view::sound`): commands for a mixer, no device.
 sound = ["view", "dep:knorke-audio"]
 # `view` with SDL3 built from source and linked statically (needs CMake), as in knorke-gpu.

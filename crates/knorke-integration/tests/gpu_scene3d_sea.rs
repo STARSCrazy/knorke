@@ -140,12 +140,13 @@ fn the_sea_runs_from_the_shore_to_the_horizon() {
         assert!(shallow[0] > 1.5 * deep[0], "{shallow:?} {deep:?}");
         let blue = |[r, _, b]: [f32; 3]| b / r;
         assert!(blue(deep) > 2.0 * blue(shallow), "{shallow:?} {deep:?}");
-        // the very middle too: no hole below the eye
+        // the very middle like the water around it: no hole below the eye
         let middle = 4 * (W * half + W / 2);
         let [r, _, b, _] = deep_shot[middle..middle + 4] else {
             unreachable!()
         };
-        assert!(f32::from(b) / f32::from(r) > 2.0 * blue(shallow), "{r} {b}");
+        let there = f32::from(b) / f32::from(r);
+        assert!(there > 0.8 * blue(deep), "{r} {b} in {deep:?}");
 
         // the open sea needs no ground, and the sky touches neither it nor the land
         let open = shot(

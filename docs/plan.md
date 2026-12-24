@@ -752,7 +752,8 @@ Zwei Modelle, beide brauchen dieselben Grundlagen:
 | Gruselstimmung und Horror-Beleuchtung mit Nebel | erledigt 2026-12-24 (Auftrag Manuel) | `View::dread`; Geräusche (Wind, Brummen, Knistern, Herzschlag) und Zonen (`view::Haunts`) erledigt 2026-12-24 |
 | Sonniger Badestrand mit weitem Meer und realistischen Wellen | erledigt 2026-12-24 (Auftrag Manuel) | Beispiel `beach`, `Options3d::sea` und `sky` |
 | Fußspuren, nasse Kleidung, Spritzer | erledigt 2026-12-24 (Auftrag Manuel) | allgemein in Knorke: `knorke_figure::trace`, `MeshDraw::wet`, `Burst`, `Stain::dent` ([3D-3 C24](3d/3d-3-gpu-licht.md#c24-nässe-und-spritzer)) |
-| Schwimmen: Wellen schieben und tragen die Figur | in Arbeit (Auftrag Manuel 2026-12-24) | Wasser in `knorke_scene3d::sea::Moment`, Bewegung in `knorke_figure::stroll` |
+| Schwimmen: Wellen schieben und tragen die Figur | erledigt 2026-12-24 (Auftrag Manuel) | Wasser in `knorke_scene3d::sea::Moment`, Bewegung in `knorke_figure::stroll` ([3D-5 Badestrand](3d/3d-5-shooter.md#badestrand-2026-12-24)) |
+| Tauchen, Brecher werfen um, Haare und Stoff schweben im Wasser | offen (2026-12-24) | Grenzen des Schwimmens |
 | Haarrichtung aus der Modell-Datei | offen (Hinweis vom Figureneditor, 2026-12-24) | Der Export liefert je Punkt `_STRAND` (Einheitsvektor längs der Strähne, Modellraum in Ruhe, Vorzeichen beliebig). Bei fünf Frisuren laufen die Strähnen nicht längs v, beim welligen Bob liegt `strands_of` laut Editor im Median 71 Grad daneben. Vorschlag: `_STRAND` nehmen, wenn vorhanden, sonst wie bisher |
 | Weicher Schatten der Taschenlampe | offen (2026-12-24) | Neun Messpunkte reichen für Haare nicht. Möglich: auf runden Netzen mitteln wie `RoundSunShadow`. |
 | Feine Oberflächen für Haut und Stoff | offen (Vorschlag 2026-12-23) | Normal-Maps, danach Haut, durch die Licht scheint; siehe 17.20 A16 |

@@ -6,7 +6,7 @@ use knorke_figure::gait::Shoes;
 use knorke_figure::model::{MOTIONS, Model};
 use knorke_figure::motions::{Library, mannequin, standard};
 use knorke_figure::steer::Steer;
-use knorke_figure::stroll::{Ground, Motion, Stroller, Wish};
+use knorke_figure::stroll::{Act, Ground, Motion, Stroller, Water, Wish};
 use knorke_math::{Vec2, Vec3, det};
 
 #[test]
@@ -110,6 +110,76 @@ fn it_walks_sideways_and_backwards_without_turning() {
         assert_eq!(f.motion(), motion);
         assert!(f.yaw.abs() < 1e-3 && Vec2::new(f.pos.x, f.pos.z).dot(go) > 0.8);
     }
+}
+
+/// A pool whose floor falls along +z, with a current along +x.
+struct Pool {
+    level: f32,
+    flow: f32,
+}
+
+impl Ground for Pool {
+    fn height(&self, pos: Vec3) -> f32 {
+        -0.2 * pos.z
+    }
+    fn slide(&self, pos: Vec3, step: Vec2) -> Vec2 {
+        Vec2::new(pos.x, pos.z) + step
+    }
+    fn water(&self, _: Vec3) -> Option<Water> {
+        Some(Water {
+            level: self.level,
+            flow: Vec2::new(self.flow, 0.0),
+        })
+    }
+    fn climb(&self, _: Vec3, _: f32) -> Option<(Vec3, Vec3)> {
+        None
+    }
+}
+
+#[test]
+fn where_it_gets_deep_it_swims_and_the_water_carries_it() {
+    let go = |z: f32| Wish {
+        go: Vec2::new(0.0, z),
+        ..Wish::default()
+    };
+    let mut pool = Pool {
+        level: 0.0,
+        flow: 0.0,
+    };
+    let mut f = Stroller::at(Vec3::default(), 0.0);
+    let mut acts = vec![Act::Stand];
+    let mut run = |f: &mut Stroller, pool: &Pool, wish: &Wish, ticks: u32| {
+        for _ in 0..ticks {
+            f.apply(wish, pool);
+            assert!(f.pos.y >= pool.height(f.pos) - 0.05, "{f:?}");
+            if acts.last() != Some(&f.act()) {
+                acts.push(f.act());
+            }
+        }
+    };
+    run(&mut f, &pool, &go(1.0), 600);
+    assert_eq!(f.motion(), Motion::Swim);
+    assert!(f.pos.z < 0.9 * 1.5 * 10.0, "wading is slower than walking");
+    run(&mut f, &pool, &go(1.0), 300);
+    let swims = f.pos.y;
+    run(&mut f, &pool, &Wish::default(), 180);
+    assert_eq!(f.motion(), Motion::Float);
+    assert!(swims > f.pos.y + 0.3, "stretched out it lies higher");
+    // up with a wave and along with the current, without doing anything
+    let was = f.pos;
+    pool = Pool {
+        level: 0.6,
+        flow: 0.5,
+    };
+    run(&mut f, &pool, &Wish::default(), 120);
+    assert!((f.pos.y - was.y - 0.6).abs() < 0.03);
+    assert!((f.pos.x - was.x - 1.0).abs() < 0.03 && (f.pos.z - was.z).abs() < 0.01);
+    pool = Pool {
+        level: 0.0,
+        flow: 0.0,
+    };
+    run(&mut f, &pool, &go(-1.0), 3000);
+    assert_eq!(acts, [Act::Stand, Act::Swim, Act::Stand]);
 }
 
 #[test]

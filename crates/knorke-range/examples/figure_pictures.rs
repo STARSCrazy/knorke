@@ -665,10 +665,11 @@ fn beach_film<'d>(
             ..Wish::default()
         };
         let before = beach.figure;
-        beach.step(Tick(u64::from(t)), &[wish]);
+        beach.step(Tick(120 + u64::from(t)), &[wish]);
         playing::on_the_beach(
             &mut view,
             &mut steer,
+            &beach.sea(2.0 + f64::from(t) / 60.0),
             [&before, &beach.figure],
             1.0,
             1.0 / 60.0,

@@ -2,33 +2,14 @@
 
 use knorke_figure::trace::Floor;
 use knorke_math::{Quat, Srgba8, Vec2, Vec3, Vec3Ext};
-use knorke_render3d::{AmbientOcclusion, Environment, Exposure, Options3d, Sea, Shore, Sky};
+use knorke_render3d::{AmbientOcclusion, Environment, Exposure, Options3d, Sky};
 use knorke_scene3d::sea::{Moment, Swell};
 use knorke_scene3d::{DrawItem, DrawList, Mesh, MeshDraw, Scene3d, Sun, Texture};
 use knorke_types::Handle;
 
 use super::play::{Round, ball, cuboid, rod, vertex};
 use super::{Surface, UP, across, texture};
-use crate::beach::{PALMS, PARASOLS, SLOPE, height};
-
-/// The sea before the beach.
-pub const SEA: Sea = Sea {
-    level: 0.0,
-    wind: 5.0,
-    to: Vec2::new(0.35, 0.94),
-    shore: Some(SHORE),
-    absorbs: [0.40, 0.075, 0.055],
-    color: Srgba8::rgb(4, 82, 112),
-};
-
-const SHORE: Shore = Shore {
-    at: Vec2::ZERO,
-    out: Vec2::new(0.0, -1.0),
-    slope: SLOPE,
-    breakers: 0.62,
-    seconds: 6.5,
-    runs: 2.6,
-};
+use crate::beach::{PALMS, PARASOLS, SEA, SLOPE, height};
 
 /// What a footprint does to the colour of the sand.
 const PRESSED: Srgba8 = Srgba8::rgb(176, 166, 154);
@@ -446,6 +427,7 @@ impl Beach {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::beach::SHORE;
     use crate::beach::off;
 
     #[test]

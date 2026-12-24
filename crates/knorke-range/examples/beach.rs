@@ -2,7 +2,7 @@
 //!
 //! | | keys | gamepad |
 //! |---|---|---|
-//! | walk | WASD | left stick |
+//! | walk, and swim where it is deep | WASD | left stick |
 //! | look around | mouse | right stick |
 //! | run | Shift | right trigger |
 //! | duck | Ctrl or C | B |
@@ -143,7 +143,9 @@ fn main() -> Result<(), String> {
             steer = by.looking_like(&steer);
         }
         let ticks = [&before, &sim.figure];
-        playing::on_the_beach(&mut view, &mut steer, ticks, step.alpha(), seconds);
+        let now = next.0 as f32 - 1.0 + step.alpha();
+        let sea = sim.sea(f64::from(now) / TICKS_PER_SECOND as f64);
+        playing::on_the_beach(&mut view, &mut steer, &sea, ticks, step.alpha(), seconds);
         if let Some(speakers) = &speakers {
             let at = sim.figure.pos;
             sound::surf(-beach::off(Vec2::new(at.x, at.z)), first, |c| {
@@ -152,7 +154,6 @@ fn main() -> Result<(), String> {
             });
             first = false;
         }
-        let now = next.0 as f32 - 1.0 + step.alpha();
         if let Some(target) = frame.target() {
             let world = &yard.world;
             view.draw_into(&pool, frame.commands(), target, world, &world.player, now)

@@ -8,7 +8,7 @@ use knorke_types::Diagnostic;
 
 use crate::model::{MOTIONS, Model};
 use crate::motions::Library;
-use crate::stroll::{Act, BLAST_TICKS, Motion, Stroller};
+use crate::stroll::{Act, BLAST_TICKS, Motion, SWIMS, Stroller};
 use crate::{moves, wrong};
 
 const UP: Vec3 = Vec3::new(0.0, 1.0, 0.0);
@@ -18,6 +18,8 @@ const RUN_UP: f32 = 0.2;
 const CAMERA: [f32; 2] = [3.4, 1.0];
 /// How far beside it and how high above its feet that is for aiming.
 const BESIDE: [f32; 2] = [0.5, 1.35];
+/// How much higher it looks at one that swims.
+const LIFTS: f32 = 0.65;
 /// Seconds the arm of a throw stays ahead.
 pub const THROW: f32 = 0.35;
 /// How far away it is when it looks at the face, and how high that is above the head's joint.
@@ -49,6 +51,8 @@ fn shown(motion: Motion) -> (&'static str, f32) {
         Motion::GetUp | Motion::Rise => ("idle-subtle", 0.3),
         Motion::Kneel => ("idle-subtle", 0.15),
         Motion::Shoved => ("idle-subtle", 0.1),
+        Motion::Float => ("swim-idle", 0.5),
+        Motion::Swim => ("swim-fwd", 0.5),
     }
 }
 
@@ -138,6 +142,7 @@ impl Steer {
                 | Motion::Right
                 | Motion::Run
                 | Motion::DuckWalk => 1.0 / det::max(libraries[0].pace(&clip), 0.1),
+                Motion::Swim => 1.0 / SWIMS[0],
                 _ => 0.0,
             });
             if motion == Motion::Jump {
@@ -254,7 +259,9 @@ impl Steer {
             _ if self.rates[i] > 0.0 => b.speed.length() * self.rates[i],
             _ => 1.0,
         };
-        self.height += (pos.y - self.height) * (1.0 - det::exp(-8.0 * seconds));
+        // a swimmer is where its chest is, and the camera shall not look from under the water
+        let up = if b.act() == Act::Swim { LIFTS } else { 0.0 };
+        self.height += (pos.y + up - self.height) * (1.0 - det::exp(-8.0 * seconds));
         let ahead = self.ahead();
         let (middle, back) = match head.filter(|_| self.near) {
             Some(head) => (head + UP * NEAR[1], NEAR[0]),
@@ -412,6 +419,7 @@ fn mood(f: &Stroller) -> Option<Mood> {
             _ => Mood::Pain,
         }),
         Act::Stagger => Some(Mood::Fear),
+        Act::Swim => None,
         Act::Kneel => Some(Mood::Pain),
         // it has to pull itself up
         Act::Climb => (f.climb()?.1 > 0.6).then_some(Mood::Angry),

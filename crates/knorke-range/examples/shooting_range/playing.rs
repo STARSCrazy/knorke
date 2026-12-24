@@ -7,6 +7,7 @@ use knorke_range::play::{Play, SIGNS};
 use knorke_range::stroll::{Act, BLAST_TICKS, Stroller};
 use knorke_range::view::View;
 use knorke_scene3d::Texture;
+use knorke_scene3d::sea::Moment;
 use knorke_text::{Align, Font, Style, draw_rgba8, layout};
 
 use knorke_figure::steer::{self, Steer};
@@ -87,6 +88,7 @@ pub(crate) fn show(
 pub(crate) fn on_the_beach(
     view: &mut View<'_>,
     steer: &mut Steer,
+    sea: &Moment,
     ticks: [&Stroller; 2],
     alpha: f32,
     seconds: f32,
@@ -94,17 +96,22 @@ pub(crate) fn on_the_beach(
     // a breeze from the sea
     view.wind = Vec3::new(0.7, 0.0, 1.6) + steer::gust(ticks[1]);
     let head = view.head(0);
-    // no nearer to the sand and the water than this
+    // no nearer to the sand than this
     let sight = |middle: Vec3, back: Vec3, most: f32| {
         let free = |far: f32| {
             let p = middle + back * far;
-            p.y > det::max(beach::height(Vec2::new(p.x, p.z)), 0.0) + 0.35
+            p.y > det::min(beach::height(Vec2::new(p.x, p.z)) + 0.35, middle.y)
         };
         let steps = (1..=34).map(|k| 0.1 * k as f32);
         let far = steps.take_while(|&far| far <= most && free(far)).last();
         far.unwrap_or(0.1)
     };
-    view.led = Some(steer.led(ticks, alpha, seconds, head, &sight));
+    let mut led = steer.led(ticks, alpha, seconds, head, &sight);
+    // and always over the waves
+    let eye = &mut led.camera.position;
+    let level = sea.at(Vec2::new(eye.x, eye.z)).level;
+    eye.y = det::max(eye.y, level + 0.3);
+    view.led = Some(led);
 }
 
 /// What it says to what happened in this tick; only its lips move, there is no sound.

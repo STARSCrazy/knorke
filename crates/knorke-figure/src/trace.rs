@@ -42,6 +42,10 @@ const WASHED: f32 = 0.5;
 const DRIES: (f32, f32) = (75.0, 0.006);
 /// How far water climbs in clothes over its surface.
 const CLIMBS: f32 = 0.05;
+/// In water this deep it swims, and gets wet to its hair, however high its feet are.
+const SWIMS: f32 = 1.4;
+/// Metres a second that wetness climbs.
+const SOAKS: f32 = 3.0;
 /// Water less deep than this only wets the soles.
 const PUDDLE: f32 = 0.02;
 
@@ -115,13 +119,16 @@ impl Traces {
                 continue;
             }
             let deep = here.deep();
-            if deep > PUDDLE {
+            if deep > SWIMS {
+                deepest = 2.0;
+            } else if deep > PUDDLE {
                 deepest = det::max(deepest, here.water - self.low);
             }
             let under = deep > 0.004 && heel.y < here.water;
             // in shallow water each step hits it, a leg in deeper water ploughs through
-            let hits = under && !foot.under && (fast + speed.y.abs()) > 0.5;
-            let ploughs = under && foot.since > 0.09 && fast > 1.1 && deep > 0.08;
+            let high = here.water - heel.y < 0.5;
+            let hits = under && high && !foot.under && (fast + speed.y.abs()) > 0.5;
+            let ploughs = under && high && foot.since > 0.09 && fast > 1.1 && deep > 0.08;
             foot.under = under;
             if hits || ploughs {
                 let much = det::min(0.25 * fast + 0.35 * speed.y.abs(), 1.6)
@@ -174,7 +181,7 @@ impl Traces {
                 0.0
             };
             self.wet = Wet {
-                to: det::max(kept, to),
+                to: det::max(kept, det::min(to, kept + seconds * SOAKS)),
                 much: 1.0,
             };
         }

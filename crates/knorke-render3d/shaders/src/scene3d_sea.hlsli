@@ -120,14 +120,15 @@ Wave Breakers(float2 at, float rough)
         float back = lerp(0.13, 0.17, stands);
         float c = cosh(min(abs(x) / (x < 0.0 ? front : back), 20.0));
         float crest = 1.0 / (c * c);
+        // each wave has its own height: 0 where the next one takes over, or a step shows there
         float edge = 1.0 - 4.0 * x * x;
-        w.height = high * (crest * edge - 0.16);
+        w.height = high * (crest - 0.16) * edge;
         // the roller of a broken one tumbles: lumps that turn over as they run
         float2 lump = float2(along, x * metres);
         float tumbles = Noise(lump * float2(0.9, 1.3) + float2(9.0 * n, 0.8 * Water.y)) * 0.55
             + Noise(lump * float2(2.3, 2.9) + float2(5.0 * n, -1.7 * Water.y)) * 0.3
             + Noise(lump * float2(5.7, 6.5) + float2(3.0 * n, 2.9 * Water.y)) * 0.15;
-        w.height += high * broken * sqrt(crest) * (tumbles - 0.5) * 1.1 * saturate(1.0 - 2.0 * rough);
+        w.height += high * broken * edge * sqrt(crest) * (tumbles - 0.5) * 1.1 * saturate(1.0 - 2.0 * rough);
         float falls = smoothstep(0.75, 1.0, ripe) * (1.0 - smoothstep(1.25, 2.0, ripe));
         w.lean = high * (0.25 * stands + 0.9 * falls) * crest * crest * saturate(1.0 - rough);
         // white: the face of a broken one, what it leaves behind, and the lip that falls

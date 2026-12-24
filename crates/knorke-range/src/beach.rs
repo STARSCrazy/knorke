@@ -1,21 +1,41 @@
 //! A sunny beach for the figure of `knorke-figure` to walk on: sand that falls evenly into the
-//! sea in the north, dunes in the south. Shows what `knorke_render3d::Sea` can do.
-//!
-//! The sea is a picture only: it does not push the figure, and the waves are no part of the
-//! simulation.
+//! sea in the north, dunes in the south. The waves of `knorke_scene3d::sea` push the figure
+//! and carry it where it swims. They follow from the tick alone and are no part of the snapshot.
 
-use knorke_math::{Vec2, Vec3, det};
+use knorke_math::{Srgba8, Vec2, Vec3, det};
 use knorke_replay::Simulation;
+use knorke_scene3d::sea::{Moment, Sea, Shore, Swell};
 use knorke_types::{Reader, SnapshotBuf, SnapshotError, Tick, restore};
 
-use crate::stroll::{Ground, RADIUS, Stroller, Wish};
+use crate::TICKS_PER_SECOND;
+use crate::stroll::{Ground, RADIUS, Stroller, Water, Wish};
+
+/// The sea before the beach.
+pub const SEA: Sea = Sea {
+    level: 0.0,
+    wind: 5.0,
+    to: Vec2::new(0.35, 0.94),
+    shore: Some(SHORE),
+    absorbs: [0.40, 0.075, 0.055],
+    color: Srgba8::rgb(4, 82, 112),
+};
+
+/// Its waterline.
+pub const SHORE: Shore = Shore {
+    at: Vec2::ZERO,
+    out: Vec2::new(0.0, -1.0),
+    slope: SLOPE,
+    breakers: 0.62,
+    seconds: 6.5,
+    runs: 2.6,
+};
 
 /// How far the sand falls per metre towards the sea.
 pub const SLOPE: f32 = 0.06;
 /// Metres from the waterline to where the dunes begin.
 const DUNES: f32 = 20.0;
 /// How far the figure gets: up the dunes, into the water, and to either side.
-const REACH: [f32; 3] = [46.0, 13.0, 90.0];
+const REACH: [f32; 3] = [46.0, 70.0, 90.0];
 
 /// What stands on the sand and the radius of what is in the way: palms, parasols.
 pub const PALMS: [Vec2; 5] = [
@@ -31,8 +51,7 @@ const TRUNKS: [f32; 2] = [0.22, 0.05];
 
 /// Metres from the waterline out to sea at `at` (x, z); on land less than 0.
 pub fn off(at: Vec2) -> f32 {
-    // the wiggle of `knorke_render3d::Shore::off` for a shore through 0 that looks north
-    -at.y + 0.7 * det::sin(at.x / 7.0) + 2.2 * det::sin(at.x / 31.0 + 1.0)
+    SHORE.off(at)
 }
 
 /// Height of the sand at `at` over the resting water.
@@ -46,10 +65,22 @@ pub fn height(at: Vec2) -> f32 {
     SLOPE * det::min(up, DUNES + 10.0) + rise * dunes
 }
 
-#[derive(Clone, Copy, Debug)]
-struct Sand;
+/// The sand and the sea in one tick.
+struct Sand(Moment);
 
 impl Ground for Sand {
+    fn water(&self, pos: Vec3) -> Option<Water> {
+        let at = Vec2::new(pos.x, pos.z);
+        // farther up not even the last of a wave gets
+        (off(at) > -12.0).then(|| {
+            let spot = self.0.at(at);
+            Water {
+                level: spot.level,
+                flow: spot.flow,
+            }
+        })
+    }
+
     fn height(&self, pos: Vec3) -> f32 {
         height(Vec2::new(pos.x, pos.z))
     }
@@ -81,9 +112,16 @@ impl Ground for Sand {
 pub struct Beach {
     /// The figure; read it freely, change it only through wishes.
     pub figure: Stroller,
+    /// The waves of its wind; always the same.
+    swell: Swell,
 }
 
 impl Beach {
+    /// The sea at `time` seconds, as the figure feels it.
+    pub fn sea(&self, time: f64) -> Moment {
+        Moment::new(&SEA, &self.swell, time)
+    }
+
     /// The figure on the dry sand, looking out to sea.
     pub fn new() -> Self {
         Self::at(Vec2::new(0.0, 9.0))
@@ -94,6 +132,7 @@ impl Beach {
         let pos = Vec3::new(at.x, height(at), at.y);
         Self {
             figure: Stroller::at(pos, core::f32::consts::PI),
+            swell: Swell::new(SEA.wind, SEA.to),
         }
     }
 }
@@ -117,9 +156,10 @@ impl Simulation for Beach {
         r.finish("knorke.range")
     }
 
-    fn step(&mut self, _: Tick, wishes: &[Wish]) {
+    fn step(&mut self, tick: Tick, wishes: &[Wish]) {
+        let sand = Sand(self.sea(tick.0 as f64 / TICKS_PER_SECOND as f64));
         for w in wishes {
-            self.figure.apply(w, &Sand);
+            self.figure.apply(w, &sand);
         }
     }
 }
@@ -127,6 +167,7 @@ impl Simulation for Beach {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::stroll::Act;
 
     fn walk(beach: &mut Beach, go: Vec2, ticks: u64) {
         for t in 0..ticks {
@@ -140,17 +181,52 @@ mod tests {
     }
 
     #[test]
-    fn one_wades_in_but_not_out_to_sea_and_stays_on_the_sand() {
+    fn one_swims_out_with_the_waves_and_comes_back_to_the_dunes() {
         let mut beach = Beach::new();
-        walk(&mut beach, Vec2::new(0.0, -1.0), 1200);
+        let sea = Vec2::new(0.0, -1.0);
+        let (mut low, mut high, mut turns, mut was) = (f32::MAX, f32::MIN, 0, Act::Stand);
+        for t in 0..6000 {
+            let wish = Wish {
+                go: sea,
+                run: true,
+                ..Wish::default()
+            };
+            beach.step(Tick(t), &[wish]);
+            let f = beach.figure;
+            turns += u32::from(f.act() != was);
+            was = f.act();
+            let at = Vec2::new(f.pos.x, f.pos.z);
+            assert!(f.pos.y > height(at) - 0.1, "{t}: {f:?}");
+            if t > 3000 {
+                let up = f.pos.y;
+                (low, high) = (det::min(low, up), det::max(high, up));
+            }
+        }
+        // she lies on the water, not at the bottom, and it goes up and down with her
+        assert_eq!(beach.figure.act(), Act::Swim);
+        assert!(
+            high - low > 0.15 && high < 0.0 && low > -2.0,
+            "{low} to {high}"
+        );
+        assert!(turns <= 9, "{turns} times between wading and swimming");
         let at = beach.figure.pos;
-        let here = Vec2::new(at.x, at.z);
-        assert!((off(here) - REACH[1]).abs() < 0.1, "{at:?}");
-        assert!((at.y - height(here)).abs() < 0.05 && at.y < -0.7);
-        walk(&mut beach, Vec2::new(0.0, 1.0), 3000);
+        assert!(off(Vec2::new(at.x, at.z)) > 40.0, "{at:?}");
+        walk(&mut beach, sea * -1.0, 9000);
         let at = beach.figure.pos;
         assert!(at.y > 1.5 && at.z > 40.0, "{at:?}");
         assert!((at.y - height(Vec2::new(at.x, at.z))).abs() < 0.05);
+    }
+
+    #[test]
+    fn who_does_nothing_is_carried_by_the_waves() {
+        let mut beach = Beach::at(Vec2::new(0.0, -28.0));
+        let was = beach.figure.pos;
+        walk(&mut beach, Vec2::ZERO, 1800);
+        let f = beach.figure;
+        assert!(
+            f.speed == Vec2::ZERO && (f.pos - was).length() > 0.5,
+            "{f:?}"
+        );
     }
 
     #[test]
@@ -167,8 +243,9 @@ mod tests {
 
     #[test]
     fn a_walk_repeats_from_a_snapshot() {
-        let mut a = Beach::new();
-        walk(&mut a, Vec2::new(0.3, -1.0), 90);
+        let mut a = Beach::at(Vec2::new(0.0, -20.0));
+        walk(&mut a, Vec2::new(0.3, -1.0), 400);
+        assert_eq!(a.figure.act(), Act::Swim);
         let mut bytes = SnapshotBuf::new();
         a.save(&mut bytes);
         let mut b = Beach::new();

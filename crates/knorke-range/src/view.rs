@@ -44,7 +44,7 @@ mod play;
 #[cfg(feature = "sound")]
 pub mod sound;
 
-pub use beach::SEA;
+pub use crate::beach::SEA;
 pub use dread::Haunts;
 use knorke_figure::body;
 use knorke_figure::model::Model;

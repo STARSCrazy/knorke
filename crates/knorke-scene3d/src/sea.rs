@@ -333,12 +333,13 @@ impl Moment {
             let e = det::exp(det::min(x.abs() / long, 20.0));
             let c = 0.5 * (e + 1.0 / e);
             let crest = 1.0 / (c * c);
-            let rises = high * (crest * (1.0 - 4.0 * x * x) - 0.16);
+            let edge = 1.0 - 4.0 * x * x;
+            let rises = high * (crest - 0.16) * edge;
             let (lx, ly, t) = (along, x * metres, since);
             let lumps = noise(0.9 * lx + 9.0 * n, 1.3 * ly + 0.8 * t) * 0.55
                 + noise(2.3 * lx + 5.0 * n, 2.9 * ly - 1.7 * t) * 0.3
                 + noise(5.7 * lx + 3.0 * n, 6.5 * ly + 2.9 * t) * 0.15;
-            spot.level = rises + high * broken * crest.sqrt() * (lumps - 0.5) * 1.1;
+            spot.level = rises + high * broken * edge * crest.sqrt() * (lumps - 0.5) * 1.1;
             spot.tumbles = broken * crest;
             // water under a long wave goes along with its height; a roller carries what floats
             let ahead = rises * fast / d + 0.35 * fast * spot.tumbles;

@@ -1,4 +1,4 @@
-//! A figure to steer: walks, runs, ducks, jumps, climbs and is thrown over by a blast.
+//! A figure to steer: walks, runs, ducks, jumps, climbs, swims and is thrown over by a blast.
 //!
 //! [`Stroller`] is the simulation: one [`Wish`] per tick in, [`Stroller::motion`] says what
 //! the body does, the game's [`Ground`] what it stands on and bumps into. World space of
@@ -78,6 +78,22 @@ pub const TOPPLES: f32 = 1.06;
 const SHOVE: [f32; 2] = [1.46, 0.0];
 const THROWN: [f32; 2] = [-3.6, 1.5];
 
+/// Units a second when swimming, and with [`Wish::run`].
+pub const SWIMS: [f32; 2] = [0.8, 1.3];
+/// Water this deep makes it swim, and this shallow stand up again; between them it goes on
+/// with what it does, or each wave would change it.
+const DEEP: [f32; 2] = [1.4, 1.2];
+/// How far below the surface its feet would be if it stood, treading water and swimming on:
+/// upright the water reaches its chin, stretched out its back.
+const FLOATS: [f32; 2] = [1.42, 1.04];
+/// Units a second a swimmer changes its speed by, per second.
+const PADDLES: f32 = 2.2;
+/// How stiffly water holds it up and how much it brakes, up and down.
+const BUOYS: [f32; 2] = [30.0, 9.0];
+/// How much slower it wades up to its chest, and how much of the water's flow takes it along
+/// there; swimming goes with all of it.
+const WADES: [f32; 2] = [0.6, 0.35];
+
 /// What the player wants for one tick.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Wish {
@@ -115,6 +131,8 @@ pub enum Act {
     Stagger,
     /// Knocked down to its knees, and up again.
     Kneel,
+    /// In water too deep to stand.
+    Swim,
 }
 
 /// Something that hits a figure.
@@ -151,11 +169,14 @@ pub enum Motion {
     Rise,
     /// On its knees.
     Kneel,
+    /// Treading water.
+    Float,
+    Swim,
 }
 
 impl Motion {
     /// All of them, in the order of their numbers.
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 20] = [
         Self::Idle,
         Self::Walk,
         Self::Back,
@@ -174,6 +195,8 @@ impl Motion {
         Self::Shoved,
         Self::Rise,
         Self::Kneel,
+        Self::Float,
+        Self::Swim,
     ];
 }
 
@@ -192,7 +215,7 @@ pub struct Stroller {
     pub ducked: bool,
     /// Keeps looking one way, see [`Wish::face`].
     faces: bool,
-    /// 0 to 5, see [`Stroller::act`].
+    /// 0 to 6, see [`Stroller::act`].
     act: u8,
     /// Ticks in this act.
     pub since: u32,
@@ -239,6 +262,7 @@ impl Stroller {
             3 => Act::Blast,
             4 => Act::Stagger,
             5 => Act::Kneel,
+            6 => Act::Swim,
             _ => Act::Stand,
         }
     }
@@ -315,6 +339,8 @@ impl Stroller {
             Act::Blast if self.since < BLAST_TICKS[1] => Motion::Lie,
             Act::Blast => Motion::GetUp,
             Act::Kneel => Motion::Kneel,
+            Act::Swim if speed > 0.2 => Motion::Swim,
+            Act::Swim => Motion::Float,
             Act::Stagger if speed > 0.15 => self.steps(speed),
             Act::Stagger => Motion::Idle,
             Act::Stand => match (self.ducked, speed > 0.15) {
@@ -328,6 +354,15 @@ impl Stroller {
             },
         }
     }
+}
+
+/// The water at a place.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Water {
+    /// Height of its surface, waves and all.
+    pub level: f32,
+    /// Units a second it flows, as (x, z).
+    pub flow: Vec2,
 }
 
 /// What a [`Stroller`] walks on and bumps into.
@@ -354,8 +389,23 @@ pub trait Ground {
         None
     }
 
+    /// The water at `pos`, if there is any.
+    fn water(&self, _pos: Vec3) -> Option<Water> {
+        None
+    }
+
     /// The climb onto what is right ahead: where it starts and ends.
     fn climb(&self, pos: Vec3, yaw: f32) -> Option<(Vec3, Vec3)>;
+}
+
+/// `go` no longer than 1.
+fn clipped(go: Vec2) -> Vec2 {
+    let far = go.length();
+    if far.is_finite() {
+        go * (1.0 / det::max(far, 1.0))
+    } else {
+        Vec2::ZERO
+    }
 }
 
 impl Stroller {
@@ -363,6 +413,9 @@ impl Stroller {
     pub fn apply(&mut self, w: &Wish, ground: &impl Ground) {
         let f = &mut *self;
         f.since += 1;
+        let water = ground.water(f.pos).filter(|w| w.level.is_finite());
+        let deep = water.map_or(0.0, |w| det::max(w.level - ground.height(f.pos), 0.0));
+        f.floats(water, deep);
         if (w.blast || w.shove) && matches!(f.act(), Act::Stand | Act::Fly) {
             let [ahead, up] = if w.blast { THROWN } else { SHOVE };
             let way = heading(f.yaw) * ahead;
@@ -427,14 +480,17 @@ impl Stroller {
                 }
                 f.drift(ground);
             }
+            Act::Swim => {
+                let go = clipped(w.go);
+                f.speed = f.nearer(go * SWIMS[usize::from(w.run)], PADDLES);
+                if go.length() > 0.1 {
+                    f.turn(go);
+                }
+                f.drift(ground);
+            }
             act @ (Act::Stand | Act::Fly) => {
                 let stands = act == Act::Stand;
-                let far = w.go.length();
-                let go = if far.is_finite() {
-                    w.go * (1.0 / det::max(far, 1.0))
-                } else {
-                    Vec2::ZERO
-                };
+                let go = clipped(w.go);
                 if stands {
                     f.ducked = w.duck;
                 }
@@ -445,7 +501,8 @@ impl Stroller {
                 } else {
                     1 + usize::from(w.run)
                 }];
-                let mut goal = go * speed;
+                let wades = det::min(deep / DEEP[0], 1.0);
+                let mut goal = go * speed * (1.0 - WADES[0] * wades);
                 // it slows down before what it cannot push away: a body leans ahead of its feet and
                 // a knee swings ahead of the body
                 let fast = goal.length();
@@ -457,15 +514,8 @@ impl Stroller {
                     // along a wall it goes on
                     goal += out * det::max(-goal.dot(out) - most, 0.0);
                 }
-                let change = goal - f.speed;
                 let hold = if stands { ground.grip(f.pos) } else { 1.0 };
-                let most = GRIP[usize::from(!stands)] * hold * DT;
-                let much = change.length();
-                f.speed += if much > most {
-                    change * (most / much)
-                } else {
-                    change
-                };
+                f.speed = f.nearer(goal, GRIP[usize::from(!stands)] * hold);
                 if look.length() > 0.1 {
                     f.turn(look);
                 }
@@ -483,6 +533,69 @@ impl Stroller {
                 f.drift(ground);
             }
         }
+        if let Some(water) = water {
+            f.carried(water, deep, ground);
+        }
+    }
+
+    /// Its speed after a tick of changing towards `goal` by at most `most` a second.
+    fn nearer(&self, goal: Vec2, most: f32) -> Vec2 {
+        let change = goal - self.speed;
+        let (most, much) = (most * DT, change.length());
+        self.speed
+            + if much > most {
+                change * (most / much)
+            } else {
+                change
+            }
+    }
+
+    /// Starts to swim where the water gets too deep, and stands up where it no longer is.
+    fn floats(&mut self, water: Option<Water>, deep: f32) {
+        let under = water.map_or(0.0, |w| w.level - self.pos.y);
+        match self.act() {
+            // from a jump it dives in first
+            Act::Stand | Act::Fly | Act::Stagger if deep > DEEP[0] && under > FLOATS[1] => {
+                self.ducked = false;
+                self.begin(Act::Swim);
+            }
+            Act::Swim if deep < DEEP[1] => {
+                (self.landed, self.rise) = (false, 0.0);
+                self.begin(Act::Stand);
+            }
+            _ => {}
+        }
+    }
+
+    /// The water takes it along, and lifts it if it swims.
+    fn carried(&mut self, water: Water, deep: f32, ground: &impl Ground) {
+        let swims = self.act() == Act::Swim;
+        let share = match self.act() {
+            Act::Swim => 1.0,
+            Act::Climb => 0.0,
+            // up to the ankles it only tickles
+            _ if self.pos.y < water.level => {
+                WADES[1] * ((deep - 0.15) / (DEEP[0] - 0.15)).clamp(0.0, 1.0)
+            }
+            _ => 0.0,
+        };
+        let by = water.flow * (share * DT);
+        if by.length() > 0.0 && by.length().is_finite() {
+            let at = ground.slide(self.pos, by);
+            (self.pos.x, self.pos.z) = (at.x, at.y);
+        }
+        if swims {
+            let flat = det::min(self.speed.length() / SWIMS[0], 1.0);
+            let sinks = FLOATS[0] + (FLOATS[1] - FLOATS[0]) * flat;
+            let [holds, brakes] = BUOYS;
+            let up = water.level - sinks - self.pos.y;
+            self.rise += (up * holds - self.rise * brakes) * DT;
+            self.pos.y += self.rise * DT;
+            let floor = ground.height(self.pos);
+            if self.pos.y < floor {
+                (self.pos.y, self.rise) = (floor, 0.0);
+            }
+        }
     }
 
     /// Goes on at its speed, and up and down.
@@ -494,7 +607,9 @@ impl Stroller {
         if way.length() < self.speed.length() {
             self.speed = way;
         }
-        self.fall(ground);
+        if self.act() != Act::Swim {
+            self.fall(ground);
+        }
     }
 
     /// Turns a little towards `look`.
@@ -518,6 +633,12 @@ impl Stroller {
         let push_level = Vec2::new(push.x, push.z);
         let act = self.act();
         if !(push.length() + at.length()).is_finite() || act == Act::Blast {
+            return;
+        }
+        if act == Act::Swim {
+            // there is nothing to fall on
+            (self.hit, self.hits) = (hit, self.hits.wrapping_add(1));
+            self.speed += push_level * det::min(FASTEST / det::max(push_level.length(), 1e-6), 1.0);
             return;
         }
         let unsteady = matches!(act, Act::Stagger | Act::Kneel);
@@ -558,7 +679,7 @@ impl Stroller {
 
     /// Something throws it over, however hard.
     pub fn throw(&mut self, hit: Hit) {
-        if self.act() == Act::Blast {
+        if matches!(self.act(), Act::Blast | Act::Swim) {
             return;
         }
         if let Some((_, _, part)) = self.climb() {
@@ -617,7 +738,7 @@ impl Stroller {
 
 impl Snapshot for Stroller {
     const ID: &'static str = "knorke.figure.stroller";
-    const VERSION: u16 = 5;
+    const VERSION: u16 = 6;
 
     fn save(&self, w: &mut Writer<'_>) {
         w.put(self);
@@ -636,7 +757,7 @@ impl Snapshot for Stroller {
             f.hit.push.length(),
             f.hit.at.length(),
         ];
-        if f.act > 5 || !numbers.iter().all(|n| n.is_finite()) {
+        if f.act > 6 || !numbers.iter().all(|n| n.is_finite()) {
             return Err(SnapshotError::Invalid(
                 "knorke.figure: the figure is nowhere",
             ));
