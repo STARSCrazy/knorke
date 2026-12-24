@@ -37,6 +37,7 @@
 use std::hash::{Hash, Hasher};
 
 mod ambient;
+mod lens;
 mod mist;
 #[cfg(feature = "virtual-geometry")]
 mod occlusion;
@@ -82,8 +83,8 @@ use crate::grid_chunks::{CHUNK, GridChunks, GridQuad, NO_CAST, build_shadow, gri
 use crate::inspect::{Inspect, Map};
 use crate::light::{FrameLight, LightUniform, NO_LIGHT};
 use crate::look::{
-    AmbientOcclusion, Fog, LookUniform, Mist, MistUniform, OcclusionUniform, Outlines,
-    PixelUniform, look_uniform, palette_table, pixel_uniform,
+    AmbientOcclusion, Exposure, Focus, Fog, LensUniform, LookUniform, Mist, MistUniform,
+    OcclusionUniform, Outlines, PixelUniform, look_uniform, palette_table, pixel_uniform,
 };
 use crate::material::{Material, materials};
 use crate::pool::TexelPool;
@@ -140,6 +141,9 @@ const SHADE: ProgramIndex = 31;
 /// Mist: walked through the light, then laid over the picture.
 const MIST: ProgramIndex = 32;
 const MIST_LAY: ProgramIndex = 33;
+/// The lens: how bright the picture is, then the picture through it.
+const METER: ProgramIndex = 34;
+const LENS: ProgramIndex = 35;
 
 /// Format of the second target of the opaque programs with outlines: face normal and view depth
 /// in full floats, as the CPU's G-buffer compares them.
@@ -297,9 +301,9 @@ const LOOK_PROGRAM: ProgramDesc =
     ProgramDesc::new("scene3d_backdrop.vert", "scene3d_look.frag", Blend::Opaque);
 
 /// The scene programs, the opaque ones again with the outlines' second target, the look pass
-/// and the two passes each of ambient occlusion and mist.
-const PROGRAMS: [ProgramDesc; MIST_LAY + 1] = {
-    let mut all = [LOOK_PROGRAM; MIST_LAY + 1];
+/// and the two passes each of ambient occlusion, mist and lens.
+const PROGRAMS: [ProgramDesc; LENS + 1] = {
+    let mut all = [LOOK_PROGRAM; LENS + 1];
     let mut i = 0;
     while i < LOOK {
         all[i] = if i < NORMALS {
@@ -327,6 +331,13 @@ const PROGRAMS: [ProgramDesc; MIST_LAY + 1] = {
         Blend::AlphaRgb,
     );
     all[MIST] = ProgramDesc::new("scene3d_backdrop.vert", "scene3d_mist.frag", Blend::Opaque);
+    // the brightness of before by what its alpha leaves
+    all[METER] = ProgramDesc::new(
+        "scene3d_backdrop.vert",
+        "scene3d_meter.frag",
+        Blend::AlphaRgb,
+    );
+    all[LENS] = ProgramDesc::new("scene3d_backdrop.vert", "scene3d_lens.frag", Blend::Opaque);
     all[MIST_LAY] = ProgramDesc::new(
         "scene3d_backdrop.vert",
         "scene3d_mist_lay.frag",
@@ -436,6 +447,10 @@ pub struct Options3d {
     pub ambient_occlusion: Option<AmbientOcclusion>,
     /// With `lighting`: mist that shows the beams of sun and lamps; `None` = clear air.
     pub mist: Option<Mist>,
+    /// Brightness that follows the picture; `None` = as it is.
+    pub exposure: Option<Exposure>,
+    /// Blur of what is far behind; `None` = all sharp.
+    pub focus: Option<Focus>,
     /// Shows depth, normals, light or texture levels in place of the picture (3D-3 C11);
     /// `None` = the picture.
     pub inspect: Option<Inspect>,
@@ -471,6 +486,8 @@ impl Default for Options3d {
             soft_cutouts: false,
             ambient_occlusion: None,
             mist: None,
+            exposure: None,
+            focus: None,
             inspect: None,
             environment: None,
             probe: None,
@@ -992,6 +1009,12 @@ pub struct Renderer3d<'d> {
     /// The same of the mist.
     mist: Option<MistUniform>,
     mist_map: Option<mist::MistMap<'d>>,
+    /// The lens of the frame (`None` = off) with its target's format, and its maps.
+    lens: Option<(LensUniform, SDL_GPUTextureFormat)>,
+    lens_maps: Option<lens::LensMaps<'d>>,
+    /// Frame time of the last metered picture; whether the frame starts the meter anew.
+    metered: Option<f64>,
+    meter_fresh: bool,
 }
 
 impl<'d> Renderer3d<'d> {
@@ -1096,6 +1119,10 @@ impl<'d> Renderer3d<'d> {
             ambient_maps: None,
             mist: None,
             mist_map: None,
+            lens: None,
+            lens_maps: None,
+            metered: None,
+            meter_fresh: true,
         })
     }
 
@@ -1161,6 +1188,8 @@ impl<'d> Renderer3d<'d> {
                     outlines: None,
                     ambient_occlusion: None,
                     mist: None,
+                    exposure: None,
+                    focus: None,
                     ..frame.options
                 },
                 palette: None,
@@ -1178,8 +1207,15 @@ impl<'d> Renderer3d<'d> {
             ));
         }
         let o = &frame.options;
-        self.ensure_depth(w, h, o.ambient_occlusion.is_some() || o.mist.is_some())?;
+        let lens = o.exposure.is_some() || o.focus.is_some();
+        self.ensure_depth(
+            w,
+            h,
+            o.ambient_occlusion.is_some() || o.mist.is_some() || lens,
+        )?;
         self.prepare_look(frame, (w, h), format)?;
+        self.view = view_uniform(&frame.view, w, h);
+        self.prepare_lens(frame, w, h)?;
         for p in 0..LOOK {
             if p >= NORMALS && !self.outlines {
                 break;
@@ -1194,7 +1230,6 @@ impl<'d> Renderer3d<'d> {
         if self.pixel.is_some() {
             self.pipelines.get(&mut self.shaders, LOOK, format)?;
         }
-        self.view = view_uniform(&frame.view, w, h);
         self.prepare_ambient(frame, w, h)?;
         self.prepare_mist(o, w, h)?;
         let flag = |b: bool| if b { 1.0 } else { 0.0 };
@@ -2567,12 +2602,17 @@ impl<'d> Renderer3d<'d> {
         // with the look pass the scene draws into the picture, the opaque surfaces with outlines
         // into a second target; the transparent draws then get a pass without it. Ambient
         // occlusion and mist lie over the opaque picture, so the transparent draws wait for it too.
-        let (picture, surface) = match self.pixel {
+        let (finished, surface) = match self.pixel {
             Some(_) => (
                 map_ref(&self.picture, "the picture")?,
                 Some(map_ref(&self.surface, "the surface target")?),
             ),
             None => (target, None),
+        };
+        // and with the lens into the lens's own
+        let picture = match (&self.lens, &self.lens_maps) {
+            (Some(_), Some(maps)) => maps.picture(),
+            _ => finished,
         };
         let after = self.ambient.is_some() || self.mist.is_some();
         let split = if self.outlines || after {
@@ -2890,7 +2930,7 @@ impl<'d> Renderer3d<'d> {
                 DepthTarget {
                     texture: depth.texture_ref(),
                     clear: (start == 0).then_some(0.0),
-                    store: split < self.draws.len() || after,
+                    store: split < self.draws.len() || after || self.lens.is_some(),
                 },
             )?;
             for d in &self.draws[start..split] {
@@ -2909,12 +2949,15 @@ impl<'d> Renderer3d<'d> {
                 DepthTarget {
                     texture: depth.texture_ref(),
                     clear: None,
-                    store: false,
+                    store: self.lens.is_some(),
                 },
             )?;
             for d in &self.draws[split..] {
                 draw(&mut pass, d)?;
             }
+        }
+        if let Some(lens) = &self.lens {
+            self.record_lens(cmd, finished, lens)?;
         }
         if let (Some(pixel), Some(surface)) = (&self.pixel, surface) {
             let look = self
@@ -2926,7 +2969,7 @@ impl<'d> Renderer3d<'d> {
                 look,
                 &Bindings {
                     fragment: StageBindings {
-                        storage_textures: &[picture, surface],
+                        storage_textures: &[finished, surface],
                         storage_buffers: &[self.palette.buffer()?],
                         uniforms: &[bytemuck::cast_slice(&pixel[..])],
                         ..Default::default()

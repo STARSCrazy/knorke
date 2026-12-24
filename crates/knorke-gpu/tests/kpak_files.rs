@@ -148,6 +148,9 @@ fn reflection_counts_match_the_shader_contracts() {
     // mist: the depth buffer, both shadow maps; mist, light and look uniforms; then depth and map
     check("scene3d_mist.frag", F, rt(1, 2, 0, 3));
     check("scene3d_mist_lay.frag", F, r(2, 0, 1));
+    // the lens: the picture; then depth and the metered brightness too
+    check("scene3d_meter.frag", F, r(1, 0, 1));
+    check("scene3d_lens.frag", F, r(3, 0, 1));
     // shadow casters: quads or vertices, material table; sun box and draw uniforms
     check("scene3d_shadow_grid.vert", V, r(0, 2, 2));
     check("scene3d_shadow_mesh.vert", V, r(0, 1, 2));

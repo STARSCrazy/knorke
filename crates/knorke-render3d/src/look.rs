@@ -235,6 +235,72 @@ pub fn mist_uniform(mist: &Mist, view: &[[f32; 4]; 6]) -> Option<MistUniform> {
     })
 }
 
+/// Exposure that follows the picture as an eye or a camera does: in the dark it opens up, in a
+/// bright light it closes. Only the GPU renderer knows it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Exposure {
+    /// Brightness (linear, 0..1) the mean of the picture is brought to, within the factors.
+    pub aim: f32,
+    /// Smallest and largest factor on the light. At 1 the picture stays as it is; above it white
+    /// stays white and what is near it changes less.
+    pub factor: (f32, f32),
+    /// Seconds in which the eye goes two thirds of the way to another brightness, by
+    /// `Frame3d::time`. The first picture starts out used to its own.
+    pub seconds: f32,
+}
+
+impl Default for Exposure {
+    /// Up to twice as bright in the dark, never darker.
+    fn default() -> Self {
+        Self {
+            aim: 0.1,
+            factor: (1.0, 2.0),
+            seconds: 0.8,
+        }
+    }
+}
+
+/// Blur of what lies far behind the thing the picture is about. What is nearer than it stays
+/// sharp too, unlike with a real lens. A transparent draw blurs with what it covers. Only the GPU
+/// renderer knows it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Focus {
+    /// View depth up to which all is sharp.
+    pub distance: f32,
+    /// How far a point at the horizon spreads, as a share of the picture's height; not above 0 =
+    /// no blur.
+    pub blur: f32,
+}
+
+/// Fragment uniform of the lens programs (`scene3d_lens.hlsli`), `float4` rows: near plane, sharp
+/// distance, blur in pixels; width and height, share of the way the exposure goes; aim, factors,
+/// 1 = exposure on.
+pub type LensUniform = [[f32; 4]; 3];
+
+/// The uniform of a frame of `size` pixels, `since` seconds after the last one (`None` = there
+/// was none).
+pub fn lens_uniform(
+    exposure: Option<&Exposure>,
+    focus: Option<&Focus>,
+    near: f32,
+    size: (u32, u32),
+    since: Option<f32>,
+) -> LensUniform {
+    let (w, h) = (size.0 as f32, size.1 as f32);
+    let share = |e: &Exposure| {
+        since
+            .filter(|_| e.seconds > 0.0)
+            .map_or(1.0, |t| 1.0 - (-t / e.seconds).exp())
+    };
+    [
+        focus.map_or([near, 0.0, 0.0, 0.0], |f| {
+            [near, f.distance, f.blur.max(0.0) * h, 0.0]
+        }),
+        [w, h, exposure.map_or(0.0, share), 0.0],
+        exposure.map_or([0.0; 4], |e| [e.aim, e.factor.0, e.factor.1, 1.0]),
+    ]
+}
+
 /// Fragment uniform of the look pass, `float4` rows: switches as bits (quantize to the palette,
 /// dither, lighting, outlines); dither strength, outline depth, outline normal and outline mix
 /// (clamped to 0..1); outline colour (sRGB, 0..255) and the palette size (bits).

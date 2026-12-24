@@ -516,3 +516,16 @@ Stand 2026-12-24. Plan 17.20, Liste A, Nr. 6 und 8.
 - **Test** (`gpu_scene3d_mist.rs`, Vulkan und D3D12): schwarze Bretter in leerer Luft. Der Strahl einer Lampe ist zu sehen und endet am Brett, daneben bleibt es dunkel. Die Sonne macht die freie Luft hell und die unter einem Dach nicht. Dichte 0 ist bitgleich zu ohne.
 - **Messung** (RX 6700 XT, Windows 11, 2026-12-24, Release, ein Lauf): Schießstand am Tag mit Taschenlampe, Bild 3840×2160 (für 1920×1080 doppelt groß gezeichnet), Median aus 75 Runden zu je 16 Bildern, abwechselnd ohne und mit. Vulkan 5,48 → 6,47 ms und 5,30 → 6,38 ms, D3D12 5,12 → 6,20 ms und 5,06 → 6,13 ms. Aufschlag rund 1 ms. Die Zeiten enthalten die Arbeit der CPU.
 - **Grenzen:** Durchsichtige Flächen (Funken, Glas) liegen klar über dem Dunst. Unter dem tiefsten Ding, das Schatten wirft, gilt alles als besonnt. Der Dunst ist überall gleich dicht, es ziehen keine Schwaden. Nur GPU.
+
+### C17 Linse: Belichtung und Unschärfe
+
+Stand 2026-12-24. Plan 17.20, Liste A, Nr. 9.
+
+- **Verbraucher und Problem:** `stroll` und der Schießstand. Die Nacht blieb gleich dunkel, egal wie lange man darin stand, und hinter einem Gesicht lenkte die scharfe Mauer ab.
+- **Angabe:** `Options3d::exposure = Some(Exposure { aim, factor, seconds })` und `Options3d::focus = Some(Focus { distance, blur })`. Beide `None` = aus und ohne Kosten. Im Schießstand `View::exposure` (Nacht bis doppelt so hell, Tag unverändert) und `View::focus` (ab zwei Metern vor einem Gesicht, wird mit der Nähe stärker).
+- **Verfahren** (`renderer/lens.rs`): Die Szene zeichnet in ein eigenes Bild. Danach zwei Pässe, vor Palette und Konturen:
+  1. `scene3d_meter.frag` mittelt den Logarithmus der Helligkeit an 32×32 Stellen, die Mitte zählt mehr. Das Ergebnis ist ein einziges Pixel, das den alten Wert nur anteilig ersetzt. So gewöhnt sich das Auge, ohne dass die CPU etwas zurückliest (ADR 0002).
+  2. `scene3d_lens.frag` mischt je Pixel bis zu 48 Nachbarn, je weiter hinten, desto breiter. Scharfe Punkte laufen nicht in die Unschärfe hinein. Beim Aufhellen bleibt Weiß Weiß.
+- **Test** (`gpu_scene3d_lens.rs`, Vulkan und D3D12): Vom hellen zum dunklen Bild öffnet sich das Auge Schritt für Schritt, ohne vergangene Zeit gar nicht. Weiß bleibt weiß. Ferne Streifen verschwimmen, das nahe Brett behält seine Kante. Faktor 1 und Unschärfe 0 sind bitgleich zu ohne.
+- **Messung** (RX 6700 XT, Windows 11, 2026-12-24, Release, ein Lauf, je 16 Bilder am Stück, Median, abwechselnd): Belichtung im Schießstand bei 1920×1080 (innen 3840×2160) +0,18 ms (Vulkan) und +0,25 ms (D3D12). Unschärfe einzeln gemessen, 3840×2160 ganz mit fernem Hintergrund gefüllt, also der schlechteste Fall: +3,5 ms und +3,8 ms. Vor einem Gesicht ist es weniger, weil nur der Hintergrund rechnet; das habe ich nicht einzeln gemessen.
+- **Grenzen:** Nur was hinten liegt, wird unscharf, Nahes bleibt scharf. Durchsichtiges nimmt die Unschärfe von dem an, was dahinter liegt. Vergeht zwischen zwei Bildern keine `Frame3d::time`, ändert sich die Belichtung nicht. Nur GPU.

@@ -168,6 +168,8 @@ impl<'d> Renderer3d<'d> {
             outlines: None,
             ambient_occlusion: None,
             mist: None,
+            exposure: None,
+            focus: None,
             inspect: None,
             look: Look {
                 grade: None,

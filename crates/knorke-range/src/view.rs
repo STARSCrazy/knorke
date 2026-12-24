@@ -19,8 +19,8 @@ use knorke_gpu::{CommandBuffer, Gpu, Texture as GpuTexture, TextureDesc, Texture
 use knorke_math::{Quat, Srgba8, Vec2, Vec3, Vec3Ext, det};
 use knorke_render3d::geometry::{Geometry, cook};
 use knorke_render3d::{
-    AmbientOcclusion, Environment, Frame3d, GeometryBudget, GeometryDetail, GeometryInstance,
-    Inspect, Mist, Options3d, Probe, Renderer3d, Surface,
+    AmbientOcclusion, Environment, Exposure, Focus, Frame3d, GeometryBudget, GeometryDetail,
+    GeometryInstance, Inspect, Mist, Options3d, Probe, Renderer3d, Surface,
 };
 use knorke_scene3d::blend::BLEND_ALPHA;
 use knorke_scene3d::particles::{PARTICLE_ADDITIVE, PARTICLE_EMISSIVE, hash01};
@@ -485,6 +485,10 @@ pub struct View<'d> {
     pub ambient_occlusion: Option<AmbientOcclusion>,
     /// Haze that shows the beams of the sun and the flashlight.
     pub mist: Option<Mist>,
+    /// The eye gets used to the dark and to the light.
+    pub exposure: Option<Exposure>,
+    /// What lies behind a face near by is blurred.
+    pub focus: bool,
     /// Shows depth, normals, light or texture levels in place of the picture.
     pub inspect: Option<Inspect>,
     /// Moonlight in place of the sun.
@@ -613,6 +617,8 @@ impl<'d> View<'d> {
             probed: None,
             ambient_occlusion: Some(AmbientOcclusion::default()),
             mist: Some(Self::MIST),
+            exposure: Some(Self::EXPOSURE),
+            focus: true,
             inspect: None,
             night: false,
             wind: Vec3::default(),
@@ -749,6 +755,14 @@ impl<'d> View<'d> {
         };
         (sun, (Srgba8::WHITE, ambient))
     }
+
+    /// The usual [`View::exposure`]: the night a little brighter until the flashlight comes on, the
+    /// day as it is.
+    pub const EXPOSURE: Exposure = Exposure {
+        aim: 0.022,
+        factor: (1.0, 2.0),
+        seconds: 0.8,
+    };
 
     /// The usual [`View::mist`].
     pub const MIST: Mist = Mist {
@@ -902,6 +916,12 @@ impl<'d> View<'d> {
             mist: self.mist.map(|m| Mist {
                 density: m.density * if self.night { 1.0 } else { 0.1 },
                 ..m
+            }),
+            exposure: self.exposure,
+            // comes in softly from two metres on
+            focus: (self.focus && nearest < 2.0).then(|| Focus {
+                distance: nearest + 0.25,
+                blur: 0.02 * det::min(2.0 - nearest, 1.0),
             }),
             inspect: self.inspect,
             shadow_res: 2048,
