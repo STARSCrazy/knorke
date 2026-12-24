@@ -94,6 +94,8 @@ pub struct Steer {
     pub pitch: f32,
     /// Height of the feet as the camera follows them.
     height: f32,
+    /// How far a diver tips over ahead.
+    lean: f32,
     /// Looks at the face from near by.
     pub near: bool,
     /// Where in the picture the mouse holds a ball to press into the clothes, as the tangents
@@ -167,6 +169,7 @@ impl Steer {
             yaw: 0.0,
             pitch: -0.12,
             height: 0.0,
+            lean: 0.0,
             near: false,
             poke: None,
             flips: false,
@@ -251,12 +254,28 @@ impl Steer {
         };
         let turn = |yaw| Quat::from_axis_angle(UP, yaw);
         let at = |f: &Stroller| Xform::new(f.pos, turn(f.yaw));
-        let place = at(a).mix(at(b), alpha);
+        let mut place = at(a).mix(at(b), alpha);
+        // a diver goes head first, about the middle of the body
+        let dives = b.act() == Act::Swim && b.sunk > 0.05;
+        let lean = if dives {
+            (-0.7 * b.rise).clamp(-0.6, 0.6)
+        } else {
+            0.0
+        };
+        self.lean += (lean - self.lean) * (1.0 - det::exp(-5.0 * seconds));
+        if self.lean.abs() > 1e-3 {
+            let tips = Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), self.lean);
+            let middle = place.apply(UP);
+            place.rotation = place.rotation * tips;
+            place.translation = middle - place.rotation.rotate(UP);
+        }
         let motion = b.motion();
         let i = motion as usize;
         let rate = match motion {
             Motion::Lie => 0.0,
-            _ if self.rates[i] > 0.0 => b.speed.length() * self.rates[i],
+            // it never holds quite still in the water
+            Motion::Swim => det::max(b.pace() * self.rates[i], 0.45),
+            _ if self.rates[i] > 0.0 => b.pace() * self.rates[i],
             _ => 1.0,
         };
         // a swimmer is where its chest is, and the camera shall not look from under the water

@@ -151,6 +151,43 @@ pub struct Ball {
     pub radius: f32,
 }
 
+/// Water the figure stands or swims in.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Flood {
+    /// Height of its surface.
+    pub level: f32,
+    /// Its speed.
+    pub flow: Vec3,
+}
+
+impl Flood {
+    /// The share of its weight that hair, cloth and bodies keep under water.
+    pub(crate) const WEIGHS: f32 = 0.05;
+    /// How fast water takes along what hangs in it, per second.
+    const TAKES: f32 = 5.0;
+
+    /// The speed of a point at `at` after `h` seconds, if it is in the water.
+    fn slows(&self, at: Vec3, speed: Vec3, gravity: Vec3, h: f32) -> Option<Vec3> {
+        let by = Self::TAKES * h;
+        (at.y < self.level)
+            .then(|| (speed + gravity * (Self::WEIGHS * h) + self.flow * by) * (1.0 / (1.0 + by)))
+    }
+
+    /// The push on a thread at `at`, `time` seconds in; water is never quite still.
+    pub(crate) fn push(&self, at: Vec3, speed: Vec3, gravity: Vec3, time: f32) -> Option<Vec3> {
+        let eddy = || {
+            let turn = |a: f32, b: f32, fast: f32| 0.12 * det::sin(3.0 * a + 2.0 * b + fast * time);
+            Vec3::new(
+                turn(at.y, at.z, 1.3),
+                turn(at.x, at.z, 0.9),
+                turn(at.x, at.y, 1.1),
+            )
+        };
+        (at.y < self.level)
+            .then(|| gravity * Self::WEIGHS + (self.flow + eddy() - speed) * Self::TAKES)
+    }
+}
+
 /// What pulls and pushes on hair and clothes, in the space the figure stands in.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Around<'a> {
@@ -164,6 +201,8 @@ pub struct Around<'a> {
     pub blocks: &'a [Block],
     /// What moves about.
     pub balls: &'a [Ball],
+    /// Water, in which all of it floats.
+    pub water: Option<Flood>,
 }
 
 impl Default for Around<'_> {
@@ -175,6 +214,7 @@ impl Default for Around<'_> {
             floor: 0.0,
             blocks: &[],
             balls: &[],
+            water: None,
         }
     }
 }
@@ -450,6 +490,7 @@ impl Swing {
             floor,
             blocks,
             balls: _,
+            water,
         } = *around;
         for i in 0..self.chains.len() {
             let (first, count) = self.row(i);
@@ -463,8 +504,11 @@ impl Swing {
             for p in &mut row[1..] {
                 // `speed` holds the old place until the end of the step
                 let body = (p.target[1] - p.target[0]) * (share / h);
-                let push = gravity + (wind - p.speed) * c.air;
-                let speed = body + (p.speed + push * h - body) * keep;
+                let swims = water.and_then(|w| w.slows(p.pos, p.speed, gravity, h));
+                let speed = swims.unwrap_or_else(|| {
+                    let push = gravity + (wind - p.speed) * c.air;
+                    body + (p.speed + push * h - body) * keep
+                });
                 p.most = (speed - body).length();
                 p.speed = p.pos;
                 p.pos += speed * h;

@@ -600,7 +600,8 @@ Stand 2026-12-24.
 - **Aus** (`None`) heißt: kein Durchgang, gleiches Bild, keine Kosten.
 - **Aufbau:** `src/sea.rs` (Werte), `src/renderer/sea.rs` (Durchgänge), `scene3d_sea*.hlsl`, `scene3d_sky.frag.hlsl`. Das Meer schreibt Tiefe und liegt vor Dunst und durchsichtigen Flächen.
 - **Test** (`gpu_scene3d_sea.rs`, Vulkan und D3D12): blau bis zum Horizont, der Himmel darüber bleibt gleich, trockenes Land bleibt gleich, Boden nur im Flachen sichtbar, gleiche Zeit gleiches Bild, Wolken nur am Himmel.
-- **Grenzen:** Nur Bild, die Simulation kennt keine Wellen. Das Ufer ist eine gerade Linie. Wolken sind flach und werfen keinen Schatten. Wellen kippen nicht über (kein Hohlraum), und es sprüht keine Gischt. Unter Wasser gibt es keine eigene Ansicht. Nur GPU.
+- **Grenzen:** Das Ufer ist eine gerade Linie. Wolken sind flach und werfen keinen Schatten. Wellen kippen nicht über (kein Hohlraum), und es sprüht keine Gischt. Von unten sieht man nicht, was über dem Wasser steht, nur den Himmel. Nur GPU.
+- **Unter Wasser** (2026-12-24): Steht das Auge unter der Oberfläche, legt `scene3d_sea_under.frag` Wasser vor das Bild: Rot verschwindet mit der Entfernung, am Grund laufen Lichtnetze, von oben fallen Strahlen. Die Oberfläche zeigt von unten den Himmel in einem runden Fenster und spiegelt daneben den Grund (Brechung nach Snellius, 1,33). Das Auge genau in der Wasserlinie ist nicht vorgesehen, der Host hält es darüber oder darunter.
 - **Nachrechnen** (`knorke_scene3d::sea`): `Moment::at(Ort)` sagt für jede Stelle, wie hoch das Wasser steht, wie es fließt und ob dort eine Welle tost. Dieselben Formeln wie im Shader, aber auf jeder Plattform gleich, also auch für die Simulation. `Shore`, `Sea` und `Sky` liegen deshalb in `knorke-scene3d`.
 
 ### C24 Nässe und Spritzer
@@ -609,6 +610,6 @@ Stand 2026-12-24.
 
 - **Verbraucher:** die Figur am [Badestrand](3d-5-shooter.md#badestrand-2026-12-24). Beides steht jedem Spiel offen.
 - **Nässe** (`MeshDraw::wet = Wet { to, much }`): Alles unter der Höhe `to` ist nass. Stoff wird dunkel und glänzt, Haare auch, Haut glänzt nur. Die Grenze ist weich. Gilt für deckende Netze mit eigenen Normalen je Punkt.
-- **Spritzer** (`knorke_scene3d::Burst`): Tropfen, die auf einmal hochfliegen und zurückfallen. Wo jeder ist, folgt allein aus der Zeit.
+- **Spritzer** (`knorke_scene3d::Burst`): Tropfen, die auf einmal hochfliegen und zurückfallen. Wo jeder ist, folgt allein aus der Zeit. `Burst::spray` gibt dazu den feinen Sprühnebel für ein Bild mit vielen kleinen Tropfen.
 - **Test:** `wet_cloth_is_darker_as_far_up_as_it_is_wet` (Vulkan und D3D12), `a_burst_goes_up_and_comes_down_where_it_started`.
 - **Grenzen:** Nässe ist eine Höhe in der Welt. Hebt die Figur ein nasses Bein darüber, sieht es oben trocken aus. Der CPU-Renderer zeigt keine Nässe.

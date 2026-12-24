@@ -20,7 +20,7 @@ cbuffer SeaFrame : register(SCENE3D_SEA)
     float4 Finest;   // both of the fifth tile; seconds
     float4 Back;     // the picture's background (linear); w: the sun's glow
     float4 Clouds;   // share of the sky, drift (x, z)
-    float4 SeaSize;  // target (pixels)
+    float4 SeaSize;  // target (pixels); w: the eye is under water
     float4 SeaProj;  // cx, cy, focal, near
 };
 
@@ -187,6 +187,22 @@ float3 ClearSky(float3 n, float3 zenith, float top, float3 sunDir, float3 sun)
     float glow = 0.10 * pow(a, 6.0) + 0.22 * pow(a, 48.0) + 0.5 * pow(a, 700.0);
     return c + sun * (Back.w * glow * saturate(1.0 + 12.0 * n.y));
 }
+
+#ifdef SCENE3D_FRAGMENT
+// The light that gets into the water: of the sun `sun` from unit direction l, and of the sky.
+float3 WaterLight(float3 sun, float3 l)
+{
+    return sun * saturate(l.y) + lerp(Back.rgb, Sky.rgb * SkyTint.rgb, 0.45) * 0.9;
+}
+
+// `c` seen through `far` metres of water from an eye at height `eye` that looks along `way`: up it is brighter.
+float3 ThroughWater(float3 c, float3 light, float eye, float3 way, float far)
+{
+    float deep = max(Water.x - eye - way.y * min(far, 6.0), 0.0);
+    float3 body = (3.0 * Deep.rgb + float3(0.0, 0.05, 0.05)) * light * exp(-Absorbs.rgb * deep * 0.8);
+    return c * exp(-Absorbs.rgb * far) + body * (1.0 - exp(-(Absorbs.rgb + 0.09) * far));
+}
+#endif
 
 // How thick the clouds are over a point of the sky's plane (kilometres), 0 = none.
 float CloudAt(float2 p, int octaves)

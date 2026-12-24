@@ -116,6 +116,15 @@ fn it_walks_sideways_and_backwards_without_turning() {
 struct Pool {
     level: f32,
     flow: f32,
+    breaks: f32,
+}
+
+impl Pool {
+    const STILL: Self = Self {
+        level: 0.0,
+        flow: 0.0,
+        breaks: 0.0,
+    };
 }
 
 impl Ground for Pool {
@@ -129,6 +138,7 @@ impl Ground for Pool {
         Some(Water {
             level: self.level,
             flow: Vec2::new(self.flow, 0.0),
+            breaks: self.breaks,
         })
     }
     fn climb(&self, _: Vec3, _: f32) -> Option<(Vec3, Vec3)> {
@@ -142,10 +152,7 @@ fn where_it_gets_deep_it_swims_and_the_water_carries_it() {
         go: Vec2::new(0.0, z),
         ..Wish::default()
     };
-    let mut pool = Pool {
-        level: 0.0,
-        flow: 0.0,
-    };
+    let mut pool = Pool::STILL;
     let mut f = Stroller::at(Vec3::default(), 0.0);
     let mut acts = vec![Act::Stand];
     let mut run = |f: &mut Stroller, pool: &Pool, wish: &Wish, ticks: u32| {
@@ -170,16 +177,78 @@ fn where_it_gets_deep_it_swims_and_the_water_carries_it() {
     pool = Pool {
         level: 0.6,
         flow: 0.5,
+        ..Pool::STILL
     };
     run(&mut f, &pool, &Wish::default(), 120);
     assert!((f.pos.y - was.y - 0.6).abs() < 0.03);
     assert!((f.pos.x - was.x - 1.0).abs() < 0.03 && (f.pos.z - was.z).abs() < 0.01);
-    pool = Pool {
-        level: 0.0,
-        flow: 0.0,
-    };
+    pool = Pool::STILL;
     run(&mut f, &pool, &go(-1.0), 3000);
     assert_eq!(acts, [Act::Stand, Act::Swim, Act::Stand]);
+}
+
+#[test]
+fn it_dives_to_the_bottom_and_comes_up_again() {
+    // three metres deep
+    let mut f = Stroller::at(Vec3::new(0.0, -3.0, 15.0), 0.0);
+    let dive = Wish {
+        duck: true,
+        ..Wish::default()
+    };
+    let mut lowest = 0.0;
+    for _ in 0..360 {
+        f.apply(&dive, &Pool::STILL);
+        lowest = det::min(lowest, f.pos.y);
+    }
+    assert_eq!(f.motion(), Motion::Swim);
+    // its body, a metre above where its feet would be, is a little over the floor
+    assert!((-2.8..-2.3).contains(&(lowest + 1.0)), "{lowest}");
+    for _ in 0..360 {
+        f.apply(&Wish::default(), &Pool::STILL);
+    }
+    assert!(f.sunk == 0.0 && f.motion() == Motion::Float && f.pos.y > -1.5);
+}
+
+#[test]
+fn a_breaker_knocks_over_who_stands_but_not_who_ducks_under_it() {
+    let after = |z: f32, duck: bool| {
+        // facing it
+        let mut f = Stroller::at(Vec3::new(0.0, -0.2 * z, z), 1.57);
+        let wave = Pool {
+            flow: -2.6,
+            breaks: 1.0,
+            ..Pool::STILL
+        };
+        let wish = Wish {
+            duck,
+            ..Wish::default()
+        };
+        f.apply(&wish, &wave);
+        let first = f.act();
+        for _ in 0..600 {
+            f.apply(&wish, &Pool::STILL);
+        }
+        assert_eq!(f.act(), Act::Stand, "on its feet again");
+        first
+    };
+    assert_eq!(after(4.5, false), Act::Blast);
+    assert_ne!(after(4.5, true), Act::Blast);
+    assert_eq!(after(1.0, false), Act::Stand, "at the ankles it is no blow");
+}
+
+#[test]
+fn the_current_moves_its_feet() {
+    let mut f = Stroller::at(Vec3::new(0.0, -0.9, 4.5), 0.0);
+    let river = Pool {
+        flow: 1.5,
+        ..Pool::STILL
+    };
+    for _ in 0..60 {
+        f.apply(&Wish::default(), &river);
+    }
+    // looking along +z its left is +x
+    assert_eq!(f.motion(), Motion::Left);
+    assert!(f.pos.x > 0.2 && f.speed == Vec2::ZERO);
 }
 
 #[test]

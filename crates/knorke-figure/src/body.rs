@@ -4,9 +4,9 @@
 use std::collections::BTreeSet;
 
 use knorke_animation::{
-    Animator, Around, Ball, Block, Blow, Clip, Cloth, FACE, Face, Flinch, Form, Garment, Gaze,
-    Interest, Limbs, Limp, Look, Mood, Morph, Poser, Seam, Skeleton, Stance, Swing, Tight, Tumble,
-    Wobble, Xform,
+    Animator, Around, Ball, Block, Blow, Clip, Cloth, FACE, Face, Flinch, Flood, Form, Garment,
+    Gaze, Interest, Limbs, Limp, Look, Mood, Morph, Poser, Seam, Skeleton, Stance, Swing, Tight,
+    Tumble, Wobble, Xform,
 };
 use knorke_math::{Vec3, det};
 use knorke_scene3d::{DrawItem, DrawList, JointMotion, Mesh, MeshDraw, Scene3d, Skin, Vertex, Wet};
@@ -149,6 +149,10 @@ pub struct Moment<'a> {
     pub seconds: f32,
     /// Speed of the air.
     pub wind: Vec3,
+    /// Height of the ground around it.
+    pub floor: f32,
+    /// The water it is in.
+    pub water: Option<Flood>,
     /// Crates it may brush against.
     pub blocks: &'a [Block],
     /// What flies and rolls about.
@@ -453,6 +457,8 @@ impl Figure {
             place,
             seconds,
             wind,
+            floor,
+            water,
             blocks,
             balls,
             poke: ray,
@@ -468,6 +474,8 @@ impl Figure {
         } = moment;
         let around = Around {
             wind,
+            floor,
+            water,
             blocks,
             ..Around::default()
         };

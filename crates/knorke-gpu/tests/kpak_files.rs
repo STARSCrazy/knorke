@@ -151,6 +151,7 @@ fn reflection_counts_match_the_shader_contracts() {
     check("scene3d_sea_waves.frag", F, r(0, 0, 2));
     check("scene3d_sea_foam.frag", F, r(0, 0, 0));
     check("scene3d_sea_ground.frag", F, r(2, 0, 1));
+    check("scene3d_sea_under.frag", F, r(2, 0, 3));
     check("scene3d_sea.vert", V, r(1, 0, 2));
     check("scene3d_sea.frag", F, rt(3, 2, 0, 3));
     check("scene3d_sky.frag", F, r(1, 0, 3));

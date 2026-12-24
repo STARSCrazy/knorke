@@ -251,15 +251,20 @@ fn noise(x: f32, y: f32) -> f32 {
 }
 
 impl Moment {
-    /// `sea` at `time` seconds, with the `swell` of its wind. Only this and [`Swell::at`] cost
-    /// something; make it once a tick for all that swims.
-    pub fn new(sea: &Sea, swell: &Swell, time: f64) -> Self {
+    /// The same with the waves that [`Swell::at`] gave for that time.
+    pub fn with(sea: &Sea, waves: &Waves, time: f64) -> Self {
         let every = f64::from(sea.shore.map_or(1.0, |s| det::max(s.seconds, 0.5)));
         Self {
             sea: *sea,
-            waves: swell.at(time),
+            waves: *waves,
             turns: (time.rem_euclid(AGAIN * every) / every) as f32,
         }
+    }
+
+    /// `sea` at `time` seconds, with the `swell` of its wind. Only this and [`Swell::at`] cost
+    /// something; make it once a tick for all that swims.
+    pub fn new(sea: &Sea, swell: &Swell, time: f64) -> Self {
+        Self::with(sea, &swell.at(time), time)
     }
 
     /// The water at `at` (x, z).

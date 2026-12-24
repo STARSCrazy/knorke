@@ -23,6 +23,8 @@ SamplerState FoamLinear : register(s1, space2);
 Texture2D<float4> Ground : register(t2, space2); // scene3d_sea_ground.frag.hlsl
 SamplerState GroundPoint : register(s2, space2);
 
+#include "scene3d_sea_shafts.hlsli"
+
 struct SeaOut
 {
     float3 pos : TEXCOORD0;
@@ -132,6 +134,35 @@ float4 main(SeaOut i) : SV_Target0
     }
     float3 n = normalize(i.normal);
     n = normalize(n / max(n.y, 0.15) - float3(slope.x, 0.0, slope.y));
+    if (SeaSize.w != 0.0) {
+        if (sheet) {
+            discard;
+        }
+        // from below: the whole sky in a round window straight above, around it the water mirrors itself
+        float3 m = dot(n, v) > 0.0 ? n : -n;
+        float3 sunny = SunColor.rgb * SunDir.w;
+        float3 lit = WaterLight(sunny, -SunDir.xyz);
+        float3 out_ = refract(-v, m, 1.33);
+        float3 above = 0.0;
+        float back = 1.0;
+        if (dot(out_, out_) > 0.0) {
+            back = 0.02 + 0.98 * pow(1.0 - saturate(dot(out_, -m)), 5.0);
+            float3 top = Sky.rgb * SkyTint.rgb;
+            above = ClearSky(out_, top, Sky.w, SunDir.xyz, sunny);
+            float4 cloud = CloudsTo(out_, SunDir.xyz, sunny, lerp(Back.rgb, top, 0.4), 3);
+            above = lerp(above, cloud.rgb, cloud.a);
+            above += sunny * (6.0 * smoothstep(0.996, 0.9995, -dot(out_, SunDir.xyz)));
+        }
+        float3 r = reflect(-v, m);
+        r.y = -abs(r.y);
+        // of the ground as much as the water between lets through
+        float down = coast ? w.depth / max(-r.y, 0.02) : 1e3;
+        float3 c = lerp(above, ThroughWater(0.35 * lit, lit, i.pos.y, r, down), back);
+        // foam keeps light out and glows itself
+        c = lerp(c, 0.55 * lit, 0.8 * saturate(w.foam * (0.3 + FoamAt(i.rest, 5.3).r)));
+        c = ThroughWater(c, lit, LightEye.y, -v, far) + Shafts(-v, far, sunny, -SunDir.xyz, i.position.xy);
+        return float4(Grade(c), 1.0);
+    }
     if (!sheet && dot(n, v) < 0.02) {
         // a slope that looks away is hidden behind the wave before it
         n = normalize(n + v * (0.02 - dot(n, v)));

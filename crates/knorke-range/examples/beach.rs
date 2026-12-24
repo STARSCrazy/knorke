@@ -5,8 +5,8 @@
 //! | walk, and swim where it is deep | WASD | left stick |
 //! | look around | mouse | right stick |
 //! | run | Shift | right trigger |
-//! | duck | Ctrl or C | B |
-//! | jump | Space | A |
+//! | duck, and dive while swimming | Ctrl or C | B |
+//! | jump, and come up from a dive | Space | A |
 //! | its face from near by, and back | G | down |
 //! | next outfit | K | right |
 //! | start over | R | Start |
@@ -57,7 +57,7 @@ fn main() -> Result<(), String> {
     let mut outfit = 0;
     let (figure, mut steer, _) = load::stroller(outfit).map_err(shown)?;
     let host = Host::new(&HostConfig {
-        title: "Knorke | Strand: WASD gehen, Umschalt rennen, Strg ducken, Leertaste springen, G Gesicht, K Outfit, R neu, Esc Ende".into(),
+        title: "Knorke | Strand: WASD gehen, Umschalt rennen, Strg ducken und tauchen, Leertaste springen und auftauchen, G Gesicht, K Outfit, R neu, Esc Ende".into(),
         shader_packs: load::pack_specs()?,
         ..HostConfig::default()
     })

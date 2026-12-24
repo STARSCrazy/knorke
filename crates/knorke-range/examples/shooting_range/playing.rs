@@ -107,10 +107,14 @@ pub(crate) fn on_the_beach(
         far.unwrap_or(0.1)
     };
     let mut led = steer.led(ticks, alpha, seconds, head, &sight);
-    // and always over the waves
+    // over the waves, or well below them with a diver: never half in the water
     let eye = &mut led.camera.position;
     let level = sea.at(Vec2::new(eye.x, eye.z)).level;
-    eye.y = det::max(eye.y, level + 0.3);
+    eye.y = if ticks[1].sunk > 0.6 {
+        det::min(eye.y, level - 0.3)
+    } else {
+        det::max(eye.y, level + 0.3)
+    };
     view.led = Some(led);
 }
 

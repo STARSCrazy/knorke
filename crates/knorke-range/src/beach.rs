@@ -77,6 +77,7 @@ impl Ground for Sand {
             Water {
                 level: spot.level,
                 flow: spot.flow,
+                breaks: spot.tumbles,
             }
         })
     }
@@ -193,7 +194,7 @@ mod tests {
             };
             beach.step(Tick(t), &[wish]);
             let f = beach.figure;
-            turns += u32::from(f.act() != was);
+            turns += u32::from((f.act() == Act::Swim) != (was == Act::Swim));
             was = f.act();
             let at = Vec2::new(f.pos.x, f.pos.z);
             assert!(f.pos.y > height(at) - 0.1, "{t}: {f:?}");
@@ -215,6 +216,42 @@ mod tests {
         let at = beach.figure.pos;
         assert!(at.y > 1.5 && at.z > 40.0, "{at:?}");
         assert!((at.y - height(Vec2::new(at.x, at.z))).abs() < 0.05);
+    }
+
+    #[test]
+    fn the_surf_knocks_over_who_stands_in_it() {
+        // two minutes at each place: how often it falls, goes to its knees and only staggers
+        let blows = |out: f32, duck: bool| {
+            let mut beach = Beach::at(Vec2::new(0.0, -out));
+            let (mut count, mut was) = ([0; 3], Act::Stand);
+            for t in 0..7200 {
+                let wish = Wish {
+                    duck,
+                    ..Wish::default()
+                };
+                beach.step(Tick(t), &[wish]);
+                let act = beach.figure.act();
+                if act != was {
+                    let kinds = [Act::Blast, Act::Kneel, Act::Stagger];
+                    for (n, kind) in count.iter_mut().zip(kinds) {
+                        *n += u32::from(act == kind);
+                    }
+                }
+                was = act;
+                // the waves carry it ashore; the test wants it where it was
+                let at = Vec2::new(0.0, -out);
+                if act == Act::Stand {
+                    beach.figure.pos = Vec3::new(at.x, height(at), at.y);
+                    beach.figure.yaw = core::f32::consts::PI;
+                }
+            }
+            count
+        };
+        let all = [2.0, 8.0, 14.0, 18.0].map(|out| (blows(out, false), blows(out, true)));
+        let [ankles, ..] = all;
+        assert_eq!(ankles, ([0; 3], [0; 3]), "{all:?}");
+        let falls = |of: usize| all.iter().map(|a| [a.0, a.1][of][0]).sum::<u32>();
+        assert!(falls(0) >= 4 && falls(1) == 0, "{all:?}");
     }
 
     #[test]

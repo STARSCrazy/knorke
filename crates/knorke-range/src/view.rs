@@ -10,7 +10,7 @@
 
 use std::io::Cursor;
 
-use knorke_animation::{Ball, Block, Interest, Mood, Xform};
+use knorke_animation::{Ball, Block, Flood, Interest, Mood, Xform};
 use knorke_gpu::kpak::ShaderPacks;
 use knorke_gpu::sys::gpu::{
     SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, SDL_GPU_TEXTUREUSAGE_SAMPLER, SDL_GPUTextureUsageFlags,
@@ -1105,6 +1105,7 @@ impl<'d> View<'d> {
         self.drawn = now;
         let shown = if led.is_some() { 1 } else { world.guards.len() };
         let guards = world.guards.iter().zip(&mut self.guards).take(shown);
+        let sea = self.beach.as_ref().map(|b| b.sea(time));
         for (own, ((g, puppet), actor)) in guards.zip(&mut self.worn.actors).enumerate() {
             let since = |tick: u32| match tick {
                 0 => f32::MAX,
@@ -1179,10 +1180,21 @@ impl<'d> View<'d> {
             };
             self.near.clear();
             self.near.extend(self.blocks.iter().filter(near));
+            let at = Vec2::new(place.translation.x, place.translation.z);
+            let stands = sea
+                .as_ref()
+                .map(|sea| (crate::beach::height(at), sea.at(at)));
             let moment = body::Moment {
                 place,
                 seconds,
                 wind: self.wind,
+                floor: stands.map_or(0.0, |(ground, _)| ground),
+                water: stands
+                    .filter(|(ground, water)| water.level > ground + 0.1)
+                    .map(|(_, water)| Flood {
+                        level: water.level,
+                        flow: Vec3::new(water.flow.x, 0.0, water.flow.y),
+                    }),
                 blocks: &self.near,
                 balls: &self.balls,
                 poke: self.poke.filter(|_| own == 0),
@@ -1205,18 +1217,22 @@ impl<'d> View<'d> {
                 self.list
                     .push(DrawItem::Mesh(self.pearl.0, solid(self.pearl.1)));
             }
-            if let (Some(beach), Some(soles)) = (&self.beach, self.worn.figure.soles()) {
+            if let (Some(beach), Some(sea), Some(soles)) =
+                (&self.beach, &sea, self.worn.figure.soles())
+            {
                 let traces = &mut self.traces;
-                traces.follow(soles, seconds, time, beach.floor(time));
+                traces.follow(soles, seconds, time, beach::Beach::floor(sea));
                 actor.wet = traces.wet();
                 self.scene.stains.clear();
                 self.scene.stains.extend(traces.prints());
-                for (position, size, alpha) in traces.drops(time) {
+                let drops = traces.drops(time).map(|d| (d, soft));
+                let spray = traces.spray(time).map(|d| (d, beach.spray));
+                for ((position, size, alpha), texture) in drops.chain(spray) {
                     self.list.push(DrawItem::Particle(Particle {
                         position,
                         size,
                         color: Srgba8::rgb(236, 244, 250),
-                        texture: soft,
+                        texture,
                         flags: PARTICLE_EMISSIVE,
                         alpha,
                     }));

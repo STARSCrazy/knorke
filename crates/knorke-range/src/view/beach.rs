@@ -3,6 +3,7 @@
 use knorke_figure::trace::Floor;
 use knorke_math::{Quat, Srgba8, Vec2, Vec3, Vec3Ext};
 use knorke_render3d::{AmbientOcclusion, Environment, Exposure, Options3d, Sky};
+use knorke_scene3d::particles::hash01;
 use knorke_scene3d::sea::{Moment, Swell};
 use knorke_scene3d::{DrawItem, DrawList, Mesh, MeshDraw, Scene3d, Sun, Texture};
 use knorke_types::Handle;
@@ -10,6 +11,34 @@ use knorke_types::Handle;
 use super::play::{Round, ball, cuboid, rod, vertex};
 use super::{Surface, UP, across, texture};
 use crate::beach::{PALMS, PARASOLS, SEA, SLOPE, height};
+
+/// Many fine drops in a loose heap, denser in the middle.
+fn spray() -> Texture {
+    const SIDE: i32 = 128;
+    let mut thick = [0.0_f32; (SIDE * SIDE) as usize];
+    for k in 0..420 {
+        let r = |channel| hash01(7, k, channel);
+        let (far, turn) = (0.47 * r(0).powf(0.8), std::f32::consts::TAU * r(1));
+        let middle = [turn.cos(), turn.sin()].map(|c| (0.5 + far * c) * SIDE as f32);
+        // most are mist
+        let wide = 0.7 + 3.2 * r(2) * r(2) * r(2) * (1.0 - far);
+        for y in 0..SIDE {
+            for x in 0..SIDE {
+                let [dx, dy] = [x as f32 + 0.5 - middle[0], y as f32 + 0.5 - middle[1]];
+                let near = 1.0 - (dx * dx + dy * dy).sqrt() / (wide + 0.8);
+                let t = &mut thick[(y * SIDE + x) as usize];
+                *t = t.max((2.0 * near).clamp(0.0, 1.0));
+            }
+        }
+    }
+    texture(SIDE as usize, SIDE as usize, |x, y| {
+        let [dx, dy] = [x, y].map(|c| 2.0 * c as f32 / SIDE as f32 - 1.0);
+        let haze = 0.16 * (1.0 - dx * dx - dy * dy).max(0.0);
+        let a = (thick[y * SIDE as usize + x] * 0.9 + haze).min(1.0);
+        [255, 255, 255, (255.0 * a) as u8]
+    })
+    .smoothed()
+}
 
 /// What a footprint does to the colour of the sand.
 const PRESSED: Srgba8 = Srgba8::rgb(176, 166, 154);
@@ -23,6 +52,8 @@ const RIPPLES: u16 = 2;
 
 pub(super) struct Beach {
     swell: Swell,
+    /// The texture of fine drops.
+    pub(super) spray: i32,
     /// Each mesh with its texture, and whether both of its sides are seen.
     meshes: Vec<(Handle<Mesh>, i32, bool)>,
 }
@@ -364,12 +395,17 @@ impl Beach {
         Self {
             meshes,
             swell: Swell::new(SEA.wind, SEA.to),
+            spray: scene.textures.add(spray()),
         }
     }
 
-    /// What is where the figure steps at `time` seconds.
-    pub(super) fn floor(&self, time: f64) -> impl Fn(Vec2) -> Floor {
-        let sea = Moment::new(&SEA, &self.swell, time);
+    /// The sea at `time` seconds.
+    pub(super) fn sea(&self, time: f64) -> Moment {
+        Moment::new(&SEA, &self.swell, time)
+    }
+
+    /// What is where the figure steps.
+    pub(super) fn floor(sea: &Moment) -> impl Fn(Vec2) -> Floor {
         move |at| {
             let (ground, water) = (height(at), sea.at(at));
             Floor {

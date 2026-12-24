@@ -38,7 +38,7 @@ pub use gaze::{Gaze, Interest, Look};
 pub use morph::{Form, Morph};
 pub use retarget::{Aim, Pair, pace, retarget};
 pub use soft::{Soft, Wobble};
-pub use swing::{Around, Ball, Block, Capsule, Chain, Swing};
+pub use swing::{Around, Ball, Block, Capsule, Chain, Flood, Swing};
 pub use tumble::{Limbs, Limp, Poser, Stance, Tumble};
 
 /// A rigid motion: rotate, then move.

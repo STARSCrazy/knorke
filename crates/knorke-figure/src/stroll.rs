@@ -88,6 +88,17 @@ const DEEP: [f32; 2] = [1.4, 1.2];
 const FLOATS: [f32; 2] = [1.42, 1.04];
 /// Units a second a swimmer changes its speed by, per second.
 const PADDLES: f32 = 2.2;
+/// Units a second it dives, comes up by itself, and comes up with [`Wish::jump`].
+const DIVES: [f32; 3] = [1.0, 0.7, 1.6];
+/// Water over the floor a diver needs.
+const ROOM: f32 = 0.45;
+/// How hard a breaker hits, as a share of its flow, and how much of that is left for one that
+/// ducks under it. Chosen so that most make it stagger and the large ones throw it over.
+const BREAKS: [f32; 2] = [0.66, 0.35];
+/// From which depth on a wave has a hold on the body, and from which on all of it.
+const HOLDS: [f32; 2] = [0.4, 1.1];
+/// From how much of a breaking wave on it is a blow, see [`Water::breaks`].
+const BREAKER: f32 = 0.8;
 /// How stiffly water holds it up and how much it brakes, up and down.
 const BUOYS: [f32; 2] = [30.0, 9.0];
 /// How much slower it wades up to its chest, and how much of the water's flow takes it along
@@ -104,9 +115,9 @@ pub struct Wish {
     pub face: Vec2,
     /// Run.
     pub run: bool,
-    /// Duck.
+    /// Duck; swimming: dive.
     pub duck: bool,
-    /// Jump, or climb what is ahead.
+    /// Jump, or climb what is ahead; diving: come up faster.
     pub jump: bool,
     /// An explosion right ahead.
     pub blast: bool,
@@ -230,10 +241,14 @@ pub struct Stroller {
     pub hit: Hit,
     /// How many times it was hit.
     pub hits: u32,
+    /// How far it has dived.
+    pub sunk: f32,
+    /// Units a second the water shoves it along, as (x, z).
+    pub shoved: Vec2,
 }
 
 by_fields! {
-    Stroller { pos, yaw, speed, rise, ducked, faces, act, since, from, to, landed, ahead, hit, hits };
+    Stroller { pos, yaw, speed, rise, ducked, faces, act, since, from, to, landed, ahead, hit, hits, sunk, shoved };
     Hit { push, at };
     Wish { go, face, run, duck, jump, blast, shove };
 }
@@ -311,12 +326,27 @@ impl Stroller {
         (self.act() == Act::Kneel).then(|| self.since as f32 / KNEEL_TICKS as f32)
     }
 
-    /// The motion for going `speed` fast without turning that way.
-    fn steps(&self, speed: f32) -> Motion {
+    /// How fast it gets on, in the current too.
+    fn way(&self) -> Vec2 {
+        self.speed + self.shoved
+    }
+
+    /// See [`Stroller::speed`]; with what the water adds, for the pace of its feet.
+    pub fn pace(&self) -> f32 {
+        if self.act() == Act::Swim {
+            return self.speed.length();
+        }
+        self.way().length()
+    }
+
+    /// The motion for going on without turning that way.
+    fn steps(&self) -> Motion {
+        let way = self.way();
+        let speed = way.length();
         let ahead = heading(self.yaw);
         // as seen from above, its left is on this side of the way it looks
-        let left = Vec2::new(ahead.y, -ahead.x).dot(self.speed);
-        match (ahead.dot(self.speed), left) {
+        let left = Vec2::new(ahead.y, -ahead.x).dot(way);
+        match (ahead.dot(way), left) {
             (ahead, _) if ahead > 0.6 * speed => Motion::Walk,
             (ahead, _) if ahead < -0.6 * speed => Motion::Back,
             (_, left) if left > 0.0 => Motion::Left,
@@ -326,7 +356,9 @@ impl Stroller {
 
     /// What the body shows.
     pub fn motion(&self) -> Motion {
-        let speed = self.speed.length();
+        let speed = self.pace();
+        // the current moves its feet, wherever it looks
+        let shoved = self.shoved.length() > 0.15;
         match self.act() {
             Act::Fly if self.landed => Motion::Jump,
             Act::Fly => Motion::Fall,
@@ -339,9 +371,9 @@ impl Stroller {
             Act::Blast if self.since < BLAST_TICKS[1] => Motion::Lie,
             Act::Blast => Motion::GetUp,
             Act::Kneel => Motion::Kneel,
-            Act::Swim if speed > 0.2 => Motion::Swim,
+            Act::Swim if speed > 0.2 || self.sunk > 0.25 => Motion::Swim,
             Act::Swim => Motion::Float,
-            Act::Stagger if speed > 0.15 => self.steps(speed),
+            Act::Stagger if speed > 0.15 => self.steps(),
             Act::Stagger => Motion::Idle,
             Act::Stand => match (self.ducked, speed > 0.15) {
                 (true, false) => Motion::DuckIdle,
@@ -349,7 +381,7 @@ impl Stroller {
                 (false, false) if self.landed && self.since < LAND_TICKS => Motion::Land,
                 (false, false) => Motion::Idle,
                 (false, true) if speed > 0.5 * (SPEEDS[1] + SPEEDS[2]) => Motion::Run,
-                (false, true) if self.faces => self.steps(speed),
+                (false, true) if self.faces || shoved => self.steps(),
                 (false, true) => Motion::Walk,
             },
         }
@@ -363,6 +395,8 @@ pub struct Water {
     pub level: f32,
     /// Units a second it flows, as (x, z).
     pub flow: Vec2,
+    /// How much of a breaking wave is there, 0 to 1: near 1 it knocks over who stands.
+    pub breaks: f32,
 }
 
 /// What a [`Stroller`] walks on and bumps into.
@@ -416,6 +450,9 @@ impl Stroller {
         let water = ground.water(f.pos).filter(|w| w.level.is_finite());
         let deep = water.map_or(0.0, |w| det::max(w.level - ground.height(f.pos), 0.0));
         f.floats(water, deep);
+        if let Some(water) = water {
+            f.breaks(water, deep, w.duck);
+        }
         if (w.blast || w.shove) && matches!(f.act(), Act::Stand | Act::Fly) {
             let [ahead, up] = if w.blast { THROWN } else { SHOVE };
             let way = heading(f.yaw) * ahead;
@@ -438,6 +475,11 @@ impl Stroller {
                 }
             }
             Act::Blast => {
+                // nobody stays lying under water
+                let [thrown, up, _] = BLAST_TICKS;
+                if deep > 0.5 && f.since > thrown && f.since + 3 < up - GATHER {
+                    f.since += 2;
+                }
                 // through the air first, then over the floor: its middle comes down half a metre
                 let up = f.hit.push.y;
                 let flies = (up + (up * up + GRAVITY).sqrt()) / GRAVITY;
@@ -486,6 +528,16 @@ impl Stroller {
                 if go.length() > 0.1 {
                     f.turn(go);
                 }
+                let [down, up, faster] = DIVES;
+                f.sunk += DT
+                    * match (w.duck, w.jump) {
+                        (true, _) => down,
+                        (_, true) => -faster,
+                        _ => -up,
+                    };
+                f.sunk = f
+                    .sunk
+                    .clamp(0.0, det::max(deep - FLOATS[1] + 1.0 - ROOM, 0.0));
                 f.drift(ground);
             }
             act @ (Act::Stand | Act::Fly) => {
@@ -533,6 +585,7 @@ impl Stroller {
                 f.drift(ground);
             }
         }
+        f.shoved = Vec2::ZERO;
         if let Some(water) = water {
             f.carried(water, deep, ground);
         }
@@ -556,14 +609,33 @@ impl Stroller {
         match self.act() {
             // from a jump it dives in first
             Act::Stand | Act::Fly | Act::Stagger if deep > DEEP[0] && under > FLOATS[1] => {
-                self.ducked = false;
+                (self.ducked, self.sunk) = (false, 0.0);
                 self.begin(Act::Swim);
             }
             Act::Swim if deep < DEEP[1] => {
-                (self.landed, self.rise) = (false, 0.0);
+                (self.landed, self.rise, self.sunk) = (false, 0.0, 0.0);
                 self.begin(Act::Stand);
             }
             _ => {}
+        }
+    }
+
+    /// A breaking wave hits it once, for then it no longer just stands there.
+    fn breaks(&mut self, water: Water, deep: f32, ducks: bool) {
+        // its front, not the first splash before it
+        if water.breaks < BREAKER || self.act() != Act::Stand {
+            return;
+        }
+        let much = BREAKS[0] * if ducks { BREAKS[1] } else { 1.0 };
+        let hold = ((deep - HOLDS[0]) / (HOLDS[1] - HOLDS[0])).clamp(0.0, 1.0);
+        let push = water.flow * (much * hold);
+        let hit = Hit {
+            push: Vec3::new(push.x, 0.0, push.y),
+            at: Vec3::new(0.0, 0.6 * det::max(water.level - self.pos.y, 0.0), 0.0),
+        };
+        // the last of a wave is no blow
+        if push.length() > 0.3 {
+            self.hit(hit);
         }
     }
 
@@ -571,7 +643,9 @@ impl Stroller {
     fn carried(&mut self, water: Water, deep: f32, ground: &impl Ground) {
         let swims = self.act() == Act::Swim;
         let share = match self.act() {
-            Act::Swim => 1.0,
+            // below the waves it is calmer
+            Act::Swim => 1.0 - 0.8 * det::min(self.sunk, 1.0),
+            Act::Blast => 0.8 * det::min(deep, 1.0),
             Act::Climb => 0.0,
             // up to the ankles it only tickles
             _ if self.pos.y < water.level => {
@@ -582,16 +656,19 @@ impl Stroller {
         let by = water.flow * (share * DT);
         if by.length() > 0.0 && by.length().is_finite() {
             let at = ground.slide(self.pos, by);
+            self.shoved = Vec2::new(at.x - self.pos.x, at.y - self.pos.z) * TICKS;
             (self.pos.x, self.pos.z) = (at.x, at.y);
         }
         if swims {
-            let flat = det::min(self.speed.length() / SWIMS[0], 1.0);
+            let flat = det::max(self.speed.length() / SWIMS[0], 2.0 * self.sunk);
+            let flat = det::min(flat, 1.0);
             let sinks = FLOATS[0] + (FLOATS[1] - FLOATS[0]) * flat;
             let [holds, brakes] = BUOYS;
-            let up = water.level - sinks - self.pos.y;
+            let up = water.level - sinks - self.sunk - self.pos.y;
             self.rise += (up * holds - self.rise * brakes) * DT;
             self.pos.y += self.rise * DT;
-            let floor = ground.height(self.pos);
+            // stretched out its belly is a good way above where its feet would be
+            let floor = ground.height(self.pos) - flat * (1.0 - ROOM);
             if self.pos.y < floor {
                 (self.pos.y, self.rise) = (floor, 0.0);
             }
@@ -738,7 +815,7 @@ impl Stroller {
 
 impl Snapshot for Stroller {
     const ID: &'static str = "knorke.figure.stroller";
-    const VERSION: u16 = 6;
+    const VERSION: u16 = 7;
 
     fn save(&self, w: &mut Writer<'_>) {
         w.put(self);
@@ -756,6 +833,8 @@ impl Snapshot for Stroller {
             f.rise,
             f.hit.push.length(),
             f.hit.at.length(),
+            f.sunk,
+            f.shoved.length(),
         ];
         if f.act > 6 || !numbers.iter().all(|n| n.is_finite()) {
             return Err(SnapshotError::Invalid(

@@ -97,10 +97,33 @@ impl Burst {
         })
     }
 
+    /// The spray between the drops at `time`: where, how wide and how opaque; for a texture of
+    /// many fine drops.
+    pub fn spray(&self, time: f64) -> impl Iterator<Item = (Vec3, f32, f32)> + '_ {
+        const PULL: f32 = 6.0;
+        let age = (time - self.born) as f32;
+        (0..2 + self.drops / 25).filter_map(move |i| {
+            let r = |k: u32| hash01(self.seed, i64::from(i), 20 + k);
+            let up = self.speed.y * (0.35 + 0.45 * r(0));
+            // fine drops hang in the air longer
+            let long = 2.0 * up / PULL + 0.1;
+            if !(age >= 0.0 && age < long) {
+                return None;
+            }
+            let (s, c) = (core::f32::consts::TAU * r(1)).sin_cos();
+            let way = Vec3::new(c, 0.0, s) * (self.wide + 0.25 * self.loose * r(2) * age);
+            let along = Vec3::new(self.speed.x, 0.0, self.speed.z) * (0.5 * age);
+            let high = Vec3::new(0.0, up * age - 0.5 * PULL * age * age + 0.02, 0.0);
+            let (new, left) = ((age / 0.05).clamp(0.0, 1.0), 1.0 - age / long);
+            let wide = self.wide * (1.2 + r(3)) + 0.5 * self.loose * age;
+            Some((self.at + way + along + high, wide, 0.55 * new * left))
+        })
+    }
+
     /// Whether the last drop has fallen at `time`.
     pub fn over(&self, time: f64) -> bool {
         let up = 1.2 * self.speed.y + 0.8 * self.loose;
-        !((time - self.born) as f32 <= 2.0 * up / 9.81)
+        !((time - self.born) as f32 <= 2.0 * up / 9.81 + 0.3)
     }
 }
 

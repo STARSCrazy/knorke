@@ -1,6 +1,8 @@
 //! A figure of sticks that is knocked over.
 
-use knorke_animation::{Around, Block, Blow, Flinch, Joint, Limbs, Limp, Skeleton, Tumble, Xform};
+use knorke_animation::{
+    Around, Block, Blow, Flinch, Flood, Joint, Limbs, Limp, Skeleton, Tumble, Xform,
+};
 use knorke_math::{Quat, Vec3, det};
 
 const FRAME: f32 = 1.0 / 60.0;
@@ -51,6 +53,7 @@ struct Fall {
     tumble: Tumble,
     /// Every joint in the world.
     joints: Vec<Vec3>,
+    water: Option<Flood>,
 }
 
 impl Fall {
@@ -59,6 +62,7 @@ impl Fall {
             skeleton: skeleton(),
             tumble: Tumble::default(),
             joints: Vec::new(),
+            water: None,
         };
         for _ in 0..2 {
             fall.step(None, &[]);
@@ -71,6 +75,7 @@ impl Fall {
         self.skeleton.rest_pose(&mut pose);
         let around = Around {
             blocks,
+            water: self.water,
             ..Around::default()
         };
         let (s, place) = (&self.skeleton, Xform::IDENTITY);
@@ -95,6 +100,23 @@ fn pushed(z: f32) -> Option<Limp> {
         high: 1.06,
         hold: 0.0,
     })
+}
+
+#[test]
+fn in_water_it_does_not_sink_like_a_stone() {
+    let falls = |level: f32| {
+        let mut fall = Fall::new();
+        fall.water = Some(Flood {
+            level,
+            flow: Vec3::default(),
+        });
+        for _ in 0..60 {
+            fall.step(pushed(3.0), &[]);
+        }
+        fall.joints[1].y
+    };
+    let (dry, wet) = (falls(-1.0), falls(1.2));
+    assert!(wet > dry + 0.2, "{dry} dry, {wet} in the water");
 }
 
 #[test]

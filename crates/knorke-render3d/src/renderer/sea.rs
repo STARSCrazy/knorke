@@ -4,12 +4,14 @@
 //! `scene3d_sea_waves.frag` draws the waves of the moment into tiles, `scene3d_sea_ground.frag`
 //! keeps the picture that shows through the water, `scene3d_sky.frag` draws sun and clouds, then
 //! `scene3d_sea.vert` and `.frag` the surface: a fan of [`RINGS`] x [`SPOKES`] squares without a
-//! vertex buffer.
+//! vertex buffer. For an eye under water `scene3d_sea_under.frag` first lays the water before what
+//! stands in it.
 use super::*;
 use knorke_gpu::{Filter, SamplerBinding, Samplers};
 
 use crate::sea::{SeaUniform, sea_uniform};
-use knorke_scene3d::sea::{Swell, TILES, Waves};
+use knorke_math::Vec2;
+use knorke_scene3d::sea::{Moment, Swell, TILES, Waves};
 
 /// `kRings` and `kSpokes` of `scene3d_sea.vert.hlsl`.
 const RINGS: u32 = 1000;
@@ -34,6 +36,8 @@ pub(super) struct SeaDraw {
     uniform: SeaUniform,
     waves: Option<Box<Waves>>,
     sky: bool,
+    /// The eye is under water.
+    under: bool,
 }
 
 impl<'d> Renderer3d<'d> {
@@ -84,26 +88,33 @@ impl<'d> Renderer3d<'d> {
             ..Sky::default()
         });
         let steep = &maps.swell.steep;
-        let uniform = sea_uniform(&sea, &sky, steep, &self.view, background, frame.time);
-        let waves = o.sea.map(|_| {
-            let now = maps.swell.at(frame.time);
-            match waves {
-                Some(mut kept) => {
-                    *kept = now;
-                    kept
-                }
-                None => Box::new(now),
+        let now = o.sea.map(|_| maps.swell.at(frame.time));
+        let eye = frame.view.eye;
+        let under = now.as_ref().is_some_and(|waves| {
+            let spot = Moment::with(&sea, waves, frame.time).at(Vec2::new(eye.x, eye.z));
+            eye.y < spot.level
+                && sea
+                    .shore
+                    .is_none_or(|s| eye.y > s.ground(Vec2::new(eye.x, eye.z)))
+        });
+        let uniform = sea_uniform(&sea, &sky, steep, &self.view, background, frame.time, under);
+        let waves = now.map(|now| match waves {
+            Some(mut kept) => {
+                *kept = now;
+                kept
             }
+            None => Box::new(now),
         });
         self.sea = Some(SeaDraw {
             uniform,
             waves,
             sky: o.sky.is_some(),
+            under,
         });
         for p in [SEA_WAVES, SEA_FOAM, SEA_GROUND] {
             self.pipelines.get(&mut self.shaders, p, PICTURE_FORMAT)?;
         }
-        for p in [SEA, SKY] {
+        for p in [SEA, SKY, SEA_UNDER] {
             self.pipelines
                 .get(&mut self.shaders, p, self.scene_format)?;
         }
@@ -168,6 +179,15 @@ impl<'d> Renderer3d<'d> {
         let size = [self.view[5][0], self.view[5][1], self.view[4][3], 0.0];
         let uniforms: [&[u8]; 1] = [bytemuck::cast_slice(&size)];
         fill(SEA_GROUND, PICTURE_FORMAT, ground, anew, &read, &uniforms)?;
+
+        if draw.under {
+            let read = [
+                SamplerBinding::new(foam, linear),
+                SamplerBinding::new(ground, nearest),
+            ];
+            let format = self.scene_format;
+            fill(SEA_UNDER, format, picture, anew, &read, &[sea, light, look])?;
+        }
 
         let mut pass = cmd.render_pass_with_depth(
             &[ColorTarget::new(picture, Load::Load)],

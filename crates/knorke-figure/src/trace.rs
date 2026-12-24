@@ -139,8 +139,8 @@ impl Traces {
                     wide: 0.11,
                     speed: Vec3::new(0.35 * speed.x, 0.6 + 1.3 * much, 0.35 * speed.z),
                     loose: 0.5 + 0.9 * much,
-                    drops: (30.0 + 110.0 * much) as u32,
-                    size: 0.022 + 0.02 * much,
+                    drops: (45.0 + 130.0 * much) as u32,
+                    size: 0.01 + 0.01 * much,
                     born: time,
                     seed: self.count,
                 });
@@ -225,6 +225,11 @@ impl Traces {
     /// The drops in the air at `time`: where, how large and how opaque.
     pub fn drops(&self, time: f64) -> impl Iterator<Item = (Vec3, f32, f32)> + '_ {
         self.bursts.iter().flat_map(move |b| b.drops(time))
+    }
+
+    /// The spray between them, see [`Burst::spray`].
+    pub fn spray(&self, time: f64) -> impl Iterator<Item = (Vec3, f32, f32)> + '_ {
+        self.bursts.iter().flat_map(move |b| b.spray(time))
     }
 }
 

@@ -653,7 +653,7 @@ fn beach_film<'d>(
     let mut times = Vec::new();
     for t in 0..n * nth {
         let (ahead, right) = match steps.get(t as usize) {
-            Some('w' | 'W') => (1.0, 0.0),
+            Some('w' | 'W' | 'c') => (1.0, 0.0),
             Some('s') => (-1.0, 0.0),
             Some('a') => (0.0, -1.0),
             Some('d') => (0.0, 1.0),
@@ -662,6 +662,8 @@ fn beach_film<'d>(
         let wish = Wish {
             go: steer.way(ahead, right),
             run: steps.get(t as usize) == Some(&'W'),
+            // ducks or dives, `c` ahead and `q` where it is
+            duck: matches!(steps.get(t as usize), Some('c' | 'q')),
             ..Wish::default()
         };
         let before = beach.figure;

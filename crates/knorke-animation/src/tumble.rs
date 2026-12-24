@@ -17,7 +17,7 @@
 use knorke_math::{Quat, Vec3, Vec3Ext, det};
 
 use crate::cloth::held;
-use crate::swing::{Around, LONGEST, arc, mix};
+use crate::swing::{Around, Flood, LONGEST, arc, mix};
 use crate::{Skeleton, Xform};
 
 mod stance;
@@ -533,7 +533,13 @@ impl Tumble {
         // who gets up carries himself
         let weight = (1.0 - hold) * (1.0 - hold);
         for i in 0..COUNT {
-            self.speeds[i] = (self.speeds[i] + around.gravity * (h * weight)) * drag;
+            let under = around.water.filter(|w| self.points[i].y < w.level);
+            // a body with air in its lungs rises a little
+            let falls = if under.is_some() { -Flood::WEIGHS } else { 1.0 };
+            self.speeds[i] = (self.speeds[i] + around.gravity * (h * weight * falls)) * drag;
+            if let Some(water) = under {
+                self.speeds[i] += (water.flow - self.speeds[i]) * det::min(3.0 * h, 1.0);
+            }
             self.points[i] += self.speeds[i] * h;
         }
         let pull = |rate: f32| 1.0 - 1.0 / (1.0 + rate * h);

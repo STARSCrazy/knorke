@@ -122,6 +122,8 @@ fn watch(outfit: usize, rate: f32, script: &str) -> Result<(), String> {
             place: led.place,
             seconds,
             wind: play.air(f.pos + Vec3::new(0.0, 1.0, 0.0)) + steer::gust(f),
+            floor: 0.0,
+            water: None,
             blocks: &blocks,
             balls: &[],
             poke: None,

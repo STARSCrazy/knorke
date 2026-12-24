@@ -159,6 +159,8 @@ const SEA_FOAM: ProgramIndex = 39;
 const SEA_GROUND: ProgramIndex = 40;
 const SEA: ProgramIndex = 41;
 const SKY: ProgramIndex = 42;
+/// The water between an eye under it and what stands there.
+const SEA_UNDER: ProgramIndex = 43;
 
 /// Format of the second target of the opaque programs with outlines: face normal and view depth
 /// in full floats, as the CPU's G-buffer compares them.
@@ -317,8 +319,8 @@ const LOOK_PROGRAM: ProgramDesc =
 
 /// The scene programs, the opaque ones again with the outlines' second target, the look pass
 /// and the passes of ambient occlusion, mist, lens, mirror, stains, sea and sky.
-const PROGRAMS: [ProgramDesc; SKY + 1] = {
-    let mut all = [LOOK_PROGRAM; SKY + 1];
+const PROGRAMS: [ProgramDesc; SEA_UNDER + 1] = {
+    let mut all = [LOOK_PROGRAM; SEA_UNDER + 1];
     let mut i = 0;
     while i < LOOK {
         all[i] = if i < NORMALS {
@@ -372,6 +374,7 @@ const PROGRAMS: [ProgramDesc; SKY + 1] = {
     all[SEA_WAVES] = ProgramDesc::new(full, "scene3d_sea_waves.frag", Blend::Opaque);
     all[SEA_FOAM] = ProgramDesc::new(full, "scene3d_sea_foam.frag", Blend::Opaque);
     all[SEA_GROUND] = ProgramDesc::new(full, "scene3d_sea_ground.frag", Blend::Opaque);
+    all[SEA_UNDER] = ProgramDesc::new(full, "scene3d_sea_under.frag", Blend::Opaque);
     all[SKY] = ProgramDesc::new(full, "scene3d_sky.frag", Blend::Opaque);
     all[SEA] = ProgramDesc {
         depth: DEPTH,

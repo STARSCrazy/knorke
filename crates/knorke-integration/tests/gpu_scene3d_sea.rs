@@ -148,6 +148,15 @@ fn the_sea_runs_from_the_shore_to_the_horizon() {
         let there = f32::from(b) / f32::from(r);
         assert!(there > 0.8 * blue(deep), "{r} {b} in {deep:?}");
 
+        // from under water: what is near still shows its red, far off there is only blue, and
+        // straight up the bright sky
+        let diver = Vec3::new(0.0, -0.9, -30.0);
+        let under = shot(sea, None, diver, -0.5, 3.0);
+        let (near, far) = (rows(&under, H - 20, H), rows(&under, 0, 20));
+        assert!(blue(far) > 1.5 * blue(near), "{near:?} {far:?}");
+        let up = down(&shot(sea, None, diver, 1.5, 3.0));
+        assert!(up[0] > 1.3 * far[0], "{up:?} {far:?}");
+
         // the open sea needs no ground, and the sky touches neither it nor the land
         let open = shot(
             Some(Sea::default()),

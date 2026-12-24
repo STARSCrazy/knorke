@@ -1,8 +1,8 @@
 //! Clothes: a curtain that hangs, a cloth over a ball, a sleeve that fits.
 
 use knorke_animation::{
-    Around, Ball, Binding, Block, Capsule, Chain, Cloth, Fabric, Garment, Joint, Skeleton, Swing,
-    Tight, Xform, skin,
+    Around, Ball, Binding, Block, Capsule, Chain, Cloth, Fabric, Flood, Garment, Joint, Skeleton,
+    Swing, Tight, Xform, skin,
 };
 use knorke_math::{Quat, Vec3, det};
 use knorke_types::Serial;
@@ -255,6 +255,28 @@ fn an_arm_presses_a_skirt_down_and_a_leg_lifts_it() {
     };
     let (arm, leg) = (below(&[1]), below(&[]));
     assert!(arm < -0.02 && leg > 0.02, "{arm} {leg}");
+}
+
+#[test]
+fn under_water_cloth_goes_along_with_the_flow_and_hardly_weighs() {
+    let (_, g) = curtain();
+    let hangs = |level: f32| {
+        let around = Around {
+            water: Some(Flood {
+                level,
+                flow: Vec3::new(0.0, 0.0, 0.8),
+            }),
+            ..air(STILL)
+        };
+        let mut cloth = Cloth::default();
+        for _ in 0..240 {
+            cloth.step(&g, &skeleton(), &[Xform::IDENTITY; 2], FRAME, &around);
+        }
+        let at = places(&cloth, &g);
+        at.iter().map(|p| p.z).fold(f32::MIN, det::max)
+    };
+    let (dry, wet) = (hangs(-8.0), hangs(9.0));
+    assert!(wet > dry + 0.05, "{dry} dry, {wet} in the water");
 }
 
 #[test]

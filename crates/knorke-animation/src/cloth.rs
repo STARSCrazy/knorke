@@ -776,9 +776,9 @@ impl Cloth {
                     m.n = [m.n[1], turn.rotate(m.n[1])];
                 }
             }
-            let wind = around.wind - self.carry(g) * (1.0 / dt);
+            let along = self.carry(g) * (1.0 / dt);
             self.time = (self.time + dt) % 64.0;
-            self.blow(g, around, wind, dt);
+            self.blow(g, around, along, dt);
             self.look(pool, g);
             self.look_within(pool, g);
             for k in 0..steps as u32 {
@@ -832,13 +832,16 @@ impl Cloth {
     /// "Simulating Wind Effects on Cloth and Hair in Disney's Frozen", 2014).
     /// Wind is rough: eddies drift along with it. In a smooth one a cloth along it would hang
     /// as in still air, for nothing gets behind it.
-    fn blow(&mut self, g: &Garment, around: &Around<'_>, wind: Vec3, dt: f32) {
+    ///
+    /// The cloth is already carried along at `along`. Under water it floats.
+    fn blow(&mut self, g: &Garment, around: &Around<'_>, along: Vec3, dt: f32) {
         /// The share of the push along the wind and the one straight off the cloth.
         const DRAG: f32 = 0.6;
         const LIFT: f32 = 0.6;
         /// How fast the eddies turn as a share of the wind, and how many fit into 2π units.
         const ROUGH: f32 = 0.3;
         const EDDIES: f32 = 9.0;
+        let wind = around.wind - along;
         let rough = around.wind.length() * ROUGH;
         let drift = around.wind * self.time;
         self.push.clear();
@@ -873,6 +876,13 @@ impl Cloth {
         }
         for (p, area) in self.push.iter_mut().zip(&self.areas) {
             *p = around.gravity + *p * (1.0 / area);
+        }
+        if let Some(water) = around.water {
+            let at = self.points.iter().zip(&self.speeds);
+            for (p, (&at, &speed)) in self.push.iter_mut().zip(at) {
+                let push = water.push(at, speed + along, around.gravity, self.time);
+                *p = push.unwrap_or(*p);
+            }
         }
     }
 

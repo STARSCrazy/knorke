@@ -1,6 +1,6 @@
 //! Chains that swing: a plait on a head and a skirt of four strips.
 
-use knorke_animation::{Around, Capsule, Chain, Joint, Skeleton, Swing, Xform};
+use knorke_animation::{Around, Capsule, Chain, Flood, Joint, Skeleton, Swing, Xform};
 use knorke_math::{Quat, Vec3, det};
 
 const STILL: Vec3 = Vec3::new(0.0, 0.0, 0.0);
@@ -171,6 +171,33 @@ fn linked_strips_hold_together() {
     };
     let (free, held) = (gap(None), gap(Some(0)));
     assert!(free > 0.35 && held < 0.3, "{free} {held}");
+}
+
+#[test]
+fn in_water_hair_hovers_and_goes_along_with_the_flow() {
+    let hangs = |water: Option<Flood>| {
+        let (skeleton, mut swing) = plait(vec![], 0.0);
+        let around = Around {
+            water,
+            ..Around::default()
+        };
+        let mut pose = Vec::new();
+        for _ in 0..300 {
+            skeleton.rest_pose(&mut pose);
+            swing.step(&skeleton, &mut pose, Xform::IDENTITY, FRAME, &around);
+            skeleton.palette(&mut pose);
+        }
+        pose[pose.len() - 1].apply(skeleton.rest(pose.len() as u16 - 1).translation)
+    };
+    let flow = Vec3::new(1.0, 0.0, 0.0);
+    let dry = hangs(None);
+    // as wet hair out of the water: as if there were none
+    assert_eq!(dry, hangs(Some(Flood { level: -9.0, flow })));
+    let wet = hangs(Some(Flood { level: 9.0, flow }));
+    assert!(
+        dry.x.abs() < 0.05 && wet.x > dry.x + 0.2 && wet.y > dry.y + 0.05,
+        "{dry:?} {wet:?}"
+    );
 }
 
 #[test]
