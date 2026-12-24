@@ -72,6 +72,8 @@ const SPARKS: i64 = 10;
 const HUD: f32 = 0.2;
 /// So many bubbles show a full breath.
 const AIR: usize = 10;
+/// How much nearer than [`HUD`] they hang.
+const CLOSE: f32 = 0.26;
 /// Where the probe's pictures of the yard are taken: its middle, at eye height.
 const PROBE_AT: Vec3 = Vec3::new(0.0, 1.6, 0.0);
 /// Texels a side of a probe picture.
@@ -1258,8 +1260,10 @@ impl<'d> View<'d> {
                     let size = |k: usize| (left - k as f32).clamp(0.0, 1.0).sqrt();
                     for k in (0..AIR).filter(|&k| size(k) > 0.0) {
                         let x = (k as f32 - 0.5 * (AIR - 1) as f32) * 0.0095;
-                        let at = view.eye + view.forward * HUD + view.right * x - view.up * 0.09;
-                        put((at, 0.008 * size(k), 0.95), air, beach.bubble);
+                        // nearer than any wave, or one before the lens would cover it
+                        let at = view.eye
+                            + (view.forward * HUD + view.right * x - view.up * 0.09) * CLOSE;
+                        put((at, CLOSE * 0.008 * size(k), 0.95), air, beach.bubble);
                     }
                 }
             }
