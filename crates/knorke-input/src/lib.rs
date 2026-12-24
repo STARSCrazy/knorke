@@ -156,6 +156,14 @@ pub enum InputEvent {
         /// Downwards.
         dy: f32,
     },
+    /// The mouse wheel turned by this many notches; fractions on finely resolved wheels and
+    /// touchpads.
+    MouseWheel {
+        /// To the right.
+        dx: f32,
+        /// Away from the user.
+        dy: f32,
+    },
     /// New gamepad axis value.
     Axis {
         /// Which axis.
@@ -175,6 +183,7 @@ pub struct InputState {
     released: BitSet,
     mouse: (f32, f32),
     motion: (f32, f32),
+    wheel: (f32, f32),
     axes: [f32; PAD_AXES],
 }
 
@@ -193,6 +202,7 @@ impl InputState {
             released: BitSet::with_capacity(BUTTON_SLOTS),
             mouse: (0.0, 0.0),
             motion: (0.0, 0.0),
+            wheel: (0.0, 0.0),
             axes: [0.0; PAD_AXES],
         }
     }
@@ -213,16 +223,20 @@ impl InputState {
             InputEvent::MouseMove { dx, dy } => {
                 self.motion = (self.motion.0 + dx, self.motion.1 + dy);
             }
+            InputEvent::MouseWheel { dx, dy } => {
+                self.wheel = (self.wheel.0 + dx, self.wheel.1 + dy);
+            }
             InputEvent::Axis { axis, value } => self.axes[axis as usize] = value,
         }
     }
 
-    /// Clears the edges and the mouse movement. Call only after a tick consumed them, so a
+    /// Clears the edges, the mouse movement and the wheel. Call only after a tick consumed them, so a
     /// tap in a frame without a due tick is not lost.
     pub fn end_tick(&mut self) {
         self.pressed.clear();
         self.released.clear();
         self.motion = (0.0, 0.0);
+        self.wheel = (0.0, 0.0);
     }
 
     /// Down right now.
@@ -248,6 +262,11 @@ impl InputState {
     /// Mouse movement since the last tick in window pixels (right, down).
     pub fn motion(&self) -> (f32, f32) {
         self.motion
+    }
+
+    /// Notches of the mouse wheel since the last tick (right, away from the user).
+    pub fn wheel(&self) -> (f32, f32) {
+        self.wheel
     }
 
     /// Last value of a gamepad axis.
@@ -389,6 +408,16 @@ mod tests {
         s.apply(key(UP, true));
         s.apply(key(FIRE, true));
         assert_eq!(tick(&b, &mut s), [Act::Fire, Act::Up]);
+    }
+
+    #[test]
+    fn wheel_notches_add_up_until_the_tick_ends() {
+        let mut s = InputState::new();
+        s.apply(InputEvent::MouseWheel { dx: 0.0, dy: 1.0 });
+        s.apply(InputEvent::MouseWheel { dx: -0.5, dy: 0.25 });
+        assert_eq!(s.wheel(), (-0.5, 1.25));
+        s.end_tick();
+        assert_eq!(s.wheel(), (0.0, 0.0));
     }
 
     #[test]

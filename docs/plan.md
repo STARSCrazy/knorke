@@ -611,6 +611,7 @@ Details in den ADRs unter `docs/adr/`, Inventuren unter `docs/inventory/`. **Aus
 | Auftrieb neben dem verdrängten Wasser (2026-12-23): Körper schwimmen auch mit `with_inertial_flow`, Widerstand wächst mit dem Quadrat der Geschwindigkeit | `knorke-physics` | 0037 |
 | Skelett-Animation (2026-12-21): `knorke-animation` mit Skelett, Clips, Überblenden und CPU-Skinning; die Wachen im Schießstand stehen, laufen, zielen, schießen und fallen damit | [17.4](#174-animation), [Stand und Test](3d/3d-5-shooter.md) | – |
 | Figuren aus GLB-Dateien (2026-12-21): `knorke-mesh/2` – `knorke-assets` liest Skin, Gelenke und Animationen (`Mesh::rig`, `MeshPart::skin`); der Schießstand nimmt `models/guard.glb` statt der eingebauten Figur (`View::with_figure`) | [17.4](#174-animation), [Stand und Test](3d/3d-5-shooter.md) | 0028 |
+| Mausrad (2026-12-24): `InputEvent::MouseWheel` vom Host, Summe je Tick in `InputState::wheel`; Verbraucher ist PhysiX (stufenloser Zoom) | `knorke-input`, `knorke-host` | 0022 |
 | Schießstand als zweites Spiel (3D-5 Weg A und B, 2026-12-20): `knorke-range` mit Laufen, Mausblick, Schüssen, Marken und Funken im Hof aus virtualisierter Geometrie, Wachen, die zurückschießen; `Host::capture_mouse`, `InputEvent::MouseMove` | [Stand und Test](3d/3d-5-shooter.md) | 0021, 0031 |
 
 Entscheidungen aus Gesprächen:
