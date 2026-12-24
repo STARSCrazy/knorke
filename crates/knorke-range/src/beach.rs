@@ -77,7 +77,7 @@ impl Ground for Sand {
             Water {
                 level: spot.level,
                 flow: spot.flow,
-                breaks: spot.tumbles,
+                rolls: spot.rolls,
             }
         })
     }
@@ -221,7 +221,7 @@ mod tests {
     #[test]
     fn the_surf_knocks_over_who_stands_in_it() {
         // two minutes at each place: how often it falls, goes to its knees and only staggers
-        let blows = |out: f32, duck: bool| {
+        let blows = |out: f32, duck: bool, yaw: f32| {
             let mut beach = Beach::at(Vec2::new(0.0, -out));
             let (mut count, mut was) = ([0; 3], Act::Stand);
             for t in 0..7200 {
@@ -242,16 +242,27 @@ mod tests {
                 let at = Vec2::new(0.0, -out);
                 if act == Act::Stand {
                     beach.figure.pos = Vec3::new(at.x, height(at), at.y);
-                    beach.figure.yaw = core::f32::consts::PI;
+                    beach.figure.yaw = yaw;
                 }
             }
             count
         };
-        let all = [2.0, 8.0, 14.0, 18.0].map(|out| (blows(out, false), blows(out, true)));
-        let [ankles, ..] = all;
-        assert_eq!(ankles, ([0; 3], [0; 3]), "{all:?}");
-        let falls = |of: usize| all.iter().map(|a| [a.0, a.1][of][0]).sum::<u32>();
-        assert!(falls(0) >= 4 && falls(1) == 0, "{all:?}");
+        let all = [2.0, 5.0, 8.0, 11.0, 14.0, 17.0].map(|out| {
+            (
+                blows(out, false, core::f32::consts::PI),
+                blows(out, true, 0.0),
+                blows(out, false, 0.0),
+            )
+        });
+        let sum = |of: usize, act: usize| {
+            let one = |a: &([u32; 3], [u32; 3], [u32; 3])| [a.0, a.1, a.2][of][act];
+            all.iter().map(one).sum::<u32>()
+        };
+        // up to the shins it is no blow; farther out most waves make it stagger, the large ones
+        // throw it over, and hardly ever who ducks
+        assert_eq!(all[0], ([0; 3], [0; 3], [0; 3]), "{all:?}");
+        assert!(sum(0, 2) > 40 && (4..30).contains(&sum(0, 0)), "{all:?}");
+        assert!(4 * sum(1, 0) <= sum(0, 0), "{all:?}");
     }
 
     #[test]

@@ -9,7 +9,7 @@
 use std::collections::VecDeque;
 
 use knorke_math::{Srgba8, Vec2, Vec3, det};
-use knorke_scene3d::{Burst, Stain, Wet};
+use knorke_scene3d::{Bubbles, Burst, Stain, Wet};
 
 /// What is at a place.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -46,6 +46,8 @@ const CLIMBS: f32 = 0.05;
 const SWIMS: f32 = 1.4;
 /// Metres a second that wetness climbs.
 const SOAKS: f32 = 3.0;
+/// Seconds from one puff of air under water to the next.
+const BREATHES: f32 = 3.2;
 /// Water less deep than this only wets the soles.
 const PUDDLE: f32 = 0.02;
 
@@ -75,6 +77,9 @@ pub struct Traces {
     feet: [Foot; 2],
     prints: VecDeque<Print>,
     bursts: Vec<Burst>,
+    bubbles: Vec<Bubbles>,
+    /// Seconds its head has been under water; 0 = it is not.
+    under: f32,
     /// How far up it is wet, from its lowest sole, and how much.
     wet: Wet,
     /// Height of the lowest sole.
@@ -187,6 +192,42 @@ impl Traces {
         }
     }
 
+    /// Lets out air under water: call it once a picture after [`Traces::follow`] with where its
+    /// `mouth` is.
+    pub fn breathe(&mut self, mouth: Vec3, seconds: f32, time: f64, floor: impl Fn(Vec2) -> Floor) {
+        self.bubbles.retain(|b| !b.over(time));
+        let level = floor(Vec2::new(mouth.x, mouth.z)).water;
+        if mouth.y > level - 0.05 {
+            self.under = 0.0;
+            return;
+        }
+        let was = self.under;
+        self.under += seconds;
+        self.count = self.count.wrapping_add(1);
+        let some = Bubbles {
+            at: mouth,
+            wide: 0.02,
+            count: 24,
+            size: 0.035,
+            long: 0.7,
+            to: level,
+            born: time,
+            seed: self.count,
+        };
+        if was == 0.0 {
+            // what it took down with it, in its hair and clothes
+            self.bubbles.push(Bubbles {
+                wide: 0.35,
+                count: 90,
+                size: 0.012,
+                long: 0.9,
+                ..some
+            });
+        } else if (was / BREATHES).floor() < (self.under / BREATHES).floor() {
+            self.bubbles.push(some);
+        }
+    }
+
     /// How wet the figure is now.
     pub fn wet(&self) -> Wet {
         Wet {
@@ -225,6 +266,11 @@ impl Traces {
     /// The drops in the air at `time`: where, how large and how opaque.
     pub fn drops(&self, time: f64) -> impl Iterator<Item = (Vec3, f32, f32)> + '_ {
         self.bursts.iter().flat_map(move |b| b.drops(time))
+    }
+
+    /// The bubbles in the water at `time`: where, how large and how opaque.
+    pub fn bubbles(&self, time: f64) -> impl Iterator<Item = (Vec3, f32, f32)> + '_ {
+        self.bubbles.iter().flat_map(move |b| b.rising(time))
     }
 
     /// The spray between them, see [`Burst::spray`].

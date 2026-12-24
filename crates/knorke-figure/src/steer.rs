@@ -80,9 +80,14 @@ pub struct Led {
     pub limp: Option<Limp>,
     /// What has hit it since the last picture.
     pub blow: Option<Blow>,
+    /// How much air it has left, 0 to 1.
+    pub air: f32,
     /// Where the picture is taken from.
     pub camera: Camera,
 }
+
+/// How far the camera stays from the surface of the water, and seconds it takes through it.
+const DIPS: [f32; 2] = [0.3, 0.7];
 
 /// Turns and follows the figure.
 pub struct Steer {
@@ -96,6 +101,8 @@ pub struct Steer {
     height: f32,
     /// How far a diver tips over ahead.
     lean: f32,
+    /// How far the camera has gone under water, 0 to 1.
+    dips: f32,
     /// Looks at the face from near by.
     pub near: bool,
     /// Where in the picture the mouse holds a ball to press into the clothes, as the tangents
@@ -170,6 +177,7 @@ impl Steer {
             pitch: -0.12,
             height: 0.0,
             lean: 0.0,
+            dips: 0.0,
             near: false,
             poke: None,
             flips: false,
@@ -211,6 +219,19 @@ impl Steer {
     pub fn face(&mut self, f: &Stroller) {
         let lies = f.act() == Act::Blast;
         (self.yaw, self.pitch) = (0.4 - f.yaw, if lies { -0.8 } else { -0.05 });
+    }
+
+    /// The height of an eye that wants to be at `high` over water with its surface at `level`: it
+    /// stays well over the waves, or well below them with a diver, and glides from one to the
+    /// other.
+    pub fn dip(&mut self, f: &Stroller, high: f32, level: f32, seconds: f32) -> f32 {
+        // not to and fro for one who swims just there
+        let dives = f.sunk > if self.dips > 0.5 { 0.35 } else { 0.6 };
+        let step = if dives { seconds } else { -seconds } / DIPS[1];
+        self.dips = (self.dips + step).clamp(0.0, 1.0);
+        let t = self.dips * self.dips * (3.0 - 2.0 * self.dips);
+        let over = det::max(high, level + DIPS[0]);
+        over + (det::min(high, level - DIPS[0]) - over) * t
     }
 
     /// The way the camera looks.
@@ -328,6 +349,7 @@ impl Steer {
                 push: b.hit.push,
                 at: b.hit.at,
             }),
+            air: 1.0 - b.spent,
             camera: Camera {
                 position: middle - ahead * far,
                 yaw: self.yaw,
@@ -429,6 +451,9 @@ fn stance([a, b]: [&Stroller; 2], place: Xform, alpha: f32) -> Option<(Stance, f
 
 /// What happens to it shows on its face.
 fn mood(f: &Stroller) -> Option<Mood> {
+    if f.spent > 0.75 {
+        return Some(Mood::Fear);
+    }
     let [_, up, stands] = BLAST_TICKS;
     match f.act() {
         Act::Blast => Some(match f.motion() {

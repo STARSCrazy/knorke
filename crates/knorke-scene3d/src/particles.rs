@@ -127,6 +127,64 @@ impl Burst {
     }
 }
 
+/// Air that rises in water from one place. Like a [`Burst`] it keeps no state.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bubbles {
+    /// Where it gets into the water.
+    pub at: Vec3,
+    /// How far around it.
+    pub wide: f32,
+    /// How many.
+    pub count: u32,
+    /// Width of a large one.
+    pub size: f32,
+    /// Seconds from the first to the last.
+    pub long: f32,
+    /// Height of the surface, where they burst.
+    pub to: f32,
+    /// When, in seconds.
+    pub born: f64,
+    /// Tells it from the others.
+    pub seed: u32,
+}
+
+impl Bubbles {
+    /// Units a second: from a millimetre to a centimetre wide all rise about as fast.
+    const RISES: f32 = 0.3;
+
+    /// The bubbles in the water at `time`: where, how large and how opaque.
+    pub fn rising(&self, time: f64) -> impl Iterator<Item = (Vec3, f32, f32)> + '_ {
+        let since = (time - self.born) as f32;
+        (0..self.count).filter_map(move |i| {
+            let r = |k: u32| hash01(self.seed, i64::from(i), 40 + k);
+            let age = since - self.long * r(0);
+            // few are large; from a centimetre on they rise with the root of their width (Davies
+            // and Taylor 1950)
+            let size = self.size * (0.2 + 0.8 * r(1) * r(1));
+            let fast = Self::RISES.max(0.707 * (9.81 * size).sqrt()) * (0.85 + 0.3 * r(2));
+            let (s, c) = (core::f32::consts::TAU * r(3)).sin_cos();
+            let far = self.wide * r(4).sqrt() + 0.05 * age.max(0.0).sqrt() * r(5);
+            let from = self.at + Vec3::new(c * far, self.wide * (r(6) - 0.5), s * far);
+            let high = from.y + fast * age;
+            if !(age >= 0.0 && high < self.to) {
+                return None;
+            }
+            // they wind their way up
+            let (s, c) = (core::f32::consts::TAU * (r(7) + age * (3.0 + 2.0 * r(8)))).sin_cos();
+            let sways = 0.6 * size;
+            let at = Vec3::new(from.x + c * sways, high, from.z + s * sways);
+            Some((at, size, 0.85 * (age / 0.1).min(1.0)))
+        })
+    }
+
+    /// Whether the last one has burst at `time`.
+    pub fn over(&self, time: f64) -> bool {
+        let way = self.to - self.at.y + self.wide;
+        let slowest = 0.85 * Self::RISES;
+        !((time - self.born) as f32 <= self.long + way.max(0.0) / slowest)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 /// A persistent particle source (see `Renderer::create_emitter`).
 pub struct Emitter {
@@ -576,6 +634,30 @@ mod tests {
             let h = hash01(3, i * 1_000_003, 2);
             assert!((0.0..1.0).contains(&h));
         }
+    }
+
+    #[test]
+    fn bubbles_rise_to_the_surface_and_burst_there() {
+        let b = Bubbles {
+            at: Vec3::new(1.0, -2.0, 3.0),
+            wide: 0.1,
+            count: 40,
+            size: 0.03,
+            long: 0.5,
+            to: 0.0,
+            born: 7.0,
+            seed: 3,
+        };
+        let mean = |time: f64| {
+            let all: Vec<f32> = b.rising(time).map(|(at, ..)| at.y).collect();
+            assert!(all.iter().all(|&y| (-2.2..0.0).contains(&y)));
+            all.iter().sum::<f32>() / all.len() as f32
+        };
+        // about a third of a metre a second
+        let fast = (mean(9.0) - mean(8.0)) as f64;
+        assert!((0.25..0.45).contains(&fast), "{fast}");
+        assert_eq!(b.rising(6.9).count(), 0);
+        assert!(!b.over(12.0) && b.over(17.0) && b.rising(17.0).count() == 0);
     }
 
     #[test]

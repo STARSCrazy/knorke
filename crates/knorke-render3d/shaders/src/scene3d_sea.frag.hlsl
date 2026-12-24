@@ -134,7 +134,7 @@ float4 main(SeaOut i) : SV_Target0
     }
     float3 n = normalize(i.normal);
     n = normalize(n / max(n.y, 0.15) - float3(slope.x, 0.0, slope.y));
-    if (SeaSize.w != 0.0) {
+    if (Drowned(i.position.xy) > 0.0) {
         if (sheet) {
             discard;
         }

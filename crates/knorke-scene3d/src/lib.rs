@@ -46,7 +46,7 @@ pub use light::{
 };
 pub use mesh::{JointMotion, Mesh, MeshDraw, Pose, Skin, Wet, face_normal};
 pub use palette::Palette;
-pub use particles::{Burst, Emitter, Particle, emit_one};
+pub use particles::{Bubbles, Burst, Emitter, Particle, emit_one};
 pub use scene::{DrawItem, DrawList, Scene3d, SceneGrid, Stain};
 pub use sea::{Sea, Shore, Sky};
 pub use sprite::{Sprite, Vertex};

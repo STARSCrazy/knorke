@@ -11,7 +11,7 @@ use knorke_gpu::{Filter, SamplerBinding, Samplers};
 
 use crate::sea::{SeaUniform, sea_uniform};
 use knorke_math::Vec2;
-use knorke_scene3d::sea::{Moment, Swell, TILES, Waves};
+use knorke_scene3d::sea::{Moment, Shore, Swell, TILES, Waves};
 
 /// `kRings` and `kSpokes` of `scene3d_sea.vert.hlsl`.
 const RINGS: u32 = 1000;
@@ -36,7 +36,7 @@ pub(super) struct SeaDraw {
     uniform: SeaUniform,
     waves: Option<Box<Waves>>,
     sky: bool,
-    /// The eye is under water.
+    /// Some of the lens is under water.
     under: bool,
 }
 
@@ -90,12 +90,12 @@ impl<'d> Renderer3d<'d> {
         let steep = &maps.swell.steep;
         let now = o.sea.map(|_| maps.swell.at(frame.time));
         let eye = frame.view.eye;
-        let under = now.as_ref().is_some_and(|waves| {
+        // to the corners of the picture its lens is wider than near
+        let lens = 2.0 * self.view[4][3];
+        let under = now.as_ref().and_then(|waves| {
             let spot = Moment::with(&sea, waves, frame.time).at(Vec2::new(eye.x, eye.z));
-            eye.y < spot.level
-                && sea
-                    .shore
-                    .is_none_or(|s| eye.y > s.ground(Vec2::new(eye.x, eye.z)))
+            let dry = |s: Shore| eye.y < s.ground(Vec2::new(eye.x, eye.z));
+            (eye.y < spot.level + lens && !sea.shore.is_some_and(dry)).then_some(spot.level)
         });
         let uniform = sea_uniform(&sea, &sky, steep, &self.view, background, frame.time, under);
         let waves = now.map(|now| match waves {
@@ -109,7 +109,7 @@ impl<'d> Renderer3d<'d> {
             uniform,
             waves,
             sky: o.sky.is_some(),
-            under,
+            under: under.is_some(),
         });
         for p in [SEA_WAVES, SEA_FOAM, SEA_GROUND] {
             self.pipelines.get(&mut self.shaders, p, PICTURE_FORMAT)?;
@@ -186,7 +186,14 @@ impl<'d> Renderer3d<'d> {
                 SamplerBinding::new(ground, nearest),
             ];
             let format = self.scene_format;
-            fill(SEA_UNDER, format, picture, anew, &read, &[sea, light, look])?;
+            fill(
+                SEA_UNDER,
+                format,
+                picture,
+                Load::Load,
+                &read,
+                &[sea, light, look],
+            )?;
         }
 
         let mut pass = cmd.render_pass_with_depth(

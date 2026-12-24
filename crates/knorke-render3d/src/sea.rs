@@ -16,7 +16,7 @@ pub(crate) fn sea_uniform(
     view: &ViewUniform,
     background: [f32; 3],
     time: f64,
-    under: bool,
+    under: Option<f32>,
 ) -> SeaUniform {
     let shore = sea.shore.unwrap_or(Shore {
         at: Vec2::ZERO,
@@ -63,7 +63,12 @@ pub(crate) fn sea_uniform(
         [WIDTHS[4], steep[4], time.rem_euclid(4096.0) as f32, 0.0],
         [background[0], background[1], background[2], sky.sun],
         [sky.clouds, drift(sky.drift.x), drift(sky.drift.y), 0.0],
-        [size[0], size[1], 0.0, f32::from(u8::from(under))],
+        [
+            size[0],
+            size[1],
+            under.unwrap_or(0.0),
+            f32::from(u8::from(under.is_some())),
+        ],
         view[4],
     ]
 }

@@ -12,6 +12,7 @@ static const uint kRings = 1000u;
 static const uint kSpokes = 320u;
 static const float kFirst = 0.25;
 static const float kGrows = 0.0114;
+static const float kBehind = 1.5;
 
 struct SeaOut
 {
@@ -44,7 +45,8 @@ SeaOut main(uint vertexId : SV_VertexID)
     // from the very point below the eye: no hole for who looks straight down
     float r = at.y == 0u ? 0.0 : kFirst * exp(kGrows * float(at.y));
     float2 way = float2(cos(angle), sin(angle));
-    float2 xz = Eye.xz + way * r;
+    // and from behind it, or the waves near by would pull the fan's edges into the picture
+    float2 xz = Eye.xz - kBehind * float2(cos(Surf.z), sin(Surf.z)) + way * r;
     // metres to the next point
     float rough = max(r * kGrows, r * 2.0 * Surf.w / float(kSpokes));
     float e = max(0.6 * rough, 0.04);

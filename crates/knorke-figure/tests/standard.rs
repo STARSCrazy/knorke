@@ -116,14 +116,14 @@ fn it_walks_sideways_and_backwards_without_turning() {
 struct Pool {
     level: f32,
     flow: f32,
-    breaks: f32,
+    rolls: f32,
 }
 
 impl Pool {
     const STILL: Self = Self {
         level: 0.0,
         flow: 0.0,
-        breaks: 0.0,
+        rolls: 0.0,
     };
 }
 
@@ -138,7 +138,7 @@ impl Ground for Pool {
         Some(Water {
             level: self.level,
             flow: Vec2::new(self.flow, 0.0),
-            breaks: self.breaks,
+            rolls: Vec2::new(self.rolls, 0.0),
         })
     }
     fn climb(&self, _: Vec3, _: f32) -> Option<(Vec3, Vec3)> {
@@ -210,45 +210,107 @@ fn it_dives_to_the_bottom_and_comes_up_again() {
 }
 
 #[test]
-fn a_breaker_knocks_over_who_stands_but_not_who_ducks_under_it() {
-    let after = |z: f32, duck: bool| {
-        // facing it
-        let mut f = Stroller::at(Vec3::new(0.0, -0.2 * z, z), 1.57);
-        let wave = Pool {
-            flow: -2.6,
-            breaks: 1.0,
+fn it_loses_its_hold_in_as_much_water_as_real_people() {
+    let stands = |deep: f32, flow: f32| {
+        let mut f = Stroller::at(Vec3::new(0.0, -deep, deep / 0.2), 0.0);
+        let river = Pool {
+            flow,
             ..Pool::STILL
+        };
+        (0..300).all(|_| {
+            f.apply(&Wish::default(), &river);
+            f.act() == Act::Stand
+        })
+    };
+    // measured: metres deep, metres a second; see `FEET` in stroll.rs for the sources
+    let measured = [
+        (0.26, 3.05),
+        (0.33, 2.6),
+        (0.35, 2.4),
+        (0.6, 1.4),
+        (0.8, 1.1),
+        (1.0, 0.78),
+    ];
+    for (deep, flow) in measured {
+        let most = (1..80)
+            .map(|k| 0.05 * k as f32)
+            .take_while(|&v| stands(deep, v))
+            .last();
+        let off = most.unwrap() / flow;
+        assert!(
+            (0.8..1.25).contains(&off),
+            "{deep} m: {off} of the measured"
+        );
+    }
+}
+
+#[test]
+fn a_high_breaker_knocks_over_who_stands_but_not_who_ducks_under_it() {
+    let after = |high: f32, duck: bool| {
+        // a wave `high` over water 0.8 deep, as fast as it is there
+        let fast = (9.81 * (0.8 + high)).sqrt();
+        let flow = -fast * high / (0.8 + high);
+        let mut f = Stroller::at(Vec3::new(0.0, -0.8, 4.0), 1.57);
+        let wave = Pool {
+            level: high,
+            flow,
+            rolls: -fast - flow,
         };
         let wish = Wish {
             duck,
             ..Wish::default()
         };
-        f.apply(&wish, &wave);
-        let first = f.act();
-        for _ in 0..600 {
-            f.apply(&wish, &Pool::STILL);
+        let mut acts = Vec::new();
+        for t in 0..900 {
+            // it sees it coming
+            let comes = (10..46).contains(&t);
+            f.apply(&wish, if comes { &wave } else { &Pool::STILL });
+            acts.push(f.act());
         }
         assert_eq!(f.act(), Act::Stand, "on its feet again");
-        first
+        acts.contains(&Act::Blast)
     };
-    assert_eq!(after(4.5, false), Act::Blast);
-    assert_ne!(after(4.5, true), Act::Blast);
-    assert_eq!(after(1.0, false), Act::Stand, "at the ankles it is no blow");
+    assert!(!after(0.2, false) && after(0.5, false) && !after(0.5, true));
 }
 
 #[test]
 fn the_current_moves_its_feet() {
-    let mut f = Stroller::at(Vec3::new(0.0, -0.9, 4.5), 0.0);
+    let mut f = Stroller::at(Vec3::new(0.0, -1.2, 6.0), 0.0);
     let river = Pool {
-        flow: 1.5,
+        flow: 0.55,
         ..Pool::STILL
     };
-    for _ in 0..60 {
+    for _ in 0..90 {
         f.apply(&Wish::default(), &river);
     }
     // looking along +z its left is +x
     assert_eq!(f.motion(), Motion::Left);
-    assert!(f.pos.x > 0.2 && f.speed == Vec2::ZERO);
+    assert!(f.pos.x > 0.1 && f.speed == Vec2::ZERO);
+}
+
+#[test]
+fn out_of_air_it_comes_up_and_breathes_before_it_dives_again() {
+    let mut f = Stroller::at(Vec3::new(0.0, -3.0, 15.0), 0.0);
+    let dive = Wish {
+        duck: true,
+        ..Wish::default()
+    };
+    let ticks = |f: &mut Stroller, under: bool| {
+        let same = |f: &Stroller| (f.sunk > 0.3) == under;
+        (0..6000)
+            .take_while(|_| {
+                f.apply(&dive, &Pool::STILL);
+                same(f)
+            })
+            .count() as f32
+            / 60.0
+    };
+    ticks(&mut f, false);
+    // as long as people hold their breath at rest, and then the way up
+    let long = ticks(&mut f, true);
+    assert!((56.0..60.0).contains(&long), "{long}");
+    let breathes = ticks(&mut f, false);
+    assert!((7.0..12.0).contains(&breathes), "{breathes}");
 }
 
 #[test]

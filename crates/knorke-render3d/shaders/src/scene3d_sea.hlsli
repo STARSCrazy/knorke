@@ -20,7 +20,7 @@ cbuffer SeaFrame : register(SCENE3D_SEA)
     float4 Finest;   // both of the fifth tile; seconds
     float4 Back;     // the picture's background (linear); w: the sun's glow
     float4 Clouds;   // share of the sky, drift (x, z)
-    float4 SeaSize;  // target (pixels); w: the eye is under water
+    float4 SeaSize;  // target (pixels); z: height of the water at the eye, w: some of the picture is under it
     float4 SeaProj;  // cx, cy, focal, near
 };
 

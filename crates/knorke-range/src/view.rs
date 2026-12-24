@@ -70,6 +70,8 @@ const SPARK_LIFE: f32 = 0.4;
 const SPARKS: i64 = 10;
 /// Distance of the cross and the dots from the eye: nearer than a body gets to anything.
 const HUD: f32 = 0.2;
+/// So many bubbles show a full breath.
+const AIR: usize = 10;
 /// Where the probe's pictures of the yard are taken: its middle, at eye height.
 const PROBE_AT: Vec3 = Vec3::new(0.0, 1.6, 0.0);
 /// Texels a side of a probe picture.
@@ -1225,17 +1227,40 @@ impl<'d> View<'d> {
                 actor.wet = traces.wet();
                 self.scene.stains.clear();
                 self.scene.stains.extend(traces.prints());
-                let drops = traces.drops(time).map(|d| (d, soft));
-                let spray = traces.spray(time).map(|d| (d, beach.spray));
-                for ((position, size, alpha), texture) in drops.chain(spray) {
+                let floor = beach::Beach::floor(sea);
+                if let Some(head) = self.worn.figure.head() {
+                    let ahead = place.rotation.rotate(Vec3::new(0.0, -0.04, 0.1));
+                    traces.breathe(head + ahead, seconds, time, floor);
+                }
+                let mut put = |(position, size, alpha), color, texture| {
                     self.list.push(DrawItem::Particle(Particle {
                         position,
                         size,
-                        color: Srgba8::rgb(236, 244, 250),
+                        color,
                         texture,
                         flags: PARTICLE_EMISSIVE,
                         alpha,
                     }));
+                };
+                let air = Srgba8::rgb(190, 232, 240);
+                // through the surface one sees neither
+                let eye = sea.at(Vec2::new(view.eye.x, view.eye.z));
+                if view.eye.y < eye.level {
+                    traces.bubbles(time).for_each(|b| put(b, air, beach.bubble));
+                } else {
+                    let white = Srgba8::rgb(236, 244, 250);
+                    traces.drops(time).for_each(|d| put(d, white, soft));
+                    traces.spray(time).for_each(|d| put(d, white, beach.spray));
+                }
+                // a row of bubbles shows how much air is left
+                let left = led.map_or(1.0, |l| l.air) * AIR as f32;
+                if left < AIR as f32 - 0.05 {
+                    let size = |k: usize| (left - k as f32).clamp(0.0, 1.0).sqrt();
+                    for k in (0..AIR).filter(|&k| size(k) > 0.0) {
+                        let x = (k as f32 - 0.5 * (AIR - 1) as f32) * 0.0095;
+                        let at = view.eye + view.forward * HUD + view.right * x - view.up * 0.09;
+                        put((at, 0.008 * size(k), 0.95), air, beach.bubble);
+                    }
                 }
             }
             // Bright for a moment when hit.

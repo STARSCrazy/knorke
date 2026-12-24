@@ -92,13 +92,35 @@ const PADDLES: f32 = 2.2;
 const DIVES: [f32; 3] = [1.0, 0.7, 1.6];
 /// Water over the floor a diver needs.
 const ROOM: f32 = 0.45;
-/// How hard a breaker hits, as a share of its flow, and how much of that is left for one that
-/// ducks under it. Chosen so that most make it stagger and the large ones throw it over.
-const BREAKS: [f32; 2] = [0.66, 0.35];
-/// From which depth on a wave has a hold on the body, and from which on all of it.
-const HOLDS: [f32; 2] = [0.4, 1.1];
-/// From how much of a breaking wave on it is a blow, see [`Water::breaks`].
-const BREAKER: f32 = 0.8;
+/// Drag of a standing person in a flow, measured on three (Endoh and Takahashi, "Numerically
+/// Modeling Personnel Danger on a Promenade Breakwater due to Overtopping Waves", 1994), and
+/// how much of the weight their shoes held.
+const DRAG: f32 = 1.1;
+const SHOES: f32 = 0.37;
+/// The one they threw over with 14 kgf at 1.65 m/s: kilograms, and how wide the legs up to
+/// where and the trunk above up to where are, so that half a metre of water gives that force.
+const MASS: f32 = 65.0;
+const LEGS: [f32; 2] = [0.18, 0.8];
+const TRUNK: [f32; 2] = [0.35, 1.65];
+/// The same heights on its knees.
+const KNEES: [f32; 2] = [0.4, 1.2];
+/// How far from its weight the edge is that it tips over. Fitted to where people of 57 to 68
+/// kilograms lost their hold (Karvonen et al. 2000, Jonkman and Penning-Rowsell 2008, table 2
+/// of Arrighi et al., "Hydrodynamics of pedestrians' instability in floodwaters", 2017).
+const FEET: f32 = 0.09;
+/// How much of the flow's force is left for one that ducks under it. Chosen, not measured.
+const UNDER: f32 = 0.35;
+/// How much of a roller's speed takes a swimmer along: some of the body hangs below it.
+const ROLLS: f32 = 0.6;
+/// Kilograms per cubic metre of sea water.
+const SEA: f32 = 1025.0;
+/// Seconds of air it has, at rest and moving: the means of 50 untrained people (Sadler et al.,
+/// "Safety proposals for freediving time limits", 2020), and seconds it takes to get it back.
+const AIR: [f32; 3] = [57.0, 46.0, 60.0];
+/// How far it dives until its mouth is under water.
+const MOUTH: f32 = 0.3;
+/// It does not dive again before it has this much of it back.
+const BREATH: f32 = 0.15;
 /// How stiffly water holds it up and how much it brakes, up and down.
 const BUOYS: [f32; 2] = [30.0, 9.0];
 /// How much slower it wades up to its chest, and how much of the water's flow takes it along
@@ -245,10 +267,14 @@ pub struct Stroller {
     pub sunk: f32,
     /// Units a second the water shoves it along, as (x, z).
     pub shoved: Vec2,
+    /// The speed the water has given it so far that its feet could not hold, as (x, z).
+    pressed: Vec2,
+    /// How much of its air it has used, 0 to 1.
+    pub spent: f32,
 }
 
 by_fields! {
-    Stroller { pos, yaw, speed, rise, ducked, faces, act, since, from, to, landed, ahead, hit, hits, sunk, shoved };
+    Stroller { pos, yaw, speed, rise, ducked, faces, act, since, from, to, landed, ahead, hit, hits, sunk, shoved, pressed, spent };
     Hit { push, at };
     Wish { go, face, run, duck, jump, blast, shove };
 }
@@ -393,10 +419,11 @@ impl Stroller {
 pub struct Water {
     /// Height of its surface, waves and all.
     pub level: f32,
-    /// Units a second it flows, as (x, z).
+    /// Units a second it flows in the mean from the ground up, as (x, z). Enough of it knocks
+    /// over who stands.
     pub flow: Vec2,
-    /// How much of a breaking wave is there, 0 to 1: near 1 it knocks over who stands.
-    pub breaks: f32,
+    /// How much faster its top goes, such as the roller of a breaker: it takes along who swims.
+    pub rolls: Vec2,
 }
 
 /// What a [`Stroller`] walks on and bumps into.
@@ -451,7 +478,7 @@ impl Stroller {
         let deep = water.map_or(0.0, |w| det::max(w.level - ground.height(f.pos), 0.0));
         f.floats(water, deep);
         if let Some(water) = water {
-            f.breaks(water, deep, w.duck);
+            f.braves(water, deep);
         }
         if (w.blast || w.shove) && matches!(f.act(), Act::Stand | Act::Fly) {
             let [ahead, up] = if w.blast { THROWN } else { SHOVE };
@@ -529,8 +556,10 @@ impl Stroller {
                     f.turn(go);
                 }
                 let [down, up, faster] = DIVES;
+                let out = f.spent >= 1.0;
+                let dives = w.duck && !out && (f.sunk > MOUTH || f.spent < 1.0 - BREATH);
                 f.sunk += DT
-                    * match (w.duck, w.jump) {
+                    * match (dives, w.jump || out) {
                         (true, _) => down,
                         (_, true) => -faster,
                         _ => -up,
@@ -589,6 +618,13 @@ impl Stroller {
         if let Some(water) = water {
             f.carried(water, deep, ground);
         }
+        let moves = f.speed.length() > 0.2;
+        f.spent += if f.submerged(deep) {
+            DT / AIR[usize::from(moves)]
+        } else {
+            -DT / AIR[2]
+        };
+        f.spent = f.spent.clamp(0.0, 1.0);
     }
 
     /// Its speed after a tick of changing towards `goal` by at most `most` a second.
@@ -620,23 +656,77 @@ impl Stroller {
         }
     }
 
-    /// A breaking wave hits it once, for then it no longer just stands there.
-    fn breaks(&mut self, water: Water, deep: f32, ducks: bool) {
-        // its front, not the first splash before it
-        if water.breaks < BREAKER || self.act() != Act::Stand {
+    /// Whether its head is in water `deep` over the ground.
+    fn submerged(&self, deep: f32) -> bool {
+        let mouth = match self.act() {
+            Act::Swim => return self.sunk > MOUTH,
+            Act::Blast => 0.4,
+            Act::Kneel => 0.95,
+            _ if self.ducked => 0.9,
+            _ => 1.5,
+        };
+        deep > mouth
+    }
+
+    /// Water flows against it as it stands: what its feet do not hold of that force gives it
+    /// speed, and when that is too much for them it is a blow.
+    fn braves(&mut self, water: Water, deep: f32) {
+        // over one who ducks right under it the wave goes away
+        let over = self.ducked && self.submerged(deep);
+        if over || !matches!(self.act(), Act::Stand | Act::Stagger | Act::Kneel) {
+            self.pressed = Vec2::ZERO;
             return;
         }
-        let much = BREAKS[0] * if ducks { BREAKS[1] } else { 1.0 };
-        let hold = ((deep - HOLDS[0]) / (HOLDS[1] - HOLDS[0])).clamp(0.0, 1.0);
-        let push = water.flow * (much * hold);
-        let hit = Hit {
-            push: Vec3::new(push.x, 0.0, push.y),
-            at: Vec3::new(0.0, 0.6 * det::max(water.level - self.pos.y, 0.0), 0.0),
-        };
-        // the last of a wave is no blow
-        if push.length() > 0.3 {
-            self.hit(hit);
+        // who steps goes along with it
+        let steps = self.act() != Act::Stand;
+        let flow = water.flow - if steps { self.speed } else { Vec2::ZERO };
+        let fast = flow.length();
+        if !(fast.is_finite() && deep > 0.0) {
+            return;
         }
+        // on its knees it is lower, and the water carries more of it
+        let [hip, top] = if self.act() == Act::Kneel {
+            KNEES
+        } else {
+            [LEGS[1], TRUNK[1]]
+        };
+        let area = |high: f32| LEGS[0] * det::min(high, hip) + TRUNK[0] * det::max(high - hip, 0.0);
+        let deep = det::min(deep, top);
+        let dry = 1.0 - area(deep) / area(top);
+        let lee = if self.ducked { UNDER } else { 1.0 };
+        // Where only the top flows it presses more than the mean does, for the force goes with the
+        // square: a share f as fast as the wave c has the mean f c, but the mean square f c c.
+        let even = fast * fast;
+        let top = det::max(flow.dot(water.rolls), 0.0);
+        let force = 0.5 * SEA * DRAG * area(deep) * (even + top) * lee;
+        let middle = deep * (0.5 + 0.3 * top / det::max(even + top, 1e-6));
+        let tips = FEET / middle;
+        let holds = det::min(tips, SHOES) * MASS * GRAVITY * dry;
+        let gains = (force - holds) / MASS;
+        if gains <= 0.0 {
+            let left = self.pressed.length();
+            let less = det::max(left - HALTS[0] * DT, 0.0);
+            self.pressed *= less / det::max(left, 1e-6);
+            return;
+        }
+        self.pressed += flow * (gains * DT / fast);
+        // steps catch a body the worse the less of its weight is on them: the edge of what they
+        // can goes with the root of gravity (Hof, see `BLOWS`)
+        let steady = det::max(dry, 0.05).sqrt();
+        if self.pressed.length() < BLOWS[0] * steady {
+            return;
+        }
+        // where its feet slip it falls against the flow, else over them
+        let high = if tips > SHOES { middle } else { TOPPLES };
+        let push = Vec3::new(self.pressed.x, 0.0, self.pressed.y);
+        self.pressed = Vec2::ZERO;
+        self.struck(
+            Hit {
+                push,
+                at: Vec3::new(0.0, high, 0.0),
+            },
+            steady,
+        );
     }
 
     /// The water takes it along, and lifts it if it swims.
@@ -653,7 +743,12 @@ impl Stroller {
             }
             _ => 0.0,
         };
-        let by = water.flow * (share * DT);
+        let top = if swims {
+            ROLLS * det::max(1.0 - self.sunk, 0.0)
+        } else {
+            0.0
+        };
+        let by = (water.flow * share + water.rolls * top) * DT;
         if by.length() > 0.0 && by.length().is_finite() {
             let at = ground.slide(self.pos, by);
             self.shoved = Vec2::new(at.x - self.pos.x, at.y - self.pos.z) * TICKS;
@@ -706,6 +801,11 @@ impl Stroller {
     /// Something hits it. By how fast that makes it and where, it only flinches, keeps itself up
     /// with quick steps, goes to its knees or falls. One blow after the other adds up.
     pub fn hit(&mut self, hit: Hit) {
+        self.struck(hit, 1.0);
+    }
+
+    /// The same for one whose feet have only `steady` of their hold.
+    fn struck(&mut self, hit: Hit, steady: f32) {
         let Hit { push, at } = hit;
         let push_level = Vec2::new(push.x, push.z);
         let act = self.act();
@@ -733,9 +833,9 @@ impl Stroller {
             worse *= running;
         }
         let felt = fast * worse;
-        let [steps, knees, falls] = BLOWS;
+        let [steps, knees, falls] = BLOWS.map(|b| b * steady);
         let on_feet = matches!(act, Act::Stand | Act::Stagger | Act::Kneel);
-        if felt >= falls || !on_feet && felt >= 1.0 {
+        if felt >= falls || !on_feet && felt >= steady {
             self.throw(hit);
             return;
         }
@@ -815,7 +915,7 @@ impl Stroller {
 
 impl Snapshot for Stroller {
     const ID: &'static str = "knorke.figure.stroller";
-    const VERSION: u16 = 7;
+    const VERSION: u16 = 8;
 
     fn save(&self, w: &mut Writer<'_>) {
         w.put(self);
@@ -835,6 +935,8 @@ impl Snapshot for Stroller {
             f.hit.at.length(),
             f.sunk,
             f.shoved.length(),
+            f.pressed.length(),
+            f.spent,
         ];
         if f.act > 6 || !numbers.iter().all(|n| n.is_finite()) {
             return Err(SnapshotError::Invalid(

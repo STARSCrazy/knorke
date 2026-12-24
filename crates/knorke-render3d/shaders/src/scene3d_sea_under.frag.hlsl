@@ -18,6 +18,10 @@ SamplerState GroundPoint : register(s1, space2);
 
 float4 main(float4 position : SV_Position) : SV_Target0
 {
+    float wet = Drowned(position.xy);
+    if (wet <= 0.0) {
+        discard;
+    }
     float4 ground = Ground.Load(int3(position.xy, 0));
     float3 ray = LightForward.xyz + LightRight.xyz * ((position.x - LightProj.x) / LightProj.z)
         + LightUp.xyz * ((LightProj.y - position.y) / LightProj.z);
@@ -32,5 +36,7 @@ float4 main(float4 position : SV_Position) : SV_Target0
     c *= 1.0 + smoothstep(0.05, 0.4, down) * exp(-down / 2.5) * exp(-far / 9.0) * (1.9 * Gathered(at, l) - 0.2);
     c = ThroughWater(c, light, LightEye.y, ray / length(ray), far);
     c += Shafts(ray / length(ray), far, sun, l, position.xy);
+    // the water climbs a little up the lens: a dark line
+    c *= lerp(0.45, 1.0, smoothstep(0.0, 0.0012, wet));
     return float4(Grade(c), 1.0);
 }

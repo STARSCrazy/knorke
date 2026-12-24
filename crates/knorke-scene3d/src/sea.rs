@@ -202,8 +202,11 @@ pub struct Spot {
     pub level: f32,
     /// How deep the sheet is that a breaker sends up the sand here, in metres; 0 = none.
     pub sheet: f32,
-    /// How fast it moves (x, z): to the shore under a crest, back between two.
+    /// How fast it moves (x, z) in the mean from the ground up: to the shore under a crest, back
+    /// between two.
     pub flow: Vec2,
+    /// How much faster than that the roller of a breaker goes, on top.
+    pub rolls: Vec2,
     /// How much a breaker tumbles here, 0 to 1.
     pub tumbles: f32,
 }
@@ -346,9 +349,11 @@ impl Moment {
                 + noise(5.7 * lx + 3.0 * n, 6.5 * ly + 2.9 * t) * 0.15;
             spot.level = rises + high * broken * edge * crest.sqrt() * (lumps - 0.5) * 1.1;
             spot.tumbles = broken * crest;
-            // water under a long wave goes along with its height; a roller carries what floats
-            let ahead = rises * fast / d + 0.35 * fast * spot.tumbles;
+            // as much water goes along as the crest is higher than the mean: no more, no less
+            let ahead = rises * fast / det::max(d + rises, 0.02);
             spot.flow = shore.out * -ahead;
+            // where it tumbles all of that is the top, which is as fast as the wave
+            spot.rolls = shore.out * (-(fast - ahead) * spot.tumbles);
         }
         if s < 12.0 {
             let up = -s;

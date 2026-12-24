@@ -12,6 +12,20 @@ use super::play::{Round, ball, cuboid, rod, vertex};
 use super::{Surface, UP, across, texture};
 use crate::beach::{PALMS, PARASOLS, SEA, SLOPE, height};
 
+/// Air in water: a bright rim, for there it mirrors, and the light from above on it.
+fn bubble() -> Texture {
+    texture(32, 32, |x, y| {
+        let [dx, dy] = [x, y].map(|c| (c as f32 + 0.5) / 15.0 - 16.0 / 15.0);
+        let far = (dx * dx + dy * dy).sqrt();
+        let rim = (1.0 - ((far - 0.82) / 0.2).abs()).max(0.0);
+        let spot = 1.0 - ((dx + 0.3).powi(2) + (dy + 0.4).powi(2)).sqrt() / 0.3;
+        let inside = if far < 0.9 { 0.14 } else { 0.0 };
+        let a = inside + 0.75 * rim + 0.9 * spot.max(0.0);
+        [255, 255, 255, (255.0 * a.min(1.0)) as u8]
+    })
+    .smoothed()
+}
+
 /// Many fine drops in a loose heap, denser in the middle.
 fn spray() -> Texture {
     const SIDE: i32 = 128;
@@ -54,6 +68,8 @@ pub(super) struct Beach {
     swell: Swell,
     /// The texture of fine drops.
     pub(super) spray: i32,
+    /// The texture of a bubble.
+    pub(super) bubble: i32,
     /// Each mesh with its texture, and whether both of its sides are seen.
     meshes: Vec<(Handle<Mesh>, i32, bool)>,
 }
@@ -396,6 +412,7 @@ impl Beach {
             meshes,
             swell: Swell::new(SEA.wind, SEA.to),
             spray: scene.textures.add(spray()),
+            bubble: scene.textures.add(bubble()),
         }
     }
 

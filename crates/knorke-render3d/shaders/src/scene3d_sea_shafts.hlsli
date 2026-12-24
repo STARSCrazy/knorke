@@ -2,6 +2,15 @@
 #ifndef KNORKE_SCENE3D_SEA_SHAFTS_HLSLI
 #define KNORKE_SCENE3D_SEA_SHAFTS_HLSLI
 
+// How far the lens is under water at a pixel; not above 0: it is dry there. The lens is as near as the nearest thing
+// the picture shows, so what is cut off there and this meet.
+float Drowned(float2 px)
+{
+    float high = LightForward.y + LightRight.y * ((px.x - SeaProj.x) / SeaProj.z)
+        + LightUp.y * ((SeaProj.y - px.y) / SeaProj.z);
+    return SeaSize.w != 0.0 ? SeaSize.z - LightEye.y - high * SeaProj.w : -1.0;
+}
+
 float Pattern(float2 xz, float width)
 {
     return Foam.SampleLevel(FoamLinear, clamp(frac(xz / width), 0.5 / 512.0, 1.0 - 0.5 / 512.0), 0.0).a;

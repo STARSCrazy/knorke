@@ -14,6 +14,7 @@ use knorke_render::texture::Texture;
 use knorke_render::{Camera, DrawItem, DrawList, Mesh, MeshDraw, Scene3d, Vec3, Vertex};
 use knorke_render3d::{Frame3d, Options3d, Renderer3d, Sea, Shore, Sky};
 use knorke_scene3d::light::Sun;
+use knorke_scene3d::sea::{Moment, Swell};
 
 use common::render3d::{draw, hdr_target};
 
@@ -101,10 +102,11 @@ fn the_sea_runs_from_the_shore_to_the_horizon() {
             };
             draw(gpu, &mut r, &frame, &target)
         };
-        let sea = Some(Sea {
+        let wet_sea = Sea {
             shore: Some(SHORE),
             ..Sea::default()
-        });
+        };
+        let sea = Some(wet_sea);
         // from the beach over the water, the horizon in the middle
         let beach = Vec3::new(0.0, 2.5, 8.0);
         let dry = shot(None, None, beach, 0.0, 3.0);
@@ -156,6 +158,13 @@ fn the_sea_runs_from_the_shore_to_the_horizon() {
         assert!(blue(far) > 1.5 * blue(near), "{near:?} {far:?}");
         let up = down(&shot(sea, None, diver, 1.5, 3.0));
         assert!(up[0] > 1.3 * far[0], "{up:?} {far:?}");
+
+        // with the lens half in the water: the sky above, water below
+        let moment = Moment::new(&wet_sea, &Swell::new(wet_sea.wind, wet_sea.to), 3.0);
+        let level = moment.at(Vec2::new(0.0, -30.0)).level;
+        let split = shot(sea, None, Vec3::new(0.0, level, -30.0), 0.0, 3.0);
+        let (top, low) = (rows(&split, 0, H / 4), rows(&split, H - H / 4, H));
+        assert!(blue(low) > 1.5 * blue(top), "{top:?} {low:?}");
 
         // the open sea needs no ground, and the sky touches neither it nor the land
         let open = shot(
