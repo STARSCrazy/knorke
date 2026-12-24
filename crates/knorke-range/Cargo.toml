@@ -44,6 +44,10 @@ name = "stroll"
 required-features = ["window"]
 
 [[example]]
+name = "beach"
+required-features = ["window"]
+
+[[example]]
 name = "yard_pictures"
 required-features = ["view"]
 

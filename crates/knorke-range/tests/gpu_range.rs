@@ -686,3 +686,39 @@ fn corners_are_shaded() {
     });
     println!("backends: {runs:?}");
 }
+
+/// The beach takes the yard's place: sea on the horizon, sand before the feet.
+#[test]
+fn the_beach_shows_sea_and_sand() {
+    on_each_backend(|gpu, packs| {
+        let api = format!("{:?}", packs.format().unwrap());
+        let target = texture(
+            gpu,
+            (W as u32, H as u32),
+            SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
+            SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
+            None,
+        );
+        let mut view = View::new(gpu, packs.clone()).expect("view");
+        view.set_beach();
+        let mut sim = Sim::new();
+        // up on the dry sand, looking out to sea; eyes are at the yard's height over 0
+        sim.world.player.pos = Vec2::new(0.0, 12.0);
+        sim.world.player.yaw = 0.0;
+        let shown = picture(
+            gpu,
+            &mut view,
+            &target,
+            &sim,
+            300.0,
+            &format!("beach_{api}"),
+        );
+        let mean = |from: usize, to: usize| {
+            let px = shown[4 * W * from..4 * W * to].as_chunks::<4>().0;
+            [0, 2].map(|c| px.iter().map(|p| i64::from(p[c])).sum::<i64>() / px.len() as i64)
+        };
+        let ([red, blue], [r, b]) = (mean(H / 2 + 3, H / 2 + 14), mean(H - 25, H - 5));
+        assert!(blue > red + 25, "sea: {red} {blue}");
+        assert!(r > b + 25 && r > 120, "sand: {r} {b}");
+    });
+}

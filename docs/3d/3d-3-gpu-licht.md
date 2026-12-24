@@ -586,3 +586,17 @@ Stand 2026-12-24.
 - **Film** (`Options3d::film = Some(Film { rim, grain })`): dunkle Ecken und Korn, 24 Körnungen je Sekunde, im Pass der Linse. `None` = aus und ohne Kosten.
 - **Test:** `gpu_scene3d_mist.rs` (dicker, dünner, Vulkan gegen D3D12), `a_film_has_dark_corners_and_grain`.
 - **Grenzen:** Schwaden und Korn gibt es nur auf der GPU. Der Dunst weicht Figuren nicht aus.
+
+### C23 Meer und Himmel
+
+Stand 2026-12-24.
+
+- **Verbraucher:** der Badestrand ([3D-5](3d-5-shooter.md#badestrand-2026-12-24)).
+- **Meer** (`Options3d::sea = Some(Sea { … })`): Wasser bis zum Horizont. 200 Wellen in fünf Kacheln, Richtung und Steilheit nach Windstärke. Wellen, die für einen Bildpunkt zu klein sind, werden zu Rauheit und damit zum Glitzern unter der Sonne.
+- **Ufer** (`Sea::shore`): Zum Strand hin richten sich Wellen auf, brechen, rollen als Schaum aus und laufen den Sand hinauf und zurück. Der Boden wird nass und dunkler. Ohne Ufer ist es offenes Meer.
+- **Wasser:** Im Flachen scheint der Boden durch, verzerrt und mit Lichtnetzen. Mit der Tiefe schluckt das Wasser erst Rot, dann Grün (`absorbs`).
+- **Himmel** (`Options3d::sky = Some(Sky { clouds, drift, sun })`): ziehende Wolken und eine Sonnenscheibe über dem Hintergrund.
+- **Aus** (`None`) heißt: kein Durchgang, gleiches Bild, keine Kosten.
+- **Aufbau:** `src/sea.rs` (Werte), `src/renderer/sea.rs` (Durchgänge), `scene3d_sea*.hlsl`, `scene3d_sky.frag.hlsl`. Das Meer schreibt Tiefe und liegt vor Dunst und durchsichtigen Flächen.
+- **Test** (`gpu_scene3d_sea.rs`, Vulkan und D3D12): blau bis zum Horizont, der Himmel darüber bleibt gleich, trockenes Land bleibt gleich, Boden nur im Flachen sichtbar, gleiche Zeit gleiches Bild, Wolken nur am Himmel.
+- **Grenzen:** Nur Bild, die Simulation kennt keine Wellen. Das Ufer ist eine gerade Linie. Wolken sind flach und werfen keinen Schatten. Wellen kippen nicht über (kein Hohlraum), und es sprüht keine Gischt. Unter Wasser gibt es keine eigene Ansicht. Nur GPU.

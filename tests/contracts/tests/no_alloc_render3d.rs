@@ -260,6 +260,8 @@ fn steady_state_render3d_allocates_nothing() {
                         outlines: Some(Outlines::default()),
                         ambient_occlusion: Some(AmbientOcclusion::default()),
                         mist: Some(knorke_render3d::Mist::default()),
+                        sea: Some(knorke_render3d::Sea::default()),
+                        sky: Some(knorke_render3d::Sky::default()),
                         exposure: Some(knorke_render3d::Exposure::default()),
                         focus: Some(knorke_render3d::Focus {
                             distance: 2.0,

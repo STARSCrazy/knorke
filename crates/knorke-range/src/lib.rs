@@ -6,6 +6,7 @@
 //! - [`arena`] is the yard as numbers, shared by the shots and the picture.
 //! - [`Sim`] is the game: [`Command`]s in, one tick of 1/60 s each ([`TICKS_PER_SECOND`]).
 //! - [`stroll`] is a figure to steer through the yard, for trying out motions and clothes.
+//! - [`beach`] is a sunny beach for that figure, with a sea of `knorke-render3d` before it.
 //! - [`play`] puts that figure among bodies, water and machines of `knorke-physics`.
 //! - Feature `view` adds the picture on the GPU 3D renderer ([`view::View`]); the window
 //!   program is the example `shooting_range`.
@@ -18,6 +19,7 @@
 //! fixed, so it is not part of the snapshot.
 
 pub mod arena;
+pub mod beach;
 pub mod play;
 pub mod stroll;
 // The picture reads the game and never feeds it: it may use the platform's float functions.

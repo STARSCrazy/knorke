@@ -1,7 +1,8 @@
 //! The playground of `knorke_range::play` for a window or a film: its signs, and the figure
 //! in it.
 
-use knorke_math::{Vec3, det};
+use knorke_math::{Vec2, Vec3, det};
+use knorke_range::beach;
 use knorke_range::play::{Play, SIGNS};
 use knorke_range::stroll::{Act, BLAST_TICKS, Stroller};
 use knorke_range::view::View;
@@ -79,6 +80,31 @@ pub(crate) fn show(
     let led = steer.led([before, f], alpha, seconds, head, &sight);
     view.poke = steer.ray(&led.camera);
     view.led = Some(led);
+}
+
+/// Shows the figure on the beach, `alpha` of the way from the tick before the last to the last.
+#[allow(dead_code, reason = "the yard's program has no beach")]
+pub(crate) fn on_the_beach(
+    view: &mut View<'_>,
+    steer: &mut Steer,
+    ticks: [&Stroller; 2],
+    alpha: f32,
+    seconds: f32,
+) {
+    // a breeze from the sea
+    view.wind = Vec3::new(0.7, 0.0, 1.6) + steer::gust(ticks[1]);
+    let head = view.head(0);
+    // no nearer to the sand and the water than this
+    let sight = |middle: Vec3, back: Vec3, most: f32| {
+        let free = |far: f32| {
+            let p = middle + back * far;
+            p.y > det::max(beach::height(Vec2::new(p.x, p.z)), 0.0) + 0.35
+        };
+        let steps = (1..=34).map(|k| 0.1 * k as f32);
+        let far = steps.take_while(|&far| far <= most && free(far)).last();
+        far.unwrap_or(0.1)
+    };
+    view.led = Some(steer.led(ticks, alpha, seconds, head, &sight));
 }
 
 /// What it says to what happened in this tick; only its lips move, there is no sound.

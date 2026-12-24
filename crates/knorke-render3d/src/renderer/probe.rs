@@ -283,6 +283,8 @@ impl<'d> Renderer3d<'d> {
             outlines: None,
             ambient_occlusion: None,
             mist: None,
+            sea: None,
+            sky: None,
             exposure: None,
             focus: None,
             reflections: false,

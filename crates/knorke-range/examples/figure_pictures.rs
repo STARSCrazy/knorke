@@ -27,6 +27,8 @@
 //! round (60 are half a turn), `v` wind, `m` moon, `h` handstand, `k` a ball pressed into its
 //! clothes, `.` nothing.
 //!
+//! `strand <n> <nth> <x> <z> <yaw> <pitch> <script>` gives `n` pictures of the beach in the same way.
+//!
 //! With `rock` or `umhang` it gets clothes and long hair of cloth and swinging joints, more
 //! pictures of the walk, a stop and wind, and the time a frame takes.
 //!
@@ -55,6 +57,7 @@ use knorke_gpu::test_support::{half_to_f32, read_texture, texture, vulkan_device
 use knorke_gpu::{CommandBuffer, Gpu, LiveCounter, Texture};
 use knorke_math::{Vec2, Vec3, det, linear_to_srgb};
 use knorke_range::arena;
+use knorke_range::beach::Beach;
 use knorke_range::play::{HAUNTED, Play, Shot as Thrown, Strike, Wish as PlayWish};
 use knorke_range::stroll::{CRATES, Stroll, Wish};
 use knorke_range::view::THREADS;
@@ -66,6 +69,7 @@ use knorke_types::{Diagnostic, Tick};
 /// Width and height of a picture and of a film.
 const PICTURE: (u32, u32) = (1600, 1600);
 const FILM: (u32, u32) = (1280, 960);
+const BEACH: (u32, u32) = (1920, 1080);
 /// Where the figure stands: open floor, the sun on its front.
 const PLACE: Vec2 = Vec2::new(4.0, 8.0);
 
@@ -252,6 +256,16 @@ fn main() -> Result<(), String> {
         let counts = [all[0] as u32, all[1] as u32];
         let haunts = haunted.then(|| Haunts::new(vec![(HAUNTED, 1.0)]));
         return play_film(gpu, view, (steer, haunts), folder, counts, start, script);
+    }
+    if names.first().is_some_and(|n| n == "strand") {
+        let number = |i: usize| names.get(i).and_then(|n| n.parse::<f32>().ok());
+        let all: Option<Vec<f32>> = (1..7).map(number).collect();
+        let all = all.ok_or("strand <n> <nth> <x> <z> <yaw> <pitch> <script>")?;
+        let mut figure = dressed()?;
+        let steer = Steer::new(&mut figure, &library, &[]).map_err(told)?;
+        let view = View::with_figure(gpu, packs, figure).map_err(|d| d.message)?;
+        let script = names.get(7).map_or("", String::as_str);
+        return beach_film(gpu, view, steer, folder, &all, script);
     }
     let mut series: Vec<(Model, Vec<(String, Shot)>)> = Vec::new();
     if !shots.is_empty() {
@@ -524,15 +538,7 @@ fn play_film<'d>(
     let yaw = yaw.to_radians();
     (play.figure.pos, play.figure.yaw) = (Vec3::new(x, y, z), core::f32::consts::PI - yaw);
     (steer.yaw, steer.pitch) = (yaw, -0.16);
-    // as `30w20.1e`: for 30 ticks ahead, 20 nothing, one time the key
-    let mut steps = Vec::new();
-    let mut count = 0;
-    for c in script.chars() {
-        match c.to_digit(10) {
-            Some(d) => count = 10 * count + d,
-            None => steps.extend(std::iter::repeat_n(c, std::mem::take(&mut count) as usize)),
-        }
-    }
+    let steps = steps_of(script);
     let mut spent = [0.0_f32; 2];
     let mut pokes = 0.0_f32;
     for t in 0..n * nth {
@@ -608,6 +614,95 @@ fn play_film<'d>(
     println!(
         "per tick: {:.2} ms physics, {:.2} ms meshes",
         each[0], each[1]
+    );
+    Ok(())
+}
+
+/// The steps of a script as `30w20.1e`: for 30 ticks ahead, 20 nothing, one time the key.
+fn steps_of(script: &str) -> Vec<char> {
+    let mut steps = Vec::new();
+    let mut count = 0;
+    for c in script.chars() {
+        match c.to_digit(10) {
+            Some(d) => count = 10 * count + d,
+            None => steps.extend(std::iter::repeat_n(c, std::mem::take(&mut count) as usize)),
+        }
+    }
+    steps
+}
+
+/// Pictures of the beach: how many, one every so many ticks, where the figure starts (x, z) and
+/// which way the camera looks (degrees from north to the right, up).
+#[allow(clippy::disallowed_methods)] // a tool: it reports the time a picture takes
+fn beach_film<'d>(
+    gpu: Gpu<'d>,
+    mut view: View<'d>,
+    mut steer: Steer,
+    folder: &Path,
+    all: &[f32],
+    script: &str,
+) -> Result<(), String> {
+    let pool = Rayon::with_threads(THREADS).map_err(|e| e.to_string())?;
+    let target = target(gpu, BEACH);
+    view.set_beach();
+    let yard = Sim::new();
+    let mut beach = Beach::at(Vec2::new(all[2], all[3]));
+    (steer.yaw, steer.pitch) = (all[4].to_radians(), all[5].to_radians());
+    let steps = steps_of(script);
+    let (n, nth) = (all[0] as u32, all[1] as u32);
+    let mut times = Vec::new();
+    for t in 0..n * nth {
+        let (ahead, right) = match steps.get(t as usize) {
+            Some('w' | 'W') => (1.0, 0.0),
+            Some('s') => (-1.0, 0.0),
+            Some('a') => (0.0, -1.0),
+            Some('d') => (0.0, 1.0),
+            _ => (0.0, 0.0),
+        };
+        let wish = Wish {
+            go: steer.way(ahead, right),
+            run: steps.get(t as usize) == Some(&'W'),
+            ..Wish::default()
+        };
+        let before = beach.figure;
+        beach.step(Tick(u64::from(t)), &[wish]);
+        playing::on_the_beach(
+            &mut view,
+            &mut steer,
+            [&before, &beach.figure],
+            1.0,
+            1.0 / 60.0,
+        );
+        // only the pictures that are kept, and a few before each for the clothes
+        if t % nth + 20 < nth {
+            continue;
+        }
+        let mut cmd = CommandBuffer::acquire(gpu.device()).map_err(|d| d.message)?;
+        let (world, now) = (&yard.world, 120.0 + t as f32);
+        let start = Instant::now();
+        view.draw_into(
+            &pool,
+            &mut cmd,
+            target.texture_ref(),
+            world,
+            &world.player,
+            now,
+        )
+        .map_err(|d| d.message)?;
+        cmd.submit_and_wait().map_err(|d| d.message)?;
+        times.push(start.elapsed().as_secs_f32() * 1000.0);
+        if t % nth == nth - 1 {
+            save(
+                gpu,
+                &target,
+                &folder.join(format!("film_{:04}.png", t / nth)),
+            )?;
+        }
+    }
+    times.sort_by(f32::total_cmp);
+    println!(
+        "CPU and GPU time of a picture: {:.2} ms",
+        times[times.len() / 2]
     );
     Ok(())
 }

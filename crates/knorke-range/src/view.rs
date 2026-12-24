@@ -37,12 +37,14 @@ use crate::{
     TICKS_PER_SECOND, World,
 };
 
+mod beach;
 mod dread;
 mod guard;
 mod play;
 #[cfg(feature = "sound")]
 pub mod sound;
 
+pub use beach::SEA;
 pub use dread::Haunts;
 use knorke_figure::body;
 use knorke_figure::model::Model;
@@ -483,6 +485,8 @@ pub struct View<'d> {
     crates_drawn: bool,
     /// Bodies, water and machines of a playground.
     stations: Option<play::Stations>,
+    /// In place of the yard.
+    beach: Option<beach::Beach>,
     /// Texture ids: masonry, slab, rings, glow, planks.
     textures: [i32; 5],
     worn: Dressed,
@@ -640,6 +644,7 @@ impl<'d> View<'d> {
             pearl,
             crates_drawn: false,
             stations: None,
+            beach: None,
             textures,
             worn,
             guards,
@@ -713,6 +718,12 @@ impl<'d> View<'d> {
     /// on it.
     pub fn set_stations(&mut self, signs: Vec<(Vec3, f32, Texture)>) {
         self.stations = Some(play::Stations::new(&mut self.scene, signs));
+    }
+
+    /// Puts the figure on the beach (`crate::beach`) in place of the yard.
+    pub fn set_beach(&mut self) {
+        self.beach = Some(beach::Beach::new(&mut self.scene));
+        self.blocks.clear();
     }
 
     /// Shows the playground (see [`View::set_stations`]) as it is in `play`, `alpha` of the
@@ -986,12 +997,19 @@ impl<'d> View<'d> {
         let [masonry, slab, rings, soft, planks] = self.textures;
         self.list.clear();
         let solid = |texture| MeshDraw::new(texture, 1.0, false);
-        self.list.push(DrawItem::Mesh(self.yard, solid(masonry)));
-        self.list.push(DrawItem::Mesh(self.floor, solid(slab)));
         let (sun, ambient) = Self::sky_light(self.night);
         (self.scene.lights.sun, self.scene.lights.ambient) = (Some(sun), ambient);
-        let anew = self.probed != Some(self.night);
-        if anew || (self.places && !self.placed) {
+        if let Some(beach) = &self.beach {
+            beach.draw(&mut self.list);
+            beach::Beach::light(&mut options, &mut self.scene);
+        } else {
+            self.list.push(DrawItem::Mesh(self.yard, solid(masonry)));
+            self.list.push(DrawItem::Mesh(self.floor, solid(slab)));
+        }
+        // the light of the yard's walls; a beach has none
+        let yard = self.beach.is_none();
+        let anew = yard && self.probed != Some(self.night);
+        if anew || (yard && self.places && !self.placed) {
             // Without the player's lights.
             self.scene
                 .lights
@@ -1040,7 +1058,7 @@ impl<'d> View<'d> {
             }
         }
         // nobody shoots in a playground
-        if self.stations.is_none() {
+        if yard && self.stations.is_none() {
             self.list.push(DrawItem::Mesh(self.boards, solid(rings)));
         }
         if self.crates_drawn {
@@ -1286,7 +1304,9 @@ impl<'d> View<'d> {
         };
         self.held = self.hold_detail.then(|| self.held.unwrap_or(view));
         self.renderer.freeze_selection(self.held);
-        self.renderer.prefetch_geometry_lit(self.yard, &frame)?;
+        if yard {
+            self.renderer.prefetch_geometry_lit(self.yard, &frame)?;
+        }
         self.renderer.prepare(&frame, target)?;
         self.renderer.record(cmd, target)
     }

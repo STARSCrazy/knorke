@@ -12,6 +12,10 @@ pub const TICKS_PER_SECOND: u64 = 60;
 const TICKS: f32 = TICKS_PER_SECOND as f32;
 const DT: f32 = 1.0 / TICKS;
 const TAU: f32 = core::f32::consts::TAU;
+/// From this height on a blow hits the head. The picture has its own, for this builds without it.
+const HEAD_HIGH: f32 = 1.42;
+#[cfg(feature = "body")]
+const _: () = assert!(HEAD_HIGH == knorke_animation::HEAD_HIGH);
 
 /// Units a second when ducked, walking and running.
 pub const SPEEDS: [f32; 3] = [1.0, 1.5, 4.2];
@@ -524,7 +528,7 @@ impl Stroller {
         let mut worse = 1.0 + (back - 1.0) * det::max(-ahead, 0.0);
         if at.y < LOW {
             worse *= low;
-        } else if at.y > knorke_animation::HEAD_HIGH {
+        } else if at.y > HEAD_HIGH {
             worse *= head;
         }
         if act == Act::Fly || act == Act::Climb || self.speed.length() > 2.0 {

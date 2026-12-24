@@ -43,6 +43,7 @@ mod mist;
 #[cfg(feature = "virtual-geometry")]
 mod occlusion;
 mod probe;
+mod sea;
 mod skin;
 mod stains;
 #[cfg(feature = "virtual-geometry")]
@@ -90,6 +91,7 @@ use crate::look::{
 };
 use crate::material::{Material, materials};
 use crate::pool::TexelPool;
+use crate::sea::{Sea, Sky};
 use crate::shadow::{
     SunRows, billboard_caster, cone_rows, face_anchor, face_rows, sun_anchor, sun_rows,
 };
@@ -150,6 +152,13 @@ const LENS: ProgramIndex = 35;
 const MIRROR: ProgramIndex = 36;
 /// The scene's stains over the opaque picture.
 const STAIN: ProgramIndex = 37;
+/// Sea and sky: the waves' tiles, the foam's pattern, what shows through the water, the surface,
+/// sun and clouds.
+const SEA_WAVES: ProgramIndex = 38;
+const SEA_FOAM: ProgramIndex = 39;
+const SEA_GROUND: ProgramIndex = 40;
+const SEA: ProgramIndex = 41;
+const SKY: ProgramIndex = 42;
 
 /// Format of the second target of the opaque programs with outlines: face normal and view depth
 /// in full floats, as the CPU's G-buffer compares them.
@@ -307,9 +316,9 @@ const LOOK_PROGRAM: ProgramDesc =
     ProgramDesc::new("scene3d_backdrop.vert", "scene3d_look.frag", Blend::Opaque);
 
 /// The scene programs, the opaque ones again with the outlines' second target, the look pass
-/// and the passes of ambient occlusion, mist, lens, mirror and stains.
-const PROGRAMS: [ProgramDesc; STAIN + 1] = {
-    let mut all = [LOOK_PROGRAM; STAIN + 1];
+/// and the passes of ambient occlusion, mist, lens, mirror, stains, sea and sky.
+const PROGRAMS: [ProgramDesc; SKY + 1] = {
+    let mut all = [LOOK_PROGRAM; SKY + 1];
     let mut i = 0;
     while i < LOOK {
         all[i] = if i < NORMALS {
@@ -359,6 +368,15 @@ const PROGRAMS: [ProgramDesc; STAIN + 1] = {
         "scene3d_mist_lay.frag",
         Blend::AlphaRgb,
     );
+    let full = "scene3d_backdrop.vert";
+    all[SEA_WAVES] = ProgramDesc::new(full, "scene3d_sea_waves.frag", Blend::Opaque);
+    all[SEA_FOAM] = ProgramDesc::new(full, "scene3d_sea_foam.frag", Blend::Opaque);
+    all[SEA_GROUND] = ProgramDesc::new(full, "scene3d_sea_ground.frag", Blend::Opaque);
+    all[SKY] = ProgramDesc::new(full, "scene3d_sky.frag", Blend::Opaque);
+    all[SEA] = ProgramDesc {
+        depth: DEPTH,
+        ..ProgramDesc::new("scene3d_sea.vert", "scene3d_sea.frag", Blend::Opaque)
+    };
     all
 };
 
@@ -463,6 +481,11 @@ pub struct Options3d {
     pub ambient_occlusion: Option<AmbientOcclusion>,
     /// With `lighting`: mist that shows the beams of sun and lamps; `None` = clear air.
     pub mist: Option<Mist>,
+    /// With `lighting`: water to the horizon; `None` = no sea.
+    pub sea: Option<Sea>,
+    /// With `lighting`: the sun's disc and clouds over background and gradient; `None` = neither.
+    /// They cover the backdrop's layers.
+    pub sky: Option<Sky>,
     /// Brightness that follows the picture; `None` = as it is.
     pub exposure: Option<Exposure>,
     /// Blur of what is far behind; `None` = all sharp.
@@ -508,6 +531,8 @@ impl Default for Options3d {
             soft_cutouts: false,
             ambient_occlusion: None,
             mist: None,
+            sea: None,
+            sky: None,
             exposure: None,
             focus: None,
             film: None,
@@ -520,6 +545,11 @@ impl Default for Options3d {
 }
 
 impl Options3d {
+    /// Whether sea or sky are drawn.
+    fn over_water(&self) -> bool {
+        self.lighting && (self.sea.is_some() || self.sky.is_some())
+    }
+
     /// Whether the picture goes through the lens passes.
     fn lens(&self) -> bool {
         self.exposure.is_some() || self.focus.is_some() || self.film.is_some() || self.reflections
@@ -1040,6 +1070,9 @@ pub struct Renderer3d<'d> {
     /// The same of the mist.
     mist: Option<MistUniform>,
     mist_map: Option<mist::MistMap<'d>>,
+    /// Sea and sky of the frame (`None` = neither).
+    sea: Option<sea::SeaDraw>,
+    sea_maps: Option<Box<sea::SeaMaps<'d>>>,
     /// The lens of the frame (`None` = off) with its target's format, and its maps.
     lens: Option<(LensUniform, SDL_GPUTextureFormat)>,
     lens_maps: Option<lens::LensMaps<'d>>,
@@ -1154,6 +1187,8 @@ impl<'d> Renderer3d<'d> {
             ambient_maps: None,
             mist: None,
             mist_map: None,
+            sea: None,
+            sea_maps: None,
             lens: None,
             lens_maps: None,
             mirror: None,
@@ -1225,6 +1260,8 @@ impl<'d> Renderer3d<'d> {
                     outlines: None,
                     ambient_occlusion: None,
                     mist: None,
+                    sea: None,
+                    sky: None,
                     exposure: None,
                     focus: None,
                     film: None,
@@ -1252,6 +1289,7 @@ impl<'d> Renderer3d<'d> {
             h,
             o.ambient_occlusion.is_some()
                 || o.mist.is_some()
+                || o.over_water()
                 || lens
                 || !frame.scene.stains.is_empty(),
         )?;
@@ -1274,6 +1312,7 @@ impl<'d> Renderer3d<'d> {
         }
         self.prepare_ambient(frame, w, h)?;
         self.prepare_mist(o, frame.time, w, h)?;
+        self.prepare_sea(frame, w, h)?;
         self.prepare_stains(frame)?;
         let flag = |b: bool| if b { 1.0 } else { 0.0 };
         self.lod = [
@@ -2674,6 +2713,7 @@ impl<'d> Renderer3d<'d> {
         };
         let after = self.ambient.is_some()
             || self.mist.is_some()
+            || self.sea.is_some()
             || self.mirror.is_some()
             || self.stained().is_some();
         let split = if self.outlines || after {
@@ -3006,6 +3046,9 @@ impl<'d> Renderer3d<'d> {
         }
         if let Some(mirror) = &self.mirror {
             self.record_mirror(cmd, picture, mirror)?;
+        }
+        if let Some(sea) = &self.sea {
+            self.record_sea(cmd, picture, &shadow_map, sea)?;
         }
         if let Some(uniform) = &self.mist {
             self.record_mist(cmd, picture, &shadow_map, uniform)?;

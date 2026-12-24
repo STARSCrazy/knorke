@@ -300,3 +300,14 @@ Rückmeldung aus dem Spiel: Rock hängt an der Hand, Rock, Umhang und Haare zuck
 - **Geräusche** (Feature `sound`, `view/sound.rs`): Wind, das Brummen jeder Lampe, ein Knistern beim Wiederangehen und ein Herzschlag (60 bis 110 Schläge je Minute, je nach Regler). Das Brummen hängt an der Helligkeit der Lampe und kommt aus ihrer Richtung. Alle Klänge werden beim Start berechnet, es gibt keine Dateien. Bei `dread` = 0 läuft keine Stimme. Das Modul liefert nur Befehle für `knorke-audio`; das Gerät öffnet `stroll`, ohne Lautsprecher läuft es stumm weiter.
 - **Nachweis Ton:** vier Tests in `view/sound.rs` (still ohne Grusel, Richtung, Puls, keine Naht in den Schleifen).
 - **Grenzen:** Säulen und Wände dämpfen den Ton nicht. Lautstärken nach Messwerten, nicht nach Gehör. Die Lampen haben kein Gehäuse, nur eine wirft Schatten. Alle Stärken nach Augenmaß.
+
+### Badestrand (2026-12-24)
+
+- **Was es ist:** ein sonniger Sandstrand mit Meer bis zum Horizont, Dünen, Palmen, Sonnenschirmen und Wasserball. Die Figur geht, rennt, springt und duckt sich dort und kann ins flache Wasser waten.
+- **Start:** `cargo run --release -p knorke-range --features window,sdl-build-static --example beach`, Tasten wie in `stroll` (WASD, Maus, Umschalt, Strg, Leertaste, G, K, R, Esc).
+- **Aufbau:** `knorke_range::beach` (Boden, Grenzen, Stämme; Simulation), `view/beach.rs` (Sand, Palmen, Licht), `View::set_beach` stellt den Strand an die Stelle des Hofs. Das Wasser ist [3D-3 C23](3d-3-gpu-licht.md#c23-meer-und-himmel).
+- **Geräusch:** Brandung, beim Start berechnet, leiser mit dem Abstand zum Wasser (`sound::surf`). Sie läuft nicht im Takt der sichtbaren Wellen.
+- **Bilder:** `figure_pictures … strand <Bilder> <jedes n-te> <x> <z> <Drehung> <Neigung> <Tasten>`.
+- **Nachweis:** Tests in `beach.rs`, `view/beach.rs` und `view/sound.rs`, `the_beach_shows_sea_and_sand` (Vulkan und D3D12).
+- **Kosten** (RX 6700 XT, i7-12700F, 2026-12-24, Vulkan, Release, 1920×1080 innen doppelt so groß, CPU und GPU zusammen, drei Läufe, Median je Lauf aus 60 Bildern, Bild für Bild abgewartet): 15,0 bis 15,1 ms für das ganze Bild am Wasser. Der Anteil des Meers und D3D12 sind nicht einzeln gemessen.
+- **Grenzen:** Wellen schieben und tragen die Figur nicht, Schwimmen gibt es nicht. Nach 13 m im Wasser ist Schluss. Kleidung wird nicht nass, im Sand bleiben keine Fußspuren. Umziehen hält das Bild kurz an. Treffer, Stürze und das Spielzeug aus dem Hof fehlen, weil sie einen ebenen Boden voraussetzen. Lautstärke und Farben nach Augenmaß.

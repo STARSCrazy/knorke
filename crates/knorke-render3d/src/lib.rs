@@ -31,12 +31,15 @@ mod backdrop;
 pub mod geometry;
 mod grid_chunks;
 mod inspect;
+#[cfg_attr(not(feature = "gpu"), allow(dead_code, reason = "for the renderer"))]
 mod light;
 mod look;
 mod material;
 mod pool;
 #[cfg(feature = "gpu")]
 mod renderer;
+#[cfg_attr(not(feature = "gpu"), allow(dead_code, reason = "for the renderer"))]
+mod sea;
 mod shadow;
 mod view;
 
@@ -66,6 +69,7 @@ pub use renderer::{
     RENDER3D_POSE, RENDER3D_PROBE_SIZE, RENDER3D_STALE_GRID, Renderer3d, SHADER_PACKS,
     SHADOW_FORMAT, Stats3d,
 };
+pub use sea::{Sea, SeaUniform, Shore, Sky};
 pub use shadow::{
     SunRows, billboard_caster, cone_rows, face_anchor, face_rows, sun_anchor, sun_rows,
 };

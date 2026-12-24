@@ -607,6 +607,7 @@ Details in den ADRs unter `docs/adr/`, Inventuren unter `docs/inventory/`. **Aus
 | Brust bewegt sich mit, gedämpft je nach BH (2026-12-23) | [Stand](3d/3d-5-shooter.md#brust-bewegt-sich-mit-2026-12-23) | 0001 |
 | Ruhige Kleidung und Haare, Sturz an fliegenden Kisten, Umziehen ohne Warten (2026-12-24) | [Stand](3d/3d-5-shooter.md#ruhige-kleidung-und-haare-2026-12-24) | 0001 |
 | Gruselstimmung (2026-12-24): ein Regler für Dunkelheit, ziehende Nebelschwaden, kaputte Lampen, dunkle Bildränder, Filmkorn und passende Geräusche | [Stand](3d/3d-5-shooter.md#gruselstimmung-2026-12-24), [3D-3 C22](3d/3d-3-gpu-licht.md#c22-schwaden-dunkle-ränder-filmkorn) | 0014 |
+| Badestrand (2026-12-24): Meer bis zum Horizont mit brechenden Wellen, Wolkenhimmel, begehbarer Strand mit Brandung | [Stand](3d/3d-5-shooter.md#badestrand-2026-12-24), [3D-3 C23](3d/3d-3-gpu-licht.md#c23-meer-und-himmel) | 0014 |
 | Treffermodell (2026-12-24): Faust, Ball und Auto gegen die Figur; zucken, Ausfallschritte, Knie, Sturz mit Reflexen, wegschleudern | [Stand](3d/3d-5-shooter.md#treffermodell-2026-12-24) | 0010 |
 | Hellere Nacht, Taschenlampe findet nahe Gesichter, Abdunkelung ohne Dreiecke (2026-12-24) | [Stand](3d/3d-5-shooter.md#nacht-taschenlampe-glatte-abdunkelung-2026-12-24) | 0014 |
 | Augen mit Hornhaut und Lichtpunkt, Haut mit Glanz, Haare mit Strähnenrichtung, feine Haarränder (2026-12-24) | [Stand](3d/3d-5-shooter.md#gesicht-augen-haare-2026-12-24) | 0014 |
@@ -749,6 +750,8 @@ Zwei Modelle, beide brauchen dieselben Grundlagen:
 | Lebendigere Welt: Spiegelungen von Bewegtem, Licht je Ort, Decals | erledigt 2026-12-24 (Auftrag Manuel): Spiegelungen erledigt ([3D-3 C19](3d/3d-3-gpu-licht.md#c19-spiegelungen-von-bewegtem)), Licht je Ort erledigt ([3D-3 C20](3d/3d-3-gpu-licht.md#c20-licht-je-ort)), Spuren erledigt ([3D-3 C21](3d/3d-3-gpu-licht.md#c21-spuren-auf-flächen)) | 17.20 A4, A11, A12 |
 | Treffermodell | erledigt 2026-12-24 ([Stand](3d/3d-5-shooter.md#treffermodell-2026-12-24)), Schritt 3 von 3 | Faust, Ball, Auto gegen Figur: je nach Wucht und Trefferstelle zucken, taumeln mit Ausfallschritten, in die Knie gehen, fallen, wegschleudern. Mit Reflexen: Hände fangen den Sturz ab, Arme schützen den Kopf; nicht wie ein Sack. Baut auf `knorke_animation::tumble` auf |
 | Gruselstimmung und Horror-Beleuchtung mit Nebel | erledigt 2026-12-24 (Auftrag Manuel) | `View::dread`; Geräusche (Wind, Brummen, Knistern, Herzschlag) und Zonen (`view::Haunts`) erledigt 2026-12-24 |
+| Sonniger Badestrand mit weitem Meer und realistischen Wellen | erledigt 2026-12-24 (Auftrag Manuel) | Beispiel `beach`, `Options3d::sea` und `sky` |
+| Meer in der Simulation: Wellen schieben und tragen, Schwimmen, nasse Kleidung, Fußspuren im Sand | offen (2026-12-24) | erst bei einem Spiel, das es braucht |
 | Haarrichtung aus der Modell-Datei | offen (Hinweis vom Figureneditor, 2026-12-24) | Der Export liefert je Punkt `_STRAND` (Einheitsvektor längs der Strähne, Modellraum in Ruhe, Vorzeichen beliebig). Bei fünf Frisuren laufen die Strähnen nicht längs v, beim welligen Bob liegt `strands_of` laut Editor im Median 71 Grad daneben. Vorschlag: `_STRAND` nehmen, wenn vorhanden, sonst wie bisher |
 | Weicher Schatten der Taschenlampe | offen (2026-12-24) | Neun Messpunkte reichen für Haare nicht. Möglich: auf runden Netzen mitteln wie `RoundSunShadow`. |
 | Feine Oberflächen für Haut und Stoff | offen (Vorschlag 2026-12-23) | Normal-Maps, danach Haut, durch die Licht scheint; siehe 17.20 A16 |
@@ -1068,7 +1071,7 @@ Web-Recherche durch einen Subagenten, Quellen 2025–2026. **Nicht von mir einze
 | Hochskalieren (STP, FSR) und TAA | offen – erst bei einem Spiel, das die Bildrate nicht hält |
 | Gelände mit Bäumen und Details | offen – erst bei einem Spiel im Freien |
 | Rendering Debugger, GPU-Profiler | Ansichten und Zähler erledigt 2026-12-22 ([3D-3 C11](3d/3d-3-gpu-licht.md#c11-diagnose-ansichten)); GPU-Zeit je Pass offen |
-| Shader Graph, Raytracing, Path Tracing, Wasser-Simulation, volumetrische Wolken, DLSS | verworfen – zu groß für den Nutzen, Shader schreibt bei Knorke der Agent als Text |
+| Shader Graph, Raytracing, Path Tracing, Wasser-Simulation, volumetrische Wolken, DLSS | verworfen – zu groß für den Nutzen, Shader schreibt bei Knorke der Agent als Text. Meer und Wolken als reines Bild gibt es seit 2026-12-24 (3D-3 C23) |
 
 ### 17.12 Chiaro-Port nach Rust und Integration (vorgesehen 2026-11-23)
 

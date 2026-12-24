@@ -148,6 +148,12 @@ fn reflection_counts_match_the_shader_contracts() {
     // mist: the depth buffer, both shadow maps; mist, light and look uniforms; then depth and map
     check("scene3d_mist.frag", F, rt(1, 2, 0, 3));
     check("scene3d_mist_lay.frag", F, r(2, 0, 1));
+    check("scene3d_sea_waves.frag", F, r(0, 0, 2));
+    check("scene3d_sea_foam.frag", F, r(0, 0, 0));
+    check("scene3d_sea_ground.frag", F, r(2, 0, 1));
+    check("scene3d_sea.vert", V, r(1, 0, 2));
+    check("scene3d_sea.frag", F, rt(3, 2, 0, 3));
+    check("scene3d_sky.frag", F, r(1, 0, 3));
     // the lens: the picture; then depth and the metered brightness too
     check("scene3d_meter.frag", F, r(1, 0, 1));
     check("scene3d_lens.frag", F, r(3, 0, 1));

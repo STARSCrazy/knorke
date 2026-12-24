@@ -1,6 +1,6 @@
 //! What dread ([`View::dread`](super::View::dread)) sounds like: wind around the walls, the hum
 //! of each lamp as brightly as it burns, a crackle when a loose contact closes, and a heart that
-//! beats faster the worse it gets.
+//! beats faster the worse it gets. And the surf of the beach ([`surf`]).
 //!
 //! No files and no device: [`clips`] makes the sounds, [`Sound::hear`] gives the commands for a
 //! [`Mixer`](knorke_audio::Mixer) set up with [`CONFIG`]. Without dread nothing plays.
@@ -34,10 +34,12 @@ const WIND: SoundId = SoundId(0);
 const HUM: SoundId = SoundId(1);
 const CRACKLE: SoundId = SoundId(2);
 const HEART: SoundId = SoundId(3);
+const SURF: SoundId = SoundId(4);
 
 /// Voices: the hum and the crackle of lamp `i` are `i` and `i + LAMPS.len()`.
 const WIND_VOICE: VoiceId = VoiceId(100);
 const HEART_VOICE: VoiceId = VoiceId(101);
+const SURF_VOICE: VoiceId = VoiceId(102);
 
 /// Frames a gain takes to follow the picture.
 const FOLLOW: u32 = RATE / 40;
@@ -55,8 +57,8 @@ fn clip(seconds: f32, at: impl FnMut(f32) -> f32) -> Vec<f32> {
 }
 
 /// The sounds, in the order of their ids.
-pub fn clips() -> [Vec<f32>; 4] {
-    [wind(), hum(), crackle(), heart()]
+pub fn clips() -> [Vec<f32>; 5] {
+    [wind(), hum(), crackle(), heart(), breakers()]
 }
 
 /// Noise through a narrow filter whose pitch goes up and down as gusts do. Everything repeats
@@ -76,6 +78,49 @@ fn wind() -> Vec<f32> {
         low += f * band;
         band += f * (noise - low - 0.12 * band);
         out.push((0.14 * low + 0.35 * band) * (0.25 + 0.75 * gust));
+    }
+    out.split_off(around)
+}
+
+/// Three breakers on a beach: each rumbles as it falls over, then hisses up the sand and drains away,
+/// over the steady roar of all the others. Without a seam as [`wind`].
+fn breakers() -> Vec<f32> {
+    const EACH: f32 = 6.5;
+    let around = (3.0 * EACH * RATE as f32) as usize;
+    // per breaker how loud and how many seconds late
+    let how = [(1.0, 0.0), (0.7, 0.5), (0.88, -0.35)];
+    let (mut deep, mut mid, mut high) = ([0.0_f32; 2], [0.0_f32; 2], 0.0);
+    let mut out = Vec::with_capacity(2 * around);
+    for i in 0..2 * around {
+        let i = i % around;
+        let t = i as f32 / RATE as f32;
+        let noise = 2.0 * hash01(4, i as i64, 0) - 1.0;
+        // low passes at about 160, 900 and 5000 Hz
+        deep[0] += 0.021 * (noise - deep[0]);
+        deep[1] += 0.021 * (deep[0] - deep[1]);
+        mid[0] += 0.111 * (noise - mid[0]);
+        mid[1] += 0.111 * (mid[0] - mid[1]);
+        high += 0.48 * (noise - high);
+        let (mut fall, mut hiss) = (0.0, 0.0);
+        for (k, (much, late)) in how.iter().enumerate() {
+            // the one before the start is the last one of the clip
+            let since = (t - EACH * k as f32 - late - 1.0).rem_euclid(3.0 * EACH);
+            let swell = |rise: f32, fall: f32, from: f32| {
+                let s = since - from;
+                if s < 0.0 {
+                    0.0
+                } else {
+                    (1.0 - (-s / rise).exp()) * (-s / fall).exp()
+                }
+            };
+            fall += much * swell(0.35, 1.3, 0.0);
+            hiss += much * swell(0.9, 1.7, 0.8);
+        }
+        out.push(
+            (0.5 + 2.6 * fall) * deep[1]
+                + (0.22 + 1.5 * fall + 0.35 * hiss) * mid[1]
+                + (0.010 + 0.10 * hiss) * (high - mid[0]),
+        );
     }
     out.split_off(around)
 }
@@ -128,6 +173,27 @@ fn heart() -> Vec<f32> {
 /// Where a place in the yard is for the mixer: seen from above, x east and y south.
 fn flat(v: Vec3) -> Vec2 {
     Vec2::new(v.x, v.z)
+}
+
+/// The surf, `off` metres from the waterline; once a frame, `first` in the first one.
+pub fn surf(off: f32, first: bool, mut send: impl FnMut(Command)) {
+    if first {
+        send(Command::Play {
+            voice: SURF_VOICE,
+            play: Play {
+                sound: SURF,
+                gain: 0.0,
+                looped: true,
+                ..Play::default()
+            },
+        });
+    }
+    send(Command::Gain {
+        voice: SURF_VOICE,
+        // a long line of sound: with the distance, not with its square
+        gain: 0.9 / (1.0 + off.max(0.0) / 25.0),
+        fade: FOLLOW,
+    });
 }
 
 /// What plays now.
@@ -323,6 +389,36 @@ mod tests {
         };
         assert!((83..=86).contains(&beats(0.5)), "{}", beats(0.5));
         assert!((108..=111).contains(&beats(1.0)), "{}", beats(1.0));
+    }
+
+    #[test]
+    fn the_surf_swells_and_is_softer_from_afar() {
+        let heard = |off| {
+            let clips = clips();
+            let pcm = clips.each_ref().map(|samples| Pcm {
+                samples,
+                rate: RATE,
+                stereo: false,
+            });
+            let mut mixer = Mixer::new(CONFIG);
+            // half a second each
+            let mut out = vec![0.0; RATE as usize];
+            let mut first = true;
+            let parts: Vec<f32> = (0..26)
+                .map(|_| {
+                    surf(off, first, |c| mixer.apply(c));
+                    first = false;
+                    mixer.render(&pcm[..], &mut out);
+                    loud(&out)
+                })
+                .collect();
+            parts[1..].to_vec()
+        };
+        let (near, far) = (heard(0.0), heard(50.0));
+        let most = |p: &[f32]| p.iter().copied().fold(0.0, f32::max);
+        let least = |p: &[f32]| p.iter().copied().fold(1.0, f32::min);
+        assert!(most(&near) > 1.8 * least(&near), "{near:?}");
+        assert!(most(&far) < 0.5 * most(&near) && most(&far) > 0.0);
     }
 
     #[test]

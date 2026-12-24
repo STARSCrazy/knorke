@@ -100,7 +100,13 @@ fn embers() -> Texture {
 
 /// A box around `at` with these half sizes, turned by `turn`; `uv` gives the texture's place
 /// for a face so wide and high.
-fn cuboid(out: &mut Round, at: Vec3, turn: Quat, half: Vec3, uv: impl Fn(f32, f32) -> [f32; 4]) {
+pub(super) fn cuboid(
+    out: &mut Round,
+    at: Vec3,
+    turn: Quat,
+    half: Vec3,
+    uv: impl Fn(f32, f32) -> [f32; 4],
+) {
     let (x, y, z) = (
         Vec3::new(half.x, 0.0, 0.0),
         Vec3::new(0.0, half.y, 0.0),
@@ -128,7 +134,7 @@ fn cuboid(out: &mut Round, at: Vec3, turn: Quat, half: Vec3, uv: impl Fn(f32, f3
     }
 }
 
-fn vertex(p: Vec3, u: f32, v: f32) -> Vertex {
+pub(super) fn vertex(p: Vec3, u: f32, v: f32) -> Vertex {
     Vertex {
         x: p.x,
         y: p.y,
@@ -139,7 +145,7 @@ fn vertex(p: Vec3, u: f32, v: f32) -> Vertex {
 }
 
 /// A ball, drawn out by `long` up and down: a capsule.
-fn ball(out: &mut Round, at: Vec3, turn: Quat, radius: f32, long: f32) {
+pub(super) fn ball(out: &mut Round, at: Vec3, turn: Quat, radius: f32, long: f32) {
     const ROUND: usize = 20;
     const HIGH: usize = 12;
     let point = |i: usize, j: usize| {
@@ -168,7 +174,7 @@ pub(super) fn globe(at: Vec3, radius: f32) -> Round {
 }
 
 /// A rod from `a` to `b`.
-fn rod(out: &mut Round, [a, b]: [Vec3; 2], wide: f32, uv: [f32; 4]) {
+pub(super) fn rod(out: &mut Round, [a, b]: [Vec3; 2], wide: f32, uv: [f32; 4]) {
     let way = b - a;
     let long = way.length();
     if long < 1e-3 {
