@@ -17,6 +17,16 @@ bewegungen.glb       gemeinsam für alle Figuren (Knorke liest sie nicht, siehe 
 - **Gesicht:** 52 ARKit-Formen und 15 Viseme als Morph Targets am Teil `Koerper`, die am `Mund` mit denselben Namen; Gelenke `eye_l` und `eye_r` unter `head`.
 - Ein Stück gilt für die Körperform, mit der es exportiert wurde.
 
+## Woran Knorke Augen, Haut und Haare erkennt
+
+Seit 2026-12-24. Knorke liest das aus Namen und Texturen, eigene Felder gibt es dafür nicht. Zahlen und Formeln: [Stand](3d-5-shooter.md#gesicht-augen-haare-2026-12-24).
+
+- **Augen** (Teil `Augen`): Jeder Augapfel nutzt die ganze Textur, die Iris liegt in der Mitte (u = v = 0,5) mit Radius 0,24 der Breite. Hornhaut, Lichtpunkt und Schatten der Lider rechnet Knorke; nichts davon in die Textur malen.
+- **Haut** (Teil `Koerper`): Glanz und Ölfilm kommen von Knorke. Lippen glänzen, wo die Textur deutlich röter als grün ist (linear etwa 2,6- bis 3,6-mal).
+- **Haare** (Teil `Haare`): v läuft an der Strähne entlang, bei allen Karten. Daraus kommt die Richtung des Glanzes. Die Punkte brauchen Normalen und UV.
+- **Ränder:** Alpha von Haaren, Wimpern und Brauen mit weichem Verlauf liefern, nicht nur 0 und 255.
+- **Brauen** (Teile, die mit `Brauen` beginnen): Knorke färbt sie beim Anziehen dunkel in der Haarfarbe: 60 % Haarfarbe mal 0,45 und 40 % eigene Farbe, linear gemischt.
+
 ## Kleidung und Körperform
 
 Abgestimmt mit Figure (2026-12-22), Wunsch von Manuel: Kleidung passt dicken, schlanken und kräftigen Figuren, und der Körper formt den Stoff.
