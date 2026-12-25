@@ -221,10 +221,9 @@ pub(crate) type Sewn = (u32, [(u32, f32); 3]);
 
 /// What is sewn onto the cloth, buttons and fringes: pieces of the mesh with less than a tenth of
 /// the points of its largest. Each point goes with the three nearest of the cloth; what is below
-/// five centimetres goes as a whole, or the cloth would pull a button long. `tris` without seams.
+/// six centimetres goes as a whole, or the cloth would pull a button long. `tris` without seams.
 pub(crate) fn trim_of(points: &[Vec3], tris: &[u32]) -> Vec<Sewn> {
-    const WHOLE: f32 = 0.05;
-    const NEAR: f32 = 0.025;
+    const WHOLE: f32 = 0.06;
     fn top(root: &mut [u32], mut i: u32) -> u32 {
         while root[i as usize] != i {
             root[i as usize] = root[root[i as usize] as usize];
@@ -253,13 +252,13 @@ pub(crate) fn trim_of(points: &[Vec3], tris: &[u32]) -> Vec<Sewn> {
     let main = main.concat();
     let cloth: Vec<Vec3> = main.iter().map(|&i| points[i as usize]).collect();
     let grid = Grid::new(&cloth);
-    let hosts = |p: Vec3| {
+    let hosts = |p: Vec3, reach: f32| {
         let mut near = [(f32::MAX, 0); 3];
         grid.nearest(p, 3, &mut near);
         let weight = near.map(|(far, _)| 1.0 / (far + 1e-7));
         let sum: f32 = weight.iter().sum();
         let on = std::array::from_fn(|k| (main[near[k].1 as usize], weight[k] / sum));
-        (near[0].0 < NEAR * NEAR).then_some(on)
+        (near[0].0 < reach * reach).then_some(on)
     };
     let mut out = Vec::new();
     for part in small {
@@ -268,10 +267,10 @@ pub(crate) fn trim_of(points: &[Vec3], tris: &[u32]) -> Vec<Sewn> {
         let high = at().reduce(Vec3::max).unwrap_or_default();
         let wide = high - low;
         let small = det::max(wide.x, det::max(wide.y, wide.z)) < WHOLE;
-        let whole = small.then(|| hosts((low + high) * 0.5)).flatten();
+        let whole = small.then(|| hosts((low + high) * 0.5, 0.04)).flatten();
         let own = part
             .iter()
-            .map(|&i| Some((i, whole.or_else(|| hosts(points[i as usize]))?)));
+            .map(|&i| Some((i, whole.or_else(|| hosts(points[i as usize], 0.025))?)));
         out.extend(own.flatten());
     }
     out
