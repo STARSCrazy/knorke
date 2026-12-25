@@ -11,8 +11,10 @@ use knorke_types::Diagnostic;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
+use crate::cut::PATTERNS;
 use crate::dress::{self, Notes};
 use crate::gait::Shoes;
+use crate::hang::{Fit, Joints, hang};
 use crate::{FIGURE, haar, wrong};
 
 const BODY: &str = "figur/figur";
@@ -24,8 +26,9 @@ const BRIEFS: f32 = 0.24;
 /// How bright brows and lashes are beside the hair, by the start of the part's name.
 const BROWS: [(&str, f32); 2] = [("Brauen", 0.45), ("Wimpern", 0.2)];
 
-/// What the figure can put on, below `figur/`; after a `#` one of [`STYLES`].
-const OUTFITS: [&[&str]; 6] = [
+/// What the figure can put on, below `figur/`; after a `#` one of [`STYLES`]. `schnitt/` is cut
+/// out of the body ([`crate::cut`]).
+const OUTFITS: [&[&str]; 9] = [
     &[
         "kleidung/t_shirt",
         "kleidung/rock_lose",
@@ -63,6 +66,19 @@ const OUTFITS: [&[&str]; 6] = [
         "kleidung/bikerstiefel",
         "haare/welliger_bob",
     ],
+    &[
+        "kleidung/t_shirt",
+        "schnitt/leggings",
+        "kleidung/turnschuhe_weiss",
+        "haare/pferdeschwanz_seitlich",
+    ],
+    &[
+        "kleidung/zopfpullover",
+        "schnitt/yogahose",
+        "kleidung/turnschuhe_weiss",
+        "haare/glatter_bob",
+    ],
+    &["schnitt/badeanzug", "haare/schulterlange_wellen"],
 ];
 
 /// Another look for a piece: what is painted on it and how it takes the light.
@@ -250,13 +266,31 @@ struct Part {
     #[serde(default)]
     pinned: Vec<u32>,
     /// How much the cloth pulls itself to the body: 0 hangs, 1 clings.
-    #[serde(default = "stretch")]
-    stretch: f32,
+    stretch: Option<f32>,
+    /// How it bends, for tight pieces; the fabric of a loose one says it itself.
+    soft: Option<f32>,
 }
 
-/// A jersey top for women: it lies on again below the bust and is cut to the waist.
-fn stretch() -> f32 {
-    0.7
+/// How a tight piece in `slot` fits: a jersey top for women lies on again below the bust and is
+/// cut to the waist, trousers lie closer, and a swimsuit the closest. A jacket falls straight from
+/// the chest.
+fn fit(slot: &str, [stretch, soft]: [Option<f32>; 2], belt: Option<f32>) -> Option<Fit> {
+    let (usual, edge) = match slot {
+        "oben" => (0.7, 0.07),
+        "unten" => (0.85, 0.02),
+        "ganz" => (0.95, 0.03),
+        "jacke" => (0.1, 0.07),
+        _ => return None,
+    };
+    let stretch = stretch.unwrap_or(usual);
+    // what is worn below is not tucked into itself
+    let belt = belt.filter(|_| !matches!(slot, "unten" | "jacke"));
+    Some(Fit {
+        stretch,
+        soft: soft.unwrap_or(0.5),
+        edge,
+        belt,
+    })
 }
 
 fn notes<T: DeserializeOwned>(assets: &Folder, id: &str) -> Result<T, String> {
@@ -294,7 +328,9 @@ fn single_hairs(
 pub fn outfits(assets: &Folder) -> Vec<&'static [&'static str]> {
     let there = |id: &str| assets.bytes(id, "json").is_ok();
     let file = |piece: &str| piece.split('#').next().map(|p| format!("figur/{p}"));
-    let whole = |o: &&[&str]| o.iter().all(|piece| file(piece).is_some_and(|f| there(&f)));
+    let cut = |piece: &str| PATTERNS.iter().any(|p| p.name == piece);
+    let own = |piece: &&str| cut(piece) || file(piece).is_some_and(|f| there(&f));
+    let whole = |o: &&[&str]| o.iter().all(own);
     let outfits = OUTFITS.into_iter().filter(whole);
     outfits.filter(|_| there(BODY)).collect()
 }
@@ -384,12 +420,25 @@ fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
     let mut rig = whole.rig.take().ok_or("the figure has no skin")?;
     let mut hidden = vec![false; figure.figure.triangles];
     let mut taken: Vec<String> = Vec::new();
+    let mut take = |id: &str, slot: &str| {
+        let slots = match slot {
+            "ganz" => vec!["oben", "unten"],
+            slot => vec![slot],
+        };
+        for slot in slots {
+            if taken.iter().any(|t| t == slot) {
+                return Err(format!("{id}: slot `{slot}` is taken"));
+            }
+            taken.push(slot.to_owned());
+        }
+        Ok(())
+    };
     // the layers of the parts after the body, and a skirt's with the height of its belt
     let bare = whole.parts.len();
     let (mut layers, mut skirt) = (Vec::new(), None);
     // the tight pieces with their layer
     let mut tight: Vec<(f32, usize)> = Vec::new();
-    let mut tops = Vec::new();
+    let mut hangs = Vec::new();
     for name in pieces {
         let (name, style) = match name.split_once('#') {
             Some((name, style)) => {
@@ -401,6 +450,24 @@ fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
             }
             None => (*name, None),
         };
+        if let Some(pattern) = PATTERNS.iter().find(|p| p.name == name) {
+            take(name, pattern.slot)?;
+            let body = whole.parts.iter().find(|p| p.name == "Koerper");
+            let body = body.ok_or("the figure has no part `Koerper`")?;
+            let (part, under) = pattern.cut(body, &Joints::of(&rig));
+            (hidden.iter_mut().zip(under)).for_each(|(h, under)| *h |= under);
+            let cloth = Finished {
+                roughness: pattern.roughness,
+                metallic: 0.0,
+                finish: Finish::Cloth,
+            };
+            out.finishes.insert(part.name.clone(), cloth);
+            let own = (whole.parts.len(), pattern.slot.to_owned());
+            hangs.push((own.0, own.1, [Some(pattern.stretch), None]));
+            layers.push(1.0);
+            whole.parts.push(part);
+            continue;
+        }
         let id = format!("figur/{name}");
         let piece: Piece = notes(assets, &id)?;
         expect(&id, &piece.format, "knorke-stueck/1")?;
@@ -412,16 +479,7 @@ fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
             let why = format!("{id}: made for another shape of this figure");
             whole.notes.push(Diagnostic::warning(FIGURE, why));
         }
-        let slots = match piece.slot.as_str() {
-            "ganz" => vec!["oben", "unten"],
-            slot => vec![slot],
-        };
-        for slot in slots {
-            if taken.iter().any(|t| t == slot) {
-                return Err(format!("{id}: slot `{slot}` is taken"));
-            }
-            taken.push(slot.to_owned());
-        }
+        take(&id, &piece.slot)?;
         for [first, count] in piece.hides {
             let range = hidden.get_mut(first..first.saturating_add(count));
             range
@@ -479,10 +537,9 @@ fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
             }
             if known.is_none() {
                 tight.push((piece.layer, whole.parts.len()));
-                if matches!(&*piece.slot, "oben" | "ganz") {
-                    let own = piece.parts.get(&part.name);
-                    tops.push((whole.parts.len(), own.map_or_else(stretch, |p| p.stretch)));
-                }
+                let own = piece.parts.get(&part.name);
+                let own = [own.and_then(|p| p.stretch), own.and_then(|p| p.soft)];
+                hangs.push((whole.parts.len(), piece.slot.clone(), own));
             }
             if !matches!(&*piece.slot, "haare" | "fuesse" | "brille") {
                 let cloth = Finished {
@@ -542,11 +599,10 @@ fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
         }
     }
 
-    if !tops.is_empty() {
-        let joints = crate::hang::Joints::of(&rig);
-        let belt = skirt.map(|(_, belt)| belt);
-        for (top, stretch) in tops {
-            crate::hang::hang(&mut whole.parts[top], &joints, stretch, belt);
+    let joints = Joints::of(&rig);
+    for (part, slot, cloth) in hangs {
+        if let Some(fit) = fit(&slot, cloth, skirt.map(|(_, belt)| belt)) {
+            hang(&mut whole.parts[part], &joints, fit);
         }
     }
 

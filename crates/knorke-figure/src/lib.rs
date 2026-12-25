@@ -18,6 +18,8 @@
 #[cfg(feature = "body")]
 pub mod body;
 #[cfg(feature = "body")]
+mod cut;
+#[cfg(feature = "body")]
 pub mod dress;
 #[cfg(feature = "body")]
 pub mod gait;

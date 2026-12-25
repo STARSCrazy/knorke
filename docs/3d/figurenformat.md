@@ -76,13 +76,14 @@ Abgestimmt mit Figure (2026-12-22), Wunsch von Manuel: Kleidung passt dicken, sc
 | Feld | Bedeutung |
 |---|---|
 | `figure` | muss zu `figur.json` passen. Andere Punkt- oder Dreieckszahl: `hides` gilt nicht, das Stück wird abgelehnt. Andere `form`: Warnung |
-| `slot` | `kopf`, `oben`, `unten`, `ganz`, `fuesse`, `haende`, `umhang`, `haare`, `brille`. Je Platz ein Stück; `ganz` belegt `oben` und `unten` |
+| `slot` | `kopf`, `oben`, `unten`, `ganz`, `jacke` (über `oben`), `fuesse`, `haende`, `umhang`, `haare`, `brille`. Je Platz ein Stück; `ganz` belegt `oben` und `unten` |
 | `layer` | 0 innen; höhere Schichten liegen darüber, auch mit Komma (Umhang 5.7, Haare 6). Was unter dem Bund eines losen Rocks steckt, zeichnet Knorke nicht |
 | `fits` | `alle`: der Editor passt das Stück jeder Körperform an; `fest`: starr, etwa Helm oder Brille. Knorke überliest es |
 | `license`, `source` | SPDX-Kürzel und Herkunft (Adresse, Autor). Pflicht, auch bei eigenen Stücken |
 | `hides` | verdeckte Dreiecke des Teils `Koerper` als `[erstes, Anzahl]`, in Index-Reihenfolge der `figur.glb`, aufsteigend. Am Rand des Stoffs etwa 1 cm Haut stehen lassen |
 | `parts` | je Teil der GLB: `kind` = `eng` (folgt nur dem Skelett) oder `lose` (Stoffphysik). Fehlt ein Teil, ist er `eng` |
-| `stretch` | nur `eng` in den Slots `oben` und `ganz`, darf fehlen (0,7): wie sehr sich der Stoff an den Körper zieht. 1 liegt unter jeder breiten Stelle gleich wieder an, 0 fällt gerade herunter |
+| `stretch` | nur `eng` in den Slots `oben` (fehlt = 0,7), `unten` (0,85), `ganz` (0,95, etwa ein Badeanzug) und `jacke` (0,1): wie sehr sich der Stoff an den Körper zieht. 1 liegt unter jeder breiten Stelle gleich wieder an, 0 fällt gerade herunter |
+| `soft` (je Teil) | nur `eng`, darf fehlen (0,5): 0 Brett, biegt sich in weiten Bögen fast ohne Falten (Leder), 1 Seide mit tieferen Falten. Abgestimmt mit Figure (2026-12-25) |
 | `pinned` | nur `lose`: angenähte Punkte, Nummern wie in der GLB |
 | `fabric` | nur `lose`, jedes Feld darf fehlen; Vorgaben wie im Beispiel. `soft` 0 Brett … 1 Seide; `damping` wie schnell es zur Ruhe kommt; `air` Wind; `friction` Haftung am Körper; `thickness` Abstand in Metern |
 | `heel`, `sole`, `heavy` | nur Slot `fuesse`, fehlt = 0, siehe [Schuhe und Gang](#schuhe-und-gang) |

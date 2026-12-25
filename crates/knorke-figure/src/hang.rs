@@ -1,4 +1,4 @@
-//! Tight tops as cloth wears: a file gives them as a second skin. Here they get finer, span the
+//! Tight clothes as cloth wears: a file gives them as a second skin. Here they get finer, span the
 //! hollows of the body, fall from the widest place, and lie in a few soft folds.
 
 use std::collections::BTreeMap;
@@ -17,70 +17,154 @@ const FALL: [f32; 2] = [0.1, 1.2];
 /// Deepest fold, in metres.
 const FOLD: f32 = 0.007;
 
-/// What the joints of a top say about a point of it.
+/// A mesh gets finer until it has about so many triangles.
+const FINE: usize = 15_000;
+/// Trousers and suits reach at least so far down a leg, in metres; else it is only an edge.
+const LEG: f32 = 0.3;
+
+/// What cloth hangs around.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Limb {
+    Trunk,
+    Leg,
+    /// Arms are thin, and cloth lies on them as it is.
+    Other,
+}
+
+/// What the joints of a piece say about its points.
 pub(crate) struct Joints {
-    /// Hangs on the trunk; else on an arm.
-    pub trunk: Vec<bool>,
+    /// Per joint its limb, and for a leg whether it is the right one.
+    limbs: Vec<(Limb, bool)>,
 }
 
 impl Joints {
     pub(crate) fn of(rig: &Rig) -> Self {
         const TRUNK: [&str; 5] = ["pelvis", "spine", "breast", "neck", "clavicle"];
-        let on = |j: &RigJoint| TRUNK.iter().any(|t| j.name.starts_with(t));
+        const LEGS: [&str; 5] = ["thigh", "calf", "patella", "foot", "ball"];
+        let of = |j: &RigJoint| {
+            let any = |names: [&str; 5]| names.iter().any(|t| j.name.starts_with(t));
+            let limb = if any(TRUNK) {
+                Limb::Trunk
+            } else if any(LEGS) {
+                Limb::Leg
+            } else {
+                Limb::Other
+            };
+            (limb, j.name.ends_with("_r"))
+        };
         Self {
-            trunk: rig.joints.iter().map(on).collect(),
+            limbs: rig.joints.iter().map(of).collect(),
         }
+    }
+
+    /// How much each point hangs on an arm or the head.
+    pub(crate) fn arms(&self, part: &MeshPart) -> Vec<f32> {
+        self.share(part, |l| l.0 == Limb::Other)
+    }
+
+    /// How much each point hangs on the joints `which` picks.
+    fn share(&self, part: &MeshPart, which: impl Fn((Limb, bool)) -> bool) -> Vec<f32> {
+        let skin = part.skin.iter();
+        skin.flat_map(|s| s.joints.iter().zip(&s.weights))
+            .map(|(j, w)| {
+                let on = j.iter().zip(w);
+                let on = on.filter(|(j, _)| which(self.limbs[usize::from(**j)]));
+                on.map(|(_, w)| w).sum::<f32>().clamp(0.0, 1.0)
+            })
+            .collect()
     }
 }
 
-/// Lets a tight top hang. Below `belt` it is tucked in and stays as it is.
-/// `stretch` 0 falls straight, 1 lies on the body again below each wide place.
-pub(crate) fn hang(part: &mut MeshPart, joints: &Joints, stretch: f32, belt: Option<f32>) {
-    let stretch = stretch.clamp(0.0, 1.0);
-    for _ in 0..2 {
+/// Where a piece ends and how it fits.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Fit {
+    /// 0 falls straight, 1 lies on the body again below each wide place.
+    pub stretch: f32,
+    /// 0 is a board that bends in wide arcs, 1 silk in deeper folds.
+    pub soft: f32,
+    /// So many metres of it below its upper edge lie on the body: a collar or a waistband.
+    pub edge: f32,
+    /// Below this height it is tucked in and stays as it is.
+    pub belt: Option<f32>,
+}
+
+/// Lets a tight piece hang around the trunk and the legs.
+pub(crate) fn hang(part: &mut MeshPart, joints: &Joints, fit: Fit) {
+    let stretch = fit.stretch.clamp(0.0, 1.0);
+    let soft = fit.soft.clamp(0.0, 1.0);
+    let leg = joints.share(part, |l| l.0 == Limb::Leg);
+    let on = part.positions.iter().zip(&leg).filter(|(_, on)| **on > 0.6);
+    let (low, high) = on.fold((f32::MAX, f32::MIN), |(low, high), (p, _)| {
+        (det::min(low, p[1]), det::max(high, p[1]))
+    });
+    let legged = high - low > LEG;
+    if !legged {
+        // the few triangles of a top have normals that show them
+        part.normals = None;
+    }
+    while part.indices.len() / 3 < FINE {
         finer(part);
     }
-    let Some(skin) = &part.skin else { return };
-    let trunk: Vec<f32> = (skin.joints.iter().zip(&skin.weights))
-        .map(|(j, w)| {
-            let on = j
-                .iter()
-                .zip(w)
-                .filter(|(j, _)| joints.trunk[usize::from(**j)]);
-            on.map(|(_, w)| w).sum::<f32>().clamp(0.0, 1.0)
-        })
-        .collect();
-    let loose = |y: f32| belt.map_or(1.0, |b| smooth((y - b - 0.04) / 0.12));
-    let mut points: Vec<Vec3> = part.positions.iter().map(|&p| p.into()).collect();
+    let trunk = joints.share(part, |l| l.0 == Limb::Trunk);
+    let legs = [false, true].map(|right| joints.share(part, |l| l == (Limb::Leg, right)));
+    let loose = |y: f32| fit.belt.map_or(1.0, |b| smooth((y - b - 0.04) / 0.12));
+    let rest: Vec<Vec3> = part.positions.iter().map(|&p| p.into()).collect();
+    let mut points = rest.clone();
     let same = welded(&points);
     let normals = normals_of(&points, &part.indices, &same);
     let high = points.iter().map(|p| p.y).fold(f32::MIN, det::max);
-    if let Some(around) = Around::new(&points, &trunk, stretch) {
-        for (p, &on) in points.iter_mut().zip(&trunk) {
-            let (out, far) = around.off(*p);
-            // at the sides hang the arms
-            let room = 0.35 + 0.65 * out.z.abs();
-            // the collar lies on the neck
-            let free = smooth((high - 0.07 - p.y) / 0.1) * loose(p.y);
-            *p += out * (far * room * smooth(on * 1.5 - 0.5) * free);
+    // where the legs part, no trunk is left to go around
+    let both = |&i: &usize| legged && trunk[i] > 0.3 && legs.iter().any(|l| l[i] > 0.3);
+    let parts = (0..rest.len()).filter(both).map(|i| rest[i].y);
+    let parts = parts.reduce(det::min);
+    let mut around = |on: &[f32], leg: bool| {
+        let Some(around) = Around::new(&rest, on, [stretch, soft], leg) else {
+            return;
+        };
+        for ((p, &rest), &on) in points.iter_mut().zip(&rest).zip(on) {
+            let (out, far) = around.off(rest);
+            let room = if leg {
+                // between the legs there is none
+                let outside = out.x * around.axis(rest.y).x.signum();
+                0.15 + 0.85 * smooth(0.5 + outside)
+            } else {
+                // at the sides hang the arms
+                0.35 + 0.65 * out.z.abs()
+            };
+            let free = smooth((high - fit.edge - rest.y) / 0.1) * loose(rest.y);
+            let ends = match parts {
+                Some(y) if !leg => smooth((rest.y - y - 0.06) / 0.12),
+                _ => 1.0,
+            };
+            *p += out * (far * room * smooth(on * 1.5 - 0.5) * free * ends);
         }
-    }
+    };
+    around(&trunk, false);
+    legs.iter().for_each(|leg| around(leg, true));
     let low = points.iter().map(|p| p.y).fold(f32::MAX, det::min);
     for ((p, n), &on) in points.iter_mut().zip(&normals).zip(&trunk) {
-        *p += *n * (folds(*p, low) * (1.0 - stretch) * on * loose(p.y));
+        *p += *n * (folds(*p, low) * (1.0 - stretch) * 2.0 * soft * on * loose(p.y));
     }
-    let normals = normals_of(&points, &part.indices, &same);
+    // the file's normals are smoother than its triangles: only what has changed goes on top
+    let bent = normals_of(&points, &part.indices, &same);
+    let own = part.normals.take().filter(|own| own.len() == bent.len());
+    let normals: Vec<Vec3> = match own {
+        Some(own) => (own.iter().zip(&bent).zip(&normals))
+            .map(|((&own, &bent), &was)| (Vec3::from(own) + bent - was).normalized())
+            .collect(),
+        None => bent,
+    };
     part.positions = points.iter().map(|p| [p.x, p.y, p.z]).collect();
     part.normals = Some(normals.iter().map(|n| [n.x, n.y, n.z]).collect());
 }
 
-fn smooth(t: f32) -> f32 {
+pub(crate) fn smooth(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
 
 /// For each point the first at the same place: a seam of the picture is none of the cloth.
-fn welded(points: &[Vec3]) -> Vec<u32> {
+pub(crate) fn welded(points: &[Vec3]) -> Vec<u32> {
     let key = |i: u32| {
         let p = points[i as usize];
         [p.x, p.y, p.z].map(|x| (x * 2e4).round() as i32)
@@ -98,7 +182,7 @@ fn welded(points: &[Vec3]) -> Vec<u32> {
     first
 }
 
-fn normals_of(points: &[Vec3], indices: &[u32], welded: &[u32]) -> Vec<Vec3> {
+pub(crate) fn normals_of(points: &[Vec3], indices: &[u32], welded: &[u32]) -> Vec<Vec3> {
     let mut sums = vec![Vec3::default(); points.len()];
     for t in indices.as_chunks::<3>().0 {
         let [a, b, c] = t.map(|i| points[i as usize]);
@@ -118,7 +202,19 @@ fn finer(part: &mut MeshPart) {
     const ROUND: f32 = 0.6;
     let points: Vec<Vec3> = part.positions.iter().map(|&p| p.into()).collect();
     let same = welded(&points);
-    let normals = normals_of(&points, &part.indices, &same);
+    let mut normals = normals_of(&points, &part.indices, &same);
+    let own = part.normals.take().filter(|n| n.len() == points.len());
+    if let Some(own) = &own {
+        // both sides of a seam alike, or it opens
+        let mut sums = vec![Vec3::ZERO; points.len()];
+        for (&n, &i) in own.iter().zip(&same) {
+            sums[i as usize] += Vec3::from(n);
+        }
+        normals = same
+            .iter()
+            .map(|&i| sums[i as usize].normalized())
+            .collect();
+    }
     let mut middles = BTreeMap::<(u32, u32), u32>::new();
     let mut indices = Vec::with_capacity(4 * part.indices.len());
     let triangles = std::mem::take(&mut part.indices);
@@ -130,6 +226,7 @@ fn finer(part: &mut MeshPart) {
                 let onto = |k: usize| m - normals[k] * (m - points[k]).dot(normals[k]);
                 let m = m * (1.0 - ROUND) + (onto(i) + onto(j)) * (0.5 * ROUND);
                 part.positions.push([m.x, m.y, m.z]);
+                normals.push((normals[i] + normals[j]).normalized());
                 if let Surface::Texture { uv, .. } = &mut part.surface {
                     uv.push([0, 1].map(|k| 0.5 * (uv[i][k] + uv[j][k])));
                 }
@@ -147,12 +244,13 @@ fn finer(part: &mut MeshPart) {
         indices.extend([a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca]);
     }
     part.indices = indices;
+    part.normals = own.map(|_| normals.iter().map(|n| [n.x, n.y, n.z]).collect());
 }
 
-type Bound = ([u16; 4], [f32; 4]);
+pub(crate) type Bound = ([u16; 4], [f32; 4]);
 
 /// The four strongest joints of both.
-fn between(a: Bound, b: Bound) -> Bound {
+pub(crate) fn between(a: Bound, b: Bound) -> Bound {
     let mut all: Vec<(u16, f32)> = Vec::with_capacity(8);
     for (joint, weight) in [a, b].iter().flat_map(|(j, w)| j.iter().zip(w)) {
         match all.iter_mut().find(|(j, _)| j == joint) {
@@ -169,32 +267,53 @@ fn between(a: Bound, b: Bound) -> Bound {
     )
 }
 
-/// Where cloth hangs around a trunk, by height and direction.
+/// Where cloth hangs around a trunk or a leg, by height and direction.
 struct Around {
     low: f32,
-    /// Middle of the trunk in z.
-    middle: f32,
+    /// Its middle at `low`, and how that moves with the height.
+    middle: [Vec3; 2],
     /// Distance of the cloth from the middle.
     cloth: Vec<[f32; TURNS]>,
 }
 
 impl Around {
-    fn new(points: &[Vec3], trunk: &[f32], stretch: f32) -> Option<Self> {
+    fn new(points: &[Vec3], share: &[f32], [stretch, soft]: [f32; 2], leg: bool) -> Option<Self> {
         let fall = FALL[0] + (FALL[1] - FALL[0]) * stretch * stretch;
         let on = || {
             points
                 .iter()
-                .zip(trunk)
+                .zip(share)
                 .filter(|(_, w)| **w > 0.6)
                 .map(|(p, _)| *p)
         };
         let low = on().map(|p| p.y).reduce(det::min)?;
         let high = on().map(|p| p.y).reduce(det::max)?;
-        let near = on().map(|p| p.z).reduce(det::min)?;
-        let far = on().map(|p| p.z).reduce(det::max)?;
+        if leg && high - low < LEG {
+            return None;
+        }
+        // the middle of what is within ten centimetres of `y`
+        let middle = |y: f32| {
+            let there = || on().filter(|p| (p.y - y).abs() < 0.1);
+            let half = |of: fn(Vec3) -> f32| {
+                let least = there().map(of).reduce(det::min)?;
+                Some(0.5 * (least + there().map(of).reduce(det::max)?))
+            };
+            Some(Vec3::new(half(|p| p.x)?, y, half(|p| p.z)?))
+        };
+        let middle = if leg {
+            let [a, b] = [middle(low)?, middle(high - 0.1)?];
+            [a, (b - a) * (1.0 / (b.y - a.y))]
+        } else {
+            let near = on().map(|p| p.z).reduce(det::min)?;
+            let far = on().map(|p| p.z).reduce(det::max)?;
+            [
+                Vec3::new(0.0, low, 0.5 * (near + far)),
+                Vec3::new(0.0, 1.0, 0.0),
+            ]
+        };
         let mut around = Self {
             low,
-            middle: 0.5 * (near + far),
+            middle,
             cloth: Vec::new(),
         };
         let rows = ((high - low) / ROW) as usize + 1;
@@ -225,7 +344,7 @@ impl Around {
             return None;
         }
         // stretch pulls it into the hollows too
-        let pull = 0.5 * stretch;
+        let pull = if leg { stretch } else { 0.5 * stretch };
         let spanned = skin.iter().map(|row| {
             let hull = hull(row);
             std::array::from_fn(|t| hull[t] * (1.0 - pull) + row[t] * pull)
@@ -238,7 +357,7 @@ impl Around {
             }
         }
         // no edges where one place hands over to the next
-        for _ in 0..16 {
+        for _ in 0..8 + (16.0 * (1.0 - soft)) as u32 {
             let old = cloth.clone();
             for (k, row) in cloth.iter_mut().enumerate() {
                 let (up, down) = (&old[(k + 1).min(rows - 1)], &old[k.saturating_sub(1)]);
@@ -253,12 +372,15 @@ impl Around {
     }
 
     fn axis(&self, y: f32) -> Vec3 {
-        Vec3::new(0.0, y, self.middle)
+        self.middle[0] + self.middle[1] * (y - self.low)
     }
 
     /// Row and direction, with their fractions.
     fn spot(&self, p: Vec3) -> (f32, f32) {
-        let turn = det::atan2(p.x, p.z - self.middle) / std::f32::consts::TAU;
+        let turn = {
+            let from = p - self.axis(p.y);
+            det::atan2(from.x, from.z)
+        } / std::f32::consts::TAU;
         let turn = (turn + 1.0) * TURNS as f32;
         (det::max(p.y - self.low, 0.0) / ROW, turn % TURNS as f32)
     }
@@ -404,12 +526,23 @@ mod tests {
         there.map(|p| p[2]).fold(0.0, det::max)
     }
 
+    fn fit(stretch: f32, belt: Option<f32>) -> Fit {
+        Fit {
+            stretch,
+            soft: 0.5,
+            edge: 0.07,
+            belt,
+        }
+    }
+
     #[test]
     fn cloth_falls_from_the_widest_place() {
-        let joints = Joints { trunk: vec![true] };
+        let joints = Joints {
+            limbs: vec![(Limb::Trunk, false)],
+        };
         let body = tube();
         let mut shirt = body.clone();
-        hang(&mut shirt, &joints, 0.0, None);
+        hang(&mut shirt, &joints, fit(0.0, None));
         assert_eq!(shirt.indices.len(), 16 * body.indices.len());
         let Surface::Texture { uv, .. } = &shirt.surface else {
             unreachable!()
@@ -427,13 +560,57 @@ mod tests {
 
         // with stretch it lies on again there, yet spans the hollow right below the bulge
         let mut snug = tube();
-        hang(&mut snug, &joints, 1.0, None);
+        hang(&mut snug, &joints, fit(1.0, None));
         assert!(front(&snug, 0.2) < 0.153, "{}", front(&snug, 0.2));
         assert!(front(&snug, 0.3) > front(&tube(), 0.3) + 0.003);
 
         // tucked in, it stays on the body
         let mut tucked = tube();
-        hang(&mut tucked, &joints, 0.0, Some(0.25));
+        hang(&mut tucked, &joints, fit(0.0, Some(0.25)));
         assert!(front(&tucked, 0.2) < 0.153, "{}", front(&tucked, 0.2));
+    }
+
+    #[test]
+    fn each_leg_of_trousers_hangs_by_itself() {
+        let joints = Joints {
+            limbs: vec![(Limb::Leg, false), (Limb::Leg, true)],
+        };
+        let mut both = tube();
+        let count = both.positions.len();
+        let mut right = tube();
+        // the bulge of each outside
+        (both.positions.iter_mut()).for_each(|p| *p = [p[2] + 0.25, p[1], -p[0]]);
+        (right.positions.iter_mut()).for_each(|p| *p = [-p[2] - 0.25, p[1], p[0]]);
+        both.positions.append(&mut right.positions);
+        (both.indices).extend(right.indices.iter().map(|i| i + count as u32));
+        if let (Surface::Texture { uv, .. }, Surface::Texture { uv: more, .. }) =
+            (&mut both.surface, &right.surface)
+        {
+            uv.extend(more);
+        }
+        let (skin, more) = (both.skin.as_mut().unwrap(), right.skin.unwrap());
+        skin.joints.extend(more.joints.iter().map(|_| [1, 0, 0, 0]));
+        skin.weights.extend(more.weights);
+
+        // how far from the middle of its leg the cloth is at most, outside and inside
+        let wide = |part: &MeshPart, side: f32| {
+            let near = |p: &&[f32; 3]| (p[1] - 0.2).abs() < 0.012 && p[0] * side > 0.0;
+            let off = |p: &[f32; 3]| p[0].abs() - 0.25;
+            let all = || part.positions.iter().filter(near).map(off);
+            [
+                all().reduce(det::max).unwrap(),
+                -all().reduce(det::min).unwrap(),
+            ]
+        };
+        let mut loose = both.clone();
+        hang(&mut loose, &joints, fit(0.0, None));
+        for side in [1.0, -1.0] {
+            let [out, inside] = wide(&loose, side);
+            assert!(out > 0.175, "falls from the widest place: {out}");
+            assert!(inside < 0.165, "leaves the other leg its room: {inside}");
+        }
+        hang(&mut both, &joints, fit(1.0, None));
+        let [out, inside] = wide(&both, 1.0);
+        assert!(out < 0.153 && inside < 0.153, "{out} {inside}");
     }
 }
