@@ -44,6 +44,8 @@ pub mod moves;
 #[cfg(feature = "body")]
 mod near;
 #[cfg(feature = "body")]
+mod over;
+#[cfg(feature = "body")]
 mod seat;
 #[cfg(feature = "body")]
 pub mod soak;

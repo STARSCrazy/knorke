@@ -139,6 +139,8 @@ Passt eine Prüfsumme nicht, wird das Stück abgelehnt.
 
 **Haare unter dem Hut** (`hat.rs`, wie `HatShell` im Editor): Unter einem Hut rücken die Haarschichten auf 1,5 cm zusammen, unter der Krempe fallen sie wieder frei.
 
+**Haare über Stoff** (`over.rs`, wie `hairOver` im Editor): Langes Haar fällt über Kapuze, Schal und Kragen. Haare kommen zuletzt; wo Stoff höher über der Haut liegt, rücken sie im Ganzen darüber und behalten ihre Schichten. Der Haaransatz bleibt auf dem Kopf. Offen: über dem Schal bleibt bei `lange_wellen` hinten eine helle Querlinie.
+
 **Übernommen** (2026-12-25): 15 Personen, 157 Stücke, 33 Frisuren. Im Spiel wählt man sie mit K (`closet.rs`, Menü in `examples/shooting_range/closet.rs`). Alle 190 Stücke an Olga, Aiko und Ines ohne Fehler angezogen und an Mia im Bild von vorn angesehen.
 
 **Grenzen:** Die Unterwäsche ist auf die Haut der Personen gemalt und schaut neben Bikinis und trägerlosen Kleidern heraus. Enge Teile folgen dem Skelett und fallen nicht wirklich: Weite Ärmel (Bademantel) bleiben in ihrem Schnitt stehen, und die Schultern der Norwegerjacke wirken gepolstert, wenn die Arme unten sind.

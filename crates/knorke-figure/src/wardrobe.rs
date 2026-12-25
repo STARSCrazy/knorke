@@ -19,6 +19,7 @@ use crate::dress::{self, Notes};
 use crate::gait::Shoes;
 use crate::hang::{Fit, Joints, drape, hang, moved, normals_of, smooth, welded};
 use crate::hat::Shell;
+use crate::over::{Worn, hair_over};
 use crate::seat::{How, Seat, Skin, Surface as Below, sum_of};
 use crate::{FIGURE, haar, wrong};
 
@@ -1009,12 +1010,13 @@ impl Sits<'_> {
         let body = parts.iter().find(|p| p.name == SKIN);
         let body = body.ok_or("the figure has no part `Koerper`")?;
         let points: Vec<Vec3> = body.positions.iter().map(|&p| p.into()).collect();
-        let normals = match &body.normals {
+        let normals: Vec<Vec3> = match &body.normals {
             Some(own) => own.iter().map(|&n| n.into()).collect(),
             None => normals_of(&points, &body.indices, &welded(&points)),
         };
         let sum = sum_of(&body.indices);
-        let mut under = vec![Below::new(&points, normals)];
+        let mut under = vec![Below::new(&points, normals.clone())];
+        let mut covers = Vec::new();
         let skin = Skin {
             points: &points,
             size: self.size,
@@ -1024,12 +1026,20 @@ impl Sits<'_> {
             let ys = seat.fit(&skin, &under).into_iter().map(|p| p.y);
             ys.fold(f32::MIN, det::max)
         });
-        for (part, seat, own) in self.seated {
+        // hair last, over all the rest
+        let hair = |s: &&(usize, Seat, Vec<String>)| parts[s.0].name == "Haare";
+        let (hair, rest): (Vec<_>, Vec<_>) = self.seated.iter().partition(hair);
+        for (part, seat, own) in rest.into_iter().chain(hair) {
             let part = *part;
             if seat.skin != sum {
                 return Err(format!("`{}` sits on another body", parts[part].name));
             }
+            let hair = parts[part].name == "Haare";
             let mut cloth = seat.fit(&skin, &under);
+            // its roots stay on the head
+            if hair && seat.how == How::Cloth {
+                hair_over(&mut cloth, &seat.near(), (&points, &normals), &covers);
+            }
             let spread = |cloth: &[Vec3]| -> Vec<Vec3> {
                 seat.group.iter().map(|&g| cloth[g as usize]).collect()
             };
@@ -1042,7 +1052,7 @@ impl Sits<'_> {
                 let at = parent.inverse().apply(at);
                 rig.joints[joint].translation = [at.x, at.y, at.z];
             }
-            if seat.how != How::Cloth {
+            if seat.how != How::Cloth || hair {
                 continue;
             }
             let hung = self.hangs.iter().find(|h| h.0 == part);
@@ -1053,6 +1063,13 @@ impl Sits<'_> {
                 }
             }
             under.push(Below::worn(&cloth, &seat.tris));
+            if !hung.is_some_and(|h| matches!(&*h.1, "fuesse" | "haende" | "kopf" | "brille")) {
+                covers.push(Worn {
+                    points: cloth,
+                    tris: seat.tris.clone(),
+                    near: seat.near(),
+                });
+            }
         }
         Ok(())
     }

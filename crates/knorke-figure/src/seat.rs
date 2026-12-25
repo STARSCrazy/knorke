@@ -178,6 +178,11 @@ impl Seat {
         })
     }
 
+    /// The point of the skin next to each point of the cloth.
+    pub(crate) fn near(&self) -> Vec<u32> {
+        self.held.on.iter().map(|(on, _)| on[0]).collect()
+    }
+
     /// Where its own joints are when the cloth lies at `points`.
     pub(crate) fn joints(&self, points: &[Vec3], skin: &Skin) -> Vec<Vec3> {
         let grown = skin.size / self.size;
