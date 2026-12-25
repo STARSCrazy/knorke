@@ -265,6 +265,18 @@ Rückmeldung aus dem Spiel: Rock hängt an der Hand, Rock, Umhang und Haare zuck
 - **Nachweis:** `an_eye_has_a_spark`, `hair_shines_across_the_strands_of_its_vertices`, `soft_cutouts_cover_pixels_by_alpha`, `a_thing_before_the_eye_shades_no_wall` (alle vier mit den alten Shadern rot), `strands_run_along_v_and_bend_evenly`, `brows_take_a_dark_shade_of_the_hair`. Bilder: `figure_pictures … head_front head_side head_shade eyes`.
 - **Grenzen:** Stärken nach Augenmaß. Über 2560 × 1440 bleiben Haarränder hart.
 
+### Hängende Oberteile, Stoff, Haut im Schatten (2026-12-25)
+
+Auftrag Manuel: Die ganze Person soll echter aussehen.
+
+- **Oberteile hängen** (`knorke-figure`, `hang.rs`): Eine Datei liefert enge Oberteile wie eine zweite Haut. Beim Anziehen wird das Netz zweimal feiner und runder, und der Stoff überspannt die Mulden des Rumpfs. Wie er darunter fällt, sagt `stretch` je Teil (0 bis 1, Vorgabe 0,7): Dehnbarer Stoff kommt unter der Brust gleich wieder an den Körper und ist tailliert, ohne Dehnung fällt er fast gerade und liegt zum Saum hin in wenigen weichen Falten. Der Zopfpullover hat 0,35. Kragen und was in einem Rock steckt, bleiben am Körper. Gilt für alles im Slot `oben` oder `ganz`, das nicht `lose` ist.
+- **Verworfen:** Knitterfalten über Hüfte, Achsel und Ärmeln und ein Maschenmuster. Sie machten das Hemd unruhig (Urteil Manuel: das glatte sah besser aus).
+- **`Finish::Cloth`:** Stoff ist von vorn matter und im Streiflicht heller als Farbe (Burley 2012, Näherung bei Rauheit 0,9). Alle Kleidung außer Schuhen, Reflektoren und Leuchtstreifen.
+- **Haut:** Umgebungslicht kommt etwas wärmer zurück, im Schatten war sie grau. Lippen glänzen mehr. Wimpern nehmen wie die Brauen einen dunklen Ton der Haarfarbe an.
+- **Kosten:** 10 bis 14 ms je Umziehen (drei Läufe, vor `stretch` gemessen). Beim Zeichnen kein deutlicher Unterschied: Median 22,7 und 27,4 ms gegen 23,2 bis 24,6 ms mit dem alten Hemd (gleiche neue Shader, `figure_pictures`, 1600 × 1600, im Wechsel, i7-12700F, RX 6700 XT). Die Kosten der Shader sind nicht einzeln gemessen.
+- **Nachweis:** `cloth_falls_from_the_widest_place`, `bands_send_light_back_or_shine`. Alle sechs Outfits gesehen im Stehen, Gehen und Zielen.
+- **Grenzen:** Die Falten sind fest und ändern sich nicht mit der Bewegung. Stärke nach Augenmaß.
+
 ### Nacht, Taschenlampe, glatte Abdunkelung (2026-12-24)
 
 - **Abdunkelung auf runden Netzen:** Sie nahm die Richtung der Fläche vom einzelnen Dreieck, an Wangen und Schultern sah man deshalb Ecken. Jetzt misst sie über 15 % des Umkreises (`Along`, `kRound` in `scene3d_ambient_occlusion.frag.hlsl`). Jede Seite zählt nur, wenn sie zur selben Fläche gehört. Kanten und Ecken von Räumen bleiben scharf.

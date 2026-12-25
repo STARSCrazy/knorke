@@ -610,6 +610,7 @@ Details in den ADRs unter `docs/adr/`, Inventuren unter `docs/inventory/`. **Aus
 | Badestrand (2026-12-24): Meer bis zum Horizont mit brechenden Wellen, Wolkenhimmel, begehbarer Strand mit Brandung | [Stand](3d/3d-5-shooter.md#badestrand-2026-12-24), [3D-3 C23](3d/3d-3-gpu-licht.md#c23-meer-und-himmel) | 0014 |
 | Treffermodell (2026-12-24): Faust, Ball und Auto gegen die Figur; zucken, Ausfallschritte, Knie, Sturz mit Reflexen, wegschleudern | [Stand](3d/3d-5-shooter.md#treffermodell-2026-12-24) | 0010 |
 | Hellere Nacht, Taschenlampe findet nahe Gesichter, Abdunkelung ohne Dreiecke (2026-12-24) | [Stand](3d/3d-5-shooter.md#nacht-taschenlampe-glatte-abdunkelung-2026-12-24) | 0014 |
+| Oberteile hängen locker, Stoff mit eigenem Licht, wärmere Haut im Schatten (2026-12-25) | [Stand](3d/3d-5-shooter.md#hängende-oberteile-stoff-haut-im-schatten-2026-12-25) | 0014 |
 | Augen mit Hornhaut und Lichtpunkt, Haut mit Glanz, Haare mit Strähnenrichtung, feine Haarränder (2026-12-24) | [Stand](3d/3d-5-shooter.md#gesicht-augen-haare-2026-12-24) | 0014 |
 | Weiche Sonnenschatten auf Figuren, Bremsen vor Hindernissen, aufrechter Stand (2026-12-24) | [Stand](3d/3d-5-shooter.md#schatten-bremsen-haltung-2026-12-24) | 0014 |
 | Schuhe und feine Oberflächen (2026-12-23): Gang auf Absätzen und in Stiefeln, Normalkarten für Haut und Stoff | [Stand](3d/3d-5-shooter.md#schuhe-und-feine-oberflächen-2026-12-23) | 0002 |

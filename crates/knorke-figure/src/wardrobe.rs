@@ -21,8 +21,8 @@ const LOOSE: f32 = 0.12;
 /// How far below its belt the briefs under a skirt end.
 const BRIEFS: f32 = 0.24;
 
-/// How bright the brows are beside the hair.
-const BROWS: f32 = 0.45;
+/// How bright brows and lashes are beside the hair, by the start of the part's name.
+const BROWS: [(&str, f32); 2] = [("Brauen", 0.45), ("Wimpern", 0.2)];
 
 /// What the figure can put on, below `figur/`; after a `#` one of [`STYLES`].
 const OUTFITS: [&[&str]; 6] = [
@@ -249,6 +249,14 @@ struct Part {
     kind: String,
     #[serde(default)]
     pinned: Vec<u32>,
+    /// How much the cloth pulls itself to the body: 0 hangs, 1 clings.
+    #[serde(default = "stretch")]
+    stretch: f32,
+}
+
+/// A jersey top for women: it lies on again below the bust and is cut to the waist.
+fn stretch() -> f32 {
+    0.7
 }
 
 fn notes<T: DeserializeOwned>(assets: &Folder, id: &str) -> Result<T, String> {
@@ -291,7 +299,8 @@ pub fn outfits(assets: &Folder) -> Vec<&'static [&'static str]> {
     outfits.filter(|_| there(BODY)).collect()
 }
 
-/// Gives the brows a dark shade of the hair's colour: black ones over red hair look glued on.
+/// Gives brows and lashes a dark shade of the hair's colour: black ones over red hair look glued
+/// on.
 fn dye_brows(parts: &mut [MeshPart]) {
     fn image(part: &MeshPart) -> Option<&[[u8; 4]]> {
         match &part.surface {
@@ -309,14 +318,15 @@ fn dye_brows(parts: &mut [MeshPart]) {
     if n == 0.0 {
         return;
     }
-    let brows = parts.iter_mut().filter(|p| p.name.starts_with("Brauen"));
-    for part in brows {
+    for part in parts {
+        let shade = BROWS.iter().find(|(name, _)| part.name.starts_with(name));
+        let Some(&(_, shade)) = shade else { continue };
         let Surface::Texture { image, .. } = &mut part.surface else {
             continue;
         };
         for texel in image.rgba.as_chunks_mut::<4>().0 {
             let c = linear(*texel);
-            let dyed = |own: f32, hair: f32| 0.4 * own + 0.6 * (BROWS * hair / n);
+            let dyed = |own: f32, hair: f32| 0.4 * own + 0.6 * (shade * hair / n);
             let c = LinearRgba::new(dyed(c.r, sum[0]), dyed(c.g, sum[1]), dyed(c.b, sum[2]), 1.0);
             let c = c.to_srgba8();
             texel[..3].copy_from_slice(&[c.r, c.g, c.b]);
@@ -379,6 +389,7 @@ fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
     let (mut layers, mut skirt) = (Vec::new(), None);
     // the tight pieces with their layer
     let mut tight: Vec<(f32, usize)> = Vec::new();
+    let mut tops = Vec::new();
     for name in pieces {
         let (name, style) = match name.split_once('#') {
             Some((name, style)) => {
@@ -468,6 +479,18 @@ fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
             }
             if known.is_none() {
                 tight.push((piece.layer, whole.parts.len()));
+                if matches!(&*piece.slot, "oben" | "ganz") {
+                    let own = piece.parts.get(&part.name);
+                    tops.push((whole.parts.len(), own.map_or_else(stretch, |p| p.stretch)));
+                }
+            }
+            if !matches!(&*piece.slot, "haare" | "fuesse" | "brille") {
+                let cloth = Finished {
+                    roughness: 0.85,
+                    metallic: 0.0,
+                    finish: Finish::Cloth,
+                };
+                out.finishes.insert(part.name.clone(), cloth);
             }
             if let Some(style) = style {
                 paint(&mut part, style);
@@ -516,6 +539,14 @@ fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
             };
             let triangles = part.indices.as_chunks::<3>().0.iter();
             part.indices = triangles.filter(shows).flatten().copied().collect();
+        }
+    }
+
+    if !tops.is_empty() {
+        let joints = crate::hang::Joints::of(&rig);
+        let belt = skirt.map(|(_, belt)| belt);
+        for (top, stretch) in tops {
+            crate::hang::hang(&mut whole.parts[top], &joints, stretch, belt);
         }
     }
 

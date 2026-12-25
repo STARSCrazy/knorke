@@ -32,7 +32,7 @@ Seit 2026-12-24. Knorke liest das aus Namen und Texturen, eigene Felder gibt es 
 Abgestimmt mit Figure (2026-12-22), Wunsch von Manuel: Kleidung passt dicken, schlanken und kräftigen Figuren, und der Körper formt den Stoff.
 
 - **Anpassen macht der Editor, nicht das Spiel.** Jeder Stoffpunkt hängt an nahen Hautpunkten, mit Abstand in Metern. Ändert sich der Körper, folgt der Stoff. Exportiert wird das fertig angepasste Stück; `form` und `hides` entstehen danach neu.
-- **Enge Teile** zeigen die Körperform von selbst. Damit sie nicht aufgemalt wirken, überspannt der Editor Mulden (`tension` 0 bis 1, reine Editor-Angabe; in Figure noch offen) und stellt danach den Mindestabstand zur Haut her.
+- **Enge Teile** zeigen die Körperform von selbst. Damit sie nicht aufgemalt wirken, überspannt der Editor Mulden (`tension` 0 bis 1, reine Editor-Angabe; in Figure noch offen; Oberteile überspannt seit 2026-12-25 Knorke selbst beim Anziehen, siehe [Stand](3d-5-shooter.md#hängende-oberteile-stoff-haut-im-schatten-2026-12-25)) und stellt danach den Mindestabstand zur Haut her.
 - **Lose Teile** formt die Stoffphysik in Knorke. Dafür müssen die Stoßkörper zur Körperform passen, auch Bauch, Brust und Po; Figure leitet sie bei jedem Export neu ab.
 - **Prüfung:** schlank, mittel, kräftig mal Standardposen; Punkte unter der Haut zählen und die größte Tiefe messen.
 
@@ -82,6 +82,7 @@ Abgestimmt mit Figure (2026-12-22), Wunsch von Manuel: Kleidung passt dicken, sc
 | `license`, `source` | SPDX-Kürzel und Herkunft (Adresse, Autor). Pflicht, auch bei eigenen Stücken |
 | `hides` | verdeckte Dreiecke des Teils `Koerper` als `[erstes, Anzahl]`, in Index-Reihenfolge der `figur.glb`, aufsteigend. Am Rand des Stoffs etwa 1 cm Haut stehen lassen |
 | `parts` | je Teil der GLB: `kind` = `eng` (folgt nur dem Skelett) oder `lose` (Stoffphysik). Fehlt ein Teil, ist er `eng` |
+| `stretch` | nur `eng` in den Slots `oben` und `ganz`, darf fehlen (0,7): wie sehr sich der Stoff an den Körper zieht. 1 liegt unter jeder breiten Stelle gleich wieder an, 0 fällt gerade herunter |
 | `pinned` | nur `lose`: angenähte Punkte, Nummern wie in der GLB |
 | `fabric` | nur `lose`, jedes Feld darf fehlen; Vorgaben wie im Beispiel. `soft` 0 Brett … 1 Seide; `damping` wie schnell es zur Ruhe kommt; `air` Wind; `friction` Haftung am Körper; `thickness` Abstand in Metern |
 | `heel`, `sole`, `heavy` | nur Slot `fuesse`, fehlt = 0, siehe [Schuhe und Gang](#schuhe-und-gang) |

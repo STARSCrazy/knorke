@@ -434,6 +434,7 @@ static const uint kHair = 2u;
 static const uint kEye = 3u;
 static const uint kReflector = 4u;
 static const uint kGlow = 5u;
+static const uint kCloth = 6u;
 static uint Finish = 0u;
 // How much of a texel with one of the last two is band.
 static float Band = 0.0;
@@ -530,6 +531,16 @@ float3 SkinLight(float ndl)
 {
     return pow(max(ndl, 1e-3), float3(-0.24, -0.10, -0.06));
 }
+
+// Factor on the Lambert term of rough cloth: brighter where light or eye graze it (Burley, "Physically Based Shading at
+// Disney", 2012, at roughness 0.9).
+float ClothLight(float ndl, float ndv, float ldh)
+{
+    float most = 0.8 * ldh * ldh;
+    float a = pow(1.0 - saturate(ndl), 5.0);
+    float b = pow(1.0 - saturate(ndv), 5.0);
+    return 0.92 * (1.0 + (most - 0.1) * a) * (1.0 + (most - 0.1) * b);
+}
 #endif
 
 // What a surface (normal n, reflectance f0 at normal incidence, roughness) mirrors towards the eye (unit v) of light
@@ -567,7 +578,12 @@ void AddLight(float3 e, float shadow, float3 n, float3 v, float3 l, float3 f0, f
     }
     if (ndl > 0.0) {
         // where a shadow ends, light seeps on under the skin, red the furthest
-        lit += Finish == kSkin ? e * ndl * SkinLight(ndl) * pow(shadow, float3(0.7, 1.05, 1.15)) : e * (ndl * shadow);
+        if (Finish == kSkin) {
+            lit += e * ndl * SkinLight(ndl) * pow(shadow, float3(0.7, 1.05, 1.15));
+        } else {
+            float by = Finish == kCloth ? ClothLight(ndl, Dot3(n, v), Dot3(l, Normalized(v + l))) : 1.0;
+            lit += e * (ndl * shadow * by);
+        }
     }
     if (Finish == kReflector && ndl > 0.0) {
         // small beads send light back within a narrow cone, wide enough here for a lamp beside the eye
@@ -894,6 +910,12 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
     } else if (env) {
         l = EnvAround(n);
     }
+#ifdef SCENE3D_SMOOTH
+    if (Finish == kSkin) {
+        // light from all around comes back out of the skin warmer, or shade makes it grey
+        l *= float3(1.10, 0.98, 0.88);
+    }
+#endif
     float3 v = float3(0.0, 0.0, 0.0);
     float3 s = float3(0.0, 0.0, 0.0);
     if (rough > 0.0) {
@@ -925,6 +947,11 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
 #ifdef SCENE3D_SMOOTH
         if (Finish == kEye) {
             s *= 2.0; // the sky in the cornea, a little plainer than it is
+        }
+        if (Finish == kCloth) {
+            // the threads that stand up at the edge
+            float edge = 1.0 - saturate(ndv);
+            s = l * (0.06 * edge * edge * edge);
         }
         if (Finish == kHair) {
             // strands mirror a whole ring of the surroundings each, which leaves no picture of them
@@ -1025,11 +1052,14 @@ float3 SurfaceColor(float3 base, float4 position, float4 normal, float2 axis, fl
     float2 surface = normal.w != 0.0 ? float2(0.0, 0.0) : SurfaceOf(id);
     float3 f0 = lerp(float3(0.04, 0.04, 0.04), base, surface.y);
 #ifdef SCENE3D_SMOOTH
+    if (Finish == kCloth) {
+        base *= 0.85; // no dyed or bleached thread is as white as paper
+    }
     if (Finish == kHair) {
         f0 = base; // HairSpecular tints with it
     } else if (Finish == kSkin) {
         // lips: thin and moist, so red and glossy
-        surface.x *= 1.0 - 0.45 * smoothstep(2.6, 3.6, base.r / max(base.g, 0.01));
+        surface.x *= 1.0 - 0.55 * smoothstep(2.3, 3.2, base.r / max(base.g, 0.01));
     }
     if (Damp > 0.0) {
         // a film of water: smooth over skin, broken by the threads of cloth

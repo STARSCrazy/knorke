@@ -73,7 +73,7 @@ OpaqueOut main(SurfaceOut i)
         static const float kCut[4] = { 0.35, 0.55, 0.65, 0.45 };
         uint2 corner = uint2(i.position.xy) & 1u;
 #ifdef SCENE3D_SMOOTH
-        if (Finish >= kReflector) {
+        if (Finish == kReflector || Finish == kGlow) {
             // no hole: its alpha says how much of it is band
             Band = saturate((255.0 * c.a - 128.0) / 127.0);
             c.a = c.a < 0.45 ? 0.0 : 1.0;

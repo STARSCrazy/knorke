@@ -422,6 +422,14 @@ fn bands_send_light_back_or_shine() {
         );
         let [_, band] = shot(Finish::Reflector, None);
         assert!(band[2] < 3, "no light, nothing to send back: {band:?}");
+
+        // the threads of cloth catch light that grazes them; from in front it is duller than paint
+        let [front, grazing] = [v(-1.0, 0.0, 0.0), v(-0.2, 0.0, -1.85)].map(|lamp| {
+            let [plain, cloth] = [Finish::Plain, Finish::Cloth].map(|f| shot(f, Some(lamp))[0][0]);
+            assert!(plain > 20 && cloth > 20, "{plain} {cloth}");
+            f32::from(cloth) / f32::from(plain)
+        });
+        assert!(front < 0.95 && grazing > front + 0.03, "{front} {grazing}");
     });
 }
 

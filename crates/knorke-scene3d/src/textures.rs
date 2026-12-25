@@ -48,6 +48,8 @@ pub enum Finish {
     /// Cloth with bands that shine by themselves, in the texture's colour; alpha as with
     /// [`Finish::Reflector`]. They light nothing around them: that takes a light of its own.
     Glow = 5,
+    /// Woven or knitted cloth: threads stand up and catch light that grazes them.
+    Cloth = 6,
 }
 
 /// Textures by id (`i32`, as the draw calls take them; negative = none).
