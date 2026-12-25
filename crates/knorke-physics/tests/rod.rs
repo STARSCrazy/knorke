@@ -34,6 +34,7 @@ fn hole(radius: f32) -> Hole {
         wide: 0.03,
         radius: [radius, 0.06],
         soft: 1.75e5,
+        film: 0.0,
     }
 }
 
@@ -158,14 +159,14 @@ fn rod_and_hole_both_give_way() {
 #[test]
 fn slime_sticks_to_it_and_gets_through_the_hole_with_it() {
     let world = world();
-    let hole = hole(0.015);
+    let mut hole = hole(0.015);
     let mut slime = Jets::new(Fluid::SLIME);
     slime.pour(hole.at, X * -1.0, 2.0e-4);
     let area = |r: f32, long: f32| core::f32::consts::TAU * r * long;
-    let all = |rod: &Rod, slime: &Jets| {
+    let all = |rod: &Rod, hole: &Hole, slime: &Jets| {
         let on: f32 = rod.film().iter().map(|f| f * area(LANCE.radius, 0.1)).sum();
         let lies: f32 = slime.puddles().iter().map(|p| p.volume).sum();
-        on + rod.lining(0) * area(0.015, hole.deep) + lies
+        on + hole.film * area(0.015, hole.deep) + lies
     };
     let mut rod = Rod::new([hole.at - X * 1.21, hole.at - X * 0.01], 12, LANCE);
     // in and half out again; nothing dries, as the slime itself does not step
@@ -176,18 +177,18 @@ fn slime_sticks_to_it_and_gets_through_the_hole_with_it() {
             1.0 - 0.002 * (t - 200) as f32
         };
         let hand = Some([hole.at + X * (x - 1.21), X]);
-        rod.smear(&mut slime, &[hole], DT);
+        rod.smear(&mut slime, core::slice::from_mut(&mut hole), DT);
         rod.step(&world, &QueryFilter::all(), &[hole], |_| 1.0, hand, DT);
     }
-    println!("{:?} in the hole {}", rod.film(), rod.lining(0));
+    println!("{:?} in the hole {}", rod.film(), hole.film);
     println!("{:?}", slime.puddles());
-    assert!((all(&rod, &slime) - 2.0e-4).abs() < 1.0e-6);
+    assert!((all(&rod, &hole, &slime) - 2.0e-4).abs() < 1.0e-6);
     // on the lance beyond the wall, too, in the hole, and on the other side
-    assert!(rod.film()[12] > 1.0e-4 && rod.lining(0) > 1.0e-4);
+    assert!(rod.film()[12] > 1.0e-4 && hole.film > 1.0e-4);
     assert!(rod.points()[12].x > hole.at.x + hole.deep);
     let mut buf = SnapshotBuf::new();
     buf.save(&rod);
     let mut other = Rod::new([Vec3::ZERO, X * 1.2], 12, LANCE);
     restore(&mut Reader::new(buf.bytes()), &mut other).unwrap();
-    assert_eq!((rod.film(), rod.lining(0)), (other.film(), other.lining(0)));
+    assert_eq!(rod.film(), other.film());
 }

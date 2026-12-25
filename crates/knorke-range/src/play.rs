@@ -21,8 +21,8 @@ use knorke_physics::{
 };
 use knorke_replay::Simulation;
 use knorke_types::{
-    EventCursor, EventQueue, HandleMap, Reader, Serial, SnapshotBuf, SnapshotError, SnapshotValue,
-    Tick, Writer, by_fields, by_tag, restore,
+    EventCursor, EventQueue, HandleMap, Reader, Serial, Snapshot, SnapshotBuf, SnapshotError,
+    SnapshotValue, Tick, Writer, by_fields, by_tag, restore,
 };
 
 use crate::stroll::{self, Act, GRAVITY, Ground, RADIUS, REACH, STEP, Stroller, heading};
@@ -237,9 +237,10 @@ struct State {
     moon: bool,
     /// Holds the wrecking ball back.
     catch: Option<JointHandle<D3>>,
-    /// The lance is in its hands, and which holes it has been through.
-    lance: bool,
-    done: [bool; 3],
+    /// The lance in its hands, which holes one has been through, and the slime in each.
+    lance: Option<u8>,
+    done: [bool; level::HOLES],
+    linings: [f32; level::HOLES],
     /// How many bodies are on each plate and on the springboard.
     on: [i32; 3],
     /// Water on the figure.
@@ -258,7 +259,7 @@ by_fields! {
     Wish { walk, aim, hold, shot, strike, spray, slime, sprayed, wind, moon };
     Held { joint, body, wide };
     Blast { wave, age };
-    State { ticks, held, blasts, thrown, car, came, strikes, wind, moon, catch, lance, done, on, film,
+    State { ticks, held, blasts, thrown, car, came, strikes, wind, moon, catch, lance, done, linings, on, film,
         spray, slime, own, mouth, way };
 }
 
@@ -304,7 +305,7 @@ pub struct Play {
     props: HandleMap<knorke_physics::Body<D3>, Prop>,
     pool: Liquid,
     slime: LiquidHeightfield,
-    lance: Rod,
+    lances: [Rod; 2],
     /// Water and slime.
     jets: [Jets; 2],
     /// What they hit in the last tick; not state.
@@ -573,7 +574,7 @@ impl Play {
             props,
             pool,
             slime,
-            lance: level::lance(),
+            lances: level::lances(),
             jets: [Fluid::WATER, Fluid::SLIME].map(Jets::new),
             splashes: [Vec::new(), Vec::new()],
             state: State {
@@ -645,28 +646,36 @@ impl Play {
         self.slime.depths()
     }
 
-    /// The points of the lance from its grip to its tip, and half its width at each, as wide as
-    /// it is beside holes, and how thick the slime on it is.
-    pub fn lance(&self) -> impl Iterator<Item = (Vec3, [f32; 2])> {
-        let points = self.lance.points().iter().map(|p| seen(*p));
-        let films = self.lance.film().iter().copied();
-        points.zip(self.lance.widths().zip(films).map(|(w, film)| [w, film]))
+    /// The points of the thin and the thick lance from grip to tip, and half the width at each, as
+    /// wide as it is beside holes, and how thick the slime on it is.
+    pub fn lance(&self, i: usize) -> impl Iterator<Item = (Vec3, [f32; 2])> {
+        let lance = &self.lances[i];
+        let points = lance.points().iter().map(|p| seen(*p));
+        let films = lance.film().iter().copied();
+        points.zip(lance.widths().zip(films).map(|(w, film)| [w, film]))
+    }
+
+    /// Which hole of [`Self::holes`] the lance `i` is in.
+    pub fn lance_in(&self, i: usize) -> Option<usize> {
+        let holes = level::holes(self.state.linings);
+        self.lances[i].inside(&holes).map(|(hole, _)| hole)
     }
 
     /// The holes of the wall with their rings of rubber.
     pub fn holes(&self) -> impl Iterator<Item = Ring> {
-        let holes = level::holes();
-        let inside = self.lance.inside(&holes).map(|(i, _)| i);
+        let holes = level::holes(self.state.linings);
+        let inside = [0, 1].map(|i| self.lance_in(i));
         holes.into_iter().enumerate().map(move |(i, hole)| {
-            let pull = (inside == Some(i)).then(|| self.lance.pull());
-            let fit = hole.fit(&self.lance.material()).radius;
+            let lance = inside.iter().position(|&at| at == Some(i));
+            let lance = lance.map(|l| &self.lances[l]);
             Ring {
                 at: seen(hole.at),
                 way: seen(hole.way),
                 deep: hole.deep,
-                radius: if pull.is_some() { fit } else { hole.radius[0] },
-                pull,
-                film: self.lance.lining(i),
+                radius: lance.map_or(hole.radius[0], |l| hole.fit(&l.material()).radius),
+                size: hole.radius[1],
+                pull: lance.map(Rod::pull),
+                film: hole.film,
                 done: self.state.done[i],
             }
         })
@@ -797,8 +806,9 @@ impl Play {
         if let Some((mouth, way, _)) = self.nozzle() {
             return Some((mouth - way * 0.22, 0.03));
         }
-        if self.state.lance {
-            return Some((seen(self.lance.points()[0]), 0.03));
+        if let Some(i) = self.state.lance {
+            let lance = &self.lances[usize::from(i)];
+            return Some((seen(lance.points()[0]), lance.material().radius + 0.008));
         }
         let held = self.state.held?;
         let body = self.world.body(held.body)?;
@@ -1004,10 +1014,12 @@ impl Play {
         if able && w.shot != Shot::None && Vec2::new(aim.x, aim.z).length() > 0.1 {
             self.figure.yaw = det::atan2(aim.x, aim.z);
         }
-        if self.state.lance {
+        if self.state.lance.is_some() {
             // whoever sprays puts it down
             let own = w.spray != Spray::None && !w.sprayed;
-            self.state.lance = able && !w.hold && !own;
+            if !able || w.hold || own {
+                self.state.lance = None;
+            }
             return;
         }
         if let Some(held) = self.state.held {
@@ -1033,10 +1045,11 @@ impl Play {
         if !able {
             return;
         }
-        if w.hold && self.lance_near() {
-            self.state.lance = true;
-        } else if w.hold {
-            self.take();
+        if w.hold {
+            self.state.lance = self.lance_near();
+            if self.state.lance.is_none() {
+                self.take();
+            }
         }
         let (radius, mass, speed, look) = match w.shot {
             Shot::None => return,
@@ -1186,20 +1199,26 @@ impl Play {
         }
     }
 
-    /// Whether it can take the lance: a part of it is before its feet or hands.
-    fn lance_near(&self) -> bool {
+    /// The lance it can take: of those with a part before its feet or hands the nearest.
+    fn lance_near(&self) -> Option<u8> {
         let at = self.figure.pos + self.ahead() * 0.5;
-        self.lance.points().iter().any(|p| {
-            let off = seen(*p) - at;
-            Vec2::new(off.x, off.z).length() < 0.8 && (-0.3..1.8).contains(&off.y)
-        })
+        let far = |lance: &Rod| {
+            let offs = lance.points().iter().map(|p| seen(*p) - at);
+            let offs = offs.filter(|off| (-0.3..1.8).contains(&off.y));
+            let far = offs.map(|off| Vec2::new(off.x, off.z).length());
+            far.fold(f32::MAX, det::min)
+        };
+        let all = (0..).zip(self.lances.iter().map(far));
+        let near = all.filter(|(_, far)| *far < 0.8);
+        near.min_by(|a, b| a.1.total_cmp(&b.1)).map(|(i, _)| i)
     }
 
-    /// Leads the lance to where it aims, and sees where that goes.
+    /// Leads the lance in its hands to where it aims, and sees where that goes; the other one lies.
     fn lead(&mut self, w: &Wish) {
-        let holes = level::holes();
-        let mouth = self.lance.inside(&holes).map(|(i, _)| seen(holes[i].at));
-        let hand = self.state.lance.then(|| {
+        let mut holes = level::holes(self.state.linings);
+        let led = self.state.lance.map(usize::from);
+        let hand = led.map(|led| {
+            let mouth = self.lance_in(led).map(|i| seen(holes[i].at));
             let aims = w.aim.length() > 0.1 && w.aim.length() < 10.0;
             // in a hole the hands stay on it, however near the wall is
             let aim = if let Some(mouth) = mouth {
@@ -1220,23 +1239,26 @@ impl Play {
             let far = det::max(det::min(RADIUS + 0.12, room), 0.0);
             let from = self.figure.pos + up + self.ahead() * far;
             // its tip hangs down: the hands hold it as much higher
-            let sags = Vec3::new(0.0, self.lance.sags(self.gravity()), 0.0);
+            let sags = Vec3::new(0.0, self.lances[led].sags(self.gravity()), 0.0);
             let way = there - from + sags;
             // no steeper than arms go
             let flat = Vec2::new(way.x, way.z).length();
             let way = Vec3::new(way.x, way.y.clamp(-0.8 * flat, 0.8 * flat), way.z);
             [phys(from), phys(way.normalized())]
         });
-        self.lance.smear(&mut self.jets[1], &holes, DT);
-        let jets = &self.jets;
-        let grip = |at| jets.iter().map(|j| j.grip(at)).fold(1.0, det::min);
-        self.lance
-            .step(&self.world, &OTHERS, &holes, grip, hand, DT);
-        if let Some((i, far)) = self.lance.inside(&holes)
-            && far > holes[i].deep + 0.05
-        {
-            self.state.done[i] = true;
+        for (l, lance) in self.lances.iter_mut().enumerate() {
+            lance.smear(&mut self.jets[1], &mut holes, DT);
+            let jets = &self.jets;
+            let grip = |at| jets.iter().map(|j| j.grip(at)).fold(1.0, det::min);
+            let hand = hand.filter(|_| led == Some(l));
+            lance.step(&self.world, &OTHERS, &holes, grip, hand, DT);
+            if let Some((i, far)) = lance.inside(&holes)
+                && far > holes[i].deep + 0.05
+            {
+                self.state.done[i] = true;
+            }
         }
+        self.state.linings = holes.map(|h| h.film);
     }
 
     /// Takes a body out of the world.
@@ -1674,6 +1696,8 @@ pub struct Ring {
     pub deep: f32,
     /// How wide it is now: the lance stretches it.
     pub radius: f32,
+    /// Half the width of the ring.
+    pub size: f32,
     /// How far the lance in it draws the ring along, -1 to 1.
     pub pull: Option<f32>,
     /// How thick the slime in it is.
@@ -1703,7 +1727,7 @@ pub struct Shown<'a> {
 
 impl knorke_types::Snapshot for State {
     const ID: &'static str = "knorke.range.play";
-    const VERSION: u16 = 5;
+    const VERSION: u16 = 6;
 
     fn save(&self, w: &mut Writer<'_>) {
         w.put(self);
@@ -1724,8 +1748,13 @@ impl Simulation for Play {
         out.save(&self.world);
         out.save(&self.pool);
         out.save(&self.slime);
-        out.save(&self.lance);
-        self.jets.iter().for_each(|j| out.save(j));
+        // two of a kind share a section: a replay tells sections apart by name
+        out.write_section("knorke.range.lances", 1, |w| {
+            self.lances.iter().for_each(|l| l.save(w));
+        });
+        out.write_section("knorke.range.jets", 1, |w| {
+            self.jets.iter().for_each(|j| j.save(w));
+        });
         out.write_section("knorke.range.props", 1, |w| w.put(&self.props));
     }
 
@@ -1736,10 +1765,16 @@ impl Simulation for Play {
         restore(&mut r, &mut self.world)?;
         restore(&mut r, &mut self.pool)?;
         restore(&mut r, &mut self.slime)?;
-        restore(&mut r, &mut self.lance)?;
-        for jets in &mut self.jets {
-            restore(&mut r, jets)?;
+        let (_, mut lances) = r.section("knorke.range.lances")?;
+        for lance in &mut self.lances {
+            lance.restore(Rod::VERSION, &mut lances)?;
         }
+        lances.finish("knorke.range.lances")?;
+        let (_, mut all) = r.section("knorke.range.jets")?;
+        for jets in &mut self.jets {
+            jets.restore(Jets::VERSION, &mut all)?;
+        }
+        all.finish("knorke.range.jets")?;
         let (_, mut props) = r.section("knorke.range.props")?;
         self.props.get_into(&mut props)?;
         props.finish("knorke.range.props")?;

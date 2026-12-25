@@ -239,7 +239,7 @@ fn lance(out: &mut Round, points: &[(Vec3, [f32; 2])], ring: Option<&Ring>, slim
                 [0, 1].map(|k| points[i].1[k] + (points[i + 1].1[k] - points[i].1[k]) * t);
             let wide = ring.map_or(wide, |r| {
                 let far = (p - r.at).dot(r.way);
-                let off = (-far).max(far - r.deep).max(0.0) / 0.03;
+                let off = (-far).max(far - r.deep).max(0.0) / (1.4 * points[0].1[0]);
                 let free = (off.min(1.0) * off.min(1.0)) * (3.0 - 2.0 * off.min(1.0));
                 let swells = 0.12 * (-(off - 1.2) * (off - 1.2) * 3.0).exp();
                 r.radius + (wide * (1.0 + swells) - r.radius) * free
@@ -302,7 +302,7 @@ fn slimy_ring(out: &mut Round, ring: &Ring, end: bool) {
     } else {
         (ring.at, ring.way)
     };
-    let wide = ring.radius;
+    let (wide, big) = (ring.radius, ring.size / 0.06);
     let (x, y) = across(way);
     let line = [
         (1.0, -0.002),
@@ -317,12 +317,12 @@ fn slimy_ring(out: &mut Round, ring: &Ring, end: bool) {
         let side = x * cos + y * sin;
         let uneven = 1.0 + 0.2 * (18.85 * turn).sin() + 0.12 * (31.4 * turn + 1.0).sin();
         // how far it covers the lip, and how high that is there
-        let far = 0.036 * share * uneven * (1.0 - 0.45 * side.y);
+        let far = 0.036 * big * share * uneven * (1.0 - 0.45 * side.y);
         let place = |i: usize| {
             let (r, up) = line[i];
             let r = wide + r * far;
-            let lip = 0.018 - 9.0 * (r - wide - 0.024) * (r - wide - 0.024);
-            (r, lip + up)
+            let off = (r - wide) / big - 0.024;
+            (r, (0.018 - 9.0 * off * off) * big + up)
         };
         let (a, b) = (
             place(i.saturating_sub(1)),
@@ -354,16 +354,17 @@ fn ring(out: &mut Round, ring: &Ring, end: bool, red: bool) {
     } else {
         (ring.at, ring.way)
     };
-    let (wide, pull) = (ring.radius, ring.pull.unwrap_or(0.0));
+    let (wide, pull, big) = (ring.radius, ring.pull.unwrap_or(0.0), ring.size / 0.06);
     let lip = 0.012 * if end { -pull } else { pull };
     let line = [
         (0.075, 0.0),
         (0.07, 0.012),
         (0.055, 0.018 - 0.4 * lip),
-        (wide + 0.016, 0.014 - lip),
-        (wide, 0.008 - 0.4 * lip),
+        (wide / big + 0.016, 0.014 - lip),
+        (wide / big, 0.008 - 0.4 * lip),
         (0.0, 0.003),
-    ];
+    ]
+    .map(|(r, up)| (r * big, up * big));
     let (x, y) = across(way);
     let point = |i: usize, k: usize| {
         let turn = k as f32 / ROUND as f32;
@@ -758,9 +759,11 @@ impl Stations {
                 mesh.set_round(out.drain(..));
             }
             if *look == Look::Red {
-                let points: Vec<_> = play.lance().collect();
-                let ring = play.holes().find(|r| r.pull.is_some());
-                lance(out, &points, ring.as_ref(), false);
+                for i in [0, 1] {
+                    let points: Vec<_> = play.lance(i).collect();
+                    let ring = play.lance_in(i).and_then(|i| play.holes().nth(i));
+                    lance(out, &points, ring.as_ref(), false);
+                }
             }
             // red rings, the dark in them of what the tyres are
             if matches!(look, Look::Red | Look::Rubber) {
@@ -791,9 +794,15 @@ impl Stations {
             }
         }
         // where it has been through a lamp glows over the hole
-        for Ring { at, way, .. } in play.holes().filter(|r| r.done) {
+        for Ring { at, way, size, .. } in play.holes().filter(|r| r.done) {
             let from = out.len();
-            ball(out, at + UP * 0.14 - way * 0.02, Quat::IDENTITY, 0.03, 0.0);
+            ball(
+                out,
+                at + UP * (0.06 + 1.33 * size) - way * 0.02,
+                Quat::IDENTITY,
+                0.03,
+                0.0,
+            );
             for (v, _) in &mut out[from..] {
                 (v.u, v.v) = (0.9, 0.2);
             }
@@ -860,9 +869,11 @@ impl Stations {
                 slimy_ring(&mut self.scratch, r, end);
             }
         }
-        let points: Vec<_> = play.lance().collect();
-        let ring = rings.iter().find(|r| r.pull.is_some());
-        lance(&mut self.scratch, &points, ring, true);
+        for i in [0, 1] {
+            let points: Vec<_> = play.lance(i).collect();
+            let ring = play.lance_in(i).map(|i| &rings[i]);
+            lance(&mut self.scratch, &points, ring, true);
+        }
         slopes(&mut self.scratch, play.slime());
         let mesh = scene.meshes.get_mut(self.slime.1).expect("slime");
         mesh.set_round(self.scratch.drain(..));

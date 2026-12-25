@@ -50,6 +50,8 @@ pub struct Hole {
     pub radius: [f32; 2],
     /// Young's modulus of the ring in Pa.
     pub soft: f32,
+    /// How thick the film inside it is: state that the host keeps, see [`Rod::smear`].
+    pub film: f32,
 }
 
 /// A rod in a hole that is too narrow for it.
@@ -113,9 +115,8 @@ pub struct Rod {
     piece: f32,
     at: Vec<Vec3>,
     speed: Vec<Vec3>,
-    /// How thick the film on it is at each point, and that in each hole.
+    /// How thick the film on it is at each point.
     film: Vec<f32>,
-    lining: Vec<f32>,
     /// What the films are of; not state.
     fluid: Fluid,
     /// The hole its tip is in.
@@ -144,7 +145,6 @@ impl Rod {
             bends: at.iter().map(|_| Vec3::ZERO).collect(),
             shorts: at.iter().map(|_| 0.0).collect(),
             film: at.iter().map(|_| 0.0).collect(),
-            lining: Vec::new(),
             fluid: Fluid::SLIME,
             at,
             hole: None,
@@ -180,18 +180,12 @@ impl Rod {
         &self.film
     }
 
-    /// How thick the film inside the `i`-th hole is.
-    pub fn lining(&self, i: usize) -> f32 {
-        self.lining.get(i).copied().unwrap_or(0.0)
-    }
-
     /// Spreads `slime` for `dt`: the rod and the holes take it from puddles they touch, share it
     /// where they rub, and a lip wipes off what is too much. No drop is lost. Before
     /// [`Self::step`], that then slides as well as the films let it.
-    pub fn smear(&mut self, slime: &mut Jets, holes: &[Hole], dt: f32) {
+    pub fn smear(&mut self, slime: &mut Jets, holes: &mut [Hole], dt: f32) {
         const TAU: f32 = core::f32::consts::TAU;
         self.fluid = slime.fluid();
-        self.lining.resize(holes.len(), 0.0);
         let (radius, piece) = (self.material.radius, self.piece);
         let area = TAU * radius * piece;
         for (&at, film) in self.at.iter().zip(&mut self.film) {
@@ -199,18 +193,16 @@ impl Rod {
                 *film += slime.take(at, radius + 0.008, (FILM - *film) * area) / area;
             }
         }
-        for (hole, lining) in holes.iter().zip(&mut self.lining) {
+        for hole in &mut *holes {
             let inner = TAU * hole.radius[0] * hole.deep;
             for end in [0.0, hole.deep] {
-                if *lining < FILM {
-                    let most = (FILM - *lining) * inner;
-                    *lining += slime.take(hole.at + hole.way * end, 0.02, most) / inner;
+                if hole.film < FILM {
+                    let most = (FILM - hole.film) * inner;
+                    hole.film += slime.take(hole.at + hole.way * end, 0.02, most) / inner;
                 }
             }
         }
-        let Some((hole, lining)) = (self.hole.map(usize::from))
-            .and_then(|i| Some((holes.get(i)?, self.lining.get_mut(i)?)))
-        else {
+        let Some(hole) = self.hole.and_then(|i| holes.get_mut(usize::from(i))) else {
             return;
         };
         let inner = TAU * hole.radius[0] * hole.deep;
@@ -232,20 +224,20 @@ impl Rod {
             }
             if (0.0..=hole.deep).contains(&far) {
                 let share = det::min(slid.abs() / SHARES, 1.0);
-                let alike = (*film * area + *lining * inner) / (area + inner);
+                let alike = (*film * area + hole.film * inner) / (area + inner);
                 *film += (alike - *film) * share;
-                *lining += (alike - *lining) * share;
+                hole.film += (alike - hole.film) * share;
             }
         }
     }
 
     /// How much of the dry friction the films in `hole` leave.
-    fn slides(&self, i: usize, hole: &Hole) -> f32 {
+    fn slides(&self, hole: &Hole) -> f32 {
         let inside = |p: &Vec3| (0.0..=hole.deep).contains(&(*p - hole.at).dot(hole.way));
         let films = self.at.iter().zip(&self.film).filter(|(p, _)| inside(p));
         let (sum, n) = films.fold((0.0, 0.0), |(sum, n), (_, film)| (sum + film, n + 1.0));
         let on = if n > 0.0 { sum / n } else { 0.0 };
-        self.fluid.grip(on + self.lining(i))
+        self.fluid.grip(on + hole.film)
     }
 
     /// What it is made of.
@@ -345,16 +337,15 @@ impl Rod {
         } else {
             let finds = |hole: &Hole| {
                 let (far, aside) = from(hole);
-                far.abs() < 1.2 * radius && aside < hole.wide
+                // rubber gives way to twice its width, no more
+                let fits = radius < 2.0 * hole.radius[0];
+                fits && far.abs() < 1.2 * radius && aside < hole.wide
             };
             self.hole = (0..).zip(holes).find(|(_, h)| finds(h)).map(|(i, _)| i);
         }
         let hole = self.hole.and_then(|i| holes.get(usize::from(i)));
 
-        let slides = hole.map_or(1.0, |h| {
-            let i = usize::from(self.hole.unwrap_or(0));
-            det::min(grip(h.at), self.slides(i, h))
-        });
+        let slides = hole.map_or(1.0, |h| det::min(grip(h.at), self.slides(h)));
         self.pull = 0.0;
         self.bends.fill(Vec3::ZERO);
         self.shorts.fill(0.0);
@@ -521,14 +512,13 @@ impl Rod {
 
 impl Snapshot for Rod {
     const ID: &'static str = "knorke.physics.rod";
-    const VERSION: u16 = 1;
+    const VERSION: u16 = 2;
 
     fn save(&self, w: &mut Writer<'_>) {
         w.put_slice(&self.at);
         w.put_slice(&self.speed);
         w.put(&self.hole);
         w.put_slice(&self.film);
-        w.put_slice(&self.lining);
     }
 
     fn restore(&mut self, _: u16, r: &mut Reader<'_>) -> Result<(), SnapshotError> {
@@ -545,14 +535,6 @@ impl Snapshot for Rod {
             return Err(SnapshotError::Invalid("knorke.physics.rod: another length"));
         }
         for film in &mut self.film {
-            *film = r.get()?;
-        }
-        let holes = r.get_len()?;
-        if holes > usize::from(u8::MAX) {
-            return Err(SnapshotError::Invalid("knorke.physics.rod: too many holes"));
-        }
-        self.lining.resize(holes, 0.0);
-        for film in &mut self.lining {
             *film = r.get()?;
         }
         Ok(())

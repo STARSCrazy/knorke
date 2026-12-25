@@ -51,14 +51,31 @@ const THICK: Material = Material {
 };
 
 /// The wall with holes: its middle on the floor and its half size.
-const HOLED: (Vec3, Vec3) = (Vec3::new(6.4, 0.0, 17.2), Vec3::new(1.3, 1.0, 0.15));
+const HOLED: (Vec3, Vec3) = (Vec3::new(6.75, 0.0, 17.2), Vec3::new(1.65, 1.0, 0.15));
 /// Rings of rubber around holes in it: where along x, how high, the radius of the hole. All are
-/// narrower than the lance.
-const RINGS: [(f32, f32, f32); 3] = [(-0.7, 1.05, 0.015), (0.0, 1.25, 0.018), (0.7, 1.0, 0.0212)];
+/// narrower than their lance; the last is for the thick one.
+const RINGS: [(f32, f32, f32); HOLES] = [
+    (-1.05, 1.05, 0.015),
+    (-0.35, 1.25, 0.018),
+    (0.35, 1.0, 0.0212),
+    (1.05, 1.1, 0.03),
+];
+pub(super) const HOLES: usize = 4;
 /// Young's modulus of the soft rubber of rings and lance in Pa.
 const RUBBER: f32 = 1.75e5;
-/// The lance for them: thick rubber around a thin core that keeps it from bending much. Chosen, so
-/// that one can aim it.
+/// The lances for them: thick rubber around a thin core that keeps it from bending much. Chosen, so
+/// that one can aim them. The thick one is twice as thick, and as much stiffer as its hole holds
+/// it harder: it bows as the thin one does.
+const LANCES: [RodMaterial; 2] = [
+    LANCE,
+    RodMaterial {
+        radius: 0.044,
+        mass: 0.6,
+        stiff: 13.5,
+        long: 3400.0,
+        ..LANCE
+    },
+];
 const LANCE: RodMaterial = RodMaterial {
     radius: 0.022,
     mass: 0.3,
@@ -146,9 +163,9 @@ pub const SIGNS: [(Vec3, f32, &str); 14] = [
         "Laser, Feuer, Kälte\nNimm die Kiste aus dem Strahl",
     ),
     (
-        Vec3::new(8.6, 0.0, 17.6),
+        Vec3::new(9.3, 0.0, 17.6),
         -0.3,
-        "Gummilanze ins Loch\nE nimmt sie, Schleim hilft",
+        "Gummilanzen ins Loch\nE nimmt eine, Schleim hilft",
     ),
     (
         Vec3::new(15.0, 0.0, -17.6),
@@ -815,23 +832,28 @@ impl Builder {
     }
 }
 
-/// The holes of the wall in the space of the physics, from the tight one to the wide one.
-pub(super) fn holes() -> [Hole; 3] {
+/// The holes of the wall in the space of the physics, with the slime in them (`films`).
+pub(super) fn holes(films: [f32; HOLES]) -> [Hole; HOLES] {
+    let mut films = films.into_iter();
     RINGS.map(|(x, high, radius)| Hole {
         at: phys(HOLED.0 + Vec3::new(x, high, HOLED.1.z)),
         way: phys(Vec3::new(0.0, 0.0, -1.0)),
         deep: 2.0 * HOLED.1.z,
-        wide: 0.035,
-        radius: [radius, 0.06],
+        wide: if radius < 0.025 { 0.035 } else { 0.06 },
+        // the ring is the wider the wider its hole
+        radius: [radius, if radius < 0.025 { 0.06 } else { 0.12 }],
         soft: RUBBER,
+        film: films.next().unwrap_or(0.0),
     })
 }
 
-/// The lance lies before the wall.
-pub(super) fn lance() -> Rod {
-    let at = HOLED.0 + Vec3::new(0.0, LANCE.radius + 0.002, 1.3);
-    let ends = [-0.6, 0.6].map(|x| phys(at + Vec3::new(x, 0.0, 0.0)));
-    Rod::new(ends, 12, LANCE)
+/// The lances lie before the wall, each before its holes.
+pub(super) fn lances() -> [Rod; 2] {
+    [(-0.7, LANCES[0]), (0.9, LANCES[1])].map(|(x, material)| {
+        let at = HOLED.0 + Vec3::new(x, material.radius + 0.002, 1.3);
+        let ends = [-0.6, 0.6].map(|x| phys(at + Vec3::new(x, 0.0, 0.0)));
+        Rod::new(ends, 12, material)
+    })
 }
 
 /// The middle of the `i`-th cell of the slime, from its start.

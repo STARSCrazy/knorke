@@ -410,6 +410,10 @@ fn a_recorded_round_replays() {
         w.moon = t == 100;
         w.walk.jump = t == 110;
         w.walk.blast = t == 200;
+        // water, then slime
+        if (62..98).contains(&t) {
+            (w.spray, w.slime) = (Spray::Soaker, t > 80);
+        }
         w.shot = match t {
             150 | 170 => Shot::Ball,
             180 => Shot::Bullet,
@@ -752,9 +756,12 @@ fn slime_covers_both_slopes_and_things_float_or_sink_in_it() {
 }
 
 /// Takes the lance and pushes it at hole `i` as a player does, who sees where its tip is. How
-/// far it bent aside on its way, and whether it went through.
-fn with_the_lance(i: usize, slime: bool) -> (f32, bool) {
-    let mut t = Try::at(Vec3::new(6.4, 0.0, 19.3), 0.0);
+/// far it bent aside on its way, whether it went through, and how far in it got.
+fn with_the_lance(i: usize, slime: bool) -> (f32, bool, f32) {
+    // the last hole is for the thick lance
+    let which = usize::from(i == 3);
+    let lies = [6.05, 7.65][which];
+    let mut t = Try::at(Vec3::new(lies, 0.0, 19.3), 0.0);
     let hole = t.sim.holes().nth(i).unwrap().at;
     let to = |t: &Try, x: f32, z: f32| {
         let off = Vec3::new(x, 0.0, z) - t.pos();
@@ -772,10 +779,10 @@ fn with_the_lance(i: usize, slime: bool) -> (f32, bool) {
             t.run(1, w);
         }
     }
-    t.run(40, to(&t, 6.4, hole.z + 1.65));
+    t.run(40, to(&t, lies, hole.z + 1.65));
     t.run(1, Wish { hold: true, ..NONE });
     let mut at = hole;
-    let mut bent = 0.0;
+    let (mut bent, mut deep) = (0.0, 0.0);
     for tick in 0..900 {
         let near = if tick < 300 {
             2.15
@@ -786,7 +793,7 @@ fn with_the_lance(i: usize, slime: bool) -> (f32, bool) {
         w.walk.go *= 0.4;
         w.aim = aim_at(&t, at);
         t.run(1, w);
-        let points: Vec<_> = t.sim.lance().map(|p| p.0).collect();
+        let points: Vec<_> = t.sim.lance(which).map(|p| p.0).collect();
         let tip = points[points.len() - 1];
         let inside = t.sim.holes().nth(i).unwrap().pull.is_some();
         if tick > 60 && tip.z > hole.z + 0.05 {
@@ -794,20 +801,26 @@ fn with_the_lance(i: usize, slime: bool) -> (f32, bool) {
             at.x += 0.05 * (hole.x - tip.x).clamp(-0.1, 0.1);
         }
         if inside {
+            deep = det::max(deep, hole.z - tip.z);
             let straight = |p: &Vec3| Vec2::new(p.x - hole.x, p.y - hole.y).length();
             bent = points.iter().map(straight).fold(bent, det::max);
         }
     }
-    (bent, t.sim.holes().nth(i).unwrap().done)
+    (bent, t.sim.holes().nth(i).unwrap().done, deep)
 }
 
 #[test]
 fn the_lance_goes_through_a_tight_hole_only_with_slime() {
-    let all = [(0, false), (0, true), (2, false)].map(|(i, slime)| with_the_lance(i, slime));
+    let all = [(0, false), (0, true), (2, false), (3, false), (3, true)]
+        .map(|(i, slime)| with_the_lance(i, slime));
     println!(
         "tight and dry {:?}, with slime {:?}, wide and dry {:?}",
         all[0], all[1], all[2]
     );
     assert!(!all[0].1 && all[0].0 > 0.25);
     assert!(all[1].1 && all[2].1);
+    println!("the thick one dry {:?}, with slime {:?}", all[3], all[4]);
+    assert!(!all[3].1 && all[3].0 > 0.25 && all[4].1);
+    // half a metre and more
+    assert!([1, 2, 4].iter().all(|&i| all[i].2 > 0.5));
 }
