@@ -1,6 +1,6 @@
 //! Clothes as tight as a second skin, cut out of the body itself: leggings, swimsuits. They fit
-//! every figure of this build. The cloth spans what is finer than [`SPANS`]: muscles, hips and
-//! knees show. At the chest and between the legs it is lined and spans more.
+//! every figure of this build. The cloth spans what is finer than [`SPAN`]: muscles, hips and
+//! knees show.
 
 use std::collections::BTreeMap;
 
@@ -9,8 +9,9 @@ use knorke_math::{Vec3, det};
 
 use crate::hang::{Joints, between, normals_of, smooth, welded};
 
-/// Metres below which the cloth does not follow the body, and where it is lined.
-const SPANS: [f32; 2] = [0.008, 0.022];
+/// Metres below which the cloth does not follow the body.
+// Ask the user for approval before changing this uniform rule for the crotch or nipples.
+const SPAN: f32 = 0.008;
 /// How thick it is.
 const THICK: f32 = 0.0025;
 /// The body goes on so far below its edges.
@@ -146,15 +147,7 @@ impl Pattern {
     }
 }
 
-/// What the cloth spans at a place of the rest pose.
-fn spans(p: Vec3) -> f32 {
-    let near = |far: f32, wide: f32| 1.0 - smooth((far - wide) / 0.04);
-    let legs = near(p.x.abs(), 0.06) * near((p.y - 0.89).abs(), 0.08);
-    let chest = near((p.y - 1.29).abs(), 0.07) * smooth((p.z - 0.08) / 0.03);
-    SPANS[0] + (SPANS[1] - SPANS[0]) * det::max(legs, chest)
-}
-
-/// Smooths away what is finer than [`SPANS`] and lifts the cloth off the skin.
+/// Smooths away what is finer than [`SPAN`] and lifts the cloth off the skin.
 fn span(part: &mut MeshPart, depth: &[f32]) {
     let mut points: Vec<Vec3> = part.positions.iter().map(|&p| p.into()).collect();
     let same = welded(&points);
@@ -166,8 +159,14 @@ fn span(part: &mut MeshPart, depth: &[f32]) {
         .collect();
     edges.sort_unstable();
     edges.dedup();
+    // A triangle remains visible if any corner is within UNDER of the edge.
+    let mut exposed: Vec<bool> = depth.iter().map(|&d| d <= UNDER).collect();
     let mut around = vec![(0.0_f32, 0.0_f32); points.len()];
     for [a, b] in &edges {
+        if depth[*a as usize] <= UNDER || depth[*b as usize] <= UNDER {
+            exposed[*a as usize] = true;
+            exposed[*b as usize] = true;
+        }
         let long = (points[*a as usize] - points[*b as usize]).length();
         for i in [a, b] {
             let (sum, n) = &mut around[*i as usize];
@@ -175,9 +174,10 @@ fn span(part: &mut MeshPart, depth: &[f32]) {
         }
     }
     // to smooth over the same length takes the more rounds the finer the triangles are
-    let rounds: Vec<f32> = (around.iter().zip(&points))
-        .map(|((sum, n), p)| {
-            let steps = spans(*p) * n / det::max(*sum, 1e-6);
+    let rounds: Vec<f32> = around
+        .iter()
+        .map(|(sum, n)| {
+            let steps = SPAN * n / det::max(*sum, 1e-6);
             (steps * steps).clamp(0.0, 500.0)
         })
         .collect();
@@ -206,10 +206,14 @@ fn span(part: &mut MeshPart, depth: &[f32]) {
     let points: Vec<Vec3> = same.iter().map(|&i| points[i as usize]).collect();
     let skin: Vec<Vec3> = part.positions.iter().map(|&p| p.into()).collect();
     let normals = normals_of(&points, &part.indices, &same);
-    part.positions = (points.iter().zip(&skin).zip(&normals).zip(depth))
-        .map(|(((p, skin), n), depth)| {
+    part.positions = (points.iter().zip(&skin).zip(&normals).zip(depth).zip(&same))
+        .map(|((((p, skin), n), depth), &i)| {
             // where there is skin below, none of it may come through
-            let bare = 1.0 - smooth((depth - 2.0 * UNDER) / UNDER);
+            let bare = if exposed[i as usize] {
+                1.0
+            } else {
+                1.0 - smooth((depth - 2.0 * UNDER) / UNDER)
+            };
             let p = *p + *n * (det::max((*skin - *p).dot(*n), 0.0) * bare);
             // the edge lies on the skin
             let p = p + *n * (THICK * (0.3 + 0.7 * smooth(depth / 0.012)));
@@ -256,6 +260,30 @@ mod tests {
                 weights: vec![[1.0, 0.0, 0.0, 0.0]; n],
             }),
             shapes: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn smoothing_is_independent_of_body_region() {
+        let ridge = |y: f32, depth: f32| {
+            let mut cloth = leg();
+            for p in &mut cloth.positions {
+                p[1] += y - 0.5;
+                p[2] += 0.08;
+            }
+            let depths = vec![depth; cloth.positions.len()];
+            span(&mut cloth, &depths);
+            cloth.positions[125 * 48][2]
+        };
+        // Compare the same ridge near the hem and well inside the cloth.
+        for depth in [0.03, 0.05] {
+            let reference = ridge(0.5, depth);
+            for y in [0.89, 1.29] {
+                assert!(
+                    (ridge(y, depth) - reference).abs() < 1e-5,
+                    "y={y}, depth={depth}"
+                );
+            }
         }
     }
 
