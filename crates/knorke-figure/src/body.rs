@@ -125,12 +125,8 @@ pub struct Actor {
     pub wet: Wet,
     /// Where water hit it.
     pub soaked: Soaked,
-    /// The colour of its bra, which shows through a wet light top.
-    pub underwear: Srgba8,
     /// The colour of slime on it.
     pub slime: Srgba8,
-    /// It wears one.
-    lined: bool,
 }
 
 /// The ball of [`Moment::poke`]: its radius, how much room it leaves for
@@ -612,9 +608,7 @@ impl Figure {
             poke: None,
             wet: Wet::default(),
             soaked: Soaked::default(),
-            underwear: Srgba8::rgb(0xe0, 0xd8, 0xd0),
             slime: SLIME,
-            lined: true,
         }
     }
 
@@ -673,7 +667,6 @@ impl Figure {
             let (skeleton, pose) = (&self.skeleton, &mut self.pose);
             eyes = (actor.gaze).step(look, skeleton, pose, place, interests, seconds);
         }
-        actor.lined = bra != Bra::None;
         actor.face.feel(mood);
         actor.face.step(seconds, eyes);
         if let Some(limbs) = &self.limbs {
@@ -864,13 +857,8 @@ impl Figure {
                     }
                 } else {
                     let a = (255.0 * part.sheer) as u8;
-                    let worn = if actor.lined { a } else { 0 };
                     let slimy = actor.soaked.places().iter().any(|p| p.slime);
                     Wet {
-                        lining: Srgba8 {
-                            a: worn,
-                            ..actor.underwear
-                        },
                         under: Srgba8 { a, ..self.skin },
                         slime: if slimy {
                             Srgba8 {

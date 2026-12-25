@@ -763,8 +763,8 @@ Zwei Modelle, beide brauchen dieselben Grundlagen:
 | Tauchen mit Unterwasser-Ansicht, Brecher werfen um, Haare und Stoff schweben im Wasser, Sprühnebel | erledigt 2026-12-24 (Auftrag Manuel) | [3D-5 Badestrand](3d/3d-5-shooter.md#badestrand-2026-12-24), [3D-3 C23](3d/3d-3-gpu-licht.md) |
 | Luftblasen, Atem, Kamera durch die Wasserlinie, Kraft der Wellen nach Messungen | erledigt 2026-12-24 (Auftrag Manuel) | [3D-5 Badestrand](3d/3d-5-shooter.md#badestrand-2026-12-24) |
 | Wasser spritzen: Strahlen, Wucht, Pfützen | erledigt 2026-12-25 (Auftrag Manuel) | [3D-5 Wasserstrahlen](3d/3d-5-shooter.md#wasserstrahlen-2026-12-25) |
-| Kleidung wird dort nass, wo Wasser trifft: liegt enger an, scheint leicht durch | erledigt 2026-12-25 (Auftrag Manuel) | [3D-5 Nasse Kleidung](3d/3d-5-shooter.md#nasse-kleidung-2026-12-25); Brust und Becken immer blickdicht |
-| Nasse Röcke und Umhänge hängen schwerer, nasse Haare auch; BH schimmert durchs nasse Shirt | erledigt 2026-12-25 (Auftrag Manuel) | [3D-5 Nasse Kleidung](3d/3d-5-shooter.md#nasse-kleidung-2026-12-25): `Cloth::soak`, `Swing::soak`, `Wet::lining` |
+| Kleidung wird dort nass, wo Wasser trifft: liegt enger an, scheint leicht durch | erledigt 2026-12-25 (Auftrag Manuel) | [3D-5 Nasse Kleidung](3d/3d-5-shooter.md#nasse-kleidung-2026-12-25); ohne Glättung, blickdicht nur über echter darunterliegender Kleidung |
+| Nasse Röcke und Umhänge hängen schwerer, nasse Haare auch | erledigt 2026-12-25 (Auftrag Manuel) | [3D-5 Nasse Kleidung](3d/3d-5-shooter.md#nasse-kleidung-2026-12-25): `Cloth::soak`, `Swing::soak` |
 | Zähe Flüssigkeiten (Schleim) verspritzen | erledigt 2026-12-25 (Auftrag Manuel) | [3D-5 Schleim](3d/3d-5-shooter.md#schleim-2026-12-25); offen: Fäden beim Gehen, klebender Schleim auf beweglichen Körpern, Durchscheinen, Geräusch |
 | Kraulen, Stoß der Wellenfront | offen (2026-12-24) | Grenzen des Schwimmens |
 | Einzelhaare nah an der Kamera, sonst Haarflächen | erledigt 2026-12-25 (Auftrag Manuel) | Knorke legt sie selbst über jede Frisur ([3D-3 C25](3d/3d-3-gpu-licht.md#c25-einzelhaare)) |

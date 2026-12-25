@@ -12,7 +12,7 @@ use knorke_types::Diagnostic;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-use crate::cling::{Build, clung, flat};
+use crate::cling::{clung, flat};
 use crate::closet::GLASSES;
 use crate::cut::PATTERNS;
 use crate::dress::{self, Notes};
@@ -867,7 +867,6 @@ fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
         }
     }
 
-    let build = build(&whole.parts, &rig).ok_or("the figure has no hips")?;
     // from below: a top hangs over trousers, and lies on them when it is wet
     let layer = |part: usize| layers[part - bare];
     hangs.sort_by(|a, b| layer(a.0).total_cmp(&layer(b.0)));
@@ -882,7 +881,7 @@ fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
                 let body = whole.parts.iter().filter(|p| p.name == SKIN);
                 let below = worn.iter().filter(|&&i| layer(i) < layer(part));
                 let below: Vec<_> = body.chain(below.map(|&i| &whole.parts[i])).collect();
-                out.wet.push((part, clung(own, &below, build), sheer));
+                out.wet.push((part, clung(own, &below), sheer));
             }
         }
         worn.push(part);
@@ -966,25 +965,6 @@ fn global(rig: &Rig, i: usize) -> Xform {
     let own = Xform::from_parts(joint.translation, joint.rotation);
     let parent = joint.parent.map(|p| global(rig, usize::from(p)));
     parent.map_or(own, |p| p.then(own))
-}
-
-/// What tells where underwear covers the figure.
-fn build(parts: &[MeshPart], rig: &Rig) -> Option<Build> {
-    let joint = |name: &str| rig.joints.iter().position(|j| j.name == name);
-    let hips = global(rig, joint("pelvis")?).translation.y;
-    let body = parts.iter().find(|p| p.name == SKIN)?;
-    let breasts = ["breast_l", "breast_r"].map(joint);
-    let of_bust = |&(_, j): &(&[f32; 3], &[u16; 4])| {
-        j.iter().any(|&j| breasts.contains(&Some(usize::from(j))))
-    };
-    let points = body.positions.iter().zip(&body.skin.as_ref()?.joints);
-    let front = points
-        .filter(of_bust)
-        .max_by(|a, b| a.0[2].total_cmp(&b.0[2]));
-    Some(match front {
-        Some((p, _)) if p[1] > 1.1 * hips => Build { hips, bust: p[1] },
-        _ => Build::of_hips(hips),
-    })
 }
 
 /// Pieces with a seat, from the skin outwards, and what they are.

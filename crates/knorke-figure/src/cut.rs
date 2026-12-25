@@ -1,6 +1,5 @@
 //! Clothes as tight as a second skin, cut out of the body itself: leggings, swimsuits. They fit
-//! every figure of this build. The cloth spans what is finer than [`SPAN`]: muscles, hips and
-//! knees show.
+//! every figure of this build and follow its shape directly.
 
 use std::collections::BTreeMap;
 
@@ -9,9 +8,6 @@ use knorke_math::{Vec3, det};
 
 use crate::hang::{Joints, between, normals_of, smooth, welded};
 
-/// Metres below which the cloth does not follow the body.
-// Ask the user for approval before changing this uniform rule for the crotch or nipples.
-const SPAN: f32 = 0.008;
 /// How thick it is.
 const THICK: f32 = 0.0025;
 /// The body goes on so far below its edges.
@@ -142,81 +138,20 @@ impl Pattern {
                 out.indices.extend([ring[0], ring[k - 1], ring[k]]);
             }
         }
-        span(&mut out, &depth);
+        lift(&mut out, &depth);
         (out, hidden)
     }
 }
 
-/// Smooths away what is finer than [`SPAN`] and lifts the cloth off the skin.
-fn span(part: &mut MeshPart, depth: &[f32]) {
-    let mut points: Vec<Vec3> = part.positions.iter().map(|&p| p.into()).collect();
+/// Lifts the cloth off the skin while following its shape directly.
+fn lift(part: &mut MeshPart, depth: &[f32]) {
+    let points: Vec<Vec3> = part.positions.iter().map(|&p| p.into()).collect();
     let same = welded(&points);
-    let mut edges: Vec<[u32; 2]> = (part.indices.as_chunks::<3>().0.iter())
-        .flat_map(|&[a, b, c]| [[a, b], [b, c], [c, a]])
-        .map(|[a, b]| [same[a as usize], same[b as usize]])
-        .map(|[a, b]| [a.min(b), a.max(b)])
-        .filter(|[a, b]| a != b)
-        .collect();
-    edges.sort_unstable();
-    edges.dedup();
-    // A triangle remains visible if any corner is within UNDER of the edge.
-    let mut exposed: Vec<bool> = depth.iter().map(|&d| d <= UNDER).collect();
-    let mut around = vec![(0.0_f32, 0.0_f32); points.len()];
-    for [a, b] in &edges {
-        if depth[*a as usize] <= UNDER || depth[*b as usize] <= UNDER {
-            exposed[*a as usize] = true;
-            exposed[*b as usize] = true;
-        }
-        let long = (points[*a as usize] - points[*b as usize]).length();
-        for i in [a, b] {
-            let (sum, n) = &mut around[*i as usize];
-            (*sum, *n) = (*sum + long, *n + 1.0);
-        }
-    }
-    // to smooth over the same length takes the more rounds the finer the triangles are
-    let rounds: Vec<f32> = around
-        .iter()
-        .map(|(sum, n)| {
-            let steps = SPAN * n / det::max(*sum, 1e-6);
-            (steps * steps).clamp(0.0, 500.0)
-        })
-        .collect();
-    let most = rounds.iter().copied().fold(0.0, det::max) as usize;
-    let mut sums = vec![Vec3::ZERO; points.len()];
-    for round in 0..most {
-        let works = |i: u32| rounds[i as usize] > round as f32;
-        edges.retain(|[a, b]| works(*a) || works(*b));
-        for [a, b] in &edges {
-            sums[*a as usize] += points[*b as usize];
-            sums[*b as usize] += points[*a as usize];
-        }
-        for [a, b] in &edges {
-            for i in [*a, *b] {
-                let k = i as usize;
-                let sum = std::mem::take(&mut sums[k]);
-                if works(i) && sum != Vec3::ZERO {
-                    let still = smooth(depth[k] / 0.03);
-                    let to = sum * (1.0 / around[k].1);
-                    let way = to - points[k];
-                    points[k] += way * (0.5 * still);
-                }
-            }
-        }
-    }
-    let points: Vec<Vec3> = same.iter().map(|&i| points[i as usize]).collect();
-    let skin: Vec<Vec3> = part.positions.iter().map(|&p| p.into()).collect();
     let normals = normals_of(&points, &part.indices, &same);
-    part.positions = (points.iter().zip(&skin).zip(&normals).zip(depth).zip(&same))
-        .map(|((((p, skin), n), depth), &i)| {
-            // where there is skin below, none of it may come through
-            let bare = if exposed[i as usize] {
-                1.0
-            } else {
-                1.0 - smooth((depth - 2.0 * UNDER) / UNDER)
-            };
-            let p = *p + *n * (det::max((*skin - *p).dot(*n), 0.0) * bare);
+    part.positions = (points.iter().zip(&normals).zip(depth))
+        .map(|((p, n), depth)| {
             // the edge lies on the skin
-            let p = p + *n * (THICK * (0.3 + 0.7 * smooth(depth / 0.012)));
+            let p = *p + *n * (THICK * (0.3 + 0.7 * smooth(depth / 0.012)));
             [p.x, p.y, p.z]
         })
         .collect();
@@ -264,31 +199,7 @@ mod tests {
     }
 
     #[test]
-    fn smoothing_is_independent_of_body_region() {
-        let ridge = |y: f32, depth: f32| {
-            let mut cloth = leg();
-            for p in &mut cloth.positions {
-                p[1] += y - 0.5;
-                p[2] += 0.08;
-            }
-            let depths = vec![depth; cloth.positions.len()];
-            span(&mut cloth, &depths);
-            cloth.positions[125 * 48][2]
-        };
-        // Compare the same ridge near the hem and well inside the cloth.
-        for depth in [0.03, 0.05] {
-            let reference = ridge(0.5, depth);
-            for y in [0.89, 1.29] {
-                assert!(
-                    (ridge(y, depth) - reference).abs() < 1e-5,
-                    "y={y}, depth={depth}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn leggings_cover_the_leg_and_show_nothing_fine() {
+    fn leggings_cover_the_leg_and_follow_its_shape() {
         let body = leg();
         let joint = knorke_assets::RigJoint {
             name: "calf_l".into(),
@@ -306,11 +217,14 @@ mod tests {
         let ys = || cloth.positions.iter().map(|p| p[1]);
         let ends = [ys().reduce(det::min), ys().reduce(det::max)].map(Option::unwrap);
         assert!((ends[0] - 0.1).abs() < 1e-3 && (ends[1] - 1.05).abs() < 1e-3);
+        let mut peak = 0.0_f32;
         for p in &cloth.positions {
             let r = (p[0] * p[0] + p[2] * p[2]).sqrt();
-            // the rim stands out by 10 mm, the cloth by less
-            assert!((0.079..0.0925).contains(&r), "{r} at {}", p[1]);
+            peak = det::max(peak, r);
+            // lifted off the skin by at most THICK, following the 10 mm rim directly
+            assert!((0.080..0.093).contains(&r), "{r} at {}", p[1]);
         }
+        assert!(peak > 0.092, "rim should not be smoothed away: {peak}");
         // the body goes on a little below the edge, else there is a gap
         let hidden = |y: f32| {
             let there = body.indices.as_chunks::<3>().0.iter().zip(&hidden);
