@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 use knorke_assets::{MeshPart, Rig, RigJoint, Surface};
 use knorke_math::{Vec3, Vec3Ext, det};
 
+use crate::near::Grid;
+
 /// Rows of the grid around the body, and their height in metres.
 const ROW: f32 = 0.01;
 const TURNS: usize = 72;
@@ -21,6 +23,14 @@ const FOLD: f32 = 0.007;
 const FINE: usize = 15_000;
 /// Trousers and suits reach at least so far down a leg, in metres; else it is only an edge.
 const LEG: f32 = 0.3;
+/// The outline is measured on the triangles at places so far apart: coarse ones do not have a
+/// point in each row.
+const APART: f32 = 0.007;
+/// What comes after so wide a gap is no part of the outline: a wide sleeve beside the trunk.
+const GAP: f32 = 0.05;
+/// Trousers that stretch so much lie on the legs anyway, and each millimetre off them would be a
+/// fold in a bent knee.
+const CLINGS: f32 = 0.85;
 
 /// What cloth hangs around.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -86,76 +96,195 @@ pub(crate) struct Fit {
     pub edge: f32,
     /// Below this height it is tucked in and stays as it is.
     pub belt: Option<f32>,
+    /// Hangs around both legs as one: a robe.
+    pub tube: bool,
 }
 
-/// Lets a tight piece hang around the trunk and the legs.
-pub(crate) fn hang(part: &mut MeshPart, joints: &Joints, fit: Fit) {
-    let stretch = fit.stretch.clamp(0.0, 1.0);
-    let soft = fit.soft.clamp(0.0, 1.0);
-    let leg = joints.share(part, |l| l.0 == Limb::Leg);
-    let on = part.positions.iter().zip(&leg).filter(|(_, on)| **on > 0.6);
+/// How much each point of `part` hangs on the trunk and on either leg; a robe has no legs.
+fn shares(part: &MeshPart, joints: &Joints, tube: bool) -> (Vec<f32>, [Vec<f32>; 2]) {
+    let trunk = joints.share(part, |l| l.0 == Limb::Trunk || tube && l.0 == Limb::Leg);
+    let leg = |right| joints.share(part, |l| !tube && l == (Limb::Leg, right));
+    (trunk, [false, true].map(leg))
+}
+
+/// Whether `points` reach down the legs.
+fn legged(points: &[Vec3], legs: &[Vec<f32>; 2]) -> bool {
+    let on = points.iter().zip(legs[0].iter().zip(&legs[1]));
+    let on = on.filter(|(_, (l, r))| *l + *r > 0.6);
     let (low, high) = on.fold((f32::MAX, f32::MIN), |(low, high), (p, _)| {
-        (det::min(low, p[1]), det::max(high, p[1]))
+        (det::min(low, p.y), det::max(high, p.y))
     });
-    let legged = high - low > LEG;
-    if !legged {
-        // the few triangles of a top have normals that show them
-        part.normals = None;
-    }
-    while part.indices.len() / 3 < FINE {
-        finer(part);
-    }
-    let trunk = joints.share(part, |l| l.0 == Limb::Trunk);
-    let legs = [false, true].map(|right| joints.share(part, |l| l == (Limb::Leg, right)));
-    let loose = |y: f32| fit.belt.map_or(1.0, |b| smooth((y - b - 0.04) / 0.12));
-    let rest: Vec<Vec3> = part.positions.iter().map(|&p| p.into()).collect();
+    high - low > LEG
+}
+
+fn points_of(part: &MeshPart) -> Vec<Vec3> {
+    part.positions.iter().map(|&p| p.into()).collect()
+}
+
+/// How much of a piece at height `y` is not tucked in.
+fn untucked(fit: &Fit, y: f32) -> f32 {
+    fit.belt.map_or(1.0, |b| smooth((y - b - 0.04) / 0.12))
+}
+
+/// Where the points of a tight piece are when it hangs around the trunk and the legs.
+pub(crate) fn drape(part: &MeshPart, joints: &Joints, fit: &Fit) -> Vec<Vec3> {
+    let rest = points_of(part);
+    let (trunk, legs) = shares(part, joints, fit.tube);
+    let stretch = fit.stretch.clamp(0.0, 1.0);
+    let legged = legged(&rest, &legs);
     let mut points = rest.clone();
-    let same = welded(&points);
-    let normals = normals_of(&points, &part.indices, &same);
     let high = points.iter().map(|p| p.y).fold(f32::MIN, det::max);
     // where the legs part, no trunk is left to go around
     let both = |&i: &usize| legged && trunk[i] > 0.3 && legs.iter().any(|l| l[i] > 0.3);
     let parts = (0..rest.len()).filter(both).map(|i| rest[i].y);
     let parts = parts.reduce(det::min);
+    // at the sides hang the arms, but firm cloth stands off there all the same
+    let side = 0.35 + 0.5 * (1.0 - stretch) * (1.0 - stretch);
     let mut around = |on: &[f32], leg: bool| {
-        let Some(around) = Around::new(&rest, on, [stretch, soft], leg) else {
+        let cloth = [stretch, fit.soft.clamp(0.0, 1.0)];
+        let Some(around) = Around::new(&rest, &part.indices, on, cloth, leg) else {
             return;
         };
         for ((p, &rest), &on) in points.iter_mut().zip(&rest).zip(on) {
+            let on = smooth(on * 1.5 - 0.5);
+            if on == 0.0 {
+                continue;
+            }
             let (out, far) = around.off(rest);
             let room = if leg {
                 // between the legs there is none
                 let outside = out.x * around.axis(rest.y).x.signum();
                 0.15 + 0.85 * smooth(0.5 + outside)
             } else {
-                // at the sides hang the arms
-                0.35 + 0.65 * out.z.abs()
+                side + (1.0 - side) * out.z.abs()
             };
-            let free = smooth((high - fit.edge - rest.y) / 0.1) * loose(rest.y);
+            let free = smooth((high - fit.edge - rest.y) / 0.1) * untucked(fit, rest.y);
             let ends = match parts {
                 Some(y) if !leg => smooth((rest.y - y - 0.06) / 0.12),
                 _ => 1.0,
             };
-            *p += out * (far * room * smooth(on * 1.5 - 0.5) * free * ends);
+            *p += out * (far * room * on * free * ends);
         }
     };
     around(&trunk, false);
-    legs.iter().for_each(|leg| around(leg, true));
+    if legged && stretch < CLINGS {
+        legs.iter().for_each(|leg| around(leg, true));
+    }
+    let same = welded(&rest);
+    let tris: Vec<u32> = part.indices.iter().map(|&i| same[i as usize]).collect();
+    carry(&trim_of(&rest, &tris), &rest, &mut points, 1.0);
+    same.iter().map(|&i| points[i as usize]).collect()
+}
+
+/// Lets a tight piece hang, finer than its file gives it and with folds.
+pub(crate) fn hang(part: &mut MeshPart, joints: &Joints, fit: Fit) {
+    if !legged(&points_of(part), &shares(part, joints, false).1) {
+        // the few triangles of a top have normals that show them
+        part.normals = None;
+    }
+    while !part.indices.is_empty() && part.indices.len() / 3 < FINE {
+        finer(part);
+    }
+    let rest = points_of(part);
+    let mut points = drape(part, joints, &fit);
+    let same = welded(&rest);
+    let normals = normals_of(&rest, &part.indices, &same);
+    let (trunk, _) = shares(part, joints, fit.tube);
+    let deep = (1.0 - fit.stretch.clamp(0.0, 1.0)) * 2.0 * fit.soft.clamp(0.0, 1.0);
     let low = points.iter().map(|p| p.y).fold(f32::MAX, det::min);
     for ((p, n), &on) in points.iter_mut().zip(&normals).zip(&trunk) {
-        *p += *n * (folds(*p, low) * (1.0 - stretch) * 2.0 * soft * on * loose(p.y));
+        *p += *n * (folds(*p, low) * deep * on * untucked(&fit, p.y));
     }
-    // the file's normals are smoother than its triangles: only what has changed goes on top
-    let bent = normals_of(&points, &part.indices, &same);
+    moved(part, &points);
+}
+
+/// Moves the points of `part`. The file's normals are smoother than its triangles: only what
+/// changes of these goes on top.
+pub(crate) fn moved(part: &mut MeshPart, points: &[Vec3]) {
+    let rest = points_of(part);
+    let same = welded(&rest);
+    let bent = normals_of(points, &part.indices, &same);
     let own = part.normals.take().filter(|own| own.len() == bent.len());
     let normals: Vec<Vec3> = match own {
-        Some(own) => (own.iter().zip(&bent).zip(&normals))
-            .map(|((&own, &bent), &was)| (Vec3::from(own) + bent - was).normalized())
+        Some(own) => (own.iter().zip(&bent))
+            .zip(normals_of(&rest, &part.indices, &same))
+            .map(|((&own, &bent), was)| (Vec3::from(own) + bent - was).normalized())
             .collect(),
         None => bent,
     };
     part.positions = points.iter().map(|p| [p.x, p.y, p.z]).collect();
     part.normals = Some(normals.iter().map(|n| [n.x, n.y, n.z]).collect());
+}
+
+/// A point that goes with others, and how much with each.
+pub(crate) type Sewn = (u32, [(u32, f32); 3]);
+
+/// What is sewn onto the cloth, buttons and fringes: pieces of the mesh with less than a tenth of
+/// the points of its largest. Each point goes with the three nearest of the cloth; what is below
+/// five centimetres goes as a whole, or the cloth would pull a button long. `tris` without seams.
+pub(crate) fn trim_of(points: &[Vec3], tris: &[u32]) -> Vec<Sewn> {
+    const WHOLE: f32 = 0.05;
+    const NEAR: f32 = 0.025;
+    fn top(root: &mut [u32], mut i: u32) -> u32 {
+        while root[i as usize] != i {
+            root[i as usize] = root[root[i as usize] as usize];
+            i = root[i as usize];
+        }
+        i
+    }
+    let mut root: Vec<u32> = (0..points.len() as u32).collect();
+    let mut used = vec![false; points.len()];
+    for &[a, b, c] in tris.as_chunks::<3>().0 {
+        for (a, b) in [(a, b), (b, c)] {
+            let (a, b) = (top(&mut root, a), top(&mut root, b));
+            root[a as usize] = b;
+        }
+        [a, b, c].iter().for_each(|&i| used[i as usize] = true);
+    }
+    let mut parts = BTreeMap::<u32, Vec<u32>>::new();
+    for i in (0..points.len() as u32).filter(|&i| used[i as usize]) {
+        parts.entry(top(&mut root, i)).or_default().push(i);
+    }
+    let most = parts.values().map(Vec::len).max().unwrap_or(0);
+    let (small, main): (Vec<_>, Vec<_>) = parts.into_values().partition(|p| 10 * p.len() < most);
+    if small.is_empty() {
+        return Vec::new();
+    }
+    let main = main.concat();
+    let cloth: Vec<Vec3> = main.iter().map(|&i| points[i as usize]).collect();
+    let grid = Grid::new(&cloth);
+    let hosts = |p: Vec3| {
+        let mut near = [(f32::MAX, 0); 3];
+        grid.nearest(p, 3, &mut near);
+        let weight = near.map(|(far, _)| 1.0 / (far + 1e-7));
+        let sum: f32 = weight.iter().sum();
+        let on = std::array::from_fn(|k| (main[near[k].1 as usize], weight[k] / sum));
+        (near[0].0 < NEAR * NEAR).then_some(on)
+    };
+    let mut out = Vec::new();
+    for part in small {
+        let at = || part.iter().map(|&i| points[i as usize]);
+        let low = at().reduce(Vec3::min).unwrap_or_default();
+        let high = at().reduce(Vec3::max).unwrap_or_default();
+        let wide = high - low;
+        let small = det::max(wide.x, det::max(wide.y, wide.z)) < WHOLE;
+        let whole = small.then(|| hosts((low + high) * 0.5)).flatten();
+        let own = part
+            .iter()
+            .map(|&i| Some((i, whole.or_else(|| hosts(points[i as usize]))?)));
+        out.extend(own.flatten());
+    }
+    out
+}
+
+/// Puts `trim` onto the cloth that went `from` one place `to` another and grew.
+pub(crate) fn carry(trim: &[Sewn], from: &[Vec3], to: &mut [Vec3], grown: f32) {
+    for (i, on) in trim {
+        let by = on.iter().fold(Vec3::ZERO, |sum, &(h, w)| {
+            sum + (to[h as usize] - from[h as usize] * grown) * w
+        });
+        to[*i as usize] = from[*i as usize] * grown + by;
+    }
 }
 
 pub(crate) fn smooth(t: f32) -> f32 {
@@ -277,18 +406,37 @@ struct Around {
 }
 
 impl Around {
-    fn new(points: &[Vec3], share: &[f32], [stretch, soft]: [f32; 2], leg: bool) -> Option<Self> {
+    fn new(
+        points: &[Vec3],
+        tris: &[u32],
+        share: &[f32],
+        [stretch, soft]: [f32; 2],
+        leg: bool,
+    ) -> Option<Self> {
         let fall = FALL[0] + (FALL[1] - FALL[0]) * stretch * stretch;
-        let on = || {
-            points
-                .iter()
-                .zip(share)
-                .filter(|(_, w)| **w > 0.6)
-                .map(|(p, _)| *p)
-        };
+        let mut on = Vec::new();
+        for t in tris.as_chunks::<3>().0 {
+            let t = t.map(|i| i as usize);
+            if t.iter().any(|&i| share[i] <= 0.6) {
+                continue;
+            }
+            let [a, b, c] = t.map(|i| points[i]);
+            let long = det::max(
+                (b - a).length(),
+                det::max((c - b).length(), (a - c).length()),
+            );
+            let m = (long / APART).ceil().clamp(1.0, 12.0) as u32;
+            for i in 0..=m {
+                for j in 0..=m - i {
+                    let [u, v] = [i, j].map(|x| x as f32 / m as f32);
+                    on.push(a + (b - a) * u + (c - a) * v);
+                }
+            }
+        }
+        let on = || on.iter().copied();
         let low = on().map(|p| p.y).reduce(det::min)?;
         let high = on().map(|p| p.y).reduce(det::max)?;
-        if leg && high - low < LEG {
+        if high - low < if leg { LEG } else { 3.0 * ROW } {
             return None;
         }
         // the middle of what is within ten centimetres of `y`
@@ -317,31 +465,45 @@ impl Around {
             cloth: Vec::new(),
         };
         let rows = ((high - low) / ROW) as usize + 1;
-        let mut skin = vec![[0.0_f32; TURNS]; rows];
+        let mut found = vec![Vec::new(); rows * TURNS];
         for p in on() {
             let (row, turn) = around.spot(p);
-            let r = &mut skin[(row as usize).min(rows - 1)][turn as usize % TURNS];
-            *r = det::max(*r, (p - around.axis(p.y)).length());
+            let field = (row as usize).min(rows - 1) * TURNS + turn as usize % TURNS;
+            found[field].push((p - around.axis(p.y)).length());
         }
-        // directions no point fell into lie between their neighbours
-        skin.retain_mut(|row| {
-            let known = *row;
-            for k in 0..TURNS {
+        let mut skin: Vec<[f32; TURNS]> = Vec::with_capacity(rows);
+        for row in found.as_chunks_mut::<TURNS>().0 {
+            let mut known: [f32; TURNS] = std::array::from_fn(|k| {
+                row[k].sort_by(f32::total_cmp);
+                let first = row[k].first().copied().unwrap_or(0.0);
+                let near = row[k].iter().scan(first, |last, &r| {
+                    let next = r - *last <= GAP;
+                    *last = r;
+                    next.then_some(r)
+                });
+                near.last().unwrap_or(0.0)
+            });
+            // much farther out than the rest of the row is a sleeve too
+            let mut usual: Vec<f32> = known.into_iter().filter(|r| *r > 0.0).collect();
+            usual.sort_by(f32::total_cmp);
+            let usual = usual.get(usual.len() / 2).copied().unwrap_or(0.0);
+            known = known.map(|r| if r < 1.8 * usual { r } else { 0.0 });
+            // directions without cloth lie between their neighbours
+            let filled = std::array::from_fn(|k| {
                 let next = |step: usize| {
-                    let mut at = (1..TURNS).map(|i| (i, known[(k + i * step) % TURNS]));
+                    let mut at = (1..=TURNS).map(|i| (i, known[(k + i * step) % TURNS]));
                     at.find(|(_, r)| *r > 0.0)
                 };
-                if known[k] == 0.0 {
-                    let (Some((i, a)), Some((j, b))) = (next(1), next(TURNS - 1)) else {
-                        return false;
-                    };
-                    row[k] = (a * j as f32 + b * i as f32) / (i + j) as f32;
+                match (known[k], next(1), next(TURNS - 1)) {
+                    (0.0, Some((i, a)), Some((j, b))) => {
+                        (a * j as f32 + b * i as f32) / (i + j) as f32
+                    }
+                    (own, ..) => own,
                 }
-            }
-            true
-        });
-        if skin.len() != rows {
-            return None;
+            });
+            // a row without any is as the one below
+            let below = skin.last().copied().filter(|_| usual == 0.0);
+            skin.push(below.unwrap_or(filled));
         }
         // stretch pulls it into the hollows too
         let pull = if leg { stretch } else { 0.5 * stretch };
@@ -409,8 +571,13 @@ impl Around {
         }
         let from = p - self.axis(p.y);
         let far = det::max(cloth - from.length(), 0.0);
+        // what is far inside stays: the crotch of shorts, a lining
+        let outer = smooth((from.length() / det::max(cloth, 1e-6) - 0.4) / 0.35);
         // comes softly to its most
-        (from.normalized(), MOST * (1.0 - det::exp(-far / MOST)))
+        (
+            from.normalized(),
+            MOST * (1.0 - det::exp(-far / MOST)) * outer,
+        )
     }
 }
 
@@ -532,6 +699,7 @@ mod tests {
             soft: 0.5,
             edge: 0.07,
             belt,
+            tube: false,
         }
     }
 

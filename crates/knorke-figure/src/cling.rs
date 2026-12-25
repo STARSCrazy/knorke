@@ -17,7 +17,43 @@ const DRAWN: [f32; 2] = [0.05, 0.12];
 /// Metres below which it does not follow the body: the same everywhere, as in `cut.rs`.
 const SPAN: f32 = 0.014;
 
-/// How much underwear is below a place of the rest pose, 0 to 1.
+/// Where a body is hips and bust, to tell what underwear covers whatever its build.
+#[derive(Clone, Copy)]
+pub(crate) struct Build {
+    /// Height of the joint of its hips.
+    pub hips: f32,
+    /// Height of what of the bust is farthest in front.
+    pub bust: f32,
+}
+
+impl Build {
+    /// The figure the heights in [`covered`] were measured on.
+    const USUAL: Self = Self {
+        hips: 0.9715,
+        bust: 1.32,
+    };
+
+    /// Any that is `hips` high there.
+    pub(crate) fn of_hips(hips: f32) -> Self {
+        let bust = Self::USUAL.bust * hips / Self::USUAL.hips;
+        Self { hips, bust }
+    }
+
+    /// The place of `p` on [`Self::USUAL`].
+    fn usual(&self, p: Vec3) -> Vec3 {
+        let usual = Self::USUAL;
+        let grown = usual.hips / self.hips;
+        let long = if p.y < self.hips {
+            grown
+        } else {
+            (usual.bust - usual.hips) / (self.bust - self.hips)
+        };
+        let y = usual.hips + (p.y - self.hips) * long;
+        Vec3::new(p.x * grown, y, p.z * grown)
+    }
+}
+
+/// How much underwear is below a place of the rest pose of [`Build::USUAL`], 0 to 1.
 fn covered(p: Vec3) -> f32 {
     let inside = |far: f32| smooth(far / 0.02 + 0.5);
     let side = p.x.abs();
@@ -99,8 +135,8 @@ impl<'a> Nearest<'a> {
 }
 
 /// Where each point of `part` goes when it is wet, in the rest pose, over what is `below` it:
-/// the body and clothes it is worn over.
-pub(crate) fn clung(part: &MeshPart, below: &[&MeshPart]) -> Vec<Clung> {
+/// the body of such a `build` and clothes it is worn over.
+pub(crate) fn clung(part: &MeshPart, below: &[&MeshPart], build: Build) -> Vec<Clung> {
     let points: Vec<Vec3> = part.positions.iter().map(|&p| p.into()).collect();
     let same = welded(&points);
     let (mut skin, mut out) = (Vec::<Vec3>::new(), Vec::<Vec3>::new());
@@ -112,7 +148,7 @@ pub(crate) fn clung(part: &MeshPart, below: &[&MeshPart]) -> Vec<Clung> {
     let near: Vec<Option<usize>> = (points.iter().zip(&same).enumerate())
         .map(|(i, (&p, &first))| (first as usize == i).then(|| nearest.to(p)).flatten())
         .collect();
-    let covers: Vec<f32> = points.iter().map(|&p| covered(p)).collect();
+    let covers: Vec<f32> = points.iter().map(|&p| covered(build.usual(p))).collect();
     let bare = below.first().map_or(0, |body| body.positions.len());
     let over = |i: usize| near[i].is_some_and(|q| q >= bare);
     let off = |i: usize| match over(i) {
@@ -232,7 +268,7 @@ mod tests {
             0.12 - waist + if (y - 1.27).abs() < 0.004 { 0.006 } else { 0.0 }
         });
         let cloth = tube(|_| 0.15);
-        let wet = clung(&cloth, &[&body]);
+        let wet = clung(&cloth, &[&body], Build::USUAL);
         let at = |y: f32| {
             let i = ((y - 0.7) * 100.0).round() as usize * 40;
             let p = Vec3::from(cloth.positions[i]) + wet[i].by;
@@ -257,9 +293,27 @@ mod tests {
 
         // over trousers it keeps more distance
         let trousers = tube(|y| if y < 1.0 { 0.123 } else { 0.05 });
-        let wet = clung(&cloth, &[&body, &trousers]);
+        let wet = clung(&cloth, &[&body, &trousers], Build::USUAL);
         let i = 20 * 40;
         let p = Vec3::from(cloth.positions[i]) + wet[i].by;
         assert!(p.z > 0.123 + 0.9 * OVER, "{}", p.z);
+    }
+
+    #[test]
+    fn underwear_covers_the_bust_and_the_hips_of_every_build() {
+        // measured on Olga, Mia and Priya of the wardrobe: hips, bust, crotch
+        for [hips, bust, crotch] in [
+            [0.9283, 1.229, 0.819],
+            [0.8959, 1.218, 0.793],
+            [0.8432, 1.121, 0.745],
+        ] {
+            let build = Build { hips, bust };
+            let at = |x: f32, y: f32, z: f32| covered(build.usual(Vec3::new(x, y, z)));
+            for off in [-0.04, 0.0, 0.04] {
+                assert!(at(0.08, bust + off, 0.18) > 0.99, "{hips} {off}");
+            }
+            assert!(at(0.0, crotch, 0.05) > 0.99 && at(0.0, crotch + 0.05, 0.1) > 0.99);
+            assert!(at(0.0, 0.5 * (hips + bust), 0.1) < 0.01, "a bare belly");
+        }
     }
 }

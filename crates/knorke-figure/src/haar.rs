@@ -3,17 +3,11 @@
 
 use knorke_scene3d::{HairPoint, Hairs};
 
+use crate::seat::sum_of;
+
 const HEAD: usize = 32;
 /// Shares and shades stand in this many parts.
 const UNIT: f32 = 8192.0;
-
-/// FNV-1a over the triangles, each index as four bytes: tells whether the hairs were laid for them.
-fn sum_of(indices: &[u32]) -> u32 {
-    let bytes = indices.iter().flat_map(|i| i.to_le_bytes());
-    bytes.fold(0x811c_9dc5, |h, b| {
-        (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
-    })
-}
 
 /// The hairs in `bytes`, which lie on the triangles `indices` of a part as its file gives them.
 /// What they hold for triangle a, b, c comes out for a, c, b, as

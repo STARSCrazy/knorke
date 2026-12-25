@@ -37,6 +37,10 @@ pub mod motions;
 #[cfg(feature = "body")]
 pub mod moves;
 #[cfg(feature = "body")]
+mod near;
+#[cfg(feature = "body")]
+mod seat;
+#[cfg(feature = "body")]
 pub mod soak;
 #[cfg(feature = "body")]
 pub mod steer;

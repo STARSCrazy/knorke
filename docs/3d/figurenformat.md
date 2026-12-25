@@ -76,7 +76,7 @@ Abgestimmt mit Figure (2026-12-22), Wunsch von Manuel: Kleidung passt dicken, sc
 | Feld | Bedeutung |
 |---|---|
 | `figure` | muss zu `figur.json` passen. Andere Punkt- oder Dreieckszahl: `hides` gilt nicht, das Stück wird abgelehnt. Andere `form`: Warnung |
-| `slot` | `kopf`, `oben`, `unten`, `ganz`, `jacke` (über `oben`), `fuesse`, `haende`, `umhang`, `haare`, `brille`. Je Platz ein Stück; `ganz` belegt `oben` und `unten` |
+| `slot` | `kopf`, `oben`, `unten`, `ganz`, `jacke` (über `oben`), `fuesse`, `haende`, `umhang`, `haare`, `brille`, `waesche_oben`, `waesche_unten`. Je Platz ein Stück; `ganz` belegt `oben` und `unten` |
 | `layer` | 0 innen; höhere Schichten liegen darüber, auch mit Komma (Umhang 5.7, Haare 6). Was unter dem Bund eines losen Rocks steckt, zeichnet Knorke nicht |
 | `fits` | `alle`: der Editor passt das Stück jeder Körperform an; `fest`: starr, etwa Helm oder Brille. Knorke überliest es |
 | `license`, `source` | SPDX-Kürzel und Herkunft (Adresse, Autor). Pflicht, auch bei eigenen Stücken |
@@ -87,6 +87,9 @@ Abgestimmt mit Figure (2026-12-22), Wunsch von Manuel: Kleidung passt dicken, sc
 | `pinned` | nur `lose`: angenähte Punkte, Nummern wie in der GLB |
 | `fabric` | nur `lose`, jedes Feld darf fehlen; Vorgaben wie im Beispiel. `soft` 0 Brett … 1 Seide; `damping` wie schnell es zur Ruhe kommt; `air` Wind; `friction` Haftung am Körper; `thickness` Abstand in Metern |
 | `heel`, `sole`, `heavy` | nur Slot `fuesse`, fehlt = 0, siehe [Schuhe und Gang](#schuhe-und-gang) |
+| `seat` (je Teil) | Name der `.sitz`-Datei daneben, siehe [Der Schrank](#der-schrank-ein-stück-für-jeden-körper). Fehlt sie, gilt das Stück nur für die Körperform, mit der es exportiert wurde |
+| `tube` (je Teil) | nur `eng`: hängt als eine Röhre um beide Beine, etwa ein Bademantel |
+| `color`, `mean` | Farbe der Haare im Bild; mittlere Helligkeit des Stoffbilds. Beide fürs Umfärben |
 | `support` | wie fest das Stück die Brust hält, 0 gar nicht bis 1 Sport-BH; fehlt = 0. Es gilt der größte Wert aller Stücke und des gewählten BHs. abgestimmt mit Figure (2026-12-23) |
 | `hairs` | nur Slot `haare`, darf fehlen: `file` (die `.haar` daneben), `part` (Teil der GLB, auf dem sie liegen), `color` (sRGB, `#rrggbb`), siehe [Einzelhaare](#einzelhaare-haar) |
 | `chains` | Gelenkreihen, die schwingen, von der Wurzel zur Spitze. Nachbarn stehen nebeneinander |
@@ -106,6 +109,37 @@ Abgestimmt mit Figure (2026-12-25), Version 1, little-endian, gelesen von `knork
 | `luck` | `f32[H]` | Zufall 0 bis 1 für den Glanz; Knorke überliest ihn |
 
 Passt Prüfsumme oder Länge nicht, wird das Stück abgelehnt. Ohne `.haar` legt Knorke selbst Haare entlang `_STRAND`.
+
+## Der Schrank: ein Stück für jeden Körper
+
+Abgestimmt mit Figure (2026-12-25). Die Personen und Stücke liegen unter `schrank/` (`personen/<name>/figur`, `kleidung/…`, `haare/…`) und teilen sich ein Körpernetz (21 967 Punkte, 41 150 Dreiecke). Jedes Stück gibt es nur einmal. Seine `.sitz`-Datei sagt, wie es am Körper hängt; Knorke passt es beim Anziehen an (`crates/knorke-figure/src/seat.rs`). Dieselbe Rechnung steht im Editor in `src/core/wear-fit.js` und `hang.js`.
+
+**Ablauf**, von innen nach außen (`layer`):
+
+1. Jeder Stoffpunkt hängt an vier Hautpunkten und geht mit ihnen mit. Fester Stoff übernimmt nur die grobe Form.
+2. Er überspannt Mulden, die es auf dem Grundkörper nicht gab, und glättet Falten.
+3. Er weicht der Haut aus und allem, was schon getragen wird (4,5 mm).
+4. Oberteile, Hosen, Kleider und Jacken hängen dann von der breitesten Stelle herab (`hang.rs`).
+
+**Datei `.sitz`**, Version 1, little-endian. V Netzpunkte, K Stoffpunkte (Nähte verschweißt), J eigene Gelenke:
+
+| Feld | Typ | Bedeutung |
+|---|---|---|
+| Kopf, 64 Byte | `u32` × 11, `f32` × 2, 3 × 0 | `KSIT`, Version, V, K, J, Dreiecke, FNV-1a darüber, Hautpunkte, Hautdreiecke, FNV-1a darüber, Art (0 Stoff, 1 geht nur mit, 2 starr); Größe des Grundkörpers, `stretch` |
+| `group` | `u32[V]` | Stoffpunkt je Netzpunkt |
+| `hold`, `share`, `offset` | `u32[K][4]`, `f32[K][4]`, `f32[K][3]` | Hautpunkte, Anteile, Abstand zu deren Mittel |
+| `gap`, `soft` | `f32[K]` × 2 | Mindestabstand zur Haut; wie lose der Stoff ist |
+| `hold`, `share`, `offset` der Gelenke | wie oben, J statt K | Haarsträhnen; sie hängen an Stoffpunkten |
+
+Passt eine Prüfsumme nicht, wird das Stück abgelehnt.
+
+**Umfärben** (linear gerechnet): Haar = Bild · Wunsch / `color`. Stoff = Wunsch · (0,15 + 0,85 · min(2,2; h / `mean`)), h ist die Helligkeit des Bilds. In Knorke steht die Farbe hinter dem Namen: `kleidung/t_shirt#3f7f8c`.
+
+**Geprüft** (2026-12-25): neun Stoffteile an Olga, Mia und Priya gegen die Rechnung des Editors, größte Abweichung 0,09 mm.
+
+**Bisher übernommen:** 3 Personen, 10 Stücke, 2 Frisuren als Probe. Outfits 10 bis 15 im Beispiel `stroll`.
+
+**Grenzen:** Enge Teile folgen dem Skelett und fallen nicht wirklich: Weite Ärmel (Bademantel) bleiben in ihrem Schnitt stehen, und die Schultern der Norwegerjacke wirken gepolstert, wenn die Arme unten sind.
 
 ## Bewegungen
 
