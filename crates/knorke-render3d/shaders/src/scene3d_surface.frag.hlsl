@@ -122,7 +122,13 @@ OpaqueOut main(SurfaceOut i)
         // thin cloth full of water scatters less: some of the skin below shows, in the cloth's own colour
         float3 skin = pow(abs(i.under.rgb) / 255.0, 2.2) * lerp(1.0, sqrt(saturate(base)), 0.6);
         base *= 1.0 - drinks * Damp * (1.0 - 0.35 * base);
-        base = lerp(base, skin, i.under.a * smoothstep(0.35, 0.95, Damp));
+        // it sticks in patches; between them it stands off in small folds, with air behind, and stays opaque
+        float2 q = i.uv * 23.0;
+        q += 0.9 * sin(q.yx * float2(1.3, 0.8) + float2(0.0, 1.7));
+        float patches = 0.5 + 0.25 * (sin(q.x + 0.6 * sin(1.7 * q.y)) + sin(0.8 * q.y + 0.9 * q.x));
+        float folds = pow(1.0 - abs(sin(1.7 * q.x + 0.5 * q.y + 1.4 * sin(0.9 * q.y))), 2.5);
+        float sticks = lerp(0.55, 1.0, smoothstep(0.15, 0.7, patches)) * (1.0 - 0.3 * folds * (1.0 - patches));
+        base = lerp(base, skin, i.under.a * sticks * smoothstep(0.35, 0.95, Damp));
     }
     if (Finish == kEye) {
         base *= eye.tint;

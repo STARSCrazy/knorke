@@ -69,7 +69,8 @@ void main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         // damp cloth only darkens, soaked cloth is heavy and sticks
         float clings = smoothstep(0.25, 0.9, wet);
         v.a.xyz += asfloat(v.d.xyz) * clings;
-        rest = normalize(lerp(rest, n, clings));
+        // of hair, whose normal tells the strand too, it stays
+        rest = dot(rest, rest) > 1.1 ? rest : normalize(lerp(rest, n, clings));
     }
     float4 turn = float4(0.0, 0.0, 0.0, 0.0);
     float4 dual = float4(0.0, 0.0, 0.0, 0.0);

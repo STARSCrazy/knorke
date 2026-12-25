@@ -122,6 +122,10 @@ pub struct Actor {
     pub wet: Wet,
     /// Where water hit it.
     pub soaked: Soaked,
+    /// The colour of its bra, which shows through a wet light top.
+    pub underwear: Srgba8,
+    /// It wears one.
+    lined: bool,
 }
 
 /// The ball of [`Moment::poke`]: its radius, how much room it leaves for
@@ -578,6 +582,8 @@ impl Figure {
             poke: None,
             wet: Wet::default(),
             soaked: Soaked::default(),
+            underwear: Srgba8::rgb(0xe0, 0xd8, 0xd0),
+            lined: true,
         }
     }
 
@@ -636,6 +642,7 @@ impl Figure {
             let (skeleton, pose) = (&self.skeleton, &mut self.pose);
             eyes = (actor.gaze).step(look, skeleton, pose, place, interests, seconds);
         }
+        actor.lined = bra != Bra::None;
         actor.face.feel(mood);
         actor.face.step(seconds, eyes);
         if let Some(limbs) = &self.limbs {
@@ -675,6 +682,7 @@ impl Figure {
                     cloth.restart();
                     seconds = 0.0;
                 }
+                cloth.soak(garment, |p| actor.soaked.wets(p));
                 cloth.step_over(pool, garment, skeleton, pose, seconds, &around, below);
             }
         }
@@ -683,6 +691,7 @@ impl Figure {
             actor.below_hair.lie(&self.below_hair, &self.pose);
             let below = actor.cloths[1..].iter().rev().chain([&actor.below_hair]);
             let (skeleton, pose) = (&self.skeleton, &mut self.scratch);
+            swing.soak(actor.soaked.hair());
             swing.step_over(skeleton, pose, place, seconds, &around, below);
             palette(pose);
             core::mem::swap(&mut self.pose, &mut self.scratch);
@@ -819,7 +828,12 @@ impl Figure {
                     }
                 } else {
                     let a = (255.0 * part.sheer) as u8;
+                    let worn = if actor.lined { a } else { 0 };
                     Wet {
+                        lining: Srgba8 {
+                            a: worn,
+                            ..actor.underwear
+                        },
                         under: Srgba8 { a, ..self.skin },
                         ..actor.wet
                     }
@@ -844,7 +858,11 @@ impl Figure {
                     let (q, t) = (x.rotation, x.translation);
                     [[q.x, q.y, q.z, q.w], [t.x, t.y, t.z, 0.0]]
                 }));
-                mesh.set_soaks(actor.soaked.places());
+                mesh.set_soaks(if self.parts[i].hair {
+                    actor.soaked.head()
+                } else {
+                    actor.soaked.places()
+                });
             }
             Shape::Face(morph, uv) => {
                 let skin = &actor.skins[i];
@@ -855,11 +873,10 @@ impl Figure {
             }
             Shape::Cloth(garment, uv) => {
                 let corners = actor.cloths[i + 1].corners(garment).zip(uv);
-                let places = actor.soaked.places();
                 let corners = corners.zip(&self.parts[i].rest);
                 mesh.set_round(corners.map(|(((p, n), &[u, v]), &rest)| {
                     let (x, y, z) = (p.x, p.y, p.z);
-                    let wet = places.iter().map(|s| s.wets(rest)).fold(0.0, det::max);
+                    let wet = actor.soaked.wets(rest);
                     (Vertex { x, y, z, u, v }, Wet::on(n, wet))
                 }));
             }

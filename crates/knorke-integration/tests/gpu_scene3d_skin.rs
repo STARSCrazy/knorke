@@ -240,9 +240,9 @@ fn soaked_cloth_clings_and_shows_what_is_below_unless_it_is_covered() {
             let mut mesh = Mesh::posed(scene.meshes.insert(body));
             mesh.set_pose([motion(turn(0.0), Vec3::default(), Vec3::default())]);
             mesh.set_soaks(soak.as_slice());
-            let under = Srgba8::rgb(0, 200, 0);
             let wet = Wet {
-                under,
+                under: Srgba8::rgb(0, 200, 0),
+                lining: Srgba8::rgb(200, 0, 0),
                 ..Wet::default()
             };
             list.push(DrawItem::Mesh(
@@ -270,10 +270,12 @@ fn soaked_cloth_clings_and_shows_what_is_below_unless_it_is_covered() {
         // drawn together to half its width
         let clung = green(&shot(0.5, |_| 0.0, soak), 0..W);
         assert!(clung.abs_diff((left + right) / 2) <= 2, "{clung}");
-        // nothing at all shows where it is covered
+        // where it is covered one sees what is worn there and nothing of what is below
         let half = shot(0.0, |x| if x > -0.05 { 1.0 } else { 0.0 }, soak);
         assert!(green(&half, 0..W / 2) > 5);
         assert_eq!(green(&half, W / 2..W), 0);
+        let row = (W / 2..W).map(|x| &half[4 * (H / 2 * W + x)..]);
+        assert!(row.filter(|p| p[0] > p[1].max(p[2]) + 25).count() > 5);
     });
     println!("backends: {runs:?}");
 }

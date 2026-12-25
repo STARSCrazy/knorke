@@ -1,6 +1,6 @@
-//! How tops and trousers lie when they are soaked: drawn to the body, and thin light cloth lets
-//! the skin show through. At the chest and the hips there is always opaque underwear below:
-//! there the cloth keeps its colour.
+//! How tops, trousers and hair lie when they are soaked: drawn to the body, and thin light cloth
+//! lets the skin show through. At the chest and the hips there is always opaque underwear below:
+//! there one sees at most the colour of that.
 
 use knorke_assets::MeshPart;
 use knorke_math::{Vec3, det};
@@ -19,15 +19,83 @@ const SPAN: f32 = 0.014;
 
 /// How much underwear is below a place of the rest pose, 0 to 1.
 fn covered(p: Vec3) -> f32 {
-    let inside = |far: f32| smooth(far / 0.015 + 0.5);
+    let inside = |far: f32| smooth(far / 0.02 + 0.5);
     let side = p.x.abs();
-    // a sports top: all of the chest up to the neck, and round the back only a narrow band
+    // a bra: all of the chest with a neckline between the straps, round the back a narrow band
+    let neck = 1.375 + 0.045 * smooth(side / 0.08);
     let front = smooth(p.z / 0.06 + 0.5);
-    let [low, high] = [[1.225, 1.17], [1.27, 1.46]].map(|[a, b]| a + (b - a) * front);
+    let [low, high] = [[1.225, 1.215], [1.27, neck]].map(|[a, b]| a + (b - a) * front);
     let band = inside(det::min(p.y - low, high - p.y)) * inside(0.2 - side);
     let strap = inside(0.018 - (side - 0.095).abs()) * inside(p.y - 1.25);
     let briefs = inside(det::min(p.y - 0.8, 1.0 - p.y));
     det::max(det::max(band, strap), briefs)
+}
+
+/// How hair lies when it is wet: nearer to the head.
+pub(crate) fn flat(hair: &MeshPart, body: &MeshPart) -> Vec<Clung> {
+    /// The share of the way it goes, metres at most, and how far from the skin that ends.
+    const NEARER: (f32, f32, [f32; 2]) = (0.5, 0.02, [0.04, 0.1]);
+    let out = outward(body);
+    let skin: Vec<Vec3> = body.positions.iter().map(|&p| p.into()).collect();
+    let nearest = Nearest::new(&skin);
+    let clung = hair.positions.iter().map(|&p| {
+        let p = Vec3::from(p);
+        let by = nearest.to(p).map_or(Vec3::ZERO, |q| {
+            let high = (p - skin[q]).dot(out[q]);
+            let [near, far] = NEARER.2;
+            let share = NEARER.0 * (1.0 - smooth((high - near) / (far - near)));
+            out[q] * -det::min(det::max(high - OFF[0], 0.0) * share, NEARER.1)
+        });
+        Clung {
+            by,
+            normal: Vec3::ZERO,
+            covered: 1.0,
+        }
+    });
+    clung.collect()
+}
+
+fn outward(part: &MeshPart) -> Vec<Vec3> {
+    match &part.normals {
+        Some(own) => own.iter().map(|&n| n.into()).collect(),
+        None => {
+            let points: Vec<Vec3> = part.positions.iter().map(|&p| p.into()).collect();
+            normals_of(&points, &part.indices, &welded(&points))
+        }
+    }
+}
+
+/// Finds the nearest of some points.
+struct Nearest<'a> {
+    points: &'a [Vec3],
+    /// By height.
+    order: Vec<u32>,
+}
+
+impl<'a> Nearest<'a> {
+    fn new(points: &'a [Vec3]) -> Self {
+        let mut order: Vec<u32> = (0..points.len() as u32).collect();
+        let y = |i: u32| points[i as usize].y;
+        order.sort_by(|&a, &b| y(a).total_cmp(&y(b)));
+        Self { points, order }
+    }
+
+    /// The one nearest to `p`, no farther than the end of [`DRAWN`].
+    fn to(&self, p: Vec3) -> Option<usize> {
+        // from the same height up and down until nothing nearer can come
+        let start = (self.order).partition_point(|&i| self.points[i as usize].y < p.y);
+        let mut best = (DRAWN[1] * DRAWN[1], None);
+        let mut look = |i: u32| {
+            let off = self.points[i as usize] - p;
+            if off.length_squared() < best.0 {
+                best = (off.length_squared(), Some(i as usize));
+            }
+            off.y * off.y < best.0
+        };
+        let _ = self.order[start..].iter().all(|&i| look(i));
+        let _ = self.order[..start].iter().rev().all(|&i| look(i));
+        best.1
+    }
 }
 
 /// Where each point of `part` goes when it is wet, in the rest pose, over what is `below` it:
@@ -37,35 +105,12 @@ pub(crate) fn clung(part: &MeshPart, below: &[&MeshPart]) -> Vec<Clung> {
     let same = welded(&points);
     let (mut skin, mut out) = (Vec::<Vec3>::new(), Vec::<Vec3>::new());
     for body in below {
-        let from = skin.len();
         skin.extend(body.positions.iter().map(|&p| Vec3::from(p)));
-        match &body.normals {
-            Some(own) => out.extend(own.iter().map(|&n| Vec3::from(n))),
-            None => {
-                let points = &skin[from..];
-                out.extend(normals_of(points, &body.indices, &welded(points)));
-            }
-        }
+        out.extend(outward(body));
     }
-    let mut order: Vec<u32> = (0..skin.len() as u32).collect();
-    order.sort_by(|a, b| skin[*a as usize].y.total_cmp(&skin[*b as usize].y));
-    // from the same height up and down until nothing nearer can come
-    let nearest = |p: Vec3| {
-        let start = order.partition_point(|&i| skin[i as usize].y < p.y);
-        let mut best = (DRAWN[1] * DRAWN[1], None);
-        let mut look = |i: u32| {
-            let off = skin[i as usize] - p;
-            if off.length_squared() < best.0 {
-                best = (off.length_squared(), Some(i as usize));
-            }
-            off.y * off.y < best.0
-        };
-        let _ = order[start..].iter().all(|&i| look(i));
-        let _ = order[..start].iter().rev().all(|&i| look(i));
-        best.1
-    };
+    let nearest = Nearest::new(&skin);
     let near: Vec<Option<usize>> = (points.iter().zip(&same).enumerate())
-        .map(|(i, (&p, &first))| (first as usize == i).then(|| nearest(p)).flatten())
+        .map(|(i, (&p, &first))| (first as usize == i).then(|| nearest.to(p)).flatten())
         .collect();
     let covers: Vec<f32> = points.iter().map(|&p| covered(p)).collect();
     let bare = below.first().map_or(0, |body| body.positions.len());

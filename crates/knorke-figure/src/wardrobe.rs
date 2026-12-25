@@ -11,7 +11,7 @@ use knorke_types::Diagnostic;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-use crate::cling::clung;
+use crate::cling::{clung, flat};
 use crate::cut::PATTERNS;
 use crate::dress::{self, Notes};
 use crate::gait::Shoes;
@@ -620,6 +620,12 @@ fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
             }
         }
         worn.push(part);
+    }
+
+    let body = whole.parts.iter().find(|p| p.name == "Koerper");
+    let hair = (whole.parts.iter().enumerate()).filter(|(_, p)| p.name == "Haare");
+    for ((i, hair), body) in hair.zip(body.into_iter().cycle()) {
+        out.wet.push((i, flat(hair, body), 0.0));
     }
 
     let body = whole.parts.iter_mut().find(|p| p.name == "Koerper");

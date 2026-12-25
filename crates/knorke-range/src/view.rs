@@ -547,6 +547,8 @@ pub struct View<'d> {
     pub hair_shadows: bool,
     /// What the guards wear under their clothes.
     pub bra: body::Bra,
+    /// Its colour, seen through a wet light top.
+    pub underwear: Srgba8,
     /// A ball that presses the clothes of guard 0 to its skin where the way from the first place
     /// in the direction of the second, one unit long, meets it.
     pub poke: Option<[Vec3; 2]>,
@@ -688,6 +690,7 @@ impl<'d> View<'d> {
             hairs: 1.0,
             hair_shadows: true,
             bra: body::Bra::default(),
+            underwear: Srgba8::rgb(0xd0, 0x18, 0x20),
             poke: None,
             led: None,
             flashlight: false,
@@ -1246,6 +1249,7 @@ impl<'d> View<'d> {
                 }
             }
             actor.soaked.step(seconds);
+            actor.underwear = self.underwear;
             if let Some(ball) = actor.poke {
                 let mesh = self.scene.meshes.get_mut(self.pearl.0).expect("pearl");
                 mesh.set_round(play::globe(ball.at[1], ball.radius));

@@ -320,6 +320,8 @@ fn main() -> Result<(), String> {
             (view.exposure, view.focus) = (None, false);
         }
         if wet {
+            // the hair
+            view.soak(0, Vec3::new(0.0, 1.65, 0.1), 0.002);
             for (i, y) in [0.3, 0.6, 0.9, 1.15, 1.4].into_iter().enumerate() {
                 let turn = if i % 2 == 0 { 0.17 } else { -0.17 };
                 for at in [[0.0, 0.12], [0.0, -0.12], [turn, 0.0]] {

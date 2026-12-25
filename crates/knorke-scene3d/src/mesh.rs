@@ -52,7 +52,8 @@ pub struct Clung {
     pub by: Vec3,
     /// The normal there.
     pub normal: Vec3,
-    /// 1 = nothing shows through, whatever [`Wet::under`] says.
+    /// How much is worn below: at 1 [`Wet::lining`] shows through and nothing of
+    /// [`Wet::under`].
     pub covered: f32,
 }
 
@@ -415,6 +416,8 @@ pub struct Wet {
     pub much: f32,
     /// What shows through where it is wet; its alpha says how much of it.
     pub under: Srgba8,
+    /// The same where [`Clung::covered`] says that something is worn below.
+    pub lining: Srgba8,
 }
 
 impl Wet {

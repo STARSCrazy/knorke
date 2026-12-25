@@ -32,6 +32,8 @@ pub struct Soaked {
     places: Vec<Place>,
     shown: Vec<Soak>,
     hair: f32,
+    /// All of the hair as one place.
+    head: [Soak; 1],
 }
 
 impl Soaked {
@@ -89,6 +91,12 @@ impl Soaked {
             s.much = (1.0 - dry * dry) * det::min(0.6 + 0.4 * s.radius / (2.0 * SMALL), 1.0);
             p.left > 0.0
         });
+        self.head = [Soak {
+            at: Vec3::new(0.0, HAIR.0, 0.0),
+            radius: 9.0,
+            run: 0.0,
+            much: self.hair,
+        }];
         self.shown.clear();
         self.shown.extend(self.places.iter().map(|p| p.soak));
     }
@@ -96,6 +104,16 @@ impl Soaked {
     /// The places, at most [`SOAKS`], for [`Mesh::set_soaks`](knorke_scene3d::Mesh::set_soaks).
     pub fn places(&self) -> &[Soak] {
         &self.shown
+    }
+
+    /// The same for the hair, which is wet all over or not at all.
+    pub fn head(&self) -> &[Soak] {
+        if self.hair > 0.0 { &self.head } else { &[] }
+    }
+
+    /// How wet it is at `p` of the rest pose, 0 to 1.
+    pub fn wets(&self, p: Vec3) -> f32 {
+        self.shown.iter().map(|s| s.wets(p)).fold(0.0, det::max)
     }
 
     /// How wet the hair is, 0 to 1.

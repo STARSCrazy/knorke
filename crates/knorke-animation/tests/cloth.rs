@@ -783,3 +783,46 @@ fn what_is_no_garment_says_so() {
     assert_eq!(make(7, &[0.0; 6]), no);
     assert_eq!(make(0, &[0.0; 5]), no);
 }
+
+#[test]
+fn soaked_cloth_flutters_less_sticks_to_what_is_below_and_dries() {
+    let (_, g) = curtain();
+    let blown = |wet: f32| {
+        let mut cloth = Cloth::default();
+        cloth.soak(&g, |_| wet);
+        run(
+            &mut cloth,
+            &g,
+            |_| Xform::IDENTITY,
+            180,
+            Vec3::new(0.0, 0.0, 6.0),
+        );
+        places(&cloth, &g).last().unwrap().z
+    };
+    let [dry, damp, wet] = [0.0, 0.5, 1.0].map(blown);
+    assert!(damp < 0.9 * dry && wet < 0.75 * dry, "{dry} {damp} {wet}");
+    // a wall 25 mm behind it
+    let wall = grid(48, 80, |u, v| {
+        Vec3::new(0.0125 * u as f32, 1.0 - 0.0125 * v as f32, -0.025)
+    });
+    let bindings = vec![Binding::rigid(0); wall.len()];
+    let tight = Tight::new(&wall, &bindings, Tight::FINE);
+    let mut below = [Cloth::default()];
+    let mut cloth = Cloth::default();
+    let mut hang = |wet: f32| {
+        cloth.soak(&g, |_| wet);
+        for _ in 0..240 {
+            let pose = [Xform::IDENTITY; 2];
+            below[0].lie(&tight, &pose);
+            cloth.step_over(&Serial, &g, &skeleton(), &pose, FRAME, &air(STILL), &below);
+        }
+        let at = places(&cloth, &g);
+        let low = at.iter().map(|p| p.y).fold(f32::MAX, det::min);
+        let middle = at.iter().map(|p| p.z).sum::<f32>() / at.len() as f32;
+        (middle, low)
+    };
+    let [dry, wet, again] = [0.0, 1.0, 0.0].map(&mut hang);
+    assert!(wet.0 < dry.0 - 0.005 && wet.0 > -0.025, "{dry:?} {wet:?}");
+    // it hangs down all the same, and lets go
+    assert!(wet.1 < 0.03 && again.0 > wet.0 + 0.002, "{wet:?} {again:?}");
+}

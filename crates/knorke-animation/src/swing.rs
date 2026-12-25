@@ -13,7 +13,7 @@
 use knorke_math::{Quat, Vec3, Vec3Ext, det};
 use knorke_types::Diagnostic;
 
-use crate::cloth::shortened;
+use crate::cloth::{WATER, shortened};
 use crate::{Cloth, Skeleton, Xform, code};
 
 /// Longest step in seconds; a frame takes as many as it needs.
@@ -268,6 +268,7 @@ pub struct Swing {
     radius: f32,
     frames: Vec<Xform>,
     started: bool,
+    wet: f32,
 }
 
 /// The shortest turn from direction `a` to direction `b`.
@@ -341,6 +342,7 @@ impl Swing {
             radius,
             frames: Vec::new(),
             started: false,
+            wet: 0.0,
             chains,
             capsules,
         };
@@ -425,6 +427,16 @@ impl Swing {
         self.started = false;
     }
 
+    /// How wet they are, 0 to 1: water makes them heavy and draws out the curls.
+    pub fn soak(&mut self, wet: f32) {
+        self.wet = wet;
+    }
+
+    /// Its dry weight as a share of what it weighs now.
+    fn light(&self) -> f32 {
+        1.0 / (1.0 + WATER * self.wet)
+    }
+
     /// Moves the chains on by `dt` seconds and turns their joints in `pose` (relative to the
     /// parents, as `Animator::pose` leaves it, before [`Skeleton::palette`]). `place` is where
     /// the figure stands.
@@ -500,13 +512,16 @@ impl Swing {
             balls: _,
             water,
         } = *around;
+        // the same force moves what is heavier less
+        let light = self.light();
         for i in 0..self.chains.len() {
             let (first, count) = self.row(i);
             let c = &self.chains[i];
             let (keep, pull) = (
                 1.0 / (1.0 + c.damping * h),
-                1.0 - 1.0 / (1.0 + c.stiffness * h),
+                1.0 - 1.0 / (1.0 + c.stiffness * light * h),
             );
+            let air = c.air * light;
             let row = &mut self.points[first..first + count];
             row[0].pos = mix(row[0].target, t);
             for p in &mut row[1..] {
@@ -514,7 +529,7 @@ impl Swing {
                 let body = (p.target[1] - p.target[0]) * (share / h);
                 let swims = water.and_then(|w| w.slows(p.pos, p.speed, gravity, h));
                 let speed = swims.unwrap_or_else(|| {
-                    let push = gravity + (wind - p.speed) * c.air;
+                    let push = gravity + (wind - p.speed) * air;
                     body + (p.speed + push * h - body) * keep
                 });
                 p.most = (speed - body).length();
@@ -591,7 +606,7 @@ impl Swing {
     /// Bends each strip towards its modelled form, seen from the piece before: curls stay curls
     /// wherever they swing, and a strip does not hang as straight as a string.
     fn curl(&mut self, h: f32, t: f32) {
-        let share = 1.0 - 1.0 / (1.0 + CURL * h);
+        let share = 1.0 - 1.0 / (1.0 + CURL * self.light() * h);
         for i in 0..self.chains.len() {
             let (first, count) = self.row(i);
             for row in 0..count - 2 {

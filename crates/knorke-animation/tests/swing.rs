@@ -201,6 +201,26 @@ fn in_water_hair_hovers_and_goes_along_with_the_flow() {
 }
 
 #[test]
+fn wet_hair_hangs_lower_and_the_wind_moves_it_less() {
+    let end = |wet: f32, wind: f32, place: Xform| {
+        let (skeleton, mut swing) = plait(vec![], 0.5);
+        swing.soak(wet);
+        let wind = Vec3::new(wind, 0.0, 0.0);
+        let at = (0..240).map(|_| frame(&skeleton, &mut swing, place, FRAME, wind));
+        let at = at.last().unwrap();
+        lengths_hold(&at);
+        at[5] - at[1]
+    };
+    let [dry, wet] = [0.0, 1.0].map(|wet| end(wet, 4.0, Xform::IDENTITY).x);
+    assert!(dry > 0.02 && wet < 0.7 * dry, "{dry} {wet}");
+    // lying down its modelled shape is level: the stiffness holds it up a little
+    let turn = Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), core::f32::consts::FRAC_PI_2);
+    let lying = Xform::new(Vec3::new(0.0, 5.0, 0.0), turn);
+    let [dry, wet] = [0.0, 1.0].map(|wet| end(wet, 0.0, lying).y);
+    assert!(wet < dry - 0.005, "{dry} {wet}");
+}
+
+#[test]
 fn what_is_no_chain_says_so() {
     let (skeleton, _) = plait(vec![], 1.0);
     let chain = |joints: Vec<u16>, link| Chain {

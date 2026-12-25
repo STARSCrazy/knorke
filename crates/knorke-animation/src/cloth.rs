@@ -54,6 +54,13 @@ const LEAN: f32 = 0.5;
 const KICK: f32 = 10.0;
 /// How often the pieces are parted once more at the end of a frame.
 const PARTED: usize = 4;
+/// Soaked cloth carries so many times its own weight in water, and bends so much more easily.
+pub(crate) const WATER: f32 = 2.0;
+const LIMP: f32 = 4.0;
+/// Soaked cloth that comes so near to what is below is drawn there with this force per weight:
+/// less than its own weight, or it could not slide down where it has been pushed up.
+const STICKS: f32 = 0.03;
+const DRAWN: f32 = 4.0;
 /// How far beside a point something above a piece is no longer over it.
 const BESIDE: f32 = 0.05;
 
@@ -445,6 +452,8 @@ pub struct Cloth {
     up: Vec3,
     /// Seconds it has been in the wind.
     time: f32,
+    /// Per point how wet it is; empty: dry.
+    wet: Vec<f32>,
 }
 
 /// A place on a cloth, mixed from three of its points, that stays `gap` beyond the plane
@@ -637,6 +646,16 @@ impl Cloth {
         self.points.clear();
     }
 
+    /// Says how wet it is, 0 to 1, by the place in the rest pose. Water makes it heavy and limp:
+    /// it flutters less and sticks to what it is worn over.
+    pub fn soak(&mut self, garment: &Garment, wet: impl Fn(Vec3) -> f32) {
+        self.wet.clear();
+        self.wet.extend(garment.points.iter().map(|&p| wet(p)));
+        if self.wet.iter().all(|&w| w <= 0.0) {
+            self.wet.clear();
+        }
+    }
+
     /// Takes the place of something tight on a body in `palette`, for [`Cloth::step_over`].
     ///
     /// # Panics
@@ -790,7 +809,7 @@ impl Cloth {
             // by now it meets them elsewhere
             self.look_below(pool, g, below);
             for _ in 0..PARTED {
-                self.part(g, 1.0, 0.0);
+                self.part(g, 1.0, 0.0, 0.0);
             }
         }
         normals(&self.points, &g.corners, &mut self.normals);
@@ -879,6 +898,9 @@ impl Cloth {
         }
         for (p, area) in self.push.iter_mut().zip(&self.areas) {
             *p = around.gravity + *p * (1.0 / area);
+        }
+        for (p, wet) in self.push.iter_mut().zip(&self.wet) {
+            *p = around.gravity + (*p - around.gravity) * (1.0 / (1.0 + WATER * wet));
         }
         if let Some(water) = around.water {
             let at = self.points.iter().zip(&self.speeds);
@@ -1099,8 +1121,8 @@ impl Cloth {
     }
 
     /// Brings the piece back over what it is worn over, as that lies `t` of the way through the
-    /// frame; it came `share` of its way since the last time.
-    fn part(&mut self, g: &Garment, t: f32, share: f32) {
+    /// frame; it came `share` of its way in the `h` seconds since the last time.
+    fn part(&mut self, g: &Garment, t: f32, share: f32, h: f32) {
         for m in &self.over {
             let points = m.points.map(|i| i as usize);
             let (mut at, mut give) = (Vec3::default(), 0.0);
@@ -1113,6 +1135,14 @@ impl Cloth {
             let n = mix(m.n, t);
             let off = at - mix(m.at, t);
             let deep = m.gap - off.dot(n);
+            // a point of its own; the others are of what is below
+            if let Some(wet) = self.wet.get(points[0]).filter(|_| m.weights[0] == 1.0)
+                && deep < 0.0
+                && deep > -STICKS
+                && g.freedom[points[0]] > 0.0
+            {
+                self.points[points[0]] -= n * det::min(-deep, DRAWN * wet * h * h);
+            }
             if deep <= 0.0 || give <= 0.0 || off.length_squared() > LOST * LOST {
                 continue;
             }
@@ -1153,11 +1183,16 @@ impl Cloth {
         // there and back: one way only leaves a pull to one side, and the cloth trembles
         for e in g.edges.iter().chain(g.edges.iter().rev()) {
             let [a, b] = e.ends.map(|i| i as usize);
-            let [wa, wb] = e.share;
+            let ([mut wa, mut wb], mut give) = (e.share, e.give);
+            if let (Some(a), Some(b)) = (self.wet.get(a), self.wet.get(b)) {
+                wa /= 1.0 + WATER * a;
+                wb /= 1.0 + WATER * b;
+                give *= 1.0 + LIMP * (a + b);
+            }
             let along = self.points[b] - self.points[a];
             let len = along.length();
             if len > 1e-9 {
-                let by = along * ((len - e.length) / (len * (wa + wb + e.give / (h * h))));
+                let by = along * ((len - e.length) / (len * (wa + wb + give / (h * h))));
                 self.points[a] += by * wa;
                 self.points[b] -= by * wb;
             }
@@ -1254,7 +1289,7 @@ impl Cloth {
                 }
             }
         }
-        self.part(g, t, share);
+        self.part(g, t, share, h);
         let gap = g.fabric.thickness * 0.5;
         let floor = around.floor + gap;
         for ((((s, p), old), free), push) in self
