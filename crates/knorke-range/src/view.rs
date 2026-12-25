@@ -22,10 +22,11 @@ use knorke_render3d::{
     AmbientOcclusion, Environment, Exposure, Focus, Frame3d, GeometryBudget, GeometryDetail,
     GeometryInstance, Inspect, Mist, Options3d, Places, Probe, Renderer3d, Surface,
 };
+use knorke_scene3d::blend::BLEND_ADD;
 use knorke_scene3d::particles::{PARTICLE_ADDITIVE, PARTICLE_EMISSIVE, hash01};
 use knorke_scene3d::{
     Camera, Cone, DrawItem, DrawList, Mesh, MeshDraw, Particle, PointLight, Scene3d, Stain, Sun,
-    Texture, Vertex, View as Projection,
+    Texture, Vertex, View as Projection, Wet,
 };
 use knorke_types::{Diagnostic, Handle, Parallel, Seed};
 
@@ -470,6 +471,25 @@ fn interests(world: &World, own: usize, now: f32, out: &mut Vec<Interest>) {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WorldMode {
+    Range,
+    Hub,
+    Play,
+    Beach,
+}
+
+struct PortalView {
+    frame: Handle<Mesh>,
+    field: Handle<Mesh>,
+    field_tex: i32,
+    sign: Handle<Mesh>,
+    sign_tex: i32,
+    at: Vec3,
+    yaw: f32,
+    color: Srgba8,
+}
+
 /// The picture of a game.
 pub struct View<'d> {
     renderer: Renderer3d<'d>,
@@ -491,10 +511,12 @@ pub struct View<'d> {
     /// The ball of [`View::poke`] and its texture.
     pearl: (Handle<Mesh>, i32),
     crates_drawn: bool,
+    mode: WorldMode,
     /// Bodies, water and machines of a playground.
     stations: Option<play::Stations>,
     /// In place of the yard.
     beach: Option<beach::Beach>,
+    portals: Vec<PortalView>,
     /// What the figure leaves there.
     traces: Traces,
     /// Texture ids: masonry, slab, rings, glow, planks.
@@ -659,8 +681,10 @@ impl<'d> View<'d> {
             water: (Vec::new(), 0),
             pearl,
             crates_drawn: false,
+            mode: WorldMode::Range,
             stations: None,
             beach: None,
+            portals: Vec::new(),
             traces: Traces::default(),
             textures,
             worn,
@@ -732,13 +756,153 @@ impl<'d> View<'d> {
     /// Makes the yard a playground; a sign is where it stands, which way it looks and what is
     /// on it.
     pub fn set_stations(&mut self, signs: Vec<(Vec3, f32, Texture)>) {
+        self.mode = WorldMode::Play;
         self.stations = Some(play::Stations::new(&mut self.scene, signs));
+        self.crates_drawn = false;
+        self.scene.stains.clear();
+    }
+
+    /// Switches back to the playground reusing already-built stations (see [`View::set_stations`]).
+    pub fn set_play(&mut self) {
+        self.mode = WorldMode::Play;
+        self.crates_drawn = false;
+        self.scene.stains.clear();
+        self.worn.actors[0].wet = Wet::default();
+    }
+
+    /// Switches to the open hub yard (no shooting boards, no playground props, no beach).
+    pub fn set_hub(&mut self) {
+        self.mode = WorldMode::Hub;
+        self.crates_drawn = false;
+        self.blocks.clear();
+        self.blocks.extend(yard_blocks());
+        self.scene.stains.clear();
+        self.dread = 0.0;
+        self.poke = None;
+        self.water.0.clear();
+        self.balls.clear();
+        self.worn.actors[0].wet = Wet::default();
+    }
+
+    /// Switches to the first-person shooting range.
+    pub fn set_range(&mut self) {
+        self.mode = WorldMode::Range;
+        self.crates_drawn = false;
+        self.blocks.clear();
+        self.blocks.extend(yard_blocks());
+        self.led = None;
+        self.built = None;
+        self.dread = 0.0;
+        self.poke = None;
+        self.water.0.clear();
+        self.balls.clear();
+        self.worn.actors[0].wet = Wet::default();
     }
 
     /// Puts the figure on the beach (`crate::beach`) in place of the yard.
     pub fn set_beach(&mut self) {
-        self.beach = Some(beach::Beach::new(&mut self.scene));
+        self.mode = WorldMode::Beach;
+        if self.beach.is_none() {
+            self.beach = Some(beach::Beach::new(&mut self.scene));
+        }
+        self.crates_drawn = false;
         self.blocks.clear();
+        self.scene.stains.clear();
+        self.dread = 0.0;
+        self.poke = None;
+        self.water.0.clear();
+        self.balls.clear();
+    }
+
+    /// Replaces the walkthrough portals shown in the active world.
+    pub fn set_portals(&mut self, portals: Vec<(Vec3, f32, Srgba8, Texture)>) {
+        for old in self.portals.drain(..) {
+            self.scene.meshes.remove(old.frame);
+            self.scene.meshes.remove(old.field);
+            self.scene.meshes.remove(old.sign);
+        }
+        for (at, yaw, color, sign_texture) in portals {
+            let turn = Quat::from_axis_angle(UP, yaw);
+            let mut frame_verts = play::Round::new();
+            for side in [-1.18_f32, 1.18] {
+                let post = at + turn.rotate(Vec3::new(side, 1.4, 0.0));
+                play::cuboid(
+                    &mut frame_verts,
+                    post,
+                    turn,
+                    Vec3::new(0.14, 1.4, 0.18),
+                    |w, h| [0.0, 0.0, w * 0.5, h * 0.5],
+                );
+            }
+            let lintel = at + UP * 2.82;
+            play::cuboid(
+                &mut frame_verts,
+                lintel,
+                turn,
+                Vec3::new(1.38, 0.14, 0.2),
+                |w, h| [0.0, 0.0, w * 0.5, h * 0.5],
+            );
+            let mut frame = Mesh::default();
+            frame.set_round(frame_verts);
+            let frame = self.scene.meshes.insert(frame);
+
+            let mut field_verts = play::Round::new();
+            play::cuboid(
+                &mut field_verts,
+                at + UP * 1.35,
+                turn,
+                Vec3::new(1.02, 1.32, 0.02),
+                |_, _| [0.0, 0.0, 1.0, 1.0],
+            );
+            let mut field = Mesh::default();
+            field.set_round(field_verts);
+            let field = self.scene.meshes.insert(field);
+            let field_tex = self.scene.textures.add(texture(16, 16, move |x, y| {
+                let u = (x as f32 + 0.5) / 16.0 * 2.0 - 1.0;
+                let v = (y as f32 + 0.5) / 16.0 * 2.0 - 1.0;
+                let glow = (1.15 - (u * u + v * v).sqrt() * 0.55).clamp(0.25, 1.0);
+                [
+                    (f32::from(color.r) * glow) as u8,
+                    (f32::from(color.g) * glow) as u8,
+                    (f32::from(color.b) * glow) as u8,
+                    255,
+                ]
+            }));
+
+            let mut sign_verts = play::Round::new();
+            play::cuboid(
+                &mut sign_verts,
+                at + UP * 3.38,
+                turn,
+                Vec3::new(1.15, 0.42, 0.03),
+                |_, _| [0.0, 1.0, 1.0, 0.0],
+            );
+            for (v, _) in &mut sign_verts[6..] {
+                (v.u, v.v) = (0.01, 0.01);
+            }
+            let mut sign = Mesh::default();
+            sign.set_round(sign_verts);
+            let sign = self.scene.meshes.insert(sign);
+            let sign_tex = self.scene.textures.add(sign_texture);
+            self.scene.textures.set_surface(
+                sign_tex,
+                Some(Surface {
+                    roughness: 0.8,
+                    metallic: 0.0,
+                    ..Surface::default()
+                }),
+            );
+            self.portals.push(PortalView {
+                frame,
+                field,
+                field_tex,
+                sign,
+                sign_tex,
+                at,
+                yaw,
+                color,
+            });
+        }
     }
 
     /// Shows the playground (see [`View::set_stations`]) as it is in `play`, `alpha` of the
@@ -1031,7 +1195,8 @@ impl<'d> View<'d> {
         let solid = |texture| MeshDraw::new(texture, 1.0, false);
         let (sun, ambient) = Self::sky_light(self.night);
         (self.scene.lights.sun, self.scene.lights.ambient) = (Some(sun), ambient);
-        if let Some(beach) = &self.beach {
+        let on_beach = self.mode == WorldMode::Beach;
+        if on_beach && let Some(beach) = &self.beach {
             beach.draw(&mut self.list);
             beach::Beach::light(&mut options, &mut self.scene);
         } else {
@@ -1039,7 +1204,7 @@ impl<'d> View<'d> {
             self.list.push(DrawItem::Mesh(self.floor, solid(slab)));
         }
         // the light of the yard's walls; a beach has none
-        let yard = self.beach.is_none();
+        let yard = !on_beach;
         let anew = yard && self.probed != Some(self.night);
         if anew || (yard && self.places && !self.placed) {
             // Without the player's lights.
@@ -1089,19 +1254,48 @@ impl<'d> View<'d> {
                 }));
             }
         }
-        // nobody shoots in a playground
-        if yard && self.stations.is_none() {
+        // nobody shoots in a playground or hub
+        if self.mode == WorldMode::Range {
             self.list.push(DrawItem::Mesh(self.boards, solid(rings)));
         }
         if self.crates_drawn {
             self.list.push(DrawItem::Mesh(self.crates, solid(planks)));
         }
         let mut flash = flash;
-        if let Some(stations) = &mut self.stations {
+        if self.mode == WorldMode::Play
+            && let Some(stations) = &mut self.stations
+        {
             stations.draw(&mut self.list, view.eye, now);
             if let Some((at, far)) = stations.blast() {
                 flash = Self::flash_light(at + UP * 0.5, 9.0 * (1.0 - far));
                 flash.radius = 14.0;
+            }
+        }
+        for portal in &self.portals {
+            self.list.push(DrawItem::Mesh(portal.frame, solid(masonry)));
+            self.list
+                .push(DrawItem::Mesh(portal.sign, solid(portal.sign_tex)));
+            let field = MeshDraw {
+                alpha: 0.42,
+                blend: BLEND_ADD,
+                cast: false,
+                ..MeshDraw::new(portal.field_tex, 2.2, false)
+            };
+            self.list.push(DrawItem::Mesh(portal.field, field));
+            let turn = Quat::from_axis_angle(UP, portal.yaw);
+            for k in 0..8_u32 {
+                let phase = (time as f32 * 0.6 + k as f32 * 0.125).fract();
+                let side = (hash01(k, 1, 0) * 2.0 - 1.0) * 0.9;
+                let pos = portal.at + turn.rotate(Vec3::new(side, 0.2 + 2.3 * phase, 0.0));
+                let alpha = (phase * (1.0 - phase) * 4.0) * 0.7;
+                self.list.push(DrawItem::Particle(Particle {
+                    position: pos,
+                    size: 0.14,
+                    color: portal.color,
+                    texture: soft,
+                    flags: PARTICLE_EMISSIVE | PARTICLE_ADDITIVE,
+                    alpha,
+                }));
             }
         }
         self.scene.lights.set(self.flash, flash);
@@ -1135,7 +1329,11 @@ impl<'d> View<'d> {
         self.drawn = now;
         let shown = if led.is_some() { 1 } else { world.guards.len() };
         let guards = world.guards.iter().zip(&mut self.guards).take(shown);
-        let sea = self.beach.as_ref().map(|b| b.sea(time));
+        let sea = if on_beach {
+            self.beach.as_ref().map(|b| b.sea(time))
+        } else {
+            None
+        };
         for (own, ((g, puppet), actor)) in guards.zip(&mut self.worn.actors).enumerate() {
             let since = |tick: u32| match tick {
                 0 => f32::MAX,

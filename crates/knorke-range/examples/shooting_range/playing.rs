@@ -15,6 +15,44 @@ use knorke_figure::steer::{self, Steer};
 const FONT: &[u8] =
     include_bytes!("../../../knorke-stealth/assets/fonts/atkinson_hyperlegible.ttf");
 
+/// Paints one sign texture with `title\nsubtitle` text.
+#[allow(dead_code, reason = "used by the hub and the playground")]
+pub(crate) fn paint_sign(text: &str) -> Result<Texture, String> {
+    const SIZE: (u32, u32) = (640, 256);
+    let chars = || text.chars().chain(" ?".chars());
+    let font = |px, chars: &mut dyn Iterator<Item = char>| {
+        Font::from_ttf(FONT, px, chars).map_err(|d| d.message)
+    };
+    let [head, body] = [font(66.0, &mut chars())?, font(40.0, &mut chars())?];
+    let mut glyphs = Vec::new();
+    let mut canvas: Vec<u8> = (0..SIZE.0 * SIZE.1)
+        .flat_map(|i| {
+            let (x, y) = (i % SIZE.0, i / SIZE.0);
+            let edge = x.min(y).min(SIZE.0 - 1 - x).min(SIZE.1 - 1 - y);
+            let [r, g, b] = if edge < 10 {
+                [70, 50, 34]
+            } else {
+                [236, 228, 206]
+            };
+            [r, g, b, 255]
+        })
+        .collect();
+    let (title, rest) = text.split_once('\n').unwrap_or((text, ""));
+    let style = Style {
+        max_width: Some(SIZE.0 as i32 - 40),
+        align: Align::Center,
+    };
+    let mut y = 26;
+    for (font, text) in [(&head, title), (&body, rest)] {
+        let size = layout(font, text, &style, &mut glyphs);
+        let ink = [44, 34, 28, 255];
+        draw_rgba8(&mut canvas, SIZE, font, &glyphs, [20, y], ink);
+        y += size.height + 10;
+    }
+    Texture::from_rgba(SIZE.0 as usize, SIZE.1 as usize, &canvas)
+        .ok_or_else(|| "a sign's texture".to_owned())
+}
+
 /// The signs of the stations, painted.
 pub(crate) fn signs() -> Result<Vec<(Vec3, f32, Texture)>, String> {
     const SIZE: (u32, u32) = (640, 256);
@@ -79,6 +117,25 @@ pub(crate) fn show(
     };
     let head = view.head(0);
     let led = steer.led([before, f], alpha, seconds, head, &sight);
+    view.poke = steer.ray(&led.camera);
+    view.led = Some(led);
+}
+
+/// Shows the figure in the open hub yard.
+#[allow(dead_code, reason = "only used by the hub")]
+pub(crate) fn in_hub(
+    view: &mut View<'_>,
+    steer: &mut Steer,
+    ticks: [&Stroller; 2],
+    alpha: f32,
+    seconds: f32,
+) {
+    view.wind = steer::gust(ticks[1]);
+    steer.beside = false;
+    steer.holds = None;
+    let head = view.head(0);
+    let sight = |_: Vec3, _: Vec3, most: f32| most;
+    let led = steer.led(ticks, alpha, seconds, head, &sight);
     view.poke = steer.ray(&led.camera);
     view.led = Some(led);
 }

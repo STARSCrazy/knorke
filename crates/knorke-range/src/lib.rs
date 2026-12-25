@@ -20,6 +20,7 @@
 
 pub mod arena;
 pub mod beach;
+pub mod hub;
 pub mod play;
 pub mod stroll;
 // The picture reads the game and never feeds it: it may use the platform's float functions.

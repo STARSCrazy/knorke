@@ -36,6 +36,10 @@ sdl-build-static = ["view", "knorke-gpu/sdl-build-static"]
 window = ["sound", "knorke-host/audio"]
 
 [[example]]
+name = "hub"
+required-features = ["window"]
+
+[[example]]
 name = "shooting_range"
 required-features = ["window"]
 
