@@ -139,7 +139,7 @@ Passt eine Prüfsumme nicht, wird das Stück abgelehnt.
 
 **Haare unter dem Hut** (`hat.rs`, wie `HatShell` im Editor): Unter einem Hut rücken die Haarschichten auf 1,5 cm zusammen, unter der Krempe fallen sie wieder frei.
 
-**Haare über Stoff** (`over.rs`, wie `hairOver` im Editor): Langes Haar fällt über Kapuze, Schal und Kragen. Haare kommen zuletzt; wo Stoff höher über der Haut liegt, rücken sie im Ganzen darüber und behalten ihre Schichten. Der Haaransatz bleibt auf dem Kopf. Offen: über dem Schal bleibt bei `lange_wellen` hinten eine helle Querlinie.
+**Haare über Stoff** (`over.rs`, wie `hairOver` im Editor): Langes Haar fällt über Kapuze, Schal und Kragen. Haare kommen zuletzt; wo Stoff höher über der Haut liegt, rücken sie im Ganzen darüber und behalten ihre Schichten. Der Haaransatz bleibt auf dem Kopf. Die Verschiebungen laufen im Raum weich aus (`spread`), sonst steht eine helle Stufe quer am Hinterkopf.
 
 **Übernommen** (2026-12-25): 15 Personen, 157 Stücke, 33 Frisuren. Im Spiel wählt man sie mit K (`closet.rs`, Menü in `examples/shooting_range/closet.rs`). Alle 190 Stücke an Olga, Aiko und Ines ohne Fehler angezogen und an Mia im Bild von vorn angesehen.
 
