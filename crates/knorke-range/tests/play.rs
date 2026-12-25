@@ -1,6 +1,6 @@
 //! The playground without a window: every station does what its sign says.
 
-use knorke_math::{Vec2, Vec3, det};
+use knorke_math::{Vec2, Vec3, Vec3Ext, det};
 use knorke_range::play::{
     BLOWER, LASER, LIFT, Look, PLATES, Play, SPRINGBOARD, Shot, Spray, Strike, Wish,
 };
@@ -749,4 +749,65 @@ fn slime_covers_both_slopes_and_things_float_or_sink_in_it() {
     println!("{wood:?} {iron:?}");
     assert!(wood.len() == 2 && wood.iter().all(|p| p.y > 0.25));
     assert!(iron.len() == 1 && iron[0].y < 0.25);
+}
+
+/// Takes the lance and pushes it at hole `i` as a player does, who sees where its tip is. How
+/// far it bent aside on its way, and whether it went through.
+fn with_the_lance(i: usize, slime: bool) -> (f32, bool) {
+    let mut t = Try::at(Vec3::new(6.4, 0.0, 19.3), 0.0);
+    let hole = t.sim.holes().nth(i).unwrap().at;
+    let to = |t: &Try, x: f32, z: f32| {
+        let off = Vec3::new(x, 0.0, z) - t.pos();
+        go(
+            (3.0 * off.x).clamp(-1.0, 1.0),
+            (3.0 * off.z).clamp(-1.0, 1.0),
+        )
+    };
+    let aim_at = |t: &Try, at: Vec3| (at - t.pos() - Vec3::new(0.0, 1.25, 0.0)).normalized();
+    if slime {
+        for _ in 0..90 {
+            let mut w = to(&t, hole.x, hole.z + 1.95);
+            w.aim = aim_at(&t, hole);
+            (w.spray, w.slime) = (Spray::Soaker, true);
+            t.run(1, w);
+        }
+    }
+    t.run(40, to(&t, 6.4, hole.z + 1.65));
+    t.run(1, Wish { hold: true, ..NONE });
+    let mut at = hole;
+    let mut bent = 0.0;
+    for tick in 0..900 {
+        let near = if tick < 300 {
+            2.15
+        } else {
+            2.15 - 0.006 * (tick - 300) as f32
+        };
+        let mut w = to(&t, hole.x, hole.z + det::max(near, 0.45));
+        w.walk.go *= 0.4;
+        w.aim = aim_at(&t, at);
+        t.run(1, w);
+        let points: Vec<_> = t.sim.lance().map(|p| p.0).collect();
+        let tip = points[points.len() - 1];
+        let inside = t.sim.holes().nth(i).unwrap().pull.is_some();
+        if tick > 60 && tip.z > hole.z + 0.05 {
+            at.y += 0.05 * (hole.y - tip.y).clamp(-0.1, 0.1);
+            at.x += 0.05 * (hole.x - tip.x).clamp(-0.1, 0.1);
+        }
+        if inside {
+            let straight = |p: &Vec3| Vec2::new(p.x - hole.x, p.y - hole.y).length();
+            bent = points.iter().map(straight).fold(bent, det::max);
+        }
+    }
+    (bent, t.sim.holes().nth(i).unwrap().done)
+}
+
+#[test]
+fn the_lance_goes_through_a_tight_hole_only_with_slime() {
+    let all = [(0, false), (0, true), (2, false)].map(|(i, slime)| with_the_lance(i, slime));
+    println!(
+        "tight and dry {:?}, with slime {:?}, wide and dry {:?}",
+        all[0], all[1], all[2]
+    );
+    assert!(!all[0].1 && all[0].0 > 0.25);
+    assert!(all[1].1 && all[2].1);
 }

@@ -12,7 +12,8 @@ use knorke_types::Handle;
 
 use super::{Surface, UP, across, texture};
 use crate::play::{
-    BLOWER, DROP, HEAT, Look, POOL, Play, SLIME_AT, SLIME_POOL, Shown, ZONES, seen, slime_ground,
+    BLOWER, DROP, HEAT, Look, POOL, Play, Ring, SLIME_AT, SLIME_POOL, Shown, ZONES, seen,
+    slime_ground,
 };
 use crate::{DT, TICKS_PER_SECOND};
 
@@ -218,6 +219,178 @@ fn tube(out: &mut Round, [a, b]: [Vec3; 2], wide: [f32; 2], v: [f32; 2]) {
     }
 }
 
+/// The lance along its points, with a round tip: squeezed in the ring it is in, and thicker right
+/// before it. Or the `slime` on it.
+fn lance(out: &mut Round, points: &[(Vec3, [f32; 2])], ring: Option<&Ring>, slime: bool) {
+    const ROUND: usize = 16;
+    const FINE: usize = 8;
+    let last = points.len() - 1;
+    // a round line through the points (Catmull-Rom)
+    let line: Vec<_> = (0..=last * FINE)
+        .map(|k| {
+            let (i, t) = ((k / FINE).min(last - 1), k as f32 / FINE as f32);
+            let t = t - i as f32;
+            let [a, b, c, d] =
+                [i.saturating_sub(1), i, i + 1, (i + 2).min(last)].map(|i| points[i].0);
+            let bend =
+                (a * 2.0 - b * 5.0 + c * 4.0 - d) * t + (b * 3.0 - a - c * 3.0 + d) * (t * t);
+            let p = b + (c - a + bend) * (0.5 * t);
+            let [wide, film] =
+                [0, 1].map(|k| points[i].1[k] + (points[i + 1].1[k] - points[i].1[k]) * t);
+            let wide = ring.map_or(wide, |r| {
+                let far = (p - r.at).dot(r.way);
+                let off = (-far).max(far - r.deep).max(0.0) / 0.03;
+                let free = (off.min(1.0) * off.min(1.0)) * (3.0 - 2.0 * off.min(1.0));
+                let swells = 0.12 * (-(off - 1.2) * (off - 1.2) * 3.0).exp();
+                r.radius + (wide * (1.0 + swells) - r.radius) * free
+            });
+            (p, wide, film)
+        })
+        .collect();
+    let last = line.len() - 1;
+    let point = |i: usize, k: usize| {
+        let way = line[(i + 1).min(last)].0 - line[i.saturating_sub(1)].0;
+        let (x, y) = across(way.normalized());
+        let turn = k as f32 / ROUND as f32;
+        let (sin, cos) = (turn * core::f32::consts::TAU).sin_cos();
+        let n = x * cos + y * sin;
+        let (p, wide, film) = line[i];
+        let wide = if slime {
+            wide + coat(film, p, turn, n.y)
+        } else {
+            wide
+        };
+        (vertex(p + n * wide, turn, 0.1 * i as f32 / FINE as f32), n)
+    };
+    for i in 0..last {
+        // where there is none there is no skin either
+        if slime && line[i].2.max(line[i + 1].2) < 1.0e-4 {
+            continue;
+        }
+        for k in 0..ROUND {
+            let [p, q, r, s] =
+                [(i, k), (i, k + 1), (i + 1, k + 1), (i + 1, k)].map(|(i, k)| point(i, k));
+            out.extend([p, r, q, p, s, r]);
+        }
+    }
+    for (p, wide, film) in [line[0], line[last]] {
+        if !slime {
+            ball(out, p, Quat::IDENTITY, wide, 0.0);
+        } else if film > 3.0e-4 {
+            ball(out, p, Quat::IDENTITY, wide + coat(film, p, 0.0, 0.0), 0.0);
+        }
+    }
+}
+
+/// How far the skin of a `film` of slime is off what it is on: in lumps, thicker below, where it
+/// gathers, and below the surface where there is next to none. Shown twice as thick as it is.
+fn coat(film: f32, at: Vec3, turn: f32, up: f32) -> f32 {
+    let along = 38.0 * (at.x + at.y + at.z);
+    let lumps = (along + 6.3 * turn).sin() + (1.7 * along - 12.6 * turn).sin();
+    2.0 * film * (1.0 + 0.3 * lumps - 0.5 * up) - 0.0004
+}
+
+/// The slime a ring wears at one of its ends and in its hole, thicker below.
+fn slimy_ring(out: &mut Round, ring: &Ring, end: bool) {
+    const ROUND: usize = 28;
+    let share = (ring.film / 0.0015).min(1.0);
+    if share < 0.05 {
+        return;
+    }
+    let (at, way) = if end {
+        (ring.at + ring.way * ring.deep, ring.way * -1.0)
+    } else {
+        (ring.at, ring.way)
+    };
+    let wide = ring.radius;
+    let (x, y) = across(way);
+    let line = [
+        (1.0, -0.002),
+        (0.75, 0.004),
+        (0.4, 0.006),
+        (0.12, 0.004),
+        (-0.05, -0.004),
+    ];
+    let point = |i: usize, k: usize| {
+        let turn = k as f32 / ROUND as f32;
+        let (sin, cos) = (turn * core::f32::consts::TAU).sin_cos();
+        let side = x * cos + y * sin;
+        let uneven = 1.0 + 0.2 * (18.85 * turn).sin() + 0.12 * (31.4 * turn + 1.0).sin();
+        // how far it covers the lip, and how high that is there
+        let far = 0.036 * share * uneven * (1.0 - 0.45 * side.y);
+        let place = |i: usize| {
+            let (r, up) = line[i];
+            let r = wide + r * far;
+            let lip = 0.018 - 9.0 * (r - wide - 0.024) * (r - wide - 0.024);
+            (r, lip + up)
+        };
+        let (a, b) = (
+            place(i.saturating_sub(1)),
+            place((i + 1).min(line.len() - 1)),
+        );
+        let n = side * (b.1 - a.1) - way * (a.0 - b.0);
+        let (r, up) = place(i);
+        (
+            vertex(at + side * r - way * up, turn, r * 4.0),
+            n.normalized(),
+        )
+    };
+    for i in 0..line.len() - 1 {
+        for k in 0..ROUND {
+            let [p, q, r, s] =
+                [(i, k), (i, k + 1), (i + 1, k + 1), (i + 1, k)].map(|(i, k)| point(i, k));
+            out.extend([p, q, r, p, r, s]);
+        }
+    }
+}
+
+/// The ring of rubber around the dark mouth of a hole, at one of its ends. The lance in it
+/// stretches it and draws it along. The ring is the `red` part, the dark is not.
+fn ring(out: &mut Round, ring: &Ring, end: bool, red: bool) {
+    const ROUND: usize = 28;
+    // from the wall over the lip to the hole: how wide, how far out
+    let (at, way) = if end {
+        (ring.at + ring.way * ring.deep, ring.way * -1.0)
+    } else {
+        (ring.at, ring.way)
+    };
+    let (wide, pull) = (ring.radius, ring.pull.unwrap_or(0.0));
+    let lip = 0.012 * if end { -pull } else { pull };
+    let line = [
+        (0.075, 0.0),
+        (0.07, 0.012),
+        (0.055, 0.018 - 0.4 * lip),
+        (wide + 0.016, 0.014 - lip),
+        (wide, 0.008 - 0.4 * lip),
+        (0.0, 0.003),
+    ];
+    let (x, y) = across(way);
+    let point = |i: usize, k: usize| {
+        let turn = k as f32 / ROUND as f32;
+        let (sin, cos) = (turn * core::f32::consts::TAU).sin_cos();
+        let side = x * cos + y * sin;
+        let (a, b) = (line[i.saturating_sub(1)], line[(i + 1).min(line.len() - 1)]);
+        let n = side * (b.1 - a.1) - way * (a.0 - b.0);
+        let (r, up) = line[i];
+        (
+            vertex(at + side * r - way * up, turn, r * 4.0),
+            n.normalized(),
+        )
+    };
+    let part = if red {
+        0..line.len() - 2
+    } else {
+        line.len() - 2..line.len() - 1
+    };
+    for i in part {
+        for k in 0..ROUND {
+            let [p, q, r, s] =
+                [(i, k), (i, k + 1), (i + 1, k + 1), (i + 1, k)].map(|(i, k)| point(i, k));
+            out.extend([p, q, r, p, r, s]);
+        }
+    }
+}
+
 /// Slime that lies or sticks: a heap with a round rim, stretched to where it has crept.
 fn heap(out: &mut Round, p: &Puddle) {
     const ROUND: u32 = 32;
@@ -238,12 +411,13 @@ fn heap(out: &mut Round, p: &Puddle) {
         let out = a * cos + b * sin;
         let (far, up) = RINGS[ring];
         // it runs down in tongues, some faster
-        let ahead = out.dot(run) > 0.0;
-        let tongue = 0.8 + 0.2 * (4.0 * angle + 9.0 * at.x).sin();
-        let end = if ahead { run * tongue } else { Vec3::ZERO };
+        let ahead = out.dot(run) / run.length().max(1.0e-4) * far;
+        let share = (0.5 + 0.8 * ahead).clamp(0.0, 1.0);
+        let tongue = 1.0 - 0.2 * far * (0.5 - 0.5 * (4.0 * angle + 9.0 * at.x).sin());
+        let end = run * (share * tongue);
         let uneven = 0.92 + 0.07 * (3.0 * angle).sin() + 0.05 * (5.0 * angle).cos();
         // it is thicker where it creeps to
-        let up = up * high * if ahead { 1.0 } else { 0.7 };
+        let up = up * high * (0.7 + 0.3 * share);
         let place = at + end + out * (p.radius * uneven * far) + normal * (up + 0.002);
         // steep at the rim, flat inside
         let tilt = [0.0, 0.12, 0.45, 1.1, 2.2][ring];
@@ -583,6 +757,19 @@ impl Stations {
                 let mesh = scene.meshes.get_mut(stands).expect("what stands");
                 mesh.set_round(out.drain(..));
             }
+            if *look == Look::Red {
+                let points: Vec<_> = play.lance().collect();
+                let ring = play.holes().find(|r| r.pull.is_some());
+                lance(out, &points, ring.as_ref(), false);
+            }
+            // red rings, the dark in them of what the tyres are
+            if matches!(look, Look::Red | Look::Rubber) {
+                for r in play.holes() {
+                    for end in [false, true] {
+                        ring(out, &r, end, *look == Look::Red);
+                    }
+                }
+            }
             for (ends, _) in play.ropes().filter(|r| r.1 == *look) {
                 rod(out, ends, 0.022, [0.0, 0.0, 0.2, 1.0]);
             }
@@ -601,6 +788,14 @@ impl Stations {
                     (v.u, v.v) = (glow, 0.2);
                     (v.x, v.y, v.z) = (v.x + 0.004 * n.x, v.y + 0.004 * n.y, v.z + 0.004 * n.z);
                 }
+            }
+        }
+        // where it has been through a lamp glows over the hole
+        for Ring { at, way, .. } in play.holes().filter(|r| r.done) {
+            let from = out.len();
+            ball(out, at + UP * 0.14 - way * 0.02, Quat::IDENTITY, 0.03, 0.0);
+            for (v, _) in &mut out[from..] {
+                (v.u, v.v) = (0.9, 0.2);
             }
         }
         let beam = play.beam();
@@ -659,6 +854,15 @@ impl Stations {
         for p in play.jets()[1].puddles() {
             heap(&mut self.scratch, p);
         }
+        let rings: Vec<_> = play.holes().collect();
+        for r in &rings {
+            for end in [false, true] {
+                slimy_ring(&mut self.scratch, r, end);
+            }
+        }
+        let points: Vec<_> = play.lance().collect();
+        let ring = rings.iter().find(|r| r.pull.is_some());
+        lance(&mut self.scratch, &points, ring, true);
         slopes(&mut self.scratch, play.slime());
         let mesh = scene.meshes.get_mut(self.slime.1).expect("slime");
         mesh.set_round(self.scratch.drain(..));

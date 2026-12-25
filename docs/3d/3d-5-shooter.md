@@ -384,6 +384,17 @@ Auftrag Manuel: Die ganze Person soll echter aussehen.
 - **Nachweis:** `a_thick_layer_creeps_down_as_nusselt_says_and_holds_what_sinks`, `it_slides_down_the_slime_wades_through_the_pool_and_gets_out`, `slime_covers_both_slopes_and_things_float_or_sink_in_it`, Bilder mit `spiel`.
 - **Grenzen:** Körper drücken keine Mulde hinein. Wasser wäscht das Becken nicht aus, und ein Schleimstrahl füllt es nicht.
 
+### Lochwand und Gummilanze (2026-12-25)
+
+- **Aufgabe:** Eine Gummilanze durch ein Loch mit Gummiring schieben (`level::HOLED`). E nimmt die Lanze und legt sie weg, die Maus zielt, Gehen schiebt. Wer spritzt, legt sie dabei ab. Steckt sie im Loch, bleiben die Hände darauf gerichtet. War sie ganz durch, leuchtet über dem Loch eine Lampe.
+- **Drei Löcher:** Die Lanze ist 44 mm dick, die Löcher sind 30, 36 und 42,4 mm weit. Trocken geht nur das weiteste. Im engsten knickt die Lanze nach etwa 10 cm zur Seite weg. Mit Schleim (9, dann 4 bis 8) gleitet sie hindurch.
+- **Stab** (`knorke_physics::rod::Rod`): Punkte mit Zug- und Biegefeder (XPBD, 16 kleine Schritte je Tick). Er hängt durch wie ein Balken (Test: höchstens 15 % neben w·l⁴/(8EI)), wird unter Druck kürzer und dicker und knickt über Eulers Knicklast.
+- **Loch** (`rod::Hole::fit`): Presssitz nach Lamé. Der Ring wird weiter, die Lanze dünner, beide treffen sich dazwischen (30-mm-Loch und 44-mm-Lanze bei 40,9 mm, Druck 24 kPa). Aus dem Druck folgt die Reibung; dazu kommt die Arbeit, den Ring zu dehnen, auch mit Schleim. Die Wand bleibt für alle anderen Körper massiv.
+- **Schleim auf Lanze und Ring** (`Rod::smear`): Jeder Punkt der Lanze und jedes Loch trägt einen Film, höchstens 2 mm. Er kommt aus Pfützen, die sie berühren. Beim Gleiten gleichen sich beide Filme an, die Lippe streift ab, was zu viel ist, und das wird wieder eine Pfütze. So wandert Schleim auf die andere Seite der Wand und in andere Löcher. Die Menge bleibt erhalten (Test). Die Reibung im Loch folgt aus beiden Filmen.
+- **Gewählt, nicht gemessen:** Biegesteifigkeit 6 N m² (wie mit festem Kern, damit man zielen kann), Gummi 0,175 MPa, Reibung 0,9, Filmdicken.
+- **Nachweis:** `crates/knorke-physics/tests/rod.rs`, `the_lance_goes_through_a_tight_hole_only_with_slime`, Bilder mit `spiel`.
+- **Grenzen:** Der Stab schiebt keine Körper weg und drückt nicht auf die Figur zurück. Schleimtropfen im Flug treffen die Lanze nicht, erst die Pfütze. Der Film läuft auf der Lanze nicht nach unten und trocknet dort nicht. Im Bild ist er doppelt so dick. Das Schleimbecken benetzt die Lanze nicht.
+
 ### Nasse Kleidung (2026-12-25)
 
 - **Was es ist:** Wo ein Wasserstrahl die Figur trifft, wird die Kleidung nass. Nasser Stoff ist dunkler, glänzt und legt sich an den Körper. Helle, dünne Oberteile lassen dort etwas Haut durchscheinen. Das Wasser läuft nach unten, nach 75 s ist alles trocken. Trifft es den Kopf, werden die Haare nass.

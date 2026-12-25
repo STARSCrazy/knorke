@@ -3,6 +3,7 @@
 
 use knorke_math::{Aabb2, At, GridFrame, GridFrame3, Quat, Vec2, Vec3, det};
 use knorke_physics::liquid::{Liquid, LiquidHeightfield, Material, Options};
+use knorke_physics::rod::{Hole, Rod, RodMaterial};
 use knorke_physics::{
     Axis3, BodyDesc, BodyHandle, CupShape, CupWater, D3, JointDesc, JointHandle, Shape3, Spring,
     ThermalBody, World,
@@ -49,6 +50,24 @@ const THICK: Material = Material {
     friction_ratio: 0.12,
 };
 
+/// The wall with holes: its middle on the floor and its half size.
+const HOLED: (Vec3, Vec3) = (Vec3::new(6.4, 0.0, 17.2), Vec3::new(1.3, 1.0, 0.15));
+/// Rings of rubber around holes in it: where along x, how high, the radius of the hole. All are
+/// narrower than the lance.
+const RINGS: [(f32, f32, f32); 3] = [(-0.7, 1.05, 0.015), (0.0, 1.25, 0.018), (0.7, 1.0, 0.0212)];
+/// Young's modulus of the soft rubber of rings and lance in Pa.
+const RUBBER: f32 = 1.75e5;
+/// The lance for them: thick rubber around a thin core that keeps it from bending much. Chosen, so
+/// that one can aim it.
+const LANCE: RodMaterial = RodMaterial {
+    radius: 0.022,
+    mass: 0.3,
+    stiff: 6.0,
+    long: 1500.0,
+    soft: RUBBER,
+    friction: 0.9,
+};
+
 /// The plates to step on, on the floor: lets the wrecking ball go; opens the hopper.
 pub const PLATES: [Vec3; 2] = [Vec3::new(-10.5, 0.0, 12.5), Vec3::new(8.6, 0.0, 16.0)];
 /// Half the edge of a plate.
@@ -79,7 +98,7 @@ pub const LASER: Vec3 = Vec3::new(12.2, 0.45, 1.5);
 pub const HEAT: [f32; 3] = [293.0, 273.15, 480.0];
 
 /// A station and what to do there: where its sign stands, the way that looks, and the text.
-pub const SIGNS: [(Vec3, f32, &str); 13] = [
+pub const SIGNS: [(Vec3, f32, &str); 14] = [
     (
         Vec3::new(-9.2, 0.0, 11.4),
         0.5,
@@ -125,6 +144,11 @@ pub const SIGNS: [(Vec3, f32, &str); 13] = [
         Vec3::new(11.2, 0.0, 2.6),
         -0.4,
         "Laser, Feuer, Kälte\nNimm die Kiste aus dem Strahl",
+    ),
+    (
+        Vec3::new(8.6, 0.0, 17.6),
+        -0.3,
+        "Gummilanze ins Loch\nE nimmt sie, Schleim hilft",
     ),
     (
         Vec3::new(15.0, 0.0, -17.6),
@@ -791,6 +815,25 @@ impl Builder {
     }
 }
 
+/// The holes of the wall in the space of the physics, from the tight one to the wide one.
+pub(super) fn holes() -> [Hole; 3] {
+    RINGS.map(|(x, high, radius)| Hole {
+        at: phys(HOLED.0 + Vec3::new(x, high, HOLED.1.z)),
+        way: phys(Vec3::new(0.0, 0.0, -1.0)),
+        deep: 2.0 * HOLED.1.z,
+        wide: 0.035,
+        radius: [radius, 0.06],
+        soft: RUBBER,
+    })
+}
+
+/// The lance lies before the wall.
+pub(super) fn lance() -> Rod {
+    let at = HOLED.0 + Vec3::new(0.0, LANCE.radius + 0.002, 1.3);
+    let ends = [-0.6, 0.6].map(|x| phys(at + Vec3::new(x, 0.0, 0.0)));
+    Rod::new(ends, 12, LANCE)
+}
+
 /// The middle of the `i`-th cell of the slime, from its start.
 fn cell(i: usize) -> f32 {
     (i as f32 + 0.5) * DROP
@@ -863,6 +906,8 @@ pub(super) fn build(mut world: World<D3>, figure: &BodyDesc<D3>) -> Level {
     b.dominoes();
     let pool = b.pool();
     let slime = b.slime();
+    let (at, half) = HOLED;
+    b.block(Look::Stone, at + Vec3::new(0.0, half.y, 0.0), half, 0.8);
     let foot = fountain()[1] - Vec3::new(0.0, 0.4, 0.0);
     b.block(Look::Stone, foot, Vec3::new(0.12, 0.3, 0.12), 0.6);
     for at in PLATES {

@@ -90,6 +90,11 @@ impl Fluid {
         grips: 0.1,
     };
 
+    /// How much of the dry friction it leaves where it is so deep.
+    pub fn grip(&self, deep: f32) -> f32 {
+        1.0 + (self.grips - 1.0) * (deep / SLICK).clamp(0.0, 1.0)
+    }
+
     /// How far a jet so fast and wide flies until it is all drops.
     fn holds(&self, speed: f32, width: f32) -> f32 {
         let reynolds = speed * width / self.viscosity;
@@ -417,14 +422,32 @@ impl Jets {
         }
     }
 
+    /// What it is that flies and lies.
+    pub fn fluid(&self) -> Fluid {
+        self.fluid
+    }
+
     /// How much of the dry friction is left at `at` on the ground: 1 beside all puddles.
     pub fn grip(&self, at: Vec3) -> f32 {
         let grips = |p: &Puddle| {
             let over = p.off(at).is_some_and(|off| off < p.radius);
-            let deep = if over { p.deep() } else { 0.0 };
-            1.0 + (self.fluid.grips - 1.0) * (deep / SLICK).clamp(0.0, 1.0)
+            self.fluid.grip(if over { p.deep() } else { 0.0 })
         };
         self.puddles.iter().map(grips).fold(1.0, det::min)
+    }
+
+    /// Something no farther than `within` from the ground at `at` takes up to `most` cubic metres
+    /// with it; how much it got.
+    pub fn take(&mut self, at: Vec3, within: f32, most: f32) -> f32 {
+        let over = |p: &&mut Puddle| {
+            let near = (at - p.at).dot(p.normal).abs() < within;
+            near && p.off(at).is_some_and(|off| off < p.radius)
+        };
+        self.puddles.iter_mut().find(over).map_or(0.0, |p| {
+            let got = det::min(most, p.volume);
+            p.volume -= got;
+            got
+        })
     }
 
     /// `water` cubic metres hit the ground at `at` and take twice as much away with them.

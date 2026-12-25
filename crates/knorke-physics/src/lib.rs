@@ -6,6 +6,7 @@
 //! - [`liquid`] holds the voxel volume [`Liquid`] and the heightfield [`LiquidHeightfield`],
 //!   coupled to the world by [`World::step_with_liquid`].
 //! - [`jet`] shoots streams that fly far, push and leave puddles.
+//! - [`rod`] bends, buckles and goes into tight holes.
 //! - [`cup`] holds open cups: a [`Shape3`] variant, the liquid they carry and its load.
 //!
 //! One solver serves both dimensions ([`Dim`]); only shapes and contact generation differ
@@ -56,6 +57,7 @@ mod joint;
 pub mod liquid;
 mod pose;
 mod query;
+pub mod rod;
 mod shape;
 mod shape2;
 mod shape3;
