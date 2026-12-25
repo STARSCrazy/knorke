@@ -57,7 +57,7 @@ fn swinging_and_clothes_do_not_allocate() {
     let behind: Vec<Vec3> = (corners.iter())
         .map(|&p| p - Vec3::new(0.0, 0.0, 0.02))
         .collect();
-    let tight = Tight::new(&behind, &bindings);
+    let tight = Tight::new(&behind, &bindings, Tight::FINE);
     let mut below = [Cloth::default()];
     let form = Form {
         name: "jawOpen".into(),

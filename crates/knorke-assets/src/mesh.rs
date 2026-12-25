@@ -60,6 +60,8 @@ pub struct MeshPart {
     pub positions: Vec<[f32; 3]>,
     /// Unit normals per vertex, if the file has them.
     pub normals: Option<Vec<[f32; 3]>>,
+    /// Which way strands of hair run at each vertex, from root to tip, if the file says it.
+    pub strands: Option<Vec<[f32; 3]>>,
     /// Triangle list, counter-clockwise front faces (mirroring transforms are corrected).
     pub indices: Vec<u32>,
     /// Vertex colours or texture.
@@ -167,6 +169,7 @@ fn weighted(at: &Json) -> bool {
 /// | `POSITION` | `VEC3` f32 (required) |
 /// | Indices | u8, u16 or u32; without indices the vertices are taken in order |
 /// | `NORMAL` | `VEC3` f32, optional |
+/// | `_STRAND` | `VEC3` f32, optional: unit vector along the hair → [`MeshPart::strands`] |
 /// | `COLOR_0` | `VEC3`/`VEC4`, f32 or normalized u8/u16 → [`Surface::Colors`] |
 /// | `TEXCOORD_0` + `baseColorTexture` | `VEC2` f32 or normalized u8/u16, one PNG in the BIN chunk → [`Surface::Texture`] |
 /// | `normalTexture` | with a `baseColorTexture` and `TEXCOORD_0` only, one PNG, `scale` → [`MeshPart::relief`]; otherwise ignored |
@@ -589,6 +592,7 @@ impl<'a> Doc<'a> {
             name,
             positions: Vec::new(),
             normals: None,
+            strands: None,
             indices: Vec::new(),
             surface: Surface::Plain,
             base_color: [1.0; 4],
@@ -634,6 +638,10 @@ impl<'a> Doc<'a> {
                 .get("NORMAL")
                 .map(|a| self.vec3(a, &at, false))
                 .transpose()?;
+            let mut strands = attrs
+                .get("_STRAND")
+                .map(|a| self.vec3(a, &at, false))
+                .transpose()?;
             if let Some(bones) = skinned {
                 // Into the rest pose in model space; the node's own transform does not count.
                 let skin = bones.weigh(
@@ -641,7 +649,7 @@ impl<'a> Doc<'a> {
                     attrs,
                     &at,
                     &mut positions,
-                    normals.as_deref_mut(),
+                    [normals.as_deref_mut(), strands.as_deref_mut()],
                     &mut shapes,
                 )?;
                 let all = part.skin.get_or_insert_default();
@@ -685,15 +693,20 @@ impl<'a> Doc<'a> {
             }
             part.indices.extend(local_indices.iter().map(|i| i + base));
             part.positions.extend(positions);
-            match (p, normals, &mut part.normals) {
-                (0, n, slot) => *slot = n,
-                (_, Some(n), Some(all)) => all.extend(n),
-                (_, None, None) => {}
-                _ => {
-                    return Err(fail(
-                        "accessor",
-                        format!("{at}: NORMAL on some primitives only"),
-                    ));
+            for (key, own, all) in [
+                ("NORMAL", normals, &mut part.normals),
+                ("_STRAND", strands, &mut part.strands),
+            ] {
+                match (p, own, all) {
+                    (0, n, slot) => *slot = n,
+                    (_, Some(n), Some(all)) => all.extend(n),
+                    (_, None, None) => {}
+                    _ => {
+                        return Err(fail(
+                            "accessor",
+                            format!("{at}: {key} on some primitives only"),
+                        ));
+                    }
                 }
             }
             let surface = self.surface(attrs, mat, &at, count, images)?;
@@ -1157,8 +1170,8 @@ fn transform(part: &mut MeshPart, m: &Mat) {
     ];
     let det: f32 = (0..3).map(|i| col(0)[i] * cof[0][i]).sum();
     let sign = if det < 0.0 { -1.0 } else { 1.0 };
-    if let Some(normals) = &mut part.normals {
-        for n in normals {
+    for ways in [&mut part.normals, &mut part.strands].into_iter().flatten() {
+        for n in ways {
             let v =
                 [0, 1, 2].map(|r| sign * (cof[0][r] * n[0] + cof[1][r] * n[1] + cof[2][r] * n[2]));
             let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
@@ -1303,7 +1316,7 @@ pub(crate) mod tests {
                 "extras":{{"knorke.anim":"ripple","amplitude":0.5,"frequency":2}}}}],
             "meshes":[
               {{"primitives":[{{"attributes":{{"POSITION":{pos},"COLOR_0":{col}}},"indices":{idx}}}]}},
-              {{"primitives":[{{"attributes":{{"POSITION":{pos2},"NORMAL":{nrm},"TEXCOORD_0":{uv}}},"material":0}}]}}],
+              {{"primitives":[{{"attributes":{{"POSITION":{pos2},"NORMAL":{nrm},"_STRAND":{nrm},"TEXCOORD_0":{uv}}},"material":0}}]}}],
             "materials":[{{"pbrMetallicRoughness":{{"baseColorFactor":[1,0.5,0.25,1],
                "baseColorTexture":{{"index":0}},"metallicRoughnessTexture":{{"index":0}}}}}}],
             "textures":[{{"source":0}}],
@@ -1360,6 +1373,7 @@ pub(crate) mod tests {
         assert!(close(w.positions[2], [9.0, 0.0, 0.0]), "{:?}", w.positions);
         assert_eq!(w.indices, vec![0, 1, 2]);
         assert!(close(w.normals.as_ref().unwrap()[0], [0.0, 0.0, 1.0]));
+        assert_eq!((&w.strands, &k.strands), (&w.normals, &None));
         assert_eq!(w.base_color, [1.0, 0.5, 0.25, 1.0]);
         assert_eq!(
             w.anim,

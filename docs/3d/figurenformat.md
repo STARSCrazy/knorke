@@ -8,7 +8,7 @@ Status: `knorke-figur/1`, mit dem Projekt Figure abgestimmt (2026-12-22). Gelese
 figur.glb            Teile Koerper, Augen, Mund; Gesichtsformen; Grundkleidung als Farbe auf der Haut
 figur.json           Stoßkörper, Kennung
 kleidung/<name>.glb  ein Kleidungsstück, dazu <name>.json
-haare/<name>.glb     eine Frisur, dazu <name>.json
+haare/<name>.glb     eine Frisur, dazu <name>.json und, wenn sie einzelne Haare hat, <name>.haar
 bewegungen.glb       gemeinsam für alle Figuren (Knorke liest sie nicht, siehe Bewegungen)
 ```
 
@@ -23,7 +23,7 @@ Seit 2026-12-24. Knorke liest das aus Namen und Texturen, eigene Felder gibt es 
 
 - **Augen** (Teil `Augen`): Jeder Augapfel nutzt die ganze Textur, die Iris liegt in der Mitte (u = v = 0,5) mit Radius 0,24 der Breite. Hornhaut, Lichtpunkt und Schatten der Lider rechnet Knorke; nichts davon in die Textur malen.
 - **Haut** (Teil `Koerper`): Glanz und Ölfilm kommen von Knorke. Lippen glänzen, wo die Textur deutlich röter als grün ist (linear etwa 2,6- bis 3,6-mal).
-- **Haare** (Teil `Haare`): v läuft an der Strähne entlang, bei allen Karten. Daraus kommt die Richtung des Glanzes. Die Punkte brauchen Normalen und UV.
+- **Haare** (Teil `Haare`): v läuft an der Strähne entlang, bei allen Karten. Daraus kommt die Richtung des Glanzes, außer die Datei gibt sie je Punkt als `_STRAND` an (Einheitsvektor längs der Strähne, Vorzeichen beliebig; seit 2026-12-25). Die Punkte brauchen Normalen und UV. Ein Teil ohne `_STRAND` neben einem mit `_STRAND` ist der Haaransatz: Er übernimmt die Richtung vom nächsten Punkt der Frisur und bekommt keine Einzelhaare.
 - **Ränder:** Alpha von Haaren, Wimpern und Brauen mit weichem Verlauf liefern, nicht nur 0 und 255.
 - **Brauen** (Teile, die mit `Brauen` beginnen): Knorke färbt sie beim Anziehen dunkel in der Haarfarbe: 60 % Haarfarbe mal 0,45 und 40 % eigene Farbe, linear gemischt.
 
@@ -86,7 +86,24 @@ Abgestimmt mit Figure (2026-12-22), Wunsch von Manuel: Kleidung passt dicken, sc
 | `fabric` | nur `lose`, jedes Feld darf fehlen; Vorgaben wie im Beispiel. `soft` 0 Brett … 1 Seide; `damping` wie schnell es zur Ruhe kommt; `air` Wind; `friction` Haftung am Körper; `thickness` Abstand in Metern |
 | `heel`, `sole`, `heavy` | nur Slot `fuesse`, fehlt = 0, siehe [Schuhe und Gang](#schuhe-und-gang) |
 | `support` | wie fest das Stück die Brust hält, 0 gar nicht bis 1 Sport-BH; fehlt = 0. Es gilt der größte Wert aller Stücke und des gewählten BHs. abgestimmt mit Figure (2026-12-23) |
+| `hairs` | nur Slot `haare`, darf fehlen: `file` (die `.haar` daneben), `part` (Teil der GLB, auf dem sie liegen), `color` (sRGB, `#rrggbb`), siehe [Einzelhaare](#einzelhaare-haar) |
 | `chains` | Gelenkreihen, die schwingen, von der Wurzel zur Spitze. Nachbarn stehen nebeneinander |
+
+## Einzelhaare (`.haar`)
+
+Abgestimmt mit Figure (2026-12-25), Version 1, little-endian, gelesen von `knorke_figure::haar`. H Haare zu P Punkten, von der Wurzel zur Spitze; die Haare stehen in zufälliger Reihenfolge, damit jeder Anfang der Liste eine dünnere ganze Frisur ist.
+
+| Feld | Typ | Bedeutung |
+|---|---|---|
+| Kopf, 32 Byte | `u32` × 8 | `KHAR`, Version 1, H, P, Dreiecke des Teils, FNV-1a über dessen Indizes (je als `u32`), zweimal 0 |
+| `tri` | `u32[H·P]` | Dreieck, in Index-Reihenfolge des Teils |
+| `share` | `i16[H·P][2]` | Anteil der zweiten und dritten Ecke, in 1/8192; auch unter 0 und über 1 |
+| `lift` | `i16[H·P]` | Mikrometer entlang der Normale |
+| `shade` | `u16[H·P]` | Helligkeit gegenüber `color`, linear, in 1/8192 |
+| `width` | `f32[H]` | halbe Dicke an der Wurzel in Metern |
+| `luck` | `f32[H]` | Zufall 0 bis 1 für den Glanz; Knorke überliest ihn |
+
+Passt Prüfsumme oder Länge nicht, wird das Stück abgelehnt. Ohne `.haar` legt Knorke selbst Haare entlang `_STRAND`.
 
 ## Bewegungen
 

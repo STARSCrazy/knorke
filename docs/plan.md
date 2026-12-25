@@ -757,8 +757,9 @@ Zwei Modelle, beide brauchen dieselben Grundlagen:
 | Luftblasen, Atem, Kamera durch die Wasserlinie, Kraft der Wellen nach Messungen | erledigt 2026-12-24 (Auftrag Manuel) | [3D-5 Badestrand](3d/3d-5-shooter.md#badestrand-2026-12-24) |
 | Kraulen, Stoß der Wellenfront | offen (2026-12-24) | Grenzen des Schwimmens |
 | Einzelhaare nah an der Kamera, sonst Haarflächen | erledigt 2026-12-25 (Auftrag Manuel) | Knorke legt sie selbst über jede Frisur ([3D-3 C25](3d/3d-3-gpu-licht.md#c25-einzelhaare)) |
-| Einzelhaare aus einer Datei des Figureneditors | geplant (Auftrag Manuel 2026-12-24; wartet auf Format und Probedatei) | Aufnahme über `Hairs::new` steht bereit, es fehlt der Leser |
-| Haarrichtung aus der Modell-Datei | offen (Hinweis vom Figureneditor, 2026-12-24) | Der Export liefert je Punkt `_STRAND` (Einheitsvektor längs der Strähne, Modellraum in Ruhe, Vorzeichen beliebig). Bei fünf Frisuren laufen die Strähnen nicht längs v, beim welligen Bob liegt `strands_of` laut Editor im Median 71 Grad daneben. Vorschlag: `_STRAND` nehmen, wenn vorhanden, sonst wie bisher |
+| Einzelhaare aus einer Datei des Figureneditors | erledigt 2026-12-25 (Auftrag Manuel) | `.haar`, Version 1; sechs Frisuren, vier davon mit Datei ([Figurenformat](3d/figurenformat.md#einzelhaare-haar)) |
+| Haarrichtung aus der Modell-Datei | erledigt 2026-12-25 | `_STRAND` steht in `MeshPart::strands`; Vorzeichen beliebig ([Figurenformat](3d/figurenformat.md)) |
+| Haare liegen auf Haut und engen Kleidern | erledigt 2026-12-25 | Langes Haar ging bei gehobenen Armen durch das Shirt. `Swing::step_over` nimmt jetzt auch eine grobe Hülle des Körpers (alle 3 cm ein Punkt, so weit das Haar reicht) und prüft die Mitte jedes Haarstücks; rund 1,5 ms je Bild in `figure_pictures` (i7-12700F, 2026-12-25, drei Läufe im Wechsel: 5,6–6,0 ms vorher, 7,3 ms nachher) |
 | Weicher Schatten der Taschenlampe | offen (2026-12-24) | Neun Messpunkte reichen für Haare nicht. Möglich: auf runden Netzen mitteln wie `RoundSunShadow`. |
 | Feine Oberflächen für Haut und Stoff | offen (Vorschlag 2026-12-23) | Normal-Maps, danach Haut, durch die Licht scheint; siehe 17.20 A16 |
 | Anatomisches Lehrmodell in eigener, neutraler Ansicht | offen (Wunsch Manuel 2026-12-22) | nach der bekleideten Figur; Ebenen einzeln schaltbar; wartet auf die Datei aus dem Projekt Figure |

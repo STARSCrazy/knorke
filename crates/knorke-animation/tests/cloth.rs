@@ -530,7 +530,7 @@ fn a_cloth_stays_over_what_is_tight() {
         })
     };
     let shirt = sheet(0.0, 0.3);
-    let shirt = Tight::new(&shirt, &vec![Binding::rigid(0); shirt.len()]);
+    let shirt = Tight::new(&shirt, &vec![Binding::rigid(0); shirt.len()], Tight::FINE);
     let out = |p: Vec3| if p.y > 0.999 { 0.0 } else { f32::INFINITY };
     let outer = dress(&sheet(0.03, 0.0), out, vec![]);
     let lowest = |with: bool| {
@@ -560,7 +560,7 @@ fn wall(z: f32, up: f32) -> Tight {
     let sheet = grid(80, 80, |u, v| {
         Vec3::new(up * (0.0125 * u as f32 - 0.5), 0.5 - 0.0125 * v as f32, z)
     });
-    Tight::new(&sheet, &vec![Binding::rigid(0); sheet.len()])
+    Tight::new(&sheet, &vec![Binding::rigid(0); sheet.len()], Tight::FINE)
 }
 
 /// A coarse curtain before it: threads of 5 cm.
@@ -581,7 +581,7 @@ fn a_fine_ball_does_not_come_through_a_coarse_cloth() {
         let (y, r) = det::sin_cos((0.5 - v as f32 / 12.0) * core::f32::consts::PI);
         Vec3::new(s * r, y, c * r) * radius
     });
-    let ball = Tight::new(&ball, &vec![Binding::rigid(0); ball.len()]);
+    let ball = Tight::new(&ball, &vec![Binding::rigid(0); ball.len()], Tight::FINE);
     let g = coarse(0.02);
     let deepest = |with: bool| {
         let (mut tight, mut cloth) = (Cloth::default(), Cloth::default());
@@ -700,7 +700,7 @@ fn hair_falls_over_a_cloak() {
     let sheet = grid(24, 40, |u, v| {
         Vec3::new(0.025 * u as f32, 1.0 - 0.025 * v as f32, 0.0)
     });
-    let sheet = Tight::new(&sheet, &vec![Binding::rigid(0); sheet.len()]);
+    let sheet = Tight::new(&sheet, &vec![Binding::rigid(0); sheet.len()], Tight::FINE);
     let mut cloak = Cloth::default();
     cloak.lie(&sheet, &[Xform::IDENTITY]);
     let lowest = |cloths: &[Cloth]| {
@@ -709,7 +709,14 @@ fn hair_falls_over_a_cloak() {
         for _ in 0..240 {
             head.rest_pose(&mut pose);
             let wind = air(Vec3::new(0.0, 0.0, -5.0));
-            swing.step_over(&head, &mut pose, Xform::IDENTITY, FRAME, &wind, cloths);
+            swing.step_over(
+                &head,
+                &mut pose,
+                Xform::IDENTITY,
+                FRAME,
+                &wind,
+                cloths.iter(),
+            );
             let mut at = Xform::IDENTITY;
             for x in &pose {
                 at = at.then(*x);
@@ -720,6 +727,45 @@ fn hair_falls_over_a_cloak() {
     };
     let (with, without) = (lowest(core::slice::from_ref(&cloak)), lowest(&[]));
     assert!(with > 0.0 && without < -0.03, "{with} {without}");
+}
+
+#[test]
+fn what_is_round_does_not_come_through_between_the_joints_of_hair() {
+    // a plait of one long piece hangs over a ridge halfway down it
+    let joints = (0..3).map(|k| Joint {
+        parent: (k as u16).checked_sub(1),
+        rest: Xform::at(match k {
+            0 => Vec3::new(0.3, 1.0, 0.02),
+            _ => Vec3::new(0.0, -0.2, 0.0),
+        }),
+    });
+    let head = Skeleton::new(joints.collect()).unwrap();
+    let chain = Chain {
+        joints: vec![0, 1, 2],
+        link: None,
+        stiffness: 1.0,
+        damping: 5.0,
+        air: 0.0,
+    };
+    let ridge = grid(24, 40, |u, v| {
+        let y = 1.0 - 0.0125 * v as f32;
+        let up = det::max(1.0 - (y - 0.7).abs() / 0.06, 0.0);
+        Vec3::new(0.025 * u as f32, y, 0.05 * up)
+    });
+    let ridge = Tight::new(&ridge, &vec![Binding::rigid(0); ridge.len()], Tight::FINE);
+    let mut body = Cloth::default();
+    body.lie(&ridge, &[Xform::IDENTITY]);
+    let mut swing = Swing::new(&head, vec![chain], vec![], 0.01).unwrap();
+    let mut pose = Vec::new();
+    for _ in 0..240 {
+        head.rest_pose(&mut pose);
+        let below = core::iter::once(&body);
+        swing.step_over(&head, &mut pose, Xform::IDENTITY, FRAME, &air(STILL), below);
+    }
+    let one = pose[0].then(pose[1]);
+    let two = one.then(pose[2]);
+    let middle = (one.translation + two.translation) * 0.5;
+    assert!(middle.z > 0.03, "{middle:?}");
 }
 
 #[test]

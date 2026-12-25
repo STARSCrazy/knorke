@@ -57,7 +57,7 @@ impl Default for Sheet {
         Self {
             skeleton,
             garment: garment.expect("held along one side"),
-            skin: Tight::new(&skin, &rigid(&skin)),
+            skin: Tight::new(&skin, &rigid(&skin), Tight::FINE),
             below: [Cloth::default()],
             cloth: Cloth::default(),
             frame: 0,

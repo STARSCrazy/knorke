@@ -172,10 +172,16 @@ fn main() -> Result<(), String> {
     let parts = parts.and_then(|n| n.parse::<usize>().ok());
     let (mesh, notes) = if let Some(n) = parts {
         names.remove(0);
+        let hair = names.iter().position(|n| n.starts_with("haare/"));
+        let hair = hair.map(|i| names.remove(i));
         let pieces = wardrobe::outfits(&assets);
-        let pieces = pieces.get(n.wrapping_sub(1)).copied();
-        let (mesh, notes) =
-            wardrobe::clothed(&assets, pieces.ok_or("no such outfit")?).map_err(told)?;
+        let pieces = pieces.get(n.wrapping_sub(1)).ok_or("no such outfit")?;
+        let pieces = pieces.iter().map(|&p| match &hair {
+            Some(hair) if p.starts_with("haare/") => hair,
+            _ => p,
+        });
+        let pieces: Vec<&str> = pieces.collect();
+        let (mesh, notes) = wardrobe::clothed(&assets, &pieces).map_err(told)?;
         (mesh, Some(notes))
     } else {
         // without a guard the standard puppet

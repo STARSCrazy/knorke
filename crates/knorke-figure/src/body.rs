@@ -9,7 +9,6 @@ use knorke_animation::{
     Tumble, Wobble, Xform,
 };
 use knorke_math::{Vec3, det};
-use knorke_scene3d::textures::Finish;
 use knorke_scene3d::{
     Comb, DrawItem, DrawList, HairShow, Hairs, JointMotion, Mesh, MeshDraw, Scene3d, Skin, Texture,
     Vertex, Wet,
@@ -108,6 +107,8 @@ pub struct Actor {
     flinch: Flinch,
     /// What is tight, then one per part, unused for a body.
     cloths: Vec<Cloth>,
+    /// What the hair lies on besides loose clothes.
+    below_hair: Cloth,
     /// The ball of [`Moment::poke`].
     pub poke: Option<Ball>,
     /// How wet it is ([`Traces::wet`](crate::trace::Traces::wet)).
@@ -205,6 +206,8 @@ pub struct Figure {
     support: f32,
     /// Skin and tight clothes, for loose ones to lie on.
     tight: Tight,
+    /// The same for hair, coarser and only as far down as it hangs.
+    below_hair: Tight,
     look: Option<Look>,
     limbs: Option<Limbs>,
     poser: Poser,
@@ -354,9 +357,9 @@ impl Figure {
             looped: false,
             tracks: Vec::new(),
         };
-        // what loose clothes lie on; hair moves by itself
+        // what loose clothes and hair lie on; hair moves by itself
         let mut tight = (Vec::new(), Vec::new());
-        if model.parts.iter().any(|p| p.loose.is_some()) {
+        if !model.chains.is_empty() || model.parts.iter().any(|p| p.loose.is_some()) {
             let swings = |j: &u16| model.chains.iter().any(|c| c.joints.contains(j));
             for p in model.parts.iter().filter(|p| p.loose.is_none()) {
                 if !p.bindings.iter().any(|b| b.joints.iter().any(swings)) {
@@ -365,7 +368,29 @@ impl Figure {
                 }
             }
         }
-        let tight = Tight::new(&tight.0, &tight.1);
+        // hair only meets what it reaches, and lies on it softly
+        let low = |c: &knorke_animation::Chain| {
+            let ends = c.joints.iter().rev().take(2);
+            let mut ends = ends.map(|&j| pose[usize::from(j)].translation.y);
+            let (last, before) = (ends.next()?, ends.next()?);
+            Some(last + (last - before))
+        };
+        let low = model.chains.iter().filter_map(low).fold(f32::MAX, det::min) - 0.1;
+        let reached = tight
+            .0
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .zip(tight.1.as_chunks::<3>().0);
+        let reached = reached.filter(|(t, _)| !model.chains.is_empty() && t[0].y > low);
+        let (at, on): (Vec<[Vec3; 3]>, Vec<[knorke_animation::Binding; 3]>) =
+            reached.map(|(&t, &b)| (t, b)).unzip();
+        let below_hair = Tight::new(at.as_flattened(), on.as_flattened(), 0.03);
+        let tight = if model.parts.iter().any(|p| p.loose.is_some()) {
+            Tight::new(&tight.0, &tight.1, Tight::FINE)
+        } else {
+            Tight::new(&[], &[], Tight::FINE)
+        };
         let swing = if model.chains.is_empty() {
             None
         } else {
@@ -410,13 +435,22 @@ impl Figure {
                         body = body.with_strands(p.strands);
                     }
                 }
-                if p.surface.is_some_and(|s| s.finish == Finish::Hair) {
-                    let single = Hairs::combed(&body, &p.texture, Comb::default(), Seed(1));
-                    if !single.looks().is_empty() {
-                        let colour = scene.textures.add(dye(&single, &body, &p.texture));
-                        scene.textures.set_surface(colour, p.surface);
-                        hairs = Some((scene.hairs.insert(single), colour));
+                let single = match p.hairs {
+                    Some((hairs, c)) => {
+                        let colour = Texture::from_rgba(1, 1, &[c.r, c.g, c.b, 255]);
+                        Some((hairs, colour.expect("one texel")))
                     }
+                    None if p.long => {
+                        let hairs = Hairs::combed(&body, &p.texture, Comb::default(), Seed(1));
+                        let colour = dye(&hairs, &body, &p.texture);
+                        Some((hairs, colour))
+                    }
+                    None => None,
+                };
+                if let Some((single, colour)) = single.filter(|s| !s.0.widths().is_empty()) {
+                    let colour = scene.textures.add(colour);
+                    scene.textures.set_surface(colour, p.surface);
+                    hairs = Some((scene.hairs.insert(single), colour));
                 }
                 shapes.push((Shape::Body(scene.meshes.insert(body)), None));
             }
@@ -441,6 +475,7 @@ impl Figure {
             wobble: Wobble::new(model.softs),
             support: model.support,
             tight,
+            below_hair,
             look: model.look,
             parts,
             muzzle: model.muzzle.map(|j| (j, pose[usize::from(j)].translation)),
@@ -489,6 +524,7 @@ impl Figure {
             tumble: Tumble::default(),
             flinch: Flinch::default(),
             cloths: vec![Cloth::default(); self.parts.len() + 1],
+            below_hair: Cloth::default(),
             poke: None,
             wet: Wet::default(),
         }
@@ -593,8 +629,10 @@ impl Figure {
         }
         // the hair last: it falls over the clothes
         if let Some(swing) = &mut actor.swing {
+            actor.below_hair.lie(&self.below_hair, &self.pose);
+            let below = actor.cloths[1..].iter().rev().chain([&actor.below_hair]);
             let (skeleton, pose) = (&self.skeleton, &mut self.scratch);
-            swing.step_over(skeleton, pose, place, seconds, &around, &actor.cloths[1..]);
+            swing.step_over(skeleton, pose, place, seconds, &around, below);
             palette(pose);
             core::mem::swap(&mut self.pose, &mut self.scratch);
         }

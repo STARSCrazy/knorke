@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use knorke_assets::{Folder, Mesh, MeshPart, Relief, Surface};
 use knorke_math::{LUMA_709, LinearRgba, Srgba8, Vec2, Vec3, Vec3Ext, det};
+use knorke_scene3d::Hairs;
 use knorke_scene3d::textures::{Finish, Surface as Finished};
 use knorke_types::Diagnostic;
 use serde::Deserialize;
@@ -12,7 +13,7 @@ use serde::de::DeserializeOwned;
 
 use crate::dress::{self, Notes};
 use crate::gait::Shoes;
-use crate::{FIGURE, wrong};
+use crate::{FIGURE, haar, wrong};
 
 const BODY: &str = "figur/figur";
 /// How far tight clothes stand off what is below them at most: wide trouser legs.
@@ -36,31 +37,31 @@ const OUTFITS: [&[&str]; 6] = [
         "kleidung/t_shirt",
         "kleidung/cargohose",
         "kleidung/turnschuhe_weiss",
-        "haare/schulterlange_wellen",
+        "haare/glatter_bob",
     ],
     &[
         "kleidung/zopfpullover",
         "kleidung/cargohose",
         "kleidung/stiletto_stiefeletten",
-        "haare/schulterlange_wellen",
+        "haare/lang_und_glatt",
     ],
     &[
         "kleidung/t_shirt",
         "kleidung/enge_hose",
         "kleidung/bikerstiefel",
-        "haare/schulterlange_wellen",
+        "haare/pferdeschwanz_seitlich",
     ],
     &[
         "kleidung/t_shirt#warnweste",
         "kleidung/cargohose#reflexstreifen",
         "kleidung/turnschuhe_weiss",
-        "haare/schulterlange_wellen",
+        "haare/kurz_mit_pony",
     ],
     &[
         "kleidung/t_shirt#leuchtlinien",
         "kleidung/enge_hose#glanz",
         "kleidung/bikerstiefel",
-        "haare/schulterlange_wellen",
+        "haare/welliger_bob",
     ],
 ];
 
@@ -230,6 +231,17 @@ struct Piece {
     shoes: Shoes,
     #[serde(default)]
     support: f32,
+    hairs: Option<Single>,
+}
+
+/// Single hairs beside the piece.
+#[derive(Deserialize)]
+struct Single {
+    file: String,
+    /// Which of its parts they lie on.
+    part: String,
+    /// `#rrggbb`
+    color: String,
 }
 
 #[derive(Deserialize)]
@@ -248,6 +260,26 @@ fn expect(id: &str, format: &str, known: &str) -> Result<(), String> {
     let same = format == known;
     same.then_some(())
         .ok_or_else(|| format!("{id}: format `{format}`, expected `{known}`"))
+}
+
+/// What the piece `id` says of its single hairs, for the triangles they lie on.
+fn single_hairs(
+    assets: &Folder,
+    id: &str,
+    single: &Single,
+    indices: &[u32],
+) -> Result<(Hairs, Srgba8), String> {
+    let beside = id.rsplit_once('/').map_or("", |(folder, _)| folder);
+    let file = single.file.strip_suffix(".haar");
+    let file = file.ok_or_else(|| format!("{id}: `{}` is no .haar file", single.file))?;
+    let bytes = assets.bytes(&format!("{beside}/{file}"), "haar");
+    let hairs = haar::read(&bytes.map_err(|d| d.message)?, indices);
+    let colour = single.color.strip_prefix('#');
+    let colour = colour.and_then(|c| u32::from_str_radix(c, 16).ok());
+    Ok((
+        hairs.map_err(|e| format!("{id}: {e}"))?,
+        Srgba8::from_rgb_u32(colour.ok_or_else(|| format!("{id}: colour `{}`", single.color))?),
+    ))
 }
 
 /// The outfits the asset folder has every piece of; none without a figure in parts.
@@ -408,6 +440,10 @@ fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
                     *joint = joints[usize::from(*joint)];
                 }
             }
+            if let Some(single) = piece.hairs.as_ref().filter(|h| h.part == part.name) {
+                let hairs = single_hairs(assets, &id, single, &part.indices)?;
+                out.hairs = Some((whole.parts.len(), hairs.0, hairs.1));
+            }
             // `dress` and `model` know cloth and hair by these names
             let loose = piece.parts.get(&part.name).filter(|p| p.kind == "lose");
             let known = match piece.slot.as_str() {
@@ -543,6 +579,7 @@ mod tests {
             name: name.into(),
             positions: Vec::new(),
             normals: None,
+            strands: None,
             indices: Vec::new(),
             surface: Surface::Texture {
                 uv: Vec::new(),
@@ -587,6 +624,7 @@ mod tests {
                 [-0.5, 0.0, 0.0],
             ],
             normals: None,
+            strands: None,
             indices: vec![0, 1, 2, 0, 2, 3],
             surface: Surface::Texture {
                 uv: vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],

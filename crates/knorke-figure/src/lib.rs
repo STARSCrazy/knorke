@@ -22,6 +22,8 @@ pub mod dress;
 #[cfg(feature = "body")]
 pub mod gait;
 #[cfg(feature = "body")]
+mod haar;
+#[cfg(feature = "body")]
 pub mod model;
 #[cfg(feature = "body")]
 pub mod motions;

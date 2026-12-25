@@ -11,7 +11,7 @@ struct MeshVertex
     float4 b; // v, normal xyz
 };
 
-// Triangle; shares of its edges; metres outwards and along its first edge (16 bits each); width and light in place.
+// Triangle; shares of its edges, -4 to 4; metres outwards and the root of its light; width (16 bits each).
 STORAGE_BUFFER(uint4, Docks, t0, space0);
 STORAGE_BUFFER(MeshVertex, Cards, t1, space0);
 RWByteAddressBuffer Points : register(u0, space1);
@@ -28,9 +28,11 @@ void main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     MeshVertex a = STORAGE_LOAD(MeshVertex, Cards, 3 * d.x);
     MeshVertex b = STORAGE_LOAD(MeshVertex, Cards, 3 * d.x + 1);
     MeshVertex c = STORAGE_LOAD(MeshVertex, Cards, 3 * d.x + 2);
-    float2 share = float2(d.y & 0xffffu, d.y >> 16) / 65535.0;
+    float2 share = float2(d.y & 0xffffu, d.y >> 16) / 65535.0 * 8.0 - 4.0;
     // `HairPoint::REACH` either way
-    float2 off = (float2(d.z & 0xffffu, d.z >> 16) / 65535.0 * 2.0 - 1.0) * 0.125;
+    float off = (float(d.z & 0xffffu) / 65535.0 * 2.0 - 1.0) * 0.125;
+    uint2 look = uint2(d.w & 0xffffu, d.z >> 16) * 63u + 32767u;
+    look /= 65535u;
     float3 na = a.b.yzw, nb = b.b.yzw, nc = c.b.yzw;
     TakeStrand(na);
     TakeStrand(nb);
@@ -38,6 +40,6 @@ void main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     float3 n = normalize(na * (1.0 - share.x - share.y) + nb * share.x + nc * share.y);
     float3 e = b.a.xyz - a.a.xyz;
     float3 p = a.a.xyz + e * share.x + (c.a.xyz - a.a.xyz) * share.y;
-    p += n * off.x + e * (off.y / max(length(e), 1e-6));
-    Points.Store4(16 * i, uint4(asuint(p), PackNormal(n) | d.w));
+    p += n * off;
+    Points.Store4(16 * i, uint4(asuint(p), PackNormal(n) | look.x << 20 | look.y << 26));
 }

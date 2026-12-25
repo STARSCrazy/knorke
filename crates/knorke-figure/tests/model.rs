@@ -33,6 +33,7 @@ fn mesh() -> Mesh {
             name: "body".into(),
             positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 2.0, 0.0]],
             normals: None,
+            strands: None,
             indices: vec![0, 1, 2],
             surface: Surface::Texture {
                 uv: vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]],

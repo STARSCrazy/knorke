@@ -1,5 +1,5 @@
 // A point of a hair in the scene, four words (renderer/hair.rs): x, y, z, then the normal of the hairstyle there
-// (octahedral, 10 bits each), the hair's width (6 bits up to half a millimetre) and its light (6 bits, up to 2).
+// (octahedral, 10 bits each), the hair's width (6 bits up to half a millimetre) and the root of its light (6 bits, light up to 4).
 #ifndef KNORKE_SCENE3D_HAIR_HLSLI
 #define KNORKE_SCENE3D_HAIR_HLSLI
 

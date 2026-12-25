@@ -13,7 +13,7 @@ use knorke_animation::{
 use knorke_assets::{Mesh, MeshShape, Relief, Rig, RigClip, RigJoint, RigKey, RigTrack, Surface};
 use knorke_math::{LinearRgba, Srgba8, Vec3, Vec3Ext, det};
 use knorke_scene3d::textures::{Finish, Surface as Finished};
-use knorke_scene3d::{Texture, Vertex};
+use knorke_scene3d::{Hairs, Texture, Vertex};
 use knorke_types::{Diagnostic, splitmix64, unit_f32};
 use std::f32::consts::TAU;
 
@@ -67,6 +67,11 @@ pub struct ModelPart {
     pub normals: Vec<Vec3>,
     /// The way strands of hair run at each vertex ([`Mesh::with_strands`](knorke_scene3d::Mesh::with_strands)); empty: none.
     pub strands: Vec<Vec3>,
+    /// Its single hairs, laid for its triangles, and their colour. `None`: hair whose file tells
+    /// its strands gets some of its own.
+    pub hairs: Option<(Hairs, Srgba8)>,
+    /// Single hairs may be laid along `strands`; not on the stubble under a hairstyle.
+    pub long: bool,
     /// The joints each vertex hangs on.
     pub bindings: Vec<Binding>,
     /// Its colours.
@@ -255,6 +260,11 @@ fn read(mesh: &Mesh) -> Result<Model, String> {
         }
     }
     let mut parts = Vec::with_capacity(mesh.parts.len());
+    // the hair that says how its strands run
+    let told = mesh
+        .parts
+        .iter()
+        .find_map(|p| Some((p, p.strands.as_ref()?)));
     for part in &mesh.parts {
         let is = |names: &[&str]| names.iter().any(|n| part.name.eq_ignore_ascii_case(n));
         let hair = is(&["hair", "haare"]);
@@ -357,10 +367,30 @@ fn read(mesh: &Mesh) -> Result<Model, String> {
             .unzip::<_, _, Vec<_>, _>();
         let strands = match (&part.normals, uv) {
             (Some(normals), Some(uv)) if hair => {
-                let runs = strands_of(&part.positions, normals, uv, &part.indices);
+                let runs = match (&part.strands, told) {
+                    (Some(own), _) => own.iter().map(|&s| s.into()).collect(),
+                    // the stubble under it shows between its cards: as the nearest of them
+                    (None, Some((long, runs))) => (part.positions.iter())
+                        .map(|&p| {
+                            let far = |q: &[f32; 3]| (Vec3::from(*q) - p.into()).length_squared();
+                            let near = long.positions.iter().zip(runs);
+                            let near = near.min_by(|a, b| far(a.0).total_cmp(&far(b.0)));
+                            near.map_or(Vec3::default(), |(_, &run)| run.into())
+                        })
+                        .collect(),
+                    (None, None) => strands_of(&part.positions, normals, uv, &part.indices),
+                };
                 let corners = part.indices.as_chunks::<3>().0.iter();
                 let corners = corners.flat_map(|&[a, b, c]| [a, c, b]);
-                corners.map(|i| runs[i as usize]).collect()
+                let mut runs: Vec<Vec3> = corners.map(|i| runs[i as usize]).collect();
+                // a file may give either way along the strand: one per triangle, or the mean of
+                // its corners is none
+                for [a, b, c] in runs.as_chunks_mut().0 {
+                    for other in [b, c] {
+                        *other = *other * if a.dot(*other) < 0.0 { -1.0 } else { 1.0 };
+                    }
+                }
+                runs
             }
             _ => Vec::new(),
         };
@@ -371,6 +401,8 @@ fn read(mesh: &Mesh) -> Result<Model, String> {
             vertices,
             normals,
             strands,
+            hairs: None,
+            long: hair && (part.strands.is_some() || told.is_none()),
             bindings,
             texture,
             relief: part.relief.as_ref().and_then(relief),

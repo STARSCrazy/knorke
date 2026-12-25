@@ -368,18 +368,21 @@ pub struct Tight {
 }
 
 impl Tight {
-    /// From triangles as [`Garment::new`] takes them, about one point every 1.25 cm.
+    /// So far apart in metres are its points for loose clothes.
+    pub const FINE: f32 = 0.0125;
+
+    /// From triangles as [`Garment::new`] takes them, about one point every `apart` metres.
     ///
     /// # Panics
     /// If there is not one binding for each corner.
-    pub fn new(corners: &[Vec3], bindings: &[Binding]) -> Self {
+    pub fn new(corners: &[Vec3], bindings: &[Binding], apart: f32) -> Self {
         assert_eq!(corners.len(), bindings.len(), "one per corner");
         let mut cells: BTreeMap<[i32; 3], (Vec3, Vec3, Binding)> = BTreeMap::new();
         let triangles = corners.as_chunks::<3>().0.iter();
         for (t, on) in triangles.zip(bindings.as_chunks::<3>().0) {
             let n = (t[2] - t[0]).cross(t[1] - t[0]);
             for (&p, &b) in t.iter().zip(on) {
-                let cell = (p * 80.0).to_array().map(|x| x.floor() as i32);
+                let cell = (p * (1.0 / apart)).to_array().map(|x| x.floor() as i32);
                 cells.entry(cell).or_insert((p, Vec3::default(), b)).1 += n;
             }
         }
@@ -944,6 +947,10 @@ impl Cloth {
         let places = || self.points.iter().zip(&self.normals);
         let far = |at: Vec3| (at - p).length_squared();
         let near = places().map(|(at, _)| far(*at)).reduce(det::min)?;
+        let reach = deep + BESIDE;
+        if near > reach * reach {
+            return None;
+        }
         // as wide around `p` as reaches a hand's breadth beside the nearest
         let wide = near + BESIDE * BESIDE;
         let (mut at, mut n, mut sum) = (Vec3::default(), Vec3::default(), 0.0);

@@ -44,13 +44,16 @@ fn docks(hairs: &Hairs) -> impl Iterator<Item = [u32; 4]> {
         let [a, b] = [a, b].map(|x| (x.clamp(0.0, 1.0) * 65535.0).round() as u32);
         a | b << 16
     };
-    let six = |x: f32| (x.clamp(0.0, 1.0) * 63.0).round() as u32;
     let points = hairs.points().iter().enumerate();
     points.map(move |(i, p)| {
-        let look = hairs.looks()[i / hairs.per()];
-        let off = [p.out, p.side].map(|x| x / HairPoint::REACH * 0.5 + 0.5);
-        let look = six(look.width / 0.0005) << 20 | six(look.light * 0.5) << 26;
-        [p.triangle, pair(p.shares), pair(off), look]
+        let width = hairs.widths()[i / hairs.per()] / Hairs::WIDEST;
+        let shares = p.shares.map(|x| x / 8.0 + 0.5);
+        // the root: dark ones need the finer steps
+        let off = [
+            p.out / HairPoint::REACH * 0.5 + 0.5,
+            (p.light * 0.25).sqrt(),
+        ];
+        [p.triangle, pair(shares), pair(off), pair([width, 0.0])]
     })
 }
 
@@ -66,7 +69,7 @@ impl<'d> Renderer3d<'d> {
         hairs: &Hairs,
         (view, texel): (&View, Option<f32>),
     ) -> Result<(u32, u32), Diagnostic> {
-        let all = hairs.looks().len();
+        let all = hairs.widths().len();
         if all == 0 || show.share <= 0.0 {
             return Ok((0, 0));
         }
@@ -93,7 +96,7 @@ impl<'d> Renderer3d<'d> {
                 Style {
                     docks: table,
                     last,
-                    width: hairs.looks().iter().map(|l| l.width).sum::<f32>() / all as f32,
+                    width: hairs.widths().iter().sum::<f32>() / all as f32,
                 },
             );
             hair.fresh.push(style);

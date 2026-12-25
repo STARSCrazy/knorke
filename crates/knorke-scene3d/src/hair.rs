@@ -19,12 +19,13 @@ use crate::texture::Texture;
 pub struct HairPoint {
     /// Triangle of the cards.
     pub triangle: u32,
-    /// How far along the edges from its first corner to the second and to the third.
+    /// How far along the edges from its first corner to the second and to the third, -4 to 4: a
+    /// hair may leave its card.
     pub shares: [f32; 2],
     /// Metres off the triangle along its normal, at most [`HairPoint::REACH`].
     pub out: f32,
-    /// Metres along its first edge, at most [`HairPoint::REACH`].
-    pub side: f32,
+    /// Times the colour, 0 to 4.
+    pub light: f32,
 }
 
 impl HairPoint {
@@ -32,21 +33,12 @@ impl HairPoint {
     pub const REACH: f32 = 0.125;
 }
 
-/// What sets a hair apart from the next one.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct HairLook {
-    /// Metres, at most half a millimetre.
-    pub width: f32,
-    /// Times the colour, 0 to 2.
-    pub light: f32,
-}
-
 /// The hairs of a hairstyle, all with as many points, from root to tip.
 #[derive(Clone, Debug, Default)]
 pub struct Hairs {
     per: usize,
     points: Vec<HairPoint>,
-    looks: Vec<HairLook>,
+    widths: Vec<f32>,
 }
 
 /// Hairs on a posed mesh ([`MeshDraw::hairs`](crate::MeshDraw::hairs)); the GPU renderer's alone.
@@ -158,7 +150,7 @@ impl<'a> Cards<'a> {
 
     /// Follows the strands from `shares` on triangle `t` to where the hair on the card ends,
     /// against them if `sign` is -1.
-    fn follow(&self, mut t: usize, mut shares: [f32; 2], sign: f32) -> Vec<Leg> {
+    fn follow(&self, mut t: usize, mut shares: [f32; 2], mut sign: f32) -> Vec<Leg> {
         // more triangles than any strand crosses; the way could go round in a circle
         const LEGS: usize = 300;
         // a gap between two locks of the picture no longer than this is not the end
@@ -167,11 +159,17 @@ impl<'a> Cards<'a> {
         let (mut sure, mut bare) = (0, 0.0);
         let mut legs = Vec::new();
         let mut before = usize::MAX;
+        let mut ahead = Vec3::default();
         while legs.len() < LEGS {
             let [a, b, c] = self.corners(t);
             let [u, v] = shares;
             let s = &self.mesh.strands()[3 * t..3 * t + 3];
-            let way = (s[0] * (1.0 - u - v) + s[1] * u + s[2] * v) * sign;
+            let mut way = (s[0] * (1.0 - u - v) + s[1] * u + s[2] * v) * sign;
+            // the next triangle may give its strands the other way round
+            if way.dot(ahead) < 0.0 {
+                (way, sign) = (way * -1.0, -sign);
+            }
+            ahead = way;
             let [du, dv] = along(b - a, c - a, way);
             // which edge comes first: that from corner 0 to 1 has v = 0, and so on
             let sides = [(v, dv), (1.0 - u - v, -du - dv), (u, du)];
@@ -234,14 +232,21 @@ fn along(e: Vec3, f: Vec3, d: Vec3) -> [f32; 2] {
 }
 
 impl Hairs {
-    /// Hairs of `per` points each.
+    /// No hair is wider, in metres.
+    pub const WIDEST: f32 = 0.0005;
+
+    /// Hairs of `per` points each, `widths` metres wide.
     ///
     /// # Panics
-    /// If `per` is below 2 or there are not `per` points for each look.
-    pub fn new(per: usize, points: Vec<HairPoint>, looks: Vec<HairLook>) -> Self {
+    /// If `per` is below 2 or there are not `per` points for each width.
+    pub fn new(per: usize, points: Vec<HairPoint>, widths: Vec<f32>) -> Self {
         assert!(per >= 2, "a hair has two ends");
-        assert_eq!(points.len(), per * looks.len(), "points for each hair");
-        Self { per, points, looks }
+        assert_eq!(points.len(), per * widths.len(), "points for each hair");
+        Self {
+            per,
+            points,
+            widths,
+        }
     }
 
     /// Lays hairs over `cards` along their [strands](Mesh::with_strands), as many on each
@@ -262,7 +267,6 @@ impl Hairs {
             whole
         });
         let areas: Vec<f32> = areas.collect();
-        let mut rises = 0.0;
         for i in 0..comb.count {
             let mut state = seed.derive(i as u64).0;
             let mut dice = || {
@@ -296,6 +300,8 @@ impl Hairs {
             }
             // no two run quite alike, and all the less the further from the head
             let (off, wave, phase) = (dice(), dice(), dice() * 6.3);
+            // what lies deeper gets less light
+            let light = 0.6 + 0.4 * off + 0.2 * dice();
             let (mut leg, mut passed) = (0, 0.0);
             for k in 0..per {
                 let share = k as f32 / (per - 1) as f32;
@@ -307,28 +313,31 @@ impl Hairs {
                 let on = (share * length - passed) / det::max(l.length, 1e-9);
                 let on = on.clamp(0.0, 1.0);
                 let sway = det::sin(phase + share * (3.0 + 5.0 * wave)) * share;
+                let t = l.triangle;
+                let [a, b, c] = map.corners(t);
+                let across = (cards.strands()[3 * t]).cross(cards.normals()[t]);
+                let aside = along(b - a, c - a, across * (0.5 * comb.loose * sway));
                 hairs.points.push(HairPoint {
-                    triangle: l.triangle as u32,
-                    shares: std::array::from_fn(|i| l.from[i] + (l.to[i] - l.from[i]) * on),
+                    triangle: t as u32,
+                    shares: std::array::from_fn(|i| {
+                        l.from[i] + (l.to[i] - l.from[i]) * on + aside[i]
+                    }),
                     out: comb.loose * off * (0.4 + 0.6 * share),
-                    side: 0.5 * comb.loose * sway,
+                    light,
                 });
             }
-            hairs.looks.push(HairLook {
-                width: comb.width * (0.75 + 0.5 * dice()),
-                // what lies deeper gets less light
-                light: 0.6 + 0.4 * off + 0.2 * dice(),
-            });
+            let width = comb.width * (0.75 + 0.5 * dice());
+            hairs.widths.push(det::min(width, Self::WIDEST));
             let height = |p: &HairPoint| {
                 let [a, b, c] = map.corners(p.triangle as usize);
                 (a + (b - a) * p.shares[0] + (c - a) * p.shares[1]).y
             };
-            let hair = &hairs.points[hairs.points.len() - per..];
-            rises += height(&hair[per - 1]) - height(&hair[0]);
-        }
-        // nothing says at which end a strand grows: hair hangs
-        if rises > 0.0 {
-            hairs.points.chunks_mut(per).for_each(<[_]>::reverse);
+            // nothing says at which end a strand grows: hair hangs
+            let first = hairs.points.len() - per;
+            let hair = &mut hairs.points[first..];
+            if height(&hair[per - 1]) > height(&hair[0]) {
+                hair.reverse();
+            }
         }
         hairs
     }
@@ -343,9 +352,9 @@ impl Hairs {
         &self.points
     }
 
-    /// One for each hair.
-    pub fn looks(&self) -> &[HairLook] {
-        &self.looks
+    /// In metres, one for each hair.
+    pub fn widths(&self) -> &[f32] {
+        &self.widths
     }
 }
 
@@ -385,20 +394,31 @@ mod tests {
         for way in [-1.0, 1.0] {
             let mesh = card(7, Vec3::new(0.0, way, 0.0));
             let hairs = Hairs::combed(&mesh, &full, comb, Seed(3));
-            assert_eq!(hairs.looks().len(), 200);
+            assert_eq!(hairs.widths().len(), 200);
             for hair in hairs.points().chunks(6) {
                 for (k, p) in hair.iter().enumerate() {
                     let t = 3 * p.triangle as usize;
                     let [a, b, c] = [0, 1, 2].map(|i| mesh.vertices()[t + i].y);
                     let y = a + (b - a) * p.shares[0] + (c - a) * p.shares[1];
                     assert!((y - (1.0 - k as f32 / 5.0)).abs() < 1e-3, "{k}: {y}");
-                    assert!(p.shares.iter().all(|s| (-1e-3..1.001).contains(s)));
+                    assert!(p.shares.iter().all(|s| (-0.05..1.05).contains(s)));
                 }
             }
         }
+        // its triangles do not agree which way
+        let mut mixed = vec![Vec3::new(0.0, 1.0, 0.0); 42];
+        mixed
+            .chunks_mut(6)
+            .for_each(|s| s[3..].fill(Vec3::new(0.0, -1.0, 0.0)));
+        let mesh = card(7, Vec3::default()).with_strands(mixed);
+        let hairs = Hairs::combed(&mesh, &full, comb, Seed(3));
+        for hair in hairs.points().chunks(6) {
+            let ends = [hair[0], hair[5]].map(|p| p.triangle / 2);
+            assert_eq!(ends, [0, 6], "from the first square to the last");
+        }
         let bald = Mesh::new(card(2, Vec3::default()).vertices());
         let hairs = Hairs::combed(&bald, &full, comb, Seed(3));
-        assert!(hairs.looks().is_empty(), "no strands");
+        assert!(hairs.widths().is_empty(), "no strands");
     }
 
     #[test]
@@ -418,7 +438,7 @@ mod tests {
             ..Comb::default()
         };
         let hairs = Hairs::combed(&mesh, &picture, comb, Seed(3));
-        assert_eq!(hairs.looks().len(), 100);
+        assert_eq!(hairs.widths().len(), 100);
         for p in hairs.points() {
             let t = 3 * p.triangle as usize;
             let [a, b, c] = [0, 1, 2].map(|i| mesh.vertices()[t + i].y);

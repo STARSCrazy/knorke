@@ -57,7 +57,8 @@ SurfaceOut main(uint vertexId : SV_VertexID)
     // root to tip down the texture
     o.uv = float2(0.5, share);
     o.texture = asuint(Draw.w);
-    o.light = Draw.z * float(knot.w >> 26) * (2.0 / 63.0);
+    float bright = float(knot.w >> 26) * (2.0 / 63.0);
+    o.light = Draw.z * bright * bright;
     // the hairstyle's normal; round its edge it turns back to the eye without a jump
     float3 normal = UnpackNormal(knot.w);
     float3 eye = normalize(Eye.xyz - p);

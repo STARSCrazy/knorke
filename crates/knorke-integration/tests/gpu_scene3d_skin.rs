@@ -18,7 +18,7 @@ use knorke_render::camera::View;
 use knorke_render::texture::Texture;
 use knorke_render::{Camera, DrawItem, DrawList, Mesh, MeshDraw, Scene3d, Vec3, Vertex};
 use knorke_render3d::{Frame3d, Options3d, RENDER3D_HAIR, RENDER3D_POSE, Renderer3d};
-use knorke_scene3d::{HairLook, HairPoint, HairShow, Hairs, JointMotion, Skin};
+use knorke_scene3d::{HairPoint, HairShow, Hairs, JointMotion, Skin};
 
 use common::render3d::{draw, hdr_target};
 
@@ -228,13 +228,9 @@ fn single_hairs_go_where_the_cards_go() {
                 triangle,
                 shares: [0.0, s],
                 out: 0.1,
-                side: 0.0,
-            });
-            let look = HairLook {
-                width: 0.0005,
                 light: 1.0,
-            };
-            Hairs::new(4, points.to_vec(), vec![look])
+            });
+            Hairs::new(4, points.to_vec(), vec![0.0005])
         };
         let hairs = [0, 2].map(|t| scene.hairs.insert(hair(t)));
         let green = Texture::from_rgba(1, 1, &[0, 255, 0, 255]).unwrap();

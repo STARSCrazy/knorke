@@ -246,6 +246,8 @@ struct Point {
     link: Option<(u32, f32)>,
     /// The nearest place on the cloth it lies on, and outward there.
     cloth: Option<(Vec3, Vec3)>,
+    /// The same for the middle between it and the point before: what is round comes through there.
+    middle: Option<(Vec3, Vec3)>,
     /// How fast it could go in this step by itself, as seen from the body.
     most: f32,
 }
@@ -351,6 +353,7 @@ impl Swing {
                 length: 0.0,
                 link: None,
                 cloth: None,
+                middle: None,
                 most: 0.0,
             };
             swing
@@ -436,22 +439,22 @@ impl Swing {
         dt: f32,
         around: &Around<'_>,
     ) {
-        self.step_over(skeleton, pose, place, dt, around, &[]);
+        self.step_over(skeleton, pose, place, dt, around, core::iter::empty());
     }
 
-    /// [`Swing::step`] over `cloths`, which have to be stepped before it: hair falls over a
-    /// cloak and does not hang in it.
+    /// [`Swing::step`] over `cloths`, the outermost first, which have to be stepped before it, and
+    /// over something tight ([`Cloth::lie`]): hair falls over a cloak and does not hang in it.
     ///
     /// # Panics
     /// If `pose` has not one entry per joint of the skeleton the chains were made for.
-    pub fn step_over(
+    pub fn step_over<'c>(
         &mut self,
         skeleton: &Skeleton,
         pose: &mut [Xform],
         place: Xform,
         dt: f32,
         around: &Around<'_>,
-        cloths: &[Cloth],
+        cloths: impl Iterator<Item = &'c Cloth> + Clone,
     ) {
         assert_eq!(pose.len(), skeleton.joints().len(), "one entry per joint");
         self.aim(skeleton, pose, place);
@@ -469,10 +472,15 @@ impl Swing {
                 e[0] = e[1];
             }
         }
+        let mut before = Vec3::default();
         for p in &mut self.points {
             // the cloth has moved on with the body, the strip not yet
             let pos = p.pos + p.target[1] - p.target[0];
-            p.cloth = cloths.iter().rev().find_map(|c| c.under(pos, SUNK));
+            let on = |pos| cloths.clone().find_map(|c| c.under(pos, SUNK));
+            p.cloth = on(pos);
+            // the first of a chain has none before it
+            p.middle = (p.length > 0.0).then(|| on((pos + before) * 0.5)).flatten();
+            before = pos;
         }
         let dt = dt.clamp(0.0, LONGEST);
         let steps = (dt / STEP).ceil();
@@ -544,9 +552,12 @@ impl Swing {
                         }
                     }
                     let p = &self.points[k];
-                    if let Some((at, n)) = p.cloth {
+                    let before = self.points[k - 1].pos;
+                    for (on, share) in [(p.cloth, 1.0), (p.middle, 0.5)] {
+                        let Some((at, n)) = on else { continue };
                         let at = at + (p.target[0] - p.target[1]) * (1.0 - t);
-                        let deep = self.radius - (pos - at).dot(n);
+                        let here = before + (pos - before) * share;
+                        let deep = (self.radius - (here - at).dot(n)) / share;
                         pos += n * deep.clamp(0.0, OUT * h);
                     }
                     for block in blocks {
@@ -556,7 +567,6 @@ impl Swing {
                     }
                     pos.y = det::max(pos.y, floor + self.radius);
                     // the length last: a strip may graze a limb but never stretches
-                    let before = self.points[k - 1].pos;
                     let along = pos - before;
                     let len = along.length();
                     let p = &mut self.points[k];

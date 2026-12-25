@@ -428,7 +428,7 @@ impl Bones {
         attrs: &Json,
         at: &str,
         positions: &mut [[f32; 3]],
-        mut normals: Option<&mut [[f32; 3]]>,
+        mut ways: [Option<&mut [[f32; 3]]>; 2],
         shapes: &mut [MeshShape],
     ) -> Result<Skin, String> {
         let need = |key: &str| {
@@ -501,9 +501,9 @@ impl Bones {
                 out
             };
             positions[v] = blend(positions[v], 1.0);
-            if let Some(normals) = normals.as_deref_mut() {
+            for ways in ways.iter_mut().flatten() {
                 // The scale is the same on all axes, so the matrix itself turns a normal.
-                normals[v] = unit(blend(normals[v], 0.0));
+                ways[v] = unit(blend(ways[v], 0.0));
             }
             for (shape, next) in shapes.iter_mut().zip(&mut next) {
                 if let Some((_, d)) = shape.moves.get_mut(*next).filter(|m| m.0 as usize == v) {

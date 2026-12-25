@@ -244,6 +244,8 @@ pub(super) fn model() -> Model {
             bindings,
             texture: colors(),
             strands: Vec::new(),
+            hairs: None,
+            long: false,
             relief: None,
             surface: None,
             loose: None,

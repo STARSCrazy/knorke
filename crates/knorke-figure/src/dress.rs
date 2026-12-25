@@ -8,7 +8,7 @@ use knorke_animation::{Binding, Capsule, Chain, Fabric, Joint, Xform};
 use knorke_assets::Mesh;
 use knorke_math::{Quat, Srgba8, Vec3, Vec3Ext, det};
 use knorke_scene3d::textures::Surface as Finished;
-use knorke_scene3d::{Texture, Vertex};
+use knorke_scene3d::{Hairs, Texture, Vertex};
 use knorke_types::Diagnostic;
 
 use crate::gait::Shoes;
@@ -350,6 +350,8 @@ fn part(texture: Texture) -> ModelPart {
         bindings: Vec::new(),
         texture,
         strands: Vec::new(),
+        hairs: None,
+        long: false,
         relief: None,
         surface: None,
         loose: None,
@@ -598,6 +600,9 @@ pub struct Notes {
     /// See [`Model::glow`].
     #[serde(skip)]
     pub glow: Option<Srgba8>,
+    /// Single hairs, for which part of the mesh, and their colour.
+    #[serde(skip)]
+    pub hairs: Option<(usize, Hairs, Srgba8)>,
 }
 
 impl Notes {
@@ -639,6 +644,10 @@ fn hang(model: &mut Model, mesh: &Mesh, notes: &Notes) -> Result<(), String> {
     } else {
         notes.capsules.clone()
     };
+    if let Some((i, hairs, colour)) = &notes.hairs {
+        let part = model.parts.get_mut(*i).ok_or("hairs without a part")?;
+        part.hairs = Some((hairs.clone(), *colour));
+    }
     for (part, from) in model.parts.iter_mut().zip(&mesh.parts) {
         if let Some(finish) = notes.finishes.get(&from.name) {
             part.surface = Some(*finish);
