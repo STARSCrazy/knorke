@@ -5,6 +5,7 @@
 //!   planar scenes. A top-down camera can project the 3D world into 2.5D.
 //! - [`liquid`] holds the voxel volume [`Liquid`] and the heightfield [`LiquidHeightfield`],
 //!   coupled to the world by [`World::step_with_liquid`].
+//! - [`jet`] shoots streams that fly far, push and leave puddles.
 //! - [`cup`] holds open cups: a [`Shape3`] variant, the liquid they carry and its load.
 //!
 //! One solver serves both dimensions ([`Dim`]); only shapes and contact generation differ
@@ -50,6 +51,7 @@ mod environment;
 mod gjk;
 mod grid;
 pub mod invariants;
+pub mod jet;
 mod joint;
 pub mod liquid;
 mod pose;
@@ -66,6 +68,7 @@ pub use command::{Command, Event, Explosion, PressureWave};
 pub use cup::{CupShape, CupWater};
 pub use dim::{Bounds, D2, D3, Dim, Vector};
 pub use environment::{Laser, LaserHit, ThermalBody, ThermalZone, Wind};
+pub use jet::{Fluid, Jet, Jets, Puddle, Slug, Splash};
 pub use joint::{Joint, JointDesc, JointHandle, Spring};
 pub use liquid::{Liquid, LiquidDomain, LiquidHeightfield, Parcel};
 pub use pose::Pose;

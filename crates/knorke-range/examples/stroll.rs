@@ -15,6 +15,8 @@
 //! | explosion | X | X |
 //! | a shove from behind | F | left shoulder |
 //! | hit it, from where the camera is: a fist, a heavy ball, a car | 1, 2, 3 | |
+//! | spray water while held: toy pistol, pumped toy gun, garden hose, fire hose, water cannon | 4 to 8 | |
+//! | the water comes at the figure instead, from where the camera is, and back | P | |
 //! | wind on and off | V | Y |
 //! | gravity of the moon and back | M | left stick |
 //! | day and night | L | |
@@ -52,7 +54,7 @@ use knorke_figure::steer::{self, Steer};
 use knorke_host::{Host, HostConfig, audio};
 use knorke_input::{Button, InputState, MouseButton, PadAxis, PadButton, Scancode};
 use knorke_math::Vec2;
-use knorke_range::play::{HAUNTED, Play, Shot, Strike, Wish};
+use knorke_range::play::{HAUNTED, Play, Shot, Spray, Strike, Wish};
 use knorke_range::stroll;
 use knorke_range::view::sound::{self, Sound};
 use knorke_range::view::{Dressed, Haunts, THREADS, View};
@@ -94,7 +96,7 @@ fn main() -> Result<(), String> {
     };
     let (figure, mut steer, gestures) = load::stroller(0).map_err(shown)?;
     let host = Host::new(&HostConfig {
-        title: "Knorke | WASD gehen, Umschalt rennen, Alt seitwärts, Strg ducken, Leertaste springen/klettern, X Explosion, F Schubs, V Wind, E greifen, Maus links werfen, Maus rechts schießen, M Mond, J Grusel, T Umhang, K Outfit, U BH, B Kugel an die Kleidung drücken, H Handstand, G Gesicht, Q sprechen, N nächste Bewegung, R neu, Esc Ende".into(),
+        title: "Knorke | WASD gehen, Umschalt rennen, Alt seitwärts, Strg ducken, Leertaste springen/klettern, X Explosion, F Schubs, 4 bis 8 Wasser spritzen, P Wasser auf die Figur, V Wind, E greifen, Maus links werfen, Maus rechts schießen, M Mond, J Grusel, T Umhang, K Outfit, U BH, B Kugel an die Kleidung drücken, H Handstand, G Gesicht, Q sprechen, N nächste Bewegung, R neu, Esc Ende".into(),
         shader_packs: load::pack_specs()?,
         ..HostConfig::default()
     })
@@ -138,6 +140,7 @@ fn main() -> Result<(), String> {
     let mut wardrobe: VecDeque<(Dressed, Steer)> = VecDeque::new();
     let mut change = false;
     let mut haunts = Haunts::new(vec![(HAUNTED, 1.0)]);
+    let mut sprayed = false;
     let (mut line, mut gesture) = (0, 0);
     loop {
         let mut frame = host.begin_frame().map_err(shown)?;
@@ -160,6 +163,10 @@ fn main() -> Result<(), String> {
         let run = key(Scancode::LSHIFT) || input.axis(PadAxis::RightTrigger) > 0.3;
         let keep = key(Scancode::LALT);
         let duck = key(Scancode::LCTRL) || key(Scancode::C) || pad(PadButton::East);
+
+        // the digits 4 to 8
+        let spray = (33..).zip(Spray::ALL).find(|(k, _)| key(Scancode(*k)));
+        let spray = spray.map_or(Spray::None, |s| s.1);
 
         total += frame.elapsed_nanos();
         for _ in 0..step.advance(frame.elapsed_nanos()) {
@@ -229,6 +236,7 @@ fn main() -> Result<(), String> {
             let strike = strikes
                 .iter()
                 .find(|(key, _)| input.pressed(Button::Key(*key)));
+            sprayed ^= input.pressed(Button::Key(Scancode::P));
             let wish = Wish {
                 walk: stroll::Wish {
                     go: steer.way(ahead, right),
@@ -247,6 +255,8 @@ fn main() -> Result<(), String> {
                 hold: tapped(Scancode::E, PadButton::RightShoulder),
                 shot,
                 strike: strike.map_or(Strike::None, |s| s.1),
+                spray,
+                sprayed,
                 wind: tapped(Scancode::V, PadButton::North),
                 moon: tapped(Scancode::M, PadButton::LeftStick),
             };

@@ -5,13 +5,13 @@ use knorke_physics::{BodyHandle, D3, Shape3};
 use knorke_scene3d::blend::{BLEND_ADD, BLEND_ALPHA};
 use knorke_scene3d::particles::{PARTICLE_ADDITIVE, PARTICLE_EMISSIVE, hash01};
 use knorke_scene3d::{
-    DrawItem, DrawList, Mesh, MeshDraw, Particle, Scene3d, Skin, Stain, Texture, Vertex,
+    Burst, DrawItem, DrawList, Mesh, MeshDraw, Particle, Scene3d, Skin, Stain, Texture, Vertex,
 };
 use knorke_types::Handle;
 
 use super::{Surface, UP, across, texture};
-use crate::TICKS_PER_SECOND;
-use crate::play::{BLOWER, DROP, HEAT, Look, POOL, Play, Shown, ZONES};
+use crate::play::{BLOWER, DROP, HEAT, Look, POOL, Play, Shown, ZONES, seen};
+use crate::{DT, TICKS_PER_SECOND};
 
 /// Most burnt patches at a time.
 const SOOT: usize = 24;
@@ -195,6 +195,26 @@ pub(super) fn rod(out: &mut Round, [a, b]: [Vec3; 2], wide: f32, uv: [f32; 4]) {
     cuboid(out, (a + b) * 0.5, turn, half, |_, _| uv);
 }
 
+/// A round piece of a jet from `a` to `b`, so wide at each end; `v` runs along it.
+fn tube(out: &mut Round, [a, b]: [Vec3; 2], wide: [f32; 2], v: [f32; 2]) {
+    const ROUND: usize = 10;
+    let way = b - a;
+    if way.length() < 1e-4 {
+        return;
+    }
+    let (x, y) = across(way.normalized());
+    let point = |i: usize, end: usize| {
+        let turn = i as f32 / ROUND as f32;
+        let (sin, cos) = (turn * core::f32::consts::TAU).sin_cos();
+        let n = x * cos + y * sin;
+        (vertex([a, b][end] + n * wide[end], turn, v[end]), n)
+    };
+    for i in 0..ROUND {
+        let [p, q, r, s] = [(i, 0), (i + 1, 0), (i + 1, 1), (i, 1)].map(|(i, end)| point(i, end));
+        out.extend([p, r, q, p, s, r]);
+    }
+}
+
 /// The whole texture on what is small, more of them on what is large.
 fn tiles(w: f32, h: f32) -> [f32; 4] {
     [0.0, 0.0, w.round().max(1.0), h.round().max(1.0)]
@@ -322,6 +342,9 @@ pub(super) struct Stations {
     moving: Vec<Moving>,
     embers: (i32, Handle<Mesh>),
     water: (i32, Handle<Mesh>),
+    /// Water in a jet, white with air, and what stands on the ground.
+    foam: (i32, Handle<Mesh>),
+    puddles: (i32, Handle<Mesh>),
     signs: Vec<(i32, Handle<Mesh>)>,
     /// Textures of a glow, which is added, and of a drop.
     soft: [i32; 2],
@@ -329,6 +352,13 @@ pub(super) struct Stations {
     scratch: Round,
     heights: Vec<f32>,
     drops: Vec<(Vec3, f32)>,
+    soot: Vec<Stain>,
+    /// The tick of the last splash, what still flies of them, and how many there were.
+    splashed: u32,
+    bursts: Vec<Burst>,
+    count: u32,
+    /// Drops and mist of the jets: where, how large, how opaque.
+    spray: Vec<(Vec3, f32, f32)>,
     blasts: Vec<(Vec3, f32)>,
     beam: Vec3,
     wind: Vec3,
@@ -366,6 +396,14 @@ impl Stations {
             .collect();
         let water = texture(4, 4, |_, _| [38, 104, 132, 255]);
         let water = add((water, 0.05, 0.0));
+        let streaks = texture(32, 32, |x, y| {
+            // streaks along v
+            let fine = hash01(5, x as i64, 0) * 46.0;
+            let k = (fine + hash01(6, (x / 3 * 40 + y / 7) as i64, 1) * 24.0) as u8;
+            [168 + k, 184 + k, 185 + k, 255]
+        });
+        let foam = add((streaks.smoothed(), 0.12, 0.0));
+        let puddle = add((texture(4, 4, |_, _| [52, 60, 66, 255]), 0.04, 0.0));
         let embers = add((embers(), 1.0, 0.0));
         let mut boards = Vec::new();
         for (at, yaw, t) in signs {
@@ -397,6 +435,8 @@ impl Stations {
             moving,
             embers: (embers, mesh(Vec::new())),
             water: (water, mesh(Vec::new())),
+            foam: (foam, mesh(Vec::new())),
+            puddles: (puddle, mesh(Vec::new())),
             signs: (boards.into_iter())
                 .map(|(t, out)| (t, mesh(out)))
                 .collect(),
@@ -405,6 +445,11 @@ impl Stations {
             scratch: Vec::new(),
             heights: Vec::new(),
             drops: Vec::new(),
+            soot: Vec::new(),
+            splashed: 0,
+            bursts: Vec::new(),
+            count: 0,
+            spray: Vec::new(),
             blasts: Vec::new(),
             beam: Vec3::default(),
             wind: Vec3::default(),
@@ -493,6 +538,12 @@ impl Stations {
         }
         let mesh = scene.meshes.get_mut(self.water.1).expect("water");
         mesh.set_round(out.drain(..));
+        self.jets(play, alpha);
+        let mesh = scene.meshes.get_mut(self.foam.1).expect("foam");
+        mesh.set_round(self.scratch.drain(..));
+        self.lying(play);
+        let mesh = scene.meshes.get_mut(self.puddles.1).expect("puddles");
+        mesh.set_round(self.scratch.drain(..));
 
         self.drops.clear();
         self.drops.extend(play.drops());
@@ -501,11 +552,11 @@ impl Stations {
         for &(at, _) in self.blasts.iter().filter(|(at, _)| at.y < 1.2) {
             // soot on the ground, thin enough that it leaves the shoes alone
             let at = Vec3::new(at.x, 0.0, at.z);
-            if scene.stains.iter().all(|s| s.at != at) {
-                if scene.stains.len() == SOOT {
-                    scene.stains.remove(0);
+            if self.soot.iter().all(|s| s.at != at) {
+                if self.soot.len() == SOOT {
+                    self.soot.remove(0);
                 }
-                scene.stains.push(Stain {
+                self.soot.push(Stain {
                     at,
                     radius: 1.1,
                     normal: UP,
@@ -517,7 +568,132 @@ impl Stations {
                 });
             }
         }
+        scene.stains.clear();
+        scene.stains.extend(&self.soot);
+        // wet ground is darker, a little beyond the water that stands on it
+        scene.stains.extend(play.jets().puddles().iter().map(|p| {
+            let wet = (p.deep() / 0.0005).clamp(0.0, 1.0);
+            let dark = |v: f32| (255.0 - (255.0 - v) * wet) as u8;
+            Stain {
+                at: seen(p.at),
+                radius: 1.15 * p.radius + 0.02,
+                normal: seen(p.normal),
+                depth: 0.03,
+                color: Srgba8::rgb(dark(158.0), dark(162.0), dark(168.0)),
+                soft: 0.25,
+                ragged: 0.35,
+                ..Stain::default()
+            }
+        }));
         self.wind = play.air(UP * 3.0);
+    }
+
+    /// The jets and what sprays off them: what hangs together goes to the mesh in `scratch`,
+    /// the rest to `spray`.
+    fn jets(&mut self, play: &Play, alpha: f32) {
+        let out = &mut self.scratch;
+        self.spray.clear();
+        let slugs = play.jets().slugs();
+        let back = DT * (1.0 - alpha);
+        let at = |s: &knorke_physics::Slug| seen(s.at - s.speed * back);
+        let r = |n: u32, k: u32, c: u32| hash01(n, i64::from(k), c) - 0.5;
+        // how wide a jet is drawn there, no thinner than one sees it: air blows it up and tears it
+        let wide = |s: &knorke_physics::Slug| {
+            let uneven = 1.0 + 0.5 * s.broken().sqrt() * r(s.number, 9, 5);
+            let left = (1.0 - s.broken() / 0.95).max(0.0).sqrt();
+            s.width.max(0.005) * (0.5 + 1.6 * s.broken()) * uneven * left
+        };
+        for (i, s) in slugs.iter().enumerate() {
+            let (p, broken) = (at(s), s.broken());
+            // to the one shot after it
+            let next = slugs.get(i + 1).filter(|n| n.number == s.number + 1);
+            let from = match (next, play.nozzle()) {
+                (Some(n), _) => at(n),
+                (None, Some((mouth, _, _))) if i + 1 == slugs.len() => mouth,
+                _ => p - seen(s.speed) * DT,
+            };
+            if broken < 0.95 {
+                let start = next.map_or(0.5 * s.width.max(0.005), wide);
+                let v = s.number % 64;
+                tube(
+                    out,
+                    [from, p],
+                    [start, wide(s)],
+                    [v + 1, v].map(|v| v as f32),
+                );
+            }
+            let few = (s.volume * 1.0e6).cbrt();
+            for k in 0..(broken * (4.0 + 3.0 * few)) as u32 {
+                let off = Vec3::new(r(s.number, k, 0), r(s.number, k, 1), r(s.number, k, 2));
+                let along = r(s.number, k, 3) + 0.5;
+                let around = 6.0 * s.width * (0.3 + broken) + 0.012 * s.way * broken;
+                let size = (0.6 * s.width).clamp(0.006, 0.03) * (0.6 + 0.8 * along);
+                let place = p + (from - p) * along + off * around;
+                self.spray.push((place, size, 0.8));
+            }
+            if s.width > 0.015 && broken > 0.2 {
+                // a strong jet drags mist along
+                self.spray.push((p, 0.25 + 0.5 * broken, 0.16 * broken));
+            }
+        }
+        if let Some((mouth, way, spray)) = play.nozzle() {
+            let wide = 0.5 * spray.jet().map_or(0.0, |j| j.width());
+            tube(out, [mouth - way * 0.03, mouth], [wide; 2], [0.0, 0.1]);
+        }
+        let tick = play.ticks();
+        let now = f64::from(tick) * f64::from(DT) - f64::from(back);
+        self.bursts.retain(|b| !b.over(now) && b.born <= now + 1.0);
+        if tick != self.splashed {
+            self.splashed = tick;
+            for (at, normal, impulse, volume, _) in play.splashes() {
+                self.count = self.count.wrapping_add(1);
+                // a jet hits in every tick: each third shows
+                if !self.count.is_multiple_of(3) {
+                    continue;
+                }
+                let much = (volume * 1.0e6).cbrt();
+                // most of it runs along the surface, some comes back
+                let fast = impulse.length() / (1000.0 * volume);
+                let slide = (impulse - normal * impulse.dot(normal)) * (1.0 / (1000.0 * volume));
+                self.bursts.push(Burst {
+                    at: at + normal * 0.02,
+                    wide: 0.01 + 0.006 * much,
+                    speed: slide * 0.25 + normal * (0.08 * fast + 0.4) + UP * 0.5,
+                    loose: 0.4 + 0.12 * fast,
+                    drops: (6.0 + 9.0 * much) as u32,
+                    size: 0.005 + 0.0022 * much,
+                    born: now,
+                    seed: self.count,
+                });
+            }
+        }
+        for b in &self.bursts {
+            self.spray.extend(b.drops(now));
+        }
+    }
+
+    /// The puddles, into the mesh in `scratch`.
+    fn lying(&mut self, play: &Play) {
+        let out = &mut self.scratch;
+        for p in play.jets().puddles() {
+            if p.deep() < 0.0006 {
+                continue;
+            }
+            // uneven like the stain under it, and always the same
+            let (middle, normal) = (seen(p.at) + UP * 0.004, seen(p.normal));
+            let (a, b) = across(normal);
+            const ROUND: u32 = 28;
+            let rim = |k: u32| {
+                let angle = core::f32::consts::TAU * (k % ROUND) as f32 / ROUND as f32;
+                let far =
+                    p.radius * (0.92 + 0.07 * (3.0 * angle).sin() + 0.05 * (5.0 * angle).cos());
+                let (sin, cos) = angle.sin_cos();
+                (vertex(middle + (a * cos + b * sin) * far, 0.5, 0.5), normal)
+            };
+            for k in 0..ROUND {
+                out.extend([(vertex(middle, 0.5, 0.5), normal), rim(k), rim(k + 1)]);
+            }
+        }
     }
 
     /// The newest blast: where, and how far it has got.
@@ -544,6 +720,10 @@ impl Stations {
         };
         let water = sheer(self.water.0, 1.0, 0.72, BLEND_ALPHA);
         list.push(DrawItem::Mesh(self.water.1, water));
+        let foam = sheer(self.foam.0, 1.0, 0.62, BLEND_ALPHA);
+        list.push(DrawItem::Mesh(self.foam.1, foam));
+        let puddles = sheer(self.puddles.0, 1.0, 0.3, BLEND_ALPHA);
+        list.push(DrawItem::Mesh(self.puddles.1, puddles));
         let embers = sheer(self.embers.0, 2.5, 1.0, BLEND_ADD);
         list.push(DrawItem::Mesh(self.embers.1, embers));
         self.air(list, now / TICKS_PER_SECOND as f32);
@@ -620,6 +800,20 @@ impl Stations {
                 let p = *at + way * (9.0 * far * (1.5 - 0.5 * far));
                 put(p, 0.22 * left + 0.03, 0xff_a0_30, left);
             }
+        }
+        for &(position, size, alpha) in &self.spray {
+            // mist is soft and is added, drops have an edge
+            let mist = size > 0.2;
+            let v = if mist { alpha } else { 1.0 };
+            let [r, g, b] = [214.0, 230.0, 240.0].map(|c| (c * v) as u8);
+            list.push(DrawItem::Particle(Particle {
+                position,
+                size,
+                color: Srgba8::new(r, g, b, 255),
+                texture: if mist { soft } else { drop },
+                flags: PARTICLE_EMISSIVE | if mist { PARTICLE_ADDITIVE } else { 0 },
+                alpha: if mist { 1.0 } else { alpha },
+            }));
         }
         for (at, volume) in &self.drops {
             list.push(DrawItem::Particle(Particle {

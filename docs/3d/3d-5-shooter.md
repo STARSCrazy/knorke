@@ -338,3 +338,24 @@ Auftrag Manuel: Die ganze Person soll echter aussehen.
 - **Strömung:** Schiebt das Wasser die stehende Figur, macht sie Schritte in diese Richtung (`Stroller::shoved`).
 - **Haare, Stoff, fallender Körper** (`knorke_animation::Flood` in `Around::water`): Unter Wasser wiegen sie fast nichts und gehen mit der Strömung. Tests in `swing.rs`, `cloth.rs` und `tumble.rs`. Dazu kennt `body::Moment` jetzt die Höhe des Bodens (`floor`), vorher lag er für Haare und Stoff immer bei 0.
 - **Grenzen Schwimmen:** nur Brustschwimmen. Die Messungen stammen aus gleichmäßiger Strömung, nicht aus Brechern; der Stoß der Wellenfront selbst fehlt. Halt auf nassem Sand ist wie Schuh auf Boden angenommen (0,37). Schwimmgeschwindigkeiten (0,8 und 1,3 m/s) und der Anteil für Geduckte sind gewählt. Der Snapshot der Figur hat Version 8.
+
+### Wasserstrahlen (2026-12-25)
+
+- **Was es ist** (`knorke_physics::jet`, für jedes Spiel nutzbar): ein Modell für fünf Stärken, vom Spielzeug bis zum Wasserwerfer. Ein Strahl ist eine Reihe von Wasserstücken, je Tick eines. Sie fallen, werden von der Luft gebremst, treffen, schieben und laufen zu Pfützen zusammen.
+- **Zum Ausprobieren** in `stroll`: 4 bis 8 gedrückt halten (Spielzeugpistole, Pumpgun, Gartenschlauch, Feuerwehrschlauch, Wasserwerfer). P richtet das Wasser auf die Figur, von der Kamera aus. In `figure_pictures … spiel` die Buchstaben `p q g l n`, groß aus der eigenen Hand.
+- **Werte:**
+
+| Strahl | Wasser | Tempo | Reichweite im Test | Herkunft |
+|---|---|---|---|---|
+| Spielzeugpistole | 6 ml/s | 7 m/s | 3 m | angenommen |
+| Pumpgun (CPS 2000) | 0,85 l/s | 15 m/s | 16 m | Wasser und 16 m: Wikipedia; Tempo angepasst |
+| Gartenschlauch | 0,3 l/s | 9 m/s | 8 m | [18 l/min, üblich über 15](https://www.easygardenirrigation.co.uk/pages/calculating-garden-hose-flow-rate); Tempo angenommen |
+| Feuerwehrschlauch | 700 l/min | 26 m/s | 44 m | Akron Brass; Rückstoß 303 N |
+| Wasserwerfer (WaWe 10, ein Rohr) | 1200 l/min | 35 m/s | 65 m | [1200 l/min und 65 m](https://dewiki.de/Lexikon/Wasserwerfer_10000), nur Sekundärquelle; Tempo angepasst |
+
+- **Zerfall:** Ein Strahl hält etwa das 317-Fache seiner Dicke zusammen (Sallam, Dai und Faeth 2002), dann sind es Tropfen. Der Luftwiderstand ist an 16 m und 65 m angepasst.
+- **Wucht:** Jedes Stück gibt seinen ganzen Schwung ab. Körper der Physik bekommen ihn direkt. Die Figur bekommt ihn über `Stroller::press`: Was ihre Füße nicht halten, macht sie schneller, bis sie taumelt, kniet oder fällt, wie bei den Wellen. Nur Feuerwehrschlauch und Wasserwerfer werfen sie um.
+- **Pfützen** (`Jets::puddles`): 3 mm dick, sie fließen zusammen und trocknen in zweieinhalb Minuten (gewählt, echt dauert es Stunden). `Fluid::viscosity` bremst das Ausbreiten (Huppert 1982). Das ist die Grundlage für zähe Flüssigkeiten; im Spiel gibt es bisher nur Wasser.
+- **Kosten** (i7-12700F, 2026-12-25, Release, ein Lauf, Median aus 300 Schritten): 0,6 ms je Schritt mit dem Wasserwerfer in voller Weite (213 Stücke in der Luft) und 200 Kisten.
+- **Nachweis:** `tests/jet.rs` in `knorke-physics` (Reichweiten, Schub, Rückstoß, Pfützen, Replay), `only_strong_water_knocks_it_over_and_all_of_it_leaves_puddles`, `it_sprays_what_it_aims_at`.
+- **Grenzen:** Der Rückstoß wirkt nicht auf die Figur, die den Schlauch hält. Ein Strahl füllt das Wasserbecken nicht. Pfützen fließen nicht bergab. Wer schon liegt, wird nicht weitergeschoben.

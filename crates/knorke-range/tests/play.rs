@@ -2,7 +2,7 @@
 
 use knorke_math::{Vec2, Vec3, det};
 use knorke_range::play::{
-    BLOWER, LASER, LIFT, Look, PLATES, Play, SPRINGBOARD, Shot, Strike, Wish,
+    BLOWER, LASER, LIFT, Look, PLATES, Play, SPRINGBOARD, Shot, Spray, Strike, Wish,
 };
 use knorke_range::stroll::{self, Act, Hit};
 use knorke_replay::{RecordOptions, Recorder, ReplayHeader, Simulation, seek, verify};
@@ -23,6 +23,8 @@ const NONE: Wish = Wish {
     hold: false,
     shot: Shot::None,
     strike: Strike::None,
+    spray: Spray::None,
+    sprayed: false,
     wind: false,
     moon: false,
 };
@@ -568,4 +570,45 @@ fn blow_after_blow_brings_it_down() {
         f.hit(Hit { push, ..hit });
         assert_eq!(f.act(), Act::Stand);
     }
+}
+
+#[test]
+fn only_strong_water_knocks_it_over_and_all_of_it_leaves_puddles() {
+    for spray in Spray::ALL {
+        let mut t = Try::at(Vec3::new(0.0, 0.0, 16.0), 0.0);
+        let wish = Wish {
+            spray,
+            sprayed: true,
+            aim: Vec3::new(0.0, 0.0, 1.0),
+            ..NONE
+        };
+        let (mut hits, mut falls) = (0, None);
+        for k in 0..120 {
+            t.run(1, wish);
+            hits += t.sim.splashes().filter(|s| s.4).count();
+            if falls.is_none() && t.sim.figure.act() == Act::Blast {
+                falls = Some(k);
+            }
+        }
+        println!("{spray:?}: {hits} hits, falls {falls:?}");
+        assert!(hits > 60 || falls.is_some(), "{spray:?}");
+        let strong = matches!(spray, Spray::Fire | Spray::Cannon);
+        assert_eq!(falls.is_some(), strong, "{spray:?}");
+        assert!(!t.sim.jets().puddles().is_empty());
+    }
+}
+
+#[test]
+fn it_sprays_what_it_aims_at() {
+    let mut t = Try::at(Vec3::new(0.0, 0.0, 16.0), 0.0);
+    let wish = Wish {
+        spray: Spray::Garden,
+        aim: Vec3::new(0.0, -0.3, -1.0),
+        ..NONE
+    };
+    t.run(90, wish);
+    assert!(t.sim.nozzle().is_some() && t.sim.holds().is_some());
+    assert!(t.sim.splashes().all(|s| !s.4 && s.0.z < 14.0));
+    t.run(90, NONE);
+    assert!(t.sim.nozzle().is_none() && t.sim.jets().slugs().is_empty());
 }

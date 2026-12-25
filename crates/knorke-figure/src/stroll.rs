@@ -700,23 +700,41 @@ impl Stroller {
         let top = det::max(flow.dot(water.rolls), 0.0);
         let force = 0.5 * SEA * DRAG * area(deep) * (even + top) * lee;
         let middle = deep * (0.5 + 0.3 * top / det::max(even + top, 1e-6));
+        self.leans(flow * (force / det::max(fast, 1e-6)), middle, dry);
+    }
+
+    /// A jet or a strong wind presses on it with `force` newtons at `high` over its feet. Call it
+    /// once a tick, also with no force: then it finds its balance again.
+    pub fn press(&mut self, force: Vec2, high: f32) {
+        if !matches!(self.act(), Act::Stand | Act::Stagger | Act::Kneel) {
+            self.pressed = Vec2::ZERO;
+        } else if force.length().is_finite() {
+            self.leans(force, high.clamp(0.1, 1.7), 1.0);
+        }
+    }
+
+    /// `force` pushes it at the height `middle`; `dry` of its weight is on its feet.
+    fn leans(&mut self, force: Vec2, middle: f32, dry: f32) {
         let tips = FEET / middle;
         let holds = det::min(tips, SHOES) * MASS * GRAVITY * dry;
-        let gains = (force - holds) / MASS;
+        let much = force.length();
+        let gains = (much - holds) / MASS;
         if gains <= 0.0 {
             let left = self.pressed.length();
             let less = det::max(left - HALTS[0] * DT, 0.0);
             self.pressed *= less / det::max(left, 1e-6);
             return;
         }
-        self.pressed += flow * (gains * DT / fast);
+        self.pressed += force * (gains * DT / much);
         // steps catch a body the worse the less of its weight is on them: the edge of what they
         // can goes with the root of gravity (Hof, see `BLOWS`)
         let steady = det::max(dry, 0.05).sqrt();
-        if self.pressed.length() < BLOWS[0] * steady {
+        // on its knees it leans into it, until it goes over
+        let kneels = self.act() == Act::Kneel;
+        if self.pressed.length() < BLOWS[if kneels { 2 } else { 0 }] * steady {
             return;
         }
-        // where its feet slip it falls against the flow, else over them
+        // where its feet slip it falls against the push, else over them
         let high = if tips > SHOES { middle } else { TOPPLES };
         let push = Vec3::new(self.pressed.x, 0.0, self.pressed.y);
         self.pressed = Vec2::ZERO;

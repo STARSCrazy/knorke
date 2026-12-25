@@ -124,7 +124,7 @@ pub(super) const fn phys(v: Vec3) -> Vec3 {
 }
 
 /// The other way round.
-pub(super) const fn seen(v: Vec3) -> Vec3 {
+pub(crate) const fn seen(v: Vec3) -> Vec3 {
     Vec3::new(v.x, v.z, -v.y)
 }
 

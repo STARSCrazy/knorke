@@ -14,9 +14,9 @@ use knorke_math::{At, Quat, Vec2, Vec3, Vec3Ext, det};
 use knorke_observe::NoProbe;
 use knorke_physics::liquid::{BodyFilm, JetPulse, Liquid};
 use knorke_physics::{
-    Axis3, BodyDesc, BodyKind, CastHit, CupWater, D3, Event, Explosion, JointDesc, JointHandle,
-    Laser, Pose, PressureWave, QueryFilter, Settings, Shape3, ShapeOps, ThermalBody, ThermalZone,
-    Wind, World,
+    Axis3, BodyDesc, BodyKind, CastHit, CupWater, D3, Event, Explosion, Fluid, Jet, Jets,
+    JointDesc, JointHandle, Laser, Pose, PressureWave, QueryFilter, Settings, Shape3, ShapeOps,
+    Splash, ThermalBody, ThermalZone, Wind, World,
 };
 use knorke_replay::Simulation;
 use knorke_types::{
@@ -26,10 +26,11 @@ use knorke_types::{
 
 use crate::stroll::{self, Act, GRAVITY, Ground, RADIUS, REACH, STEP, Stroller, heading};
 use crate::{DT, slide, walls};
+pub(crate) use level::seen;
 pub use level::{
     BLOWER, DROP, HAUNTED, HEAT, LASER, LIFT, PLATE, PLATES, POOL, SIGNS, SPRINGBOARD, ZONES,
 };
-use level::{Body, FERRY, FIGURE, Fixed, LOOSE, Level, phys, seen};
+use level::{Body, FERRY, FIGURE, Fixed, LOOSE, Level, phys};
 
 /// What a body is made of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -124,6 +125,42 @@ pub enum Strike {
     Car,
 }
 
+/// A jet of water, from weak to strong.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[allow(missing_docs)]
+pub enum Spray {
+    #[default]
+    None,
+    Pistol,
+    Soaker,
+    Garden,
+    Fire,
+    Cannon,
+}
+
+impl Spray {
+    /// All that spray.
+    pub const ALL: [Self; 5] = [
+        Self::Pistol,
+        Self::Soaker,
+        Self::Garden,
+        Self::Fire,
+        Self::Cannon,
+    ];
+
+    /// Its jet.
+    pub fn jet(self) -> Option<Jet> {
+        Some(match self {
+            Self::None => return None,
+            Self::Pistol => Jet::PISTOL,
+            Self::Soaker => Jet::SOAKER,
+            Self::Garden => Jet::GARDEN,
+            Self::Fire => Jet::FIRE,
+            Self::Cannon => Jet::CANNON,
+        })
+    }
+}
+
 /// What the player wants for one tick.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Wish {
@@ -138,6 +175,10 @@ pub struct Wish {
     pub shot: Shot,
     /// Something that hits the figure.
     pub strike: Strike,
+    /// Water for as long as this is wished.
+    pub spray: Spray,
+    /// It comes at the figure, from where the player looks at it, not out of its hands.
+    pub sprayed: bool,
     /// Wind on or off.
     pub wind: bool,
     /// The pull of the moon in place of the earth's, or back.
@@ -150,6 +191,10 @@ by_tag! { Shot, SnapshotError::Invalid("knorke.range: what is thrown") => {
 
 by_tag! { Strike, SnapshotError::Invalid("knorke.range: what hits the figure") => {
     0 => None, 1 => Fist, 2 => Ball, 3 => Car,
+} }
+
+by_tag! { Spray, SnapshotError::Invalid("knorke.range: what sprays") => {
+    0 => None, 1 => Pistol, 2 => Soaker, 3 => Garden, 4 => Fire, 5 => Cannon,
 } }
 
 /// What the figure holds.
@@ -190,14 +235,21 @@ struct State {
     on: [i32; 3],
     /// Water on the figure.
     film: Option<BodyFilm>,
+    /// The nozzle of the last tick: what sprays, whether in the figure's hands, where and
+    /// which way.
+    spray: Spray,
+    own: bool,
+    mouth: Vec3,
+    way: Vec3,
 }
 
 by_fields! {
     Prop { look, heat, water };
-    Wish { walk, aim, hold, shot, strike, wind, moon };
+    Wish { walk, aim, hold, shot, strike, spray, sprayed, wind, moon };
     Held { joint, body, wide };
     Blast { wave, age };
-    State { ticks, held, blasts, thrown, car, came, strikes, wind, moon, catch, on, film };
+    State { ticks, held, blasts, thrown, car, came, strikes, wind, moon, catch, on, film,
+        spray, own, mouth, way };
 }
 
 /// Most balls at a time; the oldest goes when one more is thrown.
@@ -241,6 +293,9 @@ pub struct Play {
     world: World<D3>,
     props: HandleMap<knorke_physics::Body<D3>, Prop>,
     pool: Liquid,
+    jets: Jets,
+    /// What the jets hit in the last tick; not state.
+    splashes: Vec<Splash>,
     state: State,
     fixed: Fixed,
     walls: knorke_collision::GridWorld,
@@ -478,6 +533,8 @@ impl Play {
             world,
             props,
             pool,
+            jets: Jets::new(Fluid::WATER),
+            splashes: Vec::new(),
             state: State {
                 catch: Some(catch),
                 film: BodyFilm::new(1.5),
@@ -605,6 +662,32 @@ impl Play {
         drops.map(|p| (seen(p.position), p.volume))
     }
 
+    /// The jets of water and their puddles, in the space of the physics (z up).
+    pub fn jets(&self) -> &Jets {
+        &self.jets
+    }
+
+    /// What water hit in the last tick: where, the surface there, its momentum, its volume, and
+    /// whether that was the figure.
+    pub fn splashes(&self) -> impl Iterator<Item = (Vec3, Vec3, Vec3, f32, bool)> {
+        self.splashes.iter().map(|s| {
+            let figure = s.body == self.fixed.figure;
+            let [at, normal, impulse] = [s.at, s.normal, s.impulse].map(seen);
+            (at, normal, impulse, s.volume, figure)
+        })
+    }
+
+    /// The nozzle in the figure's hands: its mouth, which way it points, and what sprays.
+    pub fn nozzle(&self) -> Option<(Vec3, Vec3, Spray)> {
+        let s = &self.state;
+        (s.own && s.spray != Spray::None).then_some((s.mouth, s.way, s.spray))
+    }
+
+    /// Ticks since the start.
+    pub fn ticks(&self) -> u32 {
+        self.state.ticks
+    }
+
     /// Where the laser starts and ends.
     pub fn beam(&self) -> [Vec3; 2] {
         let hit = laser().trace(&self.world, &QueryFilter::all(), DT);
@@ -633,6 +716,9 @@ impl Play {
 
     /// Where the figure's hands hold something: its middle and half its width.
     pub fn holds(&self) -> Option<(Vec3, f32)> {
+        if let Some((mouth, way, _)) = self.nozzle() {
+            return Some((mouth - way * 0.22, 0.03));
+        }
         let held = self.state.held?;
         let body = self.world.body(held.body)?;
         Some((seen(body.position()), held.wide))
@@ -1200,6 +1286,63 @@ impl Play {
         }
     }
 
+    /// The jet of water, out of its hands or at it, and what that does to it.
+    fn spray(&mut self, w: &Wish, tick: Tick) {
+        let able = w.sprayed || matches!(self.figure.act(), Act::Stand | Act::Fly);
+        let aims = w.aim.length() > 0.1 && w.aim.length() < 10.0;
+        let aim = if aims {
+            w.aim.normalized()
+        } else {
+            self.ahead()
+        };
+        self.state.spray = if able { w.spray } else { Spray::None };
+        self.state.own = !w.sprayed;
+        if let Some(jet) = self.state.spray.jet() {
+            let chest = self.chest();
+            let (from, way, carried) = if w.sprayed {
+                let flat = Vec3::new(aim.x, 0.0, aim.z);
+                let flat = if flat.length() > 0.1 {
+                    flat.normalized()
+                } else {
+                    self.ahead() * -1.0
+                };
+                // as far off as there is room, at most as far as it reaches well
+                let most = if jet.speed < 8.0 { 1.6 } else { 4.0 };
+                let far = det::max(self.sight(chest, flat * -1.0, most + 0.2) - 0.2, 0.5);
+                let time = far / jet.speed;
+                let up = 0.5 * self.gravity() * time * time;
+                let from = chest - flat * far;
+                let way = (flat * far + Vec3::new(0.0, up, 0.0)).normalized();
+                (from, way, Vec3::ZERO)
+            } else {
+                if Vec2::new(aim.x, aim.z).length() > 0.1 {
+                    self.figure.yaw = det::atan2(aim.x, aim.z);
+                }
+                // its feet are taken to brace it against the recoil
+                (chest + aim * 0.62, aim, self.own_speed())
+            };
+            (self.state.mouth, self.state.way) = (from, way);
+            (self.jets).shoot(&jet, phys(from), phys(way), carried, DT, tick);
+        }
+        // its own jet starts where its arms are
+        let all = if w.sprayed {
+            QueryFilter::all()
+        } else {
+            OTHERS
+        };
+        (self.jets).step(&mut self.world, &all, DT, &mut self.splashes);
+        let own = self.fixed.figure;
+        let (mut force, mut high, mut sum) = (Vec2::ZERO, 0.0, 0.0);
+        for s in self.splashes.iter().filter(|s| s.body == own) {
+            let push = seen(s.impulse) * (1.0 / DT);
+            let much = push.length();
+            force += Vec2::new(push.x, push.z);
+            high += (s.at.z - self.figure.pos.y) * much;
+            sum += much;
+        }
+        self.figure.press(force, high / det::max(sum, 1e-6));
+    }
+
     /// What the step brought: plates, knocks and jolts.
     fn answer(&mut self, new: &mut EventCursor) {
         let mut events = core::mem::take(&mut self.events);
@@ -1302,6 +1445,7 @@ impl Play {
         });
         self.hands(w);
         self.strike(w.strike, w.aim);
+        self.spray(w, tick);
         self.elements();
         self.water_works(tick);
         let mut new = self.events.cursor_at_end();
@@ -1357,7 +1501,7 @@ pub struct Shown<'a> {
 
 impl knorke_types::Snapshot for State {
     const ID: &'static str = "knorke.range.play";
-    const VERSION: u16 = 1;
+    const VERSION: u16 = 2;
 
     fn save(&self, w: &mut Writer<'_>) {
         w.put(self);
@@ -1377,6 +1521,7 @@ impl Simulation for Play {
         out.save(&self.state);
         out.save(&self.world);
         out.save(&self.pool);
+        out.save(&self.jets);
         out.write_section("knorke.range.props", 1, |w| w.put(&self.props));
     }
 
@@ -1386,6 +1531,7 @@ impl Simulation for Play {
         restore(&mut r, &mut self.state)?;
         restore(&mut r, &mut self.world)?;
         restore(&mut r, &mut self.pool)?;
+        restore(&mut r, &mut self.jets)?;
         let (_, mut props) = r.section("knorke.range.props")?;
         self.props.get_into(&mut props)?;
         props.finish("knorke.range.props")?;
@@ -1395,6 +1541,7 @@ impl Simulation for Play {
             ));
         }
         self.was.clear();
+        self.splashes.clear();
         self.events.clear();
         r.finish("knorke.range")
     }

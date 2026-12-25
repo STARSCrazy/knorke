@@ -39,6 +39,7 @@ impl Scancode {
     pub const M: Self = Self(16);
     pub const N: Self = Self(17);
     pub const O: Self = Self(18);
+    pub const P: Self = Self(19);
     pub const Q: Self = Self(20);
     pub const R: Self = Self(21);
     pub const S: Self = Self(22);

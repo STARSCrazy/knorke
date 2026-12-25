@@ -25,7 +25,8 @@
 //! `A` `S` `D` go without turning,
 //! `j` jump, `e` hold, `b` ball, `B` bullet, `x` blast, `f` fist, `o` heavy ball, `c` car, `u` the camera
 //! round (60 are half a turn), `v` wind, `m` moon, `h` handstand, `k` a ball pressed into its
-//! clothes, `.` nothing.
+//! clothes, `p` `q` `g` `l` `n` water at it (toy pistol, pumped toy gun, garden hose, fire hose,
+//! water cannon), as capitals out of its own hands, `.` nothing.
 //!
 //! `strand <n> <nth> <x> <z> <yaw> <pitch> <script>` gives `n` pictures of the beach in the same way.
 //!
@@ -58,7 +59,7 @@ use knorke_gpu::{CommandBuffer, Gpu, LiveCounter, Texture};
 use knorke_math::{Vec2, Vec3, det, linear_to_srgb};
 use knorke_range::arena;
 use knorke_range::beach::Beach;
-use knorke_range::play::{HAUNTED, Play, Shot as Thrown, Strike, Wish as PlayWish};
+use knorke_range::play::{HAUNTED, Play, Shot as Thrown, Spray, Strike, Wish as PlayWish};
 use knorke_range::stroll::{CRATES, Stroll, Wish};
 use knorke_range::view::THREADS;
 use knorke_range::view::{Haunts, View, crate_block};
@@ -580,6 +581,11 @@ fn play_film<'d>(
             Some('c') => w.strike = Strike::Car,
             Some('v') => w.wind = true,
             Some('m') => w.moon = true,
+            Some(c) if "pqglnPQGLN".contains(*c) => {
+                let which = "pqgln".find(c.to_ascii_lowercase());
+                w.spray = which.map_or(Spray::None, |i| Spray::ALL[i]);
+                w.sprayed = c.is_ascii_lowercase();
+            }
             Some('h') => steer.flips = !steer.flips,
             Some('k') => {
                 // up and down and slowly around
