@@ -13,7 +13,7 @@ use knorke_animation::{
 use knorke_assets::{Mesh, MeshShape, Relief, Rig, RigClip, RigJoint, RigKey, RigTrack, Surface};
 use knorke_math::{LinearRgba, Srgba8, Vec3, Vec3Ext, det};
 use knorke_scene3d::textures::{Finish, Surface as Finished};
-use knorke_scene3d::{Hairs, Texture, Vertex};
+use knorke_scene3d::{Clung, Hairs, Texture, Vertex};
 use knorke_types::{Diagnostic, splitmix64, unit_f32};
 use std::f32::consts::TAU;
 
@@ -80,6 +80,9 @@ pub struct ModelPart {
     pub relief: Option<(Texture, u16)>,
     /// How it takes the light; `None`: matte.
     pub surface: Option<Finished>,
+    /// Per vertex how it lies when it is soaked, and how much of the skin then shows through,
+    /// 0 to 1; empty: as when it is dry.
+    pub wet: (Vec<Clung>, f32),
     /// How loose clothes hang; `None` for the body and what sits on it as a second skin.
     pub loose: Option<Loose>,
     /// The forms of [`FACE`] it can take on, by vertex; needs `normals`. Empty: a stiff face.
@@ -415,6 +418,7 @@ fn read(mesh: &Mesh) -> Result<Model, String> {
             } else {
                 None
             },
+            wet: (Vec::new(), 0.0),
             loose: None,
             forms,
         });

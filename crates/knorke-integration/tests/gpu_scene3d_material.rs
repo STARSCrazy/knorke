@@ -483,13 +483,28 @@ fn wet_cloth_is_darker_as_far_up_as_it_is_wet() {
             draw(gpu, &mut r, &frame, &target)
         };
         let dry = shot(Wet::default());
-        let wet = shot(Wet { to: 0.0, much: 1.0 });
-        let damp = shot(Wet { to: 0.0, much: 0.3 });
+        let wet = shot(Wet {
+            to: 0.0,
+            much: 1.0,
+            ..Wet::default()
+        });
+        let damp = shot(Wet {
+            to: 0.0,
+            much: 0.3,
+            ..Wet::default()
+        });
         let light = |p: &[u8], y: usize| sums(p)[y * W + W / 2];
         let (above, below) = (H / 2 - H / 6, H / 2 + H / 6);
         assert_eq!(light(&wet, above), light(&dry, above));
         let [d, m, w] = [&dry, &damp, &wet].map(|p| light(p, below));
         assert!(w + 60 < d && w < m && m < d, "{d} dry, {m} damp, {w} wet");
-        assert!(shot(Wet { to: 9.0, much: 0.0 }) == dry, "not wet at all");
+        assert!(
+            shot(Wet {
+                to: 9.0,
+                much: 0.0,
+                ..Wet::default()
+            }) == dry,
+            "not wet at all"
+        );
     });
 }

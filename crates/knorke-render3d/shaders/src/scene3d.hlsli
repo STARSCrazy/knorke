@@ -28,6 +28,7 @@ struct SurfaceOut
     nointerpolation float2 axis : TEXCOORD6;
 #ifdef SCENE3D_SMOOTH
     float4 strand : TEXCOORD7; // the way the strands of hair run, 0 = the texture's v; w: how wet, 0..1
+    float4 under : TEXCOORD8;  // what shows through where it is wet: sRGB 0..255, and how much of it
 #endif
     float4 position : SV_Position;
 };

@@ -11,10 +11,11 @@ use knorke_types::Diagnostic;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
+use crate::cling::clung;
 use crate::cut::PATTERNS;
 use crate::dress::{self, Notes};
 use crate::gait::Shoes;
-use crate::hang::{Fit, Joints, hang};
+use crate::hang::{Fit, Joints, hang, smooth};
 use crate::{FIGURE, haar, wrong};
 
 const BODY: &str = "figur/figur";
@@ -589,7 +590,8 @@ fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
 
     // What is tucked into a skirt would come through at the belt, for cloth feels no other cloth.
     if let Some((above, belt)) = skirt {
-        for (part, _) in (whole.parts[bare..].iter_mut().zip(layers)).filter(|(_, l)| *l < above) {
+        for (part, _) in (whole.parts[bare..].iter_mut().zip(&layers)).filter(|(_, l)| **l < above)
+        {
             let shows = |&&t: &&[u32; 3]| {
                 (t.iter())
                     .any(|&i| !(belt - 0.3..belt - 0.02).contains(&part.positions[i as usize][1]))
@@ -600,10 +602,24 @@ fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
     }
 
     let joints = Joints::of(&rig);
+    // from below: a top hangs over trousers, and lies on them when it is wet
+    let layer = |part: usize| layers[part - bare];
+    hangs.sort_by(|a, b| layer(a.0).total_cmp(&layer(b.0)));
+    let mut worn: Vec<usize> = Vec::new();
     for (part, slot, cloth) in hangs {
         if let Some(fit) = fit(&slot, cloth, skirt.map(|(_, belt)| belt)) {
             hang(&mut whole.parts[part], &joints, fit);
+            // what is cut from the skin already lies on it
+            let own = &whole.parts[part];
+            if !own.name.starts_with("schnitt/") {
+                let sheer = if slot == "oben" { sheer(own) } else { 0.0 };
+                let body = whole.parts.iter().filter(|p| p.name == "Koerper");
+                let below = worn.iter().filter(|&&i| layer(i) < layer(part));
+                let below: Vec<_> = body.chain(below.map(|&i| &whole.parts[i])).collect();
+                out.wet.push((part, clung(own, &below), sheer));
+            }
         }
+        worn.push(part);
     }
 
     let body = whole.parts.iter_mut().find(|p| p.name == "Koerper");
@@ -653,6 +669,28 @@ fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
     dye_brows(&mut whole.parts);
     whole.rig = Some(rig);
     Ok((whole, out))
+}
+
+/// How much of the skin shows through a top when it is wet: much through a light one.
+fn sheer(part: &MeshPart) -> f32 {
+    let [r, g, b, _] = part.base_color;
+    let mut light: f32 = LUMA_709.iter().zip([r, g, b]).map(|(l, c)| l * c).sum();
+    if let Surface::Texture { image, uv } = &part.surface {
+        // only where the cloth uses it
+        let texels = uv.iter().step_by(7).map(|uv| {
+            let [x, y] = [(uv[0], image.width), (uv[1], image.height)]
+                .map(|(at, size)| ((at - at.floor()) * size as f32) as usize % size as usize);
+            image.rgba.as_chunks::<4>().0[y * image.width as usize + x]
+        });
+        let (sum, n) = texels.fold((0.0, 0.0_f32), |(sum, n), t| {
+            let grey: f32 = (LUMA_709.iter().zip(t))
+                .map(|(l, c)| l * f32::from(c))
+                .sum();
+            (sum + grey / 255.0, n + 1.0)
+        });
+        light *= sum / det::max(n, 1.0);
+    }
+    0.45 * smooth((light - 0.6) / 0.3)
 }
 
 #[cfg(test)]

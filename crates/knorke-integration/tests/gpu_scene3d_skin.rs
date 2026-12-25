@@ -18,7 +18,7 @@ use knorke_render::camera::View;
 use knorke_render::texture::Texture;
 use knorke_render::{Camera, DrawItem, DrawList, Mesh, MeshDraw, Scene3d, Vec3, Vertex};
 use knorke_render3d::{Frame3d, Options3d, RENDER3D_HAIR, RENDER3D_POSE, Renderer3d};
-use knorke_scene3d::{HairPoint, HairShow, Hairs, JointMotion, Skin};
+use knorke_scene3d::{Clung, HairPoint, HairShow, Hairs, JointMotion, Skin, Soak, Wet};
 
 use common::render3d::{draw, hdr_target};
 
@@ -206,6 +206,74 @@ fn vertex_normals_shade_round() {
         assert!(even.iter().all(|s| s.abs_diff(flat[0]) <= 1), "{even:?}");
         let round = shades(Mesh::new(&face).with_vertex_normals(face.iter().map(tilted).collect()));
         assert!(round.is_sorted_by(|a, b| a > b), "{round:?}");
+    });
+    println!("backends: {runs:?}");
+}
+
+#[test]
+fn soaked_cloth_clings_and_shows_what_is_below_unless_it_is_covered() {
+    let runs = on_each_backend(|gpu, packs| {
+        let target = hdr_target(gpu, W, H);
+        let at = |i: i32| 0.1 * i as f32;
+        let tiles = (-8..8).flat_map(|x| (7..23).map(move |y| (x, y)));
+        let tiles = tiles.flat_map(|(x, y)| {
+            board(
+                Vec3::new(at(x), at(y), 0.0),
+                Vec3::new(at(x + 1), at(y + 1), 0.0),
+            )
+        });
+        let cloth: Vec<Vertex> = tiles.collect();
+        let ahead = Vec3::new(0.0, 0.0, 1.0);
+        let shot = |clings: f32, covered: fn(f32) -> f32, soak: Option<Soak>| {
+            let mut scene = Scene3d::new();
+            let (mut list, how) = build(&mut scene);
+            let clung = cloth.iter().map(|v| Clung {
+                by: Vec3::new(-clings * v.x, 0.0, 0.0),
+                normal: ahead,
+                covered: covered(v.x),
+            });
+            let n = cloth.len();
+            let body = Mesh::new(&cloth)
+                .with_vertex_normals(vec![ahead; n])
+                .with_skin(Skin::new(vec![[0; 4]; n], vec![[1.0, 0.0, 0.0, 0.0]; n]))
+                .with_clung(clung.collect());
+            let mut mesh = Mesh::posed(scene.meshes.insert(body));
+            mesh.set_pose([motion(turn(0.0), Vec3::default(), Vec3::default())]);
+            mesh.set_soaks(soak.as_slice());
+            let under = Srgba8::rgb(0, 200, 0);
+            let wet = Wet {
+                under,
+                ..Wet::default()
+            };
+            list.push(DrawItem::Mesh(
+                scene.meshes.insert(mesh),
+                MeshDraw { wet, ..how },
+            ));
+            let mut r3 = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+            draw(gpu, &mut r3, &frame(&scene, &list), &target)
+        };
+        let green = |picture: &[u8], x: std::ops::Range<usize>| {
+            let row = x.map(|x| &picture[4 * (H / 2 * W + x)..]);
+            row.filter(|p| p[1] > p[0].max(p[2]) + 25).count()
+        };
+        let soak = Some(Soak {
+            at: Vec3::new(0.0, 1.5, 0.0),
+            radius: 1.6,
+            run: 0.0,
+            much: 1.0,
+        });
+        let dry = shot(0.5, |_| 0.0, None);
+        assert_eq!(green(&dry, 0..W), 0);
+        let bare = shot(0.0, |_| 0.0, soak);
+        let (left, right) = (green(&bare, 0..W / 2), green(&bare, W / 2..W));
+        assert!(left > 8 && right > 8, "{left} {right}");
+        // drawn together to half its width
+        let clung = green(&shot(0.5, |_| 0.0, soak), 0..W);
+        assert!(clung.abs_diff((left + right) / 2) <= 2, "{clung}");
+        // nothing at all shows where it is covered
+        let half = shot(0.0, |x| if x > -0.05 { 1.0 } else { 0.0 }, soak);
+        assert!(green(&half, 0..W / 2) > 5);
+        assert_eq!(green(&half, W / 2..W), 0);
     });
     println!("backends: {runs:?}");
 }

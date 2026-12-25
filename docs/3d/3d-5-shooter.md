@@ -359,3 +359,13 @@ Auftrag Manuel: Die ganze Person soll echter aussehen.
 - **Kosten** (i7-12700F, 2026-12-25, Release, ein Lauf, Median aus 300 Schritten): 0,6 ms je Schritt mit dem Wasserwerfer in voller Weite (213 Stücke in der Luft) und 200 Kisten.
 - **Nachweis:** `tests/jet.rs` in `knorke-physics` (Reichweiten, Schub, Rückstoß, Pfützen, Replay), `only_strong_water_knocks_it_over_and_all_of_it_leaves_puddles`, `it_sprays_what_it_aims_at`.
 - **Grenzen:** Der Rückstoß wirkt nicht auf die Figur, die den Schlauch hält. Ein Strahl füllt das Wasserbecken nicht. Pfützen fließen nicht bergab. Wer schon liegt, wird nicht weitergeschoben.
+
+### Nasse Kleidung (2026-12-25)
+
+- **Was es ist:** Wo ein Wasserstrahl die Figur trifft, wird die Kleidung nass. Nasser Stoff ist dunkler, glänzt und legt sich an den Körper. Helle, dünne Oberteile lassen dort etwas Haut durchscheinen. Das Wasser läuft nach unten, nach 75 s ist alles trocken. Trifft es den Kopf, werden die Haare nass.
+- **Immer blickdicht:** Brust (vorne bis zum Ausschnitt) und Becken. Dort liegt gedacht ein Sporttop und eine Unterhose, egal was `Bra` sagt. Der Stoff überspannt dort alles Feine. Festgelegt in `crates/knorke-figure/src/cling.rs` (`covered`, `SPANS`).
+- **Wie:** `Figure::struck` sucht die Trefferstelle an den Knochen und rechnet sie in die Ruhehaltung zurück. `soak::Soaked` hält dort bis zu 16 nasse Stellen, sie wandern also mit dem Körper mit. Beim Anziehen rechnet `cling::clung` für jeden Punkt aus, wo er nass liegt; ein Oberteil legt sich dabei auf die Hose, nicht hinein. Die Grafikkarte mischt beides beim Beugen der Haut (`Mesh::with_clung`, `Mesh::set_soaks`, `Wet::under`). Beides steht jedem Spiel offen.
+- **Werte:** 0,4 l Wasser je m² Stoff und 75 s sind gewählt, nicht gemessen.
+- **Kosten** (i7-12700F, RX 6700 XT, 2026-12-25): je Kleidungsstück etwa 80 ms einmal beim Anziehen (ein Lauf). Je Bild war kein Unterschied zu messen, der größer ist als die Schwankung zwischen den Läufen (je drei Läufe trocken und nass).
+- **Nachweis:** `soaked_cloth_clings_and_shows_what_is_below_unless_it_is_covered` (Vulkan und D3D12), `wet_cloth_comes_to_the_body_but_not_into_it`, `more_water_soaks_more_runs_down_and_dries`. Ansehen: `figure_pictures … teile2 idle_front wet`.
+- **Grenzen:** Lose Röcke und Umhänge werden dunkel, aber nicht schwerer, und scheinen nicht durch. Leggings und Badeanzug liegen schon an, sie werden nur dunkler. Nasse Haare hängen nicht schwerer. Die Nässe gehört zum Bild, nicht zum Spielstand: Nach dem Laden ist alles trocken. Der CPU-Renderer zeigt sie nicht.

@@ -9,7 +9,7 @@
 //!
 //! With `night`, `dread` (`uneasy`: half of it) or `flashlight` among the words the usual pictures are taken in that light, with
 //! `clear` without mist, with `plain` without a lens, with `dull` without reflections of what moves,
-//! with `cards` without single hairs, with `unshaded` without shadows of single hairs, with `open` without ambient occlusion, with `same` with the same light everywhere, with `haunted` the corner of the playground frightens
+//! with `cards` without single hairs, with `unshaded` without shadows of single hairs, with `open` without ambient occlusion, with `same` with the same light everywhere, with `wet` in soaked clothes, with `haunted` the corner of the playground frightens
 //! who comes there.
 //!
 //! `film [n] [from]` gives every frame, or every `n`th from tick `from` on, of a walk through
@@ -161,6 +161,7 @@ fn main() -> Result<(), String> {
     let hairs = if word("cards") { 0.0 } else { 1.0 };
     let shaded = !word("unshaded");
     let haunted = word("haunted");
+    let wet = word("wet");
     let is_outfit = |n: &String| dress::Outfit::named(n).is_some();
     let outfit = names
         .first()
@@ -317,6 +318,14 @@ fn main() -> Result<(), String> {
         view.ambient_occlusion = view.ambient_occlusion.filter(|_| !open);
         if plain {
             (view.exposure, view.focus) = (None, false);
+        }
+        if wet {
+            for (i, y) in [0.3, 0.6, 0.9, 1.15, 1.4].into_iter().enumerate() {
+                let turn = if i % 2 == 0 { 0.17 } else { -0.17 };
+                for at in [[0.0, 0.12], [0.0, -0.12], [turn, 0.0]] {
+                    view.soak(0, Vec3::new(at[0], y, at[1]), 0.002);
+                }
+            }
         }
         for (name, (_, motion, seconds, around, distance, height)) in shots {
             view.wind = if motion == Motion::Wind {

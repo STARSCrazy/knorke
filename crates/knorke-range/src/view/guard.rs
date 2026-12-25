@@ -245,6 +245,7 @@ pub(super) fn model() -> Model {
             texture: colors(),
             strands: Vec::new(),
             hairs: None,
+            wet: (Vec::new(), 0.0),
             long: false,
             relief: None,
             surface: None,

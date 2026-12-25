@@ -485,6 +485,8 @@ pub struct View<'d> {
     near: Vec<Block>,
     /// What flies and rolls about in the playground near the figure.
     balls: Vec<Ball>,
+    /// Water that hit the player's figure: where, which way, how much; and in which tick.
+    water: (Vec<(Vec3, Vec3, f32)>, u32),
     /// The ball of [`View::poke`] and its texture.
     pearl: (Handle<Mesh>, i32),
     crates_drawn: bool,
@@ -653,6 +655,7 @@ impl<'d> View<'d> {
             blocks: yard_blocks().collect(),
             near: Vec::new(),
             balls: Vec::new(),
+            water: (Vec::new(), 0),
             pearl,
             crates_drawn: false,
             stations: None,
@@ -753,6 +756,12 @@ impl<'d> View<'d> {
                 ..Block::new(low, high)
             }));
             self.blocks.extend(yard_blocks());
+            if self.water.1 != play.ticks() {
+                self.water.1 = play.ticks();
+                let hits = play.splashes().filter(|s| s.4 && s.2.length() > 0.0);
+                let hits = hits.map(|(at, _, push, much, _)| (at, push.normalized(), much));
+                self.water.0.extend(hits);
+            }
             self.balls.clear();
             let late = (1.0 - alpha) / TICKS_PER_SECOND as f32;
             let balls = play.balls(play.figure.pos, NEAR);
@@ -764,6 +773,11 @@ impl<'d> View<'d> {
                 }
             }));
         }
+    }
+
+    /// `water` cubic metres hit guard `i` at `at` in its rest pose.
+    pub fn soak(&mut self, i: usize, at: Vec3, water: f32) {
+        self.worn.actors[i].soaked.hit(at, water);
     }
 
     /// Guard `i` moves its lips to a German `text`; returns the seconds it takes.
@@ -1224,6 +1238,14 @@ impl<'d> View<'d> {
             let muzzle = (self.worn.figure).pose(pool, actor, &moment);
             puppet.muzzle = muzzle.unwrap_or_else(|| place.apply(guard::MUZZLE));
             puppet.head = self.worn.figure.head();
+            if own == 0 {
+                for (at, way, much) in self.water.0.drain(..) {
+                    if let Some([_, rest]) = self.worn.figure.struck(at, way) {
+                        actor.soaked.hit(rest, much);
+                    }
+                }
+            }
+            actor.soaked.step(seconds);
             if let Some(ball) = actor.poke {
                 let mesh = self.scene.meshes.get_mut(self.pearl.0).expect("pearl");
                 mesh.set_round(play::globe(ball.at[1], ball.radius));

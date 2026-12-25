@@ -8,7 +8,8 @@ use knorke_animation::{
     Gaze, Interest, Limbs, Limp, Look, Mood, Morph, Poser, Seam, Skeleton, Stance, Swing, Tight,
     Tumble, Wobble, Xform,
 };
-use knorke_math::{Vec3, det};
+use knorke_math::{Srgba8, Vec3, det};
+use knorke_scene3d::textures::Finish;
 use knorke_scene3d::{
     Comb, DrawItem, DrawList, HairShow, Hairs, JointMotion, Mesh, MeshDraw, Scene3d, Skin, Texture,
     Vertex, Wet,
@@ -16,6 +17,7 @@ use knorke_scene3d::{
 use knorke_types::{Diagnostic, Handle, Parallel, Seed};
 
 use crate::model::{Model, ModelPart};
+use crate::soak::Soaked;
 use crate::wrong;
 
 /// Standing still, asleep.
@@ -76,6 +78,11 @@ struct Part {
     stiff: Option<bool>,
     /// Single hairs for close by, and the texture of their colour.
     hairs: Option<(Handle<Hairs>, i32)>,
+    /// It is hair, and how much of the skin shows through it when it is wet.
+    hair: bool,
+    sheer: f32,
+    /// Of loose clothes: the corners in the rest pose.
+    rest: Vec<Vec3>,
 }
 
 enum Shape {
@@ -113,6 +120,8 @@ pub struct Actor {
     pub poke: Option<Ball>,
     /// How wet it is ([`Traces::wet`](crate::trace::Traces::wet)).
     pub wet: Wet,
+    /// Where water hit it.
+    pub soaked: Soaked,
 }
 
 /// The ball of [`Moment::poke`]: its radius, how much room it leaves for
@@ -197,6 +206,8 @@ const STRAND: f32 = 0.012;
 
 /// A body with its motions in a scene, for any number of [`Actor`]s.
 pub struct Figure {
+    /// The mean colour of its skin.
+    skin: Srgba8,
     skeleton: Skeleton,
     clips: Vec<Clip>,
     paces: [f32; 2],
@@ -400,8 +411,27 @@ impl Figure {
             let capsules = model.capsules.clone();
             Some(Swing::new(&skeleton, model.chains, capsules, STRAND)?)
         };
+        // the mean colour of its skin
+        let skin = (model.parts.iter())
+            .filter(|p| p.surface.is_some_and(|s| s.finish == Finish::Skin))
+            .max_by_key(|p| p.vertices.len());
+        let skin = skin.map_or(Srgba8::default(), |p| {
+            let mut sum = [0.0_f32; 3];
+            let mut n = 0.0;
+            for v in p.vertices.iter().step_by(31) {
+                let [r, g, b, _] = p.texture.sample(v.u, v.v);
+                for (s, c) in sum.iter_mut().zip([r, g, b]) {
+                    *s += f32::from(c);
+                }
+                n += 1.0;
+            }
+            let [r, g, b] = sum.map(|s| (s / n) as u8);
+            Srgba8::rgb(r, g, b)
+        });
         let mut parts = Vec::with_capacity(model.parts.len());
         for p in model.parts {
+            let (hair, sheer) = (!p.strands.is_empty(), p.wet.1);
+            let mut rest = Vec::new();
             let mut shapes = Vec::new();
             let mut hairs = None;
             if p.loose.is_none() && !p.forms.is_empty() && !p.normals.is_empty() {
@@ -428,6 +458,11 @@ impl Figure {
                 }
                 garment = garment.with_outer(&loose.outer);
                 let uv = p.vertices.iter().map(|v| [v.u, v.v]).collect();
+                rest = p
+                    .vertices
+                    .iter()
+                    .map(|v| Vec3::new(v.x, v.y, v.z))
+                    .collect();
                 shapes.push((Shape::Cloth(Box::new(garment), uv), None));
             } else {
                 let (joints, weights) = p.bindings.iter().map(|b| (b.joints, b.weights)).unzip();
@@ -436,6 +471,9 @@ impl Figure {
                     body = body.with_vertex_normals(p.normals);
                     if !p.strands.is_empty() {
                         body = body.with_strands(p.strands);
+                    }
+                    if !p.wet.0.is_empty() {
+                        body = body.with_clung(p.wet.0);
                     }
                 }
                 let single = match p.hairs {
@@ -473,10 +511,14 @@ impl Figure {
                 texture,
                 stiff,
                 hairs,
+                hair,
+                sheer,
+                rest: rest.clone(),
             };
             parts.extend(shapes.into_iter().map(part));
         }
         Ok(Self {
+            skin,
             limbs: model.limbs,
             poser: Poser::default(),
             swing,
@@ -535,6 +577,7 @@ impl Figure {
             below_hair: Cloth::default(),
             poke: None,
             wet: Wet::default(),
+            soaked: Soaked::default(),
         }
     }
 
@@ -659,6 +702,58 @@ impl Figure {
         Some(self.pose[usize::from(joint)].apply(rest))
     }
 
+    /// Where something that comes to `at` along the unit vector `way` hits the figure in the pose
+    /// last taken: there, and in the rest pose. `None`: it goes past, or the figure has no
+    /// [`Model::limbs`].
+    pub fn struck(&self, at: Vec3, way: Vec3) -> Option<[Vec3; 2]> {
+        let l = self.limbs.as_ref()?;
+        let place = |j: u16| {
+            let rest = self.skeleton.rest(j).translation;
+            self.pose[usize::from(j)].apply(rest)
+        };
+        // two joints and how thick the body is around the line between them
+        let mut bones = vec![
+            ([l.pelvis, l.chest], 0.13),
+            ([l.chest, l.neck], 0.12),
+            ([l.head, l.head], 0.11),
+        ];
+        for side in 0..2 {
+            let ([a, b, c], [d, e, f]) = (l.arms[side], l.legs[side]);
+            bones.extend([([a, b], 0.045), ([b, c], 0.035), ([d, e], 0.075)]);
+            bones.extend([([e, f], 0.05), ([f, l.toes[side]], 0.04)]);
+        }
+        let from = at - way * 0.3;
+        let mut first: Option<(f32, u16)> = None;
+        for (joints, thick) in bones {
+            let [a, b] = joints.map(place);
+            let bone = b - a;
+            // the nearest points of the ray and the bone
+            let (along, long) = (bone.dot(way), bone.length_squared());
+            let off = from - a;
+            let flat = long - along * along;
+            let share = if flat > 1e-6 {
+                ((off.dot(bone) - off.dot(way) * along) / flat).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let on = a + bone * share;
+            let t = (on - from).dot(way);
+            let miss = (from + way * t - on).length_squared();
+            // a jet is wider than a line
+            let reach = thick + 0.03;
+            if t < 0.0 || miss > reach * reach {
+                continue;
+            }
+            let t = t - det::max(thick * thick - miss, 0.0).sqrt();
+            if first.is_none_or(|f| t < f.0) {
+                first = Some((t, joints[usize::from(share > 0.5)]));
+            }
+        }
+        let (t, joint) = first?;
+        let hit = from + way * t;
+        Some([hit, self.pose[usize::from(joint)].inverse().apply(hit)])
+    }
+
     /// The soles in the pose last taken, left before right: below the ankle and below the ball
     /// of the foot; needs [`Model::limbs`].
     pub fn soles(&self) -> Option<[[Vec3; 2]; 2]> {
@@ -716,7 +811,19 @@ impl Figure {
             self.show(i, actor, mesh);
             // cloth shows its lining
             let draw = MeshDraw {
-                wet: actor.wet,
+                wet: if part.hair && actor.soaked.hair() > actor.wet.much {
+                    Wet {
+                        to: f32::MAX,
+                        much: actor.soaked.hair(),
+                        ..Wet::default()
+                    }
+                } else {
+                    let a = (255.0 * part.sheer) as u8;
+                    Wet {
+                        under: Srgba8 { a, ..self.skin },
+                        ..actor.wet
+                    }
+                },
                 hairs: part.hairs.map(|(hairs, texture)| HairShow {
                     hairs,
                     texture,
@@ -732,10 +839,13 @@ impl Figure {
     /// Brings the `mesh` of part `i` into the pose last taken.
     fn show(&self, i: usize, actor: &Actor, mesh: &mut Mesh) {
         match &self.parts[i].shape {
-            Shape::Body(_) => mesh.set_pose(self.pose.iter().map(|x| -> JointMotion {
-                let (q, t) = (x.rotation, x.translation);
-                [[q.x, q.y, q.z, q.w], [t.x, t.y, t.z, 0.0]]
-            })),
+            Shape::Body(_) => {
+                mesh.set_pose(self.pose.iter().map(|x| -> JointMotion {
+                    let (q, t) = (x.rotation, x.translation);
+                    [[q.x, q.y, q.z, q.w], [t.x, t.y, t.z, 0.0]]
+                }));
+                mesh.set_soaks(actor.soaked.places());
+            }
             Shape::Face(morph, uv) => {
                 let skin = &actor.skins[i];
                 mesh.set_round(morph.corners().iter().zip(uv).map(|(&c, &[u, v])| {
@@ -745,9 +855,12 @@ impl Figure {
             }
             Shape::Cloth(garment, uv) => {
                 let corners = actor.cloths[i + 1].corners(garment).zip(uv);
-                mesh.set_round(corners.map(|((p, n), &[u, v])| {
+                let places = actor.soaked.places();
+                let corners = corners.zip(&self.parts[i].rest);
+                mesh.set_round(corners.map(|(((p, n), &[u, v]), &rest)| {
                     let (x, y, z) = (p.x, p.y, p.z);
-                    (Vertex { x, y, z, u, v }, n)
+                    let wet = places.iter().map(|s| s.wets(rest)).fold(0.0, det::max);
+                    (Vertex { x, y, z, u, v }, Wet::on(n, wet))
                 }));
             }
         }

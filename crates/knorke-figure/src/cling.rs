@@ -1,0 +1,221 @@
+//! How tops and trousers lie when they are soaked: drawn to the body, and thin light cloth lets
+//! the skin show through. At the chest and the hips there is always opaque underwear below:
+//! there the cloth keeps its colour and spans all that is fine.
+
+use knorke_assets::MeshPart;
+use knorke_math::{Vec3, det};
+use knorke_scene3d::Clung;
+
+use crate::hang::{normals_of, smooth, welded};
+
+/// How far wet cloth stays off the skin, and off the underwear.
+const OFF: [f32; 2] = [0.004, 0.009];
+/// And off clothes below: they bend with other joints, and would come through at each step.
+const OVER: f32 = 0.016;
+/// Cloth so far from the body is drawn all the way to it, and from the second on not at all.
+const DRAWN: [f32; 2] = [0.05, 0.12];
+/// Metres below which it does not follow the body, and over the underwear.
+const SPANS: [f32; 2] = [0.014, 0.03];
+
+/// How much underwear is below a place of the rest pose, 0 to 1.
+fn covered(p: Vec3) -> f32 {
+    let inside = |far: f32| smooth(far / 0.015 + 0.5);
+    let side = p.x.abs();
+    // a sports top: all of the chest up to the neck, and round the back only a narrow band
+    let front = smooth(p.z / 0.06 + 0.5);
+    let [low, high] = [[1.225, 1.17], [1.27, 1.46]].map(|[a, b]| a + (b - a) * front);
+    let band = inside(det::min(p.y - low, high - p.y)) * inside(0.2 - side);
+    let strap = inside(0.018 - (side - 0.095).abs()) * inside(p.y - 1.25);
+    let briefs = inside(det::min(p.y - 0.8, 1.0 - p.y));
+    det::max(det::max(band, strap), briefs)
+}
+
+/// Where each point of `part` goes when it is wet, in the rest pose, over what is `below` it:
+/// the body and clothes it is worn over.
+pub(crate) fn clung(part: &MeshPart, below: &[&MeshPart]) -> Vec<Clung> {
+    let points: Vec<Vec3> = part.positions.iter().map(|&p| p.into()).collect();
+    let same = welded(&points);
+    let (mut skin, mut out) = (Vec::<Vec3>::new(), Vec::<Vec3>::new());
+    for body in below {
+        let from = skin.len();
+        skin.extend(body.positions.iter().map(|&p| Vec3::from(p)));
+        match &body.normals {
+            Some(own) => out.extend(own.iter().map(|&n| Vec3::from(n))),
+            None => {
+                let points = &skin[from..];
+                out.extend(normals_of(points, &body.indices, &welded(points)));
+            }
+        }
+    }
+    let mut order: Vec<u32> = (0..skin.len() as u32).collect();
+    order.sort_by(|a, b| skin[*a as usize].y.total_cmp(&skin[*b as usize].y));
+    // from the same height up and down until nothing nearer can come
+    let nearest = |p: Vec3| {
+        let start = order.partition_point(|&i| skin[i as usize].y < p.y);
+        let mut best = (DRAWN[1] * DRAWN[1], None);
+        let mut look = |i: u32| {
+            let off = skin[i as usize] - p;
+            if off.length_squared() < best.0 {
+                best = (off.length_squared(), Some(i as usize));
+            }
+            off.y * off.y < best.0
+        };
+        let _ = order[start..].iter().all(|&i| look(i));
+        let _ = order[..start].iter().rev().all(|&i| look(i));
+        best.1
+    };
+    let near: Vec<Option<usize>> = (points.iter().zip(&same).enumerate())
+        .map(|(i, (&p, &first))| (first as usize == i).then(|| nearest(p)).flatten())
+        .collect();
+    let covers: Vec<f32> = points.iter().map(|&p| covered(p)).collect();
+    let bare = below.first().map_or(0, |body| body.positions.len());
+    let over = |i: usize| near[i].is_some_and(|q| q >= bare);
+    let off = |i: usize| match over(i) {
+        true => OVER,
+        false => OFF[0] + (OFF[1] - OFF[0]) * covers[i],
+    };
+    let mut by: Vec<Vec3> = (near.iter().enumerate())
+        .map(|(i, q)| {
+            let Some(q) = *q else { return Vec3::ZERO };
+            let high = (points[i] - skin[q]).dot(out[q]);
+            let drawn = 1.0 - smooth((high - DRAWN[0]) / (DRAWN[1] - DRAWN[0]));
+            out[q] * (-det::max(high - off(i), 0.0) * drawn)
+        })
+        .collect();
+
+    // cloth is stiff over short ways
+    let mut edges: Vec<[u32; 2]> = (part.indices.as_chunks::<3>().0.iter())
+        .flat_map(|&[a, b, c]| [[a, b], [b, c], [c, a]])
+        .map(|[a, b]| [same[a as usize], same[b as usize]])
+        .map(|[a, b]| [a.min(b), a.max(b)])
+        .filter(|[a, b]| a != b)
+        .collect();
+    edges.sort_unstable();
+    edges.dedup();
+    let mut around = vec![(0.0_f32, 0.0_f32); points.len()];
+    for [a, b] in &edges {
+        let long = (points[*a as usize] - points[*b as usize]).length();
+        for i in [a, b] {
+            let (sum, n) = &mut around[*i as usize];
+            (*sum, *n) = (*sum + long, *n + 1.0);
+        }
+    }
+    let rounds: Vec<f32> = (around.iter().zip(&covers))
+        .map(|((sum, n), covered)| {
+            let spans = SPANS[0] + (SPANS[1] - SPANS[0]) * covered;
+            let steps = spans * n / det::max(*sum, 1e-6);
+            // each round spreads by half an edge
+            (4.0 * steps * steps).clamp(1.0, 400.0)
+        })
+        .collect();
+    let most = rounds.iter().copied().fold(0.0, det::max) as usize;
+    let mut sums = vec![Vec3::ZERO; points.len()];
+    for round in 0..most {
+        for [a, b] in &edges {
+            sums[*a as usize] += by[*b as usize];
+            sums[*b as usize] += by[*a as usize];
+        }
+        for (i, sum) in sums.iter_mut().enumerate() {
+            let mean = std::mem::take(sum) * (1.0 / det::max(around[i].1, 1.0));
+            if rounds[i] > round as f32 && around[i].1 > 0.0 {
+                let was = by[i];
+                by[i] = was + (mean - was) * 0.5;
+            }
+        }
+    }
+    for (i, q) in near.iter().enumerate() {
+        if let Some(q) = *q {
+            // never through the skin, unless it already was
+            let high = (points[i] - skin[q]).dot(out[q]);
+            let left = high + by[i].dot(out[q]);
+            let least = if over(i) { 1.0 } else { 0.5 };
+            by[i] += out[q] * det::max(det::min(least * off(i), high) - left, 0.0);
+        }
+    }
+    let by: Vec<Vec3> = same.iter().map(|&i| by[i as usize]).collect();
+    let there: Vec<Vec3> = points.iter().zip(&by).map(|(p, by)| *p + *by).collect();
+    let normals = normals_of(&there, &part.indices, &same);
+    (by.into_iter().zip(normals).zip(covers))
+        .map(|((by, normal), covered)| Clung {
+            by,
+            normal,
+            covered,
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use knorke_assets::Surface;
+
+    /// A tube around the y axis, `wide(y)` in radius.
+    fn tube(wide: impl Fn(f32) -> f32) -> MeshPart {
+        let (mut positions, mut indices) = (Vec::new(), Vec::new());
+        for row in 0..=100_u32 {
+            let y = 0.7 + row as f32 * 0.01;
+            for k in 0..40_u32 {
+                let turn = k as f32 / 40.0 * core::f32::consts::TAU;
+                let r = wide(y);
+                positions.push([r * det::sin(turn), y, r * det::cos(turn)]);
+                let next = (k + 1) % 40;
+                if row < 100 {
+                    let [a, b] = [k, next].map(|k| 40 * row + k);
+                    indices.extend([a, b, a + 40, b, b + 40, a + 40]);
+                }
+            }
+        }
+        MeshPart {
+            name: String::new(),
+            positions,
+            normals: None,
+            strands: None,
+            indices,
+            surface: Surface::Plain,
+            base_color: [1.0; 4],
+            anim: None,
+            relief: None,
+            skin: None,
+            shapes: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn wet_cloth_comes_to_the_body_but_not_into_it() {
+        // a waist, and at the chest a rim of 6 mm
+        let body = tube(|y| {
+            let waist = 0.03 * (1.0 - smooth((y - 1.08).abs() / 0.08));
+            0.12 - waist + if (y - 1.27).abs() < 0.004 { 0.006 } else { 0.0 }
+        });
+        let cloth = tube(|_| 0.15);
+        let wet = clung(&cloth, &[&body]);
+        let at = |y: f32| {
+            let i = ((y - 0.7) * 100.0).round() as usize * 40;
+            let p = Vec3::from(cloth.positions[i]) + wet[i].by;
+            ((p.x * p.x + p.z * p.z).sqrt(), wet[i].covered)
+        };
+        let (belly, bare) = at(1.08);
+        assert!(
+            (0.092..0.108).contains(&belly) && bare < 0.01,
+            "{belly} {bare}"
+        );
+        // over the underwear one sees no rim, and no skin
+        let (chest, under) = at(1.27);
+        let (beside, _) = at(1.29);
+        assert!((chest - beside).abs() < 0.002, "{chest} {beside}");
+        assert!(chest > 0.126 && under > 0.99 && at(0.9).1 > 0.99);
+        let mut low = f32::MAX;
+        for (p, w) in cloth.positions.iter().zip(&wet) {
+            let p = Vec3::from(*p) + w.by;
+            low = det::min(low, (p.x * p.x + p.z * p.z).sqrt());
+        }
+        assert!(low > 0.09, "{low}");
+
+        // over trousers it keeps more distance
+        let trousers = tube(|y| if y < 1.0 { 0.123 } else { 0.05 });
+        let wet = clung(&cloth, &[&body, &trousers]);
+        let i = 20 * 40;
+        let p = Vec3::from(cloth.positions[i]) + wet[i].by;
+        assert!(p.z > 0.123 + 0.9 * OVER, "{}", p.z);
+    }
+}

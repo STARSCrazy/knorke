@@ -4,7 +4,7 @@
 
 use knorke_gpu::sys::gpu::SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ;
 use knorke_gpu::{Compute64, ComputeInput, Storage};
-use knorke_scene3d::mesh::{JointMotion, Pose, Skin};
+use knorke_scene3d::mesh::{JointMotion, Pose, SOAKS, Skin, Soak};
 
 use super::*;
 
@@ -29,8 +29,9 @@ impl Vertices<'_> {
 }
 
 /// One vertex of a rest pose as `scene3d_skin.comp` reads it: a `MeshVertex`, then four joints
-/// and four weights, 16 bits each.
-type SkinVertex = [[u32; 4]; 3];
+/// and four weights, 16 bits each, then where it goes when wet and, packed, the normal there and
+/// how covered it is.
+type SkinVertex = [[u32; 4]; 4];
 
 struct Body<'d> {
     revision: Revision,
@@ -43,6 +44,8 @@ struct Job {
     vertices: u32,
     /// In `Skins::joints`.
     first: u32,
+    /// Wet places in `Skins::soaks`: the first and how many.
+    soaks: [u32; 2],
 }
 
 /// From the first posed mesh on.
@@ -54,14 +57,26 @@ pub(super) struct Skins<'d> {
     /// The poses the next `record` takes, and their joints.
     jobs: Vec<Job>,
     joints: Vec<JointMotion>,
+    soaks: Vec<Soak>,
     table: Buffer<'d>,
 }
 
 fn skin_vertices(mesh: &Mesh, skin: &Skin) -> impl Iterator<Item = SkinVertex> {
     let pair = |a: u16, b: u16| u32::from(a) | u32::from(b) << 16;
+    // three of 9 bits and one of 4; no cloth: 0
+    let nine = |v: f32| (v.clamp(-1.0, 1.0) * 255.0 + 255.0).round() as u32;
+    let clung = move |i: usize| {
+        mesh.clung().get(i).map_or([0; 4], |c| {
+            let n = nine(c.normal.x) | nine(c.normal.y) << 9 | nine(c.normal.z) << 18;
+            let covered = (c.covered.clamp(0.0, 1.0) * 8.0).round() as u32;
+            let [x, y, z] = [c.by.x, c.by.y, c.by.z].map(f32::to_bits);
+            [x, y, z, n | covered << 27 | 1 << 31]
+        })
+    };
     mesh_vertices(mesh)
         .zip(skin.joints().iter().zip(skin.weights()))
-        .map(move |([a, b], (j, w))| {
+        .enumerate()
+        .map(move |(i, ([a, b], (j, w)))| {
             let w = w.map(|w| (w.clamp(0.0, 1.0) * 65535.0).round() as u16);
             [
                 a.map(f32::to_bits),
@@ -72,6 +87,7 @@ fn skin_vertices(mesh: &Mesh, skin: &Skin) -> impl Iterator<Item = SkinVertex> {
                     pair(w[0], w[1]),
                     pair(w[2], w[3]),
                 ],
+                clung(i),
             ]
         })
 }
@@ -104,6 +120,7 @@ impl<'d> Renderer3d<'d> {
                 fresh: Vec::new(),
                 jobs: Vec::new(),
                 joints: Vec::new(),
+                soaks: Vec::new(),
                 table: Buffer::with_usage(gpu, SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, "joints"),
             });
         }
@@ -147,8 +164,10 @@ impl<'d> Renderer3d<'d> {
             body: of,
             vertices,
             first: skins.joints.len() as u32,
+            soaks: [skins.soaks.len(), pose.soaks().len()].map(|n| n as u32),
         });
         skins.joints.extend_from_slice(pose.joints());
+        skins.soaks.extend_from_slice(pose.soaks());
         self.stats.skinned += vertices;
         Ok(())
     }
@@ -193,15 +212,24 @@ impl<'d> Skins<'d> {
             let rest = self.bodies.get(j.body);
             let rest = rest.ok_or_else(|| not_prepared("a rest pose"))?;
             let mesh = meshes.get(j.mesh).ok_or_else(|| not_prepared("a mesh"))?;
+            let [from, count] = j.soaks;
+            let mut job = [[0_u32; 4]; 1 + 2 * SOAKS];
+            job[0] = [j.vertices, j.first, count, 0];
+            let soaks = &self.soaks[from as usize..(from + count) as usize];
+            for (to, s) in job[1..].as_chunks_mut::<2>().0.iter_mut().zip(soaks) {
+                to[0] = [s.at.x, s.at.y, s.at.z, s.radius].map(f32::to_bits);
+                to[1] = [s.run, s.much, 0.0, 0.0].map(f32::to_bits);
+            }
             self.kernel.run(
                 cmd,
                 ComputeInput::Buffers(&[rest.rest.buffer()?, self.table.buffer()?]),
                 mesh.buffer.buffer()?,
-                bytemuck::bytes_of(&[j.vertices, j.first, 0, 0]),
+                bytemuck::cast_slice(&job),
                 j.vertices.div_ceil(64),
             )?;
         }
         self.joints.clear();
+        self.soaks.clear();
         Ok(())
     }
 }

@@ -9,7 +9,7 @@
 //! renderer bends the body. The CPU renderer (`knorke-render`) knows face normals and vertices
 //! alone: it draws a smooth mesh flat and a posed one not at all.
 
-use knorke_math::{Quat, Vec3, Vec3Ext, det};
+use knorke_math::{Quat, Srgba8, Vec3, Vec3Ext, det};
 use knorke_types::{Handle, Revision};
 
 use crate::blend::BLEND_NONE;
@@ -33,6 +33,8 @@ pub struct Mesh {
     smooth: Option<Vec<Vec3>>,
     /// One per vertex, or none.
     strands: Vec<Vec3>,
+    /// One per vertex, or none.
+    clung: Vec<Clung>,
     skin: Option<Skin>,
     pose: Option<Pose>,
     /// Bumped by every change, so a GPU copy knows when it is stale.
@@ -42,6 +44,33 @@ pub struct Mesh {
 /// Where a joint moves a point of the rest pose: a unit quaternion `[x, y, z, w]`, then a
 /// translation `[x, y, z, 0]`.
 pub type JointMotion = [[f32; 4]; 2];
+
+/// Where a vertex of cloth goes when it is soaked ([`Mesh::with_clung`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Clung {
+    /// By so much, in the rest pose.
+    pub by: Vec3,
+    /// The normal there.
+    pub normal: Vec3,
+    /// 1 = nothing shows through, whatever [`Wet::under`] says.
+    pub covered: f32,
+}
+
+/// A wet place on a [`Mesh::posed`], in the rest pose of its body.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Soak {
+    /// Its middle.
+    pub at: Vec3,
+    /// How far it goes from there.
+    pub radius: f32,
+    /// How far the water has run down from it.
+    pub run: f32,
+    /// 0 = dry to 1 = soaked.
+    pub much: f32,
+}
+
+/// So many wet places a mesh shows at once.
+pub const SOAKS: usize = 16;
 
 /// Which joints each vertex of a [`Mesh`] hangs on, and how strongly.
 #[derive(Clone, Debug)]
@@ -137,6 +166,7 @@ fn highest(a: Vec3, b: Vec3) -> Vec3 {
 pub struct Pose {
     body: Handle<Mesh>,
     joints: Vec<JointMotion>,
+    soaks: Vec<Soak>,
 }
 
 impl Pose {
@@ -148,6 +178,24 @@ impl Pose {
     /// Per joint its motion from the rest pose into the scene.
     pub fn joints(&self) -> &[JointMotion] {
         &self.joints
+    }
+
+    /// Where it is wet, at most [`SOAKS`] places.
+    pub fn soaks(&self) -> &[Soak] {
+        &self.soaks
+    }
+}
+
+impl Soak {
+    /// How wet the place `p` of the rest pose is, 0 to 1.
+    pub fn wets(&self, p: Vec3) -> f32 {
+        // `Soaked` of scene3d_skin.comp, without its uneven edge
+        let mut off = p - self.at;
+        if off.y < 0.0 {
+            off.y = det::min(off.y + self.run, 0.0);
+        }
+        let t = ((self.radius - off.length()) / (0.3 * self.radius + 1e-6)).clamp(0.0, 1.0);
+        self.much * t * t * (3.0 - 2.0 * t)
     }
 }
 
@@ -181,6 +229,23 @@ impl Mesh {
     /// See [`Mesh::with_strands`]; empty without.
     pub fn strands(&self) -> &[Vec3] {
         &self.strands
+    }
+
+    /// Says for each vertex of a mesh with a [`Skin`] where it lies when it is wet
+    /// ([`Mesh::set_pose`]).
+    ///
+    /// # Panics
+    /// If there is not one for each vertex.
+    pub fn with_clung(mut self, clung: Vec<Clung>) -> Self {
+        assert_eq!(clung.len(), self.verts.len(), "one per vertex");
+        self.clung = clung;
+        self.revision.bump();
+        self
+    }
+
+    /// See [`Mesh::with_clung`]; empty without.
+    pub fn clung(&self) -> &[Clung] {
+        &self.clung
     }
 
     /// Shades the mesh round: one unit normal per vertex, towards the front.
@@ -217,6 +282,7 @@ impl Mesh {
             pose: Some(Pose {
                 body,
                 joints: Vec::new(),
+                soaks: Vec::new(),
             }),
             ..Self::default()
         }
@@ -231,11 +297,21 @@ impl Mesh {
         }
     }
 
+    /// Makes a [`Mesh::posed`] wet in these places, of which the first [`SOAKS`] count.
+    pub fn set_soaks(&mut self, soaks: &[Soak]) {
+        if let Some(pose) = &mut self.pose {
+            pose.soaks.clear();
+            pose.soaks.extend(soaks.iter().take(SOAKS));
+            self.revision.bump();
+        }
+    }
+
     /// Replaces the vertices and recomputes the face normals, reusing both buffers. Vertex
     /// normals, skin and pose belong to the old ones and go.
     pub fn set_vertices(&mut self, verts: &[Vertex]) {
         (self.smooth, self.skin, self.pose) = (None, None, None);
         self.strands.clear();
+        self.clung.clear();
         let tris = verts.as_chunks::<3>().0;
         self.verts.clear();
         self.verts.extend_from_slice(&verts[..tris.len() * 3]);
@@ -264,6 +340,7 @@ impl Mesh {
         self.verts = verts_new;
         self.smooth = Some(smooth);
         self.strands.clear();
+        self.clung.clear();
         self.skin = None;
         self.pose = None;
         self.revision.bump();
@@ -336,6 +413,21 @@ pub struct Wet {
     pub to: f32,
     /// 0 = dry to 1 = soaked.
     pub much: f32,
+    /// What shows through where it is wet; its alpha says how much of it.
+    pub under: Srgba8,
+}
+
+impl Wet {
+    /// The normal of a vertex that is `much` wet, 0 to 1, for [`Mesh::set_round`]: its length
+    /// tells the GPU renderer.
+    pub fn on(normal: Vec3, much: f32) -> Vec3 {
+        // `WithWear` of scene3d_strand.hlsli, fully covered
+        if much > 0.0 {
+            normal * (11.0 + 0.9 * much)
+        } else {
+            normal
+        }
+    }
 }
 
 impl MeshDraw {

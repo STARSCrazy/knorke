@@ -795,7 +795,8 @@ enum Draw {
     Mesh {
         mesh: Handle<Mesh>,
         vertices: u32,
-        /// du, dv, light, texture id (bits), up to which height it is wet, how much
+        /// du, dv, light, texture id (bits), up to which height it is wet, how much, what shows
+        /// through there (r + 256 g + 65536 b) and how much of it
         params: GridParams,
         cull: bool,
         /// A normal per vertex.
@@ -1678,10 +1679,14 @@ impl<'d> Renderer3d<'d> {
                             stream.prepare(self.frozen.as_ref().unwrap_or(&frame.view))?;
                         }
                         let wet = (d.wet.to, d.wet.much.clamp(0.0, 1.0));
+                        let u = d.wet.under;
+                        // whole numbers this large are exact
+                        let under = u32::from(u.r) | u32::from(u.g) << 8 | u32::from(u.b) << 16;
+                        let under = [under as f32, f32::from(u.a) / 255.0];
                         self.draws.push(Draw::Mesh {
                             mesh: handle,
                             vertices,
-                            params: [du, dv, d.light, params[3], wet.0, wet.1, 0.0, 0.0],
+                            params: [du, dv, d.light, params[3], wet.0, wet.1, under[0], under[1]],
                             cull: d.cull,
                             smooth: body.vertex_normals().is_some(),
                         });

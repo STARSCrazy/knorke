@@ -17,7 +17,7 @@ cbuffer MeshDraw : register(b1, space1)
 {
     float4 Draw; // du, dv, light, texture id (bits)
 #ifdef SCENE3D_SMOOTH
-    float4 Soaked; // up to which height (world y), how much
+    float4 Soaked; // up to which height (world y), how much, what shows through (r + 256 g + 65536 b), how much of it
 #endif
 };
 
@@ -30,10 +30,14 @@ SurfaceOut main(uint vertexId : SV_VertexID)
     o.texture = asuint(Draw.w) | 0x80000000u;
     o.light = Draw.z;
     float3 normal = v.b.yzw;
+    float2 wear = TakeWear(normal);
     float3 strand = TakeStrand(normal);
 #ifdef SCENE3D_SMOOTH
     // water climbs a little in cloth: no hard line
-    o.strand = float4(strand, Soaked.y * saturate((Soaked.x - v.a.y) / 0.08 + 0.5));
+    float climbs = Soaked.y * saturate((Soaked.x - v.a.y) / 0.08 + 0.5);
+    o.strand = float4(strand, max(climbs, wear.x));
+    uint under = uint(Soaked.z);
+    o.under = float4(uint3(under, under >> 8, under >> 16) & 255u, Soaked.w * (1.0 - wear.y));
 #endif
     o.normal = float4(normal, 0.0);
     o.axis = float2(0.0, 0.0);

@@ -8,7 +8,7 @@ use knorke_animation::{Binding, Capsule, Chain, Fabric, Joint, Xform};
 use knorke_assets::Mesh;
 use knorke_math::{Quat, Srgba8, Vec3, Vec3Ext, det};
 use knorke_scene3d::textures::Surface as Finished;
-use knorke_scene3d::{Hairs, Texture, Vertex};
+use knorke_scene3d::{Clung, Hairs, Texture, Vertex};
 use knorke_types::Diagnostic;
 
 use crate::gait::Shoes;
@@ -351,6 +351,7 @@ fn part(texture: Texture) -> ModelPart {
         texture,
         strands: Vec::new(),
         hairs: None,
+        wet: (Vec::new(), 0.0),
         long: false,
         relief: None,
         surface: None,
@@ -603,6 +604,9 @@ pub struct Notes {
     /// Single hairs, for which part of the mesh, and their colour.
     #[serde(skip)]
     pub hairs: Option<(usize, Hairs, Srgba8)>,
+    /// For which parts of the mesh, by point: [`ModelPart::wet`].
+    #[serde(skip)]
+    pub wet: Vec<(usize, Vec<Clung>, f32)>,
 }
 
 impl Notes {
@@ -647,6 +651,13 @@ fn hang(model: &mut Model, mesh: &Mesh, notes: &Notes) -> Result<(), String> {
     if let Some((i, hairs, colour)) = &notes.hairs {
         let part = model.parts.get_mut(*i).ok_or("hairs without a part")?;
         part.hairs = Some((hairs.clone(), *colour));
+    }
+    for (i, clung, sheer) in &notes.wet {
+        let part = model.parts.get_mut(*i).ok_or("wet cloth without a part")?;
+        // the corners in the order of `Model::from_mesh`
+        let corners = mesh.parts[*i].indices.as_chunks::<3>().0.iter();
+        let corners = corners.flat_map(|&[a, b, c]| [a, c, b]);
+        part.wet = (corners.map(|i| clung[i as usize]).collect(), *sheer);
     }
     for (part, from) in model.parts.iter_mut().zip(&mesh.parts) {
         if let Some(finish) = notes.finishes.get(&from.name) {

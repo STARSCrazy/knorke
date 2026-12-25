@@ -188,6 +188,7 @@ impl Traces {
             self.wet = Wet {
                 to: det::max(kept, det::min(to, kept + seconds * SOAKS)),
                 much: 1.0,
+                ..Wet::default()
             };
         }
     }
@@ -234,6 +235,7 @@ impl Traces {
             to: self.low + self.wet.to,
             // cloth stays dark for long and then dries fast
             much: 1.0 - (1.0 - self.wet.much) * (1.0 - self.wet.much),
+            ..Wet::default()
         }
     }
 

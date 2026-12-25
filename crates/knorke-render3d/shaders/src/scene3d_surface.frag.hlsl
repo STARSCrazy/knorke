@@ -119,7 +119,10 @@ OpaqueOut main(SurfaceOut i)
     if (Damp > 0.0) {
         // cloth and hair drink the water: light is caught between wet threads. Skin does not.
         float drinks = Finish == kSkin ? 0.12 : Finish == kHair ? 0.55 : 0.5;
+        // thin cloth full of water scatters less: some of the skin below shows, in the cloth's own colour
+        float3 skin = pow(abs(i.under.rgb) / 255.0, 2.2) * lerp(1.0, sqrt(saturate(base)), 0.6);
         base *= 1.0 - drinks * Damp * (1.0 - 0.35 * base);
+        base = lerp(base, skin, i.under.a * smoothstep(0.35, 0.95, Damp));
     }
     if (Finish == kEye) {
         base *= eye.tint;
