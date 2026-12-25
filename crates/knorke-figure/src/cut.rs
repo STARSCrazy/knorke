@@ -147,11 +147,12 @@ impl Pattern {
 }
 
 /// What the cloth spans at a place of the rest pose.
-fn spans(p: Vec3) -> f32 {
+// Change the crotch and nipple lining only after asking the user and receiving approval.
+fn lining(p: Vec3) -> f32 {
     let near = |far: f32, wide: f32| 1.0 - smooth((far - wide) / 0.04);
     let legs = near(p.x.abs(), 0.06) * near((p.y - 0.89).abs(), 0.08);
     let chest = near((p.y - 1.29).abs(), 0.07) * smooth((p.z - 0.08) / 0.03);
-    SPANS[0] + (SPANS[1] - SPANS[0]) * det::max(legs, chest)
+    det::max(legs, chest)
 }
 
 /// Smooths away what is finer than [`SPANS`] and lifts the cloth off the skin.
@@ -166,8 +167,14 @@ fn span(part: &mut MeshPart, depth: &[f32]) {
         .collect();
     edges.sort_unstable();
     edges.dedup();
+    // A triangle remains visible if any corner is within UNDER of the edge.
+    let mut exposed: Vec<bool> = depth.iter().map(|&d| d <= UNDER).collect();
     let mut around = vec![(0.0_f32, 0.0_f32); points.len()];
     for [a, b] in &edges {
+        if depth[*a as usize] <= UNDER || depth[*b as usize] <= UNDER {
+            exposed[*a as usize] = true;
+            exposed[*b as usize] = true;
+        }
         let long = (points[*a as usize] - points[*b as usize]).length();
         for i in [a, b] {
             let (sum, n) = &mut around[*i as usize];
@@ -177,7 +184,8 @@ fn span(part: &mut MeshPart, depth: &[f32]) {
     // to smooth over the same length takes the more rounds the finer the triangles are
     let rounds: Vec<f32> = (around.iter().zip(&points))
         .map(|((sum, n), p)| {
-            let steps = spans(*p) * n / det::max(*sum, 1e-6);
+            let span = SPANS[0] + (SPANS[1] - SPANS[0]) * lining(*p);
+            let steps = span * n / det::max(*sum, 1e-6);
             (steps * steps).clamp(0.0, 500.0)
         })
         .collect();
@@ -206,10 +214,16 @@ fn span(part: &mut MeshPart, depth: &[f32]) {
     let points: Vec<Vec3> = same.iter().map(|&i| points[i as usize]).collect();
     let skin: Vec<Vec3> = part.positions.iter().map(|&p| p.into()).collect();
     let normals = normals_of(&points, &part.indices, &same);
-    part.positions = (points.iter().zip(&skin).zip(&normals).zip(depth))
-        .map(|(((p, skin), n), depth)| {
+    part.positions = (points.iter().zip(&skin).zip(&normals).zip(depth).zip(&same))
+        .map(|((((p, skin), n), depth), &i)| {
             // where there is skin below, none of it may come through
-            let bare = 1.0 - smooth((depth - 2.0 * UNDER) / UNDER);
+            // Fade the correction sooner under the lining, only above hidden skin.
+            let bare = if exposed[i as usize] {
+                1.0
+            } else {
+                let start = (2.0 - lining(*skin)) * UNDER;
+                1.0 - smooth((depth - start) / UNDER)
+            };
             let p = *p + *n * (det::max((*skin - *p).dot(*n), 0.0) * bare);
             // the edge lies on the skin
             let p = p + *n * (THICK * (0.3 + 0.7 * smooth(depth / 0.012)));
@@ -256,6 +270,22 @@ mod tests {
                 weights: vec![[1.0, 0.0, 0.0, 0.0]; n],
             }),
             shapes: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn lining_smooths_fine_ridges_above_hidden_skin() {
+        for y in [0.89, 1.29] {
+            let mut cloth = leg();
+            for p in &mut cloth.positions {
+                p[1] += y - 0.5;
+                p[2] += 0.08;
+            }
+            // The centre of the swimsuit strip is 30 mm from its edges.
+            let depth = vec![0.03; cloth.positions.len()];
+            span(&mut cloth, &depth);
+            let front = cloth.positions[125 * 48][2];
+            assert!(front < 0.166, "ridge at y={y} reaches z={front}");
         }
     }
 
