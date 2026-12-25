@@ -1201,13 +1201,11 @@ pub unsafe extern "C" fn pr_draw_triangles_ex(
         #[cfg(feature = "gpu")]
         if let Some(g) = pr.gpu.as_mut().filter(|_| pr.frame_open) {
             let d = px::MeshDraw {
-                texture,
-                light,
-                cull,
                 cast,
                 tag,
                 alpha,
                 blend,
+                ..px::MeshDraw::new(texture, light, cull)
             };
             g.draw_triangles(pr.r.scene_mut(), verts, d);
         }
