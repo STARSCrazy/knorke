@@ -1,6 +1,6 @@
 //! How tops and trousers lie when they are soaked: drawn to the body, and thin light cloth lets
 //! the skin show through. At the chest and the hips there is always opaque underwear below:
-//! there the cloth keeps its colour and spans all that is fine.
+//! there the cloth keeps its colour.
 
 use knorke_assets::MeshPart;
 use knorke_math::{Vec3, det};
@@ -14,8 +14,8 @@ const OFF: [f32; 2] = [0.004, 0.009];
 const OVER: f32 = 0.016;
 /// Cloth so far from the body is drawn all the way to it, and from the second on not at all.
 const DRAWN: [f32; 2] = [0.05, 0.12];
-/// Metres below which it does not follow the body, and over the underwear.
-const SPANS: [f32; 2] = [0.014, 0.03];
+/// Metres below which it does not follow the body: the same everywhere, as in `cut.rs`.
+const SPAN: f32 = 0.014;
 
 /// How much underwear is below a place of the rest pose, 0 to 1.
 fn covered(p: Vec3) -> f32 {
@@ -100,10 +100,9 @@ pub(crate) fn clung(part: &MeshPart, below: &[&MeshPart]) -> Vec<Clung> {
             (*sum, *n) = (*sum + long, *n + 1.0);
         }
     }
-    let rounds: Vec<f32> = (around.iter().zip(&covers))
-        .map(|((sum, n), covered)| {
-            let spans = SPANS[0] + (SPANS[1] - SPANS[0]) * covered;
-            let steps = spans * n / det::max(*sum, 1e-6);
+    let rounds: Vec<f32> = (around.iter())
+        .map(|(sum, n)| {
+            let steps = SPAN * n / det::max(*sum, 1e-6);
             // each round spreads by half an edge
             (4.0 * steps * steps).clamp(1.0, 400.0)
         })
@@ -199,10 +198,10 @@ mod tests {
             (0.092..0.108).contains(&belly) && bare < 0.01,
             "{belly} {bare}"
         );
-        // over the underwear one sees no rim, and no skin
+        // the rim is softer, and over the underwear one sees no skin
         let (chest, under) = at(1.27);
         let (beside, _) = at(1.29);
-        assert!((chest - beside).abs() < 0.002, "{chest} {beside}");
+        assert!((chest - beside).abs() < 0.005, "{chest} {beside}");
         assert!(chest > 0.126 && under > 0.99 && at(0.9).1 > 0.99);
         let mut low = f32::MAX;
         for (p, w) in cloth.positions.iter().zip(&wet) {

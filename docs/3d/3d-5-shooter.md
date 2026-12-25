@@ -363,7 +363,7 @@ Auftrag Manuel: Die ganze Person soll echter aussehen.
 ### Nasse Kleidung (2026-12-25)
 
 - **Was es ist:** Wo ein Wasserstrahl die Figur trifft, wird die Kleidung nass. Nasser Stoff ist dunkler, glänzt und legt sich an den Körper. Helle, dünne Oberteile lassen dort etwas Haut durchscheinen. Das Wasser läuft nach unten, nach 75 s ist alles trocken. Trifft es den Kopf, werden die Haare nass.
-- **Immer blickdicht:** Brust (vorne bis zum Ausschnitt) und Becken. Dort liegt gedacht ein Sporttop und eine Unterhose, egal was `Bra` sagt. Der Stoff überspannt dort alles Feine. Festgelegt in `crates/knorke-figure/src/cling.rs` (`covered`, `SPANS`).
+- **Immer blickdicht:** Brust (vorne bis zum Ausschnitt) und Becken. Dort liegt gedacht ein Sporttop und eine Unterhose, egal was `Bra` sagt. Festgelegt in `crates/knorke-figure/src/cling.rs` (`covered`). Geglättet wird überall gleich (14 mm, `SPAN`), wie bei den Leggings.
 - **Wie:** `Figure::struck` sucht die Trefferstelle an den Knochen und rechnet sie in die Ruhehaltung zurück. `soak::Soaked` hält dort bis zu 16 nasse Stellen, sie wandern also mit dem Körper mit. Beim Anziehen rechnet `cling::clung` für jeden Punkt aus, wo er nass liegt; ein Oberteil legt sich dabei auf die Hose, nicht hinein. Die Grafikkarte mischt beides beim Beugen der Haut (`Mesh::with_clung`, `Mesh::set_soaks`, `Wet::under`). Beides steht jedem Spiel offen.
 - **Werte:** 0,4 l Wasser je m² Stoff und 75 s sind gewählt, nicht gemessen.
 - **Kosten** (i7-12700F, RX 6700 XT, 2026-12-25): je Kleidungsstück etwa 80 ms einmal beim Anziehen (ein Lauf). Je Bild war kein Unterschied zu messen, der größer ist als die Schwankung zwischen den Läufen (je drei Läufe trocken und nass).
