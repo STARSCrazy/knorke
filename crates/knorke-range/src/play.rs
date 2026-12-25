@@ -177,6 +177,8 @@ pub struct Wish {
     pub strike: Strike,
     /// Water for as long as this is wished.
     pub spray: Spray,
+    /// Slime in place of the water.
+    pub slime: bool,
     /// It comes at the figure, from where the player looks at it, not out of its hands.
     pub sprayed: bool,
     /// Wind on or off.
@@ -238,6 +240,7 @@ struct State {
     /// The nozzle of the last tick: what sprays, whether in the figure's hands, where and
     /// which way.
     spray: Spray,
+    slime: bool,
     own: bool,
     mouth: Vec3,
     way: Vec3,
@@ -245,11 +248,11 @@ struct State {
 
 by_fields! {
     Prop { look, heat, water };
-    Wish { walk, aim, hold, shot, strike, spray, sprayed, wind, moon };
+    Wish { walk, aim, hold, shot, strike, spray, slime, sprayed, wind, moon };
     Held { joint, body, wide };
     Blast { wave, age };
     State { ticks, held, blasts, thrown, car, came, strikes, wind, moon, catch, on, film,
-        spray, own, mouth, way };
+        spray, slime, own, mouth, way };
 }
 
 /// Most balls at a time; the oldest goes when one more is thrown.
@@ -293,9 +296,10 @@ pub struct Play {
     world: World<D3>,
     props: HandleMap<knorke_physics::Body<D3>, Prop>,
     pool: Liquid,
-    jets: Jets,
-    /// What the jets hit in the last tick; not state.
-    splashes: Vec<Splash>,
+    /// Water and slime.
+    jets: [Jets; 2],
+    /// What they hit in the last tick; not state.
+    splashes: [Vec<Splash>; 2],
     state: State,
     fixed: Fixed,
     walls: knorke_collision::GridWorld,
@@ -338,6 +342,7 @@ fn capsule() -> Shape3 {
 struct Among<'a> {
     world: &'a World<D3>,
     props: &'a HandleMap<knorke_physics::Body<D3>, Prop>,
+    jets: &'a [Jets],
     walls: &'a knorke_collision::GridWorld,
     held: Option<Body>,
     near: core::cell::RefCell<&'a mut Vec<Body>>,
@@ -394,7 +399,9 @@ impl Ground for Among<'_> {
     fn grip(&self, pos: Vec3) -> f32 {
         let hit = self.floor(pos);
         let look = hit.and_then(|h| self.props.get(h.body)).map(|p| p.look);
-        if look == Some(Look::Ice) { 0.06 } else { 1.0 }
+        let dry = if look == Some(Look::Ice) { 0.06 } else { 1.0 };
+        let wet = |at| self.jets.iter().map(|j| j.grip(at)).fold(1.0, det::min);
+        dry * hit.map_or(1.0, |h| wet(h.point))
     }
 
     fn height(&self, pos: Vec3) -> f32 {
@@ -533,8 +540,8 @@ impl Play {
             world,
             props,
             pool,
-            jets: Jets::new(Fluid::WATER),
-            splashes: Vec::new(),
+            jets: [Fluid::WATER, Fluid::SLIME].map(Jets::new),
+            splashes: [Vec::new(), Vec::new()],
             state: State {
                 catch: Some(catch),
                 film: BodyFilm::new(1.5),
@@ -662,15 +669,15 @@ impl Play {
         drops.map(|p| (seen(p.position), p.volume))
     }
 
-    /// The jets of water and their puddles, in the space of the physics (z up).
-    pub fn jets(&self) -> &Jets {
+    /// The jets of water and of slime and their puddles, in the space of the physics (z up).
+    pub fn jets(&self) -> &[Jets; 2] {
         &self.jets
     }
 
-    /// What water hit in the last tick: where, the surface there, its momentum, its volume, and
-    /// whether that was the figure.
-    pub fn splashes(&self) -> impl Iterator<Item = (Vec3, Vec3, Vec3, f32, bool)> {
-        self.splashes.iter().map(|s| {
+    /// What water, or `slime`, hit in the last tick: where, the surface there, its momentum, its
+    /// volume, and whether that was the figure.
+    pub fn splashes(&self, slime: bool) -> impl Iterator<Item = (Vec3, Vec3, Vec3, f32, bool)> {
+        self.splashes[usize::from(slime)].iter().map(|s| {
             let figure = s.body == self.fixed.figure;
             let [at, normal, impulse] = [s.at, s.normal, s.impulse].map(seen);
             (at, normal, impulse, s.volume, figure)
@@ -681,6 +688,11 @@ impl Play {
     pub fn nozzle(&self) -> Option<(Vec3, Vec3, Spray)> {
         let s = &self.state;
         (s.own && s.spray != Spray::None).then_some((s.mouth, s.way, s.spray))
+    }
+
+    /// Whether slime comes out of it.
+    pub fn slimes(&self) -> bool {
+        self.state.slime
     }
 
     /// Ticks since the start.
@@ -779,6 +791,7 @@ impl Play {
         let among = Among {
             world: &self.world,
             props: &self.props,
+            jets: &self.jets,
             walls: &self.walls,
             held,
             near: core::cell::RefCell::new(&mut near),
@@ -800,12 +813,8 @@ impl Play {
                 let at = among.slide(f.pos, Vec2::new(v.x, v.z));
                 (f.pos.x, f.pos.z) = (at.x, at.y);
             }
-            // down an icy slope without a hold
-            if self
-                .props
-                .get(hit.body)
-                .is_some_and(|p| p.look == Look::Ice)
-            {
+            // down an icy or slimy slope without a hold
+            if among.grip(f.pos) < stroll::SLIPS.0 {
                 let n = seen(hit.normal);
                 f.speed += Vec2::new(n.x, n.z) * (n.y * among.gravity() * DT);
             }
@@ -1286,7 +1295,7 @@ impl Play {
         }
     }
 
-    /// The jet of water, out of its hands or at it, and what that does to it.
+    /// The jet of water or slime, out of its hands or at it, and what that does to it.
     fn spray(&mut self, w: &Wish, tick: Tick) {
         let able = w.sprayed || matches!(self.figure.act(), Act::Stand | Act::Fly);
         let aims = w.aim.length() > 0.1 && w.aim.length() < 10.0;
@@ -1296,7 +1305,7 @@ impl Play {
             self.ahead()
         };
         self.state.spray = if able { w.spray } else { Spray::None };
-        self.state.own = !w.sprayed;
+        (self.state.own, self.state.slime) = (!w.sprayed, w.slime);
         if let Some(jet) = self.state.spray.jet() {
             let chest = self.chest();
             let (from, way, carried) = if w.sprayed {
@@ -1322,7 +1331,8 @@ impl Play {
                 (chest + aim * 0.62, aim, self.own_speed())
             };
             (self.state.mouth, self.state.way) = (from, way);
-            (self.jets).shoot(&jet, phys(from), phys(way), carried, DT, tick);
+            let jets = &mut self.jets[usize::from(w.slime)];
+            jets.shoot(&jet, phys(from), phys(way), carried, DT, tick);
         }
         // its own jet starts where its arms are
         let all = if w.sprayed {
@@ -1330,10 +1340,15 @@ impl Play {
         } else {
             OTHERS
         };
-        (self.jets).step(&mut self.world, &all, DT, &mut self.splashes);
+        for (jets, hits) in self.jets.iter_mut().zip(&mut self.splashes) {
+            jets.step(&mut self.world, &all, DT, hits);
+        }
+        for s in &self.splashes[0] {
+            self.jets[1].wash(s.at, s.volume);
+        }
         let own = self.fixed.figure;
         let (mut force, mut high, mut sum) = (Vec2::ZERO, 0.0, 0.0);
-        for s in self.splashes.iter().filter(|s| s.body == own) {
+        for s in self.splashes.iter().flatten().filter(|s| s.body == own) {
             let push = seen(s.impulse) * (1.0 / DT);
             let much = push.length();
             force += Vec2::new(push.x, push.z);
@@ -1450,8 +1465,9 @@ impl Play {
         self.water_works(tick);
         let mut new = self.events.cursor_at_end();
         (self.world)
-            .step_with_liquid(
-                &mut self.pool,
+            .step_with_puddles(
+                Some(&mut self.pool),
+                &self.jets,
                 tick,
                 &Serial,
                 &mut NoProbe,
@@ -1501,7 +1517,7 @@ pub struct Shown<'a> {
 
 impl knorke_types::Snapshot for State {
     const ID: &'static str = "knorke.range.play";
-    const VERSION: u16 = 2;
+    const VERSION: u16 = 3;
 
     fn save(&self, w: &mut Writer<'_>) {
         w.put(self);
@@ -1521,7 +1537,7 @@ impl Simulation for Play {
         out.save(&self.state);
         out.save(&self.world);
         out.save(&self.pool);
-        out.save(&self.jets);
+        self.jets.iter().for_each(|j| out.save(j));
         out.write_section("knorke.range.props", 1, |w| w.put(&self.props));
     }
 
@@ -1531,7 +1547,9 @@ impl Simulation for Play {
         restore(&mut r, &mut self.state)?;
         restore(&mut r, &mut self.world)?;
         restore(&mut r, &mut self.pool)?;
-        restore(&mut r, &mut self.jets)?;
+        for jets in &mut self.jets {
+            restore(&mut r, jets)?;
+        }
         let (_, mut props) = r.section("knorke.range.props")?;
         self.props.get_into(&mut props)?;
         props.finish("knorke.range.props")?;
@@ -1541,7 +1559,7 @@ impl Simulation for Play {
             ));
         }
         self.was.clear();
-        self.splashes.clear();
+        self.splashes.iter_mut().for_each(Vec::clear);
         self.events.clear();
         r.finish("knorke.range")
     }

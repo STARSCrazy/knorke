@@ -20,6 +20,9 @@ use crate::model::{Model, ModelPart};
 use crate::soak::Soaked;
 use crate::wrong;
 
+/// Slime as on television, if the game says no other colour.
+pub const SLIME: Srgba8 = Srgba8::rgb(104, 196, 40);
+
 /// Standing still, asleep.
 pub const IDLE: u32 = 0;
 /// Walking.
@@ -124,6 +127,8 @@ pub struct Actor {
     pub soaked: Soaked,
     /// The colour of its bra, which shows through a wet light top.
     pub underwear: Srgba8,
+    /// The colour of slime on it.
+    pub slime: Srgba8,
     /// It wears one.
     lined: bool,
 }
@@ -583,6 +588,7 @@ impl Figure {
             wet: Wet::default(),
             soaked: Soaked::default(),
             underwear: Srgba8::rgb(0xe0, 0xd8, 0xd0),
+            slime: SLIME,
             lined: true,
         }
     }
@@ -824,17 +830,31 @@ impl Figure {
                     Wet {
                         to: f32::MAX,
                         much: actor.soaked.hair(),
+                        slime: if actor.soaked.slimy() {
+                            actor.slime
+                        } else {
+                            Srgba8::default()
+                        },
                         ..Wet::default()
                     }
                 } else {
                     let a = (255.0 * part.sheer) as u8;
                     let worn = if actor.lined { a } else { 0 };
+                    let slimy = actor.soaked.places().iter().any(|p| p.slime);
                     Wet {
                         lining: Srgba8 {
                             a: worn,
                             ..actor.underwear
                         },
                         under: Srgba8 { a, ..self.skin },
+                        slime: if slimy {
+                            Srgba8 {
+                                a: 0,
+                                ..actor.slime
+                            }
+                        } else {
+                            Srgba8::default()
+                        },
                         ..actor.wet
                     }
                 },
@@ -876,7 +896,7 @@ impl Figure {
                 let corners = corners.zip(&self.parts[i].rest);
                 mesh.set_round(corners.map(|(((p, n), &[u, v]), &rest)| {
                     let (x, y, z) = (p.x, p.y, p.z);
-                    let wet = actor.soaked.wets(rest);
+                    let wet = actor.soaked.shows(rest);
                     (Vertex { x, y, z, u, v }, Wet::on(n, wet))
                 }));
             }

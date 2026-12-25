@@ -50,6 +50,9 @@ const BRAKE: f32 = 10.0;
 const GAP: f32 = 0.2;
 /// Radians a second it turns.
 const TURN: f32 = 9.0;
+/// Where this little of its hold is left, whoever runs on slips: it goes as fast as this.
+/// Without pressing on it slides across on its feet.
+pub const SLIPS: (f32, f32) = (0.3, 2.5);
 /// Ticks a landing shows.
 const LAND_TICKS: u32 = 60;
 /// Ticks on its knees until it stands again.
@@ -511,7 +514,7 @@ impl Stroller {
                 let up = f.hit.push.y;
                 let flies = (up + (up * up + GRAVITY).sqrt()) / GRAVITY;
                 if f.since as f32 * DT > flies {
-                    f.halt(HALTS[2]);
+                    f.halt(HALTS[2] * ground.grip(f.pos));
                 }
                 // One knocked over sideways gets up the way it lies: with its head behind it on
                 // its back, ahead on its front.
@@ -542,7 +545,7 @@ impl Stroller {
                 f.drift(ground);
             }
             Act::Kneel => {
-                f.halt(HALTS[1]);
+                f.halt(HALTS[1] * ground.grip(f.pos));
                 if f.since >= KNEEL_TICKS {
                     f.landed = false;
                     f.begin(Act::Stand);
@@ -596,6 +599,14 @@ impl Stroller {
                     goal += out * det::max(-goal.dot(out) - most, 0.0);
                 }
                 let hold = if stands { ground.grip(f.pos) } else { 1.0 };
+                if hold < SLIPS.0 && fast > SLIPS.1 && f.speed.length() > SLIPS.1 {
+                    // the feet go ahead and it falls on its back
+                    f.throw(Hit {
+                        push: Vec3::new(f.speed.x, 0.0, f.speed.y),
+                        at: Vec3::new(0.0, 0.1, 0.0),
+                    });
+                    return;
+                }
                 f.speed = f.nearer(goal, GRIP[usize::from(!stands)] * hold);
                 if look.length() > 0.1 {
                     f.turn(look);

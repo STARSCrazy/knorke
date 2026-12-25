@@ -132,13 +132,99 @@ fn puddles_keep_the_water_spread_and_dry() {
     println!("{water} {wide}");
     // 1.5 litres came out
     assert!((1.3e-3..1.5e-3).contains(&water) && (0.3..0.42).contains(&wide));
-    let slime = Fluid {
-        viscosity: 0.05,
-        ..Fluid::WATER
-    };
-    let (_, narrow) = after(slime, 330);
-    assert!(narrow < 0.7 * wide, "{narrow} {wide}");
+    let (slime, narrow) = after(Fluid::SLIME, 330);
+    println!("{slime} {narrow}");
+    assert!(slime > 1.3e-3 && narrow < 0.8 * wide, "{narrow} {wide}");
     assert_eq!(after(Fluid::WATER, 60 * 200).0, 0.0);
+}
+
+#[test]
+fn slime_flies_in_one_piece_and_creeps_down_a_wall_to_the_ground() {
+    let mut y = Yard::new(Fluid::SLIME);
+    let wall = Shape3::cuboid(Vec3::new(0.2, 3.0, 2.0));
+    let wall = BodyDesc::fixed(wall).at(Vec3::new(3.2, 0.0, 2.0));
+    y.world.insert(&wall).unwrap();
+    let mut low = Vec::new();
+    for t in 0..60 * 60 {
+        y.tick(
+            Tick(t),
+            shot(Jet::GARDEN, 1.0, 0.0, 0.1).filter(|_| t < 180),
+        );
+        assert!(y.jets.slugs().iter().all(|s| s.broken() < 0.05));
+        if t % 600 == 179 {
+            let sticks = (y.jets.puddles().iter()).filter(|p| p.normal.z < 0.5);
+            low.push(sticks.map(|p| p.at.z + p.run.z).fold(9.0, det::min));
+        }
+    }
+    println!("{low:?} {:?}", y.jets.puddles());
+    assert!(low[0] > 0.6, "it sticks at first");
+    assert!(low[1] < low[0] - 0.1 && low[3] < low[1], "it creeps");
+    let all = y.jets.puddles();
+    let lies: f32 = (all.iter())
+        .filter(|p| p.normal.z > 0.9)
+        .map(|p| p.volume)
+        .sum();
+    let sum: f32 = all.iter().map(|p| p.volume).sum();
+    // of 0.9 litres; so thin and wide, 0.3 have dried in a minute
+    assert!(
+        (6.0e-4..7.0e-4).contains(&sum) && lies > 3.0e-5,
+        "{sum} {lies}"
+    );
+}
+
+#[test]
+fn a_puddle_runs_over_the_edge_of_what_it_lies_on() {
+    let mut y = Yard::new(Fluid::SLIME);
+    let table = Shape3::cuboid(Vec3::new(0.2, 0.2, 0.25));
+    let table = BodyDesc::fixed(table).at(Vec3::new(0.0, 5.0, 0.25));
+    y.world.insert(&table).unwrap();
+    let up = Vec3::new(0.0, 0.0, 1.0);
+    y.jets.pour(Vec3::new(0.0, 5.0, 0.5), up, 4.0e-3);
+    (0..900).for_each(|t| y.tick(Tick(t), None));
+    let all = y.jets.puddles();
+    println!("{all:?}");
+    assert!(all.iter().all(|p| p.at.z < 0.1 || p.radius < 0.3));
+    let sum: f32 = all.iter().map(|p| p.volume).sum();
+    let low = all.iter().filter(|p| p.at.z < 0.1).map(|p| p.volume);
+    assert!(sum > 3.6e-3 && low.sum::<f32>() > 1.5e-3, "{sum}");
+}
+
+#[test]
+fn a_crate_slides_far_on_slime_and_water_washes_it_away() {
+    let slides = |fluid: Option<Fluid>, washed: bool| {
+        let mut y = Yard::new(fluid.unwrap_or(Fluid::WATER));
+        let up = Vec3::new(0.0, 0.0, 1.0);
+        if fluid.is_some() {
+            for k in 0..12 {
+                let at = Vec3::new(6.0 + 0.5 * k as f32, 0.0, 0.0);
+                y.jets.pour(at, up, 8.0e-3);
+            }
+        }
+        let mut jets = [y.jets.clone()];
+        for t in 0..400 {
+            if t == 200 {
+                if washed {
+                    (0..12)
+                        .for_each(|k| jets[0].wash(Vec3::new(6.0 + 0.5 * k as f32, 0.0, 0.0), 0.1));
+                }
+                let push = Vec3::new(20.0 * 2.0, 0.0, 0.0);
+                y.world.apply_impulse(y.crate_, push, None).unwrap();
+            }
+            let all = QueryFilter::all();
+            jets[0].step(&mut y.world, &all, DT, &mut y.splashes);
+            let none = None::<&mut knorke_physics::Liquid>;
+            (y.world)
+                .step_with_puddles(none, &jets, Tick(t), &Serial, &mut NoProbe, &mut y.events)
+                .unwrap();
+            y.events.clear();
+        }
+        y.crate_at().x - 6.0
+    };
+    let dry = slides(None, false);
+    let [water, slime] = [Fluid::WATER, Fluid::SLIME].map(|f| slides(Some(f), false));
+    let washed = slides(Some(Fluid::SLIME), true);
+    println!("dry {dry}, water {water}, slime {slime}, washed {washed}");
+    assert!(slime > 4.0 * dry && water > 1.1 * dry && (washed - dry).abs() < 0.02);
 }
 
 impl Simulation for Yard {

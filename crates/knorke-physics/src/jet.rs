@@ -4,8 +4,11 @@
 //!
 //! A jet is a row of slugs, one for each tick. Each flies under gravity and drag, pushes
 //! what it meets with all its momentum and is reported as a [`Splash`]; its water falls to the
-//! ground below and spreads there as a [`Puddle`]. Kinematic bodies take no impulse: the host
-//! reads theirs from the splash. +Z is up.
+//! ground below and spreads there as a [`Puddle`]. A thick one such as [`Fluid::SLIME`] flies in
+//! one piece, sticks to walls and creeps down them. Puddles are slippery for the feet a host asks
+//! for ([`Jets::grip`]) and for bodies
+//! ([`World::step_with_puddles`](crate::World::step_with_puddles)). Kinematic bodies take no
+//! impulse: the host reads theirs from the splash. +Z is up.
 
 use alloc::vec::Vec;
 
@@ -14,7 +17,7 @@ use knorke_types::{
     Reader, Snapshot, SnapshotError, SnapshotValue, Tick, Writer, by_fields, splitmix64, unit_f32,
 };
 
-use crate::{BodyHandle, D3, QueryFilter, World};
+use crate::{BodyHandle, BodyKind, D3, QueryFilter, World};
 
 /// What comes out of a nozzle.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -64,6 +67,8 @@ pub struct Fluid {
     pub thick: f32,
     /// Metres of thickness that dry in a second.
     pub dries: f32,
+    /// How much of the dry friction is left in a puddle.
+    pub grips: f32,
 }
 
 impl Fluid {
@@ -73,8 +78,43 @@ impl Fluid {
         viscosity: 1.0e-6,
         thick: 0.003,
         dries: 0.003 / 150.0,
+        grips: 0.65,
     };
+    /// Slime like syrup, 2 Pa s. Chosen, not measured, as is its grip: a little more
+    /// than that of ice.
+    pub const SLIME: Self = Self {
+        density: 1000.0,
+        viscosity: 2.0e-3,
+        thick: 0.008,
+        dries: 0.008 / 600.0,
+        grips: 0.1,
+    };
+
+    /// How far a jet so fast and wide flies until it is all drops.
+    fn holds(&self, speed: f32, width: f32) -> f32 {
+        let reynolds = speed * width / self.viscosity;
+        if reynolds > TURBULENT {
+            // a turbulent jet holds together for 11 widths times the root of how much denser it
+            // is than air (Sallam, Dai and Faeth 2002)
+            return 317.0 * width;
+        }
+        // a smooth one until its skin has pinched it off, the later the thicker it is (Weber 1931)
+        let weber = self.density * speed * speed * width / SKIN;
+        12.0 * width * (weber.sqrt() + 3.0 * weber / reynolds)
+    }
+
+    /// How fast a layer so `deep` runs down a wall.
+    fn creeps(&self, gravity: f32, deep: f32) -> f32 {
+        gravity * deep * deep / (3.0 * self.viscosity)
+    }
 }
+
+/// From this Reynolds number on a jet is turbulent.
+const TURBULENT: f32 = 2300.0;
+/// A smooth jet wavers less by so much. Chosen.
+const CALM: f32 = 0.15;
+/// Surface tension of water and of what is mostly water, in newtons a metre.
+const SKIN: f32 = 0.07;
 
 /// A piece of a jet in the air.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -89,15 +129,16 @@ pub struct Slug {
     pub width: f32,
     /// How far it has flown.
     pub way: f32,
+    /// How far it flies until it is all drops.
+    pub holds: f32,
     /// Slugs that hang together have numbers in a row.
     pub number: u32,
 }
 
 impl Slug {
-    /// 0 = a smooth jet, 1 = all drops. A turbulent jet holds together for 11 widths times the
-    /// root of how much denser it is than air (Sallam, Dai and Faeth 2002).
+    /// 0 = a smooth jet, 1 = all drops.
     pub fn broken(&self) -> f32 {
-        (self.way / (317.0 * self.width)).clamp(0.0, 1.0)
+        (self.way / self.holds).clamp(0.0, 1.0)
     }
 }
 
@@ -118,7 +159,7 @@ pub struct Splash {
     pub broken: f32,
 }
 
-/// Liquid lying on the ground.
+/// Liquid lying on the ground or sticking to a wall.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Puddle {
     /// Its middle.
@@ -129,18 +170,36 @@ pub struct Puddle {
     pub volume: f32,
     /// How far it has spread.
     pub radius: f32,
+    /// How far it has crept down the wall from there; it covers all that way.
+    pub run: Vec3,
 }
 
 impl Puddle {
     /// How thick it is.
     pub fn deep(&self) -> f32 {
-        self.volume / (core::f32::consts::PI * self.radius * self.radius)
+        self.volume / self.area()
+    }
+
+    fn area(&self) -> f32 {
+        self.radius * (core::f32::consts::PI * self.radius + 2.0 * self.run.length())
+    }
+
+    /// How far `at` is from its middle along the ground; `None` = it is not on this surface.
+    fn off(&self, at: Vec3) -> Option<f32> {
+        let off = at - self.at;
+        let share = off.dot(self.run) / det::max(self.run.dot(self.run), 1e-9);
+        let off = off - self.run * share.clamp(0.0, 1.0);
+        (off.dot(self.normal).abs() < 0.05).then(|| off.length())
+    }
+
+    fn lies(&self) -> bool {
+        self.normal.z > FLAT
     }
 }
 
 by_fields! {
-    Slug { at, speed, volume, width, way, number };
-    Puddle { at, normal, volume, radius };
+    Slug { at, speed, volume, width, way, holds, number };
+    Puddle { at, normal, volume, radius, run };
 }
 
 /// So many slugs fly at once; more are not let out.
@@ -152,12 +211,17 @@ const PUDDLES: usize = 48;
 const DRAG: f32 = 0.3 * 1.2e-3;
 /// A slug that has flown this far is gone.
 const FAR: f32 = 150.0;
-/// Ground steeper than this holds no puddle.
+/// On ground steeper than this a puddle runs down.
 const FLAT: f32 = 0.8;
 /// How far below a hit the ground is looked for.
 const FALLS: f32 = 30.0;
 /// Wider no puddle gets: the rest drains away.
 const WIDEST: f32 = 2.5;
+/// The same on a wall, and how far it creeps there.
+const SPLAT: f32 = 0.22;
+const CREEPS: f32 = 4.0;
+/// A puddle this deep is as slippery as it gets.
+const SLICK: f32 = 0.0005;
 /// Less than this is no puddle.
 const DROP: f32 = 1.0e-9;
 
@@ -170,6 +234,8 @@ pub struct Jets {
     number: u32,
     /// 2 after a shot, less by one with each step: 0 = the last jet has ended.
     open: u8,
+    /// Which side of the puddles is looked at.
+    turn: u8,
 }
 
 impl Jets {
@@ -181,6 +247,7 @@ impl Jets {
             puddles: Vec::with_capacity(PUDDLES),
             number: 0,
             open: 0,
+            turn: 0,
         }
     }
 
@@ -214,7 +281,9 @@ impl Jets {
         let much = jet.flow * dt;
         if self.slugs.len() < SLUGS {
             let r = |k: u64| 2.0 * unit_f32(splitmix64(tick.0.wrapping_mul(4) + k)) - 1.0;
-            let waver = Vec3::new(r(0), r(1), r(2)) * jet.spread;
+            let smooth = jet.speed * jet.width() < TURBULENT * self.fluid.viscosity;
+            let calm = if smooth { CALM } else { 1.0 };
+            let waver = Vec3::new(r(0), r(1), r(2)) * (jet.spread * calm);
             self.number = self.number.wrapping_add(1);
             self.slugs.push(Slug {
                 at: from,
@@ -222,6 +291,7 @@ impl Jets {
                 volume: much,
                 width: jet.width(),
                 way: 0.0,
+                holds: self.fluid.holds(jet.speed, jet.width()),
                 number: self.number,
             });
         }
@@ -270,28 +340,113 @@ impl Jets {
             static_only: true,
             ..*filter
         };
+        let g = gravity.length();
+        // water is down at once, slime takes its time
+        let sticks = self.fluid.creeps(g, self.fluid.thick) < 1.0;
         for s in out.iter() {
-            let down = Vec3::new(0.0, 0.0, -FALLS);
-            let over = s.at + s.normal * 0.05;
-            if let Some(hit) = world.raycast(over, down, 1.0, &ground)
-                && hit.normal.z > FLAT
-            {
-                self.pour(hit.point, hit.normal, s.volume);
+            let still = (world.body(s.body)).is_some_and(|b| b.kind() == BodyKind::Static);
+            if sticks && still && (-0.2..=FLAT).contains(&s.normal.z) {
+                self.pour(s.at, s.normal, s.volume);
+            } else {
+                self.fall(world, &ground, s.at + s.normal * 0.05, s.volume);
             }
         }
-        self.spread(gravity.length(), dt);
+        self.creep(world, &ground, g, dt);
+        self.spread(g, dt);
+    }
+
+    /// `volume` falls from `at` to the ground.
+    fn fall(&mut self, world: &World<D3>, ground: &QueryFilter<D3>, at: Vec3, volume: f32) {
+        let down = Vec3::new(0.0, 0.0, -FALLS);
+        if let Some(hit) = world.raycast(at, down, 1.0, ground)
+            && hit.normal.z > FLAT
+        {
+            self.pour(hit.point, hit.normal, volume);
+        }
+    }
+
+    /// What sticks to walls runs down, the slower the thinner it gets; what lies on the ground
+    /// runs over its edges.
+    fn creep(&mut self, world: &World<D3>, ground: &QueryFilter<D3>, gravity: f32, dt: f32) {
+        const AROUND: [(f32, f32); 8] = {
+            const S: f32 = core::f32::consts::FRAC_1_SQRT_2;
+            [
+                (1., 0.),
+                (S, S),
+                (0., 1.),
+                (-S, S),
+                (-1., 0.),
+                (-S, -S),
+                (0., -1.),
+                (S, -S),
+            ]
+        };
+        self.turn = self.turn.wrapping_add(3);
+        for i in 0..self.puddles.len() {
+            let p = self.puddles[i];
+            if p.lies() {
+                // one side of its rim a tick
+                let (x, y) = AROUND[(usize::from(self.turn) + i) % 8];
+                let out = Vec3::new(x, y, -(p.normal.x * x + p.normal.y * y) / p.normal.z);
+                let rim = p.at + out * p.radius + p.normal * 0.03;
+                if (world.raycast(rim, p.normal * -0.08, 1.0, ground)).is_none() {
+                    let gone = 0.03 * p.volume;
+                    self.puddles[i].volume -= gone;
+                    self.puddles[i].radius *= 0.985;
+                    self.fall(world, ground, rim, gone);
+                }
+                continue;
+            }
+            let down = p.normal * p.normal.z - Vec3::new(0.0, 0.0, 1.0);
+            let deep = p.deep();
+            let fast = self.fluid.creeps(gravity * down.length(), deep);
+            let step = det::min(fast * dt, 0.02);
+            let down = down * (1.0 / det::max(down.length(), 1e-3));
+            // over the wall at its lower end: is there something in the way, and still a wall?
+            let front = p.at + p.run + p.normal * 0.03;
+            let reach = down * (p.radius + step);
+            let free = world.raycast(front, reach, 1.0, ground).is_none();
+            let wall = world.raycast(front + reach, p.normal * -0.06, 1.0, ground);
+            if free && wall.is_some() && p.run.length() < CREEPS {
+                self.puddles[i].run += down * step;
+            } else {
+                let gone = det::min(2.0 * p.radius * deep * step, p.volume);
+                self.puddles[i].volume -= gone;
+                self.fall(world, ground, front, gone);
+            }
+        }
+    }
+
+    /// How much of the dry friction is left at `at` on the ground: 1 beside all puddles.
+    pub fn grip(&self, at: Vec3) -> f32 {
+        let grips = |p: &Puddle| {
+            let over = p.off(at).is_some_and(|off| off < p.radius);
+            let deep = if over { p.deep() } else { 0.0 };
+            1.0 + (self.fluid.grips - 1.0) * (deep / SLICK).clamp(0.0, 1.0)
+        };
+        self.puddles.iter().map(grips).fold(1.0, det::min)
+    }
+
+    /// `water` cubic metres hit the ground at `at` and take twice as much away with them.
+    pub fn wash(&mut self, at: Vec3, water: f32) {
+        for p in &mut self.puddles {
+            if p.off(at).is_some_and(|off| off < p.radius + 0.1) {
+                p.volume = det::max(p.volume - 2.0 * water, 0.0);
+            }
+        }
     }
 
     /// Adds `volume` to the puddle at `at`, or makes one.
     pub fn pour(&mut self, at: Vec3, normal: Vec3, volume: f32) {
         let near = |p: &&mut Puddle| {
-            let off = at - p.at;
-            off.z.abs() < 0.05 && off.length() < p.radius + 0.12
+            normal.dot(p.normal) > 0.9 && p.off(at).is_some_and(|off| off < p.radius + 0.12)
         };
         if let Some(p) = self.puddles.iter_mut().find(near) {
             p.volume += volume;
             // it grows towards where the water comes from
-            p.at += (at - p.at) * (volume / p.volume);
+            if p.run == Vec3::ZERO {
+                p.at += (at - p.at) * (volume / p.volume);
+            }
             return;
         }
         if self.puddles.len() == PUDDLES {
@@ -305,6 +460,7 @@ impl Jets {
             normal,
             volume,
             radius: 0.01,
+            run: Vec3::ZERO,
         });
     }
 
@@ -313,7 +469,8 @@ impl Jets {
         let flat = core::f32::consts::PI * f.thick;
         self.puddles.retain_mut(|p| {
             p.volume = det::min(p.volume, flat * WIDEST * WIDEST);
-            let still = (p.volume / flat).sqrt();
+            let widest = if p.lies() { WIDEST } else { SPLAT };
+            let still = det::min((p.volume / flat).sqrt(), widest);
             if p.radius < still {
                 // a viscous current under its own weight: R^8 = 0.41 g V^3 t / 3 nu (Huppert 1982)
                 let (v, r) = (p.volume, p.radius);
@@ -324,7 +481,7 @@ impl Jets {
                 p.radius = det::min(r + det::min(grows, front) * dt, still);
             }
             // it dries where it lies: thinner, not smaller
-            p.volume -= core::f32::consts::PI * p.radius * p.radius * f.dries * dt;
+            p.volume -= p.area() * f.dries * dt;
             p.volume > DROP
         });
         // two that meet become one
@@ -332,8 +489,8 @@ impl Jets {
         while i < self.puddles.len() {
             let a = self.puddles[i];
             let meets = |b: &Puddle| {
-                let off = a.at - b.at;
-                off.z.abs() < 0.05 && off.length() < 0.8 * det::max(a.radius, b.radius)
+                let near = 0.8 * det::max(a.radius, b.radius);
+                a.lies() && b.lies() && b.off(a.at).is_some_and(|off| off < near)
             };
             if let Some(k) = self.puddles[i + 1..].iter().position(meets) {
                 let b = self.puddles.remove(i + 1 + k);
@@ -350,7 +507,7 @@ impl Jets {
 
 impl Snapshot for Jets {
     const ID: &'static str = "knorke.physics.jets";
-    const VERSION: u16 = 1;
+    const VERSION: u16 = 2;
 
     fn save(&self, w: &mut Writer<'_>) {
         w.put_len(self.slugs.len());
@@ -359,6 +516,7 @@ impl Snapshot for Jets {
         self.puddles.iter().for_each(|p| w.put(p));
         w.put(&self.number);
         w.put(&self.open);
+        w.put(&self.turn);
     }
 
     fn restore(&mut self, _: u16, r: &mut Reader<'_>) -> Result<(), SnapshotError> {
@@ -381,6 +539,7 @@ impl Snapshot for Jets {
         all(&mut self.puddles, PUDDLES, r)?;
         self.number = r.get()?;
         self.open = r.get()?;
+        self.turn = r.get()?;
         Ok(())
     }
 }

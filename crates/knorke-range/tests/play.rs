@@ -24,6 +24,7 @@ const NONE: Wish = Wish {
     shot: Shot::None,
     strike: Strike::None,
     spray: Spray::None,
+    slime: false,
     sprayed: false,
     wind: false,
     moon: false,
@@ -585,7 +586,7 @@ fn only_strong_water_knocks_it_over_and_all_of_it_leaves_puddles() {
         let (mut hits, mut falls) = (0, None);
         for k in 0..120 {
             t.run(1, wish);
-            hits += t.sim.splashes().filter(|s| s.4).count();
+            hits += t.sim.splashes(false).filter(|s| s.4).count();
             if falls.is_none() && t.sim.figure.act() == Act::Blast {
                 falls = Some(k);
             }
@@ -594,7 +595,7 @@ fn only_strong_water_knocks_it_over_and_all_of_it_leaves_puddles() {
         assert!(hits > 60 || falls.is_some(), "{spray:?}");
         let strong = matches!(spray, Spray::Fire | Spray::Cannon);
         assert_eq!(falls.is_some(), strong, "{spray:?}");
-        assert!(!t.sim.jets().puddles().is_empty());
+        assert!(!t.sim.jets()[0].puddles().is_empty());
     }
 }
 
@@ -608,7 +609,83 @@ fn it_sprays_what_it_aims_at() {
     };
     t.run(90, wish);
     assert!(t.sim.nozzle().is_some() && t.sim.holds().is_some());
-    assert!(t.sim.splashes().all(|s| !s.4 && s.0.z < 14.0));
+    assert!(t.sim.splashes(false).all(|s| !s.4 && s.0.z < 14.0));
     t.run(90, NONE);
-    assert!(t.sim.nozzle().is_none() && t.sim.jets().slugs().is_empty());
+    assert!(t.sim.nozzle().is_none() && t.sim.jets()[0].slugs().is_empty());
+}
+
+/// Slime from the garden hose on the way north of (0, 16), and the figure back at its start.
+fn slimy() -> Try {
+    let mut t = Try::at(Vec3::new(0.0, 0.0, 16.0), 0.0);
+    let wish = Wish {
+        spray: Spray::Garden,
+        slime: true,
+        aim: Vec3::new(0.0, -0.6, -1.0),
+        ..NONE
+    };
+    t.run(240, wish);
+    t.run(60, NONE);
+    t
+}
+
+#[test]
+fn who_runs_on_slime_slips_and_who_walks_slides() {
+    let across = |mut t: Try, wish: Wish| {
+        let mut fell = false;
+        for _ in 0..200 {
+            t.run(1, wish);
+            fell |= t.sim.figure.act() == Act::Blast;
+        }
+        (fell, t)
+    };
+    let mut run = go(0.0, -1.0);
+    run.walk.run = true;
+    let clean = Try::at(Vec3::new(0.0, 0.0, 16.0), 0.0);
+    assert!(!across(clean, run).0);
+    let (fell, mut t) = across(slimy(), run);
+    assert!(fell && t.sim.jets()[1].puddles().len() == 1);
+    t.run(400, NONE);
+    assert_eq!(t.sim.figure.act(), Act::Stand, "it gets up again");
+    assert!(!across(slimy(), go(0.0, -1.0)).0);
+    // letting go it slides on
+    let slides = |mut t: Try| {
+        let puddle = t.sim.jets()[1].puddles().first().map_or(14.0, |p| -p.at.y);
+        while t.pos().z > puddle + 0.1 {
+            t.run(1, go(0.0, -1.0));
+        }
+        let from = t.pos().z;
+        t.run(60, NONE);
+        from - t.pos().z
+    };
+    let clean = Try::at(Vec3::new(0.0, 0.0, 16.0), 0.0);
+    let (dry, slime) = (slides(clean), slides(slimy()));
+    println!("slides {dry} dry, {slime} on slime");
+    assert!(slime > 3.0 * dry);
+}
+
+#[test]
+fn slime_hits_as_water_does_and_water_washes_the_ground() {
+    let mut t = slimy();
+    let much = |t: &Try| {
+        (t.sim.jets()[1].puddles().iter())
+            .map(|p| p.volume)
+            .sum::<f32>()
+    };
+    assert!(much(&t) > 1.0e-3 && t.sim.jets()[0].puddles().is_empty());
+    let water = Wish {
+        spray: Spray::Garden,
+        aim: Vec3::new(0.0, -0.6, -1.0),
+        ..NONE
+    };
+    t.run(240, water);
+    assert!(much(&t) < 1.0e-4, "{}", much(&t));
+    let at_it = Wish {
+        spray: Spray::Soaker,
+        slime: true,
+        sprayed: true,
+        aim: Vec3::new(0.0, 0.0, 1.0),
+        ..NONE
+    };
+    t.run(60, at_it);
+    assert!(t.sim.splashes(true).any(|s| s.4) && t.sim.slimes());
 }

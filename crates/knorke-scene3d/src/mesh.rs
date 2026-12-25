@@ -68,6 +68,8 @@ pub struct Soak {
     pub run: f32,
     /// 0 = dry to 1 = soaked.
     pub much: f32,
+    /// It is slime ([`Wet::slime`]), which lies on it.
+    pub slime: bool,
 }
 
 /// So many wet places a mesh shows at once.
@@ -418,15 +420,20 @@ pub struct Wet {
     pub under: Srgba8,
     /// The same where [`Clung::covered`] says that something is worn below.
     pub lining: Srgba8,
+    /// The colour of slime on it; where that lies says [`Soak::slime`] or [`Wet::on`]. With an
+    /// alpha `much` is slime too, not water.
+    pub slime: Srgba8,
 }
 
 impl Wet {
     /// The normal of a vertex that is `much` wet, 0 to 1, for [`Mesh::set_round`]: its length
-    /// tells the GPU renderer.
+    /// tells the GPU renderer. Below 0 it is under so much slime.
     pub fn on(normal: Vec3, much: f32) -> Vec3 {
         // `WithWear` of scene3d_strand.hlsli, fully covered
         if much > 0.0 {
             normal * (11.0 + 0.9 * much)
+        } else if much < 0.0 {
+            normal * (20.0 - 0.9 * much)
         } else {
             normal
         }

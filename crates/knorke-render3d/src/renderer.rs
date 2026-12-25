@@ -795,7 +795,7 @@ enum Draw {
     Mesh {
         mesh: Handle<Mesh>,
         vertices: u32,
-        /// du, dv, light, texture id (bits), up to which height it is wet, how much, what shows
+        /// du, dv, light, texture id (bits), up to which height it is wet, how much and slime, what shows
         /// through there (r + 256 g + 65536 b), and what is worn there with how much shows of both
         params: GridParams,
         cull: bool,
@@ -1678,13 +1678,18 @@ impl<'d> Renderer3d<'d> {
                             self.active_streams.push(handle);
                             stream.prepare(self.frozen.as_ref().unwrap_or(&frame.view))?;
                         }
-                        let wet = (d.wet.to, d.wet.much.clamp(0.0, 1.0));
                         let u = d.wet.under;
                         // whole numbers this large are exact
                         let under = u32::from(u.r) | u32::from(u.g) << 8 | u32::from(u.b) << 16;
                         // the lining with 5 bits each, how much shows of both with 4
                         let l = d.wet.lining;
                         let bits = |v: u8, n: u32| u32::from(v) >> (8 - n);
+                        // `TakeMuch` of scene3d_strand.hlsli
+                        let s = d.wet.slime;
+                        let much = (255.0 * d.wet.much.clamp(0.0, 1.0)).round() as u32;
+                        let slime = bits(s.r, 5) << 8 | bits(s.g, 5) << 13 | bits(s.b, 5) << 18;
+                        let much = much | slime | u32::from(s.a > 0) << 23;
+                        let wet = (d.wet.to, much as f32);
                         let lining = bits(l.r, 5) | bits(l.g, 5) << 5 | bits(l.b, 5) << 10;
                         let lining = lining | bits(u.a, 4) << 15 | bits(l.a, 4) << 19;
                         let under = [under as f32, lining as f32];

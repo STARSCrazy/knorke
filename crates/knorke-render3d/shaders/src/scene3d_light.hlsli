@@ -440,6 +440,8 @@ static uint Finish = 0u;
 static float Band = 0.0;
 // How wet it is, 0..1.
 static float Damp = 0.0;
+// How much slime is on it.
+static float Slimy = 0.0;
 // The normal that mirrors, where it is not the one that scatters.
 static float3 Shine = float3(0.0, 1.0, 0.0);
 static float3 Strand = float3(0.0, 1.0, 0.0);
@@ -1066,6 +1068,7 @@ float3 SurfaceColor(float3 base, float4 position, float4 normal, float2 axis, fl
         float film = Finish == kSkin ? 0.22 : 0.42;
         surface.x = lerp(surface.x > 0.0 ? surface.x : 1.0, min(surface.x > 0.0 ? surface.x : 1.0, film), Damp);
     }
+    surface.x = lerp(surface.x, 0.16, Slimy);
 #endif
     float3 spec;
     float3 l = SurfaceLight(position, normal, axis, light, f0, surface.x, spec);

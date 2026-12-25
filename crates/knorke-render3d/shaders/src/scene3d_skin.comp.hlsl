@@ -29,10 +29,10 @@ cbuffer Job : register(b0, space2)
     uint First;
     uint SoakCount;
     uint Pad;
-    float4 Soaks[32]; // `Soak`: middle, radius; how far it ran down, how much
+    float4 Soaks[32]; // `Soak`: middle, radius; how far it ran down, how much (below 0: slime)
 };
 
-// How wet a place of the rest pose is (Soak::wets), with an uneven edge.
+// How wet a place of the rest pose is, below 0 how much slime is on it (Soak::wets), with an uneven edge.
 float Soaked(float3 p)
 {
     float wet = 0.0;
@@ -42,7 +42,8 @@ float Soaked(float3 p)
         float3 off = p - s.xyz;
         off.y = off.y < 0.0 ? min(off.y + Soaks[2 * i + 1].x * uneven, 0.0) : off.y;
         float r = s.w * uneven;
-        wet = max(wet, Soaks[2 * i + 1].y * smoothstep(0.0, 1.0, (r - length(off)) / (0.3 * r + 1e-6)));
+        float here = Soaks[2 * i + 1].y * smoothstep(0.0, 1.0, (r - length(off)) / (0.3 * r + 1e-6));
+        wet = abs(here) > abs(wet) ? here : wet;
     }
     return wet;
 }
@@ -71,6 +72,10 @@ void main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         v.a.xyz += asfloat(v.d.xyz) * clings;
         // of hair, whose normal tells the strand too, it stays
         rest = dot(rest, rest) > 1.1 ? rest : normalize(lerp(rest, n, clings));
+    }
+    if (wet < 0.0 && dot(rest, rest) < 1.1) {
+        // slime lies on it so thick
+        v.a.xyz += rest * (0.004 * smoothstep(0.2, 0.8, -wet));
     }
     float4 turn = float4(0.0, 0.0, 0.0, 0.0);
     float4 dual = float4(0.0, 0.0, 0.0, 0.0);

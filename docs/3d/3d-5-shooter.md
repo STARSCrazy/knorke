@@ -355,10 +355,24 @@ Auftrag Manuel: Die ganze Person soll echter aussehen.
 
 - **Zerfall:** Ein Strahl hält etwa das 317-Fache seiner Dicke zusammen (Sallam, Dai und Faeth 2002), dann sind es Tropfen. Der Luftwiderstand ist an 16 m und 65 m angepasst.
 - **Wucht:** Jedes Stück gibt seinen ganzen Schwung ab. Körper der Physik bekommen ihn direkt. Die Figur bekommt ihn über `Stroller::press`: Was ihre Füße nicht halten, macht sie schneller, bis sie taumelt, kniet oder fällt, wie bei den Wellen. Nur Feuerwehrschlauch und Wasserwerfer werfen sie um.
-- **Pfützen** (`Jets::puddles`): 3 mm dick, sie fließen zusammen und trocknen in zweieinhalb Minuten (gewählt, echt dauert es Stunden). `Fluid::viscosity` bremst das Ausbreiten (Huppert 1982). Das ist die Grundlage für zähe Flüssigkeiten; im Spiel gibt es bisher nur Wasser.
+- **Pfützen** (`Jets::puddles`): 3 mm dick, sie fließen zusammen und trocknen in zweieinhalb Minuten (gewählt, echt dauert es Stunden). `Fluid::viscosity` bremst das Ausbreiten (Huppert 1982). Was über eine Kante ragt, läuft herunter. Zähes steht unter [Schleim](#schleim-2026-12-25).
 - **Kosten** (i7-12700F, 2026-12-25, Release, ein Lauf, Median aus 300 Schritten): 0,6 ms je Schritt mit dem Wasserwerfer in voller Weite (213 Stücke in der Luft) und 200 Kisten.
 - **Nachweis:** `tests/jet.rs` in `knorke-physics` (Reichweiten, Schub, Rückstoß, Pfützen, Replay), `only_strong_water_knocks_it_over_and_all_of_it_leaves_puddles`, `it_sprays_what_it_aims_at`.
-- **Grenzen:** Der Rückstoß wirkt nicht auf die Figur, die den Schlauch hält. Ein Strahl füllt das Wasserbecken nicht. Pfützen fließen nicht bergab. Wer schon liegt, wird nicht weitergeschoben.
+- **Grenzen:** Der Rückstoß wirkt nicht auf die Figur, die den Schlauch hält. Ein Strahl füllt das Wasserbecken nicht. Pfützen auf flachen Schrägen fließen nicht bergab. Wer schon liegt, wird nicht weitergeschoben.
+
+### Schleim (2026-12-25)
+
+- **Was es ist:** dieselben Strahlen wie beim Wasser, nur zäh (`Fluid::SLIME`). Der Strahl bleibt am Stück, klebt an Wänden, kriecht herunter und liegt als dicke, rutschige Pfütze am Boden.
+- **Zum Ausprobieren** in `stroll`: 9 schaltet zwischen Wasser und Schleim um, dann 4 bis 8 halten. P richtet ihn auf die Figur. In `figure_pictures` das Wort `slime`, mit und ohne `spiel`.
+- **Fliegen:** Ob ein Strahl zerfällt, entscheidet die Reynolds-Zahl (Schwung gegen Zähigkeit): über 2300 wie Wasser, darunter erst nach Weber (1931), bei Schleim also praktisch nie.
+- **Kriechen:** Eine Schicht läuft mit g·h²/(3ν) die Wand hinunter: dicke schnell, dünne fast nicht mehr. Sie hinterlässt eine Spur. Was unten ankommt oder über eine Kante läuft, fällt auf den Boden darunter.
+- **Rutschen:** `Fluid::grips` sagt, wie viel Reibung in einer Pfütze bleibt (Schleim 0,1, Wasser 0,65). `World::step_with_puddles` gibt das an alle Körper weiter, `Jets::grip` an die Figur. Eine Kiste, die nach einem Stoß trocken 0,37 m rutscht, kommt im Test auf Schleim 3,7 m weit.
+- **Ausrutschen** (`stroll::SLIPS`): Wer auf so glattem Boden rennt, dem gehen die Beine weg: Er fällt auf den Rücken und rutscht weiter. Wer geht oder die Taste loslässt, bleibt auf den Füßen und gleitet. Das gilt auch für Eis.
+- **Auf der Figur:** Schleim liegt auf der Kleidung, deckt sie ganz zu und kriecht langsam nach unten. Er legt den Stoff nicht an und lässt nichts durchscheinen. In den Haaren bleibt er auch hängen, das Gesicht bleibt frei. Farbe: `Actor::slime`, je Stelle `Soak::slime`, gezeichnet in `scene3d_surface.frag`.
+- **Abwaschen:** Wasser nimmt ihn mit, vom Boden (`Jets::wash`) und von der Figur.
+- **Werte:** Zähigkeit 2 Pa s (etwa Sirup), 8 mm Dicke, Reibung, zehn Minuten bis er am Boden trocken ist: gewählt, nicht gemessen.
+- **Nachweis:** `slime_flies_in_one_piece_and_creeps_down_a_wall_to_the_ground`, `a_crate_slides_far_on_slime_and_water_washes_it_away`, `a_puddle_runs_over_the_edge_of_what_it_lies_on`, `who_runs_on_slime_slips_and_who_walks_slides`, `slime_hits_as_water_does_and_water_washes_the_ground`, `slime_creeps_stays_and_water_washes_it_off`, dazu das Bild in `soaked_cloth_clings…` (Vulkan und D3D12).
+- **Grenzen:** Eine Pfütze ist rund und flach; an gewellten Säulen steht der Schleim etwas ab, weil sie in der Physik glatte Kästen sind. Auf beweglichen Kisten klebt er nicht, er fällt gleich zu Boden. Er bremst Körper nicht zäh ab und zieht beim Gehen keine Fäden. Schuhe tragen ihn nicht weiter. Er ist undurchsichtig, ohne Licht im Inneren. Kein eigenes Geräusch.
 
 ### Nasse Kleidung (2026-12-25)
 

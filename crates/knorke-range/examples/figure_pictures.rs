@@ -9,7 +9,7 @@
 //!
 //! With `night`, `dread` (`uneasy`: half of it) or `flashlight` among the words the usual pictures are taken in that light, with
 //! `clear` without mist, with `plain` without a lens, with `dull` without reflections of what moves,
-//! with `cards` without single hairs, with `unshaded` without shadows of single hairs, with `open` without ambient occlusion, with `same` with the same light everywhere, with `wet` in soaked clothes, with `haunted` the corner of the playground frightens
+//! with `cards` without single hairs, with `unshaded` without shadows of single hairs, with `open` without ambient occlusion, with `same` with the same light everywhere, with `wet` in soaked clothes, with `slime` under slime, which is also what sprays then, with `haunted` the corner of the playground frightens
 //! who comes there.
 //!
 //! `film [n] [from]` gives every frame, or every `n`th from tick `from` on, of a walk through
@@ -161,7 +161,8 @@ fn main() -> Result<(), String> {
     let hairs = if word("cards") { 0.0 } else { 1.0 };
     let shaded = !word("unshaded");
     let haunted = word("haunted");
-    let wet = word("wet");
+    let slime = word("slime");
+    let wet = word("wet") || slime;
     let is_outfit = |n: &String| dress::Outfit::named(n).is_some();
     let outfit = names
         .first()
@@ -270,7 +271,15 @@ fn main() -> Result<(), String> {
         let start = [all[2], all[3], all[4], all[5]];
         let counts = [all[0] as u32, all[1] as u32];
         let haunts = haunted.then(|| Haunts::new(vec![(HAUNTED, 1.0)]));
-        return play_film(gpu, view, (steer, haunts), folder, counts, start, script);
+        return play_film(
+            gpu,
+            view,
+            (steer, haunts),
+            folder,
+            counts,
+            start,
+            (script, slime),
+        );
     }
     if names.first().is_some_and(|n| n == "strand") {
         let number = |i: usize| names.get(i).and_then(|n| n.parse::<f32>().ok());
@@ -321,11 +330,11 @@ fn main() -> Result<(), String> {
         }
         if wet {
             // the hair
-            view.soak(0, Vec3::new(0.0, 1.65, 0.1), 0.002);
+            view.soak(0, Vec3::new(0.0, 1.65, 0.1), 0.002, slime);
             for (i, y) in [0.3, 0.6, 0.9, 1.15, 1.4].into_iter().enumerate() {
                 let turn = if i % 2 == 0 { 0.17 } else { -0.17 };
                 for at in [[0.0, 0.12], [0.0, -0.12], [turn, 0.0]] {
-                    view.soak(0, Vec3::new(at[0], y, at[1]), 0.002);
+                    view.soak(0, Vec3::new(at[0], y, at[1]), 0.002, slime);
                 }
             }
         }
@@ -555,7 +564,7 @@ fn play_film<'d>(
     folder: &Path,
     [n, nth]: [u32; 2],
     [x, y, z, yaw]: [f32; 4],
-    script: &str,
+    (script, slime): (&str, bool),
 ) -> Result<(), String> {
     let pool = Rayon::with_threads(THREADS).map_err(|e| e.to_string())?;
     let target = target(gpu, FILM);
@@ -569,7 +578,10 @@ fn play_film<'d>(
     let mut spent = [0.0_f32; 2];
     let mut pokes = 0.0_f32;
     for t in 0..n * nth {
-        let mut w = PlayWish::default();
+        let mut w = PlayWish {
+            slime,
+            ..PlayWish::default()
+        };
         let (ahead, right) = match steps.get(t as usize) {
             Some('w' | 'W') => (1.0, 0.0),
             Some('s' | 'S') => (-1.0, 0.0),

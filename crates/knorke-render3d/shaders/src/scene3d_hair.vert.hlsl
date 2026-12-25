@@ -5,13 +5,14 @@
 #include "scene3d.hlsli"
 #include "storage.hlsli"
 #include "scene3d_hair.hlsli"
+#include "scene3d_strand.hlsli"
 
 STORAGE_BUFFER(uint4, Points, t0, space0);
 
 cbuffer HairDraw : register(b1, space1)
 {
     float4 Draw;   // points of a hair (bits), 1 = hairs shade each other, light, texture id (bits)
-    float4 Soaked; // up to which height (world y), how much
+    float4 Soaked; // up to which height (world y), how much and slime (TakeMuch)
 };
 
 float3 At(uint i)
@@ -64,7 +65,10 @@ SurfaceOut main(uint vertexId : SV_VertexID)
     float3 eye = normalize(Eye.xyz - p);
     normal -= eye * (2.0 * min(dot(normal, eye), 0.0));
     o.normal = float4(normal, 0.0);
-    o.strand = float4(strand, Soaked.y * saturate((Soaked.x - p.y) / 0.08 + 0.5));
+    float3 slime;
+    float much = TakeMuch(Soaked.y, slime);
+    o.under = float4(slime, 1.0);
+    o.strand = float4(strand, much * saturate((Soaked.x - p.y) / 0.08 + 0.5));
     o.near = Proj.w;
     o.axis = float2(Draw.y, 0.0);
     o.position = ClipPosition(v);

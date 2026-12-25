@@ -162,4 +162,4 @@ Entschieden mit Manuel nach einer Durchsicht von `knorke-physics/src`:
 - **Optik** (Snell/Fresnel, Beer-Dämpfung, Nebel, Kaustikschätzer) wandert nach `knorke_lighting::optics`; `Material` ist rein physikalisch, `OpticalMaterial` wählt der Renderer (`knorke_integration::liquid3::Options::optical`). Das Höhenfeld liefert für Kaustiken nur noch Oberflächenproben (`surface_patch`). Die PNG-Beispiele `liquid` und `liquid_heightfield` liegen deshalb in `knorke-integration`.
 - **Becher** in einem Modul `knorke_physics::cup`: `CupShape`, `CupWater` (vorher `liquid::CupWater`) und `World::set_cup_load`.
 - Snapshot-Abschnitte heißen `knorke.physics.liquid` (Volumen, Version 1, ohne Lesepfad für das alte Format) und `knorke.physics.liquid_heightfield`; ein Snapshot mit anderem Trägheitsschalter als die Szene wird abgelehnt.
-
+- **Pfützen aus Strahlen** (2026-12-25): `World::step_with_puddles` nimmt zusätzlich zur Domäne (oder ohne sie) die Pfützen von `Jets`; ihre Reibung multipliziert sich mit der der Domäne. `step_with_liquid` ist derselbe Schritt ohne Pfützen.

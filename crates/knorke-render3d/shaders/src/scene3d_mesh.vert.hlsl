@@ -17,7 +17,7 @@ cbuffer MeshDraw : register(b1, space1)
 {
     float4 Draw; // du, dv, light, texture id (bits)
 #ifdef SCENE3D_SMOOTH
-    float4 Soaked; // up to which height (world y), how much, what shows through (r + 256 g + 65536 b), what is worn below (3 x 5 bits)
+    float4 Soaked; // up to which height (world y), how much and slime (TakeMuch), what shows through (r + 256 g + 65536 b), what is worn below (3 x 5 bits)
                    // and how much shows of both (4 bits each)
 #endif
 };
@@ -35,15 +35,19 @@ SurfaceOut main(uint vertexId : SV_VertexID)
     float3 strand = TakeStrand(normal);
 #ifdef SCENE3D_SMOOTH
     // water climbs a little in cloth: no hard line
-    float climbs = Soaked.y * saturate((Soaked.x - v.a.y) / 0.08 + 0.5);
-    o.strand = float4(strand, max(climbs, wear.x));
+    float3 slime;
+    float much = TakeMuch(Soaked.y, slime);
+    float climbs = much * saturate((Soaked.x - v.a.y) / 0.08 + 0.5);
+    float wet = abs(climbs) > abs(wear.x) ? climbs : wear.x;
+    o.strand = float4(strand, wet);
     uint under = uint(Soaked.z);
     uint lining = uint(Soaked.w);
     float4 skin = float4(uint3(under, under >> 8, under >> 16) & 255u, float((lining >> 15) & 15u) / 15.0);
     float4 worn = float4(uint3(lining, lining >> 5, lining >> 10) & 31u, 0.0) * (255.0 / 31.0);
     // where no water hit it nobody knows what is below
     worn.w = wear.x > 0.0 ? float((lining >> 19) & 15u) / 15.0 : 0.0;
-    o.under = lerp(skin, worn, wear.y);
+    // also beside the slime, or its rim takes the colour of the skin
+    o.under = wet < 0.0 || (wet == 0.0 && any(slime > 0.0)) ? float4(slime, 1.0) : lerp(skin, worn, wear.y);
 #endif
     o.normal = float4(normal, 0.0);
     o.axis = float2(0.0, 0.0);

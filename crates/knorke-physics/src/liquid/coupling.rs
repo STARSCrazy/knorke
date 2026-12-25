@@ -3,7 +3,7 @@
 
 use super::{Liquid, LiquidDomain, LiquidHeightfield};
 use crate::world::{body_at, impulse_at};
-use crate::{Body, BodyKind, D3, Event, ShapeOps, Vector, World};
+use crate::{Body, BodyKind, D3, Event, Jets, ShapeOps, Vector, World};
 use knorke_math::{Vec3, det};
 use knorke_observe::{Probe, scope};
 use knorke_types::{Diagnostic, DiagnosticCode, EventQueue, Parallel, Tick};
@@ -144,6 +144,20 @@ impl World<D3> {
         probe: &mut impl Probe,
         events: &mut EventQueue<Event<D3>>,
     ) -> Result<(), Diagnostic> {
+        self.step_with_puddles(Some(liquid), &[], tick, par, probe, events)
+    }
+
+    /// The same where also the puddles of `jets` are slippery; without a domain the liquid is
+    /// `None::<&mut Liquid>`.
+    pub fn step_with_puddles(
+        &mut self,
+        mut liquid: Option<&mut impl LiquidDomain>,
+        jets: &[Jets],
+        tick: Tick,
+        par: &impl Parallel,
+        probe: &mut impl Probe,
+        events: &mut EventQueue<Event<D3>>,
+    ) -> Result<(), Diagnostic> {
         let g = self.settings.gravity;
         if g.z > 0.0 {
             return Err(Diagnostic::error(
@@ -154,7 +168,7 @@ impl World<D3> {
         let dt = self.settings.dt;
         let gravity = det::max(-g.z, 0.0); // -0.0 for zero gravity becomes +0.0
         let mut p = probe.scope(scope!("knorke.physics", "step"));
-        {
+        if let Some(liquid) = &mut liquid {
             let _p = p.scope(scope!("knorke.physics", "liquid"));
             if liquid.prepare_bodies() {
                 for (_, body) in self.bodies.iter() {
@@ -175,7 +189,8 @@ impl World<D3> {
         }
         self.broadphase(&mut *p);
         self.narrowphase(par, &mut *p, tick, events);
-        if liquid.wetting() {
+        let liquid = liquid.filter(|l| l.wetting());
+        if liquid.is_some() || !jets.is_empty() {
             for contact in &mut self.contacts {
                 if contact.sensor {
                     continue;
@@ -189,7 +204,9 @@ impl World<D3> {
                 let dry = (a.friction * b.friction).sqrt();
                 let mut factor = 0.0;
                 for point in contact.points() {
-                    factor += liquid.contact_ratio(point.point);
+                    let at = point.point;
+                    let wet = liquid.as_ref().map_or(1.0, |l| l.contact_ratio(at));
+                    factor += jets.iter().fold(wet, |f, j| f * j.grip(at));
                 }
                 let friction = dry * (factor / f32::from(contact.count));
                 if contact.friction != friction {

@@ -243,6 +243,10 @@ fn soaked_cloth_clings_and_shows_what_is_below_unless_it_is_covered() {
             let wet = Wet {
                 under: Srgba8::rgb(0, 200, 0),
                 lining: Srgba8::rgb(200, 0, 0),
+                slime: Srgba8 {
+                    a: 0,
+                    ..Srgba8::rgb(0, 0, 200)
+                },
                 ..Wet::default()
             };
             list.push(DrawItem::Mesh(
@@ -257,16 +261,24 @@ fn soaked_cloth_clings_and_shows_what_is_below_unless_it_is_covered() {
             row.filter(|p| p[1] > p[0].max(p[2]) + 25).count()
         };
         let soak = Some(Soak {
+            slime: false,
             at: Vec3::new(0.0, 1.5, 0.0),
             radius: 1.6,
             run: 0.0,
             much: 1.0,
         });
+        // slime has its own colour, lets nothing through and draws nothing together
+        let slime = soak.map(|s| Soak { slime: true, ..s });
+        let slimy = shot(0.5, |_| 0.0, slime);
+        assert_eq!(green(&slimy, 0..W), 0);
+        let row = (0..W).map(|x| &slimy[4 * (H / 2 * W + x)..]);
+        let blue = row.filter(|p| p[2] > p[0].max(p[1]) + 25).count();
         let dry = shot(0.5, |_| 0.0, None);
         assert_eq!(green(&dry, 0..W), 0);
         let bare = shot(0.0, |_| 0.0, soak);
         let (left, right) = (green(&bare, 0..W / 2), green(&bare, W / 2..W));
         assert!(left > 8 && right > 8, "{left} {right}");
+        assert!(blue.abs_diff(left + right) <= 3, "{blue}");
         // drawn together to half its width
         let clung = green(&shot(0.5, |_| 0.0, soak), 0..W);
         assert!(clung.abs_diff((left + right) / 2) <= 2, "{clung}");

@@ -1,4 +1,4 @@
-//! Where water hit a figure and how it spreads, runs down and dries: wet places in the rest
+//! Where water or slime hit a figure and how it spreads, runs down and dries: wet places in the rest
 //! pose, so they stay on the cloth however it moves. For the picture only.
 
 use knorke_math::{Vec3, det};
@@ -10,6 +10,10 @@ const HOLDS: f32 = 0.0004;
 /// far at most.
 const WIDEST: f32 = 0.2;
 const RUNS: (f32, f32) = (0.7, 1.3);
+/// The same for slime: it lies on the cloth, creeps, and is there for long. Chosen.
+const SLIME: (f32, f32, (f32, f32), f32) = (0.002, 0.15, (0.05, 0.9), 400.0);
+/// So much water washes a place free of it.
+const WASHES: f32 = 0.0004;
 /// Less water than this only makes damp.
 const SMALL: f32 = 0.03;
 /// Seconds until soaked clothes are dry, as in [`trace`](crate::trace).
@@ -32,24 +36,37 @@ pub struct Soaked {
     places: Vec<Place>,
     shown: Vec<Soak>,
     hair: f32,
+    slimy: bool,
     /// All of the hair as one place.
     head: [Soak; 1],
 }
 
 impl Soaked {
-    /// `water` cubic metres hit it at `at` in its rest pose
-    /// ([`Figure::struck`](crate::body::Figure::struck)).
-    pub fn hit(&mut self, at: Vec3, water: f32) {
+    /// `water` cubic metres, or so much `slime`, hit it at `at` in its rest pose
+    /// ([`Figure::struck`](crate::body::Figure::struck)). Water washes slime off.
+    pub fn hit(&mut self, at: Vec3, water: f32, slime: bool) {
         if at.y > HAIR.0 {
+            if slime != self.slimy {
+                (self.slimy, self.hair) = (slime, 0.0);
+            }
             self.hair = det::min(self.hair + water / HAIR.1, 1.0);
         }
         let far = |p: &Place| (p.soak.at - at).length();
+        if !slime {
+            for p in self.places.iter_mut().filter(|p| p.soak.slime) {
+                if far(p) < p.soak.radius + 0.1 {
+                    p.left -= water / WASHES;
+                }
+            }
+        }
         let full = self.places.len() == SOAKS;
-        let near = (self.places.iter_mut()).min_by(|a, b| far(a).total_cmp(&far(b)));
+        let same = |p: &&mut Place| full || p.soak.slime == slime;
+        let near = (self.places.iter_mut().filter(same)).min_by(|a, b| far(a).total_cmp(&far(b)));
         let own = near.filter(|p| full || far(p) < det::max(0.7 * p.soak.radius, SMALL));
         if let Some(p) = own {
             p.more = det::min(p.more + water, 0.004);
             p.left = 1.0;
+            p.soak.slime = slime;
             p.soak.at += (at - p.soak.at) * 0.03;
             return;
         }
@@ -57,6 +74,7 @@ impl Soaked {
             soak: Soak {
                 at,
                 radius: 0.012,
+                slime,
                 ..Soak::default()
             },
             more: water,
@@ -67,25 +85,31 @@ impl Soaked {
     /// Lets the water spread, run down and dry for `seconds`.
     pub fn step(&mut self, seconds: f32) {
         const PI: f32 = core::f32::consts::PI;
-        self.hair = det::max(self.hair - seconds / DRIES, 0.0);
+        let dries = if self.slimy { SLIME.3 } else { DRIES };
+        self.hair = det::max(self.hair - seconds / dries, 0.0);
         self.places.retain_mut(|p| {
             let s = &mut p.soak;
+            let (holds, widest, down, dries) = if s.slime {
+                SLIME
+            } else {
+                (HOLDS, WIDEST, RUNS, DRIES)
+            };
             if p.more > 0.0 {
-                let area = PI * s.radius * s.radius + p.more / HOLDS;
-                let radius = det::min((area / PI).sqrt(), WIDEST);
+                let area = PI * s.radius * s.radius + p.more / holds;
+                let radius = det::min((area / PI).sqrt(), widest);
                 // it creeps through the cloth, the faster the more there is
                 let radius = det::min(radius, s.radius + 2.5 * seconds);
-                p.more -= PI * (radius * radius - s.radius * s.radius) * HOLDS;
+                p.more -= PI * (radius * radius - s.radius * s.radius) * holds;
                 s.radius = radius;
                 if p.more > 0.0 && radius > 0.06 {
-                    let runs = p.more / (2.0 * radius * HOLDS);
-                    let runs = det::min(runs, RUNS.0 * seconds);
+                    let runs = p.more / (2.0 * radius * holds);
+                    let runs = det::min(runs, down.0 * seconds);
                     s.run += runs;
-                    p.more -= runs * 2.0 * radius * HOLDS;
+                    p.more -= runs * 2.0 * radius * holds;
                 }
-                s.run = det::min(s.run, RUNS.1);
+                s.run = det::min(s.run, down.1);
             }
-            p.left -= seconds / DRIES;
+            p.left -= seconds / dries;
             // cloth stays dark for long and then dries fast
             let dry = 1.0 - p.left;
             s.much = (1.0 - dry * dry) * det::min(0.6 + 0.4 * s.radius / (2.0 * SMALL), 1.0);
@@ -96,6 +120,7 @@ impl Soaked {
             radius: 9.0,
             run: 0.0,
             much: self.hair,
+            slime: self.slimy,
         }];
         self.shown.clear();
         self.shown.extend(self.places.iter().map(|p| p.soak));
@@ -113,7 +138,19 @@ impl Soaked {
 
     /// How wet it is at `p` of the rest pose, 0 to 1.
     pub fn wets(&self, p: Vec3) -> f32 {
-        self.shown.iter().map(|s| s.wets(p)).fold(0.0, det::max)
+        self.shows(p).abs()
+    }
+
+    /// The same for [`Wet::on`](knorke_scene3d::Wet::on): below 0 it is slime.
+    pub fn shows(&self, p: Vec3) -> f32 {
+        let here = |s: &Soak| if s.slime { -s.wets(p) } else { s.wets(p) };
+        let more = |a: f32, b: f32| if b.abs() > a.abs() { b } else { a };
+        self.shown.iter().map(here).fold(0.0, more)
+    }
+
+    /// Whether what is in the hair is slime.
+    pub fn slimy(&self) -> bool {
+        self.slimy
     }
 
     /// How wet the hair is, 0 to 1.
@@ -131,7 +168,7 @@ mod tests {
         let after = |flow: f32, seconds: u32| {
             let mut s = Soaked::default();
             for _ in 0..60 {
-                s.hit(Vec3::new(0.0, 1.2, 0.1), flow / 60.0);
+                s.hit(Vec3::new(0.0, 1.2, 0.1), flow / 60.0, false);
                 s.step(1.0 / 60.0);
             }
             (0..60 * seconds).for_each(|_| s.step(1.0 / 60.0));
@@ -150,12 +187,29 @@ mod tests {
     }
 
     #[test]
+    fn slime_creeps_stays_and_water_washes_it_off() {
+        let mut s = Soaked::default();
+        let (chest, waist) = (Vec3::new(0.0, 1.3, 0.1), Vec3::new(0.0, 1.05, 0.1));
+        let run = |s: &mut Soaked, seconds: u32| (0..60 * seconds).for_each(|_| s.step(1.0 / 60.0));
+        (0..60).for_each(|_| s.hit(chest, 5e-6, true));
+        run(&mut s, 1);
+        assert!(s.shows(chest) < -0.8 && s.shows(waist) == 0.0);
+        run(&mut s, 10);
+        assert!(s.shows(waist) < -0.8, "{}", s.shows(waist));
+        run(&mut s, 100);
+        assert!(s.wets(chest) > 0.5);
+        (0..60).for_each(|_| s.hit(chest, 1e-5, false));
+        run(&mut s, 1);
+        assert!(s.shows(chest) > 0.8 && s.places().iter().all(|p| !p.slime));
+    }
+
+    #[test]
     fn it_never_shows_more_places_than_there_may_be() {
         let mut s = Soaked::default();
         for k in 0..200 {
             let turn = k as f32 * 0.7;
             let at = Vec3::new(0.3 * det::sin(turn), 0.009 * k as f32, 0.3 * det::cos(turn));
-            s.hit(at, 1e-5);
+            s.hit(at, 1e-5, k % 2 == 0);
         }
         s.step(0.016);
         assert_eq!(s.places().len(), SOAKS);

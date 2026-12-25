@@ -485,8 +485,9 @@ pub struct View<'d> {
     near: Vec<Block>,
     /// What flies and rolls about in the playground near the figure.
     balls: Vec<Ball>,
-    /// Water that hit the player's figure: where, which way, how much; and in which tick.
-    water: (Vec<(Vec3, Vec3, f32)>, u32),
+    /// Water and slime that hit the player's figure: where, which way, how much, whether it is
+    /// slime; and in which tick.
+    water: (Vec<(Vec3, Vec3, f32, bool)>, u32),
     /// The ball of [`View::poke`] and its texture.
     pearl: (Handle<Mesh>, i32),
     crates_drawn: bool,
@@ -761,9 +762,15 @@ impl<'d> View<'d> {
             self.blocks.extend(yard_blocks());
             if self.water.1 != play.ticks() {
                 self.water.1 = play.ticks();
-                let hits = play.splashes().filter(|s| s.4 && s.2.length() > 0.0);
-                let hits = hits.map(|(at, _, push, much, _)| (at, push.normalized(), much));
-                self.water.0.extend(hits);
+                for slime in [false, true] {
+                    let hits = play.splashes(slime);
+                    let hits = hits.filter(|s| s.4 && s.2.length() > 0.0);
+                    let hits = hits.map(|(at, _, push, much, _)| {
+                        let way = push.normalized();
+                        (at, way, much, slime)
+                    });
+                    self.water.0.extend(hits);
+                }
             }
             self.balls.clear();
             let late = (1.0 - alpha) / TICKS_PER_SECOND as f32;
@@ -778,9 +785,9 @@ impl<'d> View<'d> {
         }
     }
 
-    /// `water` cubic metres hit guard `i` at `at` in its rest pose.
-    pub fn soak(&mut self, i: usize, at: Vec3, water: f32) {
-        self.worn.actors[i].soaked.hit(at, water);
+    /// `water` cubic metres, or so much `slime`, hit guard `i` at `at` in its rest pose.
+    pub fn soak(&mut self, i: usize, at: Vec3, water: f32, slime: bool) {
+        self.worn.actors[i].soaked.hit(at, water, slime);
     }
 
     /// Guard `i` moves its lips to a German `text`; returns the seconds it takes.
@@ -1242,9 +1249,9 @@ impl<'d> View<'d> {
             puppet.muzzle = muzzle.unwrap_or_else(|| place.apply(guard::MUZZLE));
             puppet.head = self.worn.figure.head();
             if own == 0 {
-                for (at, way, much) in self.water.0.drain(..) {
+                for (at, way, much, slime) in self.water.0.drain(..) {
                     if let Some([_, rest]) = self.worn.figure.struck(at, way) {
-                        actor.soaked.hit(rest, much);
+                        actor.soaked.hit(rest, much, slime);
                     }
                 }
             }

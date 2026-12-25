@@ -16,6 +16,7 @@
 //! | a shove from behind | F | left shoulder |
 //! | hit it, from where the camera is: a fist, a heavy ball, a car | 1, 2, 3 | |
 //! | spray water while held: toy pistol, pumped toy gun, garden hose, fire hose, water cannon | 4 to 8 | |
+//! | slime in place of the water, and back | 9 | |
 //! | the water comes at the figure instead, from where the camera is, and back | P | |
 //! | wind on and off | V | Y |
 //! | gravity of the moon and back | M | left stick |
@@ -140,7 +141,7 @@ fn main() -> Result<(), String> {
     let mut wardrobe: VecDeque<(Dressed, Steer)> = VecDeque::new();
     let mut change = false;
     let mut haunts = Haunts::new(vec![(HAUNTED, 1.0)]);
-    let mut sprayed = false;
+    let (mut sprayed, mut slime) = (false, false);
     let (mut line, mut gesture) = (0, 0);
     loop {
         let mut frame = host.begin_frame().map_err(shown)?;
@@ -237,6 +238,8 @@ fn main() -> Result<(), String> {
                 .iter()
                 .find(|(key, _)| input.pressed(Button::Key(*key)));
             sprayed ^= input.pressed(Button::Key(Scancode::P));
+            // the digit 9
+            slime ^= input.pressed(Button::Key(Scancode(38)));
             let wish = Wish {
                 walk: stroll::Wish {
                     go: steer.way(ahead, right),
@@ -256,6 +259,7 @@ fn main() -> Result<(), String> {
                 shot,
                 strike: strike.map_or(Strike::None, |s| s.1),
                 spray,
+                slime,
                 sprayed,
                 wind: tapped(Scancode::V, PadButton::North),
                 moon: tapped(Scancode::M, PadButton::LeftStick),

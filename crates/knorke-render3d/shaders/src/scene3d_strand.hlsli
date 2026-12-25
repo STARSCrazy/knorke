@@ -2,6 +2,7 @@
 // it): the normal keeps its direction, and its length says by which angle the strand turns around it, from 1.1 for
 // -180 degrees to 2.9 for 180. Length 1 = no strand.
 // Wet cloth: 3, and 8 steps up to 11 for how covered the skin below it is, and up to 0.9 for how wet it is.
+// Under slime: 20, and up to 0.9 for how much of it.
 #ifndef KNORKE_SCENE3D_STRAND_HLSLI
 #define KNORKE_SCENE3D_STRAND_HLSLI
 
@@ -30,7 +31,7 @@ float3 TakeStrand(inout float3 normal)
     return a * cos(turn) + b * sin(turn);
 }
 
-// Takes how wet (x) and how covered (y) out of `normal`.
+// Takes how wet (x; below 0: how much slime is on it) and how covered (y) out of `normal`.
 float2 TakeWear(inout float3 normal)
 {
     float l = length(normal);
@@ -38,13 +39,28 @@ float2 TakeWear(inout float3 normal)
         return float2(0.0, 1.0);
     }
     normal /= l;
+    if (l > 19.5) {
+        return float2(-saturate((l - 20.0) / 0.9), 1.0);
+    }
     float covered = floor(l - 3.0 + 0.02);
     return float2(saturate((l - 3.0 - covered) / 0.9), covered / 8.0);
 }
 
 float3 WithWear(float3 normal, float wet, float covered)
 {
+    if (wet < 0.0) {
+        return normal * (20.0 - 0.9 * wet);
+    }
     return wet > 0.0 ? normal * (3.0 + round(covered * 8.0) + 0.9 * wet) : normal;
+}
+
+// `Wet::much`, below 0 where it is slime, and the colour of that (sRGB 0..255), as the renderer packs them.
+float TakeMuch(float bits, out float3 slime)
+{
+    uint b = uint(bits);
+    slime = float3((b >> 8) & 31u, (b >> 13) & 31u, (b >> 18) & 31u) * (255.0 / 31.0);
+    float much = float(b & 255u) / 255.0;
+    return (b >> 23) != 0u ? -much : much;
 }
 
 float3 WithStrand(float3 normal, float3 strand)

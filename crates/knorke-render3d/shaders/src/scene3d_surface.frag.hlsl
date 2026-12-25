@@ -28,6 +28,14 @@ float3 LevelColor(uint whole, uint width)
 }
 
 #ifdef SCENE3D_SMOOTH
+// How thick slime lies at `uv`, 0..1.
+float Lumps(float2 uv)
+{
+    float2 q = uv * 26.0;
+    q += 0.8 * sin(q.yx * float2(1.4, 0.9) + float2(0.6, 0.0));
+    return 0.5 + 0.25 * (sin(q.x + 0.7 * sin(1.3 * q.y)) + sin(0.9 * q.y + 0.6 * q.x));
+}
+
 OpaqueOut main(SurfaceOut i, bool back : SV_IsFrontFace) // the CPU's front faces turn the other way
 {
     i.normal.xyz = Normalized(i.normal.xyz) * (back ? -1.0 : 1.0);
@@ -115,7 +123,7 @@ OpaqueOut main(SurfaceOut i)
     if (any(i.strand.xyz != 0.0)) {
         Strand = i.strand.xyz;
     }
-    Damp = Finish == kEye ? 0.0 : i.strand.w;
+    Damp = Finish == kEye ? 0.0 : max(i.strand.w, 0.0);
     if (Damp > 0.0) {
         // cloth and hair drink the water: light is caught between wet threads. Skin does not.
         float drinks = Finish == kSkin ? 0.12 : Finish == kHair ? 0.55 : 0.5;
@@ -129,6 +137,22 @@ OpaqueOut main(SurfaceOut i)
         float folds = pow(1.0 - abs(sin(1.7 * q.x + 0.5 * q.y + 1.4 * sin(0.9 * q.y))), 2.5);
         float sticks = lerp(0.55, 1.0, smoothstep(0.15, 0.7, patches)) * (1.0 - 0.3 * folds * (1.0 - patches));
         base = lerp(base, skin, i.under.a * sticks * smoothstep(0.35, 0.95, Damp));
+    }
+    if (i.strand.w < 0.0 && Finish != kEye) {
+        // slime: opaque, in lumps, smooth over whatever is below
+        float lumps = Lumps(i.uv);
+        float slime = smoothstep(0.15, 0.4, 0.2 * (lumps - 0.5) - i.strand.w);
+        base = lerp(base, pow(abs(i.under.rgb) / 255.0, 2.2) * (0.7 + 0.5 * lumps), slime);
+        // the lumps stand out by millimetres (Mikkelsen, "Bump Mapping Unparametrized Surfaces on the GPU", 2010)
+        float3 r1 = cross(ay, Round);
+        float3 r2 = cross(Round, ax);
+        float area = dot(ax, r1);
+        float3 slope = (Lumps(i.uv + ux) - lumps) * r1 + (Lumps(i.uv + uy) - lumps) * r2;
+        float3 lumpy = Normalized(abs(area) * Round - 0.012 * (area < 0.0 ? -1.0 : 1.0) * slope);
+        normal.xyz = Normalized(lerp(normal.xyz, lumpy, 0.9 * slime));
+        Shine = normal.xyz;
+        Finish = slime > 0.5 ? 0u : Finish;
+        Slimy = slime;
     }
     if (Finish == kEye) {
         base *= eye.tint;

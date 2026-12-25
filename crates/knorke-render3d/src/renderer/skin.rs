@@ -218,7 +218,8 @@ impl<'d> Skins<'d> {
             let soaks = &self.soaks[from as usize..(from + count) as usize];
             for (to, s) in job[1..].as_chunks_mut::<2>().0.iter_mut().zip(soaks) {
                 to[0] = [s.at.x, s.at.y, s.at.z, s.radius].map(f32::to_bits);
-                to[1] = [s.run, s.much, 0.0, 0.0].map(f32::to_bits);
+                let much = if s.slime { -s.much } else { s.much };
+                to[1] = [s.run, much, 0.0, 0.0].map(f32::to_bits);
             }
             self.kernel.run(
                 cmd,

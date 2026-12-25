@@ -1,7 +1,8 @@
 //! The picture of the playground's bodies, water, heat and air.
 
+use knorke_figure::body::SLIME;
 use knorke_math::{Quat, Srgba8, Vec3, Vec3Ext};
-use knorke_physics::{BodyHandle, D3, Shape3};
+use knorke_physics::{BodyHandle, D3, Puddle, Shape3};
 use knorke_scene3d::blend::{BLEND_ADD, BLEND_ALPHA};
 use knorke_scene3d::particles::{PARTICLE_ADDITIVE, PARTICLE_EMISSIVE, hash01};
 use knorke_scene3d::{
@@ -215,6 +216,53 @@ fn tube(out: &mut Round, [a, b]: [Vec3; 2], wide: [f32; 2], v: [f32; 2]) {
     }
 }
 
+/// Slime that lies or sticks: a heap with a round rim, stretched to where it has crept.
+fn heap(out: &mut Round, p: &Puddle) {
+    const ROUND: u32 = 32;
+    /// How far out and how high each ring is.
+    const RINGS: [(f32, f32); 5] = [
+        (0.0, 1.0),
+        (0.6, 0.94),
+        (0.85, 0.72),
+        (0.96, 0.38),
+        (1.0, 0.0),
+    ];
+    let (at, normal, run) = (seen(p.at), seen(p.normal), seen(p.run));
+    let high = (1.4 * p.deep()).clamp(0.002, 0.03);
+    let (a, b) = across(normal);
+    let point = |k: u32, ring: usize| {
+        let angle = core::f32::consts::TAU * (k % ROUND) as f32 / ROUND as f32;
+        let (sin, cos) = angle.sin_cos();
+        let out = a * cos + b * sin;
+        let (far, up) = RINGS[ring];
+        // it runs down in tongues, some faster
+        let ahead = out.dot(run) > 0.0;
+        let tongue = 0.8 + 0.2 * (4.0 * angle + 9.0 * at.x).sin();
+        let end = if ahead { run * tongue } else { Vec3::ZERO };
+        let uneven = 0.92 + 0.07 * (3.0 * angle).sin() + 0.05 * (5.0 * angle).cos();
+        // it is thicker where it creeps to
+        let up = up * high * if ahead { 1.0 } else { 0.7 };
+        let place = at + end + out * (p.radius * uneven * far) + normal * (up + 0.002);
+        // steep at the rim, flat inside
+        let tilt = [0.0, 0.12, 0.45, 1.1, 2.2][ring];
+        let (u, v) = (
+            2.0 * (place.x + 0.5 * place.y),
+            2.0 * (place.z + 0.5 * place.y),
+        );
+        // its skin is never quite even
+        let bumps = a * (9.0 * u).sin() + b * (11.0 * v + 3.0 * u).sin();
+        let n = normal + out * tilt + bumps * 0.1;
+        (vertex(place, u, v), n.normalized())
+    };
+    for ring in 0..RINGS.len() - 1 {
+        for k in 0..ROUND {
+            let [p, q, r, s] = [(k, ring), (k + 1, ring), (k + 1, ring + 1), (k, ring + 1)]
+                .map(|(k, i)| point(k, i));
+            out.extend([p, r, q, p, s, r]);
+        }
+    }
+}
+
 /// The whole texture on what is small, more of them on what is large.
 fn tiles(w: f32, h: f32) -> [f32; 4] {
     [0.0, 0.0, w.round().max(1.0), h.round().max(1.0)]
@@ -345,6 +393,8 @@ pub(super) struct Stations {
     /// Water in a jet, white with air, and what stands on the ground.
     foam: (i32, Handle<Mesh>),
     puddles: (i32, Handle<Mesh>),
+    /// Slime in the air and wherever it lies.
+    slime: (i32, Handle<Mesh>),
     signs: Vec<(i32, Handle<Mesh>)>,
     /// Textures of a glow, which is added, and of a drop.
     soft: [i32; 2],
@@ -355,10 +405,12 @@ pub(super) struct Stations {
     soot: Vec<Stain>,
     /// The tick of the last splash, what still flies of them, and how many there were.
     splashed: u32,
-    bursts: Vec<Burst>,
+    bursts: Vec<(Burst, bool)>,
     count: u32,
     /// Drops and mist of the jets: where, how large, how opaque.
     spray: Vec<(Vec3, f32, f32)>,
+    /// The same of slime.
+    blobs: Vec<(Vec3, f32, f32)>,
     blasts: Vec<(Vec3, f32)>,
     beam: Vec3,
     wind: Vec3,
@@ -404,6 +456,15 @@ impl Stations {
         });
         let foam = add((streaks.smoothed(), 0.12, 0.0));
         let puddle = add((texture(4, 4, |_, _| [52, 60, 66, 255]), 0.04, 0.0));
+        let Srgba8 { r, g, b, a } = SLIME;
+        let lumps = texture(64, 64, |x, y| {
+            let [x, y] = [x, y].map(|v| v as f32 * core::f32::consts::TAU / 64.0);
+            let k =
+                0.9 + 0.08 * (2.0 * x + 1.6 * (y + 1.0).sin()).sin() * (y + 1.3 * x.sin()).cos();
+            let [r, g, b] = [r, g, b].map(|c| (f32::from(c) * k) as u8);
+            [r, g, b, a]
+        });
+        let slime = add((lumps.smoothed(), 0.12, 0.0));
         let embers = add((embers(), 1.0, 0.0));
         let mut boards = Vec::new();
         for (at, yaw, t) in signs {
@@ -437,6 +498,7 @@ impl Stations {
             water: (water, mesh(Vec::new())),
             foam: (foam, mesh(Vec::new())),
             puddles: (puddle, mesh(Vec::new())),
+            slime: (slime, mesh(Vec::new())),
             signs: (boards.into_iter())
                 .map(|(t, out)| (t, mesh(out)))
                 .collect(),
@@ -450,6 +512,7 @@ impl Stations {
             bursts: Vec::new(),
             count: 0,
             spray: Vec::new(),
+            blobs: Vec::new(),
             blasts: Vec::new(),
             beam: Vec3::default(),
             wind: Vec3::default(),
@@ -538,12 +601,21 @@ impl Stations {
         }
         let mesh = scene.meshes.get_mut(self.water.1).expect("water");
         mesh.set_round(out.drain(..));
-        self.jets(play, alpha);
+        self.spray.clear();
+        self.blobs.clear();
+        self.jets(play, alpha, false);
         let mesh = scene.meshes.get_mut(self.foam.1).expect("foam");
         mesh.set_round(self.scratch.drain(..));
         self.lying(play);
         let mesh = scene.meshes.get_mut(self.puddles.1).expect("puddles");
         mesh.set_round(self.scratch.drain(..));
+        self.jets(play, alpha, true);
+        for p in play.jets()[1].puddles() {
+            heap(&mut self.scratch, p);
+        }
+        let mesh = scene.meshes.get_mut(self.slime.1).expect("slime");
+        mesh.set_round(self.scratch.drain(..));
+        self.splashes(play, alpha);
 
         self.drops.clear();
         self.drops.extend(play.drops());
@@ -571,43 +643,47 @@ impl Stations {
         scene.stains.clear();
         scene.stains.extend(&self.soot);
         // wet ground is darker, a little beyond the water that stands on it
-        scene.stains.extend(play.jets().puddles().iter().map(|p| {
-            let wet = (p.deep() / 0.0005).clamp(0.0, 1.0);
-            let dark = |v: f32| (255.0 - (255.0 - v) * wet) as u8;
-            Stain {
-                at: seen(p.at),
-                radius: 1.15 * p.radius + 0.02,
-                normal: seen(p.normal),
-                depth: 0.03,
-                color: Srgba8::rgb(dark(158.0), dark(162.0), dark(168.0)),
-                soft: 0.25,
-                ragged: 0.35,
-                ..Stain::default()
-            }
-        }));
+        scene
+            .stains
+            .extend(play.jets()[0].puddles().iter().map(|p| {
+                let wet = (p.deep() / 0.0005).clamp(0.0, 1.0);
+                let dark = |v: f32| (255.0 - (255.0 - v) * wet) as u8;
+                Stain {
+                    at: seen(p.at),
+                    radius: 1.15 * p.radius + 0.02,
+                    normal: seen(p.normal),
+                    depth: 0.03,
+                    color: Srgba8::rgb(dark(158.0), dark(162.0), dark(168.0)),
+                    soft: 0.25,
+                    ragged: 0.35,
+                    ..Stain::default()
+                }
+            }));
         self.wind = play.air(UP * 3.0);
     }
 
-    /// The jets and what sprays off them: what hangs together goes to the mesh in `scratch`,
-    /// the rest to `spray`.
-    fn jets(&mut self, play: &Play, alpha: f32) {
+    /// The jets of water or of `slime`: what hangs together goes to the mesh in `scratch`, the
+    /// rest to `spray`.
+    fn jets(&mut self, play: &Play, alpha: f32, slime: bool) {
         let out = &mut self.scratch;
-        self.spray.clear();
-        let slugs = play.jets().slugs();
+        let slugs = play.jets()[usize::from(slime)].slugs();
+        let nozzle = play.nozzle().filter(|_| play.slimes() == slime);
         let back = DT * (1.0 - alpha);
         let at = |s: &knorke_physics::Slug| seen(s.at - s.speed * back);
         let r = |n: u32, k: u32, c: u32| hash01(n, i64::from(k), c) - 0.5;
         // how wide a jet is drawn there, no thinner than one sees it: air blows it up and tears it
         let wide = |s: &knorke_physics::Slug| {
-            let uneven = 1.0 + 0.5 * s.broken().sqrt() * r(s.number, 9, 5);
+            let lumps = if slime { 0.7 } else { 0.0 };
+            let uneven = 1.0 + (0.5 * s.broken().sqrt() + lumps) * r(s.number, 9, 5);
             let left = (1.0 - s.broken() / 0.95).max(0.0).sqrt();
-            s.width.max(0.005) * (0.5 + 1.6 * s.broken()) * uneven * left
+            let least = if slime { 0.016 } else { 0.005 };
+            s.width.max(least) * (0.5 + 1.6 * s.broken()) * uneven * left
         };
         for (i, s) in slugs.iter().enumerate() {
             let (p, broken) = (at(s), s.broken());
             // to the one shot after it
             let next = slugs.get(i + 1).filter(|n| n.number == s.number + 1);
-            let from = match (next, play.nozzle()) {
+            let from = match (next, nozzle) {
                 (Some(n), _) => at(n),
                 (None, Some((mouth, _, _))) if i + 1 == slugs.len() => mouth,
                 _ => p - seen(s.speed) * DT,
@@ -636,16 +712,23 @@ impl Stations {
                 self.spray.push((p, 0.25 + 0.5 * broken, 0.16 * broken));
             }
         }
-        if let Some((mouth, way, spray)) = play.nozzle() {
+        if let Some((mouth, way, spray)) = nozzle {
             let wide = 0.5 * spray.jet().map_or(0.0, |j| j.width());
             tube(out, [mouth - way * 0.03, mouth], [wide; 2], [0.0, 0.1]);
         }
+    }
+
+    /// What sprays off where the jets hit.
+    fn splashes(&mut self, play: &Play, alpha: f32) {
         let tick = play.ticks();
-        let now = f64::from(tick) * f64::from(DT) - f64::from(back);
-        self.bursts.retain(|b| !b.over(now) && b.born <= now + 1.0);
+        let now = f64::from(tick) * f64::from(DT) - f64::from(DT * (1.0 - alpha));
+        self.bursts
+            .retain(|(b, _)| !b.over(now) && b.born <= now + 1.0);
         if tick != self.splashed {
             self.splashed = tick;
-            for (at, normal, impulse, volume, _) in play.splashes() {
+            let all = [false, true].into_iter();
+            let all = all.flat_map(|slime| play.splashes(slime).map(move |s| (s, slime)));
+            for ((at, normal, impulse, volume, _), slime) in all {
                 self.count = self.count.wrapping_add(1);
                 // a jet hits in every tick: each third shows
                 if !self.count.is_multiple_of(3) {
@@ -655,27 +738,39 @@ impl Stations {
                 // most of it runs along the surface, some comes back
                 let fast = impulse.length() / (1000.0 * volume);
                 let slide = (impulse - normal * impulse.dot(normal)) * (1.0 / (1000.0 * volume));
-                self.bursts.push(Burst {
+                // slime: a few blobs that do not get far
+                let (few, large, lame) = if slime {
+                    (0.15, 2.2, 0.45)
+                } else {
+                    (1.0, 1.0, 1.0)
+                };
+                let burst = Burst {
                     at: at + normal * 0.02,
                     wide: 0.01 + 0.006 * much,
-                    speed: slide * 0.25 + normal * (0.08 * fast + 0.4) + UP * 0.5,
-                    loose: 0.4 + 0.12 * fast,
-                    drops: (6.0 + 9.0 * much) as u32,
-                    size: 0.005 + 0.0022 * much,
+                    speed: (slide * 0.25 + normal * (0.08 * fast + 0.4) + UP * 0.5) * lame,
+                    loose: (0.4 + 0.12 * fast) * lame,
+                    drops: (few * (6.0 + 9.0 * much)).ceil() as u32,
+                    size: large * (0.005 + 0.0022 * much),
                     born: now,
                     seed: self.count,
-                });
+                };
+                self.bursts.push((burst, slime));
             }
         }
-        for b in &self.bursts {
-            self.spray.extend(b.drops(now));
+        for (b, slime) in &self.bursts {
+            let to = if *slime {
+                &mut self.blobs
+            } else {
+                &mut self.spray
+            };
+            to.extend(b.drops(now));
         }
     }
 
     /// The puddles, into the mesh in `scratch`.
     fn lying(&mut self, play: &Play) {
         let out = &mut self.scratch;
-        for p in play.jets().puddles() {
+        for p in play.jets()[0].puddles() {
             if p.deep() < 0.0006 {
                 continue;
             }
@@ -724,6 +819,8 @@ impl Stations {
         list.push(DrawItem::Mesh(self.foam.1, foam));
         let puddles = sheer(self.puddles.0, 1.0, 0.3, BLEND_ALPHA);
         list.push(DrawItem::Mesh(self.puddles.1, puddles));
+        let slime = MeshDraw::new(self.slime.0, 1.0, false);
+        list.push(DrawItem::Mesh(self.slime.1, slime));
         let embers = sheer(self.embers.0, 2.5, 1.0, BLEND_ADD);
         list.push(DrawItem::Mesh(self.embers.1, embers));
         self.air(list, now / TICKS_PER_SECOND as f32);
@@ -813,6 +910,16 @@ impl Stations {
                 texture: if mist { soft } else { drop },
                 flags: PARTICLE_EMISSIVE | if mist { PARTICLE_ADDITIVE } else { 0 },
                 alpha: if mist { 1.0 } else { alpha },
+            }));
+        }
+        for &(position, size, alpha) in &self.blobs {
+            list.push(DrawItem::Particle(Particle {
+                position,
+                size,
+                color: SLIME,
+                texture: drop,
+                flags: 0,
+                alpha: if alpha > 0.5 { 1.0 } else { alpha },
             }));
         }
         for (at, volume) in &self.drops {
