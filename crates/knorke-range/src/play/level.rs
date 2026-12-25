@@ -1,8 +1,8 @@
 //! What stands in the playground. Places are in the world of the yard (y up); [`phys`] turns
 //! them into those of `knorke-physics` (z up).
 
-use knorke_math::{Aabb2, At, GridFrame3, Quat, Vec2, Vec3, det};
-use knorke_physics::liquid::{Liquid, Material, Options};
+use knorke_math::{Aabb2, At, GridFrame, GridFrame3, Quat, Vec2, Vec3, det};
+use knorke_physics::liquid::{Liquid, LiquidHeightfield, Material, Options};
 use knorke_physics::{
     Axis3, BodyDesc, BodyHandle, CupShape, CupWater, D3, JointDesc, JointHandle, Shape3, Spring,
     ThermalBody, World,
@@ -28,6 +28,26 @@ const POOL_DEPTH: f32 = 0.3;
 const RIM: f32 = 0.38;
 /// Where cups stand in the basin: middle and half size of their table.
 const TABLE: (Vec3, Vec3) = (Vec3::new(-16.6, 0.4, -14.6), Vec3::new(0.6, 0.4, 0.6));
+
+/// The slime: where the top of its slope begins, lowest x and largest z, and how many cells of
+/// [`DROP`] it has along x and down the slope, away along -z.
+pub const SLIME_AT: (Vec3, [usize; 2]) = (Vec3::new(16.0, 0.0, -9.6), [24, 58]);
+/// So far along it the pool begins at the foot of the slope, and ends at a steep wall.
+pub(crate) const SLIME_POOL: [f32; 2] = [DECK, 10.2];
+/// How deep the pool is, and its rim.
+const SLIME_DEEP: f32 = 0.44;
+const SLIME_RIM: f32 = 0.57;
+/// Steps out of it at its lowest x: up to where along x, how high; and from where to where.
+const SLIME_STEPS: ([(f32, f32); 2], [f32; 2]) = ([(0.4, 0.38), (0.8, 0.19)], [5.6, 7.2]);
+/// Thick as honey that has just begun to set: 40 Pa s. Chosen, not measured.
+const THICK: Material = Material {
+    density: 1000.0,
+    viscosity: 40.0,
+    surface_tension: 0.0,
+    adhesion: 0.02,
+    cohesion: 0.0,
+    friction_ratio: 0.12,
+};
 
 /// The plates to step on, on the floor: lets the wrecking ball go; opens the hopper.
 pub const PLATES: [Vec3; 2] = [Vec3::new(-10.5, 0.0, 12.5), Vec3::new(8.6, 0.0, 16.0)];
@@ -59,7 +79,7 @@ pub const LASER: Vec3 = Vec3::new(12.2, 0.45, 1.5);
 pub const HEAT: [f32; 3] = [293.0, 273.15, 480.0];
 
 /// A station and what to do there: where its sign stands, the way that looks, and the text.
-pub const SIGNS: [(Vec3, f32, &str); 12] = [
+pub const SIGNS: [(Vec3, f32, &str); 13] = [
     (
         Vec3::new(-9.2, 0.0, 11.4),
         0.5,
@@ -107,6 +127,11 @@ pub const SIGNS: [(Vec3, f32, &str); 12] = [
         "Laser, Feuer, Kälte\nNimm die Kiste aus dem Strahl",
     ),
     (
+        Vec3::new(15.0, 0.0, -17.6),
+        -0.8,
+        "Schleimwand und Becken\nTreppe hoch und rutschen",
+    ),
+    (
         Vec3::new(-5.4, 0.0, -14.4),
         0.2,
         "Dominosteine\nStups den ersten an",
@@ -148,6 +173,7 @@ pub(super) struct Level {
     pub(super) world: World<D3>,
     pub(super) props: HandleMap<knorke_physics::Body<D3>, Prop>,
     pub(super) pool: Liquid,
+    pub(super) slime: LiquidHeightfield,
     pub(super) fixed: Fixed,
     pub(super) catch: JointHandle<D3>,
 }
@@ -660,10 +686,150 @@ impl Builder {
         pool
     }
 
+    /// A board so thick below the line from `from` down or up to `to`, both in the middle of it.
+    fn board(&mut self, look: Look, [from, to]: [Vec3; 2], half: [f32; 2], friction: f32) {
+        let way = to - from;
+        let angle = det::atan2(way.y, -way.z);
+        let turn = Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), angle);
+        let into = turn.rotate(Vec3::new(0.0, -half[1], 0.0));
+        let size = Vec3::new(half[0], half[1], 0.5 * way.length());
+        let desc = BodyDesc::fixed(Shape3::cuboid(sizes(size)))
+            .at(phys((from + to) * 0.5 + into))
+            .rotated(turned(turn))
+            .material(1.0, friction, 0.0);
+        self.add(&desc, Some(look));
+    }
+
+    /// A slope and a steep wall that slime runs down, into the pool between them. One gets up
+    /// from the tower or by stairs.
+    fn slime(&mut self) -> LiquidHeightfield {
+        let (top, [nx, nz]) = SLIME_AT;
+        let (wide, long) = (nx as f32 * DROP, nz as f32 * DROP);
+        let middle = top.x + 0.5 * wide;
+        let at = |x: f32, along: f32, y: f32| Vec3::new(x, y, top.z - along);
+        let on = |x: f32, along: f32| at(x, along, slime_ground(0.0, along));
+
+        let deck = Vec3::new(18.4, DECK - 0.1, top.z + 1.6);
+        self.block(Look::Stone, deck, Vec3::new(3.9, 0.1, 1.6), 0.6);
+        for (x, z) in [(14.8, -6.7), (22.0, -6.7), (15.4, -9.3), (18.4, -6.7)] {
+            let half = Vec3::new(0.12, 0.5 * DECK - 0.1, 0.12);
+            self.block(Look::Stone, Vec3::new(x, half.y, z), half, 0.6);
+        }
+        for k in 0..17_u8 {
+            let high = (DECK - 0.02) * f32::from(17 - k) / 18.0;
+            let step = at(21.7, 0.15 + 0.3 * f32::from(k), 0.5 * high);
+            self.block(Look::Stone, step, Vec3::new(0.6, 0.5 * high, 0.15), 0.6);
+        }
+
+        let [foot, wall] = SLIME_POOL;
+        let edge = 0.12;
+        for ends in [[0.0, foot], [wall, long]] {
+            self.board(
+                Look::Stone,
+                ends.map(|d| on(middle, d)),
+                [0.5 * wide, 0.08],
+                0.6,
+            );
+            for x in [top.x - edge, top.x + wide + edge] {
+                let up = Vec3::new(0.0, 0.18, 0.0);
+                self.board(Look::Metal, ends.map(|d| on(x, d) + up), [edge, 0.12], 0.6);
+            }
+        }
+        for x in [top.x - edge, top.x + wide + edge] {
+            let half = Vec3::new(edge, 0.5 * SLIME_RIM, 0.5 * (wall - foot) + 0.25);
+            self.block(Look::Stone, at(x, 0.5 * (foot + wall), half.y), half, 0.6);
+        }
+        // what lets it out
+        for (along, y) in [(-0.1, DECK), (long + 0.1, slime_ground(0.0, long))] {
+            let half = Vec3::new(0.5 * wide, 0.06, 0.1);
+            self.block(Look::Metal, at(middle, along, y + half.y), half, 0.6);
+        }
+        let (steps, [from, to]) = SLIME_STEPS;
+        for (x, high) in steps {
+            let half = Vec3::new(0.5 * x, 0.5 * high, 0.5 * (to - from));
+            for x in [half.x, -2.0 * edge - half.x] {
+                let place = at(top.x + x, 0.5 * (from + to), half.y);
+                self.block(Look::Stone, place, half, 0.6);
+            }
+        }
+
+        let ground: Vec<f32> = (0..nx * nz)
+            .map(|i| slime_ground(cell(i % nx), cell(i / nx)))
+            .collect();
+        // the physics have their y where the yard has -z, so down the slope
+        let start = phys(top);
+        let frame = GridFrame::square(Vec2::new(start.x, start.y), DROP);
+        let mut slime = LiquidHeightfield::new(frame, nx, &ground, THICK, Options::default())
+            .expect("a valid pool")
+            .with_creeping_flow();
+        for (i, ground) in ground.into_iter().enumerate() {
+            let deep = det::max(SLIME_DEEP - ground, 0.045);
+            let place = At::new(knorke_math::IVec2::new((i % nx) as i32, (i / nx) as i32));
+            (slime.pour(place, deep * DROP * DROP)).expect("inside the pool");
+        }
+
+        for (x, along) in [(1.6, 7.0), (3.4, 8.2)] {
+            let half = Vec3::new(0.25, 0.2, 0.25);
+            self.case(Look::Wood, at(top.x + x, along, 0.6), half, 28.0);
+        }
+        let ball = at(top.x + 3.6, 5.4, 0.8);
+        self.loose(Look::Beach, Shape3::sphere(0.3), ball, 40.0, 0.4, 0.5);
+        // this one sinks
+        let ball = at(top.x + 2.4, 5.0, 1.0);
+        self.loose(Look::Iron, Shape3::sphere(0.2), ball, 1800.0, 0.4, 0.05);
+        for x in [1.2, 3.6] {
+            let half = Vec3::new(0.22, 0.22, 0.22);
+            self.case(Look::Wood, at(top.x + x, -0.6, DECK + 0.22), half, 9.0);
+        }
+        slime
+    }
+
     fn sensor(&mut self, at: Vec3, half: f32) -> Body {
         let shape = Shape3::cuboid(Vec3::new(half, half, 0.15));
         let desc = BodyDesc::fixed(shape).at(phys(at + Vec3::new(0.0, 0.2, 0.0)));
         self.add(&desc.sensor(), None)
+    }
+}
+
+/// The middle of the `i`-th cell of the slime, from its start.
+fn cell(i: usize) -> f32 {
+    (i as f32 + 0.5) * DROP
+}
+
+/// Height of what the slime lies on, `x` and `along` from its start.
+pub(crate) fn slime_ground(x: f32, along: f32) -> f32 {
+    let [foot, wall] = SLIME_POOL;
+    let (steps, [from, to]) = SLIME_STEPS;
+    if along < foot {
+        // half a right angle steep
+        DECK - along
+    } else if along > wall {
+        1.732 * (along - wall)
+    } else if (from..to).contains(&along) {
+        steps.iter().find(|s| x < s.0).map_or(0.0, |s| s.1)
+    } else {
+        0.0
+    }
+}
+
+/// Lets slime run down both slopes, here more and there less, and takes it out of the pool.
+pub(super) fn pump(slime: &mut LiquidHeightfield, tick: u64) {
+    /// Cubic metres for each cell at the top in a tick, on average.
+    const MUCH: f32 = 1.6e-5;
+    let [nx, nz] = SLIME_AT.1;
+    let at = |x: usize, row: usize| At::new(knorke_math::IVec2::new(x as i32, row as i32));
+    // beside the steps, where it is deep
+    let from = ((SLIME_POOL[0] + 1.0) / DROP) as usize;
+    // whole turns of a wave in 32 seconds: a clock for a sine must not grow
+    let turn = (tick % 1920) as f32 * (core::f32::consts::TAU / 1920.0);
+    for x in 0..nx {
+        for (row, way) in [(0, 1.0), (nz - 1, -1.0)] {
+            let u = x as f32 * way;
+            let wave = det::sin(0.9 * u + 3.0 * turn) * det::sin(0.37 * u - 2.0 * turn);
+            let much = MUCH * det::max(1.0 + 1.6 * wave, 0.05);
+            let taken = slime.drain(at(x, from), much).unwrap_or(0.0);
+            let _ = slime.pour(at(x, row), taken);
+        }
     }
 }
 
@@ -696,6 +862,7 @@ pub(super) fn build(mut world: World<D3>, figure: &BodyDesc<D3>) -> Level {
     b.air_and_heat();
     b.dominoes();
     let pool = b.pool();
+    let slime = b.slime();
     let foot = fountain()[1] - Vec3::new(0.0, 0.4, 0.0);
     b.block(Look::Stone, foot, Vec3::new(0.12, 0.3, 0.12), 0.6);
     for at in PLATES {
@@ -720,6 +887,7 @@ pub(super) fn build(mut world: World<D3>, figure: &BodyDesc<D3>) -> Level {
         world: b.world,
         props: b.props,
         pool,
+        slime,
         fixed,
         catch,
     }

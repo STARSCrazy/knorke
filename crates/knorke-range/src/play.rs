@@ -12,7 +12,7 @@ mod level;
 
 use knorke_math::{At, Quat, Vec2, Vec3, Vec3Ext, det};
 use knorke_observe::NoProbe;
-use knorke_physics::liquid::{BodyFilm, JetPulse, Liquid};
+use knorke_physics::liquid::{BodyFilm, JetPulse, Liquid, LiquidHeightfield};
 use knorke_physics::{
     Axis3, BodyDesc, BodyKind, CastHit, CupWater, D3, Event, Explosion, Fluid, Jet, Jets,
     JointDesc, JointHandle, Laser, Pose, PressureWave, QueryFilter, Settings, Shape3, ShapeOps,
@@ -26,11 +26,14 @@ use knorke_types::{
 
 use crate::stroll::{self, Act, GRAVITY, Ground, RADIUS, REACH, STEP, Stroller, heading};
 use crate::{DT, slide, walls};
-pub(crate) use level::seen;
 pub use level::{
-    BLOWER, DROP, HAUNTED, HEAT, LASER, LIFT, PLATE, PLATES, POOL, SIGNS, SPRINGBOARD, ZONES,
+    BLOWER, DROP, HAUNTED, HEAT, LASER, LIFT, PLATE, PLATES, POOL, SIGNS, SLIME_AT, SPRINGBOARD,
+    ZONES,
 };
 use level::{Body, FERRY, FIGURE, Fixed, LOOSE, Level, phys};
+pub(crate) use level::seen;
+#[cfg(feature = "view")]
+pub(crate) use level::{SLIME_POOL, slime_ground};
 
 /// What a body is made of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -296,6 +299,7 @@ pub struct Play {
     world: World<D3>,
     props: HandleMap<knorke_physics::Body<D3>, Prop>,
     pool: Liquid,
+    slime: LiquidHeightfield,
     /// Water and slime.
     jets: [Jets; 2],
     /// What they hit in the last tick; not state.
@@ -343,9 +347,22 @@ struct Among<'a> {
     world: &'a World<D3>,
     props: &'a HandleMap<knorke_physics::Body<D3>, Prop>,
     jets: &'a [Jets],
+    slime: &'a LiquidHeightfield,
     walls: &'a knorke_collision::GridWorld,
     held: Option<Body>,
     near: core::cell::RefCell<&'a mut Vec<Body>>,
+}
+
+/// Slime this deep holds the legs, and what it leaves of the speed where it is full.
+const HELD: f32 = 0.15;
+const STUCK: f32 = 0.35;
+
+/// How deep in `slime` the feet at `pos` are.
+fn deep_in(slime: &LiquidHeightfield, pos: Vec3) -> f32 {
+    let at = phys(pos);
+    let cell = slime.frame().cell_of(At::new(Vec2::new(at.x, at.y)));
+    let deep = slime.surface(cell).map_or(0.0, |s| s - pos.y);
+    det::min(det::max(deep, 0.0), slime.depth(cell).unwrap_or(0.0))
 }
 
 /// Everything but the figure itself.
@@ -401,7 +418,16 @@ impl Ground for Among<'_> {
         let look = hit.and_then(|h| self.props.get(h.body)).map(|p| p.look);
         let dry = if look == Some(Look::Ice) { 0.06 } else { 1.0 };
         let wet = |at| self.jets.iter().map(|j| j.grip(at)).fold(1.0, det::min);
-        dry * hit.map_or(1.0, |h| wet(h.point))
+        let slime = |at| {
+            // in the pool it holds the legs
+            let least = if deep_in(self.slime, pos) > HELD {
+                0.5
+            } else {
+                0.0
+            };
+            det::max(self.slime.friction_ratio_at(At::new(at)), least)
+        };
+        dry * hit.map_or(1.0, |h| wet(h.point) * slime(h.point))
     }
 
     fn height(&self, pos: Vec3) -> f32 {
@@ -532,6 +558,7 @@ impl Play {
             world,
             props,
             pool,
+            slime,
             fixed,
             catch,
         } = level::build(World::new(settings), &desc);
@@ -540,6 +567,7 @@ impl Play {
             world,
             props,
             pool,
+            slime,
             jets: [Fluid::WATER, Fluid::SLIME].map(Jets::new),
             splashes: [Vec::new(), Vec::new()],
             state: State {
@@ -604,6 +632,11 @@ impl Play {
                 out.push(high.fold(0.0, |a, f| a + f) * DROP);
             }
         }
+    }
+
+    /// How deep the slime is on its slopes and in its pool, row by row ([`SLIME_AT`](level::SLIME_AT)).
+    pub fn slime(&self) -> &[f32] {
+        self.slime.depths()
     }
 
     /// Corners of the water in each cup, the way round that shows from above.
@@ -792,6 +825,7 @@ impl Play {
             world: &self.world,
             props: &self.props,
             jets: &self.jets,
+            slime: &self.slime,
             walls: &self.walls,
             held,
             near: core::cell::RefCell::new(&mut near),
@@ -853,6 +887,11 @@ impl Play {
             walk.go *= 1.0 / far;
         }
         walk.go *= ease;
+        let slime = deep_in(&self.slime, f.pos);
+        if slime > HELD {
+            walk.go *= 1.0 - (1.0 - STUCK) * det::min(slime / 0.4, 1.0);
+            walk.run = false;
+        }
 
         // the blower, a head against something
         let lift = seen(blower().velocity_at(phys(f.pos + Vec3::new(0.0, 0.4, 0.0)))).y;
@@ -1295,6 +1334,35 @@ impl Play {
         }
     }
 
+    /// The slime of the slopes runs, and what is in it gets covered.
+    fn slime_works(&mut self, tick: Tick) {
+        level::pump(&mut self.slime, tick.0);
+        let f = &self.figure;
+        let deep = deep_in(&self.slime, f.pos);
+        let moves = f.speed.length() > 0.2 || f.act() != Act::Stand;
+        // who stands is soon covered as far as it reaches
+        if deep < 0.03 || !tick.0.is_multiple_of(if moves { 2 } else { 12 }) {
+            return;
+        }
+        let r = |k: u64| knorke_types::unit_f32(knorke_types::splitmix64(tick.0 * 4 + k));
+        let (s, c) = det::sin_cos(core::f32::consts::TAU * r(0));
+        let out = Vec3::new(s, 0.0, c);
+        let lies = f.act() == Act::Blast;
+        let along = if lies { 1.6 * (r(2) - 0.5) } else { 0.0 };
+        // the faster it goes the higher it splashes
+        let splashes = 0.35 * det::min(f.speed.length(), 3.0) + if lies { 0.4 } else { 0.0 };
+        let high = Vec3::new(0.0, (deep + splashes) * r(1), 0.0);
+        let volume = 2.0e-4;
+        self.splashes[1].push(Splash {
+            body: self.fixed.figure,
+            at: phys(f.pos + self.ahead() * along + high + out * 0.35),
+            normal: phys(out),
+            impulse: phys(out * (-0.3 * 1000.0 * volume)),
+            volume,
+            broken: 1.0,
+        });
+    }
+
     /// The jet of water or slime, out of its hands or at it, and what that does to it.
     fn spray(&mut self, w: &Wish, tick: Tick) {
         let able = w.sprayed || matches!(self.figure.act(), Act::Stand | Act::Fly);
@@ -1463,10 +1531,11 @@ impl Play {
         self.spray(w, tick);
         self.elements();
         self.water_works(tick);
+        self.slime_works(tick);
         let mut new = self.events.cursor_at_end();
         (self.world)
             .step_with_puddles(
-                Some(&mut self.pool),
+                &mut [&mut self.pool, &mut self.slime],
                 &self.jets,
                 tick,
                 &Serial,
@@ -1517,7 +1586,7 @@ pub struct Shown<'a> {
 
 impl knorke_types::Snapshot for State {
     const ID: &'static str = "knorke.range.play";
-    const VERSION: u16 = 3;
+    const VERSION: u16 = 4;
 
     fn save(&self, w: &mut Writer<'_>) {
         w.put(self);
@@ -1537,6 +1606,7 @@ impl Simulation for Play {
         out.save(&self.state);
         out.save(&self.world);
         out.save(&self.pool);
+        out.save(&self.slime);
         self.jets.iter().for_each(|j| out.save(j));
         out.write_section("knorke.range.props", 1, |w| w.put(&self.props));
     }
@@ -1547,6 +1617,7 @@ impl Simulation for Play {
         restore(&mut r, &mut self.state)?;
         restore(&mut r, &mut self.world)?;
         restore(&mut r, &mut self.pool)?;
+        restore(&mut r, &mut self.slime)?;
         for jets in &mut self.jets {
             restore(&mut r, jets)?;
         }

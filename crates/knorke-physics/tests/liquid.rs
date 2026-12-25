@@ -257,3 +257,58 @@ fn coupling_rejects_upward_gravity_and_accepts_a_tilted_frame() {
         .step_with_liquid(&mut liquid, Tick(0), &Serial, &mut NoProbe, &mut events)
         .unwrap();
 }
+
+#[test]
+fn a_thick_layer_creeps_down_as_nusselt_says_and_holds_what_sinks() {
+    const DT: f32 = 1.0 / 60.0;
+    let thick = Material {
+        viscosity: 40.0,
+        surface_tension: 0.0,
+        adhesion: 0.0,
+        ..Material::WATER
+    };
+    // 1 in 1 down along y; what comes to the last cell goes back to the first
+    let heights: Vec<f32> = (0..40).map(|i| -0.1 * i as f32).collect();
+    let frame = GridFrame::square(knorke_math::Vec2::ZERO, 0.1);
+    let mut slope = LiquidHeightfield::new(frame, 1, &heights, thick, Options::default())
+        .unwrap()
+        .with_creeping_flow();
+    let cell = |y| At::new(IVec2::new(0, y));
+    let much = 4.0e-5;
+    for _ in 0..6000 {
+        slope.pour(cell(0), much).unwrap();
+        slope.drain(cell(39), 1.0).unwrap();
+        slope.step(DT, 9.81).unwrap();
+    }
+    // flux per width = g * slope * depth^3 / (3 nu), all along the flat and upright
+    let should = much / DT / 0.1;
+    let deep = slope.depth(cell(20)).unwrap();
+    let flux = 9.81 * deep * deep * deep / (3.0 * 0.04);
+    println!("{deep} m deep: {flux} by the formula, {should} poured");
+    assert!((flux / should - 1.0).abs() < 0.05);
+
+    let sinks = |creeps: bool| {
+        let mut pool =
+            LiquidHeightfield::new(GridFrame::UNIT, 1, &[0.0], thick, Options::default()).unwrap();
+        if creeps {
+            pool = pool.with_creeping_flow();
+        }
+        pool.pour(At::new(IVec2::ZERO), 3.0).unwrap();
+        let mut world = World::<D3>::new(Settings::new(Vec3::new(0.0, 0.0, -9.81)));
+        let ball = BodyDesc::dynamic(Shape3::Sphere { radius: 0.1 })
+            .at(Vec3::new(0.5, 0.5, 2.5))
+            .material(3000.0, 0.8, 0.0);
+        let ball = world.insert(&ball).unwrap();
+        for t in 0..40 {
+            let mut events = EventQueue::new();
+            world
+                .step_with_liquid(&mut pool, Tick(t), &Serial, &mut NoProbe, &mut events)
+                .unwrap();
+        }
+        -world.body(ball).unwrap().linear_velocity().z
+    };
+    // Stokes: 2/9 (3000 - 1000) g r^2 / viscosity
+    let (thin, thick) = (sinks(false), sinks(true));
+    println!("sinks with {thin} m/s, as thick with {thick}");
+    assert!(thin > 2.0 && (thick / 1.09 - 1.0).abs() < 0.1);
+}

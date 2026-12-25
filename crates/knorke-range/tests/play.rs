@@ -689,3 +689,64 @@ fn slime_hits_as_water_does_and_water_washes_the_ground() {
     t.run(60, at_it);
     assert!(t.sim.splashes(true).any(|s| s.4) && t.sim.slimes());
 }
+
+#[test]
+fn it_slides_down_the_slime_wades_through_the_pool_and_gets_out() {
+    let mut t = Try::at(Vec3::new(18.2, 3.2, -8.9), 0.0);
+    let full: f32 = t.sim.slime().iter().sum();
+    let (mut top, mut hit) = (0.0, 0);
+    for tick in 0..240 {
+        t.run(1, if tick < 60 { go(0.0, -1.0) } else { NONE });
+        top = det::max(top, t.sim.figure.speed.length());
+        hit += t.sim.splashes(true).filter(|s| s.4).count();
+    }
+    let at = t.pos();
+    println!("fastest {top}, then at {at:?}, {hit} places");
+    assert!(top > 2.0 && at.y < 0.1 && at.z < -12.8, "{top} {at:?}");
+    assert!(hit > 20);
+    let from = t.pos();
+    t.run(60, go(-1.0, 0.0));
+    let slow = (t.pos() - from).length();
+    println!("{slow} m in a second");
+    assert!((0.2..0.8).contains(&slow));
+    // over the steps out of it
+    for _ in 0..900 {
+        let p = t.pos();
+        let side = if (p.z + 16.0).abs() > 0.3 {
+            -16.0 - p.z
+        } else {
+            0.0
+        };
+        let on = if side == 0.0 { -1.0 } else { 0.0 };
+        t.run(1, go(on, side.clamp(-1.0, 1.0)));
+        if t.pos().x < 14.8 {
+            break;
+        }
+    }
+    assert!(t.pos().x < 14.8 && t.pos().y < 0.1, "{:?}", t.pos());
+    let now: f32 = t.sim.slime().iter().sum();
+    assert!((now - full).abs() < 1.0e-3 * full, "{full} {now}");
+}
+
+#[test]
+fn slime_covers_both_slopes_and_things_float_or_sink_in_it() {
+    let mut t = Try::at(Vec3::new(0.0, 0.0, 16.0), 0.0);
+    t.run(1200, NONE);
+    let (_, [nx, nz]) = knorke_range::play::SLIME_AT;
+    let deep = t.sim.slime();
+    let of = |row: usize| {
+        let row = &deep[row * nx..(row + 1) * nx];
+        let least = row.iter().copied().fold(9.0, det::min);
+        (least, row.iter().copied().fold(0.0, det::max))
+    };
+    let all = [2, 7, 12, 26, nz - 4].map(of);
+    println!("{all:?}");
+    assert!(all.iter().all(|r| r.0 > 0.015));
+    assert!([0, 1, 2, 4].iter().all(|&i| all[i].1 < 0.12) && all[3].0 > 0.35);
+    let inside = |p: &Vec3| (16.0..20.8).contains(&p.x) && (-20.0..-12.8).contains(&p.z);
+    let of = |look| t.all(look).into_iter().filter(inside).collect::<Vec<_>>();
+    let (wood, iron) = (of(Look::Wood), of(Look::Iron));
+    println!("{wood:?} {iron:?}");
+    assert!(wood.len() == 2 && wood.iter().all(|p| p.y > 0.25));
+    assert!(iron.len() == 1 && iron[0].y < 0.25);
+}

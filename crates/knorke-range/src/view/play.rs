@@ -11,7 +11,9 @@ use knorke_scene3d::{
 use knorke_types::Handle;
 
 use super::{Surface, UP, across, texture};
-use crate::play::{BLOWER, DROP, HEAT, Look, POOL, Play, Shown, ZONES, seen};
+use crate::play::{
+    BLOWER, DROP, HEAT, Look, POOL, Play, SLIME_AT, SLIME_POOL, Shown, ZONES, seen, slime_ground,
+};
 use crate::{DT, TICKS_PER_SECOND};
 
 /// Most burnt patches at a time.
@@ -259,6 +261,50 @@ fn heap(out: &mut Round, p: &Puddle) {
             let [p, q, r, s] = [(k, ring), (k + 1, ring), (k + 1, ring + 1), (k, ring + 1)]
                 .map(|(k, i)| point(k, i));
             out.extend([p, r, q, p, s, r]);
+        }
+    }
+}
+
+/// The slime on its slopes and in its pool, of its depths there.
+fn slopes(out: &mut Round, depths: &[f32]) {
+    let (top, [nx, nz]) = SLIME_AT;
+    let size = |i: usize| i as f32 * DROP;
+    let point = |i: usize, j: usize| {
+        let (mut deep, mut high, mut n) = (0.0, 0.0, 0.0);
+        for z in j.saturating_sub(1)..(j + 1).min(nz) {
+            for x in i.saturating_sub(1)..(i + 1).min(nx) {
+                let d = depths[z * nx + x];
+                let ground = slime_ground(size(x) + 0.5 * DROP, size(z) + 0.5 * DROP);
+                (deep, high, n) = (deep + d, high + ground + d, n + 1.0);
+            }
+        }
+        // on a slope along its ground, in the pool level over the steps
+        let level = (SLIME_POOL[0]..=SLIME_POOL[1]).contains(&size(j));
+        let y = if level {
+            high / n
+        } else {
+            slime_ground(0.0, size(j)) + deep / n
+        };
+        top + Vec3::new(size(i), y, -size(j))
+    };
+    let round = |i: usize, j: usize| {
+        let (a, b) = (point(i.saturating_sub(1), j), point((i + 1).min(nx), j));
+        let (c, d) = (point(i, j.saturating_sub(1)), point(i, (j + 1).min(nz)));
+        let p = point(i, j);
+        (
+            vertex(p, 2.0 * p.x, 2.0 * (p.z + p.y)),
+            (b - a).cross(d - c).normalized(),
+        )
+    };
+    let all: Vec<_> = (0..=nz)
+        .flat_map(|j| (0..=nx).map(move |i| (i, j)))
+        .map(|(i, j)| round(i, j))
+        .collect();
+    for j in 0..nz {
+        for i in 0..nx {
+            let [a, b, c, d] = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)]
+                .map(|(i, j)| all[j * (nx + 1) + i]);
+            out.extend([a, c, b, a, d, c]);
         }
     }
 }
@@ -613,6 +659,7 @@ impl Stations {
         for p in play.jets()[1].puddles() {
             heap(&mut self.scratch, p);
         }
+        slopes(&mut self.scratch, play.slime());
         let mesh = scene.meshes.get_mut(self.slime.1).expect("slime");
         mesh.set_round(self.scratch.drain(..));
         self.splashes(play, alpha);

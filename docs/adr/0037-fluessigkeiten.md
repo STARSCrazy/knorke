@@ -163,3 +163,4 @@ Entschieden mit Manuel nach einer Durchsicht von `knorke-physics/src`:
 - **Becher** in einem Modul `knorke_physics::cup`: `CupShape`, `CupWater` (vorher `liquid::CupWater`) und `World::set_cup_load`.
 - Snapshot-Abschnitte heißen `knorke.physics.liquid` (Volumen, Version 1, ohne Lesepfad für das alte Format) und `knorke.physics.liquid_heightfield`; ein Snapshot mit anderem Trägheitsschalter als die Szene wird abgelehnt.
 - **Pfützen aus Strahlen** (2026-12-25): `World::step_with_puddles` nimmt zusätzlich zur Domäne (oder ohne sie) die Pfützen von `Jets`; ihre Reibung multipliziert sich mit der der Domäne. `step_with_liquid` ist derselbe Schritt ohne Pfützen.
+- **Zähe Schichten** (2026-12-25): `LiquidHeightfield::with_creeping_flow` rechnet den Fluss nach Nusselt (Tiefe hoch drei) und den Widerstand nach Stokes. Ohne den Aufruf bleibt alles wie zuvor. `World::step_with_puddles` nimmt eine Liste von Domänen; ihre Reibung multipliziert sich.

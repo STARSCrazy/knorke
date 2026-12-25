@@ -25,6 +25,7 @@ pub struct LiquidHeightfield {
     parcel_capacity: usize,
     material: Material,
     options: Options,
+    creeps: bool,
     work_depths: Vec<f32>,
     restore_parcels: Vec<Parcel>,
 }
@@ -63,6 +64,7 @@ impl LiquidHeightfield {
             parcel_capacity: 0,
             material,
             options,
+            creeps: false,
             work_depths: vec![0.0; heights.len()],
             restore_parcels: Vec::new(),
         })
@@ -76,6 +78,14 @@ impl LiquidHeightfield {
             self.parcels.reserve_exact(capacity);
             self.restore_parcels.reserve_exact(capacity);
         }
+        self
+    }
+
+    /// For what is thick, such as slime: a layer runs down a slope the slower the thinner it is
+    /// (with the cube of its depth over the adhesive film, Nusselt), and drags on bodies as
+    /// Stokes says instead of as water does.
+    pub fn with_creeping_flow(mut self) -> Self {
+        self.creeps = true;
         self
     }
 
@@ -155,11 +165,31 @@ impl LiquidHeightfield {
         };
         let terrain = self.terrain[index];
         let wet_height = self.surface_at(index) + self.material.adhesion;
-        if point.z < terrain - self.material.adhesion || point.z > wet_height {
+        // on a slope the ground is up to half a step off its height in the middle of the cell
+        let step = if self.creeps {
+            self.step_around(index)
+        } else {
+            0.0
+        };
+        if point.z < terrain - self.material.adhesion - step || point.z > wet_height + step {
             return 1.0;
         }
         let wetness = self.wetness(cell).unwrap_or(0.0);
         1.0 + wetness * (self.material.friction_ratio - 1.0)
+    }
+
+    /// Half the largest step of the terrain from a cell to those beside it.
+    fn step_around(&self, index: usize) -> f32 {
+        let (x, width) = (index % self.width, self.width);
+        let sides = [
+            (x > 0).then(|| index - 1),
+            (x + 1 < width).then(|| index + 1),
+            index.checked_sub(width),
+            Some(index + width).filter(|&i| i < self.terrain.len()),
+        ];
+        let steps = sides.into_iter().flatten();
+        let steps = steps.map(|i| (self.terrain[i] - self.terrain[index]).abs());
+        0.5 * steps.fold(0.0, det::max)
     }
 
     /// Total volume on the terrain and in the airborne pool.
@@ -275,8 +305,15 @@ impl LiquidHeightfield {
             let speed = (gravity * depth).sqrt();
             let flow = slope * (-speed / (1.0 + slope.length()));
             let relative = Vec3::new(flow.x, flow.y, 0.0) - body.linear_velocity();
-            let viscosity = self.material.viscosity / self.material.density;
-            relative * (body.mass() * (fraction * dt * (1.0 + viscosity)).clamp(0.0, 1.0))
+            let held = if self.creeps {
+                // a ball as wide as the body is on average
+                let span = bounds.max - bounds.min;
+                let wide = (span.x + span.y + span.z) / 3.0;
+                3.0 * core::f32::consts::PI * self.material.viscosity * wide / body.mass()
+            } else {
+                1.0 + self.material.viscosity / self.material.density
+            };
+            relative * (body.mass() * (fraction * dt * held).clamp(0.0, 1.0))
         } else {
             Vec3::ZERO
         };
@@ -408,8 +445,14 @@ impl LiquidHeightfield {
             } else {
                 1.0
             };
-            let x = (mobility * gravity * dt / self.frame.cell_size.x).clamp(0.0, 1.0);
-            let y = (mobility * gravity * dt / self.frame.cell_size.y).clamp(0.0, 1.0);
+            let size = self.frame.cell_size;
+            let [x, y] = if self.creeps {
+                // [`Self::exchange`] takes an eighth of it, and the cube of the depth
+                let thin = 3.0 * det::max(self.material.viscosity, 1.0e-6) / self.material.density;
+                [size.x, size.y].map(|c| 8.0 * gravity * dt / (thin * c * c))
+            } else {
+                [size.x, size.y].map(|c| (mobility * gravity * dt / c).clamp(0.0, 1.0))
+            };
             self.work_depths.fill(0.0);
             for cell in 0..self.depths.len() {
                 if cell % self.width + 1 < self.width {
@@ -443,6 +486,12 @@ impl LiquidHeightfield {
             self.material.surface_tension * cohesion
         } else {
             0.0
+        };
+        let rate = if self.creeps {
+            let depth = det::max(self.depths[source] - film, 0.0);
+            det::min(rate * depth * depth * depth, 1.0)
+        } else {
+            rate
         };
         // Every cell has at most four incident edges. Reserve one quarter of
         // its stock and capacity per edge so simultaneous fluxes stay bounded.

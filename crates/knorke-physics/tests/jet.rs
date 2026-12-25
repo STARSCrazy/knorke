@@ -212,9 +212,15 @@ fn a_crate_slides_far_on_slime_and_water_washes_it_away() {
             }
             let all = QueryFilter::all();
             jets[0].step(&mut y.world, &all, DT, &mut y.splashes);
-            let none = None::<&mut knorke_physics::Liquid>;
             (y.world)
-                .step_with_puddles(none, &jets, Tick(t), &Serial, &mut NoProbe, &mut y.events)
+                .step_with_puddles(
+                    &mut [],
+                    &jets,
+                    Tick(t),
+                    &Serial,
+                    &mut NoProbe,
+                    &mut y.events,
+                )
                 .unwrap();
             y.events.clear();
         }

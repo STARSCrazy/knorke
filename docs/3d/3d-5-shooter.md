@@ -374,6 +374,16 @@ Auftrag Manuel: Die ganze Person soll echter aussehen.
 - **Nachweis:** `slime_flies_in_one_piece_and_creeps_down_a_wall_to_the_ground`, `a_crate_slides_far_on_slime_and_water_washes_it_away`, `a_puddle_runs_over_the_edge_of_what_it_lies_on`, `who_runs_on_slime_slips_and_who_walks_slides`, `slime_hits_as_water_does_and_water_washes_the_ground`, `slime_creeps_stays_and_water_washes_it_off`, dazu das Bild in `soaked_cloth_clings…` (Vulkan und D3D12).
 - **Grenzen:** Eine Pfütze ist rund und flach; an gewellten Säulen steht der Schleim etwas ab, weil sie in der Physik glatte Kästen sind. Auf beweglichen Kisten klebt er nicht, er fällt gleich zu Boden. Er bremst Körper nicht zäh ab und zieht beim Gehen keine Fäden. Schuhe tragen ihn nicht weiter. Er ist undurchsichtig, ohne Licht im Inneren. Kein eigenes Geräusch.
 
+### Schleimwand und Schleimbecken (2026-12-25)
+
+- **Wo:** im Spielplatz neben den drei Rutschen (`level::SLIME_AT`). Oben vom Rutschenturm oder über die Treppe dahinter, dann eine Schräge von 45° hinunter ins Becken (4,8 m × 7 m, 0,44 m tief). Gegenüber läuft Schleim eine Wand von 60° herunter. Stufen führen an der Seite hinaus.
+- **Fließen:** ein `LiquidHeightfield` mit `with_creeping_flow`: Eine Schicht läuft mit g·h³/(3ν) je Meter Breite bergab (Nusselt). Der Test trifft die Dicke aus der Formel auf unter 2 %. `level::pump` holt Schleim aus dem Becken und gibt ihn oben wieder auf, hier mehr und dort weniger, daher die Wellen.
+- **Einsinken:** Körper bremst er nach Stokes (Kugel, so breit wie der Körper im Mittel). Holz und Ball schwimmen, die Eisenkugel sinkt langsam.
+- **Figur:** Auf der Schräge hat sie keinen Halt und rutscht mit gut 4 m/s hinunter. Im Becken watet sie mit einem halben Meter je Sekunde und kann nicht rennen. Der Schleim spritzt höher, je schneller sie ist, und bleibt an ihr hängen (`Play::slime_works`).
+- **Werte:** Zähigkeit 40 Pa s, Reibung 0,12, Tempo im Becken: gewählt, nicht gemessen.
+- **Nachweis:** `a_thick_layer_creeps_down_as_nusselt_says_and_holds_what_sinks`, `it_slides_down_the_slime_wades_through_the_pool_and_gets_out`, `slime_covers_both_slopes_and_things_float_or_sink_in_it`, Bilder mit `spiel`.
+- **Grenzen:** Körper drücken keine Mulde hinein. Wasser wäscht das Becken nicht aus, und ein Schleimstrahl füllt es nicht.
+
 ### Nasse Kleidung (2026-12-25)
 
 - **Was es ist:** Wo ein Wasserstrahl die Figur trifft, wird die Kleidung nass. Nasser Stoff ist dunkler, glänzt und legt sich an den Körper. Helle, dünne Oberteile lassen dort etwas Haut durchscheinen. Das Wasser läuft nach unten, nach 75 s ist alles trocken. Trifft es den Kopf, werden die Haare nass.
