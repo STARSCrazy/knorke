@@ -27,6 +27,45 @@ struct Head<'d> {
     points: Storage<'d>,
 }
 
+/// Lamps cast single hairs only from so near that a texel of their map is no wider there, in
+/// metres: where one hair stands for more than some thirty, their shadow is speckles.
+const LAMP_TEXEL: f32 = 0.004;
+
+/// Single hairs that cast shadows.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct HairCast {
+    pub mesh: Handle<Mesh>,
+    /// Points of a hair and the texture id, as the program reads them.
+    pub params: [f32; 2],
+    /// Hairs that lie on the GPU, and vertices of each.
+    laid: u32,
+    vertices: u32,
+    /// All hairs, times their share, and their mean width.
+    all: f32,
+    width: f32,
+    pub centre: Vec3,
+}
+
+impl HairCast {
+    /// Vertices to draw into a map with such a `texel`: a hair is no thinner there, so fewer
+    /// cover what all would.
+    pub(super) fn enough(&self, texel: f32) -> u32 {
+        enough(self.all, self.width, texel).min(self.laid) * self.vertices
+    }
+
+    /// Texel at the hair in the map of a lamp `far` away, `tan` wide and of `res` texels; none
+    /// where that is too coarse for hairs.
+    pub(super) fn lamp_texel(far: f32, tan: f32, res: u32) -> Option<f32> {
+        let texel = 2.0 * far * tan / res as f32;
+        (texel <= LAMP_TEXEL).then_some(texel.max(1e-6))
+    }
+}
+
+/// Of `all` hairs, each as wide as a `pixel`, as many as cover what all do.
+fn enough(all: f32, width: f32, pixel: f32) -> u32 {
+    (all * (width / pixel).min(1.0)).ceil() as u32
+}
+
 /// From the first hair on.
 pub(super) struct Hair<'d> {
     kernel: Compute64<'d>,
@@ -59,19 +98,20 @@ fn docks(hairs: &Hairs) -> impl Iterator<Item = [u32; 4]> {
 
 impl<'d> Renderer3d<'d> {
     /// Plans hairs of `show` on the posed mesh `handle` of `triangles`: as many as cover, each a
-    /// pixel wide, what all would, and the same for a shadow map
-    /// with such a `texel`. Returns the vertices to draw into the picture and into the map.
+    /// pixel wide, what all would, and the same for the finest shadow map they cast into, whose
+    /// texel `finest` gives for where they are. Returns the vertices to draw into the picture
+    /// and what casts, if there are any.
     pub(super) fn write_hair(
         &mut self,
         handle: Handle<Mesh>,
         (revision, triangles): (Revision, usize),
         show: HairShow,
         hairs: &Hairs,
-        (view, texel): (&View, Option<f32>),
-    ) -> Result<(u32, u32), Diagnostic> {
+        (view, finest): (&View, impl Fn(Vec3) -> Option<f32>),
+    ) -> Result<Option<(u32, HairCast)>, Diagnostic> {
         let all = hairs.widths().len();
         if all == 0 || show.share <= 0.0 {
-            return Ok((0, 0));
+            return Ok(None);
         }
         let gpu = self.gpu;
         if self.hair.is_none() {
@@ -112,12 +152,9 @@ impl<'d> Renderer3d<'d> {
         }
         let centre = self.meshes.get(handle).map_or(view.eye, |m| m.centre);
         let pixel = (centre - view.eye).length().max(0.05) / view.focal;
-        let enough = |pixel: f32| {
-            let share = (width / pixel).min(1.0) * show.share.min(1.0);
-            (all as f32 * share).ceil() as u32
-        };
-        let (drawn, cast) = (enough(pixel), texel.map_or(0, enough));
-        let count = drawn.max(cast);
+        let some = all as f32 * show.share.min(1.0);
+        let drawn = enough(some, width, pixel);
+        let count = drawn.max(finest(centre).map_or(0, |texel| enough(some, width, texel)));
         let per = hairs.per() as u32;
         let of = (revision, style);
         let known = hair.heads.get(handle);
@@ -130,7 +167,16 @@ impl<'d> Renderer3d<'d> {
             hair.jobs.push((handle, count * per));
         }
         let vertices = (per - 1) * 6;
-        Ok((drawn * vertices, cast * vertices))
+        let cast = HairCast {
+            mesh: handle,
+            params: [per, show.texture as u32].map(f32::from_bits),
+            laid: count,
+            vertices,
+            all: some,
+            width,
+            centre,
+        };
+        Ok(Some((drawn * vertices, cast)))
     }
 }
 

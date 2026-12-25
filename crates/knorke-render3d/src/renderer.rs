@@ -80,6 +80,7 @@ use knorke_scene3d::sprite::{SPRITE_BILLBOARD, SPRITE_NO_SHADOW, Sprite};
 use knorke_scene3d::view::View;
 use knorke_types::{BitSet, Diagnostic, DiagnosticCode, Handle, HandleMap, Revision, StableHasher};
 
+use hair::HairCast;
 pub use hair::RENDER3D_HAIR;
 pub use skin::RENDER3D_POSE;
 
@@ -934,6 +935,8 @@ struct CubeJob {
     cone: Option<ConeShape>,
     /// Its draws: `cube_draws[draws.0..draws.1]` index `shadow_draws`.
     draws: (u32, u32),
+    /// Its single hairs: `cube_hairs[hairs.0..hairs.1]`.
+    hairs: (u32, u32),
     /// Its billboards turned towards it, in the caster buffer.
     billboards: (u32, u32),
 }
@@ -943,6 +946,17 @@ impl CubeJob {
     fn faces(&self) -> u32 {
         if self.cone.is_some() { 1 } else { 6 }
     }
+}
+
+/// Whether hair around `centre` may show on the map of a lamp.
+fn on_face(rows: &SunRows, centre: Vec3) -> bool {
+    /// The longest hair reaches so far from its middle, in metres.
+    const HAIR: f32 = 0.6;
+    let [origin, right, up, ahead] = rows.map(|r| Vec3::new(r[0], r[1], r[2]));
+    let d = centre - origin;
+    let deep = d.dot(ahead) + HAIR;
+    let beside = |axis: Vec3| d.dot(axis).abs() <= deep + HAIR * axis.length();
+    beside(right) && beside(up)
 }
 
 fn viewport(x: u32, y: u32, w: u32, h: u32) -> SDL_GPUViewport {
@@ -1012,7 +1026,8 @@ pub struct Renderer3d<'d> {
     /// Single hairs, drawn after all other opaque things.
     hair_draws: Vec<Draw>,
     /// Those that cast into the finer sun map; second parameter: its texels.
-    hair_casts: Vec<Draw>,
+    /// With the vertices for the finer sun map.
+    hair_casts: Vec<(HairCast, u32)>,
     uploads: Vec<Upload>,
     stale: BitSet,
     quad_scratch: Vec<GridQuad>,
@@ -1060,6 +1075,8 @@ pub struct Renderer3d<'d> {
     cube_rows: [Option<CubeRow>; MAX_LIGHTS],
     cube_jobs: Vec<CubeJob>,
     cube_draws: Vec<u32>,
+    /// Index into `hair_casts` and vertices.
+    cube_hairs: Vec<(u32, u32)>,
     /// The caster buffer is written for this frame's shadow passes.
     casters_pending: bool,
     /// Per texture id: no transparent texel at the frame's time (the shadow-only quads depend
@@ -1195,6 +1212,7 @@ impl<'d> Renderer3d<'d> {
             cube_rows: [None; MAX_LIGHTS],
             cube_jobs: Vec::new(),
             cube_draws: Vec::new(),
+            cube_hairs: Vec::new(),
             casters_pending: false,
             opaque: Vec::new(),
             opacity_gen: 0,
@@ -1278,6 +1296,7 @@ impl<'d> Renderer3d<'d> {
         self.billboards.clear();
         self.cube_jobs.clear();
         self.cube_draws.clear();
+        self.cube_hairs.clear();
         self.casters_pending = false;
         self.stats = Stats3d::default();
         let inspected;
@@ -1672,11 +1691,22 @@ impl<'d> Renderer3d<'d> {
                         {
                             let cards = (mesh.revision(), body.triangle_count());
                             let texels = o.shadow_res.max(1) as f32;
-                            let casts = h.cast && casting && d.cast && o.shadow_near > 0.0;
-                            let texel = casts.then(|| 2.0 * o.shadow_near / texels);
-                            let (vertices, cast) =
-                                self.write_hair(handle, cards, h, hairs, (&frame.view, texel))?;
-                            if vertices > 0 {
+                            let casts = h.cast && casting && d.cast;
+                            let sun = (casts && shadow_sun.is_some() && o.shadow_near > 0.0)
+                                .then(|| 2.0 * o.shadow_near / texels);
+                            let finest = |at: Vec3| {
+                                let picked = light.picked().iter().filter(|_| casts);
+                                let lamps = picked.filter_map(|&(id, _)| {
+                                    let l = scene.lights.get(id).filter(|l| l.shadows)?;
+                                    let tan = l.cone.map_or(1.0, |c| c.shape().map_tan());
+                                    let far = (l.pos - at).length();
+                                    HairCast::lamp_texel(far, tan, o.point_shadow_res.max(1))
+                                });
+                                lamps.chain(sun).reduce(f32::min)
+                            };
+                            let planned =
+                                self.write_hair(handle, cards, h, hairs, (&frame.view, finest))?;
+                            if let Some((vertices, cast)) = planned {
                                 let per = f32::from_bits(hairs.per() as u32);
                                 let texture = f32::from_bits(h.texture as u32);
                                 self.hair_draws.push(Draw::Hairs {
@@ -1684,7 +1714,7 @@ impl<'d> Renderer3d<'d> {
                                     vertices,
                                     params: [
                                         per,
-                                        f32::from(u8::from(casts)),
+                                        f32::from(u8::from(sun.is_some())),
                                         d.light,
                                         texture,
                                         wet.0,
@@ -1694,11 +1724,8 @@ impl<'d> Renderer3d<'d> {
                                     ],
                                 });
                                 if casts {
-                                    self.hair_casts.push(Draw::Hairs {
-                                        mesh: handle,
-                                        vertices: cast,
-                                        params: [per, texels, 0.0, texture, 0.0, 0.0, 0.0, 0.0],
-                                    });
+                                    let sun = sun.map_or(0, |texel| cast.enough(texel));
+                                    self.hair_casts.push((cast, sun));
                                 }
                             }
                         }
@@ -1944,7 +1971,10 @@ impl<'d> Renderer3d<'d> {
             .cube_jobs
             .iter()
             .map(|j| {
-                j.faces() * (j.draws.1 - j.draws.0 + u32::from(j.billboards.1 > j.billboards.0))
+                j.faces()
+                    * (j.draws.1 - j.draws.0
+                        + (j.hairs.1 - j.hairs.0)
+                        + u32::from(j.billboards.1 > j.billboards.0))
             })
             .sum();
         if self.shadow_pending.is_some() {
@@ -2285,9 +2315,7 @@ impl<'d> Renderer3d<'d> {
             self.hash_draw(frame.scene, d, &mut h);
         }
         for d in &self.hair_casts {
-            if let Draw::Hairs { vertices, .. } = d {
-                h.write_u32(*vertices);
-            }
+            h.write_u32(d.1);
         }
         h.finish()
     }
@@ -2461,6 +2489,17 @@ impl<'d> Renderer3d<'d> {
                 self.cube_draws.push(i as u32);
             }
             let draws = (first, self.cube_draws.len() as u32);
+            let first = self.cube_hairs.len() as u32;
+            for (i, (cast, _)) in self.hair_casts.iter().enumerate() {
+                let far = (cast.centre - l.pos).length();
+                let texel = HairCast::lamp_texel(far, tan, res).filter(|_| far < skip);
+                if let Some(texel) = texel {
+                    let vertices = cast.enough(texel);
+                    h.write_u32(vertices);
+                    self.cube_hairs.push((i as u32, vertices));
+                }
+            }
+            let hairs = (first, self.cube_hairs.len() as u32);
             let first = self.caster_quads.len() as u32;
             let turned = self
                 .billboards
@@ -2479,6 +2518,7 @@ impl<'d> Renderer3d<'d> {
                 pos: l.pos,
                 cone,
                 draws,
+                hairs,
                 billboards,
             });
         }
@@ -3241,8 +3281,8 @@ impl<'d> Renderer3d<'d> {
                 self.draw_shadow(&mut pass, d, rows, anchor)?;
             }
             let hairs = if x > 0 { &self.hair_casts[..] } else { &[] };
-            for d in hairs {
-                self.draw_hair_shadow(&mut pass, d, rows, anchor)?;
+            for (cast, vertices) in hairs {
+                self.draw_hair_shadow(&mut pass, cast, *vertices, (rows, res), anchor)?;
             }
         }
         Ok(())
@@ -3297,6 +3337,12 @@ impl<'d> Renderer3d<'d> {
                 for &i in &self.cube_draws[j.draws.0 as usize..j.draws.1 as usize] {
                     self.draw_shadow(&mut pass, &self.shadow_draws[i as usize], &rows, anchor)?;
                 }
+                for &(i, vertices) in &self.cube_hairs[j.hairs.0 as usize..j.hairs.1 as usize] {
+                    let cast = &self.hair_casts[i as usize].0;
+                    if on_face(&rows, cast.centre) {
+                        self.draw_hair_shadow(&mut pass, cast, vertices, (&rows, res), anchor)?;
+                    }
+                }
                 if end > first {
                     self.draw_shadow(&mut pass, &billboards, &rows, anchor)?;
                 }
@@ -3305,34 +3351,29 @@ impl<'d> Renderer3d<'d> {
         Ok(())
     }
 
-    /// Single hairs into the finer sun map.
+    /// Single hairs into the finer sun map or that of a lamp, `res` texels wide.
     fn draw_hair_shadow(
         &self,
         pass: &mut RenderPass<'_>,
-        d: &Draw,
-        rows: &SunRows,
+        cast: &HairCast,
+        vertices: u32,
+        (rows, res): (&SunRows, u32),
         anchor: [i32; 4],
     ) -> Result<(), Diagnostic> {
-        let (
-            Draw::Hairs {
-                mesh,
-                vertices,
-                params,
-            },
-            Some(hair),
-        ) = (d, &self.hair)
-        else {
+        let Some(hair) = self.hair.as_ref().filter(|_| vertices > 0) else {
             return Ok(());
         };
+        let [per, texture] = cast.params;
+        let params = [per, res as f32, 0.0, texture, 0.0, 0.0, 0.0, 0.0];
         let pipeline = self.pipelines.pipeline(SHADOW_HAIR, SHADOW_FORMAT);
         pass.bind_program(
             pipeline.ok_or_else(|| not_prepared("a pipeline"))?,
             &Bindings {
                 vertex: StageBindings {
-                    storage_buffers: &[hair.points(*mesh)?],
+                    storage_buffers: &[hair.points(cast.mesh)?],
                     uniforms: &[
                         bytemuck::cast_slice(&rows[..]),
-                        bytemuck::cast_slice(params),
+                        bytemuck::cast_slice(&params),
                     ],
                     ..Default::default()
                 },
@@ -3347,7 +3388,7 @@ impl<'d> Renderer3d<'d> {
                 },
             },
         )?;
-        pass.draw(*vertices, 1, 0, 0)
+        pass.draw(vertices, 1, 0, 0)
     }
 
     /// Draws `d` into a shadow map seen through `rows` (the sun's box or a cube face) with the

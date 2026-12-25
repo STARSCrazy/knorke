@@ -50,8 +50,8 @@ pub struct HairShow {
     pub texture: i32,
     /// How much of them, 0 to 1.
     pub share: f32,
-    /// They cast shadows of their own, on each other too, where the sun's finer map reaches;
-    /// else only the cards do.
+    /// They cast shadows of their own, on each other too, where the sun's finer map reaches and
+    /// from lamps close by; else only the cards do.
     pub cast: bool,
 }
 
@@ -87,11 +87,22 @@ struct Leg {
     length: f32,
 }
 
+struct Dice(u64);
+
+impl Dice {
+    fn roll(&mut self) -> f32 {
+        self.0 = splitmix64(self.0);
+        unit_f32(self.0)
+    }
+}
+
 struct Cards<'a> {
     mesh: &'a Mesh,
     texture: &'a Texture,
     /// Per edge of each triangle, from corner k to the next: the triangle behind it.
     next: Vec<[Option<u32>; 3]>,
+    /// Twice the area of each triangle and of all before it.
+    areas: Vec<f32>,
 }
 
 impl<'a> Cards<'a> {
@@ -121,10 +132,47 @@ impl<'a> Cards<'a> {
                 (bend(best) > 0.0).then_some(*best as u32)
             })
         });
-        Self {
+        let mut map = Self {
             mesh,
             texture,
             next: next.collect(),
+            areas: Vec::new(),
+        };
+        let mut whole = 0.0;
+        let areas = (0..count).map(|t| {
+            let [a, b, c] = map.corners(t);
+            whole += (b - a).cross(c - a).length();
+            whole
+        });
+        map.areas = areas.collect();
+        map
+    }
+
+    /// Anywhere on the cards: a triangle and shares.
+    fn spot(&self, dice: &mut Dice) -> (usize, [f32; 2]) {
+        let spot = dice.roll() * self.areas[self.areas.len() - 1];
+        let t = self.areas.partition_point(|&a| a <= spot);
+        let (u, v) = (dice.roll(), dice.roll());
+        let inside = if u + v > 1.0 {
+            [1.0 - u, 1.0 - v]
+        } else {
+            [u, v]
+        };
+        (t.min(self.areas.len() - 1), inside)
+    }
+
+    fn place(&self, p: &HairPoint) -> Vec3 {
+        let [a, b, c] = self.corners(p.triangle as usize);
+        a + (b - a) * p.shares[0] + (c - a) * p.shares[1]
+    }
+
+    /// Adds the length of a hair to the triangles it lies on.
+    fn cover(&self, hair: &[HairPoint], covered: &mut [f32]) {
+        for pair in hair.windows(2) {
+            let half = (self.place(&pair[1]) - self.place(&pair[0])).length() * 0.5;
+            for p in pair {
+                covered[p.triangle as usize] += half;
+            }
         }
     }
 
@@ -250,96 +298,138 @@ impl Hairs {
     }
 
     /// Lays hairs over `cards` along their [strands](Mesh::with_strands), as many on each
-    /// piece as it is large, where `texture` is not see-through. Without strands, or on cards shorter than hair, there are none.
+    /// piece as it is large, where `texture` is not see-through. Without strands, or on cards
+    /// shorter than hair, there are none.
     pub fn combed(cards: &Mesh, texture: &Texture, comb: Comb, seed: Seed) -> Self {
-        /// Shorter ones are stubble at the rim of a card.
-        const SHORTEST: f32 = 0.015;
-        let per = comb.per.max(2);
-        let mut hairs = Self::new(per, Vec::new(), Vec::new());
+        let mut hairs = Self::new(comb.per.max(2), Vec::new(), Vec::new());
         if cards.strands().is_empty() || cards.triangle_count() == 0 {
             return hairs;
         }
         let map = Cards::new(cards, texture);
-        let mut whole = 0.0;
-        let areas = (0..cards.triangle_count()).map(|t| {
-            let [a, b, c] = map.corners(t);
-            whole += (b - a).cross(c - a).length();
-            whole
-        });
-        let areas: Vec<f32> = areas.collect();
         for i in 0..comb.count {
-            let mut state = seed.derive(i as u64).0;
-            let mut dice = || {
-                state = splitmix64(state);
-                unit_f32(state)
-            };
-            let mut spot = || {
-                let spot = dice() * whole;
-                let t = areas.partition_point(|&a| a <= spot).min(areas.len() - 1);
-                let (u, v) = (dice(), dice());
-                let inside = if u + v > 1.0 {
-                    [1.0 - u, 1.0 - v]
-                } else {
-                    [u, v]
-                };
-                (t, inside)
-            };
-            let spots = std::iter::repeat_with(&mut spot).take(20);
-            let Some((t, start)) = spots.into_iter().find(|&(t, at)| map.hairy(t, at)) else {
-                continue;
-            };
-            let mut legs = map.follow(t, start, -1.0);
-            legs.reverse();
-            for l in &mut legs {
-                (l.from, l.to) = (l.to, l.from);
-            }
-            legs.extend(map.follow(t, start, 1.0));
-            let length: f32 = legs.iter().map(|l| l.length).sum();
-            if length < SHORTEST {
-                continue;
-            }
-            // no two run quite alike, and all the less the further from the head
-            let (off, wave, phase) = (dice(), dice(), dice() * 6.3);
-            // what lies deeper gets less light
-            let light = 0.6 + 0.4 * off + 0.2 * dice();
-            let (mut leg, mut passed) = (0, 0.0);
-            for k in 0..per {
-                let share = k as f32 / (per - 1) as f32;
-                while leg + 1 < legs.len() && passed + legs[leg].length < share * length {
-                    passed += legs[leg].length;
-                    leg += 1;
-                }
-                let l = &legs[leg];
-                let on = (share * length - passed) / det::max(l.length, 1e-9);
-                let on = on.clamp(0.0, 1.0);
-                let sway = det::sin(phase + share * (3.0 + 5.0 * wave)) * share;
-                let t = l.triangle;
-                let [a, b, c] = map.corners(t);
-                let across = (cards.strands()[3 * t]).cross(cards.normals()[t]);
-                let aside = along(b - a, c - a, across * (0.5 * comb.loose * sway));
-                hairs.points.push(HairPoint {
-                    triangle: t as u32,
-                    shares: std::array::from_fn(|i| {
-                        l.from[i] + (l.to[i] - l.from[i]) * on + aside[i]
-                    }),
-                    out: comb.loose * off * (0.4 + 0.6 * share),
-                    light,
-                });
-            }
-            let width = comb.width * (0.75 + 0.5 * dice());
-            hairs.widths.push(det::min(width, Self::WIDEST));
-            let height = |p: &HairPoint| {
-                let [a, b, c] = map.corners(p.triangle as usize);
-                (a + (b - a) * p.shares[0] + (c - a) * p.shares[1]).y
-            };
-            // nothing says at which end a strand grows: hair hangs
-            let first = hairs.points.len() - per;
-            let hair = &mut hairs.points[first..];
-            if height(&hair[per - 1]) > height(&hair[0]) {
-                hair.reverse();
+            let mut dice = Dice(seed.derive(i as u64).0);
+            let mut spots = (0..20).map(|_| map.spot(&mut dice));
+            let hairy = spots.find(|&(t, at)| map.hairy(t, at));
+            if let Some(spot) = hairy {
+                hairs.lay(&map, spot, comb, &mut dice);
             }
         }
         hairs
+    }
+
+    /// Lays more hairs, at most `comb.count`, where these leave the `cards` barer than they
+    /// mostly are, as dark and as wide as those; `comb.per` and `comb.width` do not count.
+    #[must_use]
+    pub fn filled(mut self, cards: &Mesh, texture: &Texture, comb: Comb, seed: Seed) -> Self {
+        let (per, old) = (self.per, self.widths.len());
+        if cards.strands().is_empty() || old == 0 {
+            return self;
+        }
+        let map = Cards::new(cards, texture);
+        // metres of hair on each triangle
+        let mut covered = vec![0.0; cards.triangle_count()];
+        for hair in self.points.chunks(per) {
+            map.cover(hair, &mut covered);
+        }
+        let area = |t: usize| map.areas[t] - if t > 0 { map.areas[t - 1] } else { 0.0 };
+        let dense = |covered: &[f32], t: usize| covered[t] / det::max(area(t), 1e-9);
+        // as dense as half of what has hair
+        let mut some: Vec<usize> = (0..covered.len()).filter(|&t| covered[t] > 0.0).collect();
+        some.sort_by(|&a, &b| dense(&covered, a).total_cmp(&dense(&covered, b)));
+        let half = 0.5 * some.iter().map(|&t| area(t)).sum::<f32>();
+        let mut sum = 0.0;
+        let middle = some.iter().find(|&&t| {
+            sum += area(t);
+            sum >= half
+        });
+        let Some(goal) = middle.map(|&t| dense(&covered, t)) else {
+            return self;
+        };
+        let comb = Comb {
+            per,
+            width: self.widths.iter().sum::<f32>() / old as f32,
+            ..comb
+        };
+        let lights: Vec<f32> = (0..per)
+            .map(|k| {
+                let there = self.points.iter().skip(k).step_by(per);
+                there.map(|p| p.light).sum::<f32>() / old as f32
+            })
+            .collect();
+        for i in 0..comb.count {
+            let mut dice = Dice(seed.derive(i as u64).0);
+            let (t, at) = map.spot(&mut dice);
+            let bare = 1.0 - dense(&covered, t) / goal;
+            if dice.roll() >= bare || !map.hairy(t, at) {
+                continue;
+            }
+            let first = self.points.len();
+            self.lay(&map, (t, at), comb, &mut dice);
+            let hair = &mut self.points[first..];
+            for (p, light) in hair.iter_mut().zip(&lights) {
+                p.light = det::min(p.light * light, 4.0);
+            }
+            map.cover(hair, &mut covered);
+        }
+        // any first part of them is to cover the whole head
+        let mut order: Vec<usize> = (0..self.widths.len()).collect();
+        order.sort_by_key(|&i| seed.derive(!(i as u64)).0);
+        let points = order.iter().flat_map(|&i| &self.points[i * per..][..per]);
+        Self {
+            per,
+            points: points.copied().collect(),
+            widths: order.iter().map(|&i| self.widths[i]).collect(),
+        }
+    }
+
+    /// Lays one hair through the `spot`, unless it would be stubble at the rim of a card.
+    fn lay(&mut self, map: &Cards<'_>, (t, start): (usize, [f32; 2]), comb: Comb, dice: &mut Dice) {
+        const SHORTEST: f32 = 0.015;
+        let per = self.per;
+        let mut legs = map.follow(t, start, -1.0);
+        legs.reverse();
+        for l in &mut legs {
+            (l.from, l.to) = (l.to, l.from);
+        }
+        legs.extend(map.follow(t, start, 1.0));
+        let length: f32 = legs.iter().map(|l| l.length).sum();
+        if length < SHORTEST {
+            return;
+        }
+        // no two run quite alike, and all the less the further from the head
+        let (off, wave, phase) = (dice.roll(), dice.roll(), dice.roll() * 6.3);
+        // what lies deeper gets less light
+        let light = 0.6 + 0.4 * off + 0.2 * dice.roll();
+        let (mut leg, mut passed) = (0, 0.0);
+        let first = self.points.len();
+        for k in 0..per {
+            let share = k as f32 / (per - 1) as f32;
+            while leg + 1 < legs.len() && passed + legs[leg].length < share * length {
+                passed += legs[leg].length;
+                leg += 1;
+            }
+            let l = &legs[leg];
+            let on = (share * length - passed) / det::max(l.length, 1e-9);
+            let on = on.clamp(0.0, 1.0);
+            let sway = det::sin(phase + share * (3.0 + 5.0 * wave)) * share;
+            let t = l.triangle;
+            let [a, b, c] = map.corners(t);
+            let across = (map.mesh.strands()[3 * t]).cross(map.mesh.normals()[t]);
+            let aside = along(b - a, c - a, across * (0.5 * comb.loose * sway));
+            self.points.push(HairPoint {
+                triangle: t as u32,
+                shares: std::array::from_fn(|i| l.from[i] + (l.to[i] - l.from[i]) * on + aside[i]),
+                out: comb.loose * off * (0.4 + 0.6 * share),
+                light,
+            });
+        }
+        let width = comb.width * (0.75 + 0.5 * dice.roll());
+        self.widths.push(det::min(width, Self::WIDEST));
+        // nothing says at which end a strand grows: hair hangs
+        let hair = &mut self.points[first..];
+        if map.place(&hair[per - 1]).y > map.place(&hair[0]).y {
+            hair.reverse();
+        }
     }
 
     /// Points of each hair.
@@ -419,6 +509,41 @@ mod tests {
         let bald = Mesh::new(card(2, Vec3::default()).vertices());
         let hairs = Hairs::combed(&bald, &full, comb, Seed(3));
         assert!(hairs.widths().is_empty(), "no strands");
+    }
+
+    #[test]
+    fn a_bare_half_is_filled_as_dense_as_the_other() {
+        // two cards side by side; the hairs of the file lie on the first
+        let one = card(7, Vec3::default());
+        let mut vertices = one.vertices().to_vec();
+        vertices.extend(one.vertices().iter().map(|v| Vertex { x: v.x + 0.2, ..*v }));
+        let mesh = Mesh::new(&vertices);
+        let (n, normal) = (vertices.len(), mesh.normals()[0]);
+        let mesh =
+            mesh.with_vertex_normals(vec![normal; n])
+                .with_strands(vec![Vec3::new(0.0, -1.0, 0.0); n]);
+        let full = Texture::from_rgba(1, 1, &[255; 4]).unwrap();
+        let comb = Comb {
+            count: 2000,
+            ..Comb::default()
+        };
+        let strands = one.with_strands(vec![Vec3::new(0.0, -1.0, 0.0); n / 2]);
+        let hairs = Hairs::combed(&strands, &full, comb, Seed(3));
+        let more = Comb {
+            count: 20_000,
+            ..comb
+        };
+        let hairs = hairs.filled(&mesh, &full, more, Seed(4));
+        let second = |hairs: &[HairPoint]| {
+            let there = hairs.chunks(12).filter(|h| h[0].triangle >= 14);
+            there.count()
+        };
+        let all = hairs.widths().len();
+        let bare = second(hairs.points());
+        assert!((1500..2700).contains(&bare), "{bare} of {all}");
+        // mixed among the others
+        let start = second(&hairs.points()[..12 * all / 4]);
+        assert!((bare / 5..bare / 3).contains(&start), "{start} of {bare}");
     }
 
     #[test]

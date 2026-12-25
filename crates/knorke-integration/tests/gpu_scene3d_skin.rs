@@ -12,7 +12,7 @@ use std::f32::consts::FRAC_PI_2;
 
 use knorke_contract_tests::parity::{ParityBudget, compare_rgba8};
 use knorke_gpu::test_support::on_each_backend;
-use knorke_lighting::Sun;
+use knorke_lighting::{Cone, PointLight, Sun};
 use knorke_math::{Quat, Srgba8};
 use knorke_render::camera::View;
 use knorke_render::texture::Texture;
@@ -284,22 +284,59 @@ fn single_hairs_go_where_the_cards_go() {
         // in the finer sun map it shades its card, and nothing else changes; the sun comes from
         // the side, or the shadow hides behind the hair
         scene.lights.sun.as_mut().unwrap().dir = Vec3::new(0.5, -0.5, -1.0);
-        let [bare, shaded] = [false, true].map(|cast| {
-            let mut how = show(hairs[0], 1.0);
-            how.hairs.as_mut().unwrap().cast = cast;
-            list.clear();
-            list.push(DrawItem::Mesh(posed, how));
-            let mut near = frame(&scene, &list);
-            (near.options.shadow_near, near.options.shadow_res) = (4.0, 512);
-            draw(gpu, &mut r3, &near, &target)
-        });
-        let pairs = || bare.chunks(4).zip(shaded.chunks(4));
-        let darker = pairs()
-            .filter(|(b, s)| s[0] < b[0].saturating_sub(5))
-            .count();
+        let mut shadow = |scene: &Scene3d| {
+            let [bare, shaded] = [false, true].map(|cast| {
+                let mut how = show(hairs[0], 1.0);
+                how.hairs.as_mut().unwrap().cast = cast;
+                list.clear();
+                list.push(DrawItem::Mesh(posed, how));
+                let mut near = frame(scene, &list);
+                (near.options.shadow_near, near.options.shadow_res) = (4.0, 512);
+                near.options.point_shadow_res = 1024;
+                draw(gpu, &mut r3, &near, &target)
+            });
+            let pairs = || bare.chunks(4).zip(shaded.chunks(4));
+            let brighter = pairs().filter(|(b, s)| s[0] > b[0]).count();
+            assert_eq!(brighter, 0, "a shadow only takes light");
+            pairs()
+                .filter(|(b, s)| s[0] < b[0].saturating_sub(5))
+                .count()
+        };
+        let darker = shadow(&scene);
         assert!((10..400).contains(&darker), "{darker} pixels in the shadow");
-        let brighter = pairs().filter(|(b, s)| s[0] > b[0]).count();
-        assert_eq!(brighter, 0, "a shadow only takes light");
+
+        // and so in the light of a lamp all around, or of a cone, unless it is far away
+        // (some forty rows of 2 cm pixels, the shadow 2 mm wide: a few of them meet it)
+        scene.lights.sun = None;
+        let cone = Cone {
+            dir: Vec3::new(0.6, 0.0, -1.0),
+            inner: 30.0,
+            outer: 40.0,
+        };
+        for (cone, far, dark) in [
+            (None, 1.0, 3..400),
+            (Some(cone), 1.0, 3..400),
+            (None, 4.0, 0..1),
+        ] {
+            // the shadow is thinner than a pixel and may fall between two: a little aside once more
+            let darker = (0..6).map(|step| {
+                let lamp = scene.lights.create(PointLight {
+                    pos: Vec3::new(0.6 - 0.6 * far + 0.03 * step as f32, 1.5, far),
+                    color: Srgba8::WHITE,
+                    strength: 2.0,
+                    radius: 9.0,
+                    flicker: 0.0,
+                    seed: 0,
+                    shadows: true,
+                    cone,
+                });
+                let darker = shadow(&scene);
+                scene.lights.destroy(lamp);
+                darker
+            });
+            let darker = darker.max().unwrap();
+            assert!(dark.contains(&darker), "{darker} pixels, lamp at {far}");
+        }
     });
     println!("backends: {runs:?}");
 }

@@ -119,6 +119,9 @@ pub struct Actor {
 /// clothes between itself and the skin, and its speed at most.
 const POKE: (f32, f32, f32) = (0.09, 0.022, 2.0);
 
+/// Tries to lay a hair where those of a file leave the cards bare.
+const FILLED: usize = 60_000;
+
 /// Moves the `ball` along the `ray` until it presses the clothes over `tight` to the skin.
 fn poke(ball: Option<Ball>, ray: [Vec3; 2], tight: &Cloth, seconds: f32) -> Ball {
     let (radius, room, fastest) = POKE;
@@ -437,6 +440,11 @@ impl Figure {
                 }
                 let single = match p.hairs {
                     Some((hairs, c)) => {
+                        let more = Comb {
+                            count: FILLED,
+                            ..Comb::default()
+                        };
+                        let hairs = hairs.filled(&body, &p.texture, more, Seed(1));
                         let colour = Texture::from_rgba(1, 1, &[c.r, c.g, c.b, 255]);
                         Some((hairs, colour.expect("one texel")))
                     }

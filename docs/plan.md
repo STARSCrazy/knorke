@@ -758,6 +758,7 @@ Zwei Modelle, beide brauchen dieselben Grundlagen:
 | Kraulen, Stoß der Wellenfront | offen (2026-12-24) | Grenzen des Schwimmens |
 | Einzelhaare nah an der Kamera, sonst Haarflächen | erledigt 2026-12-25 (Auftrag Manuel) | Knorke legt sie selbst über jede Frisur ([3D-3 C25](3d/3d-3-gpu-licht.md#c25-einzelhaare)) |
 | Einzelhaare aus einer Datei des Figureneditors | erledigt 2026-12-25 (Auftrag Manuel) | `.haar`, Version 1; sechs Frisuren, vier davon mit Datei ([Figurenformat](3d/figurenformat.md#einzelhaare-haar)) |
+| Kahle Stellen einer Frisur auffüllen, Haarschatten bei nahen Lampen | erledigt 2026-12-25 (Auftrag Manuel) | `Hairs::filled`, `LAMP_TEXEL` ([3D-3 C25](3d/3d-3-gpu-licht.md#c25-einzelhaare)) |
 | Haarrichtung aus der Modell-Datei | erledigt 2026-12-25 | `_STRAND` steht in `MeshPart::strands`; Vorzeichen beliebig ([Figurenformat](3d/figurenformat.md)) |
 | Haare liegen auf Haut und engen Kleidern | erledigt 2026-12-25 | Langes Haar ging bei gehobenen Armen durch das Shirt. `Swing::step_over` nimmt jetzt auch eine grobe Hülle des Körpers (alle 3 cm ein Punkt, so weit das Haar reicht) und prüft die Mitte jedes Haarstücks; rund 1,5 ms je Bild in `figure_pictures` (i7-12700F, 2026-12-25, drei Läufe im Wechsel: 5,6–6,0 ms vorher, 7,3 ms nachher) |
 | Weicher Schatten der Taschenlampe | offen (2026-12-24) | Neun Messpunkte reichen für Haare nicht. Möglich: auf runden Netzen mitteln wie `RoundSunShadow`. |
