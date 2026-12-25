@@ -402,8 +402,8 @@ struct Puppet {
     mood: Option<Mood>,
 }
 
-/// A body with its clothes, ready for the guards ([`View::fit`], [`View::change`]).
-pub struct Dressed {
+/// A body with its clothes, on the guards ([`View::change`]).
+struct Dressed {
     figure: body::Figure,
     /// The light its clothes throw.
     glow: Option<Srgba8>,
@@ -704,17 +704,13 @@ impl<'d> View<'d> {
         })
     }
 
-    /// Gets a body with its clothes ready for [`View::change`]: some tenths of a second. It
-    /// stays in the scene as long as the view, so fit each one once.
-    pub fn fit(&mut self, figure: Model) -> Result<Dressed, Diagnostic> {
-        Dressed::new(figure, &mut self.scene)
-    }
-
-    /// Lets the guards change into `next`, from [`View::fit`] of this view, at once. Afterwards
-    /// `next` is what they had on.
-    pub fn change(&mut self, next: &mut Dressed) {
-        core::mem::swap(&mut self.worn, next);
-        self.worn.actors.iter_mut().for_each(body::Actor::restart);
+    /// Puts another body with its clothes in place of the guards' one, which leaves the scene:
+    /// some tenths of a second.
+    pub fn change(&mut self, figure: Model) -> Result<(), Diagnostic> {
+        let next = Dressed::new(figure, &mut self.scene)?;
+        let old = core::mem::replace(&mut self.worn, next);
+        old.figure.remove(old.actors, &mut self.scene);
+        Ok(())
     }
 
     /// The renderer, for its counters and maps.

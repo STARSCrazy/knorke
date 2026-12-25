@@ -426,6 +426,26 @@ impl<'d> CommandBuffer<'d> {
     /// of a linear format linearly: from twice the size each texel becomes the mean of four.
     /// `src` needs the usage `SAMPLER`, `dst` `COLOR_TARGET`; no pass may be open.
     pub fn blit(&mut self, src: TextureRef<'_>, dst: TextureRef<'_>) -> Result<(), Diagnostic> {
+        self.blit_region(src, dst, None)
+    }
+
+    /// As [`CommandBuffer::blit`], but over the part of `dst` that begins at `at` and is as large
+    /// as `src`; the rest stays.
+    pub fn blit_at(
+        &mut self,
+        src: TextureRef<'_>,
+        dst: TextureRef<'_>,
+        at: [u32; 2],
+    ) -> Result<(), Diagnostic> {
+        self.blit_region(src, dst, Some(at))
+    }
+
+    fn blit_region(
+        &mut self,
+        src: TextureRef<'_>,
+        dst: TextureRef<'_>,
+        at: Option<[u32; 2]>,
+    ) -> Result<(), Diagnostic> {
         self.same_device(src.device_ptr(), "the source texture")?;
         self.same_device(dst.device_ptr(), "the destination texture")?;
         let has = |t: &TextureRef<'_>, usage: SDL_GPUTextureUsageFlags| {
@@ -446,10 +466,23 @@ impl<'d> CommandBuffer<'d> {
             h: t.height(),
             ..Default::default()
         };
+        let mut destination = region(&dst);
+        if let Some([x, y]) = at {
+            let fits =
+                |at: u32, size: u32, all: u32| at.checked_add(size).is_some_and(|e| e <= all);
+            if !fits(x, src.width(), dst.width()) || !fits(y, src.height(), dst.height()) {
+                return Err(Diagnostic::error(
+                    RECORD_USAGE,
+                    "a blit to a part of a texture reaches over its edge",
+                ));
+            }
+            (destination.x, destination.y) = (x, y);
+            (destination.w, destination.h) = (src.width(), src.height());
+        }
         let info = SDL_GPUBlitInfo {
             source: region(&src),
-            destination: region(&dst),
-            load_op: SDL_GPU_LOADOP_DONT_CARE,
+            destination,
+            load_op: at.map_or(SDL_GPU_LOADOP_DONT_CARE, |_| SDL_GPU_LOADOP_LOAD),
             filter: SDL_GPU_FILTER_LINEAR,
             ..Default::default()
         };

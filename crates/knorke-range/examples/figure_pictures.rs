@@ -33,10 +33,17 @@
 //! With `rock` or `umhang` it gets clothes and long hair of cloth and swinging joints, more
 //! pictures of the walk, a stop and wind, and the time a frame takes.
 //!
-//! `teile1` and so on take the outfits of `knorke_figure::wardrobe` in place of the guard.
+//! `teile1` and so on take the outfits of `knorke_figure::wardrobe` in place of the guard,
+//! `menue` before `spiel` opens the menu of the wardrobe. `teile=personen/mia/figur,kleidung/t_shirt` and so on these pieces.
 //!
 //! Needs a Vulkan device and the packs of `cargo xtask shaders`.
 
+#[allow(dead_code, reason = "nobody presses keys here")]
+#[path = "shooting_range/closet.rs"]
+mod closet;
+#[allow(dead_code, reason = "only for the wardrobe")]
+#[path = "shooting_range/load.rs"]
+mod load;
 #[path = "shooting_range/pierce.rs"]
 mod pierce;
 #[path = "shooting_range/playing.rs"]
@@ -162,6 +169,7 @@ fn main() -> Result<(), String> {
     let shaded = !word("unshaded");
     let haunted = word("haunted");
     let slime = word("slime");
+    let menu = word("menue");
     let wet = word("wet") || slime;
     let is_outfit = |n: &String| dress::Outfit::named(n).is_some();
     let outfit = names
@@ -172,14 +180,22 @@ fn main() -> Result<(), String> {
     std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     let assets = Folder::new(assets);
     let parts = names.first().and_then(|n| n.strip_prefix("teile"));
+    // `teile=` and the pieces themselves, or the number of an outfit
+    let listed = parts.and_then(|n| n.strip_prefix('='));
+    let listed: Option<Vec<String>> = listed.map(|n| n.split(',').map(str::to_owned).collect());
     let parts = parts.and_then(|n| n.parse::<usize>().ok());
-    let (mesh, notes) = if let Some(n) = parts {
+    let (mesh, notes) = if let Some(pieces) = listed {
+        names.remove(0);
+        let pieces: Vec<&str> = pieces.iter().map(String::as_str).collect();
+        let (mesh, notes) = wardrobe::clothed(&assets, &pieces).map_err(told)?;
+        (mesh, Some(notes))
+    } else if let Some(n) = parts {
         names.remove(0);
         let hair = names.iter().position(|n| n.starts_with("haare/"));
         let hair = hair.map(|i| names.remove(i));
         let pieces = wardrobe::outfits(&assets);
         let pieces = pieces.get(n.wrapping_sub(1)).ok_or("no such outfit")?;
-        let pieces = pieces.iter().map(|&p| match &hair {
+        let pieces = pieces.1.iter().map(|&p| match &hair {
             Some(hair) if p.starts_with("haare/") => hair,
             _ => p,
         });
@@ -278,7 +294,7 @@ fn main() -> Result<(), String> {
             folder,
             counts,
             start,
-            (script, slime),
+            (script, slime, menu),
         );
     }
     if names.first().is_some_and(|n| n == "strand") {
@@ -564,7 +580,7 @@ fn play_film<'d>(
     folder: &Path,
     [n, nth]: [u32; 2],
     [x, y, z, yaw]: [f32; 4],
-    (script, slime): (&str, bool),
+    (script, slime, menu): (&str, bool, bool),
 ) -> Result<(), String> {
     let pool = Rayon::with_threads(THREADS).map_err(|e| e.to_string())?;
     let target = target(gpu, FILM);
@@ -574,6 +590,14 @@ fn play_film<'d>(
     let yaw = yaw.to_radians();
     (play.figure.pos, play.figure.yaw) = (Vec3::new(x, y, z), core::f32::consts::PI - yaw);
     (steer.yaw, steer.pitch) = (yaw, -0.16);
+    let mut menu = match menu {
+        true => closet::Fitting::new(gpu).map_err(|d| d.message)?,
+        false => None,
+    };
+    if let Some(menu) = &mut menu {
+        menu.toggle();
+        steer.face(&play.figure);
+    }
     let steps = steps_of(script);
     let mut spent = [0.0_f32; 2];
     let mut pokes = 0.0_f32;
@@ -632,7 +656,19 @@ fn play_film<'d>(
             let at = play.figure.pos;
             view.dread = haunts.follow(Vec2::new(at.x, at.z), 1.0 / 60.0);
         }
+        if let Some((figure, by)) = menu
+            .as_mut()
+            .and_then(closet::Fitting::ready)
+            .transpose()
+            .map_err(|d| d.message)?
+        {
+            view.change(figure).map_err(|d| d.message)?;
+            steer = by.looking_like(&steer);
+        }
         playing::show(&mut view, &mut steer, &play, &before, 1.0, 1.0 / 60.0);
+        if let Some(led) = view.led.as_mut().filter(|_| menu.is_some()) {
+            closet::Fitting::aside(led);
+        }
         spent[1] += start.elapsed().as_secs_f32();
         let mut cmd = CommandBuffer::acquire(gpu.device()).map_err(|d| d.message)?;
         let (world, now) = (&yard.world, 120.0 + t as f32);
@@ -645,6 +681,10 @@ fn play_film<'d>(
             now,
         )
         .map_err(|d| d.message)?;
+        if let Some(menu) = &mut menu {
+            menu.draw(&mut cmd, target.texture_ref())
+                .map_err(|d| d.message)?;
+        }
         cmd.submit_and_wait().map_err(|d| d.message)?;
         if t % nth == nth - 1 {
             save(

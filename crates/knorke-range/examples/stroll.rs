@@ -27,7 +27,7 @@
 //! | cloak off and on | T | up |
 //! | up on its hands and down | H | |
 //! | a ball to press into the clothes: the mouse moves it | B | |
-//! | next outfit | K | right |
+//! | the wardrobe: whose body, which clothes, which colour, and back | K | right |
 //! | everyday bra, sports bra, none | U | |
 //! | its face from near by, and back | G | down |
 //! | it says something (no sound) | Q | left |
@@ -39,26 +39,26 @@
 //!
 //! `seconds` ends the run after that long (for smoke runs). The asset folder
 //! (`KNORKE_RANGE_ASSETS`) may have a body, `models/guard.glb`, in place of the standard puppet.
-//! More outfits come from `figur/` (see `knorke_figure::wardrobe`).
+//! The wardrobe is `schrank/` (see `knorke_figure::closet`).
 
+#[path = "shooting_range/closet.rs"]
+mod closet;
 #[allow(dead_code, reason = "some of it is for `shooting_range`")]
 #[path = "shooting_range/load.rs"]
 mod load;
 #[path = "shooting_range/playing.rs"]
 mod playing;
 
-use std::collections::VecDeque;
-use std::sync::mpsc::{self, TryRecvError};
-
+use closet::Fitting;
 use knorke_exec::Rayon;
-use knorke_figure::steer::{self, Steer};
+use knorke_figure::steer;
 use knorke_host::{Host, HostConfig, audio};
 use knorke_input::{Button, InputState, MouseButton, PadAxis, PadButton, Scancode};
 use knorke_math::Vec2;
 use knorke_range::play::{HAUNTED, Play, Shot, Spray, Strike, Wish};
 use knorke_range::stroll;
 use knorke_range::view::sound::{self, Sound};
-use knorke_range::view::{Dressed, Haunts, THREADS, View};
+use knorke_range::view::{Haunts, THREADS, View};
 use knorke_range::{Sim, TICKS_PER_SECOND};
 use knorke_replay::Simulation;
 use knorke_runtime::FixedStep;
@@ -95,9 +95,9 @@ fn main() -> Result<(), String> {
         }
         None => None,
     };
-    let (figure, mut steer, gestures) = load::stroller(0).map_err(shown)?;
+    let (figure, mut steer, gestures) = load::stroller().map_err(shown)?;
     let host = Host::new(&HostConfig {
-        title: "Knorke | WASD gehen, Umschalt rennen, Alt seitwärts, Strg ducken, Leertaste springen/klettern, X Explosion, F Schubs, 4 bis 8 Wasser spritzen, P Wasser auf die Figur, V Wind, E greifen, Maus links werfen, Maus rechts schießen, M Mond, J Grusel, T Umhang, K Outfit, U BH, B Kugel an die Kleidung drücken, H Handstand, G Gesicht, Q sprechen, N nächste Bewegung, R neu, Esc Ende".into(),
+        title: "Knorke | WASD gehen, Umschalt rennen, Alt seitwärts, Strg ducken, Leertaste springen/klettern, X Explosion, F Schubs, 4 bis 8 Wasser spritzen, P Wasser auf die Figur, V Wind, E greifen, Maus links werfen, Maus rechts schießen, M Mond, J Grusel, T Umhang, K Kleiderschrank, U BH, B Kugel an die Kleidung drücken, H Handstand, G Gesicht, Q sprechen, N nächste Bewegung, R neu, Esc Ende".into(),
         shader_packs: load::pack_specs()?,
         ..HostConfig::default()
     })
@@ -128,18 +128,8 @@ fn main() -> Result<(), String> {
     let mut before = sim.figure;
     // The trigger counts when it goes down.
     let (mut pulled, mut total) = (false, 0u64);
-    // Reading an outfit and fitting it to the body takes seconds: beside the game, from the start.
-    let (send, ready) = mpsc::channel();
-    std::thread::spawn(move || {
-        for outfit in 1..load::outfits() {
-            // the game is over
-            if send.send(load::stroller(outfit)).is_err() {
-                return;
-            }
-        }
-    });
-    let mut wardrobe: VecDeque<(Dressed, Steer)> = VecDeque::new();
-    let mut change = false;
+    let mut fitting = Fitting::new(host.gpu()).map_err(shown)?;
+    let mut shut = false;
     let mut haunts = Haunts::new(vec![(HAUNTED, 1.0)]);
     let (mut sprayed, mut slime) = (false, false);
     let (mut line, mut gesture) = (0, 0);
@@ -148,9 +138,15 @@ fn main() -> Result<(), String> {
         for &event in frame.input() {
             input.apply(event);
         }
-        let key = |k| input.held(Button::Key(k));
-        let pad = |b| input.held(Button::Pad(b));
-        let quit = frame.quit() || key(Scancode::ESCAPE) || pad(PadButton::Back);
+        let ends = input.held(Button::Key(Scancode::ESCAPE));
+        let ends = ends || input.held(Button::Pad(PadButton::Back));
+        // Escape closes the wardrobe, and ends the program only when it goes down again
+        let busy = fitting.as_ref().is_some_and(|f| f.open);
+        shut = ends && (shut || busy);
+        let quit = frame.quit() || (ends && !shut);
+        // with the wardrobe open the game goes on, but hears nothing
+        let key = |k| !busy && input.held(Button::Key(k));
+        let pad = |b| !busy && input.held(Button::Pad(b));
         let axis = |plus, minus| f32::from(i8::from(key(plus)) - i8::from(key(minus)));
         let seconds = frame.elapsed_nanos() as f32 * 1e-9;
         let look = stick(&input, PadAxis::RightX, PadAxis::RightY) * (LOOK[1] * seconds);
@@ -170,6 +166,15 @@ fn main() -> Result<(), String> {
         let spray = spray.map_or(Spray::None, |s| s.1);
 
         total += frame.elapsed_nanos();
+        if let Some(menu) = fitting.as_mut().filter(|_| busy) {
+            let (turn, done) = menu.input(&input, seconds);
+            steer.yaw += turn * LOOK[1] * seconds;
+            if done {
+                menu.toggle();
+                host.capture_mouse(true).map_err(shown)?;
+            }
+            input.end_tick();
+        }
         for _ in 0..step.advance(frame.elapsed_nanos()) {
             // The mouse and the taps count once, in the first tick of a frame.
             let tapped = |k, b| input.pressed(Button::Key(k)) || input.pressed(Button::Pad(b));
@@ -188,7 +193,15 @@ fn main() -> Result<(), String> {
                 view.bra = view.bra.next();
                 eprintln!("{:?}", view.bra);
             }
-            change |= tapped(Scancode::K, PadButton::DpadRight);
+            if Fitting::asked(&input)
+                && let Some(menu) = &mut fitting
+            {
+                menu.toggle();
+                steer.near = false;
+                steer.poke = None;
+                steer.face(&sim.figure);
+                host.capture_mouse(false).map_err(shown)?;
+            }
             if tapped(Scancode::G, PadButton::DpadDown) {
                 steer.near = !steer.near;
                 if steer.near {
@@ -274,25 +287,21 @@ fn main() -> Result<(), String> {
         }
         let at = sim.figure.pos;
         view.dread = haunts.follow(Vec2::new(at.x, at.z), seconds);
-        if change {
-            // each new one once, then what hangs in the wardrobe, around in a ring
-            let next = match ready.try_recv() {
-                Ok(outfit) => {
-                    let (figure, steer, _) = outfit.map_err(shown)?;
-                    Some((view.fit(figure).map_err(shown)?, steer))
+        if let Some(sewn) = fitting.as_mut().and_then(Fitting::ready) {
+            match sewn {
+                Ok((figure, by)) => {
+                    view.change(figure).map_err(shown)?;
+                    steer = by.looking_like(&steer);
                 }
-                Err(TryRecvError::Disconnected) => wardrobe.pop_front(),
-                Err(TryRecvError::Empty) => None,
-            };
-            if let Some((mut dressed, by)) = next {
-                view.change(&mut dressed);
-                let by = by.looking_like(&steer);
-                wardrobe.push_back((dressed, std::mem::replace(&mut steer, by)));
-                change = false;
+                // it keeps on what it wears
+                Err(d) => eprintln!("{}", shown(d)),
             }
-            // else it is not read yet: the next picture asks again
         }
         playing::show(&mut view, &mut steer, &sim, &before, step.alpha(), seconds);
+        let menu = fitting.as_mut().filter(|f| f.open);
+        if let Some(led) = view.led.as_mut().filter(|_| menu.is_some()) {
+            Fitting::aside(led);
+        }
         let now = next.0 as f32 - 1.0 + step.alpha();
         if let Some((speakers, led)) = speakers.as_ref().zip(view.led) {
             let time = f64::from(now) / TICKS_PER_SECOND as f64;
@@ -304,6 +313,9 @@ fn main() -> Result<(), String> {
         if let Some(target) = frame.target() {
             view.draw_into(&pool, frame.commands(), target, &yard.world, &player, now)
                 .map_err(shown)?;
+            if let Some(menu) = menu {
+                menu.draw(frame.commands(), target).map_err(shown)?;
+            }
         }
         host.end_frame(frame).map_err(shown)?;
         if quit || limit.is_some_and(|l| total >= l) {

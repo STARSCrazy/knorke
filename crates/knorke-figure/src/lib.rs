@@ -10,6 +10,7 @@
 //! - [`gait`]: what heels and boots make of them.
 //! - [`moves`]: motions that meet what is there: up a crate, up from the floor.
 //! - [`wardrobe`] and [`dress`]: a figure put together from body, clothes and hair.
+//! - [`closet`]: what there is to put on, and what somebody picks.
 //! - [`steer`]: which motion shows what it does, and the camera behind it.
 //! - [`soak`]: where water hit it.
 //! - [`trace`]: footprints, splashes and wet clothes.
@@ -21,6 +22,8 @@ pub mod body;
 #[cfg(feature = "body")]
 mod cling;
 #[cfg(feature = "body")]
+pub mod closet;
+#[cfg(feature = "body")]
 mod cut;
 #[cfg(feature = "body")]
 pub mod dress;
@@ -30,6 +33,8 @@ pub mod gait;
 mod haar;
 #[cfg(feature = "body")]
 mod hang;
+#[cfg(feature = "body")]
+mod hat;
 #[cfg(feature = "body")]
 pub mod model;
 #[cfg(feature = "body")]

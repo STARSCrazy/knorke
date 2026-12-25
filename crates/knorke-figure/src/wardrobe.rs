@@ -13,10 +13,12 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 use crate::cling::{Build, clung, flat};
+use crate::closet::GLASSES;
 use crate::cut::PATTERNS;
 use crate::dress::{self, Notes};
 use crate::gait::Shoes;
 use crate::hang::{Fit, Joints, drape, hang, moved, normals_of, smooth, welded};
+use crate::hat::Shell;
 use crate::seat::{How, Seat, Skin, Surface as Below, sum_of};
 use crate::{FIGURE, haar, wrong};
 
@@ -30,111 +32,159 @@ const BRIEFS: f32 = 0.24;
 /// How bright brows and lashes are beside the hair, by the start of the part's name.
 const BROWS: [(&str, f32); 2] = [("Brauen", 0.45), ("Wimpern", 0.2)];
 
+/// What it is called for the player, and its pieces.
+pub type Outfit = (&'static str, &'static [&'static str]);
+
 /// What the figure can put on, below `figur/`; after a `#` one of [`STYLES`] or a colour as
 /// `rrggbb`. `schnitt/` is cut out of the body ([`crate::cut`]). One that begins with
 /// `personen/` is worn by that body of the wardrobe, all below `schrank/`.
-const OUTFITS: [&[&str]; 15] = [
-    &[
-        "kleidung/t_shirt",
-        "kleidung/rock_lose",
-        "kleidung/umhang",
-        "kleidung/turnschuhe_weiss",
-        "haare/schulterlange_wellen",
-    ],
-    &[
-        "kleidung/t_shirt",
-        "kleidung/cargohose",
-        "kleidung/turnschuhe_weiss",
-        "haare/glatter_bob",
-    ],
-    &[
-        "kleidung/zopfpullover",
-        "kleidung/cargohose",
-        "kleidung/stiletto_stiefeletten",
-        "haare/lang_und_glatt",
-    ],
-    &[
-        "kleidung/t_shirt",
-        "kleidung/enge_hose",
-        "kleidung/bikerstiefel",
-        "haare/pferdeschwanz_seitlich",
-    ],
-    &[
-        "kleidung/t_shirt#warnweste",
-        "kleidung/cargohose#reflexstreifen",
-        "kleidung/turnschuhe_weiss",
-        "haare/kurz_mit_pony",
-    ],
-    &[
-        "kleidung/t_shirt#leuchtlinien",
-        "kleidung/enge_hose#glanz",
-        "kleidung/bikerstiefel",
-        "haare/welliger_bob",
-    ],
-    &[
-        "kleidung/t_shirt",
-        "schnitt/leggings",
-        "kleidung/turnschuhe_weiss",
-        "haare/pferdeschwanz_seitlich",
-    ],
-    &[
-        "kleidung/zopfpullover",
-        "schnitt/yogahose",
-        "kleidung/turnschuhe_weiss",
-        "haare/glatter_bob",
-    ],
-    &["schnitt/badeanzug", "haare/schulterlange_wellen"],
-    &[
-        "personen/olga/figur",
-        "kleidung/bh_schlicht",
-        "kleidung/t_shirt#3f7f8c",
-        "kleidung/skinny_jeans",
-        "kleidung/norwegerjacke",
-        "kleidung/turnschuhe_weiss",
-        "haare/lange_wellen#e4bc83",
-    ],
-    &[
-        "personen/mia/figur",
-        "kleidung/bh_schlicht",
-        "kleidung/t_shirt",
-        "kleidung/skinny_jeans",
-        "kleidung/norwegerjacke",
-        "kleidung/turnschuhe_weiss",
-        "haare/glatter_bob#78422e",
-    ],
-    &[
-        "personen/priya/figur",
-        "kleidung/bh_schlicht",
-        "kleidung/t_shirt#b0405a",
-        "kleidung/skinny_jeans",
-        "kleidung/norwegerjacke",
-        "kleidung/stiletto_stiefeletten",
-        "haare/lange_wellen#241f22",
-    ],
-    &[
-        "personen/olga/figur",
-        "kleidung/bh_schlicht",
-        "kleidung/t_shirt",
-        "kleidung/weiter_rock",
-        "kleidung/umhang",
-        "kleidung/turnschuhe_weiss",
-        "haare/glatter_bob#e4bc83",
-    ],
-    &[
-        "personen/mia/figur",
-        "kleidung/bh_schlicht",
-        "kleidung/bademantel",
-        "haare/lange_wellen#78422e",
-    ],
-    &[
-        "personen/priya/figur",
-        "kleidung/bh_schlicht",
-        "kleidung/t_shirt",
-        "kleidung/weiter_rock#7a2f3a",
-        "kleidung/fedora",
-        "kleidung/stiletto_stiefeletten",
-        "haare/glatter_bob#241f22",
-    ],
+const OUTFITS: [Outfit; 15] = [
+    (
+        "T-Shirt, Rock und Umhang",
+        &[
+            "kleidung/t_shirt",
+            "kleidung/rock_lose",
+            "kleidung/umhang",
+            "kleidung/turnschuhe_weiss",
+            "haare/schulterlange_wellen",
+        ],
+    ),
+    (
+        "Cargohose",
+        &[
+            "kleidung/t_shirt",
+            "kleidung/cargohose",
+            "kleidung/turnschuhe_weiss",
+            "haare/glatter_bob",
+        ],
+    ),
+    (
+        "Pullover und Stiefeletten",
+        &[
+            "kleidung/zopfpullover",
+            "kleidung/cargohose",
+            "kleidung/stiletto_stiefeletten",
+            "haare/lang_und_glatt",
+        ],
+    ),
+    (
+        "Bikerstiefel",
+        &[
+            "kleidung/t_shirt",
+            "kleidung/enge_hose",
+            "kleidung/bikerstiefel",
+            "haare/pferdeschwanz_seitlich",
+        ],
+    ),
+    (
+        "Warnweste",
+        &[
+            "kleidung/t_shirt#warnweste",
+            "kleidung/cargohose#reflexstreifen",
+            "kleidung/turnschuhe_weiss",
+            "haare/kurz_mit_pony",
+        ],
+    ),
+    (
+        "Leuchtlinien",
+        &[
+            "kleidung/t_shirt#leuchtlinien",
+            "kleidung/enge_hose#glanz",
+            "kleidung/bikerstiefel",
+            "haare/welliger_bob",
+        ],
+    ),
+    (
+        "Leggings",
+        &[
+            "kleidung/t_shirt",
+            "schnitt/leggings",
+            "kleidung/turnschuhe_weiss",
+            "haare/pferdeschwanz_seitlich",
+        ],
+    ),
+    (
+        "Yogahose",
+        &[
+            "kleidung/zopfpullover",
+            "schnitt/yogahose",
+            "kleidung/turnschuhe_weiss",
+            "haare/glatter_bob",
+        ],
+    ),
+    (
+        "Badeanzug",
+        &["schnitt/badeanzug", "haare/schulterlange_wellen"],
+    ),
+    (
+        "Olga in Norwegerjacke",
+        &[
+            "personen/olga/figur",
+            "kleidung/bh_schlicht",
+            "kleidung/t_shirt#3f7f8c",
+            "kleidung/skinny_jeans",
+            "kleidung/norwegerjacke",
+            "kleidung/turnschuhe_weiss",
+            "haare/lange_wellen#e4bc83",
+        ],
+    ),
+    (
+        "Mia in Norwegerjacke",
+        &[
+            "personen/mia/figur",
+            "kleidung/bh_schlicht",
+            "kleidung/t_shirt",
+            "kleidung/skinny_jeans",
+            "kleidung/norwegerjacke",
+            "kleidung/turnschuhe_weiss",
+            "haare/glatter_bob#78422e",
+        ],
+    ),
+    (
+        "Priya in Norwegerjacke",
+        &[
+            "personen/priya/figur",
+            "kleidung/bh_schlicht",
+            "kleidung/t_shirt#b0405a",
+            "kleidung/skinny_jeans",
+            "kleidung/norwegerjacke",
+            "kleidung/stiletto_stiefeletten",
+            "haare/lange_wellen#241f22",
+        ],
+    ),
+    (
+        "Olga in Rock und Umhang",
+        &[
+            "personen/olga/figur",
+            "kleidung/bh_schlicht",
+            "kleidung/t_shirt",
+            "kleidung/weiter_rock",
+            "kleidung/umhang",
+            "kleidung/turnschuhe_weiss",
+            "haare/glatter_bob#e4bc83",
+        ],
+    ),
+    (
+        "Mia im Bademantel",
+        &[
+            "personen/mia/figur",
+            "kleidung/bh_schlicht",
+            "kleidung/bademantel",
+            "haare/lange_wellen#78422e",
+        ],
+    ),
+    (
+        "Priya mit Hut",
+        &[
+            "personen/priya/figur",
+            "kleidung/bh_schlicht",
+            "kleidung/t_shirt",
+            "kleidung/weiter_rock#7a2f3a",
+            "kleidung/fedora",
+            "kleidung/stiletto_stiefeletten",
+            "haare/glatter_bob#241f22",
+        ],
+    ),
 ];
 
 /// Another look for a piece: what is painted on it and how it takes the light.
@@ -396,7 +446,7 @@ struct Cloth {
     tube: bool,
 }
 
-fn notes<T: DeserializeOwned>(assets: &Folder, id: &str) -> Result<T, String> {
+pub(crate) fn notes<T: DeserializeOwned>(assets: &Folder, id: &str) -> Result<T, String> {
     let bytes = assets.bytes(id, "json").map_err(|d| d.message)?;
     serde_json::from_slice(&bytes).map_err(|e| format!("{id}: {e}"))
 }
@@ -424,7 +474,7 @@ fn single_hairs(
 }
 
 /// The colour `rrggbb`.
-fn rgb(hex: &str) -> Option<Srgba8> {
+pub(crate) fn rgb(hex: &str) -> Option<Srgba8> {
     let colour = u32::from_str_radix(hex, 16).ok().filter(|_| hex.len() == 6);
     colour.map(Srgba8::from_rgb_u32)
 }
@@ -452,9 +502,9 @@ fn body_of<'a, 'b>(pieces: &'a [&'b str]) -> (&'static str, &'b str, &'a [&'b st
 }
 
 /// The outfits the asset folder has every piece of; none without a figure in parts.
-pub fn outfits(assets: &Folder) -> Vec<&'static [&'static str]> {
-    let whole = |outfit: &&[&str]| {
-        let (folder, body, pieces) = body_of(outfit);
+pub fn outfits(assets: &Folder) -> Vec<Outfit> {
+    let whole = |outfit: &Outfit| {
+        let (folder, body, pieces) = body_of(outfit.1);
         let there = |piece: &str| {
             let file = piece.split('#').next().unwrap_or(piece);
             PATTERNS.iter().any(|p| p.name == file)
@@ -587,9 +637,10 @@ fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
     let mut rig = whole.rig.take().ok_or("the figure has no skin")?;
     let mut hidden = vec![false; figure.figure.triangles];
     let mut taken: Vec<String> = Vec::new();
-    let mut take = |id: &str, slot: &str| {
+    let mut take = |id: &str, slot: &str, layer: f32| {
         let slots = match slot {
             "ganz" => vec!["oben", "unten"],
+            "kopf" if layer < GLASSES => vec!["brille"],
             slot => vec![slot],
         };
         for slot in slots {
@@ -624,7 +675,7 @@ fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
             None => (name, None),
         };
         if let Some(pattern) = PATTERNS.iter().find(|p| p.name == name) {
-            take(name, pattern.slot)?;
+            take(name, pattern.slot, 1.0)?;
             let body = whole.parts.iter().find(|p| p.name == SKIN);
             let body = body.ok_or("the figure has no part `Koerper`")?;
             let (part, under) = pattern.cut(body, &Joints::of(&rig));
@@ -657,7 +708,7 @@ fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
             let why = format!("{id}: made for another shape of this figure");
             whole.notes.push(Diagnostic::warning(FIGURE, why));
         }
-        take(&id, &piece.slot)?;
+        take(&id, &piece.slot, piece.layer)?;
         for [first, count] in piece.hides {
             let range = hidden.get_mut(first..first.saturating_add(count));
             range
@@ -776,6 +827,12 @@ fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
         size: figure.size,
     };
     sits.put_on(&mut whole.parts, &mut rig, skirt.map(|(_, part)| part))?;
+    for (hat, _, _) in seated
+        .iter()
+        .filter(|s| s.1.how == How::Stiff && layers[s.0 - bare] > GLASSES)
+    {
+        below_hat(&mut whole.parts, &rig, *hat);
+    }
     let high = |part: usize| {
         let ys = whole.parts[part].positions.iter().map(|p| p[1]);
         ys.fold(f32::MIN, det::max)
@@ -883,6 +940,23 @@ fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
     dye_brows(&mut whole.parts);
     whole.rig = Some(rig);
     Ok((whole, out))
+}
+
+/// Presses the hair below the part `hat`.
+fn below_hat(parts: &mut [MeshPart], rig: &Rig, hat: usize) {
+    let head = rig.joints.iter().position(|j| j.name == "head");
+    let body = parts.iter().find(|p| p.name == SKIN);
+    let Some((body, skin)) = body.and_then(|b| Some((b, b.skin.as_ref()?))) else {
+        return;
+    };
+    let points = body.positions.iter().zip(&skin.joints);
+    let head = points.filter(|(_, j)| Some(usize::from(j[0])) == head);
+    let shell = Shell::new(&corners(&parts[hat]), head.map(|(&p, _)| p.into()));
+    for part in parts.iter_mut().filter(|p| p.name == "Haare") {
+        let mut points: Vec<Vec3> = part.positions.iter().map(|&p| p.into()).collect();
+        shell.press(&mut points);
+        moved(part, &points);
+    }
 }
 
 /// Where joint `i` of `rig` is in the rest pose.

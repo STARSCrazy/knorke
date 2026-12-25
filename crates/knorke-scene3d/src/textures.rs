@@ -66,6 +66,8 @@ pub struct Textures {
     surfaces: Vec<Option<Surface>>,
     /// Per texture id: the texture that says which way it faces, and how often it goes into it.
     reliefs: Vec<Option<(i32, u16)>>,
+    /// Ids of removed textures, for the next ones.
+    free: Vec<i32>,
     /// Bumped on add, replace and new level; part of the light pass's shadow cache keys.
     revision: Revision,
     /// Bumped with `revision` and whenever far levels change without it (masks, falloff).
@@ -120,8 +122,12 @@ impl Textures {
         self.list.get(id.max(0) as usize).filter(|_| id >= 0)
     }
 
-    /// Adds a texture and returns its id.
+    /// Adds a texture and returns its id, that of a removed one if there is any.
     pub fn add(&mut self, t: Texture) -> i32 {
+        if let Some(id) = self.free.pop() {
+            self.replace(id, t);
+            return id;
+        }
         self.opaque.push(all_opaque(&t));
         self.list.push(t);
         self.anims.push(None);
@@ -130,6 +136,21 @@ impl Textures {
         self.reliefs.push(None);
         self.bump();
         self.list.len() as i32 - 1
+    }
+
+    /// Takes texture `id` out, which nothing may draw any more: a later one gets its id. False for
+    /// an unknown id or one already taken out.
+    pub fn remove(&mut self, id: i32) -> bool {
+        let hole = Texture::from_rgba(1, 1, &[0; 4]).expect("one texel");
+        if self.free.contains(&id) || !self.replace(id, hole) {
+            return false;
+        }
+        let i = id as usize;
+        self.scroll[i] = [0.0, 0.0];
+        self.surfaces[i] = None;
+        self.reliefs[i] = None;
+        self.free.push(id);
+        true
     }
 
     /// Replaces texture `id`; false for an unknown id. A replaced animation becomes a plain texture.
@@ -351,6 +372,16 @@ mod tests {
         assert!(t.replace(anim, tex(255)));
         assert!(t.revision() > r && !t.is_anim(anim as usize));
         assert!(!t.replace(9, tex(255)) && t.get(-1).is_none());
+    }
+
+    #[test]
+    fn a_removed_texture_gives_its_id_to_the_next() {
+        let mut t = Textures::default();
+        let [a, b] = [t.add(tex(255)), t.add(tex(255))];
+        t.set_scroll(a, 0.5, 0.0);
+        assert!(t.remove(a) && !t.remove(a) && !t.remove(7));
+        assert_eq!((t.add(tex(255)), t.resolve(a, 1.0)), (a, (a, None)));
+        assert!(t.add(tex(255)) > b);
     }
 
     #[test]

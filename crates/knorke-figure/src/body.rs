@@ -215,6 +215,8 @@ const STRAND: f32 = 0.012;
 
 /// A body with its motions in a scene, for any number of [`Actor`]s.
 pub struct Figure {
+    /// All it has put into the scene.
+    textures: Vec<i32>,
     /// The mean colour of its skin.
     skin: Srgba8,
     skeleton: Skeleton,
@@ -438,6 +440,7 @@ impl Figure {
             Srgba8::rgb(r, g, b)
         });
         let mut parts = Vec::with_capacity(model.parts.len());
+        let mut textures = Vec::new();
         for p in model.parts {
             let (hair, sheer) = (!p.strands.is_empty(), p.wet.1);
             let mut rest = Vec::new();
@@ -504,15 +507,18 @@ impl Figure {
                 };
                 if let Some((single, colour)) = single.filter(|s| !s.0.widths().is_empty()) {
                     let colour = scene.textures.add(colour);
+                    textures.push(colour);
                     scene.textures.set_surface(colour, p.surface);
                     hairs = Some((scene.hairs.insert(single), colour));
                 }
                 shapes.push((Shape::Body(scene.meshes.insert(body)), None));
             }
             let texture = scene.textures.add(p.texture);
+            textures.push(texture);
             scene.textures.set_surface(texture, p.surface);
             if let Some((map, repeat)) = p.relief {
                 let map = scene.textures.add(map);
+                textures.push(map);
                 scene.textures.set_relief(texture, Some((map, repeat)));
             }
             let part = |(shape, stiff)| Part {
@@ -527,6 +533,7 @@ impl Figure {
             parts.extend(shapes.into_iter().map(part));
         }
         Ok(Self {
+            textures,
             skin,
             limbs: model.limbs,
             poser: Poser::default(),
@@ -550,6 +557,24 @@ impl Figure {
             pose,
             scratch: Vec::new(),
         })
+    }
+
+    /// Takes the body and all its `actors` out of `scene` again.
+    pub fn remove(self, actors: impl IntoIterator<Item = Actor>, scene: &mut Scene3d) {
+        for mesh in actors.into_iter().flat_map(|a| a.meshes) {
+            scene.meshes.remove(mesh);
+        }
+        for part in &self.parts {
+            if let Shape::Body(mesh) = part.shape {
+                scene.meshes.remove(mesh);
+            }
+            if let Some((hairs, _)) = part.hairs {
+                scene.hairs.remove(hairs);
+            }
+        }
+        for texture in self.textures {
+            scene.textures.remove(texture);
+        }
     }
 
     /// The clip for going `speed` units a second, and how much faster than made it plays.

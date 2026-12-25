@@ -56,7 +56,12 @@ fn main() -> Result<(), String> {
 
 #[allow(clippy::disallowed_methods)] // a tool: it reports the time a picture takes
 fn watch(outfit: usize, rate: f32, script: &str) -> Result<(), String> {
-    let (model, mut steer, _) = load::stroller(outfit).map_err(shown)?;
+    // 0 is the guard
+    let (model, mut steer) = match outfit.checked_sub(1) {
+        Some(n) => load::dressed(&load::outfits().get(n).ok_or("no such outfit")?.1),
+        None => load::stroller().map(|(model, steer, _)| (model, steer)),
+    }
+    .map_err(shown)?;
     let limbs = model.limbs.ok_or("no limbs")?;
     let skeleton = Skeleton::new(model.joints.clone()).map_err(shown)?;
     let rest = |j: u16| (usize::from(j), skeleton.rest(j).translation);

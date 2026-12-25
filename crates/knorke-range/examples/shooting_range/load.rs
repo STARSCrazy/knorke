@@ -16,7 +16,7 @@ use knorke_types::Diagnostic;
 /// The bit of the cloak in `View::laid_off`: the second loose piece of `models/guard`.
 pub(crate) const CLOAK: u32 = 2;
 
-fn assets() -> Folder {
+pub(crate) fn assets() -> Folder {
     Folder::new(std::env::var_os("KNORKE_RANGE_ASSETS").map_or_else(
         || Path::new(env!("CARGO_MANIFEST_DIR")).join("assets"),
         PathBuf::from,
@@ -79,24 +79,34 @@ pub(crate) fn figure() -> Result<Model, Diagnostic> {
     Ok(model)
 }
 
-/// The figures to steer: the guard, then the figure in parts in each of its outfits.
-pub(crate) fn outfits() -> usize {
-    1 + wardrobe::outfits(&assets()).len()
+/// The outfits of the figure in parts that are none of the wardrobe, by name.
+pub(crate) fn outfits() -> Vec<(String, Vec<String>)> {
+    let all = wardrobe::outfits(&assets()).into_iter();
+    let old = all.filter(|o| !o.1.iter().any(|p| p.starts_with("personen/")));
+    let owned = |p: &&str| String::from(*p);
+    old.map(|(name, pieces)| (name.to_owned(), pieces.iter().map(owned).collect()))
+        .collect()
 }
 
-/// Figure `n` of [`outfits`] with the motions to steer it, and the names of its gestures.
-pub(crate) fn stroller(n: usize) -> Result<(Model, Steer, Vec<String>), Diagnostic> {
-    let assets = assets();
-    let (mesh, notes) = if n == 0 {
-        guard(&assets)?
-    } else {
-        let (mesh, notes) = wardrobe::clothed(&assets, wardrobe::outfits(&assets)[n - 1])?;
-        (mesh, Some(notes))
-    };
-    let mut figure = model(&mesh, notes.as_ref())?;
+/// The figure in these pieces ([`wardrobe::clothed`]), with the motions to steer it.
+pub(crate) fn dressed(pieces: &[String]) -> Result<(Model, Steer), Diagnostic> {
+    let pieces: Vec<&str> = pieces.iter().map(String::as_str).collect();
+    let (mesh, notes) = wardrobe::clothed(&assets(), &pieces)?;
+    let (figure, steer, _) = to_steer(&mesh, Some(&notes))?;
+    Ok((figure, steer))
+}
+
+/// The guard as a figure to steer, and the names of its gestures.
+pub(crate) fn stroller() -> Result<(Model, Steer, Vec<String>), Diagnostic> {
+    let (mesh, notes) = guard(&assets())?;
+    to_steer(&mesh, notes.as_ref())
+}
+
+fn to_steer(mesh: &Mesh, notes: Option<&Notes>) -> Result<(Model, Steer, Vec<String>), Diagnostic> {
+    let mut figure = model(mesh, notes)?;
     let rig = motions::standard()?;
-    let shoes = notes.as_ref().map_or(Shoes::default(), |n| n.shoes);
-    let library = motions::Library::new(&rig, &mesh)?.in_shoes(shoes);
+    let shoes = notes.map_or(Shoes::default(), |n| n.shoes);
+    let library = motions::Library::new(&rig, mesh)?.in_shoes(shoes);
     let gestures: Vec<&str> = library.names().collect();
     let steer = Steer::new(&mut figure, &[library], &gestures)?;
     let gestures = gestures.into_iter().map(str::to_owned).collect();

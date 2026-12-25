@@ -129,6 +129,27 @@ fn a_blit_to_half_the_size_takes_the_mean_of_four() {
         for (texel, want) in got.as_chunks::<4>().0.iter().zip([60u8, 70, 80, 90]) {
             assert!(texel.iter().all(|c| c.abs_diff(want) <= 1), "{got:?}");
         }
+
+        // over one corner of the large one, and no further
+        let mut cmd = CommandBuffer::acquire(&device).unwrap();
+        let (from, to) = (small.texture_ref(), large.texture_ref());
+        assert_eq!(
+            cmd.blit_at(from, to, [3, 0]).unwrap_err().code,
+            RECORD_USAGE
+        );
+        cmd.blit_at(from, to, [2, 1]).unwrap();
+        cmd.submit_and_wait().unwrap();
+        let after = read_texture(gpu, to);
+        for (i, texel) in after.as_chunks::<4>().0.iter().enumerate() {
+            let (x, y) = (i % 4, i / 4);
+            let part = x >= 2 && (1..3).contains(&y);
+            let want = if part {
+                got[4 * (2 * (y - 1) + x - 2)]
+            } else {
+                value(x, y) as u8
+            };
+            assert!(texel[0].abs_diff(want) <= 1, "{x} {y}: {after:?}");
+        }
     }
     assert_eq!(counter.live(), 0);
 }
