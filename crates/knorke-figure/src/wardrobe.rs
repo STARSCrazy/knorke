@@ -14,7 +14,7 @@ use serde::de::DeserializeOwned;
 
 use crate::cling::{clung, flat};
 use crate::closet::GLASSES;
-use crate::cut::PATTERNS;
+use crate::cut::{PATTERNS, Pattern};
 use crate::dress::{self, Notes};
 use crate::gait::Shoes;
 use crate::hang::{Fit, Joints, drape, hang, moved, normals_of, smooth, welded};
@@ -23,8 +23,11 @@ use crate::over::{Worn, hair_over};
 use crate::seat::{How, Seat, Skin, Surface as Below, sum_of};
 use crate::{FIGURE, haar, wrong};
 
+mod dressing;
+
 /// The part of a figure that is its skin.
 const SKIN: &str = "Koerper";
+const NO_SKIN: &str = "the figure has no part `Koerper`";
 /// How far tight clothes stand off what is below them at most: wide trouser legs.
 const LOOSE: f32 = 0.12;
 /// How far below its belt the briefs under a skirt end.
@@ -620,326 +623,7 @@ fn hits(from: Vec3, way: Vec3, [a, b, c]: &[Vec3; 3]) -> bool {
 
 /// The figure in `pieces`.
 pub fn clothed(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), Diagnostic> {
-    put_on(assets, pieces).map_err(wrong)
-}
-
-fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
-    let (folder, body, pieces) = body_of(pieces);
-    let figure_id = format!("{folder}/{body}");
-    let mut whole = assets.mesh(&figure_id).map_err(|d| d.message)?;
-    let figure: Figure = notes(assets, &figure_id)?;
-    expect(&figure_id, &figure.format, "knorke-figur/1")?;
-    // Measured before anything is hidden. The file's own `colliders` lie on the bones and are
-    // thinner than the thighs: they came through the skirt (2026-12-22).
-    let mut out = Notes {
-        capsules: dress::measured(&whole).map_err(|d| d.message)?,
-        ..Notes::default()
-    };
-    let mut rig = whole.rig.take().ok_or("the figure has no skin")?;
-    let mut hidden = vec![false; figure.figure.triangles];
-    let mut taken: Vec<String> = Vec::new();
-    let mut take = |id: &str, slot: &str, layer: f32| {
-        let slots = match slot {
-            "ganz" => vec!["oben", "unten"],
-            "kopf" if layer < GLASSES => vec!["brille"],
-            slot => vec![slot],
-        };
-        for slot in slots {
-            if taken.iter().any(|t| t == slot) {
-                return Err(format!("{id}: slot `{slot}` is taken"));
-            }
-            taken.push(slot.to_owned());
-        }
-        Ok(())
-    };
-    // the layers of the parts after the body, and a skirt's with the height of its belt
-    let bare = whole.parts.len();
-    let (mut layers, mut skirt) = (Vec::new(), None);
-    // the parts that come with a seat, and the names of the joints that hang on them
-    let mut seated: Vec<(usize, Seat, Vec<String>)> = Vec::new();
-    // the tight pieces with their layer
-    let mut tight: Vec<(f32, usize)> = Vec::new();
-    let mut hangs = Vec::new();
-    for name in pieces {
-        let (name, wish) = match name.split_once('#') {
-            Some((name, colour)) if rgb(colour).is_some() => (name, rgb(colour)),
-            _ => (*name, None),
-        };
-        let (name, style) = match name.split_once('#') {
-            Some((name, style)) => {
-                let known = STYLES.iter().find(|s| s.name == style);
-                (
-                    name,
-                    Some(known.ok_or_else(|| format!("no style `{style}`"))?),
-                )
-            }
-            None => (name, None),
-        };
-        if let Some(pattern) = PATTERNS.iter().find(|p| p.name == name) {
-            take(name, pattern.slot, 1.0)?;
-            let body = whole.parts.iter().find(|p| p.name == SKIN);
-            let body = body.ok_or("the figure has no part `Koerper`")?;
-            let (part, under) = pattern.cut(body, &Joints::of(&rig));
-            (hidden.iter_mut().zip(under)).for_each(|(h, under)| *h |= under);
-            let cloth = Finished {
-                roughness: pattern.roughness,
-                metallic: 0.0,
-                finish: Finish::Cloth,
-            };
-            out.finishes.insert(part.name.clone(), cloth);
-            let own = (whole.parts.len(), pattern.slot.to_owned());
-            let cloth = Cloth {
-                stretch: Some(pattern.stretch),
-                ..Cloth::default()
-            };
-            hangs.push((own.0, own.1, cloth));
-            layers.push(1.0);
-            whole.parts.push(part);
-            continue;
-        }
-        let id = format!("{folder}/{name}");
-        let piece: Piece = notes(assets, &id)?;
-        expect(&id, &piece.format, "knorke-stueck/1")?;
-        let (made, body) = (&piece.figure, &figure.figure);
-        if (made.points, made.triangles) != (body.points, body.triangles) {
-            return Err(format!("{id}: made for another figure"));
-        }
-        let seats = piece.parts.values().any(|p| p.seat.is_some());
-        if made.form != body.form && !seats {
-            let why = format!("{id}: made for another shape of this figure");
-            whole.notes.push(Diagnostic::warning(FIGURE, why));
-        }
-        take(&id, &piece.slot, piece.layer)?;
-        for [first, count] in piece.hides {
-            let range = hidden.get_mut(first..first.saturating_add(count));
-            range
-                .ok_or_else(|| format!("{id}: hides more than there is"))?
-                .fill(true);
-        }
-
-        let mesh = assets.mesh(&id).map_err(|d| d.message)?;
-        let own = mesh.rig.ok_or_else(|| format!("{id}: no skin"))?;
-        // the piece's joints among the figure's; parents come first
-        let mut joints: Vec<u16> = Vec::with_capacity(own.joints.len());
-        for mut joint in own.joints {
-            let known = rig.joints.iter().position(|j| j.name == joint.name);
-            joints.push(match (known, joint.parent) {
-                (Some(known), _) => known as u16,
-                (None, None) => return Err(format!("{id}: `{}` hangs on nothing", joint.name)),
-                (None, Some(parent)) => {
-                    joint.parent = Some(joints[usize::from(parent)]);
-                    rig.joints.push(joint);
-                    rig.joints.len() as u16 - 1
-                }
-            });
-        }
-        for mut part in mesh.parts {
-            if let Some(skin) = &mut part.skin {
-                for joint in skin.joints.iter_mut().flatten() {
-                    *joint = joints[usize::from(*joint)];
-                }
-            }
-            if let Some(single) = piece.hairs.as_ref().filter(|h| h.part == part.name) {
-                let hairs = single_hairs(assets, &id, single, &part.indices)?;
-                out.hairs = Some((whole.parts.len(), hairs.0, wish.unwrap_or(hairs.1)));
-            }
-            let own = piece.parts.get(&part.name);
-            if let Some(file) = own.and_then(|p| p.seat.as_ref()) {
-                let bytes = assets.bytes(&beside(&id, file, ".sitz")?, "sitz");
-                let points: Vec<Vec3> = part.positions.iter().map(|&p| p.into()).collect();
-                let seat = Seat::read(&bytes.map_err(|d| d.message)?, &points, &part.indices);
-                let seat = seat.map_err(|e| format!("{id}, `{}`: {e}", part.name))?;
-                seated.push((whole.parts.len(), seat, piece.chains.concat()));
-            }
-            if let Some(wish) = wish {
-                let own = piece
-                    .color
-                    .as_deref()
-                    .and_then(|c| rgb(c.strip_prefix('#')?));
-                colour(&mut part, wish, own, piece.mean);
-            }
-            // `dress` and `model` know cloth and hair by these names
-            let loose = own.filter(|p| p.kind == "lose");
-            let known = match piece.slot.as_str() {
-                "haare" => Some("Haare"),
-                "umhang" if loose.is_some() => Some("Umhang"),
-                "unten" | "ganz" if loose.is_some() => Some("Rock"),
-                _ if loose.is_some() => {
-                    return Err(format!("{id}: no loose cloth in slot `{}` yet", piece.slot));
-                }
-                _ => None,
-            };
-            if let Some(known) = known {
-                known.clone_into(&mut part.name);
-            }
-            if let Some(loose) = loose {
-                let pinned = loose.pinned.clone();
-                if part.name == "Rock" {
-                    skirt = Some((piece.layer, whole.parts.len()));
-                }
-                out.pinned.insert(part.name.clone(), pinned);
-            }
-            if known.is_none() {
-                tight.push((piece.layer, whole.parts.len()));
-                let cloth = own.map_or(Cloth::default(), |p| Cloth {
-                    stretch: p.stretch,
-                    soft: p.soft,
-                    tube: p.tube,
-                });
-                hangs.push((whole.parts.len(), piece.slot.clone(), cloth));
-            }
-            if !matches!(&*piece.slot, "haare" | "fuesse" | "brille") {
-                let cloth = Finished {
-                    roughness: 0.85,
-                    metallic: 0.0,
-                    finish: Finish::Cloth,
-                };
-                out.finishes.insert(part.name.clone(), cloth);
-            }
-            if let Some(style) = style {
-                paint(&mut part, style);
-                let finish = Finished {
-                    roughness: style.roughness,
-                    metallic: 0.0,
-                    finish: style.finish,
-                };
-                out.finishes.insert(part.name.clone(), finish);
-                if style.finish == Finish::Glow {
-                    out.glow = Some(style.band);
-                }
-            }
-            layers.push(piece.layer);
-            whole.parts.push(part);
-        }
-        out.support = det::max(out.support, piece.support);
-        if piece.slot == "fuesse" {
-            out.shoes = piece.shoes;
-        }
-        if piece.slot == "haare" {
-            out.chains.insert("Haare".to_owned(), piece.chains);
-        }
-    }
-    let joints = Joints::of(&rig);
-    seated.sort_by(|a, b| layers[a.0 - bare].total_cmp(&layers[b.0 - bare]));
-    let sits = Sits {
-        seated: &seated,
-        hangs: &hangs,
-        joints: &joints,
-        size: figure.size,
-    };
-    sits.put_on(&mut whole.parts, &mut rig, skirt.map(|(_, part)| part))?;
-    for (hat, _, _) in seated
-        .iter()
-        .filter(|s| s.1.how == How::Stiff && layers[s.0 - bare] > GLASSES)
-    {
-        below_hat(&mut whole.parts, &rig, *hat);
-    }
-    let high = |part: usize| {
-        let ys = whole.parts[part].positions.iter().map(|p| p[1]);
-        ys.fold(f32::MIN, det::max)
-    };
-    let skirt = skirt.map(|(layer, part)| (layer, high(part)));
-
-    // A sock under trousers comes through as soon as the knee bends, so it is not drawn.
-    for &(layer, under) in &tight {
-        let above = tight.iter().filter(|(l, _)| *l > layer);
-        let cover = Cover::new(above.flat_map(|&(_, i)| corners(&whole.parts[i])).collect());
-        let hidden: Vec<bool> = (corners(&whole.parts[under]).iter())
-            .map(|t| cover.hides(*t))
-            .collect();
-        let part = &mut whole.parts[under];
-        let triangles = part.indices.as_chunks::<3>().0.iter().zip(&hidden);
-        part.indices = (triangles.filter(|(_, h)| !**h))
-            .flat_map(|(t, _)| *t)
-            .collect();
-    }
-
-    // What is tucked into a skirt would come through at the belt, for cloth feels no other cloth.
-    if let Some((above, belt)) = skirt {
-        for (part, _) in (whole.parts[bare..].iter_mut().zip(&layers)).filter(|(_, l)| **l < above)
-        {
-            let shows = |&&t: &&[u32; 3]| {
-                (t.iter())
-                    .any(|&i| !(belt - 0.3..belt - 0.02).contains(&part.positions[i as usize][1]))
-            };
-            let triangles = part.indices.as_chunks::<3>().0.iter();
-            part.indices = triangles.filter(shows).flatten().copied().collect();
-        }
-    }
-
-    // from below: a top hangs over trousers, and lies on them when it is wet
-    let layer = |part: usize| layers[part - bare];
-    hangs.sort_by(|a, b| layer(a.0).total_cmp(&layer(b.0)));
-    let mut worn: Vec<usize> = Vec::new();
-    for (part, slot, cloth) in hangs {
-        if let Some(fit) = fit(&slot, &cloth, skirt.map(|(_, belt)| belt)) {
-            hang(&mut whole.parts[part], &joints, fit);
-            // what is cut from the skin already lies on it
-            let own = &whole.parts[part];
-            if !own.name.starts_with("schnitt/") {
-                let sheer = if slot == "oben" { sheer(own) } else { 0.0 };
-                let body = whole.parts.iter().filter(|p| p.name == SKIN);
-                let below = worn.iter().filter(|&&i| layer(i) < layer(part));
-                let below: Vec<_> = body.chain(below.map(|&i| &whole.parts[i])).collect();
-                out.wet.push((part, clung(own, &below), sheer));
-            }
-        }
-        worn.push(part);
-    }
-
-    let body = whole.parts.iter().find(|p| p.name == SKIN);
-    let hair = (whole.parts.iter().enumerate()).filter(|(_, p)| p.name == "Haare");
-    for ((i, hair), body) in hair.zip(body.into_iter().cycle()) {
-        out.wet.push((i, flat(hair, body), 0.0));
-    }
-
-    let body = whole.parts.iter_mut().find(|p| p.name == SKIN);
-    let body = body.ok_or("the figure has no part `Koerper`")?;
-    if let Some(detail) = &figure.detail {
-        let image = assets.image(&beside(&figure_id, &detail.file, ".png")?);
-        let image = image.map_err(|d| d.message)?;
-        body.relief = Some(Relief {
-            image,
-            strength: detail.strength,
-            repeat: detail.repeat,
-        });
-    }
-    let found = (body.positions.len(), body.indices.len() / 3);
-    if found != (figure.figure.points, figure.figure.triangles) {
-        return Err(format!(
-            "{figure_id}: {found:?} points and triangles, its notes say otherwise"
-        ));
-    }
-    let shown = body.indices.as_chunks::<3>().0.iter().zip(&hidden);
-    let shown = shown.filter(|(_, h)| !**h).map(|(t, _)| *t);
-    // below a skirt that flies up it wears briefs
-    let mut briefs = None;
-    if let (Some((_, belt)), Some(skin)) = (skirt, &body.skin) {
-        let on = ["pelvis", "thigh", "spine"];
-        let covers = |&i: &u32| {
-            let i = i as usize;
-            let name = &rig.joints[usize::from(skin.joints[i][0])].name;
-            let y = body.positions[i][1];
-            on.iter().any(|on| name.starts_with(on)) && (belt - BRIEFS..belt + 0.02).contains(&y)
-        };
-        let (cloth, bare): (Vec<_>, Vec<_>) = shown.partition(|t| t.iter().all(covers));
-        briefs = Some(MeshPart {
-            name: "Unterhose".into(),
-            indices: cloth.concat(),
-            surface: Surface::Plain,
-            relief: None,
-            base_color: [0.02, 0.02, 0.025, 1.0],
-            shapes: Vec::new(),
-            ..body.clone()
-        });
-        body.indices = bare.concat();
-    } else {
-        body.indices = shown.flatten().collect();
-    }
-    whole.parts.extend(briefs);
-    dye_brows(&mut whole.parts);
-    whole.rig = Some(rig);
-    Ok((whole, out))
+    dressing::put_on(assets, pieces).map_err(wrong)
 }
 
 /// Presses the hair below the part `hat`.
@@ -988,7 +672,7 @@ impl Sits<'_> {
             return Ok(());
         }
         let body = parts.iter().find(|p| p.name == SKIN);
-        let body = body.ok_or("the figure has no part `Koerper`")?;
+        let body = body.ok_or(NO_SKIN)?;
         let points: Vec<Vec3> = body.positions.iter().map(|&p| p.into()).collect();
         let normals: Vec<Vec3> = match &body.normals {
             Some(own) => own.iter().map(|&n| n.into()).collect(),
