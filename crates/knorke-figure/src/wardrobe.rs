@@ -857,6 +857,35 @@ fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
             .collect();
     }
 
+    // So does the skin about the shoulder joint when an arm goes up or behind the back.
+    let body = whole.parts.iter().find(|p| p.name == SKIN);
+    if let Some((body, skin)) = body.and_then(|b| Some((b, b.skin.as_ref()?))) {
+        let cover = Cover::new(
+            (tight.iter())
+                .flat_map(|&(_, i)| corners(&whole.parts[i]))
+                .collect(),
+        );
+        let turns = |i: u32| {
+            let i = i as usize;
+            let on = skin.joints[i].iter().zip(skin.weights[i]);
+            let [arm, trunk] = ["upperarm", "spine clavicle"].map(|names| {
+                let names = |j: u16| {
+                    let own = &rig.joints[usize::from(j)].name;
+                    names.split(' ').any(|n| own.starts_with(n))
+                };
+                on.clone()
+                    .filter(|(j, _)| names(**j))
+                    .map(|(_, w)| w)
+                    .sum::<f32>()
+            });
+            det::min(arm, trunk) > 0.02
+        };
+        let triangles = body.indices.as_chunks::<3>().0.iter();
+        for ((t, points), hidden) in triangles.zip(corners(body)).zip(&mut hidden) {
+            *hidden |= t.iter().any(|&i| turns(i)) && cover.hides(points);
+        }
+    }
+
     // What is tucked into a skirt would come through at the belt, for cloth feels no other cloth.
     if let Some((above, belt)) = skirt {
         for (part, _) in (whole.parts[bare..].iter_mut().zip(&layers)).filter(|(_, l)| **l < above)

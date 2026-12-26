@@ -89,11 +89,10 @@ const THICK: f32 = 0.022;
 const PAD: f32 = 0.006;
 /// How far the back bulges under a hand when the shoulder blades move.
 const BULGES: f32 = 0.02;
-/// When the fingers of two hands hook into each other: how far straight ones would go past that
-/// place, how far the hand from above is behind the other, both for fingers one unit long, and how
-/// far they close.
-const HOOKS: [f32; 2] = [1.05, 0.93];
+/// How far the fingers of two hands close that hook into each other.
 const HOOKED: f32 = 0.5;
+/// And the share of its way to the fingers a thumb goes meanwhile.
+const THUMB: f32 = 0.6;
 /// Where upper arm and forearm point with the hand beside the head, and with it behind the back but
 /// off that: out, up, ahead.
 const BESIDE: [[f32; 3]; 2] = [[1.0, 0.35, 0.15], [0.1, 1.0, 0.1]];
@@ -234,7 +233,7 @@ impl Palm {
     fn hooked(mut self, finger: f32) -> Self {
         if let Some(way) = self.fingers.filter(|_| self.hooks()) {
             let behind = f32::from(u8::from(self.tip == Some(Tip::Over)));
-            self.at += (way * HOOKS[0] + self.out * (HOOKS[1] * behind)) * finger;
+            self.at += (way + self.out * behind) * finger;
         }
         self
     }
@@ -680,7 +679,7 @@ fn tip(limbs: &Limbs, skeleton: &Skeleton, i: usize, with: Option<Tip>) -> Vec3 
 }
 
 /// Closes the fingers of hand `i` by `curl`, all but the one that ends in `points`; `palm` is where that looks, as the hand sees it. Those
-/// that hook are side by side.
+/// that hook are side by side, the thumb almost.
 fn close(
     limbs: &Limbs,
     skeleton: &Skeleton,
@@ -712,13 +711,14 @@ fn close(
         let along = (at(next) - at(j)).normalized().dot(way);
         let closed = CLOSED[usize::from(along < 0.75)];
         turn(pose, skeleton, j, axis, closed * curl, weight);
-        if hooks && joints[j].parent == Some(hand) && along >= 0.75 {
+        if hooks && joints[j].parent == Some(hand) {
             let rest = skeleton.rest(j as u16).rotation;
             let beside = arc((at(next) - at(j)).normalized(), way);
             let own = rest.conjugate() * beside * rest;
             let mut to = pose[j];
             to.rotation = (to.rotation * own).normalize();
-            pose[j] = pose[j].mix(to, weight);
+            let much = if along < 0.75 { THUMB } else { 1.0 };
+            pose[j] = pose[j].mix(to, weight * much);
         }
     }
 }
