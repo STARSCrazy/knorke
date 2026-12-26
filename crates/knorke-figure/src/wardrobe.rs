@@ -642,6 +642,9 @@ fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
         ..Notes::default()
     };
     let mut rig = whole.rig.take().ok_or("the figure has no skin")?;
+    for part in &mut whole.parts {
+        free_neck(part, &rig);
+    }
     let mut hidden = vec![false; figure.figure.triangles];
     let mut taken: Vec<String> = Vec::new();
     let mut take = |id: &str, slot: &str, layer: f32| {
@@ -745,6 +748,7 @@ fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
                     *joint = joints[usize::from(*joint)];
                 }
             }
+            free_neck(&mut part, &rig);
             if let Some(single) = piece.hairs.as_ref().filter(|h| h.part == part.name) {
                 let hairs = single_hairs(assets, &id, single, &part.indices)?;
                 out.hairs = Some((whole.parts.len(), hairs.0, wish.unwrap_or(hairs.1)));
@@ -972,9 +976,6 @@ fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
         body.indices = shown.flatten().collect();
     }
     whole.parts.extend(briefs);
-    for part in &mut whole.parts {
-        free_neck(part, &rig);
-    }
     dye_brows(&mut whole.parts);
     whole.rig = Some(rig);
     Ok((whole, out))

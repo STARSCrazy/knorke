@@ -62,7 +62,9 @@ fn swimsuit(p: Vec3) -> f32 {
     let strap = 0.022 - (side - 0.095).abs();
     // a round neckline
     let top = 1.35 + 9.0 * side * side * (1.0 - smooth((side - 0.1) / 0.05));
-    det::min(leg, det::max(top - p.y, strap))
+    // round arm holes, from the armpit up to the strap
+    let arm = 0.218 - 0.1 * smooth((p.y - 1.17) / 0.14) - side;
+    det::min(det::min(leg, arm), det::max(top - p.y, strap))
 }
 
 impl Pattern {
