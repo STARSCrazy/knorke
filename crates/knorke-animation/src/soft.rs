@@ -29,6 +29,8 @@ pub struct Soft {
     pub joint: u16,
     /// Its middle, relative to the joint.
     pub at: Vec3,
+    /// How far its skin is from there.
+    pub round: f32,
     /// How often it swings by itself, per second, without support.
     pub pace: f32,
     /// How far it gets away from its place.

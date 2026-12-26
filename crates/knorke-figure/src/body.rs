@@ -553,7 +553,7 @@ impl Figure {
             textures,
             skin,
             limbs: model.limbs,
-            poser: Poser::default(),
+            poser: Poser::new(&model.softs),
             swing,
             wobble: Wobble::new(model.softs),
             support: model.support,

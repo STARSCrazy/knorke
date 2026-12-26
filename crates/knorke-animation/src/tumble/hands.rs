@@ -399,6 +399,7 @@ impl Poser {
             was,
             joints,
             tips,
+            ..
         } = self;
         if body.joints.is_empty() {
             body.rest = Tumble::rest(limbs, skeleton);

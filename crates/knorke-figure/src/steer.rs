@@ -17,6 +17,9 @@ use crate::stroll::{
 use crate::{moves, wrong};
 
 const UP: Vec3 = Vec3::new(0.0, 1.0, 0.0);
+/// Seconds into a posture of [`moves::yoga`], and out of the last one.
+const POSES: f32 = 1.6;
+const STANDS: f32 = 0.8;
 /// Seconds of a jump's run-up that are left out, or it answers late.
 const RUN_UP: f32 = 0.2;
 /// How far away the camera is and the height of what it looks at, above the feet.
@@ -129,6 +132,11 @@ pub struct Steer {
     /// It shall stand on its hands, and how many seconds into the way up it is.
     pub flips: bool,
     flipped: f32,
+    /// Which posture of [`moves::yoga`] it shall take. It goes there in a while, and back when
+    /// it moves.
+    pub yoga: Option<usize>,
+    /// The posture it goes to, seconds since it began to, from where, and where it is.
+    poses: (Option<usize>, f32, [Stance; 2]),
     /// Looks past its right shoulder, for aiming.
     pub beside: bool,
     /// What it holds: the middle and half the width.
@@ -258,6 +266,8 @@ impl Steer {
             poke: None,
             flips: false,
             flipped: 0.0,
+            yoga: None,
+            poses: Default::default(),
             beside: false,
             holds: None,
             slips: 0.0,
@@ -569,7 +579,26 @@ impl Steer {
 
     /// Up on its hands, or down again: at once if `f` does something else.
     fn flip(&mut self, f: &Stroller, seconds: f32) -> Option<(Stance, f32)> {
-        self.flips &= f.motion() == Motion::Idle;
+        let still = f.motion() == Motion::Idle;
+        let all = moves::yoga();
+        self.yoga = self.yoga.filter(|&i| still && i < all.len());
+        let (to, since, [from, now]) = &mut self.poses;
+        if self.yoga != *to {
+            // up from standing, or on from where it is
+            if to.is_none() {
+                *now = moves::handstand()[0].1;
+            }
+            (*to, *since, *from) = (self.yoga, 0.0, *now);
+        }
+        *since += seconds;
+        if let Some(i) = *to {
+            *now = Stance::at(&[(0.0, *from), (POSES, all[i].1)], *since);
+            return Some((*now, 1.0));
+        }
+        if *since < STANDS && *now != Stance::default() {
+            return Some((*now, 1.0 - *since / STANDS));
+        }
+        self.flips &= still;
         let keys = moves::handstand();
         let by = if self.flips { seconds } else { -1.2 * seconds };
         self.flipped = (self.flipped + by).clamp(0.0, keys[keys.len() - 1].0);

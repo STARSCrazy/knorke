@@ -7,6 +7,7 @@ const G: Vec3 = Vec3::new(0.0, -9.81, 0.0);
 const SOFT: Soft = Soft {
     joint: 1,
     at: Vec3::new(0.0, 0.0, 0.1),
+    round: 0.05,
     pace: 3.5,
     reach: 0.04,
     share: 0.4,

@@ -2,7 +2,7 @@
 
 use knorke_animation::{Around, Joint, Limbs, Limp, Poser, Skeleton, Stance, Tumble, Xform};
 use knorke_figure::moves;
-use knorke_math::{Vec3, det};
+use knorke_math::{Vec3, Vec3Ext, det};
 use knorke_range::stroll::{BLAST_TICKS, CLIMB_FROM, Stroll, TOPPLES, Wish};
 use knorke_replay::Simulation;
 use knorke_types::Tick;
@@ -184,4 +184,29 @@ fn a_handstand_keeps_its_hands_on_the_floor_and_ends_upside_down() {
     }
     let is = last.unwrap();
     assert!(is[FEET[0]].y > 1.7 && is[3].y < is[0].y - 0.4, "{is:?}");
+}
+
+#[test]
+fn nothing_is_in_the_floor_or_in_the_legs_in_yoga() {
+    let skeleton = skeleton();
+    for (name, stance) in moves::yoga() {
+        let at = joints(&skeleton, &posed(&skeleton, &stance));
+        for (i, p) in at.iter().enumerate() {
+            assert!(p.y > 0.02, "{name}: joint {i} is {} high", p.y);
+        }
+        let head = at[3] + (at[3] - at[2]).normalized() * 0.08;
+        assert!(head.y > 0.09, "{name}: the head is {} high", head.y);
+        for [hip, knee, foot] in LIMBS.legs {
+            let [hip, knee, foot] = [hip, knee, foot].map(|j| at[usize::from(j)]);
+            for (a, b) in [(hip + (knee - hip) * 0.3, knee), (knee, foot)] {
+                for (what, p, round) in [("chest", at[1], 0.14), ("head", head, 0.12)] {
+                    let t = (p - a).dot(b - a) / (b - a).length_squared();
+                    let off = (p - a - (b - a) * t.clamp(0.0, 1.0)).length();
+                    // as thick as a shin at least
+                    let least = 0.85 * (round + 0.075) - 0.01;
+                    assert!(off > least, "{name}: the {what} is {off} from a leg");
+                }
+            }
+        }
+    }
 }
