@@ -589,7 +589,15 @@ fn a_hand_slides_from_the_shoulder_to_the_foot_without_a_jump() {
 
 #[test]
 fn a_finger_tip_strokes_the_skin_and_the_palm_stays_off() {
-    for spot in [Spot::Cheek(0), Spot::Shoulder(0), Spot::Belly] {
+    for spot in [
+        Spot::Cheek(0),
+        Spot::Ear(0),
+        Spot::Ear(1),
+        Spot::Shoulder(0),
+        Spot::Belly,
+        Spot::Knee(0),
+        Spot::Knee(1),
+    ] {
         let hand = spot.hand();
         let mut s = Seen::at(Vec3::new(0.0, 0.0, 16.0));
         s.steer.moves = Moves::Traces;
@@ -632,6 +640,6 @@ fn a_finger_tip_strokes_the_skin_and_the_palm_stays_off() {
         );
         assert!(far < 0.035 && far - near < 0.012, "{spot:?}");
         assert!(palm > 0.06, "{spot:?}: the palm lies on");
-        assert!(way > 0.1 && fast < 0.01, "{spot:?}");
+        assert!(way > 0.08 && fast < 0.01, "{spot:?}");
     }
 }

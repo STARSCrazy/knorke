@@ -199,7 +199,8 @@ impl Palm {
                 let high = (way.y / 0.3 + 1.0).clamp(0.0, 1.0);
                 let [low, up] = ELBOW.map(|[x, y, z]| Vec3::new(x * side, y, z));
                 let way = (way - low - (up - low) * high).normalized();
-                let steep = (-way.dot(self.out)).clamp(STEEP[0], STEEP[1]);
+                let most = STEEP[0] + (STEEP[1] - STEEP[0]) * ((way.y + 1.0) * 2.0).clamp(0.0, 1.0);
+                let steep = (-way.dot(self.out)).clamp(STEEP[0], most);
                 let on = across(way, self.out).normalized();
                 return on * (1.0 - steep * steep).sqrt() - self.out * steep;
             }
@@ -214,8 +215,8 @@ impl Palm {
     }
 }
 
-/// Bends the trunk ahead by the share `leans` of `much`, 0 to 1, and the knees by the share `deep`
-/// of that; the feet stay. `turns` is how far the shoulders turn down to the left, or to the right
+/// Bends the trunk ahead by the share `leans` of `much`, 0 to 1, and takes the hips down by the
+/// share `deep` and back by the share `back` of that; the feet stay. `turns` is how far the shoulders turn down to the left, or to the right
 /// below 0. `joints` are those of `pose` after that.
 fn stoop(
     limbs: &Limbs,
@@ -223,7 +224,7 @@ fn stoop(
     pose: &mut [Xform],
     joints: &mut Vec<Xform>,
     much: f32,
-    [leans, deep, turns]: [f32; 3],
+    [leans, deep, back, turns]: [f32; 4],
 ) {
     skeleton.placed(pose, Xform::IDENTITY, joints);
     if much <= 0.0 {
@@ -259,7 +260,7 @@ fn stoop(
         // the turns of those below add up by themselves
         pose[j].rotation = (parent.conjugate() * (turn * own.rotation)).normalize();
         if j == pelvis {
-            let by = Vec3::new(0.0, -SINKS[0], -SINKS[1]) * (long * much * much * deep);
+            let by = Vec3::new(0.0, -SINKS[0] * deep, -SINKS[1] * back) * (long * much * much);
             pose[j].translation += parent.inv_rotate(by);
         }
     }
@@ -371,19 +372,34 @@ impl Poser {
         let squats = hands
             .iter()
             .any(|(goal, weight)| *weight > 0.0 && squats(goal));
+        // a finger is long enough for the back alone: a knee that bends goes away from it
+        let pads = |goal: &Goal| {
+            matches!(
+                goal,
+                Goal::Body {
+                    with: Touch::Pad,
+                    ..
+                }
+            )
+        };
+        let pads = hands
+            .iter()
+            .any(|(goal, weight)| *weight > 0.0 && pads(goal));
         // the shoulder of a hand that goes there alone turns down to it
         let turns = TURNS * (hands[0].1 - hands[1].1) * f32::from(u8::from(all));
         // from 1 on it is the knees that give more, and the back comes up again: the head stays
         // above the hips
         let share = |bend: f32| match (all, squats) {
+            (true, _) if pads => [0.9, 0.3, 1.0, turns],
             (true, _) => {
                 let deep = det::max(bend - 1.0, 0.0);
-                [0.75 - 0.1 * deep, 0.5 + 0.6 * deep, turns]
+                let sinks = 0.5 + 0.6 * deep;
+                [0.75 - 0.1 * deep, sinks, sinks, turns]
             }
-            (_, true) => [SQUATS[0], SQUATS[1], 0.0],
-            _ => [1.0, 1.0, 0.0],
+            (_, true) => [SQUATS[0], SQUATS[1], SQUATS[1], 0.0],
+            _ => [1.0, 1.0, 1.0, 0.0],
         };
-        let most = if all { 2.0 } else { 1.0 };
+        let most = if all && !pads { 2.0 } else { 1.0 };
         // what is above the hips comes along when it bends
         skeleton.placed(pose, Xform::IDENTITY, joints);
         let hips = joints[usize::from(limbs.pelvis)].translation.y;
