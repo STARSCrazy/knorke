@@ -44,7 +44,7 @@ pub use retarget::{Aim, Pair, pace, retarget};
 pub use soft::{Soft, Wobble};
 pub use swing::{Around, Ball, Block, Capsule, Chain, Flood, Swing};
 pub use tread::{Footing, Tread};
-pub use tumble::{Limbs, Limp, Poser, Stance, Tumble};
+pub use tumble::{Goal, Limbs, Limp, Poser, Stance, Tumble};
 
 /// A rigid motion: rotate, then move.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -191,6 +191,15 @@ impl Skeleton {
             if let Some(parent) = joint.parent {
                 pose[i] = pose[usize::from(parent)].then(pose[i]);
             }
+        }
+    }
+
+    /// Fills `joints` with those of `pose` (relative to the parents) of a figure at `place`.
+    fn placed(&self, pose: &[Xform], place: Xform, joints: &mut Vec<Xform>) {
+        joints.clear();
+        for (x, joint) in pose.iter().zip(&self.joints) {
+            let parent = joint.parent.map_or(place, |p| joints[usize::from(p)]);
+            joints.push(parent.then(*x));
         }
     }
 

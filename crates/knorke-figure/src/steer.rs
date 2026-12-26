@@ -1,13 +1,16 @@
 //! The body and the camera for a [`Stroller`]: which motion of the libraries shows what it
 //! does, and a camera that goes round it.
 
-use knorke_animation::{Blow, Clip, Footing, HEAD_HIGH, Key, Limp, Mood, Skeleton, Stance, Xform};
+use knorke_animation::{
+    Blow, Clip, Footing, Goal, HEAD_HIGH, Key, Limp, Mood, Skeleton, Stance, Xform,
+};
 use knorke_math::{Quat, Vec2, Vec3, Vec3Ext, det};
 use knorke_scene3d::Camera;
 use knorke_types::Diagnostic;
 
 use crate::model::{MOTIONS, Model};
 use crate::motions::Library;
+use crate::spots::{self, Spot};
 use crate::stroll::{Act, BLAST_TICKS, CALM_TICKS, Motion, SWIMS, Stroller, TICKS_PER_SECOND};
 use crate::{moves, wrong};
 
@@ -82,7 +85,7 @@ pub struct Led {
     pub footing: Option<[Footing; 2]>,
     /// Where it holds something, as places of its own (see [`Stance`]): left hand, right hand
     /// and how much of the way they go there, 0 to 1; needs [`Model::limbs`].
-    pub reach: Option<[(Vec3, f32); 2]>,
+    pub reach: Option<[(Goal, f32); 2]>,
     /// A dot in the middle of the picture shows what it throws at.
     pub aims: bool,
     /// What its face shows; `None` leaves it to [`View::feel`] and what happens.
@@ -128,6 +131,12 @@ pub struct Steer {
     pub holds: Option<(Vec3, f32)>,
     /// How far its hands are there, 0 to 1, and where they were last.
     grip: (f32, [Vec3; 2]),
+    /// Which spot of its body each hand shall touch, left before right.
+    pub touches: [Option<Spot>; 2],
+    /// Which one it is at or on its way to or from, and how far that is, 0 to 1.
+    touching: [Option<(Spot, f32)>; 2],
+    /// Where the spots are.
+    spots: Vec<Goal>,
     /// What is below its feet, and where these were.
     footing: Option<[Footing; 2]>,
     soles: Option<[[Vec3; 2]; 2]>,
@@ -201,6 +210,9 @@ impl Steer {
             rates,
             gestures: lengths,
             own,
+            touches: [None; 2],
+            touching: [None; 2],
+            spots: spots::spots(figure, &skeleton),
             stood: 0.0,
             bored: 0,
             fright: f32::INFINITY,
@@ -231,6 +243,8 @@ impl Steer {
             rates: self.rates,
             gestures: self.gestures,
             own: self.own,
+            spots: self.spots,
+            gesture: None,
             ..*other
         }
     }
@@ -293,7 +307,8 @@ impl Steer {
             self.stood = 0.0;
             return self.own[0];
         }
-        let busy = self.gesture.is_some() || self.holds.is_some() || self.flipped > 0.0;
+        let touches = self.touches != [None; 2];
+        let busy = self.gesture.is_some() || self.holds.is_some() || self.flipped > 0.0 || touches;
         self.stood = if busy { 0.0 } else { self.stood + seconds };
         if self.stood < PATIENCE {
             return None;
@@ -536,7 +551,7 @@ impl Steer {
     }
 
     /// Where its hands go: to both sides of what it holds, or one ahead in a throw.
-    fn reach(&mut self, f: &Stroller, place: Xform, seconds: f32) -> Option<[(Vec3, f32); 2]> {
+    fn reach(&mut self, f: &Stroller, place: Xform, seconds: f32) -> Option<[(Goal, f32); 2]> {
         let own = |p: Vec3| place.rotation.inv_rotate(p - place.translation);
         let able = matches!(f.act(), Act::Stand | Act::Fly);
         let holds = self.holds.filter(|_| able);
@@ -552,11 +567,39 @@ impl Steer {
         let throw = det::sin(core::f32::consts::PI * self.threw / THROW);
         let (hold, [left, right]) = self.grip;
         if hold < 0.01 && throw <= 0.0 {
-            return self.guard(f).or_else(|| self.covers(f));
+            let hands = self.guard(f).or_else(|| self.covers(f));
+            let touch = self.touch(f, hands.is_none(), seconds);
+            let wrists = |hands: [(Vec3, f32); 2]| hands.map(|(at, much)| (Goal::Wrist(at), much));
+            return hands.map(wrists).or(touch);
         }
         let ahead = Vec3::new(-0.12, 1.45, 0.6);
         let right = right + (ahead - right) * if hold > 0.01 { throw } else { 1.0 };
-        Some([(left, hold), (right, det::max(hold, throw))])
+        self.touch(f, false, seconds);
+        Some([
+            (Goal::Wrist(left), hold),
+            (Goal::Wrist(right), det::max(hold, throw)),
+        ])
+    }
+
+    /// Where that spot is on this figure; needs [`Model::limbs`].
+    pub fn spot(&self, spot: Spot) -> Option<Goal> {
+        let number = Spot::ALL.iter().position(|s| *s == spot)?;
+        self.spots.get(number).copied()
+    }
+
+    /// Each hand on its way to the spot it shall touch, or back; at once back if it is not `free`.
+    fn touch(&mut self, f: &Stroller, free: bool, seconds: f32) -> Option<[(Goal, f32); 2]> {
+        let able = free && f.act() == Act::Stand && self.gesture.is_none() && self.flipped == 0.0;
+        let hands = [0, 1].map(|i| {
+            let wants = self.touches[i].filter(|_| able);
+            let (spot, part) = self.touching[i].or(wants.map(|spot| (spot, 0.0)))?;
+            let by = if wants == Some(spot) { 1.0 } else { -1.2 } * seconds / TOUCHES;
+            let part = (part + by).clamp(0.0, 1.0);
+            self.touching[i] = (part > 0.0).then_some((spot, part));
+            Some((self.spot(spot)?, smooth(part)))
+        });
+        let none = (Goal::Wrist(Vec3::default()), 0.0);
+        (hands != [None; 2]).then(|| hands.map(|h| h.unwrap_or(none)))
     }
 }
 
@@ -566,6 +609,8 @@ fn smooth(t: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// Seconds a hand takes to a spot of the body.
+const TOUCHES: f32 = 0.7;
 /// Seconds in which the posture of a stagger goes over into the next.
 const LETS_GO: f32 = 0.2;
 

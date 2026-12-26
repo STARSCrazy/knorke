@@ -1,7 +1,7 @@
 //! A figure without any file: the standard puppet with the standard motions.
 #![cfg(feature = "body")]
 
-use knorke_animation::Skeleton;
+use knorke_animation::{Goal, Skeleton};
 use knorke_figure::gait::Shoes;
 use knorke_figure::model::{MOTIONS, Model};
 use knorke_figure::motions::{Library, made, mannequin, standard};
@@ -110,7 +110,8 @@ fn it_covers_its_head_from_a_blast_and_does_something_when_it_waits() {
     steer.startle();
     let high = (0..5).map(|_| led(&mut steer, &goes)).last().unwrap();
     assert_eq!(high.clip - MOTIONS.len() as u32, Motion::Walk as u32);
-    assert!(high.reach.unwrap().iter().all(|h| h.0.y > 1.6 && h.1 > 0.9));
+    let up = |h: &(Goal, f32)| matches!(h, (Goal::Wrist(at), much) if at.y > 1.6 && *much > 0.9);
+    assert!(high.reach.unwrap().iter().all(up));
 }
 
 #[test]

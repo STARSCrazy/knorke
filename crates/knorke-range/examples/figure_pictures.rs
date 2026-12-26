@@ -24,7 +24,7 @@
 //! The script is a row of ticks and what to do, as `30w20.1e`: `w` `a` `s` `d` go, `W` run,
 //! `A` `S` `D` go without turning,
 //! `j` jump, `e` hold, `b` ball, `B` bullet, `x` blast, `f` fist, `o` heavy ball, `c` car, `u` the camera
-//! round (60 are half a turn), `v` wind, `m` moon, `h` handstand, `k` a ball pressed into its
+//! round (60 are half a turn), `v` wind, `m` moon, `h` handstand, `t` a hand to the next [`Spot`], `k` a ball pressed into its
 //! clothes, `p` `q` `g` `l` `n` water at it (toy pistol, pumped toy gun, garden hose, fire hose,
 //! water cannon), as capitals out of its own hands, `.` nothing.
 //!
@@ -58,6 +58,7 @@ use knorke_assets::{Folder, MISSING, Rig};
 use knorke_exec::Rayon;
 use knorke_figure::gait::Shoes;
 use knorke_figure::model::{self, Model};
+use knorke_figure::spots::Spot;
 use knorke_figure::steer::{self, Steer};
 use knorke_figure::{dress, motions, wardrobe};
 use knorke_gpu::sys::gpu::{
@@ -612,6 +613,7 @@ fn play_film<'d>(
     let steps = steps_of(script);
     let mut spent = [0.0_f32; 2];
     let mut pokes = 0.0_f32;
+    let mut touched = 0;
     for t in 0..n * nth {
         let mut w = PlayWish {
             slime,
@@ -645,6 +647,13 @@ fn play_film<'d>(
                 w.sprayed = c.is_ascii_lowercase();
             }
             Some('h') => steer.flips = !steer.flips,
+            Some('t') => {
+                steer.touches = [None; 2];
+                if let Some(&spot) = Spot::ALL.get(touched) {
+                    steer.touches[spot.hand()] = Some(spot);
+                }
+                touched += 1;
+            }
             Some('k') => {
                 // up and down and slowly around
                 pokes += 1.0 / 60.0;

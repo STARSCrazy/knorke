@@ -1,10 +1,11 @@
 //! The body of the figure in the playground, without a window: its hands and feet are where they
 //! should be.
 
-use knorke_animation::{Block, Mood};
+use knorke_animation::{Block, Goal, Limbs, Mood, Skeleton};
 use knorke_figure::body::{Actor, Bra, Figure, Moment};
 use knorke_figure::model::Model;
 use knorke_figure::motions::{Library, mannequin, standard};
+use knorke_figure::spots::Spot;
 use knorke_figure::steer::{Led, Steer};
 use knorke_math::{Vec2, Vec3, det};
 use knorke_range::play::{Play, TRAIL, Wish};
@@ -18,6 +19,8 @@ struct Seen {
     steer: Steer,
     figure: Figure,
     actor: Actor,
+    skeleton: Skeleton,
+    limbs: Limbs,
     tick: u64,
     /// Whether it looks at the ground below its feet.
     treads: bool,
@@ -31,6 +34,8 @@ impl Seen {
         let rig = standard().unwrap();
         let library = [Library::new(&rig, &mesh).unwrap()];
         let steer = Steer::new(&mut model, &library, &[]).unwrap();
+        let skeleton = Skeleton::new(model.joints.clone()).unwrap();
+        let limbs = model.limbs.unwrap();
         let mut scene = Scene3d::new();
         let figure = Figure::new(model, &mut scene).unwrap();
         let actor = figure.actor(Seed::default(), &mut scene);
@@ -41,6 +46,8 @@ impl Seen {
             steer,
             figure,
             actor,
+            skeleton,
+            limbs,
             tick: 0,
             treads: true,
         }
@@ -149,5 +156,45 @@ fn its_feet_stand_on_stones_and_slopes() {
         assert!(deep < 0.025 && deep < 0.7 * flat[0], "{name}");
         assert!(high < 0.05 && high < flat[1], "{name}");
         assert!(jolts < 1.2, "{name}");
+    }
+}
+
+#[test]
+fn its_hands_get_to_every_spot_of_the_body() {
+    let mut s = Seen::at(Vec3::new(0.0, 0.0, 16.0));
+    let run = |s: &mut Seen, touches| {
+        s.steer.touches = touches;
+        for _ in 0..50 {
+            s.step(Wish::default());
+        }
+    };
+    run(&mut s, [None; 2]);
+    let (feet, head) = (s.figure.soles().unwrap(), s.figure.head().unwrap().y);
+    for spot in Spot::ALL {
+        let hand = spot.hand();
+        let mut touches = [None; 2];
+        touches[hand] = Some(spot);
+        run(&mut s, touches);
+        let at = |joint: u16, p: Vec3| {
+            let rest = s.skeleton.rest(joint);
+            s.figure.palette()[usize::from(joint)].apply(rest.apply(p))
+        };
+        let Some(Goal::Body {
+            joint, at: place, ..
+        }) = s.steer.spot(spot)
+        else {
+            panic!("{spot:?} is nowhere");
+        };
+        let [wrist, fingers] =
+            [s.limbs.arms[hand][2], s.limbs.fingers[hand]].map(|joint| at(joint, Vec3::default()));
+        let off = (wrist + (fingers - wrist) * 0.6 - at(joint, place)).length();
+        let low = head - s.figure.head().unwrap().y;
+        println!("{spot:?}: {off:.3} off, head {low:.2} lower");
+        assert!(off < 0.05, "{spot:?}: the palm is {off} off");
+        for (now, was) in s.figure.soles().unwrap().iter().zip(feet) {
+            assert!((now[0] - was[0]).length() < 0.03, "{spot:?}: a foot moved");
+        }
+        run(&mut s, [None; 2]);
+        assert!((head - s.figure.head().unwrap().y).abs() < 0.02);
     }
 }

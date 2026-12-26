@@ -51,6 +51,7 @@ mod playing;
 
 use closet::Fitting;
 use knorke_exec::Rayon;
+use knorke_figure::spots::Spot;
 use knorke_figure::steer;
 use knorke_host::{Host, HostConfig, audio};
 use knorke_input::{Button, InputState, MouseButton, PadAxis, PadButton, Scancode};
@@ -87,6 +88,9 @@ fn stick(input: &InputState, x: PadAxis, y: PadAxis) -> Vec2 {
     }
 }
 
+/// The 9 above the letters.
+const NINE: Scancode = Scancode(38);
+
 fn main() -> Result<(), String> {
     let limit = match std::env::args().nth(1) {
         Some(s) => {
@@ -97,7 +101,7 @@ fn main() -> Result<(), String> {
     };
     let (figure, mut steer, gestures) = load::stroller().map_err(shown)?;
     let host = Host::new(&HostConfig {
-        title: "Knorke | WASD gehen, Umschalt rennen, Alt seitwärts, Strg ducken, Leertaste springen/klettern, X Explosion, F Schubs, 4 bis 8 Wasser spritzen, P Wasser auf die Figur, V Wind, E greifen, Maus links werfen, Maus rechts schießen, M Mond, J Grusel, T Umhang, K Kleiderschrank, U BH, B Kugel an die Kleidung drücken, H Handstand, G Gesicht, Q sprechen, N nächste Bewegung, R neu, Esc Ende".into(),
+        title: "Knorke | WASD gehen, Umschalt rennen, Alt seitwärts, Strg ducken, Leertaste springen/klettern, X Explosion, F Schubs, 4 bis 8 Wasser spritzen, P Wasser auf die Figur, V Wind, E greifen, Maus links werfen, Maus rechts schießen, M Mond, J Grusel, T Umhang, K Kleiderschrank, U BH, B Kugel an die Kleidung drücken, H Handstand, G Gesicht, Q sprechen, N nächste Bewegung, 9 sich berühren, R neu, Esc Ende".into(),
         shader_packs: load::pack_specs()?,
         ..HostConfig::default()
     })
@@ -133,6 +137,7 @@ fn main() -> Result<(), String> {
     let mut haunts = Haunts::new(vec![(HAUNTED, 1.0)]);
     let (mut sprayed, mut slime) = (false, false);
     let (mut line, mut gesture) = (0, 0);
+    let mut touched = None::<usize>;
     loop {
         let mut frame = host.begin_frame().map_err(shown)?;
         for &event in frame.input() {
@@ -214,6 +219,15 @@ fn main() -> Result<(), String> {
             }
             if input.pressed(Button::Key(Scancode::H)) {
                 steer.flips = !steer.flips;
+            }
+            if input.pressed(Button::Key(NINE)) {
+                let next = touched.map_or(0, |i| i + 1);
+                touched = (next < Spot::ALL.len()).then_some(next);
+                steer.touches = [None; 2];
+                if let Some(spot) = touched.map(|i| Spot::ALL[i]) {
+                    steer.touches[spot.hand()] = Some(spot);
+                    eprintln!("{spot:?}");
+                }
             }
             if tapped(Scancode::Q, PadButton::DpadLeft) {
                 view.say(0, LINES[line]);

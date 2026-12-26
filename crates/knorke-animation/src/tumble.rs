@@ -25,8 +25,10 @@ use crate::cloth::held;
 use crate::swing::{Around, Flood, LONGEST, arc, mix};
 use crate::{Skeleton, Xform};
 
+mod hands;
 mod stance;
 
+pub use hands::Goal;
 pub use stance::{Poser, Stance};
 
 /// Longest step in seconds.
@@ -473,11 +475,7 @@ impl Tumble {
 
     /// Takes over where `pose` has the joints.
     fn stand(&mut self, limbs: &Limbs, skeleton: &Skeleton, pose: &[Xform], place: Xform) {
-        self.joints.clear();
-        for (x, joint) in pose.iter().zip(skeleton.joints()) {
-            let parent = joint.parent.map_or(place, |p| self.joints[usize::from(p)]);
-            self.joints.push(parent.then(*x));
-        }
+        skeleton.placed(pose, place, &mut self.joints);
         self.clip[1] = Self::read(&self.joints, limbs);
     }
 

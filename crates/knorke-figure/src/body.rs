@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 
 use knorke_animation::{
     Animator, Around, Ball, Block, Blow, Clip, Cloth, FACE, Face, Flinch, Flood, Footing, Form,
-    Garment, Gaze, Interest, Limbs, Limp, Look, Mood, Morph, Poser, Seam, Skeleton, Stance, Swing,
-    Tight, Tread, Tumble, Wobble, Xform,
+    Garment, Gaze, Goal, Interest, Limbs, Limp, Look, Mood, Morph, Poser, Seam, Skeleton, Stance,
+    Swing, Tight, Tread, Tumble, Wobble, Xform,
 };
 use knorke_math::{Srgba8, Vec3, det};
 use knorke_scene3d::textures::Finish;
@@ -197,7 +197,7 @@ pub struct Moment<'a> {
     /// See [`Led::footing`](crate::steer::Led::footing).
     pub footing: Option<[Footing; 2]>,
     /// See [`Led::reach`](crate::steer::Led::reach).
-    pub reach: Option<[(Vec3, f32); 2]>,
+    pub reach: Option<[(Goal, f32); 2]>,
     /// It falls by itself.
     pub limp: Option<Limp>,
     /// What has just hit it; one that falls does not need it.

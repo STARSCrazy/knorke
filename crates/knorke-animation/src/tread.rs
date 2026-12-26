@@ -8,7 +8,7 @@
 
 use knorke_math::{Quat, Vec3, Vec3Ext, det};
 
-use crate::polish::bend;
+use crate::polish::stem;
 use crate::swing::arc;
 use crate::{Limbs, Skeleton, Xform};
 
@@ -83,11 +83,7 @@ impl Tread {
         self.was = place.translation;
         self.on = true;
 
-        self.joints.clear();
-        for (x, joint) in pose.iter().zip(skeleton.joints()) {
-            let parent = joint.parent.map_or(place, |p| self.joints[usize::from(p)]);
-            self.joints.push(parent.then(*x));
-        }
+        skeleton.placed(pose, place, &mut self.joints);
         let joints = &self.joints;
         let at = |j: u16| joints[usize::from(j)].translation;
 
@@ -162,25 +158,21 @@ impl Tread {
         }
 
         let by = Vec3::new(0.0, self.base - floor, 0.0);
-        for i in 0..2 {
-            let mut leg = limbs.legs[i].map(|j| joints[usize::from(j)]);
-            let above = skeleton.joints()[usize::from(limbs.legs[i][0])].parent;
-            let above = above.map_or(place, |p| joints[usize::from(p)]).rotation;
-            let toes = joints[usize::from(limbs.toes[i])].translation - leg[2].translation;
-            let ahead = Vec3::new(toes.x, 0.0, toes.z).normalized();
-            leg.iter_mut().for_each(|x| x.translation += by);
-            let [thigh, shin] =
-                bend(&leg, ankles[i], ahead * 0.03).unwrap_or([leg[0].rotation, leg[1].rotation]);
-            let sole = arc(up, up + (self.feet[i].1 - up) * carries[i]) * leg[2].rotation;
-            let [hip, knee, ankle] = limbs.legs[i].map(usize::from);
-            pose[hip].rotation = (above.conjugate() * thigh).normalize();
-            pose[knee].rotation = (thigh.conjugate() * shin).normalize();
-            pose[ankle].rotation = (shin.conjugate() * sole).normalize();
-        }
         let pelvis = usize::from(limbs.pelvis);
         let above = |j: usize| skeleton.joints()[j].parent;
         let parent = above(pelvis).map_or(place, |p| joints[usize::from(p)]);
         pose[pelvis].translation += parent.rotation.inv_rotate(by);
+
+        let soles = [0, 1].map(|i| {
+            let turn = arc(up, up + (self.feet[i].1 - up) * carries[i]);
+            let own = joints[usize::from(limbs.legs[i][2])].rotation;
+            Xform::new(ankles[i], turn * own)
+        });
+        let ahead = place.rotation.rotate(Vec3::new(0.0, 0.0, 0.03));
+        skeleton.placed(pose, place, &mut self.joints);
+        for (leg, sole) in limbs.legs.iter().zip(soles) {
+            stem(pose, &self.joints, skeleton, place, *leg, sole, ahead);
+        }
 
         // the lowest joint of the spine leans
         let lean = LEANS[usize::from(self.grade < 0.0)] * det::atan2(self.grade, 1.0);
@@ -191,7 +183,7 @@ impl Tread {
         if goes && lean.abs() > 1e-4 {
             let axis = up.cross(level * (1.0 / far));
             let turn = Quat::from_axis_angle(axis, lean);
-            let parent = joints[pelvis].rotation;
+            let parent = self.joints[pelvis].rotation;
             let own = parent * pose[spine].rotation;
             pose[spine].rotation = (parent.conjugate() * (turn * own)).normalize();
         }

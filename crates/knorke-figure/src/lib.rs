@@ -50,6 +50,7 @@ mod seat;
 #[cfg(feature = "body")]
 pub mod soak;
 #[cfg(feature = "body")]
+pub mod spots;
 pub mod steer;
 pub mod stroll;
 #[cfg(feature = "body")]

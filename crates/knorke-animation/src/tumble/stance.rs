@@ -109,13 +109,14 @@ impl Stance {
 /// Puts a body into a [`Stance`].
 #[derive(Clone, Debug, Default)]
 pub struct Poser {
-    body: Tumble,
-    was: Vec<Xform>,
+    pub(super) body: Tumble,
+    pub(super) was: Vec<Xform>,
+    pub(super) joints: Vec<Xform>,
 }
 
 /// The joint between two bones of these lengths that go from `a` towards `c`, on the side of
 /// `to`, and where the second one ends.
-fn between(a: Vec3, c: Vec3, [upper, lower]: [f32; 2], to: Vec3) -> [Vec3; 2] {
+pub(super) fn between(a: Vec3, c: Vec3, [upper, lower]: [f32; 2], to: Vec3) -> [Vec3; 2] {
     let way = c - a;
     let far = way
         .length()
@@ -158,54 +159,6 @@ impl Poser {
         body.write(limbs, skeleton, pose, Xform::IDENTITY, 0.0);
         for (x, was) in pose.iter_mut().zip(&self.was) {
             *x = was.mix(*x, weight);
-        }
-    }
-}
-
-impl Poser {
-    /// Brings the wrists of `pose` to these places of the figure's own (see [`Stance`]), left
-    /// before right, each the share of the way that comes with it; all but the arms stays.
-    ///
-    /// # Panics
-    /// As [`Poser::pose`].
-    pub fn reach(
-        &mut self,
-        limbs: &Limbs,
-        skeleton: &Skeleton,
-        pose: &mut [Xform],
-        hands: [(Vec3, f32); 2],
-    ) {
-        if hands.iter().all(|h| h.1 <= 0.0) {
-            return;
-        }
-        let body = &mut self.body;
-        if body.joints.is_empty() {
-            body.rest = Tumble::rest(limbs, skeleton);
-        }
-        body.stand(limbs, skeleton, pose, Xform::IDENTITY);
-        let clip = body.clip[1];
-        body.points = clip;
-        body.palms = [(0.0, Vec3::new(0.0, 1.0, 0.0)); 2];
-        for (i, (hand, _)) in hands.into_iter().enumerate() {
-            let p = &mut body.points;
-            let long = |a: usize, b: usize| (clip[b] - clip[a]).length();
-            let arm = [long(SHOULDERS[i], ELBOWS[i]), long(ELBOWS[i], HANDS[i])];
-            let out = Vec3::new(if i == 0 { 0.5 } else { -0.5 }, -1.0, 0.0);
-            [p[ELBOWS[i]], p[HANDS[i]]] = between(p[SHOULDERS[i]], hand, arm, out);
-            let on = (p[HANDS[i]] - p[ELBOWS[i]]).normalized();
-            p[FINGERS[i]] = p[HANDS[i]] + on * long(HANDS[i], FINGERS[i]);
-        }
-        self.was.clear();
-        self.was.extend_from_slice(pose);
-        body.write(limbs, skeleton, pose, Xform::IDENTITY, 0.0);
-        for (x, was) in pose.iter_mut().zip(&mut self.was) {
-            core::mem::swap(x, was);
-        }
-        // `was` now has the reaching ones
-        for (arm, (_, weight)) in limbs.arms.iter().zip(hands) {
-            for j in arm.map(usize::from) {
-                pose[j] = pose[j].mix(self.was[j], weight);
-            }
         }
     }
 }

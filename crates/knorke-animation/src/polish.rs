@@ -484,6 +484,28 @@ fn step(pose: &mut [Xform], skeleton: &Skeleton, [hip, knee, ankle, _]: [u16; 4]
     pose[usize::from(ankle)].rotation = (lower.conjugate() * leg[2].rotation).normalize();
 }
 
+/// Brings the last joint of a leg (hip, knee, ankle) to `to`, turned like that. `joints` are
+/// those of `pose` with the figure at `place`; for `ahead` see [`bend`].
+pub(crate) fn stem(
+    pose: &mut [Xform],
+    joints: &[Xform],
+    skeleton: &Skeleton,
+    place: Xform,
+    leg: [u16; 3],
+    to: Xform,
+    ahead: Vec3,
+) {
+    let above = skeleton.joints()[usize::from(leg[0])].parent;
+    let above = above.map_or(place, |p| joints[usize::from(p)]).rotation;
+    let [hip, knee, ankle] = leg.map(usize::from);
+    let at = [hip, knee, ankle].map(|j| joints[j]);
+    let [thigh, shin] =
+        bend(&at, to.translation, ahead).unwrap_or([at[0].rotation, at[1].rotation]);
+    pose[hip].rotation = (above.conjugate() * thigh).normalize();
+    pose[knee].rotation = (thigh.conjugate() * shin).normalize();
+    pose[ankle].rotation = (shin.conjugate() * to.rotation).normalize();
+}
+
 /// How thigh and shin turn for the last joint of a leg (hip, knee, ankle) to come to `to`. The
 /// knee stays on the side it is on; a straight one goes the way of `bias`, or there is `None`.
 pub(crate) fn bend([h, k, a]: &[Xform; 3], to: Vec3, bias: Vec3) -> Option<[Quat; 2]> {
