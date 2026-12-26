@@ -210,3 +210,50 @@ fn nothing_is_in_the_floor_or_in_the_legs_in_yoga() {
         }
     }
 }
+
+#[test]
+fn the_weight_is_over_what_carries_it_in_yoga() {
+    // joints and their share of the weight (Winter, "Biomechanics", 2009, rounded)
+    let parts: [(&[usize], f32); 7] = [
+        (&[0, 10, 13], 0.24),
+        (&[1], 0.2),
+        (&[2, 4, 7], 0.12),
+        (&[3], 0.08),
+        (&[5, 6, 8, 9], 0.08),
+        (&[10, 11, 13, 14], 0.2),
+        (&[11, 12, 14, 15], 0.12),
+    ];
+    let skeleton = skeleton();
+    let mut off = Vec::new();
+    for (name, stance) in moves::yoga() {
+        let at = joints(&skeleton, &posed(&skeleton, &stance));
+        let mut weight = Vec3::default();
+        let mut whole = 0.0;
+        for (part, share) in parts {
+            whole += share;
+            for &j in part {
+                weight += at[j] * (share / part.len() as f32);
+            }
+        }
+        let weight = weight * (1.0 / whole);
+        let low = at.iter().enumerate().filter(|(_, p)| p.y < 0.14);
+        let (mut from, mut to) = (Vec3::new(9.0, 0.0, 9.0), Vec3::new(-9.0, 0.0, -9.0));
+        for (j, p) in low {
+            // hips, chest, and hands and feet are wider than their joints
+            let wide = if j < 2 { 0.12 } else { 0.03 };
+            from = Vec3::new(
+                det::min(from.x, p.x - wide),
+                0.0,
+                det::min(from.z, p.z - wide),
+            );
+            to = Vec3::new(det::max(to.x, p.x + wide), 0.0, det::max(to.z, p.z + wide));
+        }
+        println!("{name}: {weight:?} {from:?} {to:?}");
+        let out = |at: f32, from: f32, to: f32| det::max(from - at, at - to);
+        let far = det::max(out(weight.x, from.x, to.x), out(weight.z, from.z, to.z));
+        if far > 0.0 {
+            off.push((name, far, weight, from, to));
+        }
+    }
+    assert!(off.is_empty(), "{off:#?}");
+}

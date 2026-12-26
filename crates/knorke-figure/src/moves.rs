@@ -30,6 +30,7 @@ fn stands(y: f32, z: f32) -> Stance {
         toes: [0.0; 2],
         knees: [0.1; 2],
         twist: 0.0,
+        points: [0.0; 2],
     }
     .moved(v(0.0, y, z))
 }
@@ -113,6 +114,7 @@ pub fn climb(h: f32) -> Keys {
             toes: [0.0, 0.5],
             knees: [0.1, 0.45],
             twist: 0.0,
+            points: [0.0; 2],
         };
         let pushes = Stance {
             hips: v(0.0, h + 0.5, end - 0.32),
@@ -123,6 +125,7 @@ pub fn climb(h: f32) -> Keys {
             toes: [0.0, 0.9],
             knees: [0.1, 0.8],
             twist: 0.0,
+            points: [0.0; 2],
         };
         let up = Stance {
             hips: v(0.0, h + 0.74, end - 0.08),
@@ -133,6 +136,7 @@ pub fn climb(h: f32) -> Keys {
             toes: [0.0; 2],
             knees: [0.15; 2],
             twist: 0.0,
+            points: [0.0; 2],
         };
         return vec![
             (0.0, start),
@@ -154,6 +158,7 @@ pub fn climb(h: f32) -> Keys {
         toes: [0.0; 2],
         knees: [0.1; 2],
         twist: 0.0,
+        points: [0.0; 2],
     };
     // the hands come from above
     let reaches = Stance {
@@ -240,6 +245,7 @@ pub fn from_back() -> Keys {
         toes: [-0.9; 2],
         knees: [0.1; 2],
         twist: 0.0,
+        points: [0.0; 2],
     };
     // on its elbows
     let props = Stance {
@@ -304,6 +310,7 @@ pub fn from_front() -> Keys {
         toes: [2.5; 2],
         knees: [0.1; 2],
         twist: 0.0,
+        points: [0.0; 2],
     };
     let pushes = Stance {
         hips: v(0.0, 0.2, -0.52),
@@ -330,6 +337,7 @@ pub fn from_front() -> Keys {
         toes: [0.0, 1.2],
         knees: [0.1; 2],
         twist: 0.0,
+        points: [0.0; 2],
     };
     // a hand on that knee
     let pushes_up = Stance {
@@ -341,6 +349,7 @@ pub fn from_front() -> Keys {
         toes: [0.0, 1.0],
         knees: [0.1; 2],
         twist: 0.0,
+        points: [0.0; 2],
     };
     let rises = Stance {
         hips: v(0.0, 0.82, -0.08),
@@ -460,6 +469,7 @@ pub fn handstand() -> Keys {
         toes: [1.0, 2.6],
         knees: [0.1; 2],
         twist: 0.0,
+        points: [0.0; 2],
     };
     let up = Stance {
         hips: v(0.0, 0.99, on),
@@ -479,7 +489,7 @@ pub fn handstand() -> Keys {
 }
 
 /// Postures of yoga by name, in the order in which one goes into the next.
-pub fn yoga() -> [(&'static str, Stance); 18] {
+pub fn yoga() -> [(&'static str, Stance); 24] {
     // both sides alike
     let two = |p: Vec3| [p, v(-p.x, p.y, p.z)];
     let start = stands(0.0, 0.0);
@@ -561,7 +571,7 @@ pub fn yoga() -> [(&'static str, Stance); 18] {
     let bow = Stance {
         hips: v(0.0, 0.13, 0.0),
         lean: [1.3, 0.7, 0.0],
-        hands: two(v(0.13, 0.54, -0.03)),
+        hands: two(v(0.17, 0.48, -0.11)),
         flat: [0.0; 2],
         feet: two(v(0.12, 0.52, -0.06)),
         toes: [3.7; 2],
@@ -621,6 +631,56 @@ pub fn yoga() -> [(&'static str, Stance); 18] {
         twist: 1.2,
         ..candle
     };
+    let ears = Stance {
+        hips: v(0.0, 0.54, -0.1),
+        lean: [-3.35, -2.6, -1.7],
+        hands: palms(0.08, 0.5),
+        feet: two(v(0.19, 0.06, -0.63)),
+        toes: [-3.8; 2],
+        ..plow
+    };
+    let straddle = Stance {
+        lean: [-1.55, -1.1, -0.3],
+        hands: two(v(0.6, 0.34, -0.46)),
+        flat: [0.0; 2],
+        feet: two(v(0.68, 0.28, -0.5)),
+        points: [0.7; 2],
+        ..seated
+    };
+    let sits_wide = Stance {
+        lean: [0.0, 0.2, 0.0],
+        hands: two(v(0.52, 0.68, 0.34)),
+        feet: two(v(0.6, 0.68, 0.4)),
+        ..straddle
+    };
+    let crow = Stance {
+        hips: v(0.0, 0.66, -0.13),
+        lean: [1.85, 2.0, 1.4],
+        hands: palms(0.17, 0.0),
+        flat: [1.0; 2],
+        feet: two(v(0.12, 0.42, -0.32)),
+        toes: [2.3; 2],
+        knees: [0.45; 2],
+        ..start
+    };
+    let scorpion = Stance {
+        hips: v(0.0, 0.7, -0.02),
+        lean: [3.5, 2.5, 1.4],
+        hands: palms(0.15, 0.25),
+        flat: [1.0; 2],
+        feet: two(v(0.08, 0.45, 0.38)),
+        toes: [1.2; 2],
+        ..start
+    };
+    let kick = Stance {
+        hips: v(-0.12, 0.93, 0.03),
+        lean: [-0.55, -0.15, 0.0],
+        hands: [v(0.34, 1.22, 0.2), v(-0.2, 1.3, 0.2)],
+        feet: [v(0.1, 1.7, 0.36), start.feet[1]],
+        toes: [-1.2, 0.0],
+        points: [0.6, 0.0],
+        ..start
+    };
     [
         ("Forward Fold", fold),
         ("Pyramid Pose", pyramid),
@@ -639,6 +699,12 @@ pub fn yoga() -> [(&'static str, Stance); 18] {
         ("Bridge Pose", bridge),
         ("Legs Up The Wall", candle),
         ("Plow Pose", plow),
+        ("Ear Pressure Pose", ears),
         ("Spinal Twist", twist),
+        ("Reclined Straddle", straddle),
+        ("Seated Straddle Balance", sits_wide),
+        ("Crow Pose", crow),
+        ("Scorpion Pose", scorpion),
+        ("High Kick", kick),
     ]
 }

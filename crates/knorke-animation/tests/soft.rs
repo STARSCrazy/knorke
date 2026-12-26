@@ -30,7 +30,7 @@ fn run(frames: u32, rate: f32, support: f32, place: impl Fn(f32) -> Xform) -> Ve
         skeleton.rest_pose(&mut pose);
         let own = pose[1].translation;
         let place = place(k as f32 / rate);
-        wobble.step(&skeleton, &mut pose, place, 1.0 / rate, G, support);
+        wobble.step(&skeleton, &mut pose, place, 1.0 / rate, G, support, &[]);
         place.rotation.rotate(pose[1].translation - own) * SOFT.share
     };
     (0..frames).map(step).collect()
@@ -82,4 +82,23 @@ fn it_hangs_down_however_the_body_lies() {
         "{free:?}"
     );
     assert!(held.y < 0.0 && held.y > free.y * 0.5, "{held:?}");
+}
+
+#[test]
+fn a_push_shoves_it_aside_and_a_bra_holds_it() {
+    let skeleton = chest();
+    let rests = |support, push: Vec3| {
+        let (mut wobble, mut pose) = (Wobble::new(vec![SOFT]), Vec::new());
+        for _ in 0..300 {
+            skeleton.rest_pose(&mut pose);
+            let place = Xform::IDENTITY;
+            wobble.step(&skeleton, &mut pose, place, 1.0 / 60.0, G, support, &[push]);
+        }
+        (pose[1].translation - Vec3::new(0.0, 0.0, 0.1)) * SOFT.share
+    };
+    let push = Vec3::new(0.02, 0.0, 0.0);
+    let (free, held) = (rests(0.0, push), rests(1.0, push));
+    assert!((free - push).length() < 1e-3, "{free:?}");
+    assert!(held.x > 0.3 * push.x && held.x < 0.7 * push.x, "{held:?}");
+    assert!(rests(0.0, Vec3::default()).length() < 1e-3);
 }

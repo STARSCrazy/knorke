@@ -5,14 +5,14 @@ use std::collections::BTreeSet;
 
 use knorke_animation::{
     Animator, Around, Ball, Block, Blow, Clip, Cloth, FACE, Face, Flinch, Flood, Footing, Form,
-    Garment, Gaze, Goal, Interest, Limbs, Limp, Look, Mood, Morph, Poser, Seam, Skeleton, Stance,
-    Swing, Tight, Tread, Tumble, Wobble, Xform,
+    Garment, Gaze, Goal, Interest, Limbs, Limp, Look, Mood, Morph, Poser, Seam, Skeleton, Soft,
+    Stance, Swing, Tight, Tread, Tumble, Wobble, Xform,
 };
-use knorke_math::{Srgba8, Vec3, det};
+use knorke_math::{Quat, Srgba8, Vec3, Vec3Ext, det};
 use knorke_scene3d::textures::Finish;
 use knorke_scene3d::{
-    Comb, DrawItem, DrawList, HairShow, Hairs, JointMotion, Mesh, MeshDraw, Scene3d, Skin, Texture,
-    Vertex, Wet,
+    Comb, DrawItem, DrawList, HairShow, Hairs, Hard, JointMotion, Mesh, MeshDraw, PRESSES, Press,
+    Scene3d, Skin, Texture, Vertex, Wet,
 };
 use knorke_types::{Diagnostic, Handle, Parallel, Seed};
 
@@ -253,6 +253,13 @@ pub struct Figure {
     look: Option<Look>,
     limbs: Option<Limbs>,
     poser: Poser,
+    /// Its soft parts, and what presses on them in the pose last taken.
+    softs: Vec<Soft>,
+    presses: Vec<Press>,
+    /// By how much that shoves each soft part.
+    pushes: Vec<Vec3>,
+    /// Per joint how its skin gives way ([`JointMotion`]).
+    gives: Vec<f32>,
     /// The muzzle's joint and where that joint is in the rest pose.
     muzzle: Option<(u16, Vec3)>,
     /// The same of its head.
@@ -260,6 +267,40 @@ pub struct Figure {
     /// The palette of the pose last asked for, already placed in the yard.
     pose: Vec<Xform>,
     scratch: Vec<Xform>,
+}
+
+/// How thick hips and thighs are about their joints, how close something comes before it is asked
+/// whether it presses, and the share of how deep it is in that bulges out beside it.
+const HIPS: f32 = 0.13;
+const NEAR: f32 = 0.1;
+const BULGES: f32 = 0.9;
+
+/// Per joint how its skin gives way to what presses on it ([`JointMotion`]): soft parts most,
+/// the belly to the thighs, buttocks and thighs only to what is not of the body.
+fn gives(skeleton: &Skeleton, limbs: Option<&Limbs>, softs: &[Soft]) -> Vec<f32> {
+    let joints = skeleton.joints();
+    let mut gives = vec![0.0; joints.len()];
+    let Some(l) = limbs else {
+        return gives;
+    };
+    let mut spine = joints[usize::from(l.chest)].parent;
+    while let Some(j) = spine.filter(|&j| j != l.pelvis) {
+        gives[usize::from(j)] = 1.2;
+        spine = joints[usize::from(j)].parent;
+    }
+    let thighs = l.legs.map(|leg| leg[0]);
+    for (j, joint) in joints.iter().enumerate() {
+        let helps = joint.parent.is_some_and(|p| thighs.contains(&p));
+        let knee = l.legs.iter().any(|leg| usize::from(leg[1]) == j);
+        if j == usize::from(l.pelvis) || thighs.contains(&(j as u16)) || helps && !knee {
+            gives[j] = 0.5;
+        }
+    }
+    for s in softs {
+        // where half as much hangs on it as anywhere it gives way fully
+        gives[usize::from(s.joint)] = 2.4 / det::max(s.share, 0.1);
+    }
+    gives
 }
 
 /// The colour of `hairs` from root to tip: that of the opaque texels of the `cards` below them.
@@ -554,6 +595,10 @@ impl Figure {
             skin,
             limbs: model.limbs,
             poser: Poser::new(&model.softs),
+            softs: model.softs.clone(),
+            presses: Vec::with_capacity(PRESSES),
+            pushes: Vec::with_capacity(model.softs.len()),
+            gives: gives(&skeleton, model.limbs.as_ref(), &model.softs),
             swing,
             wobble: Wobble::new(model.softs),
             support: model.support,
@@ -682,6 +727,14 @@ impl Figure {
             let (skeleton, pose) = (&self.skeleton, &mut self.pose);
             (self.poser).pose(limbs, skeleton, pose, stance, *weight);
         }
+        // on a posture it looks where that goes
+        let focus = stance.filter(|s| s.1 >= 1.0 && self.limbs.is_some());
+        let focus = focus.map(|_| Interest {
+            id: u32::MAX,
+            at: place.apply(self.poser.focus()),
+            pull: 1.0,
+        });
+        let interests = focus.as_ref().map_or(interests, core::slice::from_ref);
         if let Some(limbs) = &self.limbs {
             let (skeleton, pose) = (&self.skeleton, &mut self.pose);
             (actor.tread).step(limbs, skeleton, pose, place, seconds, footing);
@@ -710,16 +763,27 @@ impl Figure {
             actor.place = place;
         }
         let support = det::max(bra.support(), self.support);
-        let (skeleton, pull) = (&self.skeleton, around.gravity);
-        (actor.wobble).step(skeleton, &mut self.pose, place, seconds, pull, support);
-        let palette = |pose: &mut Vec<Xform>| {
-            self.skeleton.palette(pose);
+        let palette = |skeleton: &Skeleton, pose: &mut Vec<Xform>| {
+            skeleton.palette(pose);
             for joint in pose {
                 *joint = place.then(*joint);
             }
         };
         self.scratch.clone_from(&self.pose);
-        palette(&mut self.pose);
+        palette(&self.skeleton, &mut self.scratch);
+        self.press(&Around { balls, ..around });
+        let (skeleton, pull, pushes) = (&self.skeleton, around.gravity, &self.pushes);
+        (actor.wobble).step(
+            skeleton,
+            &mut self.pose,
+            place,
+            seconds,
+            pull,
+            support,
+            pushes,
+        );
+        self.scratch.clone_from(&self.pose);
+        palette(&self.skeleton, &mut self.pose);
         actor.cloths[0].lie(&self.tight, &self.pose);
         actor.poke = ray.map(|ray| poke(actor.poke, ray, &actor.cloths[0], seconds));
         let mut all = [Ball::default(); BALLS + 1];
@@ -751,7 +815,7 @@ impl Figure {
             let (skeleton, pose) = (&self.skeleton, &mut self.scratch);
             swing.soak(actor.soaked.hair());
             swing.step_over(skeleton, pose, place, seconds, &around, below);
-            palette(pose);
+            palette(skeleton, pose);
             core::mem::swap(&mut self.pose, &mut self.scratch);
         }
         for (part, skin) in self.parts.iter().zip(&mut actor.skins) {
@@ -761,6 +825,95 @@ impl Figure {
         }
         let (joint, rest) = self.muzzle?;
         Some(self.pose[usize::from(joint)].apply(rest))
+    }
+
+    /// Finds what touches the soft parts of the body in `pose`, a palette in the world, and by how
+    /// much that shoves each of [`Figure::softs`].
+    fn press(&mut self, around: &Around<'_>) {
+        self.presses.clear();
+        self.pushes.clear();
+        let Some(l) = &self.limbs else {
+            return;
+        };
+        let (pose, skeleton) = (&self.scratch, &self.skeleton);
+        let at = |j: u16| pose[usize::from(j)].apply(skeleton.rest(j).translation);
+        let limbs = (0..2).flat_map(|i| {
+            let ([hip, knee, foot], [_, elbow, hand]) = (l.legs[i], l.arms[i]);
+            let (hip, knee) = (at(hip), at(knee));
+            [
+                // where the thigh begins it is one with the belly
+                [(hip + (knee - hip) * 0.25, 0.085), (knee, 0.06)],
+                [(knee, 0.06), (at(foot), 0.04)],
+                [(at(elbow), 0.04), (at(hand), 0.03)],
+            ]
+        });
+        let middle = at(l.pelvis);
+        let floor = Vec3::new(middle.x, around.floor - 1.0, middle.z);
+        let floor = Hard::Box(floor, Vec3::new(3.0, 1.0, 3.0), Quat::IDENTITY);
+        let blocks = around.blocks.iter().map(|b| {
+            let (middle, half) = ((b.low + b.high) * 0.5, (b.high - b.low) * 0.5);
+            if b.round {
+                let up = Vec3::new(0.0, half.y - half.x, 0.0);
+                Hard::Bone([(middle - up, half.x), (middle + up, half.x)])
+            } else {
+                Hard::Box(middle, half, b.turn)
+            }
+        });
+        let balls = around.balls.iter().map(|b| Hard::Ball(b.at[1], b.radius));
+        // the way out of a press and how far it is there
+        let out = |hard: &Hard, p: Vec3| match *hard {
+            Hard::Ball(at, r) => ((p - at).normalized(), (p - at).length() - r),
+            Hard::Bone([(a, r), (b, s)]) => {
+                let (bone, off) = (b - a, p - a);
+                let t = off.dot(bone) / det::max(bone.length_squared(), 1e-6);
+                let t = t.clamp(0.0, 1.0);
+                let off = off - bone * t;
+                (off.normalized(), off.length() - r - (s - r) * t)
+            }
+            Hard::Box(at, half, turn) => {
+                let own = turn.inv_rotate(p - at);
+                let over = [
+                    (
+                        Vec3::new(1.0f32.copysign(own.x), 0.0, 0.0),
+                        own.x.abs() - half.x,
+                    ),
+                    (
+                        Vec3::new(0.0, 0.0, 1.0f32.copysign(own.z)),
+                        own.z.abs() - half.z,
+                    ),
+                    (Vec3::new(0.0, 1.0, 0.0), own.y - half.y),
+                ];
+                let far = over.into_iter().max_by(|a, b| a.1.total_cmp(&b.1));
+                let (way, far) = far.expect("three sides");
+                (turn.rotate(way), far)
+            }
+        };
+        let softs = &self.softs;
+        let middle =
+            |s: &Soft| pose[usize::from(s.joint)].apply(skeleton.rest(s.joint).apply(s.at));
+        // how deep it is in the soft parts, and for what is not of the body in hips and thighs
+        let deep = |p: &Hard, own: bool| {
+            let softs = softs.iter().map(|s| s.round - out(p, middle(s)).1);
+            let hips = l.legs.map(|leg| (at(leg[0]) + at(leg[1])) * 0.5);
+            let body = [at(l.pelvis), hips[0], hips[1]].map(|b| HIPS - out(p, b).1);
+            let body = body.into_iter().filter(|_| !own);
+            softs.chain(body).fold(f32::NEG_INFINITY, det::max)
+        };
+        let world = [floor].into_iter().chain(blocks).chain(balls);
+        let world = world.map(|p| (p, deep(&p, false)));
+        let own = limbs.map(Hard::Bone).map(|p| (p, deep(&p, true)));
+        let near = world.chain(own).filter(|p| p.1 > -NEAR).take(PRESSES);
+        self.presses.extend(near.map(|(by, deep)| Press {
+            by,
+            bulge: BULGES * deep.clamp(0.0, 0.06),
+        }));
+        self.pushes.extend(softs.iter().map(|s| {
+            let shoves = self.presses.iter().map(|p| {
+                let (way, far) = out(&p.by, middle(s));
+                way * (0.5 * det::max(s.round - far, 0.0))
+            });
+            shoves.fold(Vec3::default(), |a, b| a + b)
+        }));
     }
 
     /// Where the head is in the pose last taken; needs [`Model::limbs`].
@@ -921,10 +1074,11 @@ impl Figure {
     fn show(&self, i: usize, actor: &Actor, mesh: &mut Mesh) {
         match &self.parts[i].shape {
             Shape::Body(_) => {
-                mesh.set_pose(self.pose.iter().map(|x| -> JointMotion {
+                mesh.set_pose(self.pose.iter().enumerate().map(|(j, x)| -> JointMotion {
                     let (q, t) = (x.rotation, x.translation);
-                    [[q.x, q.y, q.z, q.w], [t.x, t.y, t.z, 0.0]]
+                    [[q.x, q.y, q.z, q.w], [t.x, t.y, t.z, self.gives[j]]]
                 }));
+                mesh.set_presses(&self.presses);
                 mesh.set_soaks(if self.parts[i].hair {
                     actor.soaked.head()
                 } else {

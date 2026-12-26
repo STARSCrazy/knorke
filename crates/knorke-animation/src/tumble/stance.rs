@@ -30,6 +30,8 @@ pub struct Stance {
     pub toes: [f32; 2],
     /// How far each knee bends to the side in place of ahead, 0 to 1.
     pub knees: [f32; 2],
+    /// How far each foot points on along its shin in place of what `toes` says, 0 to 1.
+    pub points: [f32; 2],
 }
 
 /// The share of its thickness a lying body keeps.
@@ -38,10 +40,15 @@ const LIES: f32 = 0.85;
 const BENDS: [f32; 2] = [0.8, 0.7];
 /// The same of knees and elbows.
 const BONY: f32 = 0.6;
+/// How thick thigh and shin are at both ends.
+const THIGH: [f32; 2] = [0.1, 0.065];
+const SHIN: [f32; 2] = [0.065, 0.045];
+/// The share of its size a soft part keeps under the weight of the body.
+const GIVES: f32 = 0.25;
 /// How often the trunk is lifted at most.
 const LIFTS: usize = 8;
 /// The numbers of a [`Stance`].
-const NUMBERS: usize = 25;
+const NUMBERS: usize = 27;
 
 impl Stance {
     fn numbers(&self) -> [f32; NUMBERS] {
@@ -51,8 +58,33 @@ impl Stance {
         let ([p, q], [r, s]) = (self.flat, self.toes);
         let (v, [i, j]) = (self.hips, self.knees);
         [
-            v.x, v.y, v.z, h, m, k, a.x, a.y, a.z, b.x, b.y, b.z, p, q, c.x, c.y, c.z, d.x, d.y,
-            d.z, r, s, i, j, self.twist,
+            v.x,
+            v.y,
+            v.z,
+            h,
+            m,
+            k,
+            a.x,
+            a.y,
+            a.z,
+            b.x,
+            b.y,
+            b.z,
+            p,
+            q,
+            c.x,
+            c.y,
+            c.z,
+            d.x,
+            d.y,
+            d.z,
+            r,
+            s,
+            i,
+            j,
+            self.twist,
+            self.points[0],
+            self.points[1],
         ]
     }
 
@@ -67,6 +99,7 @@ impl Stance {
             toes: [n[20], n[21]],
             knees: [n[22], n[23]],
             twist: n[24],
+            points: [n[25], n[26]],
         }
     }
 
@@ -165,6 +198,49 @@ fn above([a, b, c]: [Vec3; 3], low: f32) -> Vec3 {
     foot + (up * cos + side * det::max(1.0 - cos * cos, 0.0).sqrt()) * off.length()
 }
 
+/// The four bones of the legs, left before right and thigh before shin, and how thick they are
+/// at both ends.
+fn legs(p: &Points) -> [([Vec3; 2], [f32; 2]); 4] {
+    [0, 1, 2, 3].map(|n| {
+        let i = n / 2;
+        if n % 2 == 0 {
+            ([p[HIPS[i]], p[KNEES[i]]], THIGH)
+        } else {
+            ([p[KNEES[i]], p[FEET[i]]], SHIN)
+        }
+    })
+}
+
+/// How deep a ball at `at` is in a bone from `a` to `b` as `thick` as that, and the way out.
+fn inside(at: Vec3, round: f32, [a, b]: [Vec3; 2], thick: [f32; 2]) -> (f32, Vec3) {
+    let bone = b - a;
+    let t = (at - a).dot(bone) / det::max(bone.length_squared(), 1e-6);
+    let t = t.clamp(0.0, 1.0);
+    let off = at - a - bone * t;
+    let thick = thick[0] + (thick[1] - thick[0]) * t;
+    (LIES * (round + thick) - off.length(), off.normalized())
+}
+
+/// How deep one leg is in the other, the way from the right one to the left one there, and
+/// whether that is nearer to the feet than to the knees.
+fn crossed(p: &Points) -> (f32, Vec3, bool) {
+    let all = legs(p);
+    let mut worst = (0.0, Vec3::default(), false);
+    for (n, ([a, b], thick)) in all[..2].iter().enumerate() {
+        // where the thighs begin they touch
+        for t in [0.5, 0.75, 1.0].map(|t: f32| if n == 0 { t } else { t - 0.25 }) {
+            let round = thick[0] + (thick[1] - thick[0]) * t;
+            for (other, thick) in &all[2..] {
+                let (deep, out) = inside(*a + (*b - *a) * t, round, *other, *thick);
+                if deep > worst.0 {
+                    worst = (deep, out, n == 1 && t > 0.4);
+                }
+            }
+        }
+    }
+    worst
+}
+
 impl Poser {
     /// For a body with these soft parts on its chest.
     pub fn new(softs: &[Soft]) -> Self {
@@ -204,13 +280,42 @@ impl Poser {
         body.stand(limbs, skeleton, pose, Xform::IDENTITY);
         body.points = body.rests(stance, &self.bust);
         let up = Vec3::new(0.0, 1.0, 0.0);
-        body.palms = stance.flat.map(|flat| (flat, up));
+        body.palms = [0, 1].map(|i| {
+            // a hand on the floor stays there
+            let flat = stance.flat[i];
+            body.holds(i, 1.0 - 2.0 * flat).unwrap_or((flat, up))
+        });
         self.was.clear();
         self.was.extend_from_slice(pose);
         body.write(limbs, skeleton, pose, Xform::IDENTITY, 0.0);
         for (x, was) in pose.iter_mut().zip(&self.was) {
             *x = was.mix(*x, weight);
         }
+    }
+}
+
+impl Poser {
+    /// What a body in the stance last taken looks at: its hands or feet if they are before its
+    /// face, else what is ahead, or the floor there.
+    pub fn focus(&self) -> Vec3 {
+        let p = &self.body.points;
+        let up = (p[HEAD] - p[NECK]).normalized();
+        let side = p[SHOULDERS[0]] - p[SHOULDERS[1]];
+        let ahead = side.cross(up).normalized();
+        let middle = |of: [usize; 2]| (p[of[0]] + p[of[1]]) * 0.5;
+        let spots = [middle(HANDS), p[FEET[0]], p[FEET[1]], middle(FEET)];
+        let seen = |at: &Vec3| {
+            let way = *at - p[HEAD];
+            way.length() > 0.25 && way.normalized().dot(ahead) > 0.75
+        };
+        spots.into_iter().find(seen).unwrap_or_else(|| {
+            let far = if ahead.y < 0.0 {
+                det::min(p[HEAD].y / -ahead.y, 3.0)
+            } else {
+                3.0
+            };
+            p[HEAD] + ahead * det::max(far, 0.3)
+        })
     }
 }
 
@@ -264,7 +369,7 @@ impl Tumble {
             let [_, [up, ahead, left]] = frames(&p);
             let soft = bust.iter().map(|&(at, round)| {
                 let at = p[CHEST] + up * at.x + ahead * at.y + left * at.z;
-                (at, round)
+                (at, GIVES * round)
             });
             // how far a ball is in a leg, by how far from `from` it turns
             let deep = |from: usize, (at, round): (Vec3, f32)| {
@@ -293,8 +398,15 @@ impl Tumble {
             let knees = det::max(sunk(KNEES[0], BONY), sunk(KNEES[1], BONY));
             let rise = det::max(det::max(sunk(CHEST, LIES), sunk(NECK, LIES)), knees);
             let up = sunk(HEAD, LIES) / (p[HEAD] - p[NECK]).length();
-            if det::max(det::max(trunk, head), det::max(rise, up)) < 0.005 {
+            let (cross, way, low) = crossed(&p);
+            if [trunk, head, rise, up, cross].iter().all(|&by| by < 0.005) {
                 break;
+            }
+            if low {
+                s.feet[0] += way * (0.5 * cross);
+                s.feet[1] -= way * (0.5 * cross);
+            } else {
+                s.knees = s.knees.map(|k| det::min(k + cross, 1.0));
             }
             s.hips.y += rise;
             // both open the body, as legs are always on its front: at the hips, and the back
@@ -306,7 +418,9 @@ impl Tumble {
             s.lean[2] -= det::min(up, 0.5) * det::sin(s.lean[2]).signum();
             p = self.meet(&s);
         }
+        let [_, frame] = frames(&p);
         for i in 0..2 {
+            self.clear_arm(&mut p, i, frame, bust);
             let arm = [SHOULDERS, ELBOWS, HANDS].map(|l| p[l[i]]);
             p[ELBOWS[i]] = above(arm, BONY * ROUND[ELBOWS[i]]);
         }
@@ -324,6 +438,79 @@ impl Tumble {
             }
         }
         p
+    }
+
+    /// Lays hand `i` around the shin it is on, if it is, as much as `most`; how much, and the way
+    /// away from there.
+    fn holds(&mut self, i: usize, most: f32) -> Option<(f32, Vec3)> {
+        let p = &mut self.points;
+        let (hand, elbow) = (p[HANDS[i]], p[ELBOWS[i]]);
+        let [_, left, _, right] = legs(p);
+        let near = [left, right].map(|(bone, thick)| {
+            let (deep, out) = inside(hand, ROUND[HANDS[i]], bone, thick);
+            (deep, out, (bone[1] - bone[0]).normalized())
+        });
+        let (deep, out, bone) = near.into_iter().max_by(|a, b| a.0.total_cmp(&b.0))?;
+        // up to 4 cm off
+        let much = det::min((deep + 0.04) / 0.025, most).clamp(0.0, 1.0);
+        if much <= 0.0 {
+            return None;
+        }
+        let on = (hand - elbow).normalized();
+        let round = out.cross(bone);
+        let round = round * (round.dot(on) * 4.0).clamp(-1.0, 1.0);
+        let long = (p[FINGERS[i]] - hand).length();
+        // half around it, half on along the arm
+        let fingers = across(round + across(on, out) * 0.6, out).normalized();
+        let was = (p[FINGERS[i]] - hand).normalized();
+        let fingers = (was * (1.0 - much) + fingers * much).normalized();
+        p[FINGERS[i]] = hand + fingers * long;
+        Some((much, out))
+    }
+
+    /// Brings arm `i` out of trunk, head and legs: the hand to the skin, the elbow around it.
+    fn clear_arm(&self, p: &mut Points, i: usize, frame: [Vec3; 3], bust: &[(Vec3, f32)]) {
+        let [up, ahead, left] = frame;
+        let still = *p;
+        let trunk = [(PELVIS, CHEST), (CHEST, NECK), (HEAD, HEAD)];
+        let trunk = trunk.map(|(a, b)| ([still[a], still[b]], [ROUND[a], ROUND[b]]));
+        let soft = bust.iter().map(|&(at, round)| {
+            let at = still[CHEST] + up * at.x + ahead * at.y + left * at.z;
+            ([at; 2], [GIVES * round; 2])
+        });
+        let body = || trunk.into_iter().chain(legs(&still)).chain(soft.clone());
+        let clip = &self.clip[1];
+        let long = |a: usize, b: usize| (clip[b] - clip[a]).length();
+        let bones = [long(SHOULDERS[i], ELBOWS[i]), long(ELBOWS[i], HANDS[i])];
+        let shoulder = p[SHOULDERS[i]];
+        let fingers = p[FINGERS[i]] - p[HANDS[i]];
+        for _ in 0..LIFTS {
+            // the upper arm begins in the body
+            let spots = [0.6, 0.8, 1.0, 1.33, 1.66, 2.0].map(|t: f32| {
+                let (elbow, hand) = (p[ELBOWS[i]], p[HANDS[i]]);
+                if t <= 1.0 {
+                    (t, shoulder + (elbow - shoulder) * t, ROUND[ELBOWS[i]])
+                } else {
+                    (t, elbow + (hand - elbow) * (t - 1.0), ROUND[HANDS[i]])
+                }
+            });
+            let all = spots.into_iter().flat_map(|(t, at, round)| {
+                body().map(move |(bone, thick)| {
+                    let (deep, out) = inside(at, round, bone, thick);
+                    (deep, out, t)
+                })
+            });
+            let deepest = all.max_by(|a, b| a.0.total_cmp(&b.0));
+            let Some((deep, out, t)) = deepest.filter(|d| d.0 > 0.003) else {
+                break;
+            };
+            let by = out * deep;
+            let mut hand = p[HANDS[i]] + by * det::max(t - 1.0, 0.0);
+            hand.y = det::max(hand.y, det::min(p[HANDS[i]].y, ROUND[HANDS[i]]));
+            let elbow = p[ELBOWS[i]] + by * (1.5 * det::min(t, 2.0 - 0.5 * t));
+            [p[ELBOWS[i]], p[HANDS[i]]] = between(shoulder, hand, bones, elbow - shoulder);
+        }
+        p[FINGERS[i]] = p[HANDS[i]] + fingers;
     }
 
     /// The points of a body that stands as in `clip` and takes the stance `s`.
@@ -367,7 +554,11 @@ impl Tumble {
             let down = core::f32::consts::FRAC_PI_2 - self.rest.ankles[i] + s.toes[i];
             let (sin, cos) = det::sin_cos(down);
             let foot = turn.rotate(Vec3::new(0.0, -sin, cos)) + out * 0.12;
-            let foot = foot.normalized();
+            // a shin goes on a little ahead of itself
+            let shin = (p[FEET[i]] - p[KNEES[i]]).normalized();
+            let on = shin + across(shin.cross(hips[2]) * -1.0, shin).normalized() * 0.45;
+            let on = on.normalized() * s.points[i];
+            let foot = (foot.normalized() * (1.0 - s.points[i]) + on).normalized();
             p[TOES[i]] = p[FEET[i]] + foot * long(FEET[i], TOES[i]);
 
             let shoulder = p[CHEST] + put(own[1], chest, clip[SHOULDERS[i]] - clip[CHEST]);

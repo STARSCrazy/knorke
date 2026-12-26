@@ -42,7 +42,8 @@ pub struct Mesh {
 }
 
 /// Where a joint moves a point of the rest pose: a unit quaternion `[x, y, z, w]`, then a
-/// translation `[x, y, z, 0]`.
+/// translation and how its skin gives way to a [`Press`]: `[x, y, z, soft]`, from 0.4 on fully to what
+/// is not of the body, from 1.2 on to its own bones too.
 pub type JointMotion = [[f32; 4]; 2];
 
 /// Where a vertex of cloth goes when it is soaked ([`Mesh::with_clung`]).
@@ -71,6 +72,30 @@ pub struct Soak {
     /// It is slime ([`Wet::slime`]), which lies on it.
     pub slime: bool,
 }
+
+/// Something hard in the scene that presses soft skin flat.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Press {
+    /// What it is.
+    pub by: Hard,
+    /// By how much skin close to where it presses bulges out along its surface.
+    pub bulge: f32,
+}
+
+/// The shape of a [`Press`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Hard {
+    /// A bone of the same body between two ends, and how thick it is there. Only what is softest
+    /// gives way to it: a thigh is not to flatten itself.
+    Bone([(Vec3, f32); 2]),
+    /// A ball: its middle and radius.
+    Ball(Vec3, f32),
+    /// A box: its middle, half its size and how it is turned.
+    Box(Vec3, Vec3, Quat),
+}
+
+/// So many of them press on a mesh at once.
+pub const PRESSES: usize = 8;
 
 /// So many wet places a mesh shows at once.
 pub const SOAKS: usize = 16;
@@ -170,6 +195,7 @@ pub struct Pose {
     body: Handle<Mesh>,
     joints: Vec<JointMotion>,
     soaks: Vec<Soak>,
+    presses: Vec<Press>,
 }
 
 impl Pose {
@@ -186,6 +212,11 @@ impl Pose {
     /// Where it is wet, at most [`SOAKS`] places.
     pub fn soaks(&self) -> &[Soak] {
         &self.soaks
+    }
+
+    /// What presses on it, at most [`PRESSES`].
+    pub fn presses(&self) -> &[Press] {
+        &self.presses
     }
 }
 
@@ -286,6 +317,7 @@ impl Mesh {
                 body,
                 joints: Vec::new(),
                 soaks: Vec::new(),
+                presses: Vec::new(),
             }),
             ..Self::default()
         }
@@ -305,6 +337,15 @@ impl Mesh {
         if let Some(pose) = &mut self.pose {
             pose.soaks.clear();
             pose.soaks.extend(soaks.iter().take(SOAKS));
+            self.revision.bump();
+        }
+    }
+
+    /// Presses on the soft skin of a [`Mesh::posed`]; the first [`PRESSES`] count.
+    pub fn set_presses(&mut self, presses: &[Press]) {
+        if let Some(pose) = &mut self.pose {
+            pose.presses.clear();
+            pose.presses.extend(presses.iter().take(PRESSES));
             self.revision.bump();
         }
     }
