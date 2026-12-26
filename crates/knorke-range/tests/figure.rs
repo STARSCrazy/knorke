@@ -573,6 +573,12 @@ fn a_hand_slides_from_the_shoulder_to_the_foot_without_a_jump() {
             "hand {hand}: from {top:.2} to {:.2}, {off:.3} off, {fast:.3} a tick, knees {shakes:.3}",
             was.y
         );
+        let [head, hips] = [s.limbs.neck, s.limbs.pelvis].map(|joint| {
+            let rest = s.skeleton.rest(joint).translation;
+            s.figure.palette()[usize::from(joint)].apply(rest).y
+        });
+        println!("neck at {head:.2}, hips at {hips:.2}");
+        assert!(head > hips + 0.1, "it hangs over its feet");
         assert!(top > 1.3 && was.y < 0.2);
         assert!(off < 0.05 && fast < 0.025 && shakes < 0.008);
         for (now, was) in s.figure.soles().unwrap().iter().zip(feet) {

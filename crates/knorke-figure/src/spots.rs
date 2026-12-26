@@ -231,6 +231,8 @@ pub const EXERCISES: [Exercise; 34] = {
 /// How far from the line out of a bone the skin still counts, and how far out.
 const NEAR: f32 = 0.025;
 const FAR: f32 = 0.3;
+/// How much further out a hand lies where a skirt comes between, which its fingers would sink into.
+const CLOTH: f32 = 0.014;
 /// How many places a stroke goes through.
 const PLACES: usize = 24;
 /// Into how many steps a sweep goes from one spot to the next.
@@ -249,6 +251,10 @@ pub(crate) fn spots(figure: &Model, skeleton: &Skeleton) -> (Vec<[Vec<Goal>; 2]>
     let swings = |j: &u16| figure.chains.iter().any(|c| c.joints.contains(j));
     let skin: Vec<Vec3> = (figure.parts.iter())
         .filter(|p| p.loose.is_none() && !p.bindings.iter().any(|b| b.joints.iter().any(swings)))
+        .flat_map(|p| p.vertices.iter().map(|v| Vec3::new(v.x, v.y, v.z)))
+        .collect();
+    let skirt: Vec<Vec3> = (figure.parts.iter())
+        .filter(|p| p.loose.as_ref().is_some_and(|l| !l.outer.is_empty()))
         .flat_map(|p| p.vertices.iter().map(|v| Vec3::new(v.x, v.y, v.z)))
         .collect();
     // where the line out of a bone starts, and the joint that carries the place
@@ -275,12 +281,16 @@ pub(crate) fn spots(figure: &Model, skeleton: &Skeleton) -> (Vec<[Vec<Goal>; 2]>
         (joint, from, out)
     };
     let skinned = |(joint, from, out): Place| -> Place {
-        let high = skin.iter().filter_map(|&p| {
-            let far = (p - from).dot(out);
-            let near = (p - from - out * far).length() < NEAR;
-            (near && (0.0..FAR).contains(&far)).then_some(far)
-        });
-        let high = high.reduce(det::max).unwrap_or(0.08);
+        let highest = |points: &[Vec3]| {
+            let far = points.iter().filter_map(|&p| {
+                let far = (p - from).dot(out);
+                let near = (p - from - out * far).length() < NEAR;
+                (near && (0.0..FAR).contains(&far)).then_some(far)
+            });
+            far.reduce(det::max)
+        };
+        let cloth = highest(&skirt).map_or(0.0, |_| CLOTH);
+        let high = highest(&skin).unwrap_or(0.08) + cloth;
         let on = skeleton.rest(joint);
         let at = on.inverse().apply(from + out * high);
         (joint, at, on.rotation.inv_rotate(out))

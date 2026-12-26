@@ -332,9 +332,13 @@ impl Poser {
         let squats = hands
             .iter()
             .any(|(goal, weight)| *weight > 0.0 && squats(goal));
-        // from 1 on it is the knees that give more
+        // from 1 on it is the knees that give more, and the back comes up again: the head stays
+        // above the hips
         let share = |bend: f32| match (all, squats) {
-            (true, _) => [1.0, 0.4 + 0.6 * det::max(bend - 1.0, 0.0)],
+            (true, _) => {
+                let deep = det::max(bend - 1.0, 0.0);
+                [0.9 - 0.2 * deep, 0.4 + 0.7 * deep]
+            }
             (_, true) => SQUATS,
             _ => [1.0; 2],
         };
