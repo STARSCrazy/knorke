@@ -21,6 +21,14 @@ serde_json = { workspace = true, optional = true }
 # The body for the picture; without it only the simulation.
 body = ["dep:knorke-animation", "dep:knorke-scene3d", "dep:knorke-assets", "dep:serde", "dep:serde_json"]
 
+[dev-dependencies]
+# The sheets of `examples/motions.rs`.
+png = { workspace = true }
+
+[[example]]
+name = "motions"
+required-features = ["body"]
+
 [[test]]
 name = "model"
 required-features = ["body"]

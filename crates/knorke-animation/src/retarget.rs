@@ -39,7 +39,7 @@ pub struct Pair {
 }
 
 /// The shortest turn from the direction `a` to `b`.
-fn arc(a: Vec3, b: Vec3) -> Quat {
+pub(crate) fn arc(a: Vec3, b: Vec3) -> Quat {
     let (a, b) = (a.normalized(), b.normalized());
     let axis = a.cross(b);
     // opposite: no shortest one, and no two rest poses differ that much

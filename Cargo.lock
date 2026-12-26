@@ -259,6 +259,7 @@ dependencies = [
  "knorke-math",
  "knorke-scene3d",
  "knorke-types",
+ "png",
  "serde",
  "serde_json",
 ]

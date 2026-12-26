@@ -3,8 +3,9 @@
 //! them by Quaternius), as `tools/pack_motions.py` packs them. A game with motions of its own
 //! makes a [`Library`] of those.
 
-use knorke_animation::{Aim, Clip, Pair, Skeleton, pace, retarget};
+use knorke_animation::{Aim, Clip, Pair, Report, Skeleton, judge, pace, plant, retarget, smooth};
 use knorke_assets::{AssetId, Mesh, Rig, RigJoint};
+use knorke_math::Vec3;
 use knorke_types::Diagnostic;
 
 use crate::gait::{Kind, Legs, Shoes};
@@ -50,6 +51,8 @@ pub fn mannequin() -> Result<Mesh, Diagnostic> {
 
 /// Units a second from which on a motion that goes round is a walk.
 const WALKS: f32 = 0.4;
+/// Seconds before and after that take the shaking out of a joint.
+const SHAKES: f32 = 0.04;
 const LOOP: &str = "_loop";
 
 fn plain(name: &str) -> &str {
@@ -67,6 +70,7 @@ pub struct Library<'a> {
     scale: f32,
     legs: Legs,
     shoes: Shoes,
+    mends: bool,
 }
 
 impl<'a> Library<'a> {
@@ -140,6 +144,7 @@ impl<'a> Library<'a> {
         Ok(Self {
             legs,
             shoes: Shoes::default(),
+            mends: false,
             rig,
             theirs,
             ours,
@@ -154,6 +159,15 @@ impl<'a> Library<'a> {
         Self { shoes, ..self }
     }
 
+    /// Its motions from now on without shaking, on the floor and with feet that stay where they
+    /// step: for motions a machine made ([`knorke_animation::plant`]).
+    pub fn mended(self) -> Self {
+        Self {
+            mends: true,
+            ..self
+        }
+    }
+
     /// The motion `name` for the guard; one whose name in the file ends in `_loop` starts over
     /// at its end.
     pub fn clip(&self, name: &str) -> Option<Clip> {
@@ -164,6 +178,11 @@ impl<'a> Library<'a> {
         };
         let (from, to) = (&self.theirs, &self.ours);
         let clip = retarget(&clip, from, to, &self.pairs, &self.feet, self.scale);
+        let clip = if self.mends {
+            plant(&smooth(&clip, to, SHAKES), to, &self.legs())
+        } else {
+            clip
+        };
         let kind = if name == USED[0] {
             Kind::Stand
         } else if clip.looped && self.pace(&clip) > WALKS {
@@ -183,6 +202,44 @@ impl<'a> Library<'a> {
     pub fn pace(&self, clip: &Clip) -> f32 {
         let feet: Vec<u16> = self.feet.iter().map(|f| f[1]).collect();
         pace(clip, &self.ours, &feet)
+    }
+
+    fn legs(&self) -> knorke_animation::Legs {
+        knorke_animation::Legs {
+            hips: self.legs.pelvis,
+            sides: self.legs.sides,
+        }
+    }
+
+    /// `clip`, one of its motions, in numbers.
+    pub fn judge(&self, clip: &Clip) -> Report {
+        judge(clip, &self.ours, &self.legs())
+    }
+
+    /// A figure of lines at `count` even times of `clip`. A line is where it ends, and how far to
+    /// the left its joint is at rest, which tells the left limbs from the right ones.
+    pub fn lines(&self, clip: &Clip, count: u32) -> Vec<Vec<([Vec3; 2], f32)>> {
+        let ours: Vec<u16> = self.pairs.iter().map(|p| p.to).collect();
+        (0..count)
+            .map(|k| {
+                let mut pose = Vec::new();
+                self.ours.rest_pose(&mut pose);
+                clip.sample(clip.duration * k as f32 / count as f32, &mut pose);
+                self.ours.palette(&mut pose);
+                let at = |j: u16| pose[usize::from(j)].apply(self.ours.rest(j).translation);
+                let above = |j: u16| {
+                    let mut above = self.ours.joints()[usize::from(j)].parent;
+                    while let Some(p) = above.filter(|p| !ours.contains(p)) {
+                        above = self.ours.joints()[usize::from(p)].parent;
+                    }
+                    above
+                };
+                (ours.iter().filter_map(|&j| {
+                    Some(([at(above(j)?), at(j)], self.ours.rest(j).translation.x))
+                }))
+                .collect()
+            })
+            .collect()
     }
 
     /// Gives `guard` the motions it uses, where the library has them.
