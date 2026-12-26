@@ -17,7 +17,7 @@ use crate::closet::GLASSES;
 use crate::cut::PATTERNS;
 use crate::dress::{self, Notes};
 use crate::gait::Shoes;
-use crate::hang::{Fit, Joints, drape, hang, moved, normals_of, smooth, welded};
+use crate::hang::{Fit, Joints, between, drape, hang, moved, normals_of, smooth, welded};
 use crate::hat::Shell;
 use crate::over::{Worn, hair_over};
 use crate::seat::{How, Seat, Skin, Surface as Below, sum_of};
@@ -29,6 +29,9 @@ const SKIN: &str = "Koerper";
 const LOOSE: f32 = 0.12;
 /// How far below its belt the briefs under a skirt end.
 const BRIEFS: f32 = 0.24;
+/// Between these shares of the way from the middle to the shoulder joint the upper arm begins to
+/// take the skin and the clothes along.
+const NECK: [f32; 2] = [0.5, 1.0];
 
 /// How bright brows and lashes are beside the hair, by the start of the part's name.
 const BROWS: [(&str, f32); 2] = [("Brauen", 0.45), ("Wimpern", 0.2)];
@@ -969,6 +972,9 @@ fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
         body.indices = shown.flatten().collect();
     }
     whole.parts.extend(briefs);
+    for part in &mut whole.parts {
+        free_neck(part, &rig);
+    }
     dye_brows(&mut whole.parts);
     whole.rig = Some(rig);
     Ok((whole, out))
@@ -988,6 +994,31 @@ fn below_hat(parts: &mut [MeshPart], rig: &Rig, hat: usize) {
         let mut points: Vec<Vec3> = part.positions.iter().map(|&p| p.into()).collect();
         shell.press(&mut points);
         moved(part, &points);
+    }
+}
+
+/// Lets the collarbone lead beside the neck, in place of the upper arm: a raised one would pull a
+/// collar up in steps, for the files give it a share from one point to the next.
+fn free_neck(part: &mut MeshPart, rig: &Rig) {
+    let Some(skin) = &mut part.skin else { return };
+    let arms: Vec<_> = (rig.joints.iter().enumerate())
+        .filter(|(_, j)| matches!(&*j.name, "upperarm_l" | "upperarm_r"))
+        .filter_map(|(i, j)| Some((i as u16, j.parent?, global(rig, i).translation.x)))
+        .collect();
+    let points = part.positions.iter().zip(&mut skin.joints);
+    for ((p, joints), weights) in points.zip(&mut skin.weights) {
+        for &(arm, collarbone, shoulder) in &arms {
+            let Some(k) = joints.iter().position(|&j| j == arm) else {
+                continue;
+            };
+            let stays = smooth((p[0] / shoulder - NECK[0]) / (NECK[1] - NECK[0]));
+            let goes = weights[k] * (1.0 - stays);
+            if goes > 0.0 {
+                weights[k] -= goes;
+                let goes = ([collarbone; 4], [goes, 0.0, 0.0, 0.0]);
+                (*joints, *weights) = between((*joints, *weights), goes);
+            }
+        }
     }
 }
 
@@ -1148,6 +1179,47 @@ mod tests {
         dye_brows(&mut parts);
         let [r, g, b, a] = colour(&parts);
         assert!(r > g && g > b && r < 120 && a == 90, "{r} {g} {b} {a}");
+    }
+
+    #[test]
+    fn a_raised_arm_takes_no_collar_along() {
+        let joint = |name: &str, parent, x| knorke_assets::RigJoint {
+            name: name.into(),
+            parent,
+            translation: [x, 0.0, 0.0],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+        };
+        let rig = Rig {
+            joints: vec![
+                joint("clavicle_r", None, -0.05),
+                joint("upperarm_r", Some(0), -0.1),
+            ],
+            clips: Vec::new(),
+        };
+        let mut part = MeshPart {
+            name: "T-Shirt".into(),
+            positions: vec![[-0.07, 0.0, 0.0], [-0.12, 0.0, 0.0], [-0.2, 0.0, 0.0]],
+            normals: None,
+            strands: None,
+            indices: Vec::new(),
+            surface: Surface::Plain,
+            base_color: [1.0; 4],
+            anim: None,
+            relief: None,
+            skin: Some(knorke_assets::Skin {
+                joints: vec![[0, 1, 0, 0]; 3],
+                weights: vec![[0.6, 0.4, 0.0, 0.0]; 3],
+            }),
+            shapes: Vec::new(),
+        };
+        free_neck(&mut part, &rig);
+        let skin = part.skin.unwrap();
+        let [neck, between, arm] = [0, 1, 2].map(|i| {
+            let on = skin.joints[i].iter().zip(skin.weights[i]);
+            on.filter(|(j, _)| **j == 1).map(|(_, w)| w).sum::<f32>()
+        });
+        assert!(neck < 1e-6 && between < 0.3 && between > 0.1, "{between}");
+        assert!((arm - 0.4).abs() < 1e-6, "{arm}");
     }
 
     /// A square upright in the figure's space, 1 wide and 2 high, dyed and with one band across.
