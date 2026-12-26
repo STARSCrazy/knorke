@@ -782,7 +782,8 @@ Zwei Modelle, beide brauchen dieselben Grundlagen:
 | Skalierung in Gelenken, Inverse Kinematik, Animationen zwischen Figuren übertragen | offen | erst bei einem Verbraucher |
 | Bewegungen von KI prüfen und reparieren | erledigt 2026-12-26 (Auftrag Manuel) | `judge`, `smooth`, `plant`, `follow`, Beispiel `motions`; 23 Videos ausgewertet in [animation-videos.md](3d/animation-videos.md) |
 | Taumeln, weiche Gelenke, Abfangen im Sturz | erledigt 2026-12-26 (Auftrag Manuel) | [3D-5](3d/3d-5-shooter.md#treffermodell-2026-12-24) |
-| Bewegung aus Text (Kimodo) oder Video (GEM-X) erzeugen | offen (Vorschlag 2026-12-26) | braucht eine NVIDIA-Karte, hier nicht ausprobiert; es fehlt die Zuordnung der 77 SOMA-Gelenke. Quellen in 17.11 |
+| Bewegung aus Text erzeugen (Kimodo) | erledigt (2026-12-26) | [kimodo.cpp](https://github.com/localai-org/kimodo.cpp) über Vulkan auf der RX 6700 XT, 10 bis 20 s je Bewegung; Werkzeug und Anleitung im Skill `mv-animation`. Rutschen rund 2 cm, nach `--mend` höchstens 0,2 cm. Hinken misslang zweimal |
+| Bewegung aus Video erzeugen (GEM-X) | geplant (Auftrag 2026-12-26, als Nächstes) | [gem-x.cpp](https://github.com/localai-org/gem-x.cpp) über Vulkan, höchstens 120 Bilder je Video, bisher nur unter Linux getestet; Zuordnung der 77 SOMA-Gelenke fehlt, Lizenzen von Meta (SAM 3D Body, DINOv3) vor Nutzung im Spiel prüfen |
 | Ein Schlag trifft jedes nahe Ziel, Schritt-Ereignis aus dem Fußkontakt, Flugbahn prüfen, Wesen mit vielen Beinen | offen (2026-12-26) | Verfahren stehen in [animation-videos.md](3d/animation-videos.md); erst bei einem Verbraucher |
 | Skelett-Animation in 2D (Bones für Sprites) | offen | erst bei einem Verbraucher |
 | Integrationsprofil `character.motion.animation` | geplant | Abschnitt 4.2 |
