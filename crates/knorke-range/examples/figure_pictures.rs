@@ -25,7 +25,7 @@
 //! `A` `S` `D` go without turning,
 //! `j` jump, `e` hold, `b` ball, `B` bullet, `x` blast, `f` fist, `o` heavy ball, `c` car, `u` the camera
 //! round (60 are half a turn), `v` wind, `m` moon, `h` handstand, `y` the exercises, `Y` from the
-//! sweeps on, `t` a hand to the next [`Spot`], `k` a ball pressed into its
+//! sweeps on, `z` from the finger tip on, `t` a hand to the next [`Spot`], `k` a ball pressed into its
 //! clothes, `p` `q` `g` `l` `n` water at it (toy pistol, pumped toy gun, garden hose, fire hose,
 //! water cannon), as capitals out of its own hands, `.` nothing.
 //!
@@ -651,6 +651,7 @@ fn play_film<'d>(
             Some('y') => steer.exercises = Some(0.0),
             // the sweeps among them
             Some('Y') => steer.exercises = Some(76.8),
+            Some('z') => steer.exercises = Some(98.8),
             Some('t') => {
                 steer.touches = [None; 2];
                 if let Some(&spot) = Spot::ALL.get(touched) {

@@ -601,21 +601,24 @@ impl Cover {
             let hit = |way| {
                 let cells = Self::touched(&[from, from + way * LOOSE]);
                 let mut near = cells.filter_map(|cell| self.cells.get(&cell)).flatten();
-                near.any(|&i| hits(from, way, &self.triangles[i as usize]))
+                near.any(|&i| {
+                    meets(from, way, &self.triangles[i as usize])
+                        .is_some_and(|far| (0.0..LOOSE).contains(&far))
+                })
             };
             ways.into_iter().all(hit)
         })
     }
 }
 
-/// Whether the ray meets the triangle within [`LOOSE`] (Möller and Trumbore 1997).
-fn hits(from: Vec3, way: Vec3, [a, b, c]: &[Vec3; 3]) -> bool {
+/// How far along `way` the line through `from` meets the triangle (Möller and Trumbore 1997).
+pub(crate) fn meets(from: Vec3, way: Vec3, [a, b, c]: &[Vec3; 3]) -> Option<f32> {
     let (ab, ac, to) = (*b - *a, *c - *a, from - *a);
     let p = way.cross(ac);
     let q = to.cross(ab);
     let per = 1.0 / ab.dot(p);
     let (u, v, far) = (to.dot(p) * per, way.dot(q) * per, ac.dot(q) * per);
-    u >= 0.0 && v >= 0.0 && u + v <= 1.0 && (0.0..LOOSE).contains(&far)
+    (u >= 0.0 && v >= 0.0 && u + v <= 1.0).then_some(far)
 }
 
 /// The figure in `pieces`.

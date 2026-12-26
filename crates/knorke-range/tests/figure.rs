@@ -586,3 +586,52 @@ fn a_hand_slides_from_the_shoulder_to_the_foot_without_a_jump() {
         }
     }
 }
+
+#[test]
+fn a_finger_tip_strokes_the_skin_and_the_palm_stays_off() {
+    for spot in [Spot::Cheek(0), Spot::Shoulder(0), Spot::Belly] {
+        let hand = spot.hand();
+        let mut s = Seen::at(Vec3::new(0.0, 0.0, 16.0));
+        s.steer.moves = Moves::Traces;
+        s.steer.touches[hand] = Some(spot);
+        for _ in 0..45 {
+            s.step(Wish::default());
+        }
+        let wrist = s.limbs.arms[hand][2];
+        let (mut near, mut far, mut palm) = (f32::MAX, 0.0, f32::MAX);
+        let (mut way, mut fast, mut was) = (0.0, 0.0, None);
+        for _ in 0..200 {
+            s.step(Wish::default());
+            let at = |joint: u16, p: Vec3| {
+                let rest = s.skeleton.rest(joint);
+                s.figure.palette()[usize::from(joint)].apply(rest.apply(p))
+            };
+            let Some(Goal::Body {
+                joint, at: place, ..
+            }) = s.steer.spot(spot, hand)
+            else {
+                panic!("{spot:?} is nowhere");
+            };
+            let place = at(joint, place);
+            let ends =
+                (wrist + 1..wrist + 25).filter(|&j| usize::from(j) < s.skeleton.joints().len());
+            let end = ends
+                .map(|j| at(j, Vec3::default()))
+                .min_by(|a, b| (*a - place).length().total_cmp(&(*b - place).length()))
+                .unwrap();
+            let off = (end - place).length();
+            (near, far) = (det::min(near, off), det::max(far, off));
+            let [a, b] = [wrist, s.limbs.fingers[hand]].map(|j| at(j, Vec3::default()));
+            palm = det::min(palm, (a + (b - a) * 0.6 - place).length());
+            let step = was.map_or(0.0, |was: Vec3| (end - was).length());
+            (way, fast, was) = (way + step, det::max(fast, step), Some(end));
+        }
+        println!(
+            "{spot:?}: last joint {near:.3} to {far:.3} off, palm {palm:.3}, {way:.2} in all, \
+             {fast:.4} a tick"
+        );
+        assert!(far < 0.035 && far - near < 0.012, "{spot:?}");
+        assert!(palm > 0.06, "{spot:?}: the palm lies on");
+        assert!(way > 0.1 && fast < 0.01, "{spot:?}");
+    }
+}

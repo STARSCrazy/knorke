@@ -4,6 +4,7 @@ use knorke_animation::{Goal, Limbs, Skeleton, Touch};
 use knorke_math::{Vec3, Vec3Ext, det};
 
 use crate::model::Model;
+use crate::wardrobe::meets;
 
 /// A place of the body. Those there are two of have the left one first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,6 +120,17 @@ impl Spot {
             _ => None,
         }
     }
+
+    /// The same for the tip of a finger.
+    fn trace(self, part: f32) -> Option<[f32; 2]> {
+        let (s, c) = det::sin_cos(core::f32::consts::TAU * part);
+        match self {
+            Self::Cheek(_) => Some([0.2 * c - 0.25, 0.0]),
+            Self::Shoulder(_) => Some([0.15 - 0.15 * c, 0.0]),
+            Self::Belly => Some([0.3 + 0.12 * s, 0.035 * c]),
+            _ => None,
+        }
+    }
 }
 
 /// What the hands do for a while, left before right.
@@ -140,6 +152,8 @@ pub enum Moves {
     Strokes,
     /// From the other shoulder it slides down the body to the foot, see [`Moves::down`].
     Sweeps,
+    /// It strokes there and back with the tip of the index finger, if the spot has room for that.
+    Traces,
 }
 
 impl Moves {
@@ -187,8 +201,15 @@ const fn sweeps(exercise: Exercise) -> Exercise {
     }
 }
 
+const fn traces(exercise: Exercise) -> Exercise {
+    Exercise {
+        moves: Moves::Traces,
+        ..exercise
+    }
+}
+
 /// One after the other, the hands by turns.
-pub const EXERCISES: [Exercise; 34] = {
+pub const EXERCISES: [Exercise; 40] = {
     use Spot::*;
     [
         left(Flank(1)),
@@ -224,6 +245,12 @@ pub const EXERCISES: [Exercise; 34] = {
         strokes(both([Some(Thigh(0)), Some(Thigh(1))])),
         sweeps(left(Shoulder(1))),
         sweeps(right(Shoulder(0))),
+        traces(left(Cheek(0))),
+        traces(right(Cheek(1))),
+        traces(left(Shoulder(1))),
+        traces(right(Shoulder(0))),
+        traces(left(Belly)),
+        traces(right(Belly)),
         both([None; 2]),
     ]
 };
@@ -241,10 +268,20 @@ const STEPS: usize = 6;
 /// A place on the skin: the joint that carries it, and the place and the way out as that sees them.
 pub(crate) type Place = (u16, Vec3, Vec3);
 
-/// Where the spots are on `figure` for each hand, in the order of [`Spot::ALL`]: the place itself,
-/// then those of a stroke around it, if it has one. And the way of a sweep for each hand. None
-/// without [`Model::limbs`].
-pub(crate) fn spots(figure: &Model, skeleton: &Skeleton) -> (Vec<[Vec<Goal>; 2]>, [Vec<Place>; 2]) {
+/// Where the hands go on a figure, left before right. Empty without [`Model::limbs`].
+#[derive(Default)]
+pub(crate) struct Places {
+    /// In the order of [`Spot::ALL`]: the place itself, then those of a stroke around it, if it
+    /// has one.
+    pub spots: Vec<[Vec<Goal>; 2]>,
+    /// The same for the tip of a finger; empty where that has no way to go.
+    pub traces: Vec<[Vec<Goal>; 2]>,
+    /// The way of a sweep.
+    pub sweeps: [Vec<Place>; 2],
+}
+
+/// Measures them on `figure`.
+pub(crate) fn spots(figure: &Model, skeleton: &Skeleton) -> Places {
     let Some(limbs) = &figure.limbs else {
         return Default::default();
     };
@@ -284,17 +321,17 @@ pub(crate) fn spots(figure: &Model, skeleton: &Skeleton) -> (Vec<[Vec<Goal>; 2]>
         };
         (joint, from, out)
     };
+    let highest = |points: &[Vec3], from: Vec3, out: Vec3| {
+        let far = points.iter().filter_map(|&p| {
+            let far = (p - from).dot(out);
+            let near = (p - from - out * far).length() < NEAR;
+            (near && (0.0..FAR).contains(&far)).then_some(far)
+        });
+        far.reduce(det::max)
+    };
+    let cloth = |from: Vec3, out: Vec3| highest(&skirt, from, out).map_or(0.0, |_| CLOTH);
     let skinned = |(joint, from, out): Place| -> Place {
-        let highest = |points: &[Vec3]| {
-            let far = points.iter().filter_map(|&p| {
-                let far = (p - from).dot(out);
-                let near = (p - from - out * far).length() < NEAR;
-                (near && (0.0..FAR).contains(&far)).then_some(far)
-            });
-            far.reduce(det::max)
-        };
-        let cloth = highest(&skirt).map_or(0.0, |_| CLOTH);
-        let high = highest(&skin).unwrap_or(0.08) + cloth;
+        let high = highest(&skin, from, out).unwrap_or(0.08) + cloth(from, out);
         let on = skeleton.rest(joint);
         let at = on.inverse().apply(from + out * high);
         (joint, at, on.rotation.inv_rotate(out))
@@ -318,16 +355,34 @@ pub(crate) fn spots(figure: &Model, skeleton: &Skeleton) -> (Vec<[Vec<Goal>; 2]>
             },
         }
     };
+    // a finger tip shows every hollow a palm goes over
+    let trace = |spot: Spot, hand: usize, by: [f32; 2]| {
+        let (joint, from, out) = line(spot, hand, by);
+        let far = (skin.as_chunks().0.iter())
+            .filter_map(|triangle| meets(from, out, triangle))
+            .filter(|far| (0.0..FAR).contains(far))
+            .reduce(det::max)?
+            + cloth(from, out);
+        let on = skeleton.rest(joint);
+        Some(Goal::Body {
+            joint,
+            at: on.inverse().apply(from + out * far),
+            out: on.rotation.inv_rotate(out),
+            with: Touch::Pad,
+        })
+    };
+    let traces = |spot: Spot, hand: usize| {
+        // first where it arrives, which is where its way begins
+        let ways = std::iter::once(0).chain(0..PLACES);
+        ways.filter_map(|k| trace(spot, hand, spot.trace(k as f32 / PLACES as f32)?))
+            .collect::<Vec<Goal>>()
+    };
     let places = |spot: Spot, hand: usize| {
         let strokes = (0..PLACES).filter_map(|k| spot.stroke(k as f32 / PLACES as f32));
         let mut all = vec![goal(spot, hand, [0.0; 2])];
         all.extend(strokes.map(|by| goal(spot, hand, by)));
         all
     };
-    let all = Spot::ALL.iter();
-    let all = all
-        .map(|&spot| [places(spot, 0), places(spot, 1)])
-        .collect();
     let sweeps = [0, 1].map(|hand| {
         let lines = Moves::down(hand).map(|spot| line(spot, hand, [0.0; 2]));
         let mut way = Vec::new();
@@ -343,5 +398,14 @@ pub(crate) fn spots(figure: &Model, skeleton: &Skeleton) -> (Vec<[Vec<Goal>; 2]>
         way.push(skinned(lines[lines.len() - 1]));
         way
     });
-    (all, sweeps)
+    let all = Spot::ALL.iter();
+    Places {
+        spots: (all.clone())
+            .map(|&spot| [places(spot, 0), places(spot, 1)])
+            .collect(),
+        traces: all
+            .map(|&spot| [traces(spot, 0), traces(spot, 1)])
+            .collect(),
+        sweeps,
+    }
 }
