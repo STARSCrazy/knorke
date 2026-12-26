@@ -658,6 +658,7 @@ Entscheidungen aus Gesprächen:
 | **Profile melden sich an** (Capability-Manifest, ADR 0004): `knorke-agent` kennt fest das Profil `stealth` | offen | mit dem zweiten Profil |
 | **Szenen-Kennung im Replay-Kopf**: ein Snapshot passt nur zu der Szene, aus der die Simulation gebaut wurde; heute prüft `restore` nur Zahl der Wachen und Positionen | erledigt für das Stealth-Profil (2026-11-28, ADR 0022 Schritt 6: `stealth::replay_header`/`read_replay`); andere Profile offen | mit `replay.verify` als Agenten-Operation |
 | **Prefabs, Assets, Referenzen zwischen Entities, Schema-Migration** in `knorke-scene` | offen | sobald eine zweite Szene sie braucht |
+| Aufräumen Figur und Renderer (2026-12-26): `Wardrobe::put_on`, `Renderer::prepare`, `Renderer::record` und das Zeichnen des Schießstands in kleine Schritte zerlegt (`wardrobe/dressing.rs`, `renderer/items.rs`, `renderer/draws.rs`, `view/picture.rs`); Bilder und Figuren bitgleich, 500 Tests vorher wie nachher | `knorke-figure`, `knorke-render3d`, `knorke-range` | – |
 | **Agent ändert laufende Simulation** (Hot-Reload am Sync-Punkt statt Neubau pro `execute`) | offen | mit einem interaktiven Host |
 | **Pipelining** Simulation Tick N+1 ∥ Render Frame N | geplant | nach erstem Vertical Slice messen |
 | **Handle-Reservierung aus parallelen Chunks** (atomarer Zähler in `Slots`) | offen | sobald ein System parallel spawnt |
