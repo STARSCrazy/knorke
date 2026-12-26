@@ -17,7 +17,9 @@ use knorke_scene3d::{
 use knorke_types::{Diagnostic, Handle, Parallel, Seed};
 
 use crate::model::{Model, ModelPart};
+use crate::moves;
 use crate::soak::Soaked;
+use crate::stroll::Stroller;
 use crate::wrong;
 
 /// Slime as on television, if the game says no other colour.
@@ -115,6 +117,8 @@ pub struct Actor {
     wobble: Wobble,
     tread: Tread,
     tumble: Tumble,
+    /// Where it was put in its last picture.
+    place: Xform,
     flinch: Flinch,
     /// What is tight, then one per part, unused for a body.
     cloths: Vec<Cloth>,
@@ -162,6 +166,18 @@ impl Actor {
         self.swing.iter_mut().for_each(Swing::restart);
         self.wobble.restart();
         self.seam = Seam::default();
+    }
+
+    /// How it lay in its last picture if `f`, whose body it is, is about to get up: for
+    /// [`Steer::lies`](crate::steer::Steer::lies).
+    pub fn lies(&self, f: &Stroller) -> Option<Stance> {
+        let (_, front) = f.gets_up()?;
+        let keys = if front {
+            moves::from_front()
+        } else {
+            moves::from_back()
+        };
+        self.tumble.stance(self.place, &keys[0].1)
     }
 }
 
@@ -606,6 +622,7 @@ impl Figure {
             wobble: self.wobble.clone(),
             tread: Tread::default(),
             tumble: Tumble::default(),
+            place: Xform::default(),
             flinch: Flinch::default(),
             cloths: vec![Cloth::default(); self.parts.len() + 1],
             below_hair: Cloth::default(),
@@ -683,6 +700,7 @@ impl Figure {
             let blow = blow.filter(|_| limp.is_none());
             (actor.flinch).step(limbs, skeleton, pose, place, seconds, blow);
             (actor.tumble).step(limbs, skeleton, pose, place, seconds, &around, limp);
+            actor.place = place;
         }
         let support = det::max(bra.support(), self.support);
         let (skeleton, pull) = (&self.skeleton, around.gravity);

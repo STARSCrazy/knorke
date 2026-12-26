@@ -123,6 +123,7 @@ pub(crate) fn show(
     let sight = |middle: Vec3, back: Vec3, most: f32| {
         det::max(play.sight(middle, back, most + 0.2) - 0.2, 0.1)
     };
+    steer.lies = view.lies(f);
     steer.tread(f, view.soles(), &|at| play.ground(at));
     let head = view.head(0);
     let led = steer.led([before, f], alpha, seconds, head, &sight);
@@ -142,6 +143,7 @@ pub(crate) fn in_hub(
     view.wind = steer::gust(ticks[1]);
     steer.beside = false;
     (steer.holds, steer.grips) = (None, None);
+    steer.lies = view.lies(ticks[1]);
     let head = view.head(0);
     let sight = |_: Vec3, _: Vec3, most: f32| most;
     let led = steer.led(ticks, alpha, seconds, head, &sight);
@@ -172,6 +174,7 @@ pub(crate) fn on_the_beach(
         let far = steps.take_while(|&far| far <= most && free(far)).last();
         far.unwrap_or(0.1)
     };
+    steer.lies = view.lies(ticks[1]);
     steer.tread(ticks[1], view.soles(), &|at| {
         let high = |x: f32, z: f32| beach::height(Vec2::new(at.x + x, at.z + z));
         let steep = |a: f32, b: f32| (a - b) / 0.2;

@@ -10,7 +10,7 @@
 
 use std::io::Cursor;
 
-use knorke_animation::{Ball, Block, Flood, Goal, Interest, Mood, Xform};
+use knorke_animation::{Ball, Block, Flood, Goal, Interest, Mood, Stance, Xform};
 use knorke_gpu::kpak::ShaderPacks;
 use knorke_gpu::sys::gpu::{
     SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, SDL_GPU_TEXTUREUSAGE_SAMPLER, SDL_GPUTextureUsageFlags,
@@ -977,6 +977,11 @@ impl<'d> View<'d> {
     /// The soles of the guard drawn last ([`body::Figure::soles`]).
     pub fn soles(&self) -> Option<[[Vec3; 2]; 2]> {
         self.worn.figure.soles()
+    }
+
+    /// How guard 0 lay in the last picture if it is about to get up ([`body::Actor::lies`]).
+    pub fn lies(&self, f: &knorke_figure::stroll::Stroller) -> Option<Stance> {
+        self.worn.actors[0].lies(f)
     }
 
     /// The body of the guard drawn last, as [`knorke_animation::skin`] takes it.

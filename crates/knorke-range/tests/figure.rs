@@ -9,7 +9,7 @@ use knorke_figure::spots::Spot;
 use knorke_figure::steer::{Led, Steer};
 use knorke_math::{Vec2, Vec3, det};
 use knorke_range::play::{Play, TRAIL, Wish};
-use knorke_range::stroll::Act;
+use knorke_range::stroll::{Act, heading};
 use knorke_replay::Simulation;
 use knorke_scene3d::Scene3d;
 use knorke_types::{Seed, Serial, Tick};
@@ -63,6 +63,7 @@ impl Seen {
         let f = &play.figure;
         steer.holds = play.holds();
         steer.grips = play.grips().map(|both| both.map(|g| g.map(Goal::from)));
+        steer.lies = self.actor.lies(f);
         if self.treads {
             steer.tread(f, self.figure.soles(), &|at| play.ground(at));
         }
@@ -257,4 +258,63 @@ fn it_picks_up_a_pole_and_carries_it_over_stones_and_a_hump() {
         assert!(worst < 0.08, "a hand was {worst} off");
     }
     assert!(s.play.figure.pos.z < TRAIL.z - 10.0);
+}
+
+/// Lets the figure be knocked down in many ways. Per fall how far hips, head, hands and feet go
+/// from when it gathers itself until it has the first support, and the fastest of them.
+fn gets_up(kind: usize) -> Option<[f32; 2]> {
+    let mut s = Seen::at(Vec3::new(0.0, 0.0, 20.0));
+    s.play.figure.yaw += 0.7 * kind as f32;
+    let mut wish = Wish::default();
+    if kind % 3 == 1 {
+        let h = heading(s.play.figure.yaw);
+        wish.walk.go = h * if kind % 2 == 0 { 1.0 } else { -1.0 };
+        wish.walk.run = true;
+    }
+    for _ in 0..30 {
+        s.step(wish);
+    }
+    wish.walk.blast = true;
+    s.step(wish);
+    wish = Wish::default();
+    let (mut far, mut fast) = (0.0, 0.0);
+    let mut was: Option<Vec<Vec3>> = None;
+    for _ in 0..400 {
+        s.step(wish);
+        let limbs = &s.limbs;
+        let ends = [limbs.pelvis, limbs.head, limbs.arms[0][2], limbs.arms[1][2]];
+        let ends = ends.into_iter().chain(limbs.legs.map(|l| l[2]));
+        let now: Vec<Vec3> = (ends)
+            .map(|j| s.figure.palette()[usize::from(j)].apply(s.skeleton.rest(j).translation))
+            .collect();
+        let Some((part, _)) = s.play.figure.gets_up() else {
+            continue;
+        };
+        if part > 0.18 {
+            return Some([far, fast]);
+        }
+        if let Some(was) = &was {
+            for (a, b) in now.iter().zip(was) {
+                far += (*a - *b).length();
+                fast = det::max(fast, (*a - *b).length() * 60.0);
+            }
+        }
+        was = Some(now);
+    }
+    None
+}
+
+#[test]
+fn it_gets_up_from_the_way_it_lies() {
+    let mut fell = 0;
+    for kind in 0..9 {
+        let Some([far, fast]) = gets_up(kind) else {
+            continue;
+        };
+        println!("{kind}: {far:.2} m, {fast:.2} m/s");
+        fell += 1;
+        // from one lying pose for all it was up to 5.8 m and 17 m/s
+        assert!(far < 3.6 && fast < 4.5, "{kind}: {far} {fast}");
+    }
+    assert!(fell > 5);
 }

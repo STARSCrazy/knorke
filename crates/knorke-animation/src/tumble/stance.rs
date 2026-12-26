@@ -164,6 +164,45 @@ impl Poser {
 }
 
 impl Tumble {
+    /// How it lies, seen from a figure at `place`; `None` if it does not. What a [`Stance`] cannot
+    /// tell, as lying on the side, is left out. `like` is one to go by there.
+    pub fn stance(&self, place: Xform, like: &Stance) -> Option<Stance> {
+        if !self.falls {
+            return None;
+        }
+        let p = self
+            .points
+            .map(|p| place.rotation.inv_rotate(p - place.translation));
+        let lean = |[a, b]: [usize; 2], like: f32| {
+            let bone = p[b] - p[a];
+            let sure = Vec3::new(0.0, bone.y, bone.z).length() / bone.length();
+            // the shorter way round
+            let off = det::atan2(bone.z, bone.y) - like;
+            let round = core::f32::consts::TAU;
+            let off = off - (off / round + 0.5).floor() * round;
+            like + off * ((sure - 0.3) * 2.0).clamp(0.0, 1.0)
+        };
+        let bones = [[PELVIS, CHEST], [CHEST, NECK], [NECK, HEAD]];
+        let mut now = Stance {
+            hips: p[PELVIS],
+            hands: HANDS.map(|i| p[i]),
+            feet: FEET.map(|i| p[i]),
+            ..*like
+        };
+        for i in 0..3 {
+            now.lean[i] = lean(bones[i], like.lean[i]);
+        }
+        for i in 0..2 {
+            let foot = p[TOES[i]] - p[FEET[i]];
+            let flat = core::f32::consts::FRAC_PI_2 - self.rest.ankles[i];
+            now.toes[i] = det::atan2(-foot.y, foot.z) - flat;
+            let way = (p[FEET[i]] - p[HIPS[i]]).normalized();
+            let knee = across(p[KNEES[i]] - p[HIPS[i]], way);
+            now.knees[i] = (knee.x.abs() / det::max(knee.length(), 1e-3)).clamp(0.0, 1.0);
+        }
+        Some(now)
+    }
+
     /// The points of a body that stands as in `clip` and takes the stance `s`.
     fn meet(&self, s: &Stance) -> Points {
         let clip = &self.clip[1];

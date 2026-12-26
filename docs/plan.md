@@ -630,6 +630,7 @@ Details in den ADRs unter `docs/adr/`, Inventuren unter `docs/inventory/`. **Aus
 | Füße auf Steinen und Schrägen (2026-12-26): Sohle liegt auf, Hüfte und Knie gleichen aus, der Rumpf neigt sich; Station „Steinpfad“ ([3D-5](3d/3d-5-shooter.md#treffermodell-2026-12-24)) | `knorke-animation` (`Tread`), `knorke-range` | – |
 | Hand an jede Körperstelle (2026-12-26): 20 Stellen, an der Haut jeder Figur ausgemessen; Rumpf und Knie beugen sich so weit wie nötig ([3D-5](3d/3d-5-shooter.md#treffermodell-2026-12-24)) | `knorke-animation` (`Goal`, `Poser::reach`), `knorke-figure` (`Spot`) | – |
 | Aufheben und Tragen (2026-12-26): hingehen, bücken, zugreifen, heben; Griff und Lage folgen aus der Größe des Dings, ob Stange, Kiste oder Ball ([3D-5](3d/3d-5-shooter.md#treffermodell-2026-12-24)) | `knorke-range` (`play::carry`), `knorke-animation` (`Goal::Thing`) | – |
+| Aufstehen aus der echten Lage (2026-12-26): der Weg nach oben beginnt mit der Haltung, in der die Figur liegt ([3D-5](3d/3d-5-shooter.md#treffermodell-2026-12-24)) | `knorke-animation` (`Tumble::stance`), `knorke-figure` (`Actor::lies`) | – |
 | Bewegungen prüfen und reparieren (2026-12-26): `judge` misst Rutschen, Schweben, Zittern; `smooth`, `plant`, `follow` beheben es; Beispiel `motions` gibt Zahlen und Bilderbogen aus. Für Bewegungen von KI ([Auswertung](3d/animation-videos.md)) | `knorke-animation`, `knorke-figure` | – |
 
 Entscheidungen aus Gesprächen:

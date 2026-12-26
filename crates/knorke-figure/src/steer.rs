@@ -11,7 +11,9 @@ use knorke_types::Diagnostic;
 use crate::model::{MOTIONS, Model};
 use crate::motions::Library;
 use crate::spots::{self, Spot};
-use crate::stroll::{Act, BLAST_TICKS, CALM_TICKS, Motion, SWIMS, Stroller, TICKS_PER_SECOND};
+use crate::stroll::{
+    Act, BLAST_TICKS, CALM_TICKS, GATHER, Motion, SWIMS, Stroller, TICKS_PER_SECOND,
+};
 use crate::{moves, wrong};
 
 const UP: Vec3 = Vec3::new(0.0, 1.0, 0.0);
@@ -129,6 +131,11 @@ pub struct Steer {
     pub beside: bool,
     /// What it holds: the middle and half the width.
     pub holds: Option<(Vec3, f32)>,
+    /// How it lay in the last picture, for the way it gets up
+    /// ([`Actor::lies`](crate::body::Actor::lies)); `None`: as [`moves`] has it.
+    pub lies: Option<Stance>,
+    /// How it lay when it began to get up.
+    lay: Option<Stance>,
     /// What each hand has hold of, left before right: a [`Goal::Thing`] in the world. Counts more
     /// than [`Steer::holds`].
     pub grips: Option<[Option<Goal>; 2]>,
@@ -231,6 +238,8 @@ impl Steer {
             flipped: 0.0,
             beside: false,
             holds: None,
+            lies: None,
+            lay: None,
             grips: None,
             grip: (0.0, [None; 2]),
             footing: None,
@@ -504,7 +513,8 @@ impl Steer {
             self.reeled = (stance, weight, 0.0);
             return Some((stance, weight));
         }
-        let now = stance(f, place, alpha).or_else(|| self.flip(f[1], seconds));
+        self.lay = f[1].gets_up().and_then(|_| self.lay.or(self.lies));
+        let now = stance(f, place, alpha, self.lay).or_else(|| self.flip(f[1], seconds));
         self.reeled.2 += seconds;
         let (last, much, since) = self.reeled;
         let left = much * (1.0 - smooth(since / LETS_GO));
@@ -644,6 +654,8 @@ fn smooth(t: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// How much earlier the way up begins if it is known how it lies, in the seconds of its keys.
+const GATHERS: f32 = GATHER as f32 / TICKS_PER_SECOND as f32;
 /// Seconds a hand takes to a spot of the body.
 const TOUCHES: f32 = 0.7;
 /// Seconds in which the posture of a stagger goes over into the next.
@@ -673,7 +685,12 @@ fn reels([a, b]: [&Stroller; 2], place: Xform, alpha: f32) -> Option<(Stance, f3
 }
 
 /// The posture of a figure that climbs or gets up, seen from its `place`, and how much of it.
-fn stance([a, b]: [&Stroller; 2], place: Xform, alpha: f32) -> Option<(Stance, f32)> {
+fn stance(
+    [a, b]: [&Stroller; 2],
+    place: Xform,
+    alpha: f32,
+    lay: Option<Stance>,
+) -> Option<(Stance, f32)> {
     let between = |a: Option<f32>, b: f32| a.map_or(b, |a| a + (b - a) * alpha);
     if let Some((from, rise, t)) = b.climb() {
         let t = between(a.climb().map(|c| c.2), t);
@@ -692,13 +709,19 @@ fn stance([a, b]: [&Stroller; 2], place: Xform, alpha: f32) -> Option<(Stance, f
     }
     let (t, front) = b.gets_up()?;
     let t = between(a.gets_up().map(|g| g.0), t);
-    let keys = if front {
+    let mut keys = if front {
         moves::from_front()
     } else {
         moves::from_back()
     };
     let end = keys[keys.len() - 1].0;
-    Some((Stance::at(&keys, t * end), smooth((1.0 - t) * end / 0.3)))
+    let mut time = t * end;
+    if let Some(lay) = lay {
+        // from how it lies straight to its first support
+        keys[0] = (-GATHERS, lay);
+        time -= GATHERS * (1.0 - b.gathers());
+    }
+    Some((Stance::at(&keys, time), smooth((1.0 - t) * end / 0.3)))
 }
 
 /// What happens to it shows on its face.

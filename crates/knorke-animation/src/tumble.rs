@@ -275,6 +275,8 @@ pub struct Tumble {
 /// What the rest pose tells of the joints.
 #[derive(Clone, Copy, Debug, Default)]
 struct Rest {
+    /// The points themselves.
+    points: Points,
     /// Where thighs, then upper arms, have their front, as their joints see it.
     fronts: [[Vec3; 2]; 2],
     /// Where the palms look, as the hands see it.
@@ -490,7 +492,10 @@ impl Tumble {
         let p = Self::read(&joints, l);
         let own = |j: u16, v: Vec3| joints[usize::from(j)].rotation.conjugate().rotate(v);
         let [hips, chest] = frames(&p);
-        let mut rest = Rest::default();
+        let mut rest = Rest {
+            points: p,
+            ..Rest::default()
+        };
         for (i, side) in [1.0, -1.0].into_iter().enumerate() {
             for (k, ([up, ahead, _], a, b, joint)) in [
                 (hips, HIPS[i], KNEES[i], l.legs[i][0]),
@@ -954,8 +959,8 @@ impl Tumble {
 
     /// Lengths of the bones and how far the joints bend.
     fn hold_together(&mut self, hold: f32) {
-        // the clip's bones are as long as the figure's; limits are measured on its limbs
-        let clip = self.clip[1];
+        // not off the clip: bent there, the trunk would be too short here
+        let clip = self.rest.points;
         let long = |a: usize, b: usize| (clip[b] - clip[a]).length();
         let bone = |a: usize, m: usize, b: usize| long(a, m) + long(m, b);
         for (a, b, low, high) in STICKS {

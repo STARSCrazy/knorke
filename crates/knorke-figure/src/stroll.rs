@@ -30,7 +30,7 @@ pub const CLIMB: f32 = 0.95;
 pub const BLAST_TICKS: [u32; 3] = [50, 135, 311];
 /// Ticks before it gets up in which the lying body gathers itself, and before it stands in
 /// which it is all in its motion again.
-const GATHER: u32 = 45;
+pub(crate) const GATHER: u32 = 45;
 const STAND: u32 = 20;
 
 /// Half its width.
@@ -391,6 +391,13 @@ impl Stroller {
             let part = self.since.saturating_sub(up) as f32 / (stands - up) as f32;
             (part, self.ahead)
         })
+    }
+
+    /// How far it has gathered itself for that, 0 to 1.
+    #[cfg(feature = "body")]
+    pub(crate) fn gathers(&self) -> f32 {
+        let since = (self.since + GATHER).saturating_sub(BLAST_TICKS[1]);
+        det::min(since as f32 / GATHER as f32, 1.0)
     }
 
     /// From its fall until it stands: how far it is on its way back into its motion, 0 to 1.
