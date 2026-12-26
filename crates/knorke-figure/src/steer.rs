@@ -10,7 +10,7 @@ use knorke_types::Diagnostic;
 
 use crate::model::{MOTIONS, Model};
 use crate::motions::Library;
-use crate::spots::{self, Spot};
+use crate::spots::{self, Moves, Place, Spot};
 use crate::stroll::{
     Act, BLAST_TICKS, CALM_TICKS, GATHER, Motion, SWIMS, Stroller, TICKS_PER_SECOND,
 };
@@ -155,16 +155,18 @@ pub struct Steer {
     grip: (f32, [Option<Goal>; 2]),
     /// Which spot of its body each hand shall touch, left before right.
     pub touches: [Option<Spot>; 2],
-    /// It strokes where it touches, if the spot has room for that.
-    pub strokes: bool,
+    /// What its hands do where they touch it.
+    pub moves: Moves,
     /// How long it has.
-    stroked: f32,
+    stroked: [(Moves, f32); 2],
     /// It goes through the [`EXERCISES`](spots::EXERCISES), and how many seconds into that it is.
     pub exercises: Option<f32>,
     /// Which one it is at or on its way to or from, and how far that is, 0 to 1.
     touching: [Option<(Spot, f32)>; 2],
     /// Where the spots are.
     spots: Vec<[Vec<Goal>; 2]>,
+    /// The way of a sweep for each hand.
+    sweeps: [Vec<Place>; 2],
     /// What is below its feet, and where these were.
     footing: Option<[Footing; 2]>,
     soles: Option<[[Vec3; 2]; 2]>,
@@ -197,6 +199,7 @@ impl Steer {
         gestures: &[&str],
     ) -> Result<Self, Diagnostic> {
         let skeleton = Skeleton::new(figure.joints.clone())?;
+        let (spots, sweeps) = spots::spots(figure, &skeleton);
         let mut rates = Vec::new();
         figure.more.clear();
         let there = |name: &str| libraries.iter().find_map(|l| l.clip(name));
@@ -239,11 +242,12 @@ impl Steer {
             gestures: lengths,
             own,
             touches: [None; 2],
-            strokes: false,
-            stroked: 0.0,
+            moves: Moves::Stays,
+            stroked: [(Moves::Stays, 0.0); 2],
             exercises: None,
             touching: [None; 2],
-            spots: spots::spots(figure, &skeleton),
+            spots,
+            sweeps,
             stood: 0.0,
             bored: 0,
             fright: f32::INFINITY,
@@ -283,6 +287,7 @@ impl Steer {
             gestures: self.gestures,
             own: self.own,
             spots: self.spots,
+            sweeps: self.sweeps,
             gesture: None,
             ..*other
         }
@@ -693,12 +698,23 @@ impl Steer {
     pub fn spot(&self, spot: Spot, hand: usize) -> Option<Goal> {
         let number = Spot::ALL.iter().position(|s| *s == spot)?;
         let (first, strokes) = self.spots.get(number)?[hand].split_first()?;
-        if strokes.is_empty() || self.stroked <= 0.0 {
+        let (moves, since) = self.stroked[hand];
+        if moves == Moves::Sweeps && spot == Moves::down(hand)[0] {
+            let way = &self.sweeps[hand];
+            let at = smooth(since / SWEEPS) * (way.len() - 1) as f32;
+            let k = (at as usize).min(way.len() - 2);
+            return Some(Goal::Between {
+                from: way[k],
+                to: way[k + 1],
+                part: at - k as f32,
+            });
+        }
+        if strokes.is_empty() || moves != Moves::Strokes || since <= 0.0 {
             return Some(*first);
         }
         // slowly out of the middle at first
-        let near = smooth(self.stroked / 0.8);
-        let at = self.stroked / STROKES * strokes.len() as f32;
+        let near = smooth(since / 0.8);
+        let at = since / STROKES * strokes.len() as f32;
         let k = at as usize;
         let [a, b] = [k, k + 1].map(|k| strokes[k % strokes.len()]);
         Some(mixed(*first, mixed(a, b, at - k as f32), near))
@@ -711,28 +727,30 @@ impl Steer {
         };
         let mut left = since;
         let now = spots::EXERCISES.iter().find(|e| {
-            left -= LASTS[usize::from(e.strokes)];
+            left -= LASTS[e.moves as usize];
             left < 0.0
         });
         self.exercises = now.map(|_| since + seconds);
-        (self.touches, self.strokes) = now.map_or(([None; 2], false), |e| (e.touches, e.strokes));
+        (self.touches, self.moves) = now.map_or_else(Default::default, |e| (e.touches, e.moves));
     }
 
     /// Each hand on its way to the spot it shall touch, or back; at once back if it is not `free`.
     fn touch(&mut self, f: &Stroller, free: bool, seconds: f32) -> Option<[(Goal, f32); 2]> {
         let able = free && f.act() == Act::Stand && self.gesture.is_none() && self.flipped == 0.0;
-        let there = self.touching.iter().flatten().all(|(_, part)| *part >= 1.0);
-        self.stroked = match self.strokes {
-            true if there => self.stroked + seconds,
-            true => self.stroked,
-            false => 0.0,
-        };
         let hands = [0, 1].map(|i| {
             let wants = self.touches[i].filter(|_| able);
             let (spot, part) = self.touching[i].or(wants.map(|spot| (spot, 0.0)))?;
             let by = if wants == Some(spot) { 1.0 } else { -1.2 } * seconds / TOUCHES;
             let part = (part + by).clamp(0.0, 1.0);
             self.touching[i] = (part > 0.0).then_some((spot, part));
+            // it leaves from where it is
+            let (moves, since) = &mut self.stroked[i];
+            if part <= 0.0 || *since <= 0.0 {
+                (*moves, *since) = (self.moves, 0.0);
+            }
+            if part >= 1.0 && *moves == self.moves {
+                *since += seconds;
+            }
             Some((self.spot(spot, i)?, smooth(part)))
         });
         let none = (Goal::Wrist(Vec3::default()), 0.0);
@@ -759,8 +777,10 @@ pub fn leans(load: f32) -> f32 {
 
 /// Seconds one stroke takes, there and back.
 const STROKES: f32 = 2.4;
-/// Seconds an exercise takes, one with a stroke too.
-const LASTS: [f32; 2] = [1.8, 6.0];
+/// Seconds a sweep takes.
+const SWEEPS: f32 = 9.0;
+/// Seconds an exercise takes, one with a stroke and one with a sweep.
+const LASTS: [f32; 3] = [1.8, 6.0, 11.0];
 
 /// The place between two on the same joint.
 fn mixed(a: Goal, b: Goal, t: f32) -> Goal {

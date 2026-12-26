@@ -25,6 +25,16 @@ pub enum Goal {
         /// What of the hand lies there.
         with: Touch,
     },
+    /// The palm on the body between two places, as it slides from one to the other.
+    Between {
+        /// The joint that carries the one place, that, and the way out of the body there, as the
+        /// joint sees them.
+        from: (u16, Vec3, Vec3),
+        /// The same of the other.
+        to: (u16, Vec3, Vec3),
+        /// How far it is from the one to the other, 0 to 1.
+        part: f32,
+    },
     /// The palm on a thing, at a place of the figure's own.
     Thing {
         /// The place.
@@ -120,6 +130,20 @@ impl Goal {
                     },
                 })
             }
+            Self::Between { from, to, part } => {
+                let [a, b] = [from, to].map(|(joint, at, out)| {
+                    let on = joints[usize::from(joint)];
+                    (on.apply(at), on.rotation.rotate(out))
+                });
+                Some(Palm {
+                    at: a.0 + (b.0 - a.0) * part,
+                    out: (a.1 + (b.1 - a.1) * part).normalized(),
+                    fingers: None,
+                    curl: 0.12,
+                    tip: false,
+                    elbow: Vec3::default(),
+                })
+            }
             Self::Thing {
                 at,
                 out,
@@ -170,6 +194,7 @@ fn stoop(
         return;
     }
     let ankles = [0, 1].map(|i| joints[usize::from(limbs.legs[i][2])]);
+    let toes = limbs.toes.map(|j| joints[usize::from(j)].translation);
     let hang = limbs.arms.map(|arm| joints[usize::from(arm[0])].rotation);
     let long = (0..2).map(|i| {
         let [hip, knee, ankle] = limbs.legs[i].map(|j| skeleton.rest(j).translation);
@@ -200,8 +225,12 @@ fn stoop(
         }
     }
     skeleton.placed(pose, Xform::IDENTITY, joints);
-    for (leg, ankle) in limbs.legs.iter().zip(ankles) {
-        let ahead = Vec3::new(0.0, 0.0, 0.05);
+    for ((leg, ankle), toes) in limbs.legs.iter().zip(ankles).zip(toes) {
+        // the lower, the more the knee goes over the foot: where that of a straight leg is does not
+        // say much
+        let foot = toes - ankle.translation;
+        let foot = Vec3::new(foot.x, 0.0, foot.z).normalized();
+        let ahead = Vec3::new(0.0, 0.0, 0.05) + foot * (0.4 * much);
         stem(pose, joints, skeleton, Xform::IDENTITY, *leg, ankle, ahead);
     }
     for (arm, hang) in limbs.arms.iter().zip(hang) {
@@ -295,7 +324,7 @@ impl Poser {
         was.extend_from_slice(pose);
         // the knees come down with the hips, so on the body that is little help: only if the back
         // alone does not get there
-        let onto = |goal: &Goal| matches!(goal, Goal::Body { .. });
+        let onto = |goal: &Goal| matches!(goal, Goal::Body { .. } | Goal::Between { .. });
         let all = hands
             .iter()
             .all(|(goal, weight)| *weight <= 0.0 || onto(goal));
@@ -303,42 +332,39 @@ impl Poser {
         let squats = hands
             .iter()
             .any(|(goal, weight)| *weight > 0.0 && squats(goal));
-        let mut deep = match (all, squats) {
-            (true, _) => [1.0, 0.4],
+        // from 1 on it is the knees that give more
+        let share = |bend: f32| match (all, squats) {
+            (true, _) => [1.0, 0.4 + 0.6 * det::max(bend - 1.0, 0.0)],
             (_, true) => SQUATS,
             _ => [1.0; 2],
         };
+        let most = if all { 2.0 } else { 1.0 };
         let mut much = 0.0;
         for (i, (goal, weight)) in hands.iter().enumerate() {
-            let mut far = |bend: f32, deep: [f32; 2]| {
+            let mut far = |bend: f32| {
                 pose.copy_from_slice(was);
-                stoop(limbs, skeleton, pose, joints, bend, deep);
+                let much = det::min(bend, 1.0);
+                stoop(limbs, skeleton, pose, joints, much, share(bend));
                 let shoulder = joints[usize::from(limbs.arms[i][0])].translation;
                 goal.palm(joints).is_some_and(|palm| {
                     let [wrist, _] = palm.wrist(shoulder, i, palms[i]);
                     (wrist - shoulder).length() > STRETCH * (arms[i][0] + arms[i][1])
                 })
             };
-            if *weight <= 0.0 || !far(0.0, deep) {
+            if *weight <= 0.0 || !far(0.0) {
                 continue;
             }
-            if all && far(1.0, deep) {
-                deep = [1.0; 2];
-            }
-            let (mut low, mut high) = (0.0, 1.0);
-            for _ in 0..9 {
+            let (mut low, mut high) = (0.0, most);
+            for _ in 0..10 {
                 let middle = 0.5 * (low + high);
-                *(if far(middle, deep) {
-                    &mut low
-                } else {
-                    &mut high
-                }) = middle;
+                *(if far(middle) { &mut low } else { &mut high }) = middle;
             }
             much = det::max(much, high * weight);
         }
         pose.copy_from_slice(was);
         if much > 0.0 {
-            stoop(limbs, skeleton, pose, joints, much, deep);
+            let share = share(much);
+            stoop(limbs, skeleton, pose, joints, det::min(much, 1.0), share);
         } else {
             skeleton.placed(pose, Xform::IDENTITY, joints);
         }
@@ -369,7 +395,7 @@ impl Poser {
                         // and before the trunk if the hand goes across that
                         let over = ((shoulder.x - wrist.x) * side / 0.2).clamp(0.0, 1.0);
                         out += Vec3::new(0.6 * side, 0.3, 0.7) * high + palm.elbow;
-                        if matches!(goal, Goal::Body { .. }) && palm.out.z > 0.0 {
+                        if onto(goal) && palm.out.z > 0.0 {
                             out += Vec3::new(0.6 * side, 0.2, 1.4) * over;
                         }
                         let faces = if palm.tip {

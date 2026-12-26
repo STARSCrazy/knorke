@@ -126,8 +126,36 @@ impl Spot {
 pub struct Exercise {
     /// Where they go.
     pub touches: [Option<Spot>; 2],
-    /// Whether they stroke along there, see [`Steer::strokes`](crate::steer::Steer::strokes).
-    pub strokes: bool,
+    /// What they do there.
+    pub moves: Moves,
+}
+
+/// What a hand does where it touches the body.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Moves {
+    /// It lies there.
+    #[default]
+    Stays,
+    /// It strokes there and back, if the spot has room for that.
+    Strokes,
+    /// From the other shoulder it slides down the body to the foot, see [`Moves::down`].
+    Sweeps,
+}
+
+impl Moves {
+    /// The way of a sweep of that `hand`: down the breastbone, and outside over the hip.
+    pub const fn down(hand: usize) -> [Spot; 8] {
+        [
+            Spot::Shoulder(1 - hand),
+            Spot::Chest,
+            Spot::Belly,
+            Spot::Hip(hand),
+            Spot::Thigh(hand),
+            Spot::Knee(hand),
+            Spot::Shin(hand),
+            Spot::Foot(hand),
+        ]
+    }
 }
 
 const fn left(spot: Spot) -> Exercise {
@@ -141,19 +169,26 @@ const fn right(spot: Spot) -> Exercise {
 const fn both(touches: [Option<Spot>; 2]) -> Exercise {
     Exercise {
         touches,
-        strokes: false,
+        moves: Moves::Stays,
     }
 }
 
 const fn strokes(exercise: Exercise) -> Exercise {
     Exercise {
-        strokes: true,
+        moves: Moves::Strokes,
+        ..exercise
+    }
+}
+
+const fn sweeps(exercise: Exercise) -> Exercise {
+    Exercise {
+        moves: Moves::Sweeps,
         ..exercise
     }
 }
 
 /// One after the other, the hands by turns.
-pub const EXERCISES: [Exercise; 32] = {
+pub const EXERCISES: [Exercise; 34] = {
     use Spot::*;
     [
         left(Flank(1)),
@@ -187,6 +222,8 @@ pub const EXERCISES: [Exercise; 32] = {
         strokes(left(Thigh(0))),
         strokes(right(Thigh(1))),
         strokes(both([Some(Thigh(0)), Some(Thigh(1))])),
+        sweeps(left(Shoulder(1))),
+        sweeps(right(Shoulder(0))),
         both([None; 2]),
     ]
 };
@@ -196,19 +233,26 @@ const NEAR: f32 = 0.025;
 const FAR: f32 = 0.3;
 /// How many places a stroke goes through.
 const PLACES: usize = 24;
+/// Into how many steps a sweep goes from one spot to the next.
+const STEPS: usize = 6;
+
+/// A place on the skin: the joint that carries it, and the place and the way out as that sees them.
+pub(crate) type Place = (u16, Vec3, Vec3);
 
 /// Where the spots are on `figure` for each hand, in the order of [`Spot::ALL`]: the place itself,
-/// then those of a stroke around it, if it has one; none without [`Model::limbs`].
-pub(crate) fn spots(figure: &Model, skeleton: &Skeleton) -> Vec<[Vec<Goal>; 2]> {
+/// then those of a stroke around it, if it has one. And the way of a sweep for each hand. None
+/// without [`Model::limbs`].
+pub(crate) fn spots(figure: &Model, skeleton: &Skeleton) -> (Vec<[Vec<Goal>; 2]>, [Vec<Place>; 2]) {
     let Some(limbs) = &figure.limbs else {
-        return Vec::new();
+        return Default::default();
     };
     let swings = |j: &u16| figure.chains.iter().any(|c| c.joints.contains(j));
     let skin: Vec<Vec3> = (figure.parts.iter())
         .filter(|p| p.loose.is_none() && !p.bindings.iter().any(|b| b.joints.iter().any(swings)))
         .flat_map(|p| p.vertices.iter().map(|v| Vec3::new(v.x, v.y, v.z)))
         .collect();
-    let goal = |spot: Spot, hand: usize, [further, aside]: [f32; 2]| {
+    // where the line out of a bone starts, and the joint that carries the place
+    let line = |spot: Spot, hand: usize, [further, aside]: [f32; 2]| {
         let ([joint, next], along, out) = spot.place(limbs, hand);
         let on = skeleton.rest(joint);
         let bone = skeleton.rest(next).translation - on.translation;
@@ -222,18 +266,27 @@ pub(crate) fn spots(figure: &Model, skeleton: &Skeleton) -> Vec<[Vec<Goal>; 2]> 
                 from.y = nose.y;
             }
         }
-        let high = skin.iter().filter_map(|&p| {
-            let far = (p - from).dot(out);
-            let near = (p - from - out * far).length() < NEAR;
-            (near && (0.0..FAR).contains(&far)).then_some(far)
-        });
-        let high = high.reduce(det::max).unwrap_or(0.08);
         // the head carries what is on it, not the neck
         let joint = if joint == limbs.neck && along > 1.0 {
             next
         } else {
             joint
         };
+        (joint, from, out)
+    };
+    let skinned = |(joint, from, out): Place| -> Place {
+        let high = skin.iter().filter_map(|&p| {
+            let far = (p - from).dot(out);
+            let near = (p - from - out * far).length() < NEAR;
+            (near && (0.0..FAR).contains(&far)).then_some(far)
+        });
+        let high = high.reduce(det::max).unwrap_or(0.08);
+        let on = skeleton.rest(joint);
+        let at = on.inverse().apply(from + out * high);
+        (joint, at, on.rotation.inv_rotate(out))
+    };
+    let goal = |spot: Spot, hand: usize, by: [f32; 2]| {
+        let (joint, at, out) = skinned(line(spot, hand, by));
         let on = skeleton.rest(joint);
         let side = if hand == 0 { 1.0 } else { -1.0 };
         let way = |x: f32, y: f32, z: f32| {
@@ -242,8 +295,8 @@ pub(crate) fn spots(figure: &Model, skeleton: &Skeleton) -> Vec<[Vec<Goal>; 2]> 
         };
         Goal::Body {
             joint,
-            at: on.inverse().apply(from + out * high),
-            out: on.rotation.inv_rotate(out),
+            at,
+            out,
             with: match spot {
                 Spot::Nose => Touch::Tip(way(-0.35, 0.8, -0.5)),
                 Spot::Waist(_) => Touch::Akimbo(way(-0.2, -0.4, 0.9)),
@@ -257,7 +310,24 @@ pub(crate) fn spots(figure: &Model, skeleton: &Skeleton) -> Vec<[Vec<Goal>; 2]> 
         all.extend(strokes.map(|by| goal(spot, hand, by)));
         all
     };
-    (Spot::ALL.iter())
+    let all = Spot::ALL.iter();
+    let all = all
         .map(|&spot| [places(spot, 0), places(spot, 1)])
-        .collect()
+        .collect();
+    let sweeps = [0, 1].map(|hand| {
+        let lines = Moves::down(hand).map(|spot| line(spot, hand, [0.0; 2]));
+        let mut way = Vec::new();
+        // what is above a joint does not swing with what is below it
+        for pair in lines.windows(2) {
+            let [a, b] = [pair[0], pair[1]];
+            way.extend((0..STEPS).map(|k| {
+                let t = k as f32 / STEPS as f32;
+                let out = (a.2 + (b.2 - a.2) * t).normalized();
+                skinned((a.0, a.1 + (b.1 - a.1) * t, out))
+            }));
+        }
+        way.push(skinned(lines[lines.len() - 1]));
+        way
+    });
+    (all, sweeps)
 }

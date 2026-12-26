@@ -220,7 +220,7 @@ fn main() -> Result<(), String> {
             }
             if input.pressed(Button::Key(NINE)) {
                 steer.exercises = steer.exercises.is_none().then_some(0.0);
-                (steer.touches, steer.strokes) = ([None; 2], false);
+                (steer.touches, steer.moves) = Default::default();
             }
             if tapped(Scancode::Q, PadButton::DpadLeft) {
                 view.say(0, LINES[line]);

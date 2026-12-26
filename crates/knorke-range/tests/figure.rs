@@ -5,7 +5,7 @@ use knorke_animation::{Block, Goal, Limbs, Mood, Skeleton};
 use knorke_figure::body::{Actor, Bra, Figure, Moment};
 use knorke_figure::model::Model;
 use knorke_figure::motions::{Library, mannequin, standard};
-use knorke_figure::spots::Spot;
+use knorke_figure::spots::{Moves, Spot};
 use knorke_figure::steer::{Led, Steer};
 use knorke_math::{Vec2, Vec3, det};
 use knorke_range::play::{Play, TRAIL, Wish};
@@ -523,6 +523,60 @@ fn an_arm_across_the_body_goes_before_it_and_the_shoulder_comes_along() {
             let moved = (shoulder - was).length();
             println!("{spot:?}: elbow {ahead:.2} ahead, shoulder moved {moved:.3}");
             assert!(ahead > 0.03 && moved > 0.01);
+        }
+    }
+}
+
+#[test]
+fn a_hand_slides_from_the_shoulder_to_the_foot_without_a_jump() {
+    for hand in [0, 1] {
+        let mut s = Seen::at(Vec3::new(0.0, 0.0, 16.0));
+        let first = Moves::down(hand)[0];
+        s.steer.moves = Moves::Sweeps;
+        s.steer.touches[hand] = Some(first);
+        let palm = |s: &Seen| {
+            let [wrist, fingers] = [s.limbs.arms[hand][2], s.limbs.fingers[hand]].map(|joint| {
+                let rest = s.skeleton.rest(joint).translation;
+                s.figure.palette()[usize::from(joint)].apply(rest)
+            });
+            wrist + (fingers - wrist) * 0.6
+        };
+        for _ in 0..45 {
+            s.step(Wish::default());
+        }
+        let (feet, mut was) = (s.figure.soles().unwrap(), palm(&s));
+        let knees = |s: &Seen| {
+            s.limbs.legs.map(|leg| {
+                let rest = s.skeleton.rest(leg[1]).translation;
+                s.figure.palette()[usize::from(leg[1])].apply(rest)
+            })
+        };
+        let (top, mut fast, mut off) = (was.y, 0.0, 0.0);
+        let (mut stood, mut shakes) = (knees(&s), 0.0);
+        for _ in 0..560 {
+            s.step(Wish::default());
+            let now = palm(&s);
+            for (now, was) in knees(&s).iter().zip(stood) {
+                shakes = det::max(shakes, (now.x - was.x).abs());
+            }
+            stood = knees(&s);
+            (fast, was) = (det::max(fast, (now - was).length()), now);
+            let Some(Goal::Between { from, to, part }) = s.steer.spot(first, hand) else {
+                panic!("it does not slide");
+            };
+            let [a, b] = [from, to].map(|(joint, at, _)| {
+                s.figure.palette()[usize::from(joint)].apply(s.skeleton.rest(joint).apply(at))
+            });
+            off = det::max(off, (now - a - (b - a) * part).length());
+        }
+        println!(
+            "hand {hand}: from {top:.2} to {:.2}, {off:.3} off, {fast:.3} a tick, knees {shakes:.3}",
+            was.y
+        );
+        assert!(top > 1.3 && was.y < 0.2);
+        assert!(off < 0.05 && fast < 0.025 && shakes < 0.008);
+        for (now, was) in s.figure.soles().unwrap().iter().zip(feet) {
+            assert!((now[0] - was[0]).length() < 0.03, "a foot moved");
         }
     }
 }
