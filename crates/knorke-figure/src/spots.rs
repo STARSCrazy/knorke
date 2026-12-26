@@ -25,8 +25,8 @@ pub enum Spot {
     Back,
     /// Between the shoulder blades, over the shoulder with the finger tips down.
     Blades,
-    /// The same place from below, with the back of the hand and the finger tips up: they meet
-    /// those of the other.
+    /// The same place from below, with the back of the hand and the finger tips up: they hook
+    /// into those of the other.
     Spine,
     /// The hand on the hip, the elbow out.
     Waist(usize),
@@ -112,7 +112,7 @@ impl Spot {
             Self::Belly => (trunk, 0.35, out(hand, 0.1, 0.0, 1.0)),
             Self::Flank(i) => (trunk, 0.4, out(i, 0.8, 0.0, 0.7)),
             Self::Back => (trunk, 0.3, out(hand, 0.4, 0.0, -1.0)),
-            Self::Blades | Self::Spine => ([l.chest, l.neck], 0.2, out(hand, 0.0, 0.0, -1.0)),
+            Self::Blades | Self::Spine => ([l.chest, l.neck], 0.7, out(hand, 0.0, 0.0, -1.0)),
             Self::Waist(i) => (trunk, 0.25, out(i, 1.0, 0.0, 0.15)),
             Self::Hip(i) => (thigh(i), -0.1, out(i, 1.0, 0.0, 0.2)),
             Self::Thigh(i) => (thigh(i), 0.35, out(i, 0.3, 0.0, 1.0)),
@@ -289,10 +289,12 @@ pub const EXERCISES: [Exercise; 50] = {
     ]
 };
 
-/// Half of what is between the finger tips that meet on the back; and how far down the back a hand
-/// goes, as a share of the way from chest to neck.
-const TIPS: f32 = 0.003;
+/// How far from the spine the hands meet on the back, on the side of the raised arm.
+const ASIDE: f32 = 0.01;
+/// How far down the back a hand goes, as a share of the way from chest to neck, and how far aside
+/// to its own arm over that much: the one from above, the one from below.
 const HAND: f32 = 0.9;
+const SLANTS: [f32; 2] = [0.05, 0.2];
 /// How far from the line out of a bone the skin still counts, and how far out.
 const NEAR: f32 = 0.025;
 const FAR: f32 = 0.3;
@@ -389,26 +391,28 @@ pub(crate) fn spots(figure: &Model, skeleton: &Skeleton) -> Places {
             on.rotation
                 .inv_rotate(Vec3::new(x * side, y, z).normalized())
         };
-        // from the wrist, which is a bit off the back, to the tip
-        let behind = |further: f32| {
+        // where the hands meet, and the way there from the wrist. Flat over the back, not along its bends:
+        // else the one hand gets in front of the other
+        let behind = |further: f32, aside: f32, away: f32| {
             let on_back = |by: f32| {
-                let (_, from, out) = line(spot, hand, [by, 0.0, 0.0]);
+                let aside = (aside + away * by.abs()) * side;
+                let (_, from, out) = line(spot, hand, [by, aside, 0.0]);
                 from + out * surface(from, out).unwrap_or(0.08)
             };
-            let tip = on_back(0.0);
+            let at = on_back(0.0);
             let out = on.rotation.rotate(out);
-            let way = (tip - on_back(further) - out * 0.025).normalized();
-            let tip = on.inverse().apply(tip - way * TIPS);
-            (tip, on.rotation.inv_rotate(way))
+            let way = at - on_back(further);
+            let way = (way - out * way.dot(out)).normalized();
+            (on.inverse().apply(at), on.rotation.inv_rotate(way))
         };
         let (at, with) = match spot {
             Spot::Nose => (at, Touch::Tip(way(-0.35, 0.8, -0.5))),
             Spot::Blades => {
-                let (at, way) = behind(HAND);
+                let (at, way) = behind(HAND, ASIDE, SLANTS[0]);
                 (at, Touch::Over(way))
             }
             Spot::Spine => {
-                let (at, way) = behind(-HAND);
+                let (at, way) = behind(-HAND, -ASIDE, SLANTS[1]);
                 (at, Touch::Under(way))
             }
             Spot::Waist(_) => (at, Touch::Akimbo(way(-0.2, -0.4, 0.9))),

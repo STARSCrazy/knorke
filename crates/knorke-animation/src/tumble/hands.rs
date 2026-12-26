@@ -6,6 +6,7 @@ use knorke_math::{Quat, Vec3, Vec3Ext, det};
 use super::stance::between;
 use super::{ELBOWS, FINGERS, HANDS, Poser, SHOULDERS, Tumble, across};
 use crate::polish::stem;
+use crate::swing::arc;
 use crate::{Limbs, Skeleton, Xform};
 
 /// Where a hand goes.
@@ -61,8 +62,8 @@ pub enum Touch {
     Tip(Vec3),
     /// Only the pad of the index finger, which lies on at a slant and points on along the arm.
     Pad,
-    /// The palm, from over the shoulder with the elbow up; the tip of the middle finger comes to
-    /// the place, and the fingers point this way.
+    /// The palm, from over the shoulder with the elbow up, the hand this way. At the place its
+    /// fingers hook into those of the other hand; the head turns away.
     Over(Vec3),
     /// The back of the hand, from below with the elbow down, else the same.
     Under(Vec3),
@@ -87,7 +88,16 @@ const THICK: f32 = 0.022;
 /// From the end of the bones of a finger to its pad.
 const PAD: f32 = 0.006;
 /// How far the back bulges under a hand when the shoulder blades move.
-const BULGES: f32 = 0.012;
+const BULGES: f32 = 0.02;
+/// When the fingers of two hands hook into each other: how far straight ones would go past that
+/// place, how far the hand from above is behind the other, both for fingers one unit long, and how
+/// far they close.
+const HOOKS: [f32; 2] = [1.05, 0.93];
+const HOOKED: f32 = 0.5;
+/// Where upper arm and forearm point with the hand beside the head, and with it behind the back but
+/// off that: out, up, ahead.
+const BESIDE: [[f32; 3]; 2] = [[1.0, 0.35, 0.15], [0.1, 1.0, 0.1]];
+const BEHIND: [[f32; 3]; 2] = [[0.45, -1.0, -0.65], [-0.7, 0.1, -0.35]];
 /// How steeply it stands on the skin at least and at most: the share of its way that goes into it.
 const STEEP: [f32; 2] = [0.4, 0.8];
 /// From the shoulder to where the elbow is about when a finger strokes the belly, and the face: out,
@@ -100,6 +110,9 @@ const CLOSED: [f32; 2] = [1.35, 0.6];
 const SHRUGS: [f32; 3] = [0.25, 0.6, 0.45];
 /// How far it goes ahead with an arm that points ahead, across the body and back, and at most.
 const FOLLOWS: [f32; 4] = [0.22, 0.3, 0.3, 0.4];
+/// How far neck and head each turn away from an arm that is raised beside them, and tilt, in
+/// radians.
+const AWAY: [f32; 2] = [0.3, 0.06];
 /// How often the way of a finger tip is put right.
 const AIMS: usize = 4;
 
@@ -160,14 +173,14 @@ impl Goal {
                     Touch::Over(way) => Palm {
                         at: palm.at + out * BULGES,
                         fingers: Some(on.rotation.rotate(way)),
-                        curl: 0.0,
+                        curl: HOOKED,
                         tip: Some(Tip::Over),
                         ..palm
                     },
                     Touch::Under(way) => Palm {
                         at: palm.at + out * BULGES,
                         fingers: Some(on.rotation.rotate(way)),
-                        curl: 0.0,
+                        curl: HOOKED,
                         tip: Some(Tip::Under),
                         ..palm
                     },
@@ -212,6 +225,20 @@ impl Goal {
 }
 
 impl Palm {
+    /// Whether its fingers hook into those of the other hand.
+    fn hooks(&self) -> bool {
+        matches!(self.tip, Some(Tip::Over | Tip::Under))
+    }
+
+    /// Where straight fingers end for those that hook at its place, `finger` long.
+    fn hooked(mut self, finger: f32) -> Self {
+        if let Some(way) = self.fingers.filter(|_| self.hooks()) {
+            let behind = f32::from(u8::from(self.tip == Some(Tip::Over)));
+            self.at += (way * HOOKS[0] + self.out * (HOOKS[1] * behind)) * finger;
+        }
+        self
+    }
+
     /// Where the wrist of arm `i` goes, and where the fingers point; `hand` is how far the
     /// middle of the fingers is from it.
     fn wrist(&self, shoulder: Vec3, i: usize, hand: f32) -> [Vec3; 2] {
@@ -447,6 +474,13 @@ impl Poser {
             skeleton.placed(pose, Xform::IDENTITY, joints);
         }
 
+        // hands that hook are laid by their straight fingers
+        for (i, (goal, weight)) in hands.iter().enumerate() {
+            if goal.palm(joints).is_some_and(|p| p.hooks()) {
+                let palm = body.rest.palms[i];
+                close(limbs, skeleton, pose, (i, None), palm, (0.0, true), *weight);
+            }
+        }
         let tipped = |goal: &Goal| goal.palm(joints).is_some_and(|p| p.tip.is_some());
         let mut off = [Vec3::default(); 2];
         let rounds = if hands.iter().any(|(goal, _)| tipped(goal)) {
@@ -454,6 +488,10 @@ impl Poser {
         } else {
             1
         };
+        let fingers = [0, 1].map(|i| {
+            let from = skeleton.rest(limbs.fingers[i]).translation;
+            (tip(limbs, skeleton, i, Some(Tip::Over)) - from).length()
+        });
         // once more before that, for the way of the arms the shoulders follow
         for round in 0..=rounds {
             body.stand(limbs, skeleton, pose, Xform::IDENTITY);
@@ -463,7 +501,7 @@ impl Poser {
                 let p = &mut body.points;
                 let (shoulder, side) = (p[SHOULDERS[i]], if i == 0 { 1.0 } else { -1.0 });
                 let mut out = Vec3::new(0.5 * side, -1.0, 0.0);
-                let palm = goal.palm(joints);
+                let palm = goal.palm(joints).map(|p| p.hooked(fingers[i]));
                 let (wrist, fingers) = match (goal, &palm) {
                     (Goal::Wrist(at), _) => (*at, None),
                     (_, Some(palm)) => {
@@ -476,15 +514,10 @@ impl Poser {
                         if onto(goal) && palm.out.z > 0.0 {
                             out += Vec3::new(0.6 * side, 0.2, 1.4) * over;
                         }
-                        // behind the back it goes away from the hand, along the spine and out
-                        if matches!(palm.tip, Some(Tip::Over | Tip::Under)) {
-                            let up = fingers
-                                * if palm.tip == Some(Tip::Over) {
-                                    -1.0
-                                } else {
-                                    1.0
-                                };
-                            out = fingers * -2.0 + palm.out.cross(up) * (1.2 * side);
+                        // behind the back it goes up from the one hand and down from the other, and out
+                        if palm.hooks() {
+                            let away = if fingers.y < 0.0 { 2.0 } else { -2.0 };
+                            out = Vec3::new(0.2 * side, away, 0.0);
                         }
                         let faces = match palm.tip {
                             Some(Tip::Points) => Vec3::new(0.5 * side, 0.7, 0.3),
@@ -516,6 +549,7 @@ impl Poser {
                 for (i, (goal, _)) in hands.iter().enumerate() {
                     // it may be on the other arm, which moves as well
                     if let Some(palm) = goal.palm(tips).filter(|p| p.tip.is_some()) {
+                        let palm = palm.hooked(fingers[i]);
                         let hand = limbs.arms[i][2];
                         let tip = skeleton
                             .rest(hand)
@@ -526,11 +560,46 @@ impl Poser {
                 }
             }
         }
+        // hands that hook go by way of there: not up behind the back, not through it
+        let hooks = |goal: &Goal| goal.palm(joints).is_some_and(|p| p.hooks());
+        if hands.iter().any(|(goal, w)| *w < 1.0 && hooks(goal)) {
+            body.stand(limbs, skeleton, pose, Xform::IDENTITY);
+            body.points = body.clip[1];
+            for (i, side) in [1.0, -1.0].into_iter().enumerate() {
+                let p = &mut body.points;
+                let tip = hands[i].0.palm(joints).and_then(|p| p.tip);
+                let (way, faces) = match tip {
+                    Some(Tip::Under) => (BEHIND, 1.0),
+                    _ => (BESIDE, -1.0),
+                };
+                let [out, up] = way.map(|[x, y, z]| Vec3::new(x * side, y, z).normalized());
+                p[ELBOWS[i]] = p[SHOULDERS[i]] + out * arms[i][0];
+                p[HANDS[i]] = p[ELBOWS[i]] + up * arms[i][1];
+                p[FINGERS[i]] = p[HANDS[i]] + up * palms[i];
+                body.palms[i] = (1.0, Vec3::new(0.0, 0.0, faces));
+            }
+            tips.clear();
+            tips.extend_from_slice(pose);
+            body.write(limbs, skeleton, tips, Xform::IDENTITY, 0.0);
+        }
         for (i, (goal, weight)) in hands.iter().enumerate() {
+            let hooks = hooks(goal);
             for j in limbs.arms[i].map(usize::from) {
-                pose[j] = pose[j].mix(was[j], *weight);
+                pose[j] = if hooks && *weight < 1.0 {
+                    let [up, on] = [*weight, *weight - 0.4].map(|w| {
+                        let w = (w / 0.6).clamp(0.0, 1.0);
+                        w * w * (3.0 - 2.0 * w)
+                    });
+                    pose[j].mix(tips[j], up).mix(was[j], on)
+                } else {
+                    pose[j].mix(was[j], *weight)
+                };
             }
             if let Some(palm) = goal.palm(joints) {
+                if palm.tip == Some(Tip::Over) {
+                    let side = if i == 0 { 1.0 } else { -1.0 };
+                    make_room(limbs, skeleton, pose, joints, side * *weight);
+                }
                 let points = (palm.tip)
                     .filter(|t| matches!(t, Tip::Points | Tip::Lies))
                     .and_then(|_| index(limbs, skeleton, i));
@@ -540,11 +609,25 @@ impl Poser {
                     pose,
                     (i, points),
                     body.rest.palms[i],
-                    palm.curl,
+                    (palm.curl, palm.hooks()),
                     *weight,
                 );
             }
         }
+    }
+}
+
+/// Turns the head away from a raised arm, that of the left for `much` above 0.
+fn make_room(limbs: &Limbs, skeleton: &Skeleton, pose: &mut [Xform], joints: &[Xform], much: f32) {
+    let [yaw, tilt] = AWAY.map(|by| by * much);
+    let turn = Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), tilt)
+        * Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), -yaw);
+    for j in [limbs.neck, limbs.head].map(usize::from) {
+        let parent = skeleton.joints()[j].parent;
+        let parent = parent.map_or(Quat::IDENTITY, |p| joints[usize::from(p)].rotation);
+        // as the parent sees it: that of the neck carries on to the head
+        let turn = parent.conjugate() * turn * parent;
+        pose[j].rotation = (turn * pose[j].rotation).normalize();
     }
 }
 
@@ -596,14 +679,15 @@ fn tip(limbs: &Limbs, skeleton: &Skeleton, i: usize, with: Option<Tip>) -> Vec3 
     at(last) + (at(last) - at(before)) * 0.8
 }
 
-/// Closes the fingers of hand `i` by `curl`, all but the one that ends in `points`; `palm` is where that looks, as the hand sees it.
+/// Closes the fingers of hand `i` by `curl`, all but the one that ends in `points`; `palm` is where that looks, as the hand sees it. Those
+/// that hook are side by side.
 fn close(
     limbs: &Limbs,
     skeleton: &Skeleton,
     pose: &mut [Xform],
     (i, points): (usize, Option<usize>),
     palm: Vec3,
-    curl: f32,
+    (curl, hooks): (f32, bool),
     weight: f32,
 ) {
     let hand = limbs.arms[i][2];
@@ -628,6 +712,14 @@ fn close(
         let along = (at(next) - at(j)).normalized().dot(way);
         let closed = CLOSED[usize::from(along < 0.75)];
         turn(pose, skeleton, j, axis, closed * curl, weight);
+        if hooks && joints[j].parent == Some(hand) && along >= 0.75 {
+            let rest = skeleton.rest(j as u16).rotation;
+            let beside = arc((at(next) - at(j)).normalized(), way);
+            let own = rest.conjugate() * beside * rest;
+            let mut to = pose[j];
+            to.rotation = (to.rotation * own).normalize();
+            pose[j] = pose[j].mix(to, weight);
+        }
     }
 }
 

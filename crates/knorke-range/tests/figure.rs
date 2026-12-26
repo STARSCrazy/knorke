@@ -7,7 +7,7 @@ use knorke_figure::model::Model;
 use knorke_figure::motions::{Library, mannequin, standard};
 use knorke_figure::spots::{Moves, Spot};
 use knorke_figure::steer::{Led, Steer};
-use knorke_math::{Vec2, Vec3, det};
+use knorke_math::{Vec2, Vec3, Vec3Ext, det};
 use knorke_range::play::{Play, TRAIL, Wish};
 use knorke_range::stroll::{Act, Hit, heading};
 use knorke_replay::Simulation;
@@ -175,7 +175,7 @@ fn its_hands_get_to_every_spot_of_the_body() {
     };
     run(&mut s, [None; 2]);
     let (feet, head) = (s.figure.soles().unwrap(), s.figure.head().unwrap().y);
-    // on the back it is the finger tips, see below
+    // on the back it is the fingers, see below
     let tips = [Spot::Blades, Spot::Spine];
     for spot in Spot::ALL.into_iter().filter(|s| !tips.contains(s)) {
         let hand = spot.hand();
@@ -660,13 +660,13 @@ fn a_finger_tip_strokes_the_skin_and_the_palm_stays_off() {
 }
 
 #[test]
-fn the_finger_tips_meet_on_the_back() {
+fn the_hands_hook_into_each_other_on_the_back() {
     for over in [0, 1] {
         let under = 1 - over;
         let mut s = Seen::at(Vec3::new(0.0, 0.0, 16.0));
         s.steer.touches[over] = Some(Spot::Blades);
         s.steer.touches[under] = Some(Spot::Spine);
-        for _ in 0..60 {
+        for _ in 0..120 {
             s.step(Wish::default());
         }
         let at = |joint: u16, along: Vec3| {
@@ -674,27 +674,50 @@ fn the_finger_tips_meet_on_the_back() {
             s.figure.palette()[usize::from(joint)].apply(rest + along)
         };
         let bone = |joint: u16| at(joint, Vec3::default());
-        let tips = [over, under].map(|hand| {
+        // from the knuckle of the middle finger to its tip
+        let middle = [over, under].map(|hand| {
             let below = |&j: &u16| {
                 let next = (s.skeleton.joints().iter()).position(|k| k.parent == Some(j));
                 next.map(|k| k as u16)
             };
-            let last = std::iter::successors(Some(s.limbs.fingers[hand]), below).last();
-            let last = last.unwrap();
-            let before = s.skeleton.joints()[usize::from(last)].parent.unwrap();
+            let chain = std::iter::successors(Some(s.limbs.fingers[hand]), below);
+            let chain: Vec<u16> = chain.collect();
+            let [.., before, last] = chain[..] else {
+                panic!("a finger of one joint")
+            };
             let on = s.skeleton.rest(last).translation - s.skeleton.rest(before).translation;
-            at(last, on * 0.8)
+            let mut points: Vec<Vec3> = chain.iter().map(|&j| bone(j)).collect();
+            points.push(at(last, on * 0.8));
+            points
         });
-        let apart = (tips[0] - tips[1]).length();
+        let along = |finger: &[Vec3]| -> Vec<Vec3> {
+            let part = |w: &[Vec3], k: i32| w[0] + (w[1] - w[0]) * (k as f32 / 10.0);
+            let ways = finger.windows(2);
+            ways.flat_map(|w| (0..=10).map(move |k| part(w, k)))
+                .collect()
+        };
+        let [a, b] = [along(&middle[0]), along(&middle[1])];
+        let apart = a
+            .iter()
+            .flat_map(|p| b.iter().map(move |q| (*p - *q).length()));
+        let apart = apart.fold(f32::INFINITY, det::min);
+        let tips = middle.each_ref().map(|m| m[m.len() - 1]);
         let arms = s.limbs.arms.map(|arm| arm.map(bone));
-        let chest = bone(s.limbs.chest);
-        println!(
-            "over {over}: tips {apart:.3} apart, {tips:.3?}, arms {arms:.3?}, chest {chest:.3?}"
-        );
-        assert!(apart < 0.02, "{over}: {apart}");
-        // the one elbow up, the other down, and both hands behind the back
-        assert!(arms[over][1].y > arms[over][0].y + 0.1, "{over}");
-        assert!(arms[under][1].y < arms[under][0].y - 0.1, "{over}");
-        assert!(arms[over][2].y > arms[under][2].y + 0.2, "{over}");
+        let bends = [over, under].map(|i| {
+            let [_, elbow, wrist] = arms[i];
+            let hand = (bone(s.limbs.fingers[i]) - wrist).normalized();
+            let on = wrist - elbow;
+            det::atan2(on.cross(hand).length(), on.dot(hand)).to_degrees()
+        });
+        println!("over {over}: fingers {apart:.3} apart, tips {tips:.3?}, wrists bent {bends:.0?}");
+        println!("arms {arms:.3?}");
+        assert!((0.008..0.03).contains(&apart), "{over}: {apart}");
+        // the tips are past each other, and each is on the other side of the other finger
+        let way = (middle[1][0] - middle[0][0]).normalized();
+        assert!((tips[0] - tips[1]).dot(way) > 0.01, "{over}: {tips:?}");
+        assert!(bends.iter().all(|&b| b < 50.0), "{over}: {bends:?}");
+        // the one elbow up, the other down
+        assert!(arms[over][1].y > arms[over][0].y + 0.2, "{over}");
+        assert!(arms[under][1].y < arms[under][0].y - 0.2, "{over}");
     }
 }

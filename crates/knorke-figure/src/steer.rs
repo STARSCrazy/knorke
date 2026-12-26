@@ -740,7 +740,10 @@ impl Steer {
         let hands = [0, 1].map(|i| {
             let wants = self.touches[i].filter(|_| able);
             let (spot, part) = self.touching[i].or(wants.map(|spot| (spot, 0.0)))?;
-            let by = if wants == Some(spot) { 1.0 } else { -1.2 } * seconds / TOUCHES;
+            // behind the back the way is twice as long
+            let far = matches!(spot, Spot::Blades | Spot::Spine);
+            let lasts = if far { 2.0 } else { 1.0 } * TOUCHES;
+            let by = if wants == Some(spot) { 1.0 } else { -1.2 } * seconds / lasts;
             let part = (part + by).clamp(0.0, 1.0);
             self.touching[i] = (part > 0.0).then_some((spot, part));
             // it leaves from where it is
