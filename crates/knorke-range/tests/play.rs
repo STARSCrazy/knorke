@@ -515,7 +515,7 @@ fn struck(strike: Strike, turn: u32, from_behind: bool) -> (Act, Vec3) {
 
 #[test]
 fn blows_do_what_their_force_and_place_do() {
-    let (stagger, kneel, falls) = (Act::Stagger, Act::Kneel, Act::Blast);
+    let (stagger, falls) = (Act::Stagger, Act::Blast);
     for (strike, turn, behind, does) in [
         // a fist costs a step, wherever it hits
         (Strike::Fist, 0, true, stagger),
@@ -526,8 +526,8 @@ fn blows_do_what_their_force_and_place_do() {
         (Strike::Ball, 0, false, stagger),
         (Strike::Ball, 1, true, falls),
         (Strike::Ball, 1, false, falls),
-        (Strike::Ball, 2, true, kneel),
-        (Strike::Ball, 2, false, falls),
+        (Strike::Ball, 2, true, stagger),
+        (Strike::Ball, 2, false, stagger),
         (Strike::Car, 0, true, falls),
         (Strike::Car, 0, false, falls),
     ] {
@@ -535,7 +535,8 @@ fn blows_do_what_their_force_and_place_do() {
         assert_eq!(did, does, "{strike:?} {turn} {behind}");
         let far = Vec3::new(way.x, 0.0, way.z).length();
         println!("{far} m");
-        let most = if strike == Strike::Car { 8.0 } else { 1.5 };
+        // some steps after its weight, or thrown
+        let most = if strike == Strike::Car { 8.0 } else { 2.0 };
         assert!(
             far > 0.05 && far < most,
             "{strike:?} {turn} {behind}: {way:?}"
@@ -557,7 +558,7 @@ fn blow_after_blow_brings_it_down() {
         acts.push(t.sim.figure.act());
         t.run(6, NONE);
     }
-    assert_eq!(acts, [Act::Stagger, Act::Kneel, Act::Blast]);
+    assert_eq!(acts, [Act::Stagger, Act::Stagger, Act::Blast]);
     // from its left it goes over to the right and lies along the way
     let mut t = Try::at(Vec3::new(0.0, 0.0, 4.5), 0.0);
     t.sim.figure.yaw = 0.0;

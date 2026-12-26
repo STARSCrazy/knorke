@@ -4,7 +4,7 @@
 //! They stand at the origin looking along +z. A person of about 1.7 m.
 
 use knorke_animation::Stance;
-use knorke_math::Vec3;
+use knorke_math::{Vec2, Vec3, det};
 
 use crate::stroll::{CLIMB, CLIMB_FROM};
 
@@ -384,6 +384,32 @@ pub fn knees() -> Keys {
     // from there as one gets up from the floor
     keys.extend(from_front().drain(3..).map(|(t, s)| (t + 0.15, s)));
     keys
+}
+
+/// Tips over with its ankles at `feet` (its own, as [`Stance`]), its weight `lean` off them as
+/// (x, z), and rows with its arms, `time` seconds after it began to.
+pub fn reels(feet: [Vec3; 2], toes: [f32; 2], lean: Vec2, time: f32) -> Stance {
+    // half a metre is as far as it goes; back it only bends a little, or it would fall
+    let ahead = (lean.y / 0.5).clamp(-0.4, 1.0);
+    let much = det::min(lean.length() / 0.35, 1.0);
+    let hand = |side: f32| {
+        let (s, c) = det::sin_cos(8.0 * time + 1.1 * side);
+        let up = 1.05 + much * (0.12 + 0.28 * s);
+        v(
+            side * (0.38 + 0.2 * much),
+            up,
+            0.12 + much * (0.25 * c - 0.15 * ahead),
+        )
+    };
+    let start = stands(0.0, 0.0);
+    Stance {
+        hips: v(0.0, 0.93 - 0.06 * much, -0.06 * ahead),
+        lean: [0.2 * ahead, 0.12 * much + 0.4 * ahead, 0.15 * much],
+        hands: [hand(1.0), hand(-1.0)],
+        feet: feet.map(|foot| foot + v(0.0, ANKLE, 0.0)),
+        toes,
+        ..start
+    }
 }
 
 /// From standing up on its hands, half a step ahead; backwards down again.

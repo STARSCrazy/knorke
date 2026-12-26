@@ -8,7 +8,7 @@ use knorke_types::Diagnostic;
 
 use crate::model::{MOTIONS, Model};
 use crate::motions::Library;
-use crate::stroll::{Act, BLAST_TICKS, Motion, SWIMS, Stroller};
+use crate::stroll::{Act, BLAST_TICKS, CALM_TICKS, Motion, SWIMS, Stroller, TICKS_PER_SECOND};
 use crate::{moves, wrong};
 
 const UP: Vec3 = Vec3::new(0.0, 1.0, 0.0);
@@ -121,6 +121,8 @@ pub struct Steer {
     pub threw: f32,
     /// How many blows it has shown, and the seconds since the last one.
     struck: (u32, f32),
+    /// How it staggered last, how much of it showed, and the seconds since.
+    reeled: (Stance, f32, f32),
     /// How long each gesture takes; endless if it goes round.
     gestures: Vec<f32>,
     /// Which gesture it makes while it stands, and since when.
@@ -187,6 +189,7 @@ impl Steer {
             grip: (0.0, [Vec3::default(); 2]),
             threw: 0.0,
             struck: (0, f32::INFINITY),
+            reeled: (Stance::default(), 0.0, f32::INFINITY),
         })
     }
 
@@ -336,7 +339,7 @@ impl Steer {
             clip: (MOTIONS.len() + clip) as u32,
             rate,
             fade: shown(motion).1,
-            stance: stance([a, b], place, alpha).or_else(|| self.flip(b, seconds)),
+            stance: self.stance([a, b], place, alpha, seconds),
             mood: mood(b).or((self.struck.1 < 0.8).then_some(Mood::Pain)),
             reach: self.reach(b, place, seconds),
             aims: self.beside && !self.near && self.poke.is_none(),
@@ -344,6 +347,7 @@ impl Steer {
                 push: b.hit.push,
                 high: b.hit.at.y,
                 hold,
+                awake: true,
             }),
             blow: struck.then_some(Blow {
                 push: b.hit.push,
@@ -360,6 +364,32 @@ impl Steer {
         }
     }
 
+    /// Its posture where no clip knows what is there. A stagger goes over smoothly into what comes
+    /// after it.
+    fn stance(
+        &mut self,
+        f: [&Stroller; 2],
+        place: Xform,
+        alpha: f32,
+        seconds: f32,
+    ) -> Option<(Stance, f32)> {
+        if let Some((stance, weight)) = reels(f, place, alpha) {
+            self.reeled = (stance, weight, 0.0);
+            return Some((stance, weight));
+        }
+        let now = stance(f, place, alpha).or_else(|| self.flip(f[1], seconds));
+        self.reeled.2 += seconds;
+        let (last, much, since) = self.reeled;
+        let left = much * (1.0 - smooth(since / LETS_GO));
+        if left <= 0.0 {
+            return now;
+        }
+        Some(now.map_or((last, left), |(now, weight)| {
+            let keys = [(0.0, last), (LETS_GO, now)];
+            (Stance::at(&keys, since), det::max(weight, left))
+        }))
+    }
+
     /// Up on its hands, or down again: at once if `f` does something else.
     fn flip(&mut self, f: &Stroller, seconds: f32) -> Option<(Stance, f32)> {
         self.flips &= f.motion() == Motion::Idle;
@@ -370,8 +400,8 @@ impl Steer {
         (self.flipped > 0.0).then(|| (Stance::at(&keys, self.flipped), weight))
     }
 
-    /// The hands after a blow, as soon as it can have noticed: to where it hurts, or out to the
-    /// sides to keep its balance.
+    /// The hands after a blow, as soon as it can have noticed: to where it hurts. One that
+    /// staggers needs them for its balance, unless it is hit at the head.
     fn guard(&self, f: &Stroller) -> Option<[(Vec3, f32); 2]> {
         let since = self.struck.1;
         let weight = smooth((since - 0.07) / 0.16) * smooth((1.0 - since) / 0.45);
@@ -383,7 +413,6 @@ impl Steer {
         let ([x, y, z], much) = match high {
             h if h > HEAD_HIGH => ([0.13, 1.5, 0.27], 0.9),
             h if h > 0.8 && !staggers => ([0.1, 1.08, 0.2], 0.8),
-            _ if staggers => ([0.5, 1.12, 0.3], 0.65),
             _ => return None,
         };
         Some([1.0, -1.0].map(|side| (Vec3::new(x * side, y, z), much * weight)))
@@ -418,6 +447,32 @@ impl Steer {
 fn smooth(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
+}
+
+/// Seconds in which the posture of a stagger goes over into the next.
+const LETS_GO: f32 = 0.2;
+
+/// The posture of one that staggers, and how much of it.
+fn reels([a, b]: [&Stroller; 2], place: Xform, alpha: f32) -> Option<(Stance, f32)> {
+    let now = b.reels()?;
+    let was = a.reels().unwrap_or(now);
+    let mix = |a: Vec2, b: Vec2| a + (b - a) * alpha;
+    let own = |p: Vec2| {
+        let p = Vec3::new(p.x, place.translation.y, p.y);
+        place.rotation.inv_rotate(p - place.translation)
+    };
+    let mut feet = [0, 1].map(|i| own(mix(was.feet[i], now.feet[i])));
+    let (foot, part) = now.lifts();
+    let up = det::sin(core::f32::consts::PI * part);
+    feet[foot].y += 0.12 * up;
+    let mut toes = [0.0; 2];
+    toes[foot] = 0.5 * up;
+    let under = own(mix(was.under, now.under));
+    let lean = Vec2::new(-under.x, -under.z);
+    let time = (b.since as f32 + alpha) / TICKS_PER_SECOND as f32;
+    let calm = now.calm as f32 / CALM_TICKS as f32;
+    let weight = smooth(time / 0.12) * smooth(1.6 * (1.0 - calm));
+    Some((moves::reels(feet, toes, lean, time), weight))
 }
 
 /// The posture of a figure that climbs or gets up, seen from its `place`, and how much of it.

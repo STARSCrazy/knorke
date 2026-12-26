@@ -8,13 +8,18 @@
 //! give way slowly instead of folding. Afterwards the muscles rest, until the host leads the
 //! body back into a clip.
 //!
-//! No joint bends farther than a person's does ([`Tumble::bend`]), and floor and blocks have the
+//! No joint bends farther than a person's does ([`Tumble::bend`]). It does not run into that limit
+//! at full speed: sinews and muscles brake it before ([`soften`]). A body without strength, tired
+//! or out cold ([`Limp::awake`]), goes to the posture in which all its muscles are at rest
+//! ([`Tumble::relax`]), and what knocks it over throws arms and legs about ([`Tumble::fling`]).
+//! After Lincoln Margison, "Improving ragdolls forever" (2026). Floor and blocks have the
 //! last word: also on the way back into the clip nothing reaches into them.
 //!
 //! For the picture only, like [`Swing`](crate::Swing): the step follows the time between two
 //! frames.
 
 use knorke_math::{Quat, Vec3, Vec3Ext, det};
+use knorke_types::{splitmix64, unit_f32};
 
 use crate::cloth::held;
 use crate::swing::{Around, Flood, LONGEST, arc, mix};
@@ -47,6 +52,17 @@ const LIFTS: f32 = 0.6;
 /// Faster than that the hands go to the head, and how long they stay there once it lies.
 const GUARDS: f32 = 3.5;
 const COVERS: f32 = 0.6;
+/// From this share of a joint's way to its limit on it gets stiff, how much of its speed that
+/// takes per second right at the limit, and how fast it gives way back.
+const SOFT: f32 = 0.7;
+const BRAKES: f32 = 70.0;
+const RECOILS: f32 = 5.0;
+/// How fast a body without strength goes to its posture at rest, per second, and how fast that
+/// ends once it lies.
+const TENSION: f32 = 2.2;
+const SETTLED: f32 = 1.0;
+/// The most that flings arms and legs, in units a second.
+const FLINGS: f32 = 5.0;
 /// Grip on the ground, as [`Fabric::friction`](crate::Fabric::friction).
 const GRIP: f32 = 0.7;
 /// Speed lost per second, in the air and lying.
@@ -90,6 +106,8 @@ pub struct Limp {
     pub high: f32,
     /// 0 lies and falls by itself, 1 is back in the clip; in between it is led there.
     pub hold: f32,
+    /// Out cold it neither catches itself nor covers its head.
+    pub awake: bool,
 }
 
 // The points.
@@ -205,6 +223,22 @@ const ANKLE: [f32; 3] = [-0.75, 0.6, 0.35];
 /// The forearm turns the hand this far.
 const ROLL: f32 = 1.2;
 
+/// The posture in which nothing pulls, as people take it in weightlessness: where each bone
+/// points as seen from the hips, or from the chest for what hangs on it, `[up, ahead, out]`.
+/// Angles from NASA-STD-3000, "Neutral body posture": hip 128°, knee 133°, ankle 111°, upper arm
+/// 36° ahead and 39° out, elbow 122° from the side and 92° from above, head 24° ahead.
+const THIGH: [f32; 3] = [-0.62, 0.78, 0.12];
+const SHIN: [f32; 3] = [-0.99, 0.09, 0.05];
+const FOOT: [f32; 3] = [-0.27, 0.96, 0.05];
+const UPPER_ARM: [f32; 3] = [-0.68, 0.49, 0.55];
+const FOREARM: [f32; 3] = [0.07, 0.83, -0.56];
+const HAND: [f32; 3] = [-0.25, 0.8, -0.54];
+const SKULL: [f32; 3] = [0.91, 0.41, 0.0];
+
+/// How far each joint is on its way to its limit, -1 to 1: spine, neck, then thigh, knee,
+/// ankle, shoulder, elbow and wrist of either side.
+type Strains = [f32; 14];
+
 type Points = [Vec3; COUNT];
 
 /// How one figure falls.
@@ -222,6 +256,7 @@ pub struct Tumble {
     /// Per hand how flat it lies, 0 to 1, and out of what.
     palms: [(f32, Vec3); 2],
     rest: Rest,
+    strains: Strains,
     /// Seconds since it came down.
     lies: Option<f32>,
     /// Seconds since the fall began.
@@ -229,6 +264,8 @@ pub struct Tumble {
     falls: bool,
     /// Thrown too fast to catch itself: it covers its head.
     guards: bool,
+    /// See [`Limp::awake`].
+    awake: bool,
     /// The joints of the clip in the world, for a frame.
     joints: Vec<Xform>,
 }
@@ -254,9 +291,28 @@ fn between(a: Vec3, b: Vec3) -> f32 {
     det::atan2(a.cross(b).length(), a.dot(b))
 }
 
+/// Where a joint gets to in `h` seconds that `was` at that share of its limit and would be
+/// `now` there: the nearer to the limit the more it is braked, and it gives way back a little,
+/// all of that if the muscles are `slack` (1) and do not hold it there (0).
+fn soften(was: f32, now: f32, [h, slack]: [f32; 2]) -> f32 {
+    let deep = ((now.abs() - SOFT) / (1.0 - SOFT)).clamp(0.0, 1.0);
+    if deep <= 0.0 {
+        return now;
+    }
+    let side = now.signum();
+    let on = det::max((now - was) * side, 0.0);
+    let braked = now.abs() - on * (1.0 - 1.0 / (1.0 + BRAKES * deep * h));
+    side * det::max(braked - RECOILS * slack * deep * (1.0 - SOFT) * h, SOFT)
+}
+
 /// `way` turned back into a cone about `axis` that is `[front, back, out, in]` wide. All unit
-/// vectors.
-fn cone(way: Vec3, [axis, front, out]: [Vec3; 3], wide: [f32; 4]) -> Vec3 {
+/// vectors. `ease` has a say in how far it goes, as a share of the limit.
+fn cone(
+    way: Vec3,
+    [axis, front, out]: [Vec3; 3],
+    wide: [f32; 4],
+    ease: impl FnOnce(f32) -> f32,
+) -> Vec3 {
     let (f, o) = (way.dot(front), way.dot(out));
     let off = det::hypot(f, o);
     if off < 1e-4 {
@@ -267,22 +323,33 @@ fn cone(way: Vec3, [axis, front, out]: [Vec3; 3], wide: [f32; 4]) -> Vec3 {
     let to_out = o / wide[2 + usize::from(o < 0.0)];
     // rounder than an ellipse: a knee a little to the side still comes up to the chest
     let most = 1.0 / det::hypot(to_front * to_front, to_out * to_out).sqrt();
-    if det::atan2(off, way.dot(axis)) <= most {
+    let share = det::atan2(off, way.dot(axis)) / most;
+    let kept = det::min(ease(share), 1.0);
+    if kept == share {
         return way;
     }
-    let (s, c) = det::sin_cos(most);
+    let (s, c) = det::sin_cos(most * kept);
     axis * c + (front * f + out * o) * s
 }
 
-/// `way` turned back to what a hinge allows that continues `axis` and bends towards `to`.
-fn hinge(way: Vec3, axis: Vec3, to: Vec3, [least, most, turns]: [f32; 3]) -> Vec3 {
+/// `way` turned back to what a hinge allows that continues `axis` and bends towards `to`; `ease`
+/// as for a [`cone`], -1 is the least bend.
+fn hinge(
+    way: Vec3,
+    axis: Vec3,
+    to: Vec3,
+    [least, most, turns]: [f32; 3],
+    ease: impl FnOnce(f32) -> f32,
+) -> Vec3 {
     let side = axis.cross(to);
     let (t, s) = (way.dot(to), way.dot(side));
     let turn = det::atan2(s, t);
     let kept = turn.clamp(-turns, turns);
     // on the wrong side the nearest is straight
     let off = det::hypot(t, s) * det::max(det::cos(turn - kept), 0.0);
-    let bend = det::atan2(off, way.dot(axis)).clamp(least, most);
+    let (middle, half) = (0.5 * (least + most), 0.5 * (most - least));
+    let share = (det::atan2(off, way.dot(axis)) - middle) / half;
+    let bend = middle + half * ease(share).clamp(-1.0, 1.0);
     let ((ts, tc), (bs, bc)) = (det::sin_cos(kept), det::sin_cos(bend));
     axis * bc + (to * tc + side * ts) * bs
 }
@@ -462,7 +529,8 @@ impl Tumble {
         p
     }
 
-    fn begin(&mut self, Limp { push, high, .. }: Limp) {
+    fn begin(&mut self, limp: Limp) {
+        let Limp { push, high, .. } = limp;
         let now = &self.clip[1];
         let low = det::min(now[FEET[0]].y, now[FEET[1]].y);
         let tall = det::max(now[HEAD].y - low, 0.3);
@@ -484,6 +552,7 @@ impl Tumble {
             let up = push.y + LIFTS * up * flat.length();
             self.speeds[i] += flat * part + Vec3::new(0.0, up, 0.0);
         }
+        self.awake = limp.awake;
         self.guards = push.length() > GUARDS;
         // with its feet knocked away it falls over what did it
         let over = if arm > 0.0 { 1.0 } else { -1.0 };
@@ -493,6 +562,41 @@ impl Tumble {
         (self.brace, self.lies, self.falls) = ([None; 2], None, true);
         self.palms = Default::default();
         self.since = 0.0;
+        self.fling(push, arm > 0.0);
+        // where the joints are now, they are not braked for
+        let points = self.points;
+        self.bend(None);
+        self.points = points;
+    }
+
+    /// What throws the body by `push` throws the arms farther, and unless it hits the legs
+    /// (`stands`) these stay behind, for the floor held the feet; no limb quite like the other.
+    /// The body as a whole gets nothing of it.
+    fn fling(&mut self, push: Vec3, stands: bool) {
+        let bits = [push.x, push.y, push.z].map(|v| u64::from(v.to_bits()));
+        let seed = bits.into_iter().fold(0, |s, b| splitmix64(s ^ b));
+        let random = |k: usize| unit_f32(splitmix64(seed.wrapping_add(k as u64)));
+        let flat = Vec3::new(push.x, 0.0, push.z);
+        let fast = flat.length();
+        let way = flat * (det::min(FLINGS / det::max(fast, 1e-6), 1.0));
+        let up = Vec3::new(0.0, way.length(), 0.0);
+        let before = mean(&self.speeds);
+        for i in 0..2 {
+            let by = way * (0.2 + 0.5 * random(i)) + up * (0.1 + 0.5 * random(2 + i));
+            // who is about to cover the head holds them nearer
+            let by = by * if self.guards && self.awake { 0.4 } else { 1.0 };
+            self.speeds[ELBOWS[i]] += by * 0.5;
+            self.speeds[HANDS[i]] += by;
+            self.speeds[FINGERS[i]] += by;
+            if stands {
+                let by = way * -(0.1 + 0.5 * random(4 + i));
+                self.speeds[KNEES[i]] += by * 0.5;
+                self.speeds[FEET[i]] += by;
+                self.speeds[TOES[i]] += by;
+            }
+        }
+        let by = mean(&self.speeds) - before;
+        self.speeds.iter_mut().for_each(|v| *v -= by);
     }
 
     /// Where the chest will come down and in how many seconds.
@@ -521,12 +625,14 @@ impl Tumble {
     fn substep(&mut self, h: f32, around: &Around<'_>, hold: f32) {
         let mut old = self.points;
         self.since += h;
-        let strength = det::exp(-TIRES[1] * det::max(self.since - TIRES[0], 0.0));
+        let fresh = det::exp(-TIRES[1] * det::max(self.since - TIRES[0], 0.0));
+        let strength = if self.awake { fresh } else { 0.0 };
         let still = if self.lies.is_some() {
             1.0
         } else {
-            1.0 - strength
+            1.0 - fresh
         };
+        let rests = self.lies.map_or(1.0, |t| det::exp(-SETTLED * t));
         // who gets up does not swing on
         let drag = DRAG[0] + (DRAG[1] - DRAG[0]) * still + STEADY * hold;
         let drag = 1.0 / (1.0 + drag * h);
@@ -541,6 +647,16 @@ impl Tumble {
                 self.speeds[i] += (water.flow - self.speeds[i]) * det::min(3.0 * h, 1.0);
             }
             self.points[i] += self.speeds[i] * h;
+        }
+        // how little the muscles hold; lying it comes to rest
+        let slack = self.lies.map_or(1.0 - strength, |_| rests);
+        // the swing is braked, not what the muscles do on purpose
+        if hold <= 0.0 {
+            let before = self.points;
+            // arms that reach out or cover the head do not give way
+            let busy = self.awake && (self.guards || self.lies.is_none());
+            self.bend(Some([h * rests, if busy { 0.0 } else { slack }]));
+            self.balance(&before, true);
         }
         let pull = |rate: f32| 1.0 - 1.0 / (1.0 + rate * h);
 
@@ -557,12 +673,14 @@ impl Tumble {
         let own = self.points;
         let (landing, seconds) = self.landing(around);
         let fall = self.speeds[CHEST].y < 0.5;
-        let covers = self.guards && self.lies.unwrap_or(0.0) < COVERS;
-        let reaches = !self.guards && self.lies.is_none() && fall && seconds < FORESIGHT;
+        let covers = self.awake && self.guards && self.lies.unwrap_or(0.0) < COVERS;
+        let reaches =
+            self.awake && !self.guards && self.lies.is_none() && fall && seconds < FORESIGHT;
         // lying it goes limp
         let muscles = match self.lies {
             None => MUSCLES[0] * strength,
-            Some(t) => MUSCLES[2] * det::exp(-2.0 * t),
+            Some(t) if self.awake => MUSCLES[2] * det::exp(-2.0 * t),
+            Some(_) => 0.0,
         };
         self.flex(pull(muscles), reaches);
         if reaches {
@@ -571,7 +689,9 @@ impl Tumble {
         if covers {
             self.cover(pull(MUSCLES[1]));
         }
+        // once it lies its weight alone decides, or it would sit up
         if self.lies.is_none() {
+            self.relax(around, pull(TENSION * slack * (1.0 - hold)));
             self.lean(landing.y, strength, pull(BALANCE * strength));
         }
         self.face(pull(SQUARE * (1.0 - hold)));
@@ -594,7 +714,7 @@ impl Tumble {
         for _ in 0..ROUNDS {
             self.hold_together(hold);
             let before = self.points;
-            self.bend();
+            self.bend(None);
             self.balance(&before, true);
             self.touch(&old, around, &mut touched);
         }
@@ -668,8 +788,8 @@ impl Tumble {
 
     /// The muscles: towards the shape of the clip, relative to the trunk.
     fn flex(&mut self, k: f32, reaches: bool) {
-        let clip = &self.clip[1];
-        let (was, is) = (trunk(clip), trunk(&self.points));
+        let clip = self.clip[1];
+        let (was, is) = (trunk(&clip), trunk(&self.points));
         let [hips, chest] = [0, 1].map(|i| turned(was[i], is[i]));
         // how hard, and what each hangs on; the head is held up best of all
         let mut pulls = [(CHEST, NECK, hips, 0.5); 14];
@@ -697,10 +817,42 @@ impl Tumble {
                 // away from where it falls
                 want.y += 0.08;
             }
-            let by = (want - self.points[to]) * det::min(k * share, 1.0);
-            let all = LIGHT[from] + LIGHT[to];
-            self.points[to] += by * (LIGHT[to] / all);
-            self.points[from] -= by * (LIGHT[from] / all);
+            self.pull([from, to], want, det::min(k * share, 1.0));
+        }
+    }
+
+    /// Brings the end of a bone the share `k` of the way to `want`, against its beginning.
+    fn pull(&mut self, [from, to]: [usize; 2], want: Vec3, k: f32) {
+        let by = (want - self.points[to]) * k;
+        let all = LIGHT[from] + LIGHT[to];
+        self.points[to] += by * (LIGHT[to] / all);
+        self.points[from] -= by * (LIGHT[from] / all);
+    }
+
+    /// Muscles at rest: towards the posture in which none is stretched. Weaker than any weight.
+    fn relax(&mut self, around: &Around<'_>, k: f32) {
+        let [hips, chest] = frames(&self.points);
+        let weighs = around.gravity.y < 0.0;
+        let on = FEET.map(|i| weighs && self.points[i].y < around.floor + 2.0 * ROUND[i]);
+        let mut to =
+            |[up, ahead, left]: [Vec3; 3], a: usize, b: usize, way: [f32; 3], side: f32| {
+                let long = (self.points[b] - self.points[a]).length();
+                let way = up * way[0] + ahead * way[1] + left * (way[2] * side);
+                let want = self.points[a] + way.normalized() * long;
+                self.pull([a, b], want, k);
+            };
+        to(chest, NECK, HEAD, SKULL, 0.0);
+        for (i, side) in [1.0, -1.0].into_iter().enumerate() {
+            to(chest, SHOULDERS[i], ELBOWS[i], UPPER_ARM, side);
+            to(chest, ELBOWS[i], HANDS[i], FOREARM, side);
+            to(chest, HANDS[i], FINGERS[i], HAND, side);
+            // a leg on the ground would carry the body in a squat
+            if on[i] {
+                continue;
+            }
+            to(hips, HIPS[i], KNEES[i], THIGH, side);
+            to(hips, KNEES[i], FEET[i], SHIN, side);
+            to(hips, FEET[i], TOES[i], FOOT, side);
         }
     }
 
@@ -847,12 +999,21 @@ impl Tumble {
         }
     }
 
-    /// Bends every joint back to what it can.
-    fn bend(&mut self) {
+    /// Bends every joint back to what it can. With `soft`, it brakes those that come
+    /// near to it, see [`soften`].
+    fn bend(&mut self, soft: Option<[f32; 2]>) {
+        let mut strains = self.strains;
+        let mut ease = |joint: usize, now: f32| {
+            let was = &mut strains[joint];
+            *was = soft
+                .map_or(now, |by| soften(*was, now, by))
+                .clamp(-1.0, 1.0);
+            *was
+        };
         let way = |p: &Points, a: usize, b: usize| (p[b] - p[a]).normalized();
         // from the hips outwards
         let [hips, _] = frames(&self.points);
-        let kept = cone(way(&self.points, CHEST, NECK), hips, SPINE);
+        let kept = cone(way(&self.points, CHEST, NECK), hips, SPINE, |s| ease(0, s));
         self.aim(&[CHEST, NECK, HEAD, SHOULDERS[0], SHOULDERS[1]], kept);
         let [hips, chest] = frames(&self.points);
         let side = across(chest[2], hips[0]);
@@ -866,10 +1027,10 @@ impl Tumble {
             }
         }
         let [hips, chest] = frames(&self.points);
-        let kept = cone(way(&self.points, NECK, HEAD), chest, NAPE);
+        let kept = cone(way(&self.points, NECK, HEAD), chest, NAPE, |s| ease(1, s));
         self.aim(&[NECK, HEAD], kept);
         for (i, side) in [1.0, -1.0].into_iter().enumerate() {
-            for ([up, ahead, left], [a, b, c, d], wide, sense, lower) in [
+            for (k, ([up, ahead, left], [a, b, c, d], wide, sense, lower)) in [
                 (hips, [HIPS[i], KNEES[i], FEET[i], TOES[i]], HIP, -1.0, KNEE),
                 (
                     chest,
@@ -878,26 +1039,35 @@ impl Tumble {
                     1.0,
                     ELBOW,
                 ),
-            ] {
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let j = 2 + 6 * i + 3 * k;
                 let down = up * -1.0;
                 let upper = way(&self.points, a, b);
-                let upper = cone(upper, [down, ahead, left * side], wide);
+                let upper = cone(upper, [down, ahead, left * side], wide, |s| ease(j, s));
                 self.aim(&[a, b, c, d], upper);
                 let neutral = arc(down, upper).rotate(ahead);
-                let shin = hinge(way(&self.points, b, c), upper, neutral * sense, lower);
+                let shin = way(&self.points, b, c);
+                let shin = hinge(shin, upper, neutral * sense, lower, |s| ease(j + 1, s));
                 self.aim(&[b, c, d], shin);
                 let ahead = arc(upper, shin).rotate(front(neutral, [upper, shin], sense));
                 let end = way(&self.points, c, d);
                 let end = if sense < 0.0 {
                     let [least, most, turns] = ANKLE;
                     let rest = self.rest.ankles[i];
-                    hinge(end, shin, ahead, [rest + least, rest + most, turns])
+                    let can = [rest + least, rest + most, turns];
+                    hinge(end, shin, ahead, can, |s| ease(j + 2, s))
                 } else {
-                    cone(end, [shin, ahead, shin.cross(ahead)], WRIST)
+                    cone(end, [shin, ahead, shin.cross(ahead)], WRIST, |s| {
+                        ease(j + 2, s)
+                    })
                 };
                 self.aim(&[c, d], end);
             }
         }
+        self.strains = strains;
     }
 
     /// Out of the floor and the blocks, with grip; `touched` learns which way out.
@@ -1089,3 +1259,31 @@ const KN_L: usize = KNEES[0];
 const KN_R: usize = KNEES[1];
 const FO_L: usize = FEET[0];
 const FO_R: usize = FEET[1];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_joint_slows_down_before_its_limit() {
+        // 5 and 14 radians a second for a knee
+        for fast in [4.0, 12.0] {
+            for side in [1.0, -1.0] {
+                let (mut at, mut speed) = (0.0, fast * side);
+                assert_eq!(soften(at, speed * STEP, [STEP, 1.0]), speed * STEP, "free");
+                let mut end = None;
+                for _ in 0..480 {
+                    let was = at;
+                    at = soften(was, was + speed * STEP, [STEP, 1.0]);
+                    speed = (at - was) / STEP;
+                    if at.abs() >= 1.0 {
+                        end = end.or(Some(speed.abs()));
+                    }
+                }
+                let end = end.unwrap_or(0.0);
+                assert!(end < 0.35 * fast, "{fast}: still {end} at the limit");
+                assert!(at.abs() < 1.0, "it gives way back: {at}");
+            }
+        }
+    }
+}

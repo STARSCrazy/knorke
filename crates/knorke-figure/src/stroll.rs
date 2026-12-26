@@ -5,7 +5,7 @@
 //! `knorke-scene3d`; yaw 0 looks along +z, as a figure is modelled.
 
 use knorke_math::{Vec2, Vec3, det};
-use knorke_types::{Reader, Snapshot, SnapshotError, Writer, by_fields};
+use knorke_types::{Reader, Snapshot, SnapshotError, Writer, by_fields, splitmix64, unit_f32};
 
 /// Ticks a second the figure is made for.
 pub const TICKS_PER_SECOND: u64 = 60;
@@ -57,12 +57,38 @@ pub const SLIPS: (f32, f32) = (0.3, 2.5);
 const LAND_TICKS: u32 = 60;
 /// Ticks on its knees until it stands again.
 pub const KNEEL_TICKS: u32 = 186;
-/// Speeds a blow gives the body from which on it needs a step, goes to its knees and falls.
+/// Speeds a blow gives the body from which on it needs a step, goes to its knees if it takes the
+/// breath, and falls if it takes the legs away.
 ///
 /// A body leans over like a pendulum turned up: at speed v its weight gets v·√(l/g) ≈ 0.32 v
 /// ahead of the feet (Hof, "The condition for dynamic stability", 2005). A foot is good for a
 /// tenth of a metre, two quick steps for about 0.6. The rest is chosen, not measured.
 pub const BLOWS: [f32; 3] = [0.35, 1.4, 1.9];
+/// From this speed on no step helps. Up to there it staggers, and what its feet can reach decides.
+const HOPELESS: f32 = 2.6;
+/// How fast it tips over once its weight is off its feet: the root of gravity by the height of its
+/// middle (the pendulum of [`BLOWS`]), per second.
+const TIPS: f32 = 3.2;
+/// How far off the middle of its feet it can still hold its weight without a step.
+const SOLE: f32 = 0.1;
+/// Ticks until it notices that it tips over, and ticks a quick step takes.
+const NOTICES: u32 = 5;
+pub(crate) const STRIDE_TICKS: u32 = 11;
+/// How far such a step gets, at worst and at best, and how far beside its aim it may land.
+const STRIDES: [f32; 2] = [0.55, 0.95];
+const MISSES: f32 = 0.09;
+/// Its weight this far off its feet, some 37 degrees, it does not catch itself any more; nor
+/// after so many steps.
+const LOST: f32 = 0.58;
+const MOST_STRIDES: u32 = 7;
+/// Slower than that it goes down to its knees and does not fall flat.
+const SINKS: f32 = 1.5;
+/// What throws the body over its feet when it falls after all, on top of the speed it has.
+const TRIPS: f32 = 0.5;
+/// Half as far as its feet are apart.
+const HIP: f32 = 0.11;
+/// Ticks from when it has caught itself until it stands as before.
+pub(crate) const CALM_TICKS: u32 = 24;
 /// How much worse than from behind at the chest it is from the front, for steps back are
 /// short; against the legs; at the head; and on one leg, running or in the air.
 const WORSE: [f32; 4] = [1.2, 1.6, 1.2, 1.25];
@@ -73,7 +99,7 @@ const BELLY: f32 = 1.15;
 const MIDDLE: f32 = 0.87;
 /// The fastest it is thrown.
 const FASTEST: f32 = 6.0;
-/// Units a second it loses per second with quick steps, on its knees and sliding on the floor.
+/// Units a second it loses per second on its feet, on its knees and sliding on the floor.
 const HALTS: [f32; 3] = [2.0, 2.2, 5.0];
 /// Height above its feet at which a push throws the body over the feet.
 pub const TOPPLES: f32 = 1.06;
@@ -163,7 +189,7 @@ pub enum Act {
     Climb,
     /// Knocked over, lying and getting up.
     Blast,
-    /// Keeps itself up with quick steps.
+    /// Tips over and steps after its weight, until it has caught itself or falls.
     Stagger,
     /// Knocked down to its knees, and up again.
     Kneel,
@@ -274,10 +300,39 @@ pub struct Stroller {
     pressed: Vec2,
     /// How much of its air it has used, 0 to 1.
     pub spent: f32,
+    reel: Reel,
+}
+
+/// The feet of one that staggers, as (x, z) in the world.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Reel {
+    /// Left and right.
+    pub feet: [Vec2; 2],
+    /// The middle of what carries it.
+    pub under: Vec2,
+    /// The foot that steps or has stepped last, where from, and for how many ticks; 0: both are
+    /// on the ground.
+    foot: u8,
+    from: Vec2,
+    swing: u32,
+    /// Steps so far.
+    steps: u32,
+    /// Ticks since it has caught itself.
+    pub calm: u32,
+}
+
+impl Reel {
+    /// The foot in the air and how far on its way it is, 0 to 1.
+    #[cfg(feature = "body")]
+    pub(crate) fn lifts(&self) -> (usize, f32) {
+        let part = self.swing as f32 / STRIDE_TICKS as f32;
+        (usize::from(self.foot), part)
+    }
 }
 
 by_fields! {
-    Stroller { pos, yaw, speed, rise, ducked, faces, act, since, from, to, landed, ahead, hit, hits, sunk, shoved, pressed, spent };
+    Stroller { pos, yaw, speed, rise, ducked, faces, act, since, from, to, landed, ahead, hit, hits, sunk, shoved, pressed, spent, reel };
+    Reel { feet, under, foot, from, swing, steps, calm };
     Hit { push, at };
     Wish { go, face, run, duck, jump, blast, shove };
 }
@@ -355,6 +410,12 @@ impl Stroller {
         (self.act() == Act::Kneel).then(|| self.since as f32 / KNEEL_TICKS as f32)
     }
 
+    /// Its feet while it staggers.
+    #[cfg(feature = "body")]
+    pub(crate) fn reels(&self) -> Option<Reel> {
+        (self.act() == Act::Stagger).then_some(self.reel)
+    }
+
     /// How fast it gets on, in the current too.
     fn way(&self) -> Vec2 {
         self.speed + self.shoved
@@ -402,8 +463,9 @@ impl Stroller {
             Act::Kneel => Motion::Kneel,
             Act::Swim if speed > 0.2 || self.sunk > 0.25 => Motion::Swim,
             Act::Swim => Motion::Float,
-            Act::Stagger if speed > 0.15 => self.steps(),
-            Act::Stagger => Motion::Idle,
+            // its feet are where they step to, see `Stroller::reels`
+            Act::Stagger if !shoved => Motion::Idle,
+            Act::Stagger => self.steps(),
             Act::Stand => match (self.ducked, speed > 0.15) {
                 (true, false) => Motion::DuckIdle,
                 (true, true) => Motion::DuckWalk,
@@ -537,10 +599,10 @@ impl Stroller {
                 f.drift(ground);
             }
             Act::Stagger => {
-                f.halt(HALTS[0] * ground.grip(f.pos));
-                if f.speed.length() < 0.1 && f.since > 20 {
-                    f.landed = false;
-                    f.begin(Act::Stand);
+                f.stagger(ground.grip(f.pos).clamp(0.2, 1.0));
+                if f.shoved != Vec2::ZERO {
+                    // water slows down what tips over in it
+                    f.halt(HALTS[0]);
                 }
                 f.drift(ground);
             }
@@ -780,8 +842,16 @@ impl Stroller {
         let by = (water.flow * share + water.rolls * top) * DT;
         if by.length() > 0.0 && by.length().is_finite() {
             let at = ground.slide(self.pos, by);
-            self.shoved = Vec2::new(at.x - self.pos.x, at.y - self.pos.z) * TICKS;
+            let by = Vec2::new(at.x - self.pos.x, at.y - self.pos.z);
+            self.shoved = by * TICKS;
             (self.pos.x, self.pos.z) = (at.x, at.y);
+            // the feet go along, or it would tip over by being carried
+            let Reel {
+                feet, under, from, ..
+            } = &mut self.reel;
+            for at in feet.iter_mut().chain([under, from]) {
+                *at += by;
+            }
         }
         if swims {
             let flat = det::max(self.speed.length() / SWIMS[0], 2.0 * self.sunk);
@@ -863,6 +933,12 @@ impl Stroller {
         }
         let felt = fast * worse;
         let [steps, knees, falls] = BLOWS.map(|b| b * steady);
+        // with its legs under it, it has a chance
+        let falls = if at.y < LOW || act == Act::Kneel {
+            falls
+        } else {
+            HOPELESS * steady
+        };
         let on_feet = matches!(act, Act::Stand | Act::Stagger | Act::Kneel);
         if felt >= falls || !on_feet && felt >= steady {
             self.throw(hit);
@@ -872,15 +948,105 @@ impl Stroller {
         if !on_feet || felt < steps || act == Act::Kneel {
             return;
         }
-        // on its back one does not go to one's knees, but for a blow that takes the breath
-        let folds = ahead > -0.3 || (LOW..BELLY).contains(&at.y);
         self.speed += push_level;
         self.ducked = false;
-        self.begin(if felt >= knees && folds {
-            Act::Kneel
-        } else {
-            Act::Stagger
-        });
+        if felt >= knees && (LOW..BELLY).contains(&at.y) {
+            self.begin(Act::Kneel);
+            return;
+        }
+        if act == Act::Stand {
+            self.begin(Act::Stagger);
+            let (at, side) = (Vec2::new(self.pos.x, self.pos.z), self.side());
+            self.reel = Reel {
+                feet: [at + side, at - side],
+                under: at,
+                ..Reel::default()
+            };
+        }
+        self.reel.calm = 0;
+        // what makes a blow worse tips it over farther
+        let more = det::min((felt / steady - fast) / TIPS, 0.25);
+        self.reel.under -= way * (more / det::max(fast, 1e-6));
+    }
+
+    /// From the middle to its left foot.
+    fn side(&self) -> Vec2 {
+        let ahead = heading(self.yaw);
+        Vec2::new(ahead.y, -ahead.x) * HIP
+    }
+
+    /// One tick of tipping over and stepping after it. A body whose weight is `lean` off its feet
+    /// and moves at `v` ends up over the point `lean + v / TIPS` from them (Hof, see [`BLOWS`]):
+    /// a foot that gets there in time catches it. That point runs away the faster the farther
+    /// it is off, so it takes luck after a hard blow, or several steps.
+    fn stagger(&mut self, grip: f32) {
+        let side = self.side();
+        let mut reel = self.reel;
+        let lean = Vec2::new(self.pos.x, self.pos.z) - reel.under;
+        let heads = lean + self.speed * (1.0 / TIPS);
+        let far = heads.length();
+        let way = heads * (1.0 / det::max(far, 1e-6));
+        // the feet press where it holds best
+        let sole = way * det::min(far, SOLE * grip);
+        self.speed += (lean - sole) * (TIPS * TIPS * DT);
+        let i = usize::from(reel.foot);
+        let sides = [side, side * -1.0];
+        if reel.swing > 0 {
+            // the same for every replay, and different for every step
+            let bits = [self.hit.push.x, self.hit.push.z, self.hit.at.y].map(f32::to_bits);
+            let seed = bits.into_iter().fold(
+                u64::from(self.hits) << 32 | u64::from(reel.steps),
+                |s, b| splitmix64(s ^ u64::from(b)),
+            );
+            let random = |k: u64| unit_f32(splitmix64(seed.wrapping_add(k)));
+            let left = (STRIDE_TICKS - reel.swing) as f32 * DT;
+            let lands = sole + (heads - sole) * det::exp(TIPS * left);
+            let miss = Vec2::new(random(0) - 0.5, random(1) - 0.5) * (2.0 * MISSES);
+            let step = lands + way * (0.5 * SOLE) + miss;
+            let most = (STRIDES[0] + (STRIDES[1] - STRIDES[0]) * random(2)) * (0.5 + 0.5 * grip);
+            let step = step * det::min(most / det::max(step.length(), 1e-6), 1.0);
+            let t = reel.swing as f32 / STRIDE_TICKS as f32;
+            let to = reel.under + step + sides[i];
+            reel.feet[i] = reel.from + (to - reel.from) * (t * t * (3.0 - 2.0 * t));
+            reel.swing += 1;
+            if reel.swing > STRIDE_TICKS {
+                reel.under += step;
+                (reel.swing, reel.steps) = (0, reel.steps + 1);
+            }
+        } else if far > SOLE * grip && self.since >= NOTICES {
+            // first the foot on the side it tips to, then one after the other
+            reel.foot = if reel.steps > 0 {
+                1 - reel.foot
+            } else {
+                u8::from(side.dot(way) < 0.0)
+            };
+            reel.from = reel.feet[usize::from(reel.foot)];
+            (reel.swing, reel.calm) = (1, 0);
+        } else if far <= SOLE * grip {
+            // caught: the feet come together below it
+            reel.calm += 1;
+            let left = det::max(CALM_TICKS as f32 - reel.calm as f32, 0.0) + 1.0;
+            for (foot, side) in reel.feet.iter_mut().zip(sides) {
+                *foot += (reel.under + side - *foot) * (1.0 / left);
+            }
+        }
+        self.reel = reel;
+        if lean.length() > LOST || reel.steps >= MOST_STRIDES {
+            let (fast, way) = (self.speed.length(), Vec3::new(way.x, 0.0, way.y));
+            if fast < SINKS && heading(self.yaw).dot(self.speed) > 0.5 * fast {
+                self.begin(Act::Kneel);
+                return;
+            }
+            let speed = self.speed;
+            self.throw(Hit {
+                push: way * TRIPS,
+                at: Vec3::new(0.0, TOPPLES, 0.0),
+            });
+            self.speed = speed;
+        } else if reel.calm >= CALM_TICKS {
+            self.landed = false;
+            self.begin(Act::Stand);
+        }
     }
 
     /// Something throws it over, however hard.
@@ -944,7 +1110,7 @@ impl Stroller {
 
 impl Snapshot for Stroller {
     const ID: &'static str = "knorke.figure.stroller";
-    const VERSION: u16 = 8;
+    const VERSION: u16 = 9;
 
     fn save(&self, w: &mut Writer<'_>) {
         w.put(self);
@@ -966,8 +1132,13 @@ impl Snapshot for Stroller {
             f.shoved.length(),
             f.pressed.length(),
             f.spent,
+            f.reel.feet[0].length(),
+            f.reel.feet[1].length(),
+            f.reel.under.length(),
+            f.reel.from.length(),
         ];
-        if f.act > 6 || !numbers.iter().all(|n| n.is_finite()) {
+        let steps = f.reel.foot < 2 && f.reel.swing <= STRIDE_TICKS;
+        if f.act > 6 || !steps || !numbers.iter().all(|n| n.is_finite()) {
             return Err(SnapshotError::Invalid(
                 "knorke.figure: the figure is nowhere",
             ));

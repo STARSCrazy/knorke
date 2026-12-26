@@ -3,7 +3,7 @@
 use knorke_animation::{
     Around, Block, Blow, Flinch, Flood, Joint, Limbs, Limp, Skeleton, Tumble, Xform,
 };
-use knorke_math::{Quat, Vec3, det};
+use knorke_math::{Quat, Vec3, Vec3Ext, det};
 
 const FRAME: f32 = 1.0 / 60.0;
 const LIMBS: Limbs = Limbs {
@@ -54,6 +54,7 @@ struct Fall {
     /// Every joint in the world.
     joints: Vec<Vec3>,
     water: Option<Flood>,
+    gravity: Vec3,
 }
 
 impl Fall {
@@ -63,6 +64,7 @@ impl Fall {
             tumble: Tumble::default(),
             joints: Vec::new(),
             water: None,
+            gravity: Around::default().gravity,
         };
         for _ in 0..2 {
             fall.step(None, &[]);
@@ -76,6 +78,7 @@ impl Fall {
         let around = Around {
             blocks,
             water: self.water,
+            gravity: self.gravity,
             ..Around::default()
         };
         let (s, place) = (&self.skeleton, Xform::IDENTITY);
@@ -99,6 +102,7 @@ fn pushed(z: f32) -> Option<Limp> {
         push: Vec3::new(0.0, 0.0, 0.56 * z),
         high: 1.06,
         hold: 0.0,
+        awake: true,
     })
 }
 
@@ -182,6 +186,7 @@ fn led_back_it_ends_in_the_clip() {
                 push,
                 high: 1.06,
                 hold,
+                awake: true,
             }),
             &[],
         );
@@ -256,7 +261,15 @@ fn no_joint_bends_too_far_and_nothing_goes_through_an_obstacle() {
                 let mut fall = Fall::new();
                 for k in 0..200 {
                     let hold = det::max(k as f32 - 140.0, 0.0) / 60.0 * 0.8;
-                    fall.step(Some(Limp { push, high, hold }), blocks);
+                    fall.step(
+                        Some(Limp {
+                            push,
+                            high,
+                            hold,
+                            awake: true,
+                        }),
+                        blocks,
+                    );
                     let j = &fall.joints;
                     let bone = |a: usize, b: usize| j[b] - j[a];
                     let mut now = [0.0; 8];
@@ -303,6 +316,7 @@ fn who_loses_the_feet_falls_the_other_way() {
             push: Vec3::new(0.0, 0.0, 2.0),
             high,
             hold: 0.0,
+            awake: true,
         });
         for _ in 0..90 {
             fall.step(limp, &[]);
@@ -321,6 +335,7 @@ fn thrown_fast_it_covers_its_head() {
             push: Vec3::new(0.0, 0.5, z),
             high: 1.06,
             hold: 0.0,
+            awake: true,
         });
         let mut near = f32::MAX;
         for _ in 0..30 {
@@ -375,4 +390,88 @@ fn a_blow_bends_it_and_it_swings_back() {
             assert!((0.02..0.3).contains(&most), "{high} {push}: {most}");
         }
     }
+}
+
+/// Out cold, and nothing but `push` moves it.
+fn cold(push: Vec3) -> Option<Limp> {
+    Some(Limp {
+        push,
+        high: 1.06,
+        hold: 0.0,
+        awake: false,
+    })
+}
+
+#[test]
+fn weightless_it_goes_to_the_posture_of_no_effort() {
+    let mut fall = Fall::new();
+    fall.gravity = Vec3::default();
+    let bends = |j: &[Vec3]| {
+        let at = |a: usize, b: usize, c: usize| angle(j[b] - j[a], j[c] - j[b]);
+        [at(4, 5, 6), at(7, 8, 9), at(10, 11, 12), at(13, 14, 15)]
+    };
+    let before = bends(&fall.joints);
+    for _ in 0..240 {
+        fall.step(cold(Vec3::default()), &[]);
+    }
+    let after = bends(&fall.joints);
+    for (i, (was, is)) in before.iter().zip(after).enumerate() {
+        assert!(
+            *was < 25.0 && (30.0..100.0).contains(&is),
+            "{i}: {was} to {is}"
+        );
+    }
+    // the hands are before the body, the knees too
+    let j = &fall.joints;
+    let ahead = (j[4] - j[7]).cross(j[1] - j[0]).normalized();
+    for i in [6, 9, 11, 14] {
+        assert!((j[i] - j[0]).dot(ahead) > 0.15, "{i}: {:?} {ahead:?}", j[i]);
+    }
+}
+
+#[test]
+fn only_who_is_awake_catches_itself() {
+    // how fast the head comes down on the ground, over pushes of all strengths
+    let hits = |sign: f32, awake: bool| {
+        let pushes = [1.2, 1.5, 1.7, 2.0, 2.4, 2.8, 3.2];
+        let hit = |z: f32| {
+            let mut fall = Fall::new();
+            let limp = pushed(z * sign).map(|l| Limp { awake, ..l });
+            let mut most = 0.0;
+            for _ in 0..200 {
+                let was = fall.joints[3].y;
+                fall.step(limp, &[]);
+                assert!(fall.low() > -0.02, "{z}: {}", fall.low());
+                let now = fall.joints[3].y;
+                if now < 0.3 {
+                    most = det::max(most, (was - now) / FRAME);
+                }
+            }
+            most
+        };
+        pushes.map(hit).iter().sum::<f32>() / pushes.len() as f32
+    };
+    // on its front the hanging arms are in the way of one out cold, too
+    for (sign, less) in [(1.0, 0.9), (-1.0, 0.75)] {
+        let (awake, cold) = (hits(sign, true), hits(sign, false));
+        assert!(awake < less * cold, "{sign}: {awake} awake, {cold} cold");
+    }
+}
+
+#[test]
+fn a_throw_flings_the_limbs_each_its_own_way() {
+    let mut fall = Fall::new();
+    for _ in 0..12 {
+        fall.step(cold(Vec3::new(0.0, 1.5, -4.0)), &[]);
+    }
+    let j = &fall.joints;
+    // the feet stay behind the hips
+    for foot in [12, 15] {
+        assert!(j[foot].z > j[0].z + 0.1, "{:?} {:?}", j[foot], j[0]);
+    }
+    let mirrored = |a: usize, b: usize| {
+        let (a, b) = (j[a] - j[1], j[b] - j[1]);
+        (Vec3::new(-a.x, a.y, a.z) - b).length()
+    };
+    assert!(mirrored(6, 9) > 0.03, "{:?} {:?}", j[6], j[9]);
 }

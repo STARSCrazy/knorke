@@ -94,6 +94,7 @@ fn a_fallen_body_gets_up_as_planned() {
                 push,
                 high: TOPPLES,
                 hold,
+                awake: true,
             });
             let around = Around::default();
             let place = Xform::IDENTITY;
