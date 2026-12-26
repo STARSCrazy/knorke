@@ -4,7 +4,7 @@
 use knorke_animation::Skeleton;
 use knorke_figure::gait::Shoes;
 use knorke_figure::model::{MOTIONS, Model};
-use knorke_figure::motions::{Library, mannequin, standard};
+use knorke_figure::motions::{Library, made, mannequin, standard};
 use knorke_figure::steer::Steer;
 use knorke_figure::stroll::{Act, Ground, Motion, Stroller, Water, Wish};
 use knorke_math::{Vec2, Vec3, det};
@@ -75,6 +75,42 @@ fn a_gesture_ends_by_itself_and_when_it_goes() {
     goes.speed.x = 1.5;
     assert_eq!(shown(&mut steer, &goes, 0.1), Motion::Walk as usize);
     assert_eq!(shown(&mut steer, &still, 0.1), Motion::Idle as usize);
+}
+
+#[test]
+fn it_covers_its_head_from_a_blast_and_does_something_when_it_waits() {
+    let mesh = mannequin().unwrap();
+    let mut figure = Model::from_mesh(&mesh).unwrap();
+    let (rig, more) = (standard().unwrap(), made().unwrap());
+    let library = [
+        Library::new(&rig, &mesh).unwrap(),
+        Library::new(&more, &mesh).unwrap().mended(),
+    ];
+    let mut steer = Steer::new(&mut figure, &library, &["yes"]).unwrap();
+    let still = Stroller::at(Vec3::default(), 0.0);
+    let led =
+        |steer: &mut Steer, f: &Stroller| steer.led([f, f], 1.0, 0.1, None, &|_, _, most| most);
+    let first = (MOTIONS.len() + Motion::ALL.len()) as u32;
+    let mut seen = Vec::new();
+    for _ in 0..400 {
+        let clip = led(&mut steer, &still).clip;
+        if clip >= first && seen.last() != Some(&(clip - first)) {
+            seen.push(clip - first);
+        }
+    }
+    assert_eq!(seen, [2, 3], "one after the other, not at once");
+    steer.startle();
+    assert_eq!(led(&mut steer, &still).clip, first + 1);
+    // one that goes on only takes its hands up
+    let mut goes = still;
+    goes.speed.y = 1.5;
+    for _ in 0..40 {
+        led(&mut steer, &goes);
+    }
+    steer.startle();
+    let high = (0..5).map(|_| led(&mut steer, &goes)).last().unwrap();
+    assert_eq!(high.clip - MOTIONS.len() as u32, Motion::Walk as u32);
+    assert!(high.reach.unwrap().iter().all(|h| h.0.y > 1.6 && h.1 > 0.9));
 }
 
 #[test]

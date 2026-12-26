@@ -43,6 +43,14 @@ pub fn standard() -> Result<Rig, Diagnostic> {
     Rig::from_glb(file, &AssetId::parse("motions")?)
 }
 
+/// Motions a machine made from words ([`COVER`](crate::steer::COVER) and
+/// [`BORED`](crate::steer::BORED)), for a [`Library`] of its own that is
+/// [`mended`](Library::mended).
+pub fn made() -> Result<Rig, Diagnostic> {
+    let file = include_bytes!("../assets/made.glb");
+    Rig::from_glb(file, &AssetId::parse("made")?)
+}
+
 /// A puppet, the body for a figure that has none.
 pub fn mannequin() -> Result<Mesh, Diagnostic> {
     let file = include_bytes!("../assets/puppet.glb");

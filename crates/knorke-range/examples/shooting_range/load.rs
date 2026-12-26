@@ -107,8 +107,10 @@ fn to_steer(mesh: &Mesh, notes: Option<&Notes>) -> Result<(Model, Steer, Vec<Str
     let rig = motions::standard()?;
     let shoes = notes.map_or(Shoes::default(), |n| n.shoes);
     let library = motions::Library::new(&rig, mesh)?.in_shoes(shoes);
+    let made = motions::made()?;
+    let made = motions::Library::new(&made, mesh)?.in_shoes(shoes).mended();
     let gestures: Vec<&str> = library.names().collect();
-    let steer = Steer::new(&mut figure, &[library], &gestures)?;
+    let steer = Steer::new(&mut figure, &[library, made], &gestures)?;
     let gestures = gestures.into_iter().map(str::to_owned).collect();
     Ok((figure, steer, gestures))
 }

@@ -15,6 +15,9 @@ use knorke_figure::steer::{self, Steer};
 const FONT: &[u8] =
     include_bytes!("../../../knorke-stealth/assets/fonts/atkinson_hyperlegible.ttf");
 
+/// It ducks from a blast that is nearer than this.
+const LOUD: f32 = 12.0;
+
 /// Paints one sign texture with `title\nsubtitle` text.
 #[allow(dead_code, reason = "used by the hub and the playground")]
 pub(crate) fn paint_sign(text: &str) -> Result<Texture, String> {
@@ -111,6 +114,9 @@ pub(crate) fn show(
     view.wind = play.air(f.pos + Vec3::new(0.0, 1.0, 0.0)) + steer::gust(f);
     steer.beside = true;
     steer.holds = play.holds();
+    if play.blasts().any(|(at, _)| (at - f.pos).length() < LOUD) {
+        steer.startle();
+    }
     // as far back as nothing that stays is in between
     let sight = |middle: Vec3, back: Vec3, most: f32| {
         det::max(play.sight(middle, back, most + 0.2) - 0.2, 0.1)

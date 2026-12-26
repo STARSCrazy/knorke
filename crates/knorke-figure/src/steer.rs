@@ -31,6 +31,14 @@ const EDGE: Vec2 = Vec2::new(0.4, 0.42);
 /// Speed of the air from a blast at its start.
 const GUST: f32 = 30.0;
 
+/// The motion in which it ducks and covers its head ([`Steer::startle`]).
+pub const COVER: &str = "flinch-cover";
+/// What it does now and then when it stands about, and after how many seconds.
+pub const BORED: [&str; 2] = ["wipe-sweat", "shield-eyes"];
+const PATIENCE: f32 = 14.0;
+/// Seconds a fright lasts for one that cannot crouch, and until it can have the next.
+const FRIGHT: [f32; 2] = [1.3, 2.5];
+
 /// The motion's name and the seconds it takes to fade into it.
 fn shown(motion: Motion) -> (&'static str, f32) {
     match motion {
@@ -125,13 +133,21 @@ pub struct Steer {
     reeled: (Stance, f32, f32),
     /// How long each gesture takes; endless if it goes round.
     gestures: Vec<f32>,
+    /// The gestures that are [`COVER`] and [`BORED`], if the libraries have them.
+    own: [Option<usize>; 3],
+    /// How long it has stood about, how often that got too long, and the seconds since its last
+    /// fright.
+    stood: f32,
+    bored: usize,
+    fright: f32,
     /// Which gesture it makes while it stands, and since when.
     gesture: Option<(usize, f32)>,
 }
 
 impl Steer {
     /// Gives `figure` the motions of a [`Stroller`] from the `libraries`, and those named in
-    /// `gestures` for [`Steer::gesture`]. The first library with a motion of that name counts.
+    /// `gestures` for [`Steer::gesture`], and [`COVER`] and [`BORED`] if they are there. The
+    /// first library with a motion of that name counts.
     pub fn new(
         figure: &mut Model,
         libraries: &[Library<'_>],
@@ -140,9 +156,9 @@ impl Steer {
         let skeleton = Skeleton::new(figure.joints.clone())?;
         let mut rates = Vec::new();
         figure.more.clear();
+        let there = |name: &str| libraries.iter().find_map(|l| l.clip(name));
         let find = |name: &str| {
-            (libraries.iter().find_map(|l| l.clip(name)))
-                .ok_or_else(|| wrong(format!("no motion `{name}` in the libraries")))
+            there(name).ok_or_else(|| wrong(format!("no motion `{name}` in the libraries")))
         };
         for motion in Motion::ALL {
             let mut clip = find(shown(motion).0)?;
@@ -162,18 +178,26 @@ impl Steer {
             figure.more.push(clip);
         }
         let mut lengths = Vec::with_capacity(gestures.len());
-        for name in gestures {
-            let clip = find(name)?;
+        let mut add = |clip: Clip| {
             lengths.push(if clip.looped {
                 f32::INFINITY
             } else {
                 clip.duration
             });
             figure.more.push(clip);
+            lengths.len() - 1
+        };
+        for name in gestures {
+            add(find(name)?);
         }
+        let own = [COVER, BORED[0], BORED[1]].map(|name| there(name).map(&mut add));
         Ok(Self {
             rates,
             gestures: lengths,
+            own,
+            stood: 0.0,
+            bored: 0,
+            fright: f32::INFINITY,
             gesture: None,
             yaw: 0.0,
             pitch: -0.12,
@@ -198,6 +222,7 @@ impl Steer {
         Self {
             rates: self.rates,
             gestures: self.gestures,
+            own: self.own,
             ..*other
         }
     }
@@ -205,6 +230,29 @@ impl Steer {
     /// Makes the gesture of that number until it is over or the figure does something else.
     pub fn gesture(&mut self, number: usize) {
         self.gesture = (number < self.gestures.len()).then_some((number, 0.0));
+    }
+
+    /// Something goes off near by: it ducks and covers its head, or only that if it goes. Call it
+    /// as long as that is so.
+    pub fn startle(&mut self) {
+        if self.fright > FRIGHT[1] {
+            self.fright = 0.0;
+        }
+    }
+
+    /// Which gesture it makes by itself.
+    fn itself(&mut self, seconds: f32) -> Option<usize> {
+        if self.fright == 0.0 {
+            self.stood = 0.0;
+            return self.own[0];
+        }
+        let busy = self.gesture.is_some() || self.holds.is_some() || self.flipped > 0.0;
+        self.stood = if busy { 0.0 } else { self.stood + seconds };
+        if self.stood < PATIENCE {
+            return None;
+        }
+        (self.stood, self.bored) = (0.0, self.bored + 1);
+        self.own[2 - self.bored % 2]
     }
 
     /// Turns the camera to the right and up, or moves the ball.
@@ -325,6 +373,12 @@ impl Steer {
         };
         // as far back as nothing is between it and the figure
         let far = sight(middle, ahead * -1.0, back);
+        if motion != Motion::Idle {
+            self.stood = 0.0;
+        } else if let Some(number) = self.itself(seconds) {
+            self.gesture = Some((number, 0.0));
+        }
+        self.fright += seconds;
         self.gesture = (self.gesture.filter(|_| motion == Motion::Idle))
             .map(|(number, since)| (number, since + seconds))
             .filter(|&(number, since)| since < self.gestures[number]);
@@ -338,9 +392,15 @@ impl Steer {
             place,
             clip: (MOTIONS.len() + clip) as u32,
             rate,
-            fade: shown(motion).1,
+            fade: match self.gesture {
+                Some((number, _)) if self.own[0] == Some(number) => 0.12,
+                Some((number, _)) if self.own.contains(&Some(number)) => 0.5,
+                _ => shown(motion).1,
+            },
             stance: self.stance([a, b], place, alpha, seconds),
-            mood: mood(b).or((self.struck.1 < 0.8).then_some(Mood::Pain)),
+            mood: mood(b)
+                .or((self.struck.1 < 0.8).then_some(Mood::Pain))
+                .or((self.fright < FRIGHT[1]).then_some(Mood::Fear)),
             reach: self.reach(b, place, seconds),
             aims: self.beside && !self.near && self.poke.is_none(),
             limp: b.limp().map(|hold| Limp {
@@ -418,6 +478,15 @@ impl Steer {
         Some([1.0, -1.0].map(|side| (Vec3::new(x * side, y, z), much * weight)))
     }
 
+    /// The hands over the head after a fright, if no motion shows it.
+    fn covers(&self, f: &Stroller) -> Option<[(Vec3, f32); 2]> {
+        let since = self.fright;
+        let weight = smooth(since / 0.2) * smooth((FRIGHT[0] - since) / 0.4);
+        let able = f.act() == Act::Stand && !f.ducked && self.gesture.is_none();
+        (weight > 0.0 && able)
+            .then(|| [1.0, -1.0].map(|side| (Vec3::new(0.1 * side, 1.66, 0.12), weight)))
+    }
+
     /// Where its hands go: to both sides of what it holds, or one ahead in a throw.
     fn reach(&mut self, f: &Stroller, place: Xform, seconds: f32) -> Option<[(Vec3, f32); 2]> {
         let own = |p: Vec3| place.rotation.inv_rotate(p - place.translation);
@@ -435,7 +504,7 @@ impl Steer {
         let throw = det::sin(core::f32::consts::PI * self.threw / THROW);
         let (hold, [left, right]) = self.grip;
         if hold < 0.01 && throw <= 0.0 {
-            return self.guard(f);
+            return self.guard(f).or_else(|| self.covers(f));
         }
         let ahead = Vec3::new(-0.12, 1.45, 0.6);
         let right = right + (ahead - right) * if hold > 0.01 { throw } else { 1.0 };

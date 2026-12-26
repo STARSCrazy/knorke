@@ -229,10 +229,13 @@ fn main() -> Result<(), String> {
     let gpu = Gpu::new(&device, &counter);
     let rig = motions::standard().map_err(told)?;
     let shoes = notes.as_ref().map_or(Shoes::default(), |n| n.shoes);
-    let library = [motions::Library::new(&rig, &mesh)
-        .map_err(told)?
-        .in_shoes(shoes)];
-    let motion = |name: &str| library[0].clip(name);
+    let made = motions::made().map_err(told)?;
+    let fits = |rig| motions::Library::new(rig, &mesh).map_err(told);
+    let library = [
+        fits(&rig)?.in_shoes(shoes),
+        fits(&made)?.in_shoes(shoes).mended(),
+    ];
+    let motion = |name: &str| library.iter().find_map(|l| l.clip(name));
     let dressed = || -> Result<Model, String> {
         let mut figure = Model::from_mesh(&mesh).map_err(told)?;
         if let Some(notes) = &notes {

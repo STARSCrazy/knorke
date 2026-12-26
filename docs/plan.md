@@ -626,6 +626,7 @@ Details in den ADRs unter `docs/adr/`, Inventuren unter `docs/inventory/`. **Aus
 | Mausrad (2026-12-24): `InputEvent::MouseWheel` vom Host, Summe je Tick in `InputState::wheel`; Verbraucher ist PhysiX (stufenloser Zoom) | `knorke-input`, `knorke-host` | 0022 |
 | Schießstand als zweites Spiel (3D-5 Weg A und B, 2026-12-20): `knorke-range` mit Laufen, Mausblick, Schüssen, Marken und Funken im Hof aus virtualisierter Geometrie, Wachen, die zurückschießen; `Host::capture_mouse`, `InputEvent::MouseMove` | [Stand und Test](3d/3d-5-shooter.md) | 0021, 0031 |
 | Taumeln und weicher Sturz (2026-12-26): Die Figur macht nach einem Stoß Schritte und fängt sich oder fällt; Gelenke bremsen weich, Hände und Arme schützen den Kopf ([3D-5](3d/3d-5-shooter.md#treffermodell-2026-12-24)) | `knorke-animation`, `knorke-figure` | – |
+| Schreck und Warten (2026-12-26): ducken und Kopf schützen bei naher Explosion, Stirn wischen und Ausschau halten beim Herumstehen, Bewegungen aus Text erzeugt ([3D-5](3d/3d-5-shooter.md#treffermodell-2026-12-24)) | `knorke-figure` |
 | Bewegungen prüfen und reparieren (2026-12-26): `judge` misst Rutschen, Schweben, Zittern; `smooth`, `plant`, `follow` beheben es; Beispiel `motions` gibt Zahlen und Bilderbogen aus. Für Bewegungen von KI ([Auswertung](3d/animation-videos.md)) | `knorke-animation`, `knorke-figure` | – |
 
 Entscheidungen aus Gesprächen:
