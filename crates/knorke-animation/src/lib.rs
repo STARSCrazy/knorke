@@ -5,7 +5,8 @@
 //! for the [`Skeleton::palette`] and hands it to a renderer that bends the body itself
 //! (`knorke_scene3d::Mesh::set_pose`), or moves its own points on the CPU with [`skin`].
 //!
-//! [`retarget`] takes a clip made for another skeleton over.
+//! [`retarget`] takes a clip made for another skeleton over. [`Tread`] puts its feet on stones and
+//! slopes.
 //!
 //! [`Swing`] lets hair and strips lag behind the clips, [`Cloth`] dresses the figure.
 //!
@@ -30,6 +31,7 @@ mod polish;
 mod retarget;
 mod soft;
 mod swing;
+mod tread;
 mod tumble;
 
 pub use cloth::{Cloth, Fabric, Garment, Tight};
@@ -41,6 +43,7 @@ pub use polish::{Legs, Report, follow, judge, plant, smooth};
 pub use retarget::{Aim, Pair, pace, retarget};
 pub use soft::{Soft, Wobble};
 pub use swing::{Around, Ball, Block, Capsule, Chain, Flood, Swing};
+pub use tread::{Footing, Tread};
 pub use tumble::{Limbs, Limp, Poser, Stance, Tumble};
 
 /// A rigid motion: rotate, then move.

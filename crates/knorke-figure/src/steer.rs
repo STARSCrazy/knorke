@@ -1,7 +1,7 @@
 //! The body and the camera for a [`Stroller`]: which motion of the libraries shows what it
 //! does, and a camera that goes round it.
 
-use knorke_animation::{Blow, Clip, HEAD_HIGH, Key, Limp, Mood, Skeleton, Stance, Xform};
+use knorke_animation::{Blow, Clip, Footing, HEAD_HIGH, Key, Limp, Mood, Skeleton, Stance, Xform};
 use knorke_math::{Quat, Vec2, Vec3, Vec3Ext, det};
 use knorke_scene3d::Camera;
 use knorke_types::Diagnostic;
@@ -77,6 +77,9 @@ pub struct Led {
     pub fade: f32,
     /// A posture in place of that motion and how much of it, 0 to 1; needs [`Model::limbs`].
     pub stance: Option<(Stance, f32)>,
+    /// The ground below its feet where that is not a level floor ([`Steer::tread`]); needs
+    /// [`Model::limbs`].
+    pub footing: Option<[Footing; 2]>,
     /// Where it holds something, as places of its own (see [`Stance`]): left hand, right hand
     /// and how much of the way they go there, 0 to 1; needs [`Model::limbs`].
     pub reach: Option<[(Vec3, f32); 2]>,
@@ -125,6 +128,9 @@ pub struct Steer {
     pub holds: Option<(Vec3, f32)>,
     /// How far its hands are there, 0 to 1, and where they were last.
     grip: (f32, [Vec3; 2]),
+    /// What is below its feet, and where these were.
+    footing: Option<[Footing; 2]>,
+    soles: Option<[[Vec3; 2]; 2]>,
     /// Seconds until the arm of a throw is back.
     pub threw: f32,
     /// How many blows it has shown, and the seconds since the last one.
@@ -211,6 +217,8 @@ impl Steer {
             beside: false,
             holds: None,
             grip: (0.0, [Vec3::default(); 2]),
+            footing: None,
+            soles: None,
             threw: 0.0,
             struck: (0, f32::INFINITY),
             reeled: (Stance::default(), 0.0, f32::INFINITY),
@@ -230,6 +238,45 @@ impl Steer {
     /// Makes the gesture of that number until it is over or the figure does something else.
     pub fn gesture(&mut self, number: usize) {
         self.gesture = (number < self.gestures.len()).then_some((number, 0.0));
+    }
+
+    /// Looks what is below the `soles` of the last picture
+    /// ([`Figure::soles`](crate::body::Figure::soles)), before [`Steer::led`]. `ground` gives its
+    /// height at a point and the way out of it, for what is there up to half a unit higher or lower.
+    pub fn tread(
+        &mut self,
+        f: &Stroller,
+        soles: Option<[[Vec3; 2]; 2]>,
+        ground: &dyn Fn(Vec3) -> Option<(f32, Vec3)>,
+    ) {
+        let was = core::mem::replace(&mut self.soles, soles);
+        self.footing = None;
+        let stands = matches!(f.act(), Act::Stand | Act::Stagger | Act::Kneel);
+        let (Some(soles), Some(was)) = (soles.filter(|_| stands), was) else {
+            return;
+        };
+        let under = |at: Vec3| ground(Vec3::new(at.x, f.pos.y, at.z)).unwrap_or((f.pos.y, UP));
+        self.footing = Some([0, 1].map(|i| {
+            let [heel, ball] = soles[i].map(under);
+            // a foot on its way comes up before the edge
+            let by = soles[i][1] - was[i][1];
+            let by = Vec3::new(by.x, 0.0, by.z);
+            let near = if by.length() < 0.5 {
+                by * 4.0
+            } else {
+                by * 0.0
+            };
+            let ahead = under(soles[i][1] + near).0;
+            let rises = det::max(ahead - ball.0, 0.0);
+            Footing {
+                high: [heel.0 + rises, ball.0 + rises],
+                out: if heel.0 > ball.0 + 0.05 {
+                    heel.1
+                } else {
+                    ball.1
+                },
+            }
+        }));
     }
 
     /// Something goes off near by: it ducks and covers its head, or only that if it goes. Call it
@@ -401,6 +448,7 @@ impl Steer {
             mood: mood(b)
                 .or((self.struck.1 < 0.8).then_some(Mood::Pain))
                 .or((self.fright < FRIGHT[1]).then_some(Mood::Fear)),
+            footing: self.footing.take(),
             reach: self.reach(b, place, seconds),
             aims: self.beside && !self.near && self.poke.is_none(),
             limp: b.limp().map(|hold| Limp {

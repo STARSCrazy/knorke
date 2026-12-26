@@ -1,0 +1,153 @@
+//! The body of the figure in the playground, without a window: its hands and feet are where they
+//! should be.
+
+use knorke_animation::{Block, Mood};
+use knorke_figure::body::{Actor, Bra, Figure, Moment};
+use knorke_figure::model::Model;
+use knorke_figure::motions::{Library, mannequin, standard};
+use knorke_figure::steer::{Led, Steer};
+use knorke_math::{Vec2, Vec3, det};
+use knorke_range::play::{Play, TRAIL, Wish};
+use knorke_range::stroll::Act;
+use knorke_replay::Simulation;
+use knorke_scene3d::Scene3d;
+use knorke_types::{Seed, Serial, Tick};
+
+struct Seen {
+    play: Play,
+    steer: Steer,
+    figure: Figure,
+    actor: Actor,
+    tick: u64,
+    /// Whether it looks at the ground below its feet.
+    treads: bool,
+}
+
+impl Seen {
+    /// At `at`, looking north.
+    fn at(at: Vec3) -> Self {
+        let mesh = mannequin().unwrap();
+        let mut model = Model::from_mesh(&mesh).unwrap();
+        let rig = standard().unwrap();
+        let library = [Library::new(&rig, &mesh).unwrap()];
+        let steer = Steer::new(&mut model, &library, &[]).unwrap();
+        let mut scene = Scene3d::new();
+        let figure = Figure::new(model, &mut scene).unwrap();
+        let actor = figure.actor(Seed::default(), &mut scene);
+        let mut play = Play::new();
+        (play.figure.pos, play.figure.yaw) = (at, core::f32::consts::PI);
+        Self {
+            play,
+            steer,
+            figure,
+            actor,
+            tick: 0,
+            treads: true,
+        }
+    }
+
+    /// One tick and its picture.
+    fn step(&mut self, wish: Wish) -> Led {
+        const SECONDS: f32 = 1.0 / 60.0;
+        let before = self.play.figure;
+        self.play.step(Tick(self.tick), &[wish]);
+        self.tick += 1;
+        let (play, steer) = (&self.play, &mut self.steer);
+        let f = &play.figure;
+        steer.holds = play.holds();
+        if self.treads {
+            steer.tread(f, self.figure.soles(), &|at| play.ground(at));
+        }
+        let head = self.figure.head();
+        let led = steer.led([&before, f], 1.0, SECONDS, head, &|_, _, most| most);
+        self.actor.animator.play(led.clip, led.fade);
+        self.actor.animator.advance(SECONDS, led.rate);
+        let blocks: Vec<Block> = (play.solids(f.pos, 2.5))
+            .map(|(low, high, turn)| Block {
+                turn,
+                ..Block::new(low, high)
+            })
+            .collect();
+        let moment = Moment {
+            place: led.place,
+            seconds: SECONDS,
+            wind: Vec3::default(),
+            floor: 0.0,
+            water: None,
+            blocks: &blocks,
+            balls: &[],
+            poke: None,
+            far: false,
+            stiff: true,
+            bra: Bra::default(),
+            mood: Mood::Neutral,
+            stance: led.stance,
+            footing: led.footing,
+            reach: led.reach,
+            limp: led.limp,
+            blow: led.blow,
+            interests: &[],
+        };
+        self.figure.pose(&Serial, &mut self.actor, &moment);
+        led
+    }
+}
+
+/// Walks from `at` to the north: how deep a sole is in the ground in the mean of the worst tenth
+/// of the pictures, how high the lower foot is above it there, and the fastest the head goes up or
+/// down.
+fn walked(at: Vec3, ticks: u32, treads: bool) -> [f32; 3] {
+    let mut s = Seen::at(at);
+    s.treads = treads;
+    let mut wish = Wish::default();
+    wish.walk.go = Vec2::new(0.0, -1.0);
+    let (mut deep, mut high, mut jolts) = (Vec::new(), Vec::new(), 0.0);
+    let mut head: Option<f32> = None;
+    for t in 0..ticks {
+        s.step(wish);
+        if t < 20 {
+            continue;
+        }
+        assert_eq!(s.play.figure.act(), Act::Stand);
+        let ground = |p: Vec3| {
+            let at = Vec3::new(p.x, s.play.figure.pos.y, p.z);
+            s.play.ground(at).map_or(0.0, |g| g.0)
+        };
+        let soles = s.figure.soles().unwrap();
+        let above = soles.map(|foot| foot.map(|p| p.y - ground(p)));
+        let lowest = above.map(|[a, b]| det::min(a, b));
+        deep.push(det::max(-det::min(lowest[0], lowest[1]), 0.0));
+        high.push(det::max(det::min(lowest[0], lowest[1]), 0.0));
+        let now = s.figure.head().unwrap().y;
+        jolts = det::max(jolts, head.map_or(0.0, |was| (now - was).abs() * 60.0));
+        head = Some(now);
+    }
+    let worst = |mut all: Vec<f32>| {
+        all.sort_unstable_by(f32::total_cmp);
+        let from = all.len() * 9 / 10;
+        all[from..].iter().sum::<f32>() / (all.len() - from) as f32
+    };
+    [worst(deep), worst(high), jolts]
+}
+
+#[test]
+fn its_feet_stand_on_stones_and_slopes() {
+    let lanes = [
+        ("floor", Vec3::new(16.0, 0.0, 24.0), 240),
+        ("stones", TRAIL + Vec3::new(0.0, 0.0, 0.6), 170),
+        ("hump", TRAIL - Vec3::new(0.0, 0.0, 3.6), 250),
+        ("side slope", TRAIL + Vec3::new(-2.5, 0.0, 0.8), 150),
+    ];
+    for (name, at, ticks) in lanes {
+        let [flat, now] = [false, true].map(|treads| walked(at, ticks, treads));
+        println!("{name}: deep, high, head: without {flat:.3?}, with {now:.3?}");
+        if name == "floor" {
+            assert!(flat.iter().zip(now).all(|(a, b)| (a - b).abs() < 1e-5));
+            continue;
+        }
+        let [deep, high, jolts] = now;
+        assert!(deep < 0.025 && deep < 0.7 * flat[0], "{name}");
+        assert!(high < 0.05 && high < flat[1], "{name}");
+        assert!(jolts < 1.2, "{name}");
+    }
+}

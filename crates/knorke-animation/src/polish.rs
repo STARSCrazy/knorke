@@ -472,29 +472,38 @@ fn lift(film: &mut Film, skeleton: &Skeleton, legs: &Legs) {
 fn step(pose: &mut [Xform], skeleton: &Skeleton, [hip, knee, ankle, _]: [u16; 4], by: Vec3) {
     let mut placed = pose.to_vec();
     skeleton.to_model(&mut placed);
-    let [h, k, a] = [hip, knee, ankle].map(|j| placed[usize::from(j)]);
+    let leg = [hip, knee, ankle].map(|j| placed[usize::from(j)]);
+    let Some([upper, lower]) = bend(&leg, leg[2].translation + by, Vec3::default()) else {
+        return;
+    };
+    let above = skeleton.joints()[usize::from(hip)].parent;
+    let above = above.map_or(Quat::IDENTITY, |p| placed[usize::from(p)].rotation);
+
+    pose[usize::from(hip)].rotation = (above.conjugate() * upper).normalize();
+    pose[usize::from(knee)].rotation = (upper.conjugate() * lower).normalize();
+    pose[usize::from(ankle)].rotation = (lower.conjugate() * leg[2].rotation).normalize();
+}
+
+/// How thigh and shin turn for the last joint of a leg (hip, knee, ankle) to come to `to`. The
+/// knee stays on the side it is on; a straight one goes the way of `bias`, or there is `None`.
+pub(crate) fn bend([h, k, a]: &[Xform; 3], to: Vec3, bias: Vec3) -> Option<[Quat; 2]> {
     let (thigh, shin) = (k.translation - h.translation, a.translation - k.translation);
     let (l, m) = (thigh.length(), shin.length());
-    let to = a.translation + by - h.translation;
+    let to = to - h.translation;
     let far = to.length().clamp((l - m).abs() + 1e-4, (l + m) * 0.9999);
     let way = to.normalized();
     // the knee stays on the side it is on
     let old = (a.translation - h.translation).normalized();
-    let out = arc(old, way).rotate(thigh - old * thigh.dot(old));
+    let out = arc(old, way).rotate(thigh - old * thigh.dot(old)) + bias;
     let out = out - way * out.dot(way);
     let bent = out.length();
     if bent < 1e-5 {
-        return;
+        return None;
     }
     let along = (l * l + far * far - m * m) / (2.0 * far);
     let aside = det::max(l * l - along * along, 0.0).sqrt();
     let bend = way * along + out * (aside / bent);
     let upper = arc(thigh, bend) * h.rotation;
     let lower = arc(shin, way * far - bend) * k.rotation;
-    let above = skeleton.joints()[usize::from(hip)].parent;
-    let above = above.map_or(Quat::IDENTITY, |p| placed[usize::from(p)].rotation);
-
-    pose[usize::from(hip)].rotation = (above.conjugate() * upper).normalize();
-    pose[usize::from(knee)].rotation = (upper.conjugate() * lower).normalize();
-    pose[usize::from(ankle)].rotation = (lower.conjugate() * a.rotation).normalize();
+    Some([upper, lower])
 }

@@ -2,7 +2,7 @@
 
 use knorke_figure::body::SLIME;
 use knorke_math::{Quat, Srgba8, Vec3, Vec3Ext};
-use knorke_physics::{BodyHandle, D3, Puddle, Shape3};
+use knorke_physics::{Axis3, BodyHandle, D3, Puddle, Shape3};
 use knorke_scene3d::blend::{BLEND_ADD, BLEND_ALPHA};
 use knorke_scene3d::particles::{PARTICLE_ADDITIVE, PARTICLE_EMISSIVE, hash01};
 use knorke_scene3d::{
@@ -525,10 +525,18 @@ fn body(out: &mut Round, b: &Shown<'_>, at: Vec3, turn: Quat) {
     match *b.shape {
         Shape3::Sphere { radius } => ball(out, at, turn, radius, 0.0),
         Shape3::Capsule {
+            axis,
             half_height,
             radius,
-            ..
-        } => ball(out, at, turn, radius, half_height),
+        } => {
+            let quarter = core::f32::consts::FRAC_PI_2;
+            let lies = match axis {
+                Axis3::X => Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), quarter),
+                Axis3::Y => Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), quarter),
+                Axis3::Z => Quat::IDENTITY,
+            };
+            ball(out, at, turn * lies, radius, half_height);
+        }
         Shape3::Cuboid { half } => {
             let half = Vec3::new(half.x, half.z, half.y);
             if b.prop.look == Look::Car {

@@ -957,6 +957,11 @@ impl<'d> View<'d> {
         self.guards[i].head
     }
 
+    /// The soles of the guard drawn last ([`body::Figure::soles`]).
+    pub fn soles(&self) -> Option<[[Vec3; 2]; 2]> {
+        self.worn.figure.soles()
+    }
+
     /// The body of the guard drawn last, as [`knorke_animation::skin`] takes it.
     pub fn palette(&self) -> &[Xform] {
         self.worn.figure.palette()
@@ -1431,6 +1436,7 @@ impl<'d> View<'d> {
                 bra: self.bra,
                 mood,
                 stance: led.and_then(|l| l.stance),
+                footing: led.and_then(|l| l.footing),
                 reach: led.and_then(|l| l.reach),
                 limp: led.and_then(|l| l.limp),
                 blow: led.and_then(|l| l.blow),

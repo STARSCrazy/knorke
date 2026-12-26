@@ -4,9 +4,9 @@
 use std::collections::BTreeSet;
 
 use knorke_animation::{
-    Animator, Around, Ball, Block, Blow, Clip, Cloth, FACE, Face, Flinch, Flood, Form, Garment,
-    Gaze, Interest, Limbs, Limp, Look, Mood, Morph, Poser, Seam, Skeleton, Stance, Swing, Tight,
-    Tumble, Wobble, Xform,
+    Animator, Around, Ball, Block, Blow, Clip, Cloth, FACE, Face, Flinch, Flood, Footing, Form,
+    Garment, Gaze, Interest, Limbs, Limp, Look, Mood, Morph, Poser, Seam, Skeleton, Stance, Swing,
+    Tight, Tread, Tumble, Wobble, Xform,
 };
 use knorke_math::{Srgba8, Vec3, det};
 use knorke_scene3d::textures::Finish;
@@ -113,6 +113,7 @@ pub struct Actor {
     skins: Vec<Vec<(Vec3, Vec3)>>,
     swing: Option<Swing>,
     wobble: Wobble,
+    tread: Tread,
     tumble: Tumble,
     flinch: Flinch,
     /// What is tight, then one per part, unused for a body.
@@ -193,6 +194,8 @@ pub struct Moment<'a> {
     pub mood: Mood,
     /// See [`Led::stance`](crate::steer::Led::stance).
     pub stance: Option<(Stance, f32)>,
+    /// See [`Led::footing`](crate::steer::Led::footing).
+    pub footing: Option<[Footing; 2]>,
     /// See [`Led::reach`](crate::steer::Led::reach).
     pub reach: Option<[(Vec3, f32); 2]>,
     /// It falls by itself.
@@ -601,6 +604,7 @@ impl Figure {
             skins: vec![Vec::new(); self.parts.len()],
             swing: self.swing.clone(),
             wobble: self.wobble.clone(),
+            tread: Tread::default(),
             tumble: Tumble::default(),
             flinch: Flinch::default(),
             cloths: vec![Cloth::default(); self.parts.len() + 1],
@@ -634,6 +638,7 @@ impl Figure {
             bra,
             mood,
             stance,
+            footing,
             reach,
             limp,
             blow,
@@ -656,6 +661,10 @@ impl Figure {
         if let (Some(limbs), Some((stance, weight))) = (&self.limbs, &stance) {
             let (skeleton, pose) = (&self.skeleton, &mut self.pose);
             (self.poser).pose(limbs, skeleton, pose, stance, *weight);
+        }
+        if let Some(limbs) = &self.limbs {
+            let (skeleton, pose) = (&self.skeleton, &mut self.pose);
+            (actor.tread).step(limbs, skeleton, pose, place, seconds, footing);
         }
         if let (Some(limbs), Some(hands)) = (&self.limbs, reach) {
             let (skeleton, pose) = (&self.skeleton, &mut self.pose);

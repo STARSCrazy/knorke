@@ -1,7 +1,7 @@
 //! The playground of `knorke_range::play` for a window or a film: its signs, and the figure
 //! in it.
 
-use knorke_math::{Vec2, Vec3, det};
+use knorke_math::{Vec2, Vec3, Vec3Ext, det};
 use knorke_range::beach;
 use knorke_range::play::{Play, SIGNS};
 use knorke_range::stroll::{Act, BLAST_TICKS, Stroller};
@@ -121,6 +121,7 @@ pub(crate) fn show(
     let sight = |middle: Vec3, back: Vec3, most: f32| {
         det::max(play.sight(middle, back, most + 0.2) - 0.2, 0.1)
     };
+    steer.tread(f, view.soles(), &|at| play.ground(at));
     let head = view.head(0);
     let led = steer.led([before, f], alpha, seconds, head, &sight);
     view.poke = steer.ray(&led.camera);
@@ -169,6 +170,13 @@ pub(crate) fn on_the_beach(
         let far = steps.take_while(|&far| far <= most && free(far)).last();
         far.unwrap_or(0.1)
     };
+    steer.tread(ticks[1], view.soles(), &|at| {
+        let high = |x: f32, z: f32| beach::height(Vec2::new(at.x + x, at.z + z));
+        let steep = |a: f32, b: f32| (a - b) / 0.2;
+        let x = steep(high(-0.1, 0.0), high(0.1, 0.0));
+        let z = steep(high(0.0, -0.1), high(0.0, 0.1));
+        Some((high(0.0, 0.0), Vec3::new(x, 1.0, z).normalized()))
+    });
     let mut led = steer.led(ticks, alpha, seconds, head, &sight);
     let eye = &mut led.camera.position;
     let level = sea.at(Vec2::new(eye.x, eye.z)).level;

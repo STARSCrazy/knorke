@@ -64,6 +64,10 @@ name = "unrest"
 required-features = ["view"]
 
 [[test]]
+name = "figure"
+required-features = ["view"]
+
+[[test]]
 name = "moves"
 required-features = ["view"]
 

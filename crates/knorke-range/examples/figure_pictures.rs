@@ -28,6 +28,8 @@
 //! clothes, `p` `q` `g` `l` `n` water at it (toy pistol, pumped toy gun, garden hose, fire hose,
 //! water cannon), as capitals out of its own hands, `.` nothing.
 //!
+//! In a folder whose name ends in `quer` or `vorn` the camera of that is at its side or before it.
+//!
 //! `strand <n> <nth> <x> <z> <yaw> <pitch> <script>` gives `n` pictures of the beach in the same way.
 //!
 //! With `rock` or `umhang` it gets clothes and long hair of cloth and swinging joints, more
@@ -601,6 +603,12 @@ fn play_film<'d>(
         menu.toggle();
         steer.face(&play.figure);
     }
+    // `quer`, `vorn`: the camera from the side or from the front, with the same way to go
+    let round = match folder.file_name().and_then(|n| n.to_str()) {
+        Some(n) if n.ends_with("quer") => 1.45,
+        Some(n) if n.ends_with("vorn") => 2.6,
+        _ => 0.0,
+    };
     let steps = steps_of(script);
     let mut spent = [0.0_f32; 2];
     let mut pokes = 0.0_f32;
@@ -668,7 +676,9 @@ fn play_film<'d>(
             view.change(figure).map_err(|d| d.message)?;
             steer = by.looking_like(&steer);
         }
+        steer.yaw += round;
         playing::show(&mut view, &mut steer, &play, &before, 1.0, 1.0 / 60.0);
+        steer.yaw -= round;
         if let Some(led) = view.led.as_mut().filter(|_| menu.is_some()) {
             closet::Fitting::aside(led);
         }

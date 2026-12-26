@@ -8,7 +8,7 @@ use knorke_physics::{
     Axis3, BodyDesc, BodyHandle, CupShape, CupWater, D3, JointDesc, JointHandle, Shape3, Spring,
     ThermalBody, World,
 };
-use knorke_types::HandleMap;
+use knorke_types::{HandleMap, splitmix64, unit_f32};
 
 use super::{Look, Prop};
 use crate::arena::{self, HALF, PILLAR_HEIGHT, SIDES, WALL_HEIGHT};
@@ -104,6 +104,10 @@ pub const ZONES: [(Vec3, f32, f32); 2] = [
     (Vec3::new(18.0, 0.3, -2.5), 1.4, 1300.0),
     (Vec3::new(14.0, 0.3, -4.0), 1.6, 210.0),
 ];
+/// Where the lane of stones begins.
+pub const TRAIL: Vec3 = Vec3::new(20.9, 0.0, 21.0);
+/// The lower edge of the bar beside it.
+const LOW_BAR: f32 = 1.45;
 /// The haunted corner, as (x, z): between the pillars and the wall in the south.
 pub const HAUNTED: Aabb2 = Aabb2 {
     min: Vec2::new(-22.0, 17.5),
@@ -115,7 +119,7 @@ pub const LASER: Vec3 = Vec3::new(12.2, 0.45, 1.5);
 pub const HEAT: [f32; 3] = [293.0, 273.15, 480.0];
 
 /// A station and what to do there: where its sign stands, the way that looks, and the text.
-pub const SIGNS: [(Vec3, f32, &str); 14] = [
+pub const SIGNS: [(Vec3, f32, &str); 15] = [
     (
         Vec3::new(-9.2, 0.0, 11.4),
         0.5,
@@ -181,6 +185,11 @@ pub const SIGNS: [(Vec3, f32, &str); 14] = [
         Vec3::new(-6.5, 0.0, 17.0),
         core::f32::consts::PI,
         "Gruselecke\nLauf hinein, wenn du dich traust",
+    ),
+    (
+        Vec3::new(17.0, 0.0, 21.6),
+        -0.3,
+        "Steinpfad und Schrägen\nE nimmt die Stange mit",
     ),
 ];
 
@@ -500,6 +509,66 @@ impl Builder {
         // too heavy to lift, not to drag
         let half = Vec3::new(0.45, 0.45, 0.45);
         self.case(Look::Metal, Vec3::new(-4.0, 0.45, 16.0), half, 75.0);
+    }
+
+    /// Two lanes to walk, away along -z: stones and a hump; and a slope across the way, a beam to
+    /// step over, a bar to duck under and a sheet of ice. A pole to carry lies between them.
+    fn trail(&mut self) {
+        let [x, z] = [TRAIL.x, TRAIL.z];
+        for k in 0..42_u64 {
+            let random = |n: u64| unit_f32(splitmix64(splitmix64(k) ^ n));
+            let (row, column) = (k / 3, k % 3);
+            let half = Vec3::new(
+                0.12 + 0.12 * random(0),
+                0.03 + 0.05 * random(1),
+                0.1 + 0.1 * random(2),
+            );
+            let at = Vec3::new(
+                x + 0.5 * (column as f32 - 1.0) + 0.16 * (random(3) - 0.5),
+                half.y * (0.4 + 0.6 * random(4)),
+                z - 0.27 * row as f32 + 0.1 * (random(5) - 0.5),
+            );
+            let lies = Vec3::new(random(6) - 0.5, 0.0, random(7) - 0.5) * 0.35;
+            let turn = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), 6.0 * random(8));
+            let tilt = Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), lies.x)
+                * Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), lies.z);
+            let desc = BodyDesc::fixed(Shape3::cuboid(sizes(half)))
+                .at(phys(at))
+                .rotated(turned(tilt * turn))
+                .material(1.0, 0.6, 0.0);
+            self.add(&desc, Some(Look::Stone));
+        }
+        let on = |x: f32, y: f32, along: f32| Vec3::new(x, y, z - along);
+        let (high, half) = (0.8, [0.8, 0.06]);
+        for ends in [
+            [on(x, 0.0, 4.0), on(x, high, 6.2)],
+            [on(x, high, 6.2), on(x, high, 7.0)],
+            [on(x, high, 7.0), on(x, 0.0, 9.4)],
+        ] {
+            self.board(Look::Wood, ends, half, 0.6);
+        }
+
+        let x = x - 2.5;
+        let tilt = Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), 0.24);
+        let desc = BodyDesc::fixed(Shape3::cuboid(sizes(Vec3::new(0.8, 0.06, 1.6))))
+            .at(phys(on(x, 0.14, 1.4)))
+            .rotated(turned(tilt))
+            .material(1.0, 0.6, 0.0);
+        self.add(&desc, Some(Look::Stone));
+        let beam = Vec3::new(0.8, 0.09, 0.06);
+        self.block(Look::Wood, on(x, beam.y, 4.0), beam, 0.6);
+        let bar = Vec3::new(0.9, 0.05, 0.05);
+        self.block(Look::Metal, on(x, LOW_BAR + bar.y, 5.4), bar, 0.6);
+        for side in [-0.9, 0.9] {
+            let post = Vec3::new(0.05, 0.5 * LOW_BAR + 0.05, 0.05);
+            self.block(Look::Metal, on(x + side, post.y, 5.4), post, 0.6);
+        }
+        let sheet = Vec3::new(0.8, 0.02, 1.4);
+        self.block(Look::Ice, on(x, 0.01, 8.0), sheet, 0.004);
+
+        let at = on(x + 1.25, 0.03, 0.4);
+        let pole = Shape3::capsule(Axis3::Y, 0.95, 0.022);
+        self.loose(Look::Wood, pole, at, 1000.0, 0.6, 0.05);
     }
 
     /// Balls in a box with a flap for a floor.
@@ -922,6 +991,7 @@ pub(super) fn build(mut world: World<D3>, figure: &BodyDesc<D3>) -> Level {
     b.hanging();
     b.turning();
     b.balls();
+    b.trail();
     let flap = b.hopper();
     let [lift, ferry] = b.heights();
     b.air_and_heat();

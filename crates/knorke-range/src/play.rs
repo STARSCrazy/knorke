@@ -30,7 +30,7 @@ use crate::{DT, slide, walls};
 pub(crate) use level::seen;
 pub use level::{
     BLOWER, DROP, HAUNTED, HEAT, LASER, LIFT, PLATE, PLATES, POOL, SIGNS, SLIME_AT, SPRINGBOARD,
-    ZONES,
+    TRAIL, ZONES,
 };
 use level::{Body, FERRY, FIGURE, Fixed, LOOSE, Level, phys};
 #[cfg(feature = "view")]
@@ -273,6 +273,8 @@ const PULL: f32 = 520.0;
 /// The heaviest body it pushes along, and how heavy one at half its speed is.
 const HEAVY: f32 = 80.0;
 const HALF_SPEED: f32 = 45.0;
+/// No foot stands on what is lighter than that.
+const LIGHT: f32 = 5.0;
 /// The figure: kilograms, half its height, and how far its body begins above its feet, so
 /// that a step does not stop it.
 const MASS: f32 = 60.0;
@@ -813,6 +815,26 @@ impl Play {
         let held = self.state.held?;
         let body = self.world.body(held.body)?;
         Some((seen(body.position()), held.wide))
+    }
+
+    /// Height of what carries a foot at `at`, up to half a unit higher or lower, and the way out
+    /// of it.
+    pub fn ground(&self, at: Vec3) -> Option<(f32, Vec3)> {
+        let mut others = QueryFilter {
+            exclude: self.state.held.map(|h| h.body),
+            ..OTHERS
+        };
+        let from = phys(at + Vec3::new(0.0, 0.5, 0.0));
+        for _ in 0..3 {
+            let hit = (self.world).raycast(from, Vec3::new(0.0, 0.0, -1.0), 1.0, &others)?;
+            let body = self.world.body(hit.body)?;
+            // what is light rolls away, and it does not stand on what it stands in
+            if hit.t > 0.0 && (body.kind() != BodyKind::Dynamic || body.mass() > LIGHT) {
+                return Some((hit.point.z, seen(hit.normal)));
+            }
+            others.exclude = Some(hit.body);
+        }
+        None
     }
 
     /// How far one sees from `at` along `way` (length 1), `most` at best.
