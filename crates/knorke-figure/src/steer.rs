@@ -131,6 +131,12 @@ pub struct Steer {
     pub beside: bool,
     /// What it holds: the middle and half the width.
     pub holds: Option<(Vec3, f32)>,
+    /// How little its feet hold, 0 to 1.
+    pub slips: f32,
+    /// It walks on something hardly wider than its feet.
+    narrow: bool,
+    /// How much it has to keep its balance, 0 to 1, and how far its arms have swayed for it.
+    unsure: (f32, f32),
     /// How it lay in the last picture, for the way it gets up
     /// ([`Actor::lies`](crate::body::Actor::lies)); `None`: as [`moves`] has it.
     pub lies: Option<Stance>,
@@ -238,6 +244,9 @@ impl Steer {
             flipped: 0.0,
             beside: false,
             holds: None,
+            slips: 0.0,
+            narrow: false,
+            unsure: (0.0, 0.0),
             lies: None,
             lay: None,
             grips: None,
@@ -277,12 +286,17 @@ impl Steer {
         ground: &dyn Fn(Vec3) -> Option<(f32, Vec3)>,
     ) {
         let was = core::mem::replace(&mut self.soles, soles);
-        self.footing = None;
+        (self.footing, self.narrow) = (None, false);
         let stands = matches!(f.act(), Act::Stand | Act::Stagger | Act::Kneel);
         let (Some(soles), Some(was)) = (soles.filter(|_| stands), was) else {
             return;
         };
         let under = |at: Vec3| ground(Vec3::new(at.x, f.pos.y, at.z)).unwrap_or((f.pos.y, UP));
+        let (s, c) = det::sin_cos(f.yaw);
+        self.narrow = [0.35, -0.35].iter().all(|side| {
+            let beside = f.pos + Vec3::new(c, 0.0, -s) * *side;
+            ground(beside).is_none_or(|(high, _)| high < f.pos.y - 0.12)
+        });
         self.footing = Some([0, 1].map(|i| {
             let [heel, ball] = soles[i].map(under);
             // a foot on its way comes up before the edge
@@ -564,6 +578,26 @@ impl Steer {
             .then(|| [1.0, -1.0].map(|side| (Vec3::new(0.1 * side, 1.66, 0.12), weight)))
     }
 
+    /// The arms out to its sides where its feet do not hold, on something narrow and after a blow
+    /// that did not make it stagger.
+    fn steady(&mut self, f: &Stroller, seconds: f32) -> Option<[(Vec3, f32); 2]> {
+        let shaken = self.struck.1 < 0.6 && f.hit.push.length() > 0.15;
+        let least = if self.narrow || shaken { 0.8 } else { 0.0 };
+        let able = f.act() == Act::Stand && !f.ducked && self.gesture.is_none();
+        let wants = if able {
+            det::max(least, self.slips.clamp(0.0, 1.0))
+        } else {
+            0.0
+        };
+        let (unsure, sways) = &mut self.unsure;
+        *unsure += (wants - *unsure) * (1.0 - det::exp(-6.0 * seconds));
+        *sways += seconds * (1.5 + 2.0 * f.speed.length());
+        let sway = 0.09 * det::sin(*sways) + 0.05 * det::sin(2.3 * *sways);
+        (*unsure > 0.02).then(|| {
+            [1.0, -1.0].map(|side| (Vec3::new(0.56 * side, 1.12 + sway * side, 0.1), *unsure))
+        })
+    }
+
     /// Where its hands go: to both sides of what it holds, or one ahead in a throw.
     fn reach(&mut self, f: &Stroller, place: Xform, seconds: f32) -> Option<[(Goal, f32); 2]> {
         let own = |p: Vec3| place.rotation.inv_rotate(p - place.translation);
@@ -594,6 +628,7 @@ impl Steer {
             let side = Vec3::new(det::min(wide, 0.34) + 0.02, 0.0, 0.0);
             self.grip.1 = [at + side, at - side].map(|at| Some(Goal::Wrist(at)));
         }
+        let steady = self.steady(f, seconds);
         // down to a thing on the floor takes longer than to a tool
         let by = match (grips, holds) {
             (Some(_), _) => 1.0 / 0.6,
@@ -608,7 +643,7 @@ impl Steer {
             let hands = self.guard(f).or_else(|| self.covers(f));
             let touch = self.touch(f, hands.is_none(), seconds);
             let wrists = |hands: [(Vec3, f32); 2]| hands.map(|(at, much)| (Goal::Wrist(at), much));
-            return hands.map(wrists).or(touch);
+            return hands.map(wrists).or(touch).or(steady.map(wrists));
         }
         let ahead = Vec3::new(-0.12, 1.45, 0.6);
         self.touch(f, false, seconds);

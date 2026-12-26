@@ -9,7 +9,7 @@ use knorke_figure::spots::Spot;
 use knorke_figure::steer::{Led, Steer};
 use knorke_math::{Vec2, Vec3, det};
 use knorke_range::play::{Play, TRAIL, Wish};
-use knorke_range::stroll::{Act, heading};
+use knorke_range::stroll::{Act, Hit, heading};
 use knorke_replay::Simulation;
 use knorke_scene3d::Scene3d;
 use knorke_types::{Seed, Serial, Tick};
@@ -63,6 +63,7 @@ impl Seen {
         let f = &play.figure;
         steer.holds = play.holds();
         steer.grips = play.grips().map(|both| both.map(|g| g.map(Goal::from)));
+        steer.slips = play.slips();
         steer.lies = self.actor.lies(f);
         if self.treads {
             steer.tread(f, self.figure.soles(), &|at| play.ground(at));
@@ -268,7 +269,7 @@ fn gets_up(kind: usize) -> Option<[f32; 2]> {
     let mut wish = Wish::default();
     if kind % 3 == 1 {
         let h = heading(s.play.figure.yaw);
-        wish.walk.go = h * if kind % 2 == 0 { 1.0 } else { -1.0 };
+        wish.walk.go = h * if kind.is_multiple_of(2) { 1.0 } else { -1.0 };
         wish.walk.run = true;
     }
     for _ in 0..30 {
@@ -317,4 +318,102 @@ fn it_gets_up_from_the_way_it_lies() {
         assert!(far < 3.6 && fast < 4.5, "{kind}: {far} {fast}");
     }
     assert!(fell > 5);
+}
+
+/// Walks north from `at` for `ticks`. Per tick where the figure is, its head and its hands, all
+/// in the world.
+fn on_the_way(at: Vec3, ticks: u32) -> Vec<[Vec3; 4]> {
+    let mut s = Seen::at(at);
+    let mut wish = Wish::default();
+    wish.walk.go = Vec2::new(0.0, -1.0);
+    (0..ticks)
+        .map(|_| {
+            s.step(wish);
+            let limbs = &s.limbs;
+            let [head, left, right] = [limbs.head, limbs.arms[0][2], limbs.arms[1][2]]
+                .map(|j| s.figure.palette()[usize::from(j)].apply(s.skeleton.rest(j).translation));
+            [s.play.figure.pos, head, left, right]
+        })
+        .collect()
+}
+
+#[test]
+fn it_ducks_below_a_bar_and_balances_on_a_beam_and_on_ice() {
+    let lane = TRAIL - Vec3::new(2.5, 0.0, 0.0);
+    let way = on_the_way(lane - Vec3::new(0.0, 0.0, 2.6), 520);
+    let wide = |way: &[[Vec3; 4]], from: f32, to: f32| {
+        let there = way.iter().filter(|[at, ..]| {
+            let gone = lane.z - at.z;
+            gone > from && gone < to
+        });
+        let (sum, count) = there.fold((0.0, 0.0), |(sum, count), [_, _, left, right]| {
+            let apart = *left - *right;
+            (sum + Vec2::new(apart.x, apart.z).length(), count + 1.0)
+        });
+        sum / det::max(count, 1.0)
+    };
+    let under = way
+        .iter()
+        .filter(|[at, ..]| (lane.z - at.z - 5.4).abs() < 0.15);
+    let heads: Vec<f32> = under.map(|[_, head, ..]| head.y).collect();
+    let highest = heads.iter().copied().fold(0.0, det::max);
+    let end = way[way.len() - 1];
+    let beam = on_the_way(lane + Vec3::new(1.25, 0.0, -1.5), 180);
+    let arms = [
+        wide(&way, 3.6, 4.4),
+        wide(&beam, 2.5, 4.0),
+        wide(&way, 7.4, 9.0),
+    ];
+    println!("head {highest}, arms on the floor, a beam and ice {arms:.2?}");
+    assert!(!heads.is_empty() && highest < 1.35);
+    assert!(lane.z - end[0].z > 9.4);
+    // back up behind it
+    assert!(end[1].y > 1.45);
+    assert!(arms[0] < 0.75 && arms[1] > 0.85 && arms[2] > 0.95);
+}
+
+#[test]
+fn it_lays_its_hands_on_a_case_it_pushes() {
+    let mut s = Seen::at(Vec3::new(-4.0, 0.0, 18.5));
+    let mut wish = Wish::default();
+    wish.walk.go = Vec2::new(0.0, -1.0);
+    for _ in 0..240 {
+        s.step(wish);
+    }
+    let grips = s.play.grips().expect("something in its way");
+    for (grip, arm) in grips.iter().zip(s.limbs.arms) {
+        let wrist =
+            s.figure.palette()[usize::from(arm[2])].apply(s.skeleton.rest(arm[2]).translation);
+        let off = (wrist - grip.expect("both hands").at).length();
+        println!("wrist {off} from the wall");
+        assert!(off < 0.14);
+    }
+    s.step(Wish::default());
+    assert!(s.play.grips().is_none());
+}
+
+#[test]
+fn a_nudge_makes_it_throw_out_its_arms() {
+    let mut s = Seen::at(Vec3::new(0.0, 0.0, 20.0));
+    let mut widest = [0.0; 2];
+    for tick in 0..120 {
+        if tick == 60 {
+            s.play.figure.hit(Hit {
+                push: Vec3::new(0.2, 0.0, 0.0),
+                at: Vec3::new(-0.2, 0.75, 0.0),
+            });
+        }
+        s.step(Wish::default());
+        assert_eq!(s.play.figure.act(), Act::Stand);
+        let [left, right] = s.limbs.arms.map(|arm| {
+            s.figure.palette()[usize::from(arm[2])].apply(s.skeleton.rest(arm[2]).translation)
+        });
+        if tick < 30 {
+            continue;
+        }
+        let apart = &mut widest[usize::from(tick >= 60)];
+        *apart = det::max(*apart, (left - right).length());
+    }
+    println!("hands apart, before and after: {widest:.2?}");
+    assert!(widest[1] > widest[0] + 0.2);
 }

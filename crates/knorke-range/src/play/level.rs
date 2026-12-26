@@ -565,6 +565,8 @@ impl Builder {
         }
         let sheet = Vec3::new(0.8, 0.02, 1.4);
         self.block(Look::Ice, on(x, 0.01, 8.0), sheet, 0.004);
+        let along = Vec3::new(0.12, 0.09, 1.2);
+        self.block(Look::Wood, on(x + 1.25, along.y, 3.2), along, 0.6);
 
         let at = on(x + 1.25, 0.03, 0.4);
         let pole = Shape3::capsule(Axis3::Y, 0.95, 0.022);

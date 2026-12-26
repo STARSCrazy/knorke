@@ -246,6 +246,10 @@ struct State {
     own: bool,
     mouth: Vec3,
     way: Vec3,
+    /// It walks against what is right before it.
+    pushes: bool,
+    /// How well its feet hold ([`Ground::grip`]).
+    grip: f32,
 }
 
 by_fields! {
@@ -253,7 +257,7 @@ by_fields! {
     Wish { walk, aim, hold, shot, strike, spray, slime, sprayed, wind, moon };
     Blast { wave, age };
     State { ticks, held, blasts, thrown, car, came, strikes, wind, moon, catch, lance, done, linings, on, film,
-        spray, slime, own, mouth, way };
+        spray, slime, own, mouth, way, pushes, grip };
 }
 
 /// Most balls at a time; the oldest goes when one more is thrown.
@@ -351,7 +355,35 @@ struct Among<'a> {
     slime: &'a LiquidHeightfield,
     walls: &'a knorke_collision::GridWorld,
     held: Option<Body>,
+    /// It ducks, so what is at the height of its head is not in its way.
+    ducks: bool,
     near: core::cell::RefCell<&'a mut Vec<Body>>,
+}
+
+impl Among<'_> {
+    /// Where a body takes up room above its feet.
+    fn heights(&self) -> &'static [f32] {
+        const ALL: [f32; 3] = [STEP + RADIUS, 1.0, 1.45];
+        if self.ducks { &ALL[..2] } else { &ALL }
+    }
+
+    /// Whether what is above the feet at `pos` or right ahead of them along `way` lets one pass
+    /// that ducks, but nobody upright.
+    fn low(&self, pos: Vec3, way: Vec2) -> bool {
+        let others = QueryFilter {
+            exclude: self.held,
+            ..OTHERS
+        };
+        let way = Vec3::new(way.x, 0.0, way.y);
+        let ball = Shape3::sphere(0.8 * RADIUS);
+        let stops = |high: f32| {
+            let from = phys(pos - way * 0.45 + Vec3::new(0.0, high, 0.0));
+            (self.world)
+                .shape_cast(&ball, from, Quat::IDENTITY, phys(way), 1.0, &others)
+                .is_some_and(|hit| self.mass(hit.body) > HEAVY)
+        };
+        stops(1.5) && !stops(1.0)
+    }
 }
 
 /// Slime this deep holds the legs, and what it leaves of the speed where it is full.
@@ -449,7 +481,7 @@ impl Ground for Among<'_> {
                 let Some(b) = self.world.body(body) else {
                     continue;
                 };
-                for high in [STEP + RADIUS, 1.0, 1.45] {
+                for &high in self.heights() {
                     let p = Vec3::new(at.x, pos.y + high, at.y);
                     let off = p - seen(b.closest_point(phys(p)));
                     let away = Vec2::new(off.x, off.z);
@@ -481,9 +513,8 @@ impl Ground for Among<'_> {
             let side = Vec2::new(out.x, out.z);
             stops.then(|| (hit.t, side * (1.0 / side.length())))
         };
-        [STEP + RADIUS, 1.0, 1.45]
-            .into_iter()
-            .filter_map(hit)
+        (self.heights().iter())
+            .filter_map(|high| hit(*high))
             .min_by(|a, b| a.0.total_cmp(&b.0))
     }
 
@@ -830,6 +861,11 @@ impl Play {
         None
     }
 
+    /// How little its feet hold, 0 to 1.
+    pub fn slips(&self) -> f32 {
+        1.0 - self.state.grip
+    }
+
     /// How far one sees from `at` along `way` (length 1), `most` at best.
     pub fn sight(&self, at: Vec3, way: Vec3, most: f32) -> f32 {
         let hit = self.world.raycast(
@@ -882,13 +918,14 @@ impl Play {
     fn walk(&mut self, mut walk: stroll::Wish) {
         let held = self.state.held.map(|h| h.body);
         let mut near = core::mem::take(&mut self.near);
-        let among = Among {
+        let mut among = Among {
             world: &self.world,
             props: &self.props,
             jets: &self.jets,
             slime: &self.slime,
             walls: &self.walls,
             held,
+            ducks: false,
             near: core::cell::RefCell::new(&mut near),
         };
         let f = &mut self.figure;
@@ -990,6 +1027,19 @@ impl Play {
             walk.go *= 0.5;
             (walk.run, walk.jump) = (false, false);
         }
+        let look = heading(f.yaw);
+        let goes = walk.go.length() > 0.1;
+        let way = if goes {
+            walk.go * (1.0 / walk.go.length())
+        } else {
+            look
+        };
+        if f.act() == Act::Stand && (goes || f.ducked) {
+            walk.duck |= among.low(f.pos, way);
+        }
+        among.ducks = walk.duck;
+        self.state.pushes = f.act() == Act::Stand && goes && way.dot(look) > 0.7;
+        self.state.grip = among.grip(f.pos);
         f.apply(&walk, &among);
         if let Some(way) = drags {
             f.yaw = det::atan2(way.x, way.z);
@@ -1735,7 +1785,7 @@ pub struct Shown<'a> {
 
 impl knorke_types::Snapshot for State {
     const ID: &'static str = "knorke.range.play";
-    const VERSION: u16 = 7;
+    const VERSION: u16 = 8;
 
     fn save(&self, w: &mut Writer<'_>) {
         w.put(self);

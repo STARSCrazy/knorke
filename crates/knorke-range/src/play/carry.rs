@@ -3,9 +3,9 @@
 
 use knorke_figure::stroll::{self, RADIUS};
 use knorke_math::{Quat, Vec2, Vec3, Vec3Ext, det};
-use knorke_physics::{D3, JointHandle, Shape3, ShapeOps};
+use knorke_physics::{BodyKind, D3, JointHandle, Shape3, ShapeOps};
 
-use super::{Body, Play, phys, seen, seen_turn};
+use super::{Body, LIGHT, OTHERS, Play, phys, seen, seen_turn};
 
 /// What the figure holds.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -34,6 +34,8 @@ const UP: u32 = DOWN + 40;
 const TURNS: u32 = DOWN + 26;
 /// How far before its feet a thing is that it can take, from its surface.
 const NEAR: f32 = 0.24;
+/// How far before its middle it lays its hands on what it walks against.
+const REACHES: f32 = 0.65;
 /// How far apart the hands are on a rod, half of it, and at which part of its length at most.
 const APART: [f32; 2] = [0.24, 0.8];
 /// Half the size of what one hand takes, and half the width two arms go around.
@@ -214,8 +216,38 @@ impl Play {
         let _ = self.world.set_velocity(held.body, linear, spin);
     }
 
-    /// Where its hands are on what it lifts or carries, left before right.
+    /// Where its palms are on what it holds, or on what it walks against, left before right.
     pub fn grips(&self) -> Option<[Option<Grip>; 2]> {
+        self.held_grips().or_else(|| self.pushes())
+    }
+
+    /// The hands on a wall, a door or a case it walks against.
+    fn pushes(&self) -> Option<[Option<Grip>; 2]> {
+        if !self.state.pushes || self.holds().is_some() {
+            return None;
+        }
+        let (up, ahead) = (Vec3::new(0.0, 1.0, 0.0), self.ahead());
+        let left = up.cross(ahead);
+        let hands = [1.0, -1.0].map(|side| {
+            [1.25, 1.0, 0.75].into_iter().find_map(|high| {
+                let from = self.figure.pos + up * high + left * (side * 0.2);
+                let hit = (self.world).raycast(phys(from), phys(ahead), REACHES, &OTHERS)?;
+                let body = self.world.body(hit.body)?;
+                let out = seen(hit.normal);
+                let firm = body.kind() != BodyKind::Dynamic || body.mass() > LIGHT;
+                (firm && out.dot(ahead) < -0.6).then(|| Grip {
+                    at: seen(hit.point),
+                    out,
+                    fingers: across(up + left * (0.2 * side), out).normalized(),
+                    curl: 0.1,
+                })
+            })
+        });
+        (hands != [None; 2]).then_some(hands)
+    }
+
+    /// Where its hands are on what it lifts or carries, left before right.
+    fn held_grips(&self) -> Option<[Option<Grip>; 2]> {
         let held = self.state.held.filter(Held::taken)?;
         let b = self.world.body(held.body)?;
         let thing = Thing::of(b.shape(), seen(b.position()), seen_turn(b.rotation()));
