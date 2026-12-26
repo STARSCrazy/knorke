@@ -94,6 +94,8 @@ pub struct Led {
     pub mood: Option<Mood>,
     /// It falls by itself; needs [`Model::limbs`].
     pub limp: Option<Limp>,
+    /// How far it leans back against what it carries, in radians.
+    pub leans: f32,
     /// What has hit it since the last picture.
     pub blow: Option<Blow>,
     /// How much air it has left, 0 to 1.
@@ -145,14 +147,24 @@ pub struct Steer {
     /// What each hand has hold of, left before right: a [`Goal::Thing`] in the world. Counts more
     /// than [`Steer::holds`].
     pub grips: Option<[Option<Goal>; 2]>,
+    /// What it carries, in kilograms times how far before its feet, and how far it leans back for
+    /// that.
+    pub load: f32,
+    leans: f32,
     /// How far its hands are there, 0 to 1, and where they were last.
     grip: (f32, [Option<Goal>; 2]),
     /// Which spot of its body each hand shall touch, left before right.
     pub touches: [Option<Spot>; 2],
+    /// It strokes where it touches, if the spot has room for that.
+    pub strokes: bool,
+    /// How long it has.
+    stroked: f32,
+    /// It goes through the [`EXERCISES`](spots::EXERCISES), and how many seconds into that it is.
+    pub exercises: Option<f32>,
     /// Which one it is at or on its way to or from, and how far that is, 0 to 1.
     touching: [Option<(Spot, f32)>; 2],
     /// Where the spots are.
-    spots: Vec<Goal>,
+    spots: Vec<[Vec<Goal>; 2]>,
     /// What is below its feet, and where these were.
     footing: Option<[Footing; 2]>,
     soles: Option<[[Vec3; 2]; 2]>,
@@ -227,6 +239,9 @@ impl Steer {
             gestures: lengths,
             own,
             touches: [None; 2],
+            strokes: false,
+            stroked: 0.0,
+            exercises: None,
             touching: [None; 2],
             spots: spots::spots(figure, &skeleton),
             stood: 0.0,
@@ -250,6 +265,8 @@ impl Steer {
             lies: None,
             lay: None,
             grips: None,
+            load: 0.0,
+            leans: 0.0,
             grip: (0.0, [None; 2]),
             footing: None,
             soles: None,
@@ -335,7 +352,11 @@ impl Steer {
             return self.own[0];
         }
         let touches = self.touches != [None; 2];
-        let busy = self.gesture.is_some() || self.holds.is_some() || self.flipped > 0.0 || touches;
+        let busy = self.gesture.is_some()
+            || self.exercises.is_some()
+            || self.holds.is_some()
+            || self.flipped > 0.0
+            || touches;
         self.stood = if busy { 0.0 } else { self.stood + seconds };
         if self.stood < PATIENCE {
             return None;
@@ -472,6 +493,9 @@ impl Steer {
             .map(|(number, since)| (number, since + seconds))
             .filter(|&(number, since)| since < self.gestures[number]);
         let clip = (self.gesture).map_or(i, |(number, _)| Motion::ALL.len() + number);
+        // so that both together are over the feet
+        let leans = leans(self.load);
+        self.leans += (leans - self.leans) * (1.0 - det::exp(-5.0 * seconds));
         self.struck.1 += seconds;
         let struck = b.hits != self.struck.0 && b.hits != 0;
         if struck {
@@ -499,6 +523,7 @@ impl Steer {
                 hold,
                 awake: true,
             }),
+            leans: if self.leans > 1e-3 { self.leans } else { 0.0 },
             blow: struck.then_some(Blow {
                 push: b.hit.push,
                 at: b.hit.at,
@@ -613,11 +638,13 @@ impl Steer {
                         out,
                         fingers,
                         curl,
+                        squats,
                     } => Goal::Thing {
                         at: own(at),
                         out: turn(out),
                         fingers: turn(fingers),
                         curl,
+                        squats,
                     },
                     goal => goal,
                 })
@@ -628,6 +655,7 @@ impl Steer {
             let side = Vec3::new(det::min(wide, 0.34) + 0.02, 0.0, 0.0);
             self.grip.1 = [at + side, at - side].map(|at| Some(Goal::Wrist(at)));
         }
+        self.exercise(seconds);
         let steady = self.steady(f, seconds);
         // down to a thing on the floor takes longer than to a tool
         let by = match (grips, holds) {
@@ -661,22 +689,51 @@ impl Steer {
         Some([hand(left), right])
     }
 
-    /// Where that spot is on this figure; needs [`Model::limbs`].
-    pub fn spot(&self, spot: Spot) -> Option<Goal> {
+    /// Where that spot is on this figure for that hand, 0 left, 1 right; needs [`Model::limbs`].
+    pub fn spot(&self, spot: Spot, hand: usize) -> Option<Goal> {
         let number = Spot::ALL.iter().position(|s| *s == spot)?;
-        self.spots.get(number).copied()
+        let (first, strokes) = self.spots.get(number)?[hand].split_first()?;
+        if strokes.is_empty() || self.stroked <= 0.0 {
+            return Some(*first);
+        }
+        // slowly out of the middle at first
+        let near = smooth(self.stroked / 0.8);
+        let at = self.stroked / STROKES * strokes.len() as f32;
+        let k = at as usize;
+        let [a, b] = [k, k + 1].map(|k| strokes[k % strokes.len()]);
+        Some(mixed(*first, mixed(a, b, at - k as f32), near))
+    }
+
+    /// On with the exercises.
+    fn exercise(&mut self, seconds: f32) {
+        let Some(since) = self.exercises else {
+            return;
+        };
+        let mut left = since;
+        let now = spots::EXERCISES.iter().find(|e| {
+            left -= LASTS[usize::from(e.strokes)];
+            left < 0.0
+        });
+        self.exercises = now.map(|_| since + seconds);
+        (self.touches, self.strokes) = now.map_or(([None; 2], false), |e| (e.touches, e.strokes));
     }
 
     /// Each hand on its way to the spot it shall touch, or back; at once back if it is not `free`.
     fn touch(&mut self, f: &Stroller, free: bool, seconds: f32) -> Option<[(Goal, f32); 2]> {
         let able = free && f.act() == Act::Stand && self.gesture.is_none() && self.flipped == 0.0;
+        let there = self.touching.iter().flatten().all(|(_, part)| *part >= 1.0);
+        self.stroked = match self.strokes {
+            true if there => self.stroked + seconds,
+            true => self.stroked,
+            false => 0.0,
+        };
         let hands = [0, 1].map(|i| {
             let wants = self.touches[i].filter(|_| able);
             let (spot, part) = self.touching[i].or(wants.map(|spot| (spot, 0.0)))?;
             let by = if wants == Some(spot) { 1.0 } else { -1.2 } * seconds / TOUCHES;
             let part = (part + by).clamp(0.0, 1.0);
             self.touching[i] = (part > 0.0).then_some((spot, part));
-            Some((self.spot(spot)?, smooth(part)))
+            Some((self.spot(spot, i)?, smooth(part)))
         });
         let none = (Goal::Wrist(Vec3::default()), 0.0);
         (hands != [None; 2]).then(|| hands.map(|h| h.unwrap_or(none)))
@@ -693,6 +750,41 @@ fn smooth(t: f32) -> f32 {
 const GATHERS: f32 = GATHER as f32 / TICKS_PER_SECOND as f32;
 /// Seconds a hand takes to a spot of the body.
 const TOUCHES: f32 = 0.7;
+/// How far one leans back for a `load` in kilograms times how far before the feet it is, in
+/// radians: a trunk of 40 kilograms has its middle 0.3 above the hips. The other half the hips and
+/// ankles do, which does not show.
+pub fn leans(load: f32) -> f32 {
+    det::min(0.5 * load / (40.0 * 0.3), 0.3)
+}
+
+/// Seconds one stroke takes, there and back.
+const STROKES: f32 = 2.4;
+/// Seconds an exercise takes, one with a stroke too.
+const LASTS: [f32; 2] = [1.8, 6.0];
+
+/// The place between two on the same joint.
+fn mixed(a: Goal, b: Goal, t: f32) -> Goal {
+    let (
+        Goal::Body {
+            joint,
+            at,
+            out,
+            with,
+        },
+        Goal::Body {
+            at: to, out: turns, ..
+        },
+    ) = (a, b)
+    else {
+        return b;
+    };
+    Goal::Body {
+        joint,
+        at: at + (to - at) * t,
+        out: (out + (turns - out) * t).normalized(),
+        with,
+    }
+}
 /// Seconds in which the posture of a stagger goes over into the next.
 const LETS_GO: f32 = 0.2;
 

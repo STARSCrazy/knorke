@@ -506,6 +506,9 @@ impl Builder {
         }
         let half = Vec3::new(0.25, 0.25, 0.25);
         self.case(Look::Wood, Vec3::new(-2.0, 0.25, 15.0), half, 10.0);
+        // one that costs an effort
+        let half = Vec3::new(0.22, 0.2, 0.2);
+        self.case(Look::Metal, Vec3::new(-3.1, 0.2, 14.2), half, 30.0);
         // too heavy to lift, not to drag
         let half = Vec3::new(0.45, 0.45, 0.45);
         self.case(Look::Metal, Vec3::new(-4.0, 0.45, 16.0), half, 75.0);

@@ -647,6 +647,7 @@ fn play_film<'d>(
                 w.sprayed = c.is_ascii_lowercase();
             }
             Some('h') => steer.flips = !steer.flips,
+            Some('y') => steer.exercises = Some(0.0),
             Some('t') => {
                 steer.touches = [None; 2];
                 if let Some(&spot) = Spot::ALL.get(touched) {

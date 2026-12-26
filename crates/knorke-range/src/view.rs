@@ -599,12 +599,14 @@ impl From<Grip> for Goal {
             out,
             fingers,
             curl,
+            squats,
         } = grip;
         Self::Thing {
             at,
             out,
             fingers,
             curl,
+            squats,
         }
     }
 }
@@ -1461,6 +1463,7 @@ impl<'d> View<'d> {
                 footing: led.and_then(|l| l.footing),
                 reach: led.and_then(|l| l.reach),
                 limp: led.and_then(|l| l.limp),
+                leans: led.map_or(0.0, |l| l.leans),
                 blow: led.and_then(|l| l.blow),
                 interests: &self.interests,
             };

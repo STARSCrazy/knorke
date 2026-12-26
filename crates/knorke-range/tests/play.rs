@@ -147,7 +147,7 @@ fn it_carries_a_case_and_throws_it() {
     let hold = Wish { hold: true, ..NONE };
     t.run(1, hold);
     // up to it, down to it and up again
-    t.run(100, NONE);
+    t.run(140, NONE);
     let (at, _) = t.sim.holds().expect("in its hands");
     println!("held at {at:?}");
     assert!(at.y > 0.85, "{at:?}");
@@ -173,7 +173,8 @@ fn it_carries_a_case_and_throws_it() {
 fn heavy_things_are_dragged_not_lifted() {
     let mut t = Try::at(Vec3::new(-4.0, 0.0, 17.1), 0.0);
     t.run(1, Wish { hold: true, ..NONE });
-    t.run(30, NONE);
+    // up to it, and tries in vain
+    t.run(200, NONE);
     let (at, _) = t.sim.holds().expect("held");
     assert!(at.y < 0.6, "{at:?}");
     t.run(120, go(0.0, 1.0));
@@ -321,7 +322,7 @@ fn cold_ice_stays_and_warm_ice_melts() {
     // one of them carried off into the warmth
     let mut t = Try::at(Vec3::new(14.0, 0.0, -2.9), 0.0);
     t.run(1, Wish { hold: true, ..NONE });
-    t.run(30, NONE);
+    t.run(100, NONE);
     assert!(t.sim.holds().is_some());
     t.run(300, go(0.0, 1.0));
     t.run(1500, NONE);

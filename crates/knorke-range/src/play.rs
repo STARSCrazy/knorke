@@ -1021,11 +1021,13 @@ impl Play {
         }
         // what is too heavy to lift is dragged, facing it
         let drags = (held.and_then(|h| self.world.body(h)))
-            .filter(|b| b.mass() * among.gravity() > PULL)
+            .filter(|b| b.mass() * among.gravity() >= PULL)
             .map(|b| seen(b.position()) - f.pos);
         if drags.is_some() {
             walk.go *= 0.5;
             (walk.run, walk.jump) = (false, false);
+        } else if let Some(held) = &self.state.held {
+            held.slows(&mut walk);
         }
         let look = heading(f.yaw);
         let goes = walk.go.length() > 0.1;
@@ -1785,7 +1787,7 @@ pub struct Shown<'a> {
 
 impl knorke_types::Snapshot for State {
     const ID: &'static str = "knorke.range.play";
-    const VERSION: u16 = 8;
+    const VERSION: u16 = 9;
 
     fn save(&self, w: &mut Writer<'_>) {
         w.put(self);

@@ -112,6 +112,7 @@ pub struct Poser {
     pub(super) body: Tumble,
     pub(super) was: Vec<Xform>,
     pub(super) joints: Vec<Xform>,
+    pub(super) tips: Vec<Xform>,
 }
 
 /// The joint between two bones of these lengths that go from `a` towards `c`, on the side of

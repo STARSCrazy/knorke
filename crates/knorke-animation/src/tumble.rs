@@ -28,7 +28,7 @@ use crate::{Skeleton, Xform};
 mod hands;
 mod stance;
 
-pub use hands::Goal;
+pub use hands::{Goal, Touch};
 pub use stance::{Poser, Stance};
 
 /// Longest step in seconds.

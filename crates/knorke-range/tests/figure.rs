@@ -64,6 +64,7 @@ impl Seen {
         steer.holds = play.holds();
         steer.grips = play.grips().map(|both| both.map(|g| g.map(Goal::from)));
         steer.slips = play.slips();
+        steer.load = play.load();
         steer.lies = self.actor.lies(f);
         if self.treads {
             steer.tread(f, self.figure.soles(), &|at| play.ground(at));
@@ -95,6 +96,7 @@ impl Seen {
             footing: led.footing,
             reach: led.reach,
             limp: led.limp,
+            leans: led.leans,
             blow: led.blow,
             interests: &[],
         };
@@ -184,13 +186,22 @@ fn its_hands_get_to_every_spot_of_the_body() {
         };
         let Some(Goal::Body {
             joint, at: place, ..
-        }) = s.steer.spot(spot)
+        }) = s.steer.spot(spot, hand)
         else {
             panic!("{spot:?} is nowhere");
         };
         let [wrist, fingers] =
             [s.limbs.arms[hand][2], s.limbs.fingers[hand]].map(|joint| at(joint, Vec3::default()));
-        let off = (wrist + (fingers - wrist) * 0.6 - at(joint, place)).length();
+        let place = at(joint, place);
+        let off = if spot == Spot::Nose {
+            let hand = s.limbs.arms[hand][2];
+            let ends =
+                (hand + 1..hand + 25).filter(|&j| usize::from(j) < s.skeleton.joints().len());
+            let far = ends.map(|j| (at(j, Vec3::default()) - place).length());
+            far.fold(1.0, det::min)
+        } else {
+            (wrist + (fingers - wrist) * 0.6 - place).length()
+        };
         let low = head - s.figure.head().unwrap().y;
         println!("{spot:?}: {off:.3} off, head {low:.2} lower");
         assert!(off < 0.05, "{spot:?}: the palm is {off} off");
@@ -416,4 +427,102 @@ fn a_nudge_makes_it_throw_out_its_arms() {
     }
     println!("hands apart, before and after: {widest:.2?}");
     assert!(widest[1] > widest[0] + 0.2);
+}
+
+/// Takes the case before it: the ticks until that is up, and how far the trunk leans back then, in
+/// radians.
+fn lifts(at: Vec3) -> (u32, f32) {
+    let mut s = Seen::at(at);
+    let lean = |s: &Seen| {
+        let [low, high] = [s.limbs.pelvis, s.limbs.neck].map(|j| {
+            let rest = s.skeleton.rest(j).translation;
+            s.figure.palette()[usize::from(j)].apply(rest)
+        });
+        det::atan2(high.z - low.z, high.y - low.y)
+    };
+    for _ in 0..60 {
+        s.step(Wish::default());
+    }
+    let upright = lean(&s);
+    s.step(Wish {
+        hold: true,
+        ..Wish::default()
+    });
+    let mut ticks = 0;
+    while s.play.holds().is_none_or(|(at, _)| at.y < 1.1) {
+        s.step(Wish::default());
+        ticks += 1;
+        assert!(ticks < 400, "it does not get up");
+    }
+    for _ in 0..90 {
+        s.step(Wish::default());
+    }
+    let off = off_the_grip(&s);
+    assert!(off < 0.03, "the palms are {off} off");
+    let [left, right] = s.play.grips().unwrap().map(Option::unwrap);
+    let (middle, _) = s.play.holds().unwrap();
+    // from below, and near the body
+    assert!(left.out.y < -0.5 && right.out.y < -0.5);
+    assert!(left.at.y < middle.y - 0.15);
+    assert!((middle - s.play.figure.pos).z.abs() < 0.5);
+    (ticks, lean(&s) - upright)
+}
+
+#[test]
+fn it_lifts_a_heavy_case_slowly_and_leans_back_with_it() {
+    let light = lifts(Vec3::new(-2.0, 0.0, 16.0));
+    let heavy = lifts(Vec3::new(-3.1, 0.0, 15.2));
+    println!("light {light:?}, heavy {heavy:?}");
+    assert!(heavy.0 > light.0 + 30);
+    // upright with the light one
+    assert!(light.1.abs() < 0.03 && heavy.1 > 0.15);
+}
+
+#[test]
+fn what_is_too_heavy_stays_down_and_it_gets_up_again() {
+    let mut s = Seen::at(Vec3::new(-4.0, 0.0, 17.2));
+    s.step(Wish::default());
+    let head = s.figure.head().unwrap().y;
+    s.step(Wish {
+        hold: true,
+        ..Wish::default()
+    });
+    let mut low = head;
+    for _ in 0..300 {
+        s.step(Wish::default());
+        low = det::min(low, s.figure.head().unwrap().y);
+        assert!(s.play.holds().is_none_or(|(at, _)| at.y < 0.5));
+    }
+    let end = s.figure.head().unwrap().y;
+    println!("head {head}, {low} while it tries, {end} after that");
+    assert!(low < head - 0.4 && end > head - 0.25);
+}
+
+#[test]
+fn an_arm_across_the_body_goes_before_it_and_the_shoulder_comes_along() {
+    let mut s = Seen::at(Vec3::new(0.0, 0.0, 16.0));
+    let at = |s: &Seen, joint: u16| {
+        let rest = s.skeleton.rest(joint).translation;
+        s.figure.palette()[usize::from(joint)].apply(rest)
+    };
+    for hand in [0, 1] {
+        for spot in [Spot::Flank(1 - hand), Spot::Shoulder(1 - hand)] {
+            s.steer.touches = [None; 2];
+            for _ in 0..50 {
+                s.step(Wish::default());
+            }
+            let arm = s.limbs.arms[hand];
+            let was = at(&s, arm[0]);
+            s.steer.touches[hand] = Some(spot);
+            for _ in 0..50 {
+                s.step(Wish::default());
+            }
+            let [shoulder, elbow] = [arm[0], arm[1]].map(|j| at(&s, j));
+            // it looks along -z
+            let ahead = shoulder.z - elbow.z;
+            let moved = (shoulder - was).length();
+            println!("{spot:?}: elbow {ahead:.2} ahead, shoulder moved {moved:.3}");
+            assert!(ahead > 0.03 && moved > 0.01);
+        }
+    }
 }

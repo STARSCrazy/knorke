@@ -44,7 +44,7 @@ pub use retarget::{Aim, Pair, pace, retarget};
 pub use soft::{Soft, Wobble};
 pub use swing::{Around, Ball, Block, Capsule, Chain, Flood, Swing};
 pub use tread::{Footing, Tread};
-pub use tumble::{Goal, Limbs, Limp, Poser, Stance, Tumble};
+pub use tumble::{Goal, Limbs, Limp, Poser, Stance, Touch, Tumble};
 
 /// A rigid motion: rotate, then move.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

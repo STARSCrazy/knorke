@@ -216,6 +216,8 @@ pub struct Moment<'a> {
     pub reach: Option<[(Goal, f32); 2]>,
     /// It falls by itself.
     pub limp: Option<Limp>,
+    /// How far it leans back against what it carries, in radians.
+    pub leans: f32,
     /// What has just hit it; one that falls does not need it.
     pub blow: Option<Blow>,
     /// What it may look at.
@@ -658,6 +660,7 @@ impl Figure {
             footing,
             reach,
             limp,
+            leans,
             blow,
             interests,
         } = moment;
@@ -683,15 +686,19 @@ impl Figure {
             let (skeleton, pose) = (&self.skeleton, &mut self.pose);
             (actor.tread).step(limbs, skeleton, pose, place, seconds, footing);
         }
-        if let (Some(limbs), Some(hands)) = (&self.limbs, reach) {
-            let (skeleton, pose) = (&self.skeleton, &mut self.pose);
-            self.poser.reach(limbs, skeleton, pose, hands);
-        }
+        // before the hands: one may go to the face
         let mut eyes = [0.0; 2];
         if let Some(look) = &self.look {
             let interests = (mood != Mood::Dead && limp.is_none()).then_some(interests);
             let (skeleton, pose) = (&self.skeleton, &mut self.pose);
             eyes = (actor.gaze).step(look, skeleton, pose, place, interests, seconds);
+        }
+        if let Some(limbs) = self.limbs.as_ref().filter(|_| leans > 0.0) {
+            (self.poser).lean(limbs, &self.skeleton, &mut self.pose, leans);
+        }
+        if let (Some(limbs), Some(hands)) = (&self.limbs, reach) {
+            let (skeleton, pose) = (&self.skeleton, &mut self.pose);
+            self.poser.reach(limbs, skeleton, pose, hands);
         }
         actor.face.feel(mood);
         actor.face.step(seconds, eyes);

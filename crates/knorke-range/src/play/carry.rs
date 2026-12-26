@@ -1,6 +1,7 @@
 //! Picking something up and carrying it: up to it, down with the hands, up with it, and how it
 //! lies in them then. Any body will do; how the hands take it follows from its size.
 
+use knorke_figure::steer::leans;
 use knorke_figure::stroll::{self, RADIUS};
 use knorke_math::{Quat, Vec2, Vec3, Vec3Ext, det};
 use knorke_physics::{BodyKind, D3, JointHandle, Shape3, ShapeOps};
@@ -18,22 +19,34 @@ pub(super) struct Held {
     high: f32,
     /// How far this is, in ticks: up to it, down to it, up with it.
     since: u32,
+    /// When it is up, or given up as too heavy.
+    up: u32,
+    /// How hard that is: its weight as part of what the figure can lift.
+    hard: f32,
     /// Where it was before it was lifted.
     from: Vec3,
     /// How it lies in the hands, seen from the figure.
     turn: Quat,
 }
 
-knorke_types::by_fields! { Held { joint, body, wide, high, since, from, turn } }
+knorke_types::by_fields! { Held { joint, body, wide, high, since, up, hard, from, turn } }
 
 /// Until when it goes up to the thing, at most; then its hands go there; then they lift it.
 const COMES: u32 = 100;
 const DOWN: u32 = COMES + 38;
-const UP: u32 = DOWN + 40;
-/// From when on it turns: near the floor the ends of a pole would catch on something.
-const TURNS: u32 = DOWN + 26;
+/// How long that takes, how much longer with all one can lift, and how long one tries in vain.
+const LIFTS: [u32; 2] = [40, 110];
+const TRIES: u32 = 60;
+/// From when on it turns, as part of the lift: near the floor the ends of a pole would catch on
+/// something.
+const TURNS: f32 = 0.65;
+/// From which part of what one can lift on it is set on the thighs on its way, and from which
+/// always.
+const RESTS: [f32; 2] = [0.2, 0.5];
 /// How far before its feet a thing is that it can take, from its surface.
 const NEAR: f32 = 0.24;
+/// The same for a case or a ball: one squats right before it.
+const UPTO: f32 = 0.04;
 /// How far before its middle it lays its hands on what it walks against.
 const REACHES: f32 = 0.65;
 /// How far apart the hands are on a rod, half of it, and at which part of its length at most.
@@ -41,6 +54,16 @@ const APART: [f32; 2] = [0.24, 0.8];
 /// Half the size of what one hand takes, and half the width two arms go around.
 const SMALL: f32 = 0.11;
 const BROAD: f32 = 0.34;
+/// How far before the middle of the figure the near side of what it carries is.
+const CLOSE: f32 = 0.13;
+/// How high the lower edge of a case is then.
+const LOWEST: f32 = 1.04;
+/// How high the hips are, about which the trunk leans back.
+const HIPS: f32 = 0.95;
+/// What stands for the width of a rod.
+const ROD: f32 = 0.02;
+/// How far below its middle a ball is held, as part of its size.
+const BELOW: f32 = 0.4;
 
 /// Where a palm lies on a thing, in the world.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -53,6 +76,8 @@ pub struct Grip {
     pub fingers: Vec3,
     /// How far they close, 0 to 1.
     pub curl: f32,
+    /// Whether one squats for it.
+    pub squats: bool,
 }
 
 /// Half the size of a thing along its own axes, and those: x to the left as built, y up.
@@ -81,11 +106,25 @@ impl Thing {
         (self.half[long] > 1.5 * thick && thick < 0.16).then_some(long)
     }
 
+    /// The one of its axes that points up most.
+    fn upright(&self) -> Vec3 {
+        let axes = self.axes.map(|a| if a.y < 0.0 { a * -1.0 } else { a });
+        let [a, b, c] = axes;
+        let best = if a.y > b.y { a } else { b };
+        if c.y > best.y { c } else { best }
+    }
+
     /// How far it goes that way from its middle.
     fn far(&self, way: Vec3) -> f32 {
         let all = self.axes.iter().zip(self.half);
         all.map(|(axis, half)| (axis.dot(way) * half).abs()).sum()
     }
+}
+
+/// From 0 to 1 while `t` does that, gently at both ends.
+fn smooth(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 /// The shortest turn that brings `a` to `b`.
@@ -110,7 +149,7 @@ impl Held {
         let b = play.world.body(body)?;
         let turn = seen_turn(b.rotation());
         let thing = Thing::of(b.shape(), seen(b.position()), turn);
-        let lifts = b.mass() * play.gravity() < super::PULL;
+        let hard = b.mass() * play.gravity() / super::PULL;
         let facing = play.facing();
         let own = facing.conjugate() * turn;
         let (up, left, ahead) = (
@@ -120,7 +159,7 @@ impl Held {
         );
         let axes = thing.axes.map(|a| turn.inv_rotate(a));
         let (turn, wide, high) = if let Some(rod) = thing.rod() {
-            (aligned(own, &axes[rod..=rod], left), 0.02, 0.98)
+            (aligned(own, &axes[rod..=rod], left), ROD, 0.98)
         } else {
             let turn = aligned(aligned(own, &axes, up), &axes, up);
             let turn = aligned(turn, &axes, ahead);
@@ -128,14 +167,27 @@ impl Held {
                 axes: axes.map(|a| turn.rotate(a)),
                 ..thing
             };
-            (turn, det::min(lies.far(ahead), 0.6), 1.12)
+            // its lower edge where the arms get to it without a bend
+            let high = (LOWEST + lies.far(up)).clamp(1.02, 1.24);
+            let wide = det::min(lies.far(ahead), 0.6);
+            // as far back as the trunk it lies against
+            let back = leans(b.mass() * (CLOSE + wide));
+            let wide = wide - back * (high - HIPS);
+            (Quat::from_axis_angle(left, -back) * turn, wide, high)
         };
         let held = Self {
             joint,
             body,
             wide,
             high,
-            since: if lifts { 0 } else { UP },
+            since: 0,
+            up: DOWN
+                + if hard < 1.0 {
+                    LIFTS[0] + (LIFTS[1] as f32 * hard) as u32
+                } else {
+                    TRIES
+                },
+            hard,
             from: seen(b.position()),
             turn,
         };
@@ -144,10 +196,42 @@ impl Held {
 
     /// Where its middle shall be with the figure there.
     pub(super) fn place(&self, feet: Vec3, ahead: Vec3) -> Vec3 {
-        let hold = feet + ahead * (RADIUS + 0.12 + self.wide) + Vec3::new(0.0, self.high, 0.0);
-        let part = self.since.saturating_sub(DOWN) as f32 / (UP - DOWN) as f32;
-        let part = det::min(part, 1.0);
-        self.from + (hold - self.from) * (part * part * (3.0 - 2.0 * part))
+        // against the body, a rod before it
+        let near = if self.wide > ROD {
+            CLOSE
+        } else {
+            RADIUS + 0.12
+        };
+        let hold = feet + ahead * (near + self.wide) + Vec3::new(0.0, self.high, 0.0);
+        if self.hard >= 1.0 && self.since < self.up {
+            // it pulls, and that is all
+            return self.from + Vec3::new(0.0, 0.3, 0.0);
+        }
+        let part = |from: f32, to: f32| smooth((self.lifted() - from) / (to - from));
+        // something light goes up at once; what is heavy goes to the thighs, stays there until the
+        // knees have given a little, and is pushed up to the chest from there
+        let push = 0.5 * part(0.0, 0.45) - 0.07 * part(0.5, 0.64) + 0.57 * part(0.64, 0.95);
+        let rests = smooth((self.hard - RESTS[0]) / (RESTS[1] - RESTS[0]));
+        let once = part(0.0, 1.0);
+        let up = once + (push - once) * rests;
+        // up first and then to the body, which still leans over it
+        let near = part(1.0 / 3.0, 1.0);
+        let by = hold - self.from;
+        self.from + Vec3::new(by.x * near, by.y * up, by.z * near)
+    }
+
+    /// How much of the way up is done, 0 to 1.
+    fn lifted(&self) -> f32 {
+        let part = self.since.saturating_sub(DOWN) as f32 / (self.up - DOWN) as f32;
+        det::min(part, 1.0)
+    }
+
+    /// Slower the heavier it is, and with half of what one can lift no more running or jumping.
+    pub(super) fn slows(&self, walk: &mut stroll::Wish) {
+        walk.go *= 1.0 - 0.5 * self.hard;
+        if self.hard > 0.5 {
+            (walk.run, walk.jump) = (false, false);
+        }
     }
 
     /// Whether the hands are on it.
@@ -161,6 +245,73 @@ impl Play {
         Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), self.figure.yaw)
     }
 
+    /// What it carries or tries to lift, in kilograms times how far that is before its feet.
+    pub fn load(&self) -> f32 {
+        let held = self.state.held.filter(|h| h.since > DOWN);
+        let held = held.filter(|h| h.hard < 1.0 || h.since < h.up);
+        let load = held.and_then(|h| {
+            let body = self.world.body(h.body)?;
+            let far = (seen(body.position()) - self.figure.pos).dot(self.ahead());
+            Some(body.mass() / det::max(h.hard, 1.0) * det::max(far, 0.0))
+        });
+        load.unwrap_or(0.0)
+    }
+
+    /// A hand on a case: on the floor it takes hold of the lower edge at the `side`, and then
+    /// its fingers go under it and carry it.
+    fn below(&self, held: &Held, thing: &Thing, side: f32, wide: f32) -> Option<Grip> {
+        // it may lie back against the trunk
+        let up = thing.upright();
+        let ahead = across(self.ahead(), up);
+        let left = up.cross(ahead) * side;
+        // as soon as there is room
+        let t = if held.hard < 1.0 {
+            smooth(held.since.saturating_sub(DOWN + 3) as f32 / 16.0)
+        } else {
+            0.0
+        };
+        let deep = thing.far(ahead);
+        let near = ahead * (det::min(0.6 * deep, 0.04) - deep);
+        let edge = thing.at - up * thing.far(up) + near;
+        let broad = wide > BROAD;
+        // one too broad to go around is taken by its near edge
+        let (on, out, fingers, under, along) = if broad {
+            let edge = edge - near - ahead * deep + left * (0.8 * BROAD);
+            (
+                edge + up * 0.07,
+                ahead * -1.0,
+                up * -1.0,
+                edge + ahead * 0.06,
+                ahead,
+            )
+        } else {
+            let edge = edge + left * wide;
+            (
+                edge + up * 0.12,
+                left,
+                ahead * 0.5 - up,
+                edge,
+                ahead * 0.5 - left - up * 0.2,
+            )
+        };
+        let mix = |a: Vec3, b: Vec3| (a + (b - a) * t).normalized();
+        let out = mix(
+            out,
+            if broad {
+                up * -1.0
+            } else {
+                left * 0.6 - up * 0.8
+            },
+        );
+        Some(Grip {
+            at: on + (under - on) * t,
+            out,
+            fingers: across(mix(fingers, along), out).normalized(),
+            curl: 0.35,
+            squats: true,
+        })
+    }
+
     /// Goes up to what it wants to lift and stands still until it has it.
     pub(super) fn fetch(&mut self, walk: &mut stroll::Wish) {
         let ahead = self.ahead();
@@ -170,7 +321,7 @@ impl Play {
         let Some(b) = self.world.body(held.body) else {
             return;
         };
-        if held.since >= UP {
+        if held.since >= held.up {
             return;
         }
         let thing = Thing::of(b.shape(), seen(b.position()), seen_turn(b.rotation()));
@@ -182,13 +333,14 @@ impl Play {
         held.since += 1;
         if comes {
             held.from = thing.at;
-            let near = far.length() < RADIUS + NEAR + half;
+            let near = if thing.rod().is_some() { NEAR } else { UPTO };
+            let near = far.length() < RADIUS + near + half;
             if near && way.dot(ahead) > 0.95 {
                 held.since = COMES;
             }
             let go = if near { 0.05 } else { 0.7 };
             walk.go = Vec2::new(way.x, way.z) * go;
-        } else if held.since < UP - 12 {
+        } else if held.since < held.up - 12 {
             walk.go = Vec2::ZERO;
         }
         (walk.run, walk.duck, walk.jump, walk.face) = (false, false, false, Vec2::ZERO);
@@ -196,14 +348,14 @@ impl Play {
 
     /// Turns what it carries the way it shall lie in the hands.
     pub(super) fn turn_held(&mut self) {
-        let Some(held) = self.state.held.filter(|h| h.since > TURNS) else {
+        let Some(held) = self.state.held.filter(|h| h.lifted() > TURNS) else {
             return;
         };
         let want = self.facing() * held.turn;
         let Some(b) = self.world.body(held.body) else {
             return;
         };
-        if b.mass() * self.gravity() > super::PULL {
+        if held.hard >= 1.0 {
             return;
         }
         let off = want * seen_turn(b.rotation()).conjugate();
@@ -240,6 +392,7 @@ impl Play {
                     out,
                     fingers: across(up + left * (0.2 * side), out).normalized(),
                     curl: 0.1,
+                    squats: false,
                 })
             })
         });
@@ -253,6 +406,7 @@ impl Play {
         let thing = Thing::of(b.shape(), seen(b.position()), seen_turn(b.rotation()));
         let (up, ahead) = (Vec3::new(0.0, 1.0, 0.0), self.ahead());
         let left = up.cross(ahead);
+        let most = thing.half.iter().copied().fold(0.0, det::max);
         let grip = |at, out: Vec3, fingers: Vec3, curl| {
             let out = out.normalized();
             let fingers = (fingers - out * fingers.dot(out)).normalized();
@@ -261,6 +415,7 @@ impl Play {
                 out,
                 fingers,
                 curl,
+                squats: thing.rod().is_none() && most >= SMALL,
             })
         };
         if let Some(rod) = thing.rod() {
@@ -279,21 +434,33 @@ impl Play {
                 grip(at, out, ahead - up * 0.35, 0.9)
             }));
         }
-        let most = thing.half.iter().copied().fold(0.0, det::max);
         if most < SMALL {
             let out = left * -0.6 + up * 0.8;
             let at = thing.at + out.normalized() * thing.far(out.normalized());
             return Some([None, grip(at, out, ahead, 0.45)]);
         }
+        if matches!(b.shape(), Shape3::Sphere { .. }) {
+            // the whole hand around it, from the sides and below
+            return Some([1.0, -1.0].map(|side| {
+                let out = (left * side - up * BELOW - ahead * 0.45).normalized();
+                let at = thing.at + out * thing.half[0];
+                grip(at, out, ahead + up * 0.2 - left * (0.3 * side), 0.3)
+            }));
+        }
         let wide = thing.far(left);
+        if held.hard < 1.0 || held.since < held.up {
+            return Some([1.0, -1.0].map(|side| self.below(&held, &thing, side, wide)));
+        }
         Some([1.0, -1.0].map(|side| {
-            if wide <= BROAD {
-                let at = thing.at + left * (side * wide) - ahead * (0.2 * thing.far(ahead));
-                return grip(at, left * side, ahead - up * 0.5, 0.15);
-            }
-            // too broad to go around: at the near side
-            let at = thing.at - ahead * thing.far(ahead) + left * (side * 0.8 * BROAD);
-            grip(at, ahead * -1.0, up + left * (0.2 * side), 0.1)
+            // too heavy to lift: on its near upper edge
+            let edge = thing.at + up * thing.far(up) - ahead * (thing.far(ahead) - 0.06);
+            Some(Grip {
+                at: edge + left * (side * 0.8 * BROAD),
+                out: up,
+                fingers: ahead,
+                curl: 0.1,
+                squats: false,
+            })
         }))
     }
 }

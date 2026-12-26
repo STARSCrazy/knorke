@@ -124,6 +124,7 @@ pub(crate) fn show(
         det::max(play.sight(middle, back, most + 0.2) - 0.2, 0.1)
     };
     steer.slips = play.slips();
+    steer.load = play.load();
     steer.lies = view.lies(f);
     steer.tread(f, view.soles(), &|at| play.ground(at));
     let head = view.head(0);
@@ -144,6 +145,7 @@ pub(crate) fn in_hub(
     view.wind = steer::gust(ticks[1]);
     steer.beside = false;
     (steer.holds, steer.grips, steer.slips) = (None, None, 0.0);
+    steer.load = 0.0;
     steer.lies = view.lies(ticks[1]);
     let head = view.head(0);
     let sight = |_: Vec3, _: Vec3, most: f32| most;

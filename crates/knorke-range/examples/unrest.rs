@@ -140,6 +140,7 @@ fn watch(outfit: usize, rate: f32, script: &str) -> Result<(), String> {
             footing: led.footing,
             reach: led.reach,
             limp: led.limp,
+            leans: led.leans,
             blow: led.blow,
             interests: &[],
         };
