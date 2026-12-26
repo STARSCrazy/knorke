@@ -37,7 +37,9 @@
 use std::hash::{Hash, Hasher};
 
 mod ambient;
+mod draws;
 mod hair;
+mod items;
 mod lens;
 mod mirror;
 mod mist;
@@ -669,7 +671,7 @@ fn not_prepared(what: &str) -> Diagnostic {
 }
 
 /// The GPU copy of one grid: a buffer and a quad count per chunk.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct GpuGrid<'d> {
     chunks: GridChunks,
     buffers: Vec<Buffer<'d>>,
@@ -1275,31 +1277,7 @@ impl<'d> Renderer3d<'d> {
         frame: &Frame3d<'_>,
         target: TextureRef<'_>,
     ) -> Result<(), Diagnostic> {
-        self.target = None;
-        #[cfg(feature = "virtual-geometry")]
-        if let Some(p) = self.pyramid.as_mut() {
-            p.split = 0;
-        }
-        #[cfg(feature = "virtual-geometry")]
-        if let Some(o) = self.occlusion.as_mut() {
-            o.active = false;
-        }
-        self.draws.clear();
-        self.hair_draws.clear();
-        self.hair_casts.clear();
-        self.uploads.clear();
-        self.sprite_quads.clear();
-        self.particle_list.clear();
-        self.glass.clear();
-        self.shadow_draws.clear();
-        self.caster_quads.clear();
-        self.shadow_pending = None;
-        self.billboards.clear();
-        self.cube_jobs.clear();
-        self.cube_draws.clear();
-        self.cube_hairs.clear();
-        self.casters_pending = false;
-        self.stats = Stats3d::default();
+        self.begin_frame();
         let inspected;
         let frame = if frame.options.inspect.is_some() {
             inspected = Frame3d {
@@ -1371,26 +1349,7 @@ impl<'d> Renderer3d<'d> {
             flag(o.lod_dither),
             flag(o.face_lod),
         ];
-        let mut light = FrameLight::new(
-            &frame.scene.lights,
-            &self.view,
-            frame.time,
-            o.lighting,
-            o.light_levels,
-        );
-        light.set_soft(o.shadow_soft, o.point_shadow_soft);
-        if let Some(environment) = o.environment.filter(|_| o.lighting) {
-            light.set_environment(&environment);
-        }
-        if let Some(p) = o.probe.filter(|_| o.lighting)
-            && let Some(maps) = &self.probe
-            && let Some((at, size)) = maps.taken()
-        {
-            light.set_probe(&p, at, size);
-            if let Some((places, share)) = maps.lit(frame.time) {
-                light.set_places(places, probe::entries(size), share);
-            }
-        }
+        let mut light = self.frame_light(frame);
         self.prepare_mirror(o, &mut light, w, h)?;
         self.light = light.uniform;
         // with lighting the sky tint multiplies the background (and backdrops with BACKDROP_TINT)
@@ -1423,458 +1382,23 @@ impl<'d> Renderer3d<'d> {
         if casting {
             self.update_opacity(scene, frame.time);
         }
-        // the alpha of a see-through caster as the CPU's `stipple_alpha` (lighting is on while
-        // anything casts): alpha blended draws with some alpha, at most 1
-        let stipple = |alpha: f32| {
-            (o.shadow_stipple && alpha > 0.0).then_some(if alpha < 1.0 { alpha } else { 1.0 })
-        };
-        let mut heights = NO_HEIGHTS;
-        if self.pool.refresh(&scene.textures) {
-            self.texels
-                .write(bytemuck::cast_slice(self.pool.texels()))?;
-            self.infos.write(bytemuck::cast_slice(self.pool.infos()))?;
-            self.pool_pending = true;
-        }
+        let material_count = self.prepare_tables(scene, frame.time)?;
         light.set_surfaces(self.pool.surfaces());
-        if self.srgb.bytes == 0 {
-            let table: [f32; 256] =
-                std::array::from_fn(|c| Srgba8::new(c as u8, 0, 0, 255).to_linear().r);
-            self.srgb.write(bytemuck::cast_slice(&table))?;
-            self.srgb_pending = true;
-        }
-        materials(&scene.textures, frame.time, &mut self.material_table);
-        self.materials
-            .write(bytemuck::cast_slice(&self.material_table))?;
-        let material_count = f32::from_bits(self.material_table.len() as u32);
-
-        scene.backdrops.layers(
-            &scene.textures,
-            frame.time,
-            &frame.view,
-            &mut self.layers,
-            &mut self.layer_order,
-        );
-        back_layers(&self.layers, &mut self.back);
-        // a gradient needs the backdrop program, layers or not
-        if !self.back.is_empty() || o.look.sky.is_some() {
-            self.backdrop.write(bytemuck::cast_slice(&self.back))?;
-            let v = &self.view;
-            let count = f32::from_bits(self.back.len() as u32);
-            self.draws.push(Draw::Backdrop {
-                params: [v[1], v[2], v[3], v[4], background, [count, 0.0, 0.0, 0.0]],
-            });
-        }
-
-        self.grids.retain_live(|h| scene.grids.contains(h));
-        self.meshes.retain_live(|h| scene.meshes.contains(h));
-        if let Some(skins) = &mut self.skins {
-            skins.retain(scene);
-        }
-        if let Some(hair) = &mut self.hair {
-            hair.retain(scene);
-        }
+        self.prepare_backdrop(frame, background)?;
+        self.drop_stale(scene);
         #[cfg(feature = "virtual-geometry")]
         {
-            for h in self.active_streams.drain(..) {
-                if let Some(s) = self.streams.get_mut(h) {
-                    s.active = false;
-                }
-            }
-            self.streams.retain_live(|h| scene.meshes.contains(h));
             self.selection_view = Some(self.frozen.unwrap_or(frame.view));
         }
+        let heights = self.collect_items(items::Collect {
+            frame,
+            light: &light,
+            size: (w, h),
+            sun: shadow_sun,
+            casting,
+            material_count,
+        })?;
         let eye = frame.view.eye;
-        let limit = frame.options.draw_distance;
-        // the CPU's frame budget counts every particle handed to drawing, drawn or not
-        let mut particle_count = 0usize;
-        let params = |farthest: f32, first: usize| -> GridParams {
-            let f = f32::from_bits(first as u32);
-            [eye.x, eye.z, farthest, material_count, f, 0.0, 0.0, 0.0]
-        };
-        for item in frame.list.items() {
-            match *item {
-                DrawItem::Grid(handle) => {
-                    let Some(grid) = scene.grids.get(handle) else {
-                        continue;
-                    };
-                    if !grid.mesh().is_current(&grid.map) {
-                        return Err(Diagnostic::error(
-                            RENDER3D_STALE_GRID,
-                            "a grid changed after Scene3d::prepare",
-                        ));
-                    }
-                    if self.grids.get(handle).is_none() {
-                        self.grids.insert(
-                            handle,
-                            GpuGrid {
-                                chunks: GridChunks::new(),
-                                buffers: Vec::new(),
-                                quads: Vec::new(),
-                                glass: Vec::new(),
-                                shadow_buffers: Vec::new(),
-                                shadow_quads: Vec::new(),
-                                shadow_built: None,
-                                heights: Vec::new(),
-                                shadow_heights: Vec::new(),
-                            },
-                        );
-                    }
-                    let written = self.write_grid(handle, grid).and_then(|()| {
-                        if casting {
-                            self.write_shadow_quads(handle, grid)
-                        } else {
-                            Ok(())
-                        }
-                    });
-                    if let Err(e) = written {
-                        // its chunks count as written: start over next frame
-                        self.grids.remove(handle);
-                        return Err(e);
-                    }
-                    let farthest = if limit > 0.0 {
-                        limit + grid.map.cell_size
-                    } else {
-                        f32::INFINITY
-                    };
-                    let g = self
-                        .grids
-                        .get(handle)
-                        .ok_or_else(|| not_prepared("a grid"))?;
-                    for (chunk, &quads) in g.quads.iter().enumerate() {
-                        if quads > 0 {
-                            self.draws.push(Draw::Grid {
-                                grid: handle,
-                                chunk: chunk as u32,
-                                vertices: quads * 6,
-                                params: params(farthest, 0),
-                            });
-                        }
-                    }
-                    if casting {
-                        // the CPU grid loop records the casters of the columns it draws and of
-                        // those within the shadow box; the shadow-only quads of the latter only
-                        let s = grid.map.cell_size;
-                        let near_sun = o.shadow_half + s;
-                        let cast = if limit > 0.0 {
-                            farthest.max(near_sun)
-                        } else {
-                            f32::INFINITY
-                        };
-                        let chunks = g.quads.iter().zip(&g.shadow_quads).enumerate();
-                        for (chunk, (&quads, &shadow_quads)) in chunks {
-                            for (shadow_only, n, farthest) in
-                                [(false, quads, cast), (true, shadow_quads, near_sun)]
-                            {
-                                if n > 0 {
-                                    self.shadow_draws.push(ShadowDraw::Chunk {
-                                        grid: handle,
-                                        chunk: chunk as u32,
-                                        shadow_only,
-                                        vertices: n * 6,
-                                        farthest,
-                                    });
-                                }
-                            }
-                            merge(&mut heights, g.heights[chunk]);
-                            merge(&mut heights, g.shadow_heights[chunk]);
-                        }
-                        // the CPU records every see-through quad of those columns, back faces
-                        // too, as a stippled caster
-                        for &(quad, alpha) in g.glass.iter().flatten() {
-                            let Some(alpha) = stipple(alpha) else {
-                                continue;
-                            };
-                            let cx = quad[5][2] - eye.x;
-                            let cz = quad[5][3] - eye.z;
-                            if (cx * cx + cz * cz).sqrt() > cast {
-                                continue;
-                            }
-                            let mut c = quad;
-                            c[5][0] = alpha;
-                            c[5][1] = f32::from_bits(c[5][1].to_bits() & !NO_CAST);
-                            quad_heights(&[c], &mut heights);
-                            self.caster_quads.push(c);
-                        }
-                    }
-                    for &(quad, alpha) in g.glass.iter().flatten() {
-                        // the draw distance as the grid shader (and the CPU grid loop) applies it
-                        let cx = quad[5][2] - eye.x;
-                        let cz = quad[5][3] - eye.z;
-                        if (cx * cx + cz * cz).sqrt() > farthest {
-                            continue;
-                        }
-                        let what = GlassKind::Quad {
-                            quad,
-                            cull: true,
-                            alpha,
-                            add: false,
-                        };
-                        push_glass(
-                            &mut self.glass,
-                            frame.view.to_view(quad_centre(&quad)).z,
-                            what,
-                        );
-                    }
-                }
-                DrawItem::Mesh(handle, d) => {
-                    if d.texture < 0 {
-                        continue;
-                    }
-                    let Some(mesh) = scene.meshes.get(handle) else {
-                        continue;
-                    };
-                    #[cfg(feature = "virtual-geometry")]
-                    if self
-                        .streams
-                        .get(handle)
-                        .is_some_and(|s| s.revision != mesh.revision())
-                    {
-                        self.streams.remove(handle);
-                    }
-                    // a posed mesh draws the triangles of its body
-                    let posed = mesh.pose().and_then(|pose| {
-                        let body = scene.meshes.get(pose.body())?;
-                        Some((pose, body, body.skin()?))
-                    });
-                    let body = posed.map_or(mesh, |(_, body, _)| body);
-                    let (tex, off) = scene.textures.resolve(d.texture, frame.time);
-                    if scene.textures.get(tex).is_none() || body.vertices().is_empty() {
-                        continue;
-                    }
-                    // The proxy can be much larger than the pool for repeated instances.
-                    // Only upload it when a non-virtual pass actually consumes it.
-                    #[cfg(feature = "virtual-geometry")]
-                    let needs_proxy = self.streams.get(handle).is_none()
-                        || blend_mode(d.blend).is_some()
-                        || (casting
-                            && d.cast
-                            && self
-                                .streams
-                                .get(handle)
-                                .is_some_and(|s| s.detail.shadow_texels.is_none()));
-                    #[cfg(not(feature = "virtual-geometry"))]
-                    let needs_proxy = true;
-                    if needs_proxy
-                        && self
-                            .meshes
-                            .get(handle)
-                            .is_none_or(|m| m.revision != mesh.revision())
-                    {
-                        match posed {
-                            Some((pose, body, skin)) => {
-                                self.write_pose(handle, mesh.revision(), pose, body, skin)?;
-                            }
-                            None => self.write_mesh(handle, mesh)?,
-                        }
-                    }
-                    let [du, dv] = off.unwrap_or([0.0, 0.0]);
-                    let vertices = body.vertices().len() as u32;
-                    let params = [du, dv, d.light, f32::from_bits(tex as u32)];
-                    let Some(add) = blend_mode(d.blend) else {
-                        #[cfg(feature = "virtual-geometry")]
-                        if let Some(stream) = self.streams.get_mut(handle)
-                            && !stream.active
-                        {
-                            self.active_streams.push(handle);
-                            stream.prepare(self.frozen.as_ref().unwrap_or(&frame.view))?;
-                        }
-                        let u = d.wet.under;
-                        // whole numbers this large are exact
-                        let under = u32::from(u.r) | u32::from(u.g) << 8 | u32::from(u.b) << 16;
-                        // the lining with 5 bits each, how much shows of both with 4
-                        let l = d.wet.lining;
-                        let bits = |v: u8, n: u32| u32::from(v) >> (8 - n);
-                        // `TakeMuch` of scene3d_strand.hlsli
-                        let s = d.wet.slime;
-                        let much = (255.0 * d.wet.much.clamp(0.0, 1.0)).round() as u32;
-                        let slime = bits(s.r, 5) << 8 | bits(s.g, 5) << 13 | bits(s.b, 5) << 18;
-                        let much = much | slime | u32::from(s.a > 0) << 23;
-                        let wet = (d.wet.to, much as f32);
-                        let lining = bits(l.r, 5) | bits(l.g, 5) << 5 | bits(l.b, 5) << 10;
-                        let lining = lining | bits(u.a, 4) << 15 | bits(l.a, 4) << 19;
-                        let under = [under as f32, lining as f32];
-                        self.draws.push(Draw::Mesh {
-                            mesh: handle,
-                            vertices,
-                            params: [du, dv, d.light, params[3], wet.0, wet.1, under[0], under[1]],
-                            cull: d.cull,
-                            smooth: body.vertex_normals().is_some(),
-                        });
-                        let of = d.hairs.and_then(|h| Some((h, scene.hairs.get(h.hairs)?)));
-                        if let (Some((h, hairs)), Some(_)) = (of, posed)
-                            && scene.textures.get(h.texture).is_some()
-                        {
-                            let cards = (mesh.revision(), body.triangle_count());
-                            let texels = o.shadow_res.max(1) as f32;
-                            let casts = h.cast && casting && d.cast;
-                            let sun = (casts && shadow_sun.is_some() && o.shadow_near > 0.0)
-                                .then(|| 2.0 * o.shadow_near / texels);
-                            let finest = |at: Vec3| {
-                                let picked = light.picked().iter().filter(|_| casts);
-                                let lamps = picked.filter_map(|&(id, _)| {
-                                    let l = scene.lights.get(id).filter(|l| l.shadows)?;
-                                    let tan = l.cone.map_or(1.0, |c| c.shape().map_tan());
-                                    let far = (l.pos - at).length();
-                                    HairCast::lamp_texel(far, tan, o.point_shadow_res.max(1))
-                                });
-                                lamps.chain(sun).reduce(f32::min)
-                            };
-                            let planned =
-                                self.write_hair(handle, cards, h, hairs, (&frame.view, finest))?;
-                            if let Some((vertices, cast)) = planned {
-                                let per = f32::from_bits(hairs.per() as u32);
-                                let texture = f32::from_bits(h.texture as u32);
-                                self.hair_draws.push(Draw::Hairs {
-                                    mesh: handle,
-                                    vertices,
-                                    params: [
-                                        per,
-                                        f32::from(u8::from(sun.is_some())),
-                                        d.light,
-                                        texture,
-                                        wet.0,
-                                        wet.1,
-                                        0.0,
-                                        0.0,
-                                    ],
-                                });
-                                if casts {
-                                    let sun = sun.map_or(0, |texel| cast.enough(texel));
-                                    self.hair_casts.push((cast, sun));
-                                }
-                            }
-                        }
-                        if casting && d.cast {
-                            #[cfg(feature = "virtual-geometry")]
-                            if let Some(s) = self
-                                .streams
-                                .get(handle)
-                                .filter(|s| s.detail.shadow_texels.is_some())
-                            {
-                                for b in &s.batches {
-                                    let root = &s.records[b.first as usize];
-                                    merge(
-                                        &mut heights,
-                                        (root[0][1] - root[1][1], root[0][1] + root[1][1]),
-                                    );
-                                }
-                                self.shadow_draws.push(ShadowDraw::Mesh {
-                                    mesh: handle,
-                                    vertices,
-                                    params: [du, dv, 1., params[3]],
-                                    virtual_pages: true,
-                                });
-                                continue;
-                            }
-                            self.cast_mesh(handle, vertices, params, 1.0, &mut heights)?;
-                        }
-                        continue;
-                    };
-                    if let Some(alpha) = stipple(d.alpha).filter(|_| casting && d.cast && !add) {
-                        self.cast_mesh(handle, vertices, params, alpha, &mut heights)?;
-                    }
-                    let centre = self
-                        .meshes
-                        .get(handle)
-                        .ok_or_else(|| not_prepared("a mesh"))?
-                        .centre;
-                    let what = GlassKind::Mesh {
-                        mesh: handle,
-                        vertices,
-                        params,
-                        cull: d.cull,
-                        alpha: d.alpha,
-                        add,
-                    };
-                    push_glass(&mut self.glass, frame.view.to_view(centre).z, what);
-                }
-                DrawItem::Sprite(s) => {
-                    // an unknown texture is culled in the shader; sprites have no draw distance
-                    // (as on the CPU)
-                    let face = s.quad(&frame.view);
-                    let mut quad = grid_quad(&face, [eye.x, eye.z]);
-                    // point lights light a billboard as facing them and look up its shadow on its axis
-                    // (the CPU's BILLBOARD samples); sprites have no draw distance, so the axis takes
-                    // the column centre's place
-                    if s.flags & SPRITE_BILLBOARD != 0 {
-                        quad[5][2] = s.position.x;
-                        quad[5][3] = s.position.z;
-                        quad[6][3] = 1.0;
-                    }
-                    let blend = blend_mode(s.blend);
-                    // a sprite casts as the CPU's draw_sprite_body records it: a billboard turned
-                    // towards each light, any other one its face; opaque, or stippled when alpha
-                    // blended
-                    let alpha = match blend {
-                        None => Some(1.0),
-                        Some(false) => stipple(s.alpha),
-                        Some(true) => None,
-                    };
-                    if let Some(alpha) = alpha
-                        && casting
-                        && s.flags & SPRITE_NO_SHADOW == 0
-                        && s.texture >= 0
-                    {
-                        if s.flags & SPRITE_BILLBOARD != 0 {
-                            widen(&mut heights, s.position.y);
-                            widen(&mut heights, s.position.y + s.height);
-                            self.billboards.push(Sprite { alpha, ..s });
-                        } else {
-                            let mut c = quad;
-                            c[5][0] = alpha;
-                            quad_heights(&[c], &mut heights);
-                            self.caster_quads.push(c);
-                        }
-                    }
-                    if let Some(add) = blend {
-                        let what = GlassKind::Quad {
-                            quad,
-                            cull: false,
-                            alpha: s.alpha,
-                            add,
-                        };
-                        push_glass(
-                            &mut self.glass,
-                            frame.view.to_view(quad_centre(&quad)).z,
-                            what,
-                        );
-                        continue;
-                    }
-                    match self.draws.last_mut() {
-                        Some(Draw::Sprites { quads, .. }) => *quads += 1,
-                        _ => self.draws.push(Draw::Sprites {
-                            quads: 1,
-                            params: params(f32::INFINITY, self.sprite_quads.len()),
-                        }),
-                    }
-                    self.sprite_quads.push(quad);
-                }
-                DrawItem::Emitters(grid) => {
-                    if scene.emitters.is_empty() || particle_count >= PARTICLE_BUDGET {
-                        continue;
-                    }
-                    let grid = grid.and_then(|h| scene.grids.get(h)).map(|g| &g.map);
-                    scene
-                        .emitters
-                        .particles(frame.time, grid, &mut self.emitted);
-                    let emitted = std::mem::take(&mut self.emitted);
-                    for e in &emitted {
-                        if particle_count >= PARTICLE_BUDGET {
-                            break;
-                        }
-                        particle_count += 1;
-                        self.push_particle(frame, &light, &e.particle, e.stretch, (w, h));
-                    }
-                    self.emitted = emitted;
-                }
-                DrawItem::Particle(p) => {
-                    if particle_count < PARTICLE_BUDGET {
-                        particle_count += 1;
-                        self.push_particle(frame, &light, &p, 1.0, (w, h));
-                    }
-                }
-            }
-        }
         self.sort_glass([eye.x, eye.z], material_count);
         if !self.caster_quads.is_empty() {
             self.shadow_draws.push(ShadowDraw::Casters {
@@ -1895,53 +1419,7 @@ impl<'d> Renderer3d<'d> {
                 sun: true,
             });
         }
-        // the map always exists: the surface programs bind it
-        let res = o.shadow_res.max(1);
-        let size = if shadow_sun.is_some() { res } else { 1 };
-        let near = o.shadow_near > 0.0 && shadow_sun.is_some();
-        let wide = if near { 2 * size } else { size };
-        if self.shadow_map.as_ref().is_none_or(|t| {
-            shadow_sun.is_some() && (t.desc().width, t.desc().height) != (wide, size)
-        }) {
-            self.shadow_map = None;
-            self.shadow_depth = None;
-            let usage = SDL_GPUTextureUsageFlags(
-                SDL_GPU_TEXTUREUSAGE_COLOR_TARGET.0 | SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ.0,
-            );
-            let desc = TextureDesc::new(wide, size, SHADOW_FORMAT, usage);
-            self.shadow_map = Some(Texture::new(self.gpu, desc)?);
-            self.shadow_depth = Some(Texture::depth_target(self.gpu, wide, size, DEPTH_FORMAT)?);
-            self.shadow_key = None;
-        }
-        self.sun_near = None;
-        let wide_box = shadow_sun
-            .filter(|_| !self.shadow_draws.is_empty())
-            .and_then(|s| sun_box(&s, eye, o.shadow_half, res as usize, heights.0, heights.1));
-        if let Some(b) = wide_box {
-            light.set_sun_shadow(&b, res, o.shadow_bias);
-            self.sun = sun_rows(&b);
-            self.sun_anchor = sun_anchor(&b, res);
-            self.sun_near = near
-                .then(|| eye + frame.view.forward * (0.7 * o.shadow_near))
-                .and_then(|at| sun_box(&shadow_sun?, at, o.shadow_near, res as usize, 0.0, 0.0))
-                .map(|small| {
-                    // the depth of every caster the wide box takes: a far wall shades the near
-                    let small = SunBox {
-                        near: b.near,
-                        far: b.far,
-                        ..small
-                    };
-                    light.set_near_sun_shadow(&small);
-                    let [x, y, ..] = sun_anchor(&small, res);
-                    let x = (i64::from(x) - i64::from(res)).rem_euclid(4) as i32;
-                    (sun_rows(&small), [x, y, 0, 0])
-                });
-            let key = self.shadow_key_of(frame, &b, res);
-            if self.shadow_key != Some(key) {
-                self.shadow_pending = Some(key);
-                self.stats.shadow_maps_rebuilt = 1;
-            }
-        }
+        self.prepare_sun_shadow(frame, &mut light, shadow_sun, heights)?;
         if casting {
             self.prepare_cubes(frame, &mut light)?;
         }
@@ -1975,6 +1453,193 @@ impl<'d> Renderer3d<'d> {
         }
         self.count_draws();
         self.target = Some((format, w, h));
+        Ok(())
+    }
+
+    /// Empties what the last frame left.
+    fn begin_frame(&mut self) {
+        self.target = None;
+        #[cfg(feature = "virtual-geometry")]
+        if let Some(p) = self.pyramid.as_mut() {
+            p.split = 0;
+        }
+        #[cfg(feature = "virtual-geometry")]
+        if let Some(o) = self.occlusion.as_mut() {
+            o.active = false;
+        }
+        self.draws.clear();
+        self.hair_draws.clear();
+        self.hair_casts.clear();
+        self.uploads.clear();
+        self.sprite_quads.clear();
+        self.particle_list.clear();
+        self.glass.clear();
+        self.shadow_draws.clear();
+        self.caster_quads.clear();
+        self.shadow_pending = None;
+        self.billboards.clear();
+        self.cube_jobs.clear();
+        self.cube_draws.clear();
+        self.cube_hairs.clear();
+        self.casters_pending = false;
+        self.stats = Stats3d::default();
+    }
+
+    /// The light of `frame` with its soft edges, surroundings and probe; after the frame's view
+    /// uniform is set.
+    fn frame_light(&self, frame: &Frame3d<'_>) -> FrameLight {
+        let o = &frame.options;
+        let mut light = FrameLight::new(
+            &frame.scene.lights,
+            &self.view,
+            frame.time,
+            o.lighting,
+            o.light_levels,
+        );
+        light.set_soft(o.shadow_soft, o.point_shadow_soft);
+        if let Some(environment) = o.environment.filter(|_| o.lighting) {
+            light.set_environment(&environment);
+        }
+        if let Some(p) = o.probe.filter(|_| o.lighting)
+            && let Some(maps) = &self.probe
+            && let Some((at, size)) = maps.taken()
+        {
+            light.set_probe(&p, at, size);
+            if let Some((places, share)) = maps.lit(frame.time) {
+                light.set_places(places, probe::entries(size), share);
+            }
+        }
+        light
+    }
+
+    /// Brings texel pool, decode table and material table up to date; returns the number of
+    /// materials (its bits).
+    fn prepare_tables(&mut self, scene: &Scene3d, time: f64) -> Result<f32, Diagnostic> {
+        if self.pool.refresh(&scene.textures) {
+            self.texels
+                .write(bytemuck::cast_slice(self.pool.texels()))?;
+            self.infos.write(bytemuck::cast_slice(self.pool.infos()))?;
+            self.pool_pending = true;
+        }
+        if self.srgb.bytes == 0 {
+            let table: [f32; 256] =
+                std::array::from_fn(|c| Srgba8::new(c as u8, 0, 0, 255).to_linear().r);
+            self.srgb.write(bytemuck::cast_slice(&table))?;
+            self.srgb_pending = true;
+        }
+        materials(&scene.textures, time, &mut self.material_table);
+        self.materials
+            .write(bytemuck::cast_slice(&self.material_table))?;
+        Ok(f32::from_bits(self.material_table.len() as u32))
+    }
+
+    /// The backdrop's draw, if the frame has layers or a gradient.
+    fn prepare_backdrop(
+        &mut self,
+        frame: &Frame3d<'_>,
+        background: [f32; 4],
+    ) -> Result<(), Diagnostic> {
+        let scene = frame.scene;
+        scene.backdrops.layers(
+            &scene.textures,
+            frame.time,
+            &frame.view,
+            &mut self.layers,
+            &mut self.layer_order,
+        );
+        back_layers(&self.layers, &mut self.back);
+        // a gradient needs the backdrop program, layers or not
+        if !self.back.is_empty() || frame.options.look.sky.is_some() {
+            self.backdrop.write(bytemuck::cast_slice(&self.back))?;
+            let v = &self.view;
+            let count = f32::from_bits(self.back.len() as u32);
+            self.draws.push(Draw::Backdrop {
+                params: [v[1], v[2], v[3], v[4], background, [count, 0.0, 0.0, 0.0]],
+            });
+        }
+        Ok(())
+    }
+
+    /// Drops the copies of what left the scene.
+    fn drop_stale(&mut self, scene: &Scene3d) {
+        self.grids.retain_live(|h| scene.grids.contains(h));
+        self.meshes.retain_live(|h| scene.meshes.contains(h));
+        if let Some(skins) = &mut self.skins {
+            skins.retain(scene);
+        }
+        if let Some(hair) = &mut self.hair {
+            hair.retain(scene);
+        }
+        #[cfg(feature = "virtual-geometry")]
+        {
+            for h in self.active_streams.drain(..) {
+                if let Some(s) = self.streams.get_mut(h) {
+                    s.active = false;
+                }
+            }
+            self.streams.retain_live(|h| scene.meshes.contains(h));
+        }
+    }
+
+    /// The sun's map and, if `sun` casts and has casters within `heights`, the boxes it is drawn
+    /// for.
+    fn prepare_sun_shadow(
+        &mut self,
+        frame: &Frame3d<'_>,
+        light: &mut FrameLight,
+        sun: Option<knorke_scene3d::Sun>,
+        heights: (f32, f32),
+    ) -> Result<(), Diagnostic> {
+        let (o, eye) = (&frame.options, frame.view.eye);
+        // the map always exists: the surface programs bind it
+        let res = o.shadow_res.max(1);
+        let size = if sun.is_some() { res } else { 1 };
+        let near = o.shadow_near > 0.0 && sun.is_some();
+        let wide = if near { 2 * size } else { size };
+        if self
+            .shadow_map
+            .as_ref()
+            .is_none_or(|t| sun.is_some() && (t.desc().width, t.desc().height) != (wide, size))
+        {
+            self.shadow_map = None;
+            self.shadow_depth = None;
+            let usage = SDL_GPUTextureUsageFlags(
+                SDL_GPU_TEXTUREUSAGE_COLOR_TARGET.0 | SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ.0,
+            );
+            let desc = TextureDesc::new(wide, size, SHADOW_FORMAT, usage);
+            self.shadow_map = Some(Texture::new(self.gpu, desc)?);
+            self.shadow_depth = Some(Texture::depth_target(self.gpu, wide, size, DEPTH_FORMAT)?);
+            self.shadow_key = None;
+        }
+        self.sun_near = None;
+        let wide_box = sun
+            .filter(|_| !self.shadow_draws.is_empty())
+            .and_then(|s| sun_box(&s, eye, o.shadow_half, res as usize, heights.0, heights.1));
+        if let Some(b) = wide_box {
+            light.set_sun_shadow(&b, res, o.shadow_bias);
+            self.sun = sun_rows(&b);
+            self.sun_anchor = sun_anchor(&b, res);
+            self.sun_near = near
+                .then(|| eye + frame.view.forward * (0.7 * o.shadow_near))
+                .and_then(|at| sun_box(&sun?, at, o.shadow_near, res as usize, 0.0, 0.0))
+                .map(|small| {
+                    // the depth of every caster the wide box takes: a far wall shades the near
+                    let small = SunBox {
+                        near: b.near,
+                        far: b.far,
+                        ..small
+                    };
+                    light.set_near_sun_shadow(&small);
+                    let [x, y, ..] = sun_anchor(&small, res);
+                    let x = (i64::from(x) - i64::from(res)).rem_euclid(4) as i32;
+                    (sun_rows(&small), [x, y, 0, 0])
+                });
+            let key = self.shadow_key_of(frame, &b, res);
+            if self.shadow_key != Some(key) {
+                self.shadow_pending = Some(key);
+                self.stats.shadow_maps_rebuilt = 1;
+            }
+        }
         Ok(())
     }
 
@@ -2711,10 +2376,216 @@ impl<'d> Renderer3d<'d> {
                 "record got another target than prepare",
             ));
         }
-        let depth = self
-            .depth
-            .as_ref()
-            .ok_or_else(|| not_prepared("the depth target"))?;
+        if self.depth.is_none() {
+            return Err(not_prepared("the depth target"));
+        }
+        self.record_uploads(cmd)?;
+        if let Some(skins) = &mut self.skins {
+            skins.run(cmd, &self.meshes)?;
+        }
+        if let Some(hair) = &mut self.hair {
+            hair.run(cmd, &self.meshes)?;
+        }
+        #[cfg(feature = "virtual-geometry")]
+        let pyramid = self.pyramid.as_deref().filter(|p| p.split > 0);
+        #[cfg(feature = "virtual-geometry")]
+        for &h in &self.active_streams[..pyramid.map_or(self.active_streams.len(), |p| p.skip)] {
+            self.streams
+                .get(h)
+                .ok_or_else(|| not_prepared("geometry"))?
+                .select(
+                    cmd,
+                    self.selector
+                        .as_ref()
+                        .ok_or_else(|| not_prepared("selector"))?,
+                    self.occlusion.as_deref_mut().filter(|o| o.active),
+                    None,
+                    self.selection_view
+                        .as_ref()
+                        .ok_or_else(|| not_prepared("view"))?,
+                )?;
+        }
+        self.uploads.clear();
+        if let Some(key) = self.shadow_pending.take() {
+            self.record_shadow(cmd)?;
+            self.shadow_key = Some(key);
+        }
+        if !self.cube_jobs.is_empty() {
+            self.record_cubes(cmd)?;
+            for j in &self.cube_jobs {
+                if let Some(r) = &mut self.cube_rows[j.slot] {
+                    r.key = Some(j.key);
+                }
+            }
+            self.cube_jobs.clear();
+        }
+        let shared = self.shared()?;
+        let depth = map_ref(&self.depth, "the depth target")?;
+        // with the look pass the scene draws into the picture, the opaque surfaces with outlines
+        // into a second target; the transparent draws then get a pass without it. Ambient
+        // occlusion and mist lie over the opaque picture, so the transparent draws wait for it too.
+        let (finished, surface) = match self.pixel {
+            Some(_) => (
+                map_ref(&self.picture, "the picture")?,
+                Some(map_ref(&self.surface, "the surface target")?),
+            ),
+            None => (target, None),
+        };
+        // and with the lens into the lens's own
+        let picture = match (&self.lens, &self.lens_maps) {
+            (Some(_), Some(maps)) => maps.picture(),
+            _ => finished,
+        };
+        let after = self.ambient.is_some()
+            || self.mist.is_some()
+            || self.sea.is_some()
+            || self.mirror.is_some()
+            || self.stained().is_some();
+        let split = if self.outlines || after {
+            let blend = |d: &Draw| matches!(d, Draw::Blend { .. });
+            self.draws
+                .iter()
+                .position(blend)
+                .unwrap_or(self.draws.len())
+        } else {
+            self.draws.len()
+        };
+        #[cfg(feature = "virtual-geometry")]
+        let start = pyramid.map_or(0, |p| p.split);
+        #[cfg(not(feature = "virtual-geometry"))]
+        let start = 0;
+        #[cfg(feature = "virtual-geometry")]
+        if let Some(p) = pyramid {
+            let targets = [
+                ColorTarget::new(picture, Load::Clear(self.clear)),
+                ColorTarget::new(surface.unwrap_or(picture), Load::Clear([0.; 4])),
+            ];
+            let mut pass = cmd.render_pass_with_depth(
+                &targets[..if self.outlines { 2 } else { 1 }],
+                DepthTarget {
+                    texture: depth,
+                    clear: Some(0.),
+                    store: true,
+                },
+            )?;
+            for d in &self.draws[..start] {
+                self.draw(&mut pass, &shared, d)?;
+            }
+            drop(pass);
+            let camera = self
+                .selection_view
+                .as_ref()
+                .ok_or_else(|| not_prepared("view"))?;
+            p.build(cmd, depth, camera.near)?;
+            for &mesh in &self.active_streams[p.skip..] {
+                self.streams
+                    .get(mesh)
+                    .ok_or_else(|| not_prepared("geometry"))?
+                    .select(
+                        cmd,
+                        &p.select,
+                        None,
+                        Some((p.levels.buffer(), [w as f32, h as f32])),
+                        camera,
+                    )?;
+            }
+        }
+        let n = if self.outlines { 2 } else { 1 };
+        {
+            let targets = [
+                ColorTarget::new(
+                    picture,
+                    if start == 0 {
+                        Load::Clear(self.clear)
+                    } else {
+                        Load::Load
+                    },
+                ),
+                ColorTarget::new(
+                    surface.unwrap_or(picture),
+                    if start == 0 {
+                        Load::Clear([0.0; 4])
+                    } else {
+                        Load::Load
+                    },
+                ),
+            ];
+            let mut pass = cmd.render_pass_with_depth(
+                &targets[..n],
+                DepthTarget {
+                    texture: depth,
+                    clear: (start == 0).then_some(0.0),
+                    store: split < self.draws.len()
+                        || after
+                        || self.lens.is_some()
+                        || !self.hair_draws.is_empty(),
+                },
+            )?;
+            for d in &self.draws[start..split] {
+                self.draw(&mut pass, &shared, d)?;
+            }
+        }
+        if let Some(stains) = self.stained() {
+            self.record_stains(cmd, picture, stains)?;
+        }
+        if let Some(uniform) = &self.ambient {
+            self.record_ambient(cmd, picture, uniform)?;
+        }
+        if !self.hair_draws.is_empty() {
+            // after ambient occlusion, which would take a thousand hairs for as many creases
+            let targets = [picture, surface.unwrap_or(picture)];
+            let mut pass = cmd.render_pass_with_depth(
+                &targets.map(|t| ColorTarget::new(t, Load::Load))[..n],
+                DepthTarget {
+                    texture: depth,
+                    clear: None,
+                    store: true,
+                },
+            )?;
+            for d in &self.hair_draws {
+                self.draw(&mut pass, &shared, d)?;
+            }
+        }
+        if let Some(mirror) = &self.mirror {
+            self.record_mirror(cmd, picture, mirror)?;
+        }
+        if let Some(sea) = &self.sea {
+            self.record_sea(cmd, picture, &shared.shadows, sea)?;
+        }
+        if let Some(uniform) = &self.mist {
+            self.record_mist(cmd, picture, &shared.shadows, uniform)?;
+        }
+        if split < self.draws.len() {
+            let mut pass = cmd.render_pass_with_depth(
+                &[ColorTarget::new(picture, Load::Load)],
+                DepthTarget {
+                    texture: depth,
+                    clear: None,
+                    store: self.lens.is_some(),
+                },
+            )?;
+            for d in &self.draws[split..] {
+                self.draw(&mut pass, &shared, d)?;
+            }
+        }
+        if let Some(lens) = &self.lens {
+            self.record_lens(cmd, finished, lens)?;
+        }
+        if let (Some(pixel), Some(surface)) = (&self.pixel, surface) {
+            self.record_look(cmd, target, [finished, surface], pixel)?;
+        }
+        #[cfg(feature = "virtual-geometry")]
+        for &mesh in &self.active_streams {
+            self.streams
+                .get_mut(mesh)
+                .ok_or_else(|| not_prepared("geometry"))?
+                .uploaded();
+        }
+        Ok(())
+    }
+
+    /// Copies what `prepare` wrote for the frame to the GPU.
+    fn record_uploads(&mut self, cmd: &mut CommandBuffer<'d>) -> Result<(), Diagnostic> {
         {
             let mut copy = cmd.copy_pass()?;
             if self.pool_pending {
@@ -2784,482 +2655,35 @@ impl<'d> Renderer3d<'d> {
                     .upload(&mut copy)?;
             }
         }
-        if let Some(skins) = &mut self.skins {
-            skins.run(cmd, &self.meshes)?;
-        }
-        if let Some(hair) = &mut self.hair {
-            hair.run(cmd, &self.meshes)?;
-        }
-        #[cfg(feature = "virtual-geometry")]
-        let pyramid = self.pyramid.as_deref().filter(|p| p.split > 0);
-        #[cfg(feature = "virtual-geometry")]
-        for &h in &self.active_streams[..pyramid.map_or(self.active_streams.len(), |p| p.skip)] {
-            self.streams
-                .get(h)
-                .ok_or_else(|| not_prepared("geometry"))?
-                .select(
-                    cmd,
-                    self.selector
-                        .as_ref()
-                        .ok_or_else(|| not_prepared("selector"))?,
-                    self.occlusion.as_deref_mut().filter(|o| o.active),
-                    None,
-                    self.selection_view
-                        .as_ref()
-                        .ok_or_else(|| not_prepared("view"))?,
-                )?;
-        }
-        self.uploads.clear();
-        if let Some(key) = self.shadow_pending.take() {
-            self.record_shadow(cmd)?;
-            self.shadow_key = Some(key);
-        }
-        if !self.cube_jobs.is_empty() {
-            self.record_cubes(cmd)?;
-            for j in &self.cube_jobs {
-                if let Some(r) = &mut self.cube_rows[j.slot] {
-                    r.key = Some(j.key);
-                }
-            }
-            self.cube_jobs.clear();
-        }
-        let shadow_map = [
-            map_ref(&self.shadow_map, "the shadow map")?,
-            map_ref(&self.cube_map, "the cube atlas")?,
-        ];
-        // the opaque programs mirror the last picture; without one any texture does
-        let mirror = self.mirror.as_ref().map(|m| m.picture());
-        let opaque_maps = [
-            shadow_map[0],
-            shadow_map[1],
-            mirror.unwrap_or(shadow_map[0]),
-        ];
-        // with the look pass the scene draws into the picture, the opaque surfaces with outlines
-        // into a second target; the transparent draws then get a pass without it. Ambient
-        // occlusion and mist lie over the opaque picture, so the transparent draws wait for it too.
-        let (finished, surface) = match self.pixel {
-            Some(_) => (
-                map_ref(&self.picture, "the picture")?,
-                Some(map_ref(&self.surface, "the surface target")?),
-            ),
-            None => (target, None),
-        };
-        // and with the lens into the lens's own
-        let picture = match (&self.lens, &self.lens_maps) {
-            (Some(_), Some(maps)) => maps.picture(),
-            _ => finished,
-        };
-        let after = self.ambient.is_some()
-            || self.mist.is_some()
-            || self.sea.is_some()
-            || self.mirror.is_some()
-            || self.stained().is_some();
-        let split = if self.outlines || after {
-            let blend = |d: &Draw| matches!(d, Draw::Blend { .. });
-            self.draws
-                .iter()
-                .position(blend)
-                .unwrap_or(self.draws.len())
-        } else {
-            self.draws.len()
-        };
-        let view = bytemuck::bytes_of(&self.view);
-        let srgb = self.srgb.buffer()?;
-        // the lit programs bind the probe's table after the pool; without one any buffer does
-        let probe = self.probe.as_ref().and_then(|maps| maps.table());
-        let lit = [
-            self.infos.buffer()?,
-            self.texels.buffer()?,
-            srgb,
-            probe.unwrap_or(srgb),
-        ];
-        let fragment = &lit[..3];
-        let materials = self.materials.buffer()?;
-        let light: &[u8] = bytemuck::cast_slice(&self.light[..]);
-        let look: &[u8] = bytemuck::cast_slice(&self.look[..]);
-        let pipeline = |p: ProgramIndex| {
-            self.pipelines
-                .pipeline(p, self.scene_format)
-                .ok_or_else(|| not_prepared("a pipeline"))
-        };
-        // the opaque programs with the outlines' second target
-        let opaque = if self.outlines { NORMALS } else { 0 };
-        let draw = |pass: &mut RenderPass<'_>, d: &Draw| -> Result<(), Diagnostic> {
-            if let Draw::Backdrop { params } = d {
-                let storage = [
-                    fragment[0],
-                    fragment[1],
-                    fragment[2],
-                    self.backdrop.buffer()?,
-                ];
-                pass.bind_program(
-                    pipeline(BACKDROP + opaque)?,
-                    &Bindings {
-                        fragment: StageBindings {
-                            storage_buffers: &storage,
-                            uniforms: &[bytemuck::cast_slice(params), look],
-                            ..Default::default()
-                        },
-                        ..Default::default()
-                    },
-                )?;
-                pass.draw(3, 1, 0, 0)?;
-                return Ok(());
-            }
-            if let Draw::Blend {
-                program,
-                source,
-                vertices,
-                ref params,
-                ref blend,
-            } = *d
-            {
-                let grid_buffers;
-                let one;
-                let (storage, uniform): (&[BufferRef<'_>], &[u8]) = match source {
-                    Source::Quads => {
-                        grid_buffers = [self.sprites.buffer()?, materials];
-                        (&grid_buffers, bytemuck::cast_slice(params))
-                    }
-                    Source::Mesh(mesh) => {
-                        let m = self
-                            .meshes
-                            .get(mesh)
-                            .ok_or_else(|| not_prepared("a mesh"))?;
-                        one = [m.buffer.buffer()?];
-                        (&one, bytemuck::cast_slice(&params[..4]))
-                    }
-                    Source::Particles => {
-                        one = [self.particles.buffer()?];
-                        (&one, bytemuck::cast_slice(&params[..4]))
-                    }
-                };
-                let surface: [[f32; 4]; 2] = [*blend, self.lod];
-                let surface = [bytemuck::cast_slice(&surface), light, look];
-                type Fragment<'a> = (&'a [&'a [u8]], &'a [TextureRef<'a>], &'a [BufferRef<'a>]);
-                let (blend, textures, buffers): Fragment<'_> = match source {
-                    Source::Particles => (&surface[2..], &[], fragment),
-                    _ => (&surface, &shadow_map, &lit),
-                };
-                pass.bind_program(
-                    pipeline(program)?,
-                    &Bindings {
-                        vertex: StageBindings {
-                            storage_buffers: storage,
-                            uniforms: &[view, uniform],
-                            ..Default::default()
-                        },
-                        fragment: StageBindings {
-                            storage_textures: textures,
-                            storage_buffers: buffers,
-                            uniforms: blend,
-                            ..Default::default()
-                        },
-                    },
-                )?;
-                pass.draw(vertices, 1, 0, 0)?;
-                return Ok(());
-            }
-            if let Draw::Particles { first, count } = *d {
-                let first = [first, 0, 0, 0];
-                pass.bind_program(
-                    pipeline(PARTICLES + opaque)?,
-                    &Bindings {
-                        vertex: StageBindings {
-                            storage_buffers: &[self.particles.buffer()?],
-                            uniforms: &[view, bytemuck::bytes_of(&first)],
-                            ..Default::default()
-                        },
-                        fragment: StageBindings {
-                            storage_buffers: fragment,
-                            uniforms: &[look],
-                            ..Default::default()
-                        },
-                    },
-                )?;
-                pass.draw(count * 6, 1, 0, 0)?;
-                return Ok(());
-            }
-            #[cfg(feature = "virtual-geometry")]
-            let mut indirect = None;
-            let (program, buffer, vertices, params) = match *d {
-                Draw::Grid {
-                    grid,
-                    chunk,
-                    vertices,
-                    ref params,
-                } => {
-                    let g = self.grids.get(grid).ok_or_else(|| not_prepared("a grid"))?;
-                    let b = g.buffers[chunk as usize].buffer()?;
-                    (GRID, b, vertices, &params[..])
-                }
-                Draw::Sprites { quads, ref params } => {
-                    (QUADS, self.sprites.buffer()?, quads * 6, &params[..])
-                }
-                Draw::Hairs {
-                    mesh,
-                    vertices,
-                    ref params,
-                } => {
-                    let hair = self.hair.as_ref().ok_or_else(|| not_prepared("hair"))?;
-                    (HAIR, hair.points(mesh)?, vertices, &params[..])
-                }
-                Draw::Backdrop { .. } | Draw::Particles { .. } | Draw::Blend { .. } => {
-                    return Ok(());
-                }
-                Draw::Mesh {
-                    mesh,
-                    vertices,
-                    ref params,
-                    cull,
-                    smooth,
-                } => {
-                    let p = match (smooth, cull) {
-                        (false, true) => MESH_CULL,
-                        (false, false) => MESH,
-                        (true, true) => SMOOTH_CULL,
-                        (true, false) => SMOOTH,
-                    };
-                    let proxy = || {
-                        self.meshes
-                            .get(mesh)
-                            .ok_or_else(|| not_prepared("a mesh"))?
-                            .buffer
-                            .buffer()
-                    };
-                    #[cfg(feature = "virtual-geometry")]
-                    let buffer = if let Some(stream) = self.streams.get(mesh) {
-                        indirect = Some(stream);
-                        stream.pool.buffer()
-                    } else {
-                        proxy()?
-                    };
-                    #[cfg(not(feature = "virtual-geometry"))]
-                    let buffer = proxy()?;
-                    (p, buffer, vertices, &params[..])
-                }
-            };
-            let grid_buffers = [buffer, materials];
-            let storage: &[BufferRef<'_>] = if program == GRID || program == QUADS {
-                &grid_buffers
-            } else {
-                &grid_buffers[..1]
-            };
-            let bind = |pass: &mut RenderPass<'_>, view: &[u8]| {
-                pass.bind_program(
-                    pipeline(program + opaque)?,
-                    &Bindings {
-                        vertex: StageBindings {
-                            storage_buffers: storage,
-                            uniforms: &[view, bytemuck::cast_slice(params)],
-                            ..Default::default()
-                        },
-                        fragment: StageBindings {
-                            storage_textures: &opaque_maps,
-                            storage_buffers: &lit,
-                            uniforms: &[bytemuck::bytes_of(&self.lod), light, look],
-                            ..Default::default()
-                        },
-                    },
-                )
-            };
-            #[cfg(feature = "virtual-geometry")]
-            if let Some(stream) = indirect {
-                let indices = self
-                    .indices
-                    .buffer_ref()
-                    .ok_or_else(|| not_prepared("geometry indices"))?;
-                for batch in &stream.batches {
-                    // Mesh vertices stay local. Fragment lighting still uses the world camera.
-                    let mut local = self.view;
-                    local[0][0] -= batch.offset.x;
-                    local[0][1] -= batch.offset.y;
-                    local[0][2] -= batch.offset.z;
-                    let mut first = batch.first;
-                    let end = first + batch.count;
-                    while first < end {
-                        let mut next = end;
-                        if stream.fade {
-                            let mask = |i: u32| stream::ranks(stream.records[i as usize][1][3]);
-                            let (lo, hi) = mask(first);
-                            if lo == hi {
-                                first += 1;
-                                continue;
-                            }
-                            next = first + 1;
-                            while next < end {
-                                let (a, b) = mask(next);
-                                if a != b && (a, b) != (lo, hi) {
-                                    break;
-                                }
-                                next += 1;
-                            }
-                            local[5][2] = lo as f32;
-                            local[5][3] = if (lo, hi) == (0, 16) { 0. } else { hi as f32 };
-                        }
-                        bind(pass, bytemuck::bytes_of(&local))?;
-                        pass.draw_indexed_indirect_range(
-                            indices,
-                            stream.indirect.buffer(),
-                            first,
-                            next - first,
-                        )?;
-                        first = next;
-                    }
-                }
-                return Ok(());
-            }
-            bind(pass, view)?;
-            pass.draw(vertices, 1, 0, 0)
-        };
-        #[cfg(feature = "virtual-geometry")]
-        let start = pyramid.map_or(0, |p| p.split);
-        #[cfg(not(feature = "virtual-geometry"))]
-        let start = 0;
-        #[cfg(feature = "virtual-geometry")]
-        if let Some(p) = pyramid {
-            let targets = [
-                ColorTarget::new(picture, Load::Clear(self.clear)),
-                ColorTarget::new(surface.unwrap_or(picture), Load::Clear([0.; 4])),
-            ];
-            let mut pass = cmd.render_pass_with_depth(
-                &targets[..if self.outlines { 2 } else { 1 }],
-                DepthTarget {
-                    texture: depth.texture_ref(),
-                    clear: Some(0.),
-                    store: true,
-                },
-            )?;
-            for d in &self.draws[..start] {
-                draw(&mut pass, d)?;
-            }
-            drop(pass);
-            let camera = self
-                .selection_view
-                .as_ref()
-                .ok_or_else(|| not_prepared("view"))?;
-            p.build(cmd, depth.texture_ref(), camera.near)?;
-            for &mesh in &self.active_streams[p.skip..] {
-                self.streams
-                    .get(mesh)
-                    .ok_or_else(|| not_prepared("geometry"))?
-                    .select(
-                        cmd,
-                        &p.select,
-                        None,
-                        Some((p.levels.buffer(), [w as f32, h as f32])),
-                        camera,
-                    )?;
-            }
-        }
-        let n = if self.outlines { 2 } else { 1 };
-        {
-            let targets = [
-                ColorTarget::new(
-                    picture,
-                    if start == 0 {
-                        Load::Clear(self.clear)
-                    } else {
-                        Load::Load
-                    },
-                ),
-                ColorTarget::new(
-                    surface.unwrap_or(picture),
-                    if start == 0 {
-                        Load::Clear([0.0; 4])
-                    } else {
-                        Load::Load
-                    },
-                ),
-            ];
-            let mut pass = cmd.render_pass_with_depth(
-                &targets[..n],
-                DepthTarget {
-                    texture: depth.texture_ref(),
-                    clear: (start == 0).then_some(0.0),
-                    store: split < self.draws.len()
-                        || after
-                        || self.lens.is_some()
-                        || !self.hair_draws.is_empty(),
-                },
-            )?;
-            for d in &self.draws[start..split] {
-                draw(&mut pass, d)?;
-            }
-        }
-        if let Some(stains) = self.stained() {
-            self.record_stains(cmd, picture, stains)?;
-        }
-        if let Some(uniform) = &self.ambient {
-            self.record_ambient(cmd, picture, uniform)?;
-        }
-        if !self.hair_draws.is_empty() {
-            // after ambient occlusion, which would take a thousand hairs for as many creases
-            let targets = [picture, surface.unwrap_or(picture)];
-            let mut pass = cmd.render_pass_with_depth(
-                &targets.map(|t| ColorTarget::new(t, Load::Load))[..n],
-                DepthTarget {
-                    texture: depth.texture_ref(),
-                    clear: None,
-                    store: true,
-                },
-            )?;
-            for d in &self.hair_draws {
-                draw(&mut pass, d)?;
-            }
-        }
-        if let Some(mirror) = &self.mirror {
-            self.record_mirror(cmd, picture, mirror)?;
-        }
-        if let Some(sea) = &self.sea {
-            self.record_sea(cmd, picture, &shadow_map, sea)?;
-        }
-        if let Some(uniform) = &self.mist {
-            self.record_mist(cmd, picture, &shadow_map, uniform)?;
-        }
-        if split < self.draws.len() {
-            let mut pass = cmd.render_pass_with_depth(
-                &[ColorTarget::new(picture, Load::Load)],
-                DepthTarget {
-                    texture: depth.texture_ref(),
-                    clear: None,
-                    store: self.lens.is_some(),
-                },
-            )?;
-            for d in &self.draws[split..] {
-                draw(&mut pass, d)?;
-            }
-        }
-        if let Some(lens) = &self.lens {
-            self.record_lens(cmd, finished, lens)?;
-        }
-        if let (Some(pixel), Some(surface)) = (&self.pixel, surface) {
-            let look = self
-                .pipelines
-                .pipeline(LOOK, format)
-                .ok_or_else(|| not_prepared("a pipeline"))?;
-            let mut pass = cmd.render_pass(&[ColorTarget::new(target, Load::DontCare)])?;
-            pass.bind_program(
-                look,
-                &Bindings {
-                    fragment: StageBindings {
-                        storage_textures: &[finished, surface],
-                        storage_buffers: &[self.palette.buffer()?],
-                        uniforms: &[bytemuck::cast_slice(&pixel[..])],
-                        ..Default::default()
-                    },
+        Ok(())
+    }
+
+    /// The look pass: from `maps`, the picture and the surfaces in it, into `target`.
+    fn record_look(
+        &self,
+        cmd: &mut CommandBuffer<'d>,
+        target: TextureRef<'_>,
+        maps: [TextureRef<'_>; 2],
+        pixel: &PixelUniform,
+    ) -> Result<(), Diagnostic> {
+        let look = self
+            .pipelines
+            .pipeline(LOOK, target.format())
+            .ok_or_else(|| not_prepared("a pipeline"))?;
+        let mut pass = cmd.render_pass(&[ColorTarget::new(target, Load::DontCare)])?;
+        pass.bind_program(
+            look,
+            &Bindings {
+                fragment: StageBindings {
+                    storage_textures: &maps,
+                    storage_buffers: &[self.palette.buffer()?],
+                    uniforms: &[bytemuck::cast_slice(&pixel[..])],
                     ..Default::default()
                 },
-            )?;
-            pass.draw(3, 1, 0, 0)?;
-        }
-        #[cfg(feature = "virtual-geometry")]
-        for &mesh in &self.active_streams {
-            self.streams
-                .get_mut(mesh)
-                .ok_or_else(|| not_prepared("geometry"))?
-                .uploaded();
-        }
+                ..Default::default()
+            },
+        )?;
+        pass.draw(3, 1, 0, 0)?;
         Ok(())
     }
 
