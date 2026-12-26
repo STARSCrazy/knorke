@@ -62,6 +62,7 @@ impl Seen {
         let (play, steer) = (&self.play, &mut self.steer);
         let f = &play.figure;
         steer.holds = play.holds();
+        steer.grips = play.grips().map(|both| both.map(|g| g.map(Goal::from)));
         if self.treads {
             steer.tread(f, self.figure.soles(), &|at| play.ground(at));
         }
@@ -197,4 +198,63 @@ fn its_hands_get_to_every_spot_of_the_body() {
         run(&mut s, [None; 2]);
         assert!((head - s.figure.head().unwrap().y).abs() < 0.02);
     }
+}
+
+/// How far the palms are from where they shall hold the thing, at most.
+fn off_the_grip(s: &Seen) -> f32 {
+    let grips = s.play.grips().expect("in its hands");
+    let far = grips.iter().enumerate().filter_map(|(i, grip)| {
+        let [wrist, fingers] = [s.limbs.arms[i][2], s.limbs.fingers[i]].map(|joint| {
+            let rest = s.skeleton.rest(joint).translation;
+            s.figure.palette()[usize::from(joint)].apply(rest)
+        });
+        let palm = wrist + (fingers - wrist) * 0.6;
+        Some((palm - (*grip)?.at).length())
+    });
+    far.fold(0.0, det::max)
+}
+
+#[test]
+fn it_picks_up_a_pole_and_carries_it_over_stones_and_a_hump() {
+    let mut s = Seen::at(TRAIL + Vec3::new(-1.25, 0.0, 0.7));
+    s.step(Wish::default());
+    s.step(Wish {
+        hold: true,
+        ..Wish::default()
+    });
+    let pole = |s: &Seen| {
+        let mut all = s.play.bodies(1.0);
+        let pole = all.find(|b| b.held).expect("held");
+        (pole.at, pole.turn.rotate(Vec3::new(0.0, 0.0, 1.0)))
+    };
+    let mut low = f32::MAX;
+    for t in 0..240 {
+        s.step(Wish::default());
+        low = det::min(low, s.figure.head().unwrap().y);
+        if t % 20 == 0 {
+            let (at, along) = pole(&s);
+            let off = s.play.grips().map(|_| off_the_grip(&s));
+            println!("{t}: pole {at:.2?} along {along:.2?} off {off:.3?}");
+        }
+    }
+    let (at, along) = pole(&s);
+    assert!(low < 1.1, "it bends down to it, {low}");
+    assert!(at.y > 0.9 && along.x.abs() > 0.95, "{at:?} {along:?}");
+    assert!(off_the_grip(&s) < 0.04);
+    let mut wish = Wish::default();
+    for (go, ticks) in [((1.0, 0.0), 50), ((0.0, -1.0), 500)] {
+        wish.walk.go = Vec2::new(go.0, go.1);
+        let mut worst = 0.0;
+        for _ in 0..ticks {
+            s.step(wish);
+            worst = det::max(worst, off_the_grip(&s));
+        }
+        let (at, along) = pole(&s);
+        println!(
+            "at {:.2?}: pole {at:.2?} along {along:.2?}, worst {worst:.3}",
+            s.play.figure.pos
+        );
+        assert!(worst < 0.08, "a hand was {worst} off");
+    }
+    assert!(s.play.figure.pos.z < TRAIL.z - 10.0);
 }

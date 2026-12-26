@@ -146,7 +146,8 @@ fn it_carries_a_case_and_throws_it() {
     let mut t = Try::at(Vec3::new(-2.0, 0.0, 16.0), 0.0);
     let hold = Wish { hold: true, ..NONE };
     t.run(1, hold);
-    t.run(60, NONE);
+    // up to it, down to it and up again
+    t.run(100, NONE);
     let (at, _) = t.sim.holds().expect("in its hands");
     println!("held at {at:?}");
     assert!(at.y > 0.85, "{at:?}");
@@ -339,6 +340,7 @@ fn the_laser_reaches_the_charge_once_the_way_is_free() {
     t.run(200, NONE);
     assert!(there(&t) && t.sim.beam()[1].x < 14.5);
     t.run(1, Wish { hold: true, ..NONE });
+    t.run(110, NONE);
     t.run(90, go(0.0, 1.0));
     t.run(30, go(-1.0, 0.0));
     let beam = t.sim.beam();

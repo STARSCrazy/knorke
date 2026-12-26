@@ -1,6 +1,7 @@
 //! The playground of `knorke_range::play` for a window or a film: its signs, and the figure
 //! in it.
 
+use knorke_animation::Goal;
 use knorke_math::{Vec2, Vec3, Vec3Ext, det};
 use knorke_range::beach;
 use knorke_range::play::{Play, SIGNS};
@@ -114,6 +115,7 @@ pub(crate) fn show(
     view.wind = play.air(f.pos + Vec3::new(0.0, 1.0, 0.0)) + steer::gust(f);
     steer.beside = true;
     steer.holds = play.holds();
+    steer.grips = play.grips().map(|both| both.map(|g| g.map(Goal::from)));
     if play.blasts().any(|(at, _)| (at - f.pos).length() < LOUD) {
         steer.startle();
     }
@@ -139,7 +141,7 @@ pub(crate) fn in_hub(
 ) {
     view.wind = steer::gust(ticks[1]);
     steer.beside = false;
-    steer.holds = None;
+    (steer.holds, steer.grips) = (None, None);
     let head = view.head(0);
     let sight = |_: Vec3, _: Vec3, most: f32| most;
     let led = steer.led(ticks, alpha, seconds, head, &sight);

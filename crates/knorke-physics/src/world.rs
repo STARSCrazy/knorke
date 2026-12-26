@@ -238,6 +238,19 @@ impl<D: Dim> World<D> {
         Ok(())
     }
 
+    /// Changes what a body collides with from now on, see [`BodyDesc::filter`]: what a figure
+    /// carries passes through it.
+    pub fn set_filter(
+        &mut self,
+        h: BodyHandle<D>,
+        groups: u32,
+        mask: u32,
+    ) -> Result<(), Diagnostic> {
+        let b = self.get_mut(h)?;
+        (b.groups, b.mask) = (groups, mask);
+        Ok(())
+    }
+
     /// Sets the velocity and wakes the body (a throw from the hand; driving a kinematic
     /// body). Static bodies ignore it.
     pub fn set_velocity(

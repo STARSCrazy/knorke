@@ -10,7 +10,7 @@
 
 use std::io::Cursor;
 
-use knorke_animation::{Ball, Block, Flood, Interest, Mood, Xform};
+use knorke_animation::{Ball, Block, Flood, Goal, Interest, Mood, Xform};
 use knorke_gpu::kpak::ShaderPacks;
 use knorke_gpu::sys::gpu::{
     SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, SDL_GPU_TEXTUREUSAGE_SAMPLER, SDL_GPUTextureUsageFlags,
@@ -31,7 +31,7 @@ use knorke_scene3d::{
 use knorke_types::{Diagnostic, Handle, Parallel, Seed};
 
 use crate::arena::{self, HALF, PANEL, PILLAR_HEIGHT, SIDES, WALL_HEIGHT, tangent};
-use crate::play::Play;
+use crate::play::{Grip, Play};
 use crate::stroll::Crate;
 use crate::{
     BOARD_HEIGHT, BOARD_WIDTH, BOARDS, FALL_TICKS, GUARD_STARTS, PLAYER_HEALTH, Player,
@@ -590,6 +590,23 @@ pub struct View<'d> {
     pub near_shadows: f32,
     /// The large picture.
     large: Option<GpuTexture<'d>>,
+}
+
+impl From<Grip> for Goal {
+    fn from(grip: Grip) -> Self {
+        let Grip {
+            at,
+            out,
+            fingers,
+            curl,
+        } = grip;
+        Self::Thing {
+            at,
+            out,
+            fingers,
+            curl,
+        }
+    }
 }
 
 impl<'d> View<'d> {

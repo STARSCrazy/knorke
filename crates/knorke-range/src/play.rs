@@ -8,6 +8,7 @@
 //! World space of `knorke-scene3d` (y up). The physics works with z up (ADR 0038); only this
 //! module and [`level`] convert between the two.
 
+mod carry;
 mod level;
 
 use knorke_math::{At, Quat, Vec2, Vec3, Vec3Ext, det};
@@ -27,6 +28,8 @@ use knorke_types::{
 
 use crate::stroll::{self, Act, GRAVITY, Ground, RADIUS, REACH, STEP, Stroller, heading};
 use crate::{DT, slide, walls};
+pub use carry::Grip;
+use carry::Held;
 pub(crate) use level::seen;
 pub use level::{
     BLOWER, DROP, HAUNTED, HEAT, LASER, LIFT, PLATE, PLATES, POOL, SIGNS, SLIME_AT, SPRINGBOARD,
@@ -203,15 +206,6 @@ by_tag! { Spray, SnapshotError::Invalid("knorke.range: what sprays") => {
     0 => None, 1 => Pistol, 2 => Soaker, 3 => Garden, 4 => Fire, 5 => Cannon,
 } }
 
-/// What the figure holds.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Held {
-    joint: JointHandle<D3>,
-    body: Body,
-    /// Half its width.
-    wide: f32,
-}
-
 /// A blast on its way out.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Blast {
@@ -257,7 +251,6 @@ struct State {
 by_fields! {
     Prop { look, heat, water };
     Wish { walk, aim, hold, shot, strike, spray, slime, sprayed, wind, moon };
-    Held { joint, body, wide };
     Blast { wave, age };
     State { ticks, held, blasts, thrown, car, came, strikes, wind, moon, catch, lance, done, linings, on, film,
         spray, slime, own, mouth, way };
@@ -812,9 +805,9 @@ impl Play {
             let lance = &self.lances[usize::from(i)];
             return Some((seen(lance.points()[0]), lance.material().radius + 0.008));
         }
-        let held = self.state.held?;
+        let held = self.state.held.filter(Held::taken)?;
         let body = self.world.body(held.body)?;
-        Some((seen(body.position()), held.wide))
+        Some((seen(body.position()), 0.3))
     }
 
     /// Height of what carries a foot at `at`, up to half a unit higher or lower, and the way out
@@ -1045,11 +1038,12 @@ impl Play {
             return;
         }
         if let Some(held) = self.state.held {
-            let hold = self.holding_at(held.wide);
+            let hold = held.place(self.figure.pos, self.ahead());
             let at = self.world.body(held.body).map(|b| b.position());
             let lost = at.is_none_or(|at| (at - phys(hold)).length() > 1.7);
             if w.hold || lost || !able || w.shot != Shot::None {
                 self.world.remove_joint(held.joint);
+                let _ = (self.world).set_filter(held.body, 1 | LOOSE, u32::MAX);
                 self.state.held = None;
                 if able && w.shot != Shot::None && !lost {
                     let mass = self.world.body(held.body).map_or(1.0, |b| b.mass());
@@ -1180,11 +1174,6 @@ impl Play {
         phys(Vec3::new(v.x, 0.0, v.y))
     }
 
-    /// Where it holds something `wide`.
-    fn holding_at(&self, wide: f32) -> Vec3 {
-        self.figure.pos + self.ahead() * (RADIUS + 0.12 + wide) + Vec3::new(0.0, 1.12, 0.0)
-    }
-
     /// Takes hold of what is ahead, first at the height of its hands.
     fn take(&mut self) {
         let loose = QueryFilter {
@@ -1192,7 +1181,7 @@ impl Play {
             ..OTHERS
         };
         let ahead = phys(self.ahead());
-        let found = [0.9, 0.35, 1.4].into_iter().find_map(|high| {
+        let found = [0.9, 0.3, 1.4].into_iter().find_map(|high| {
             let from = phys(self.figure.pos + Vec3::new(0.0, high, 0.0));
             let hand = Shape3::sphere(0.28);
             (self.world).shape_cast(&hand, from, Quat::IDENTITY, ahead, 1.0, &loose)
@@ -1201,11 +1190,7 @@ impl Play {
         let Some(b) = self.world.body(hit.body) else {
             return;
         };
-        let bounds = b.shape().bounds(b.position(), b.rotation());
-        let size = (bounds.max - bounds.min) * 0.5;
-        let wide = det::min(det::max(size.x, size.y), 0.6);
-        let middle = b.position();
-        let mut desc = JointDesc::grab(hit.body, middle, phys(self.holding_at(wide)), PULL);
+        let mut desc = JointDesc::grab(hit.body, b.position(), b.position(), PULL);
         if let JointDesc::Grab {
             angular_damping, ..
         } = &mut desc
@@ -1213,11 +1198,9 @@ impl Play {
             *angular_damping = 8.0;
         }
         if let Ok(joint) = self.world.insert_joint(&desc) {
-            self.state.held = Some(Held {
-                joint,
-                body: hit.body,
-                wide,
-            });
+            self.state.held = Held::new(self, hit.body, joint);
+            // it does not hold itself back
+            let _ = (self.world).set_filter(hit.body, 1 | LOOSE, !FIGURE);
         }
     }
 
@@ -1663,11 +1646,14 @@ impl Play {
             self.state.blasts.push(blast(at, 1.0));
         }
         self.machines();
-        self.walk(stroll::Wish {
+        let mut walk = stroll::Wish {
             blast: false,
             ..w.walk
-        });
+        };
+        self.fetch(&mut walk);
+        self.walk(walk);
         self.hands(w);
+        self.turn_held();
         self.strike(w.strike, w.aim);
         self.spray(w, tick);
         self.elements();
@@ -1749,7 +1735,7 @@ pub struct Shown<'a> {
 
 impl knorke_types::Snapshot for State {
     const ID: &'static str = "knorke.range.play";
-    const VERSION: u16 = 6;
+    const VERSION: u16 = 7;
 
     fn save(&self, w: &mut Writer<'_>) {
         w.put(self);

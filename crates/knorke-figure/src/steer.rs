@@ -129,8 +129,11 @@ pub struct Steer {
     pub beside: bool,
     /// What it holds: the middle and half the width.
     pub holds: Option<(Vec3, f32)>,
+    /// What each hand has hold of, left before right: a [`Goal::Thing`] in the world. Counts more
+    /// than [`Steer::holds`].
+    pub grips: Option<[Option<Goal>; 2]>,
     /// How far its hands are there, 0 to 1, and where they were last.
-    grip: (f32, [Vec3; 2]),
+    grip: (f32, [Option<Goal>; 2]),
     /// Which spot of its body each hand shall touch, left before right.
     pub touches: [Option<Spot>; 2],
     /// Which one it is at or on its way to or from, and how far that is, 0 to 1.
@@ -228,7 +231,8 @@ impl Steer {
             flipped: 0.0,
             beside: false,
             holds: None,
-            grip: (0.0, [Vec3::default(); 2]),
+            grips: None,
+            grip: (0.0, [None; 2]),
             footing: None,
             soles: None,
             threw: 0.0,
@@ -555,17 +559,41 @@ impl Steer {
         let own = |p: Vec3| place.rotation.inv_rotate(p - place.translation);
         let able = matches!(f.act(), Act::Stand | Act::Fly);
         let holds = self.holds.filter(|_| able);
-        if let Some((at, wide)) = holds {
+        let grips = self.grips.filter(|_| able);
+        if let Some(grips) = grips {
+            let turn = |v: Vec3| place.rotation.inv_rotate(v);
+            self.grip.1 = grips.map(|grip| {
+                grip.map(|goal| match goal {
+                    Goal::Thing {
+                        at,
+                        out,
+                        fingers,
+                        curl,
+                    } => Goal::Thing {
+                        at: own(at),
+                        out: turn(out),
+                        fingers: turn(fingers),
+                        curl,
+                    },
+                    goal => goal,
+                })
+            });
+        } else if let Some((at, wide)) = holds {
             // a little nearer than its middle; the wrist is a hand's length before the palm
             let at = own(at) - Vec3::new(0.0, 0.0, det::min(0.6 * wide, 0.2) + 0.06);
             let side = Vec3::new(det::min(wide, 0.34) + 0.02, 0.0, 0.0);
-            self.grip.1 = [at + side, at - side];
+            self.grip.1 = [at + side, at - side].map(|at| Some(Goal::Wrist(at)));
         }
-        let to = if holds.is_some() { 1.0 } else { 0.0 };
-        self.grip.0 += (to - self.grip.0) * (1.0 - det::exp(-12.0 * seconds));
+        // down to a thing on the floor takes longer than to a tool
+        let by = match (grips, holds) {
+            (Some(_), _) => 1.0 / 0.6,
+            (_, Some(_)) => 1.0 / 0.25,
+            _ => -1.0 / 0.4,
+        };
+        self.grip.0 = (self.grip.0 + by * seconds).clamp(0.0, 1.0);
         self.threw = det::max(self.threw - seconds, 0.0);
         let throw = det::sin(core::f32::consts::PI * self.threw / THROW);
-        let (hold, [left, right]) = self.grip;
+        let (hold, [left, right]) = (smooth(self.grip.0), self.grip.1);
         if hold < 0.01 && throw <= 0.0 {
             let hands = self.guard(f).or_else(|| self.covers(f));
             let touch = self.touch(f, hands.is_none(), seconds);
@@ -573,12 +601,19 @@ impl Steer {
             return hands.map(wrists).or(touch);
         }
         let ahead = Vec3::new(-0.12, 1.45, 0.6);
-        let right = right + (ahead - right) * if hold > 0.01 { throw } else { 1.0 };
         self.touch(f, false, seconds);
-        Some([
-            (Goal::Wrist(left), hold),
-            (Goal::Wrist(right), det::max(hold, throw)),
-        ])
+        let hand = |goal: Option<Goal>| {
+            (
+                goal.unwrap_or(Goal::Wrist(ahead)),
+                hold * f32::from(u8::from(goal.is_some())),
+            )
+        };
+        let right = if throw > 0.0 {
+            (Goal::Wrist(ahead), throw)
+        } else {
+            hand(right)
+        };
+        Some([hand(left), right])
     }
 
     /// Where that spot is on this figure; needs [`Model::limbs`].
