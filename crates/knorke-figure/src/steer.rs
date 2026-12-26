@@ -156,7 +156,7 @@ pub struct Steer {
     /// Which spot of its body each hand shall touch, left before right.
     pub touches: [Option<Spot>; 2],
     /// What its hands do where they touch it.
-    pub moves: Moves,
+    pub moves: [Moves; 2],
     /// How long it has.
     stroked: [(Moves, f32); 2],
     /// It goes through the [`EXERCISES`](spots::EXERCISES), and how many seconds into that it is.
@@ -240,7 +240,7 @@ impl Steer {
             gestures: lengths,
             own,
             touches: [None; 2],
-            moves: Moves::Stays,
+            moves: [Moves::Stays; 2],
             stroked: [(Moves::Stays, 0.0); 2],
             exercises: None,
             touching: [None; 2],
@@ -726,7 +726,8 @@ impl Steer {
         };
         let mut left = since;
         let now = spots::EXERCISES.iter().find(|e| {
-            left -= LASTS[e.moves as usize];
+            let [a, b] = e.moves.map(|m| LASTS[m as usize]);
+            left -= det::max(a, b);
             left < 0.0
         });
         self.exercises = now.map(|_| since + seconds);
@@ -745,9 +746,9 @@ impl Steer {
             // it leaves from where it is
             let (moves, since) = &mut self.stroked[i];
             if part <= 0.0 || *since <= 0.0 {
-                (*moves, *since) = (self.moves, 0.0);
+                (*moves, *since) = (self.moves[i], 0.0);
             }
-            if part >= 1.0 && *moves == self.moves {
+            if part >= 1.0 && *moves == self.moves[i] {
                 *since += seconds;
             }
             Some((self.spot(spot, i)?, smooth(part)))
@@ -778,7 +779,8 @@ pub fn leans(load: f32) -> f32 {
 const STROKES: f32 = 2.4;
 /// Seconds a sweep takes.
 const SWEEPS: f32 = 9.0;
-/// Seconds an exercise takes, one with a stroke, with a sweep and with a trace.
+/// Seconds an exercise takes, one with a stroke, with a sweep and with a trace; of two at once the
+/// longer.
 const LASTS: [f32; 4] = [1.8, 6.0, 11.0, 7.0];
 
 /// The place between two on the same joint.

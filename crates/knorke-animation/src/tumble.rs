@@ -222,6 +222,9 @@ const KNEE: [f32; 3] = [0.05, 2.4, 0.7];
 /// An ankle's bends count from how the foot stands at rest. Up as far as it bends with the
 /// body's weight on it.
 const ANKLE: [f32; 3] = [-0.75, 0.6, 0.35];
+/// An upper arm turns this far about itself, from the rest pose with the arms out: outwards and
+/// inwards, in radians. Beyond that the skin of the shoulder wrings.
+const WRINGS: [f32; 2] = [-1.85, 2.2];
 /// The forearm turns the hand this far.
 const ROLL: f32 = 1.2;
 
@@ -394,6 +397,18 @@ fn frames(p: &Points) -> [[Vec3; 3]; 2] {
 fn front(neutral: Vec3, [upper, lower]: [Vec3; 2], sense: f32) -> Vec3 {
     let bent = across(lower, upper) * sense;
     across(neutral * 0.2 + bent, upper).normalized()
+}
+
+/// How far `turn` goes about `axis` beyond [`WRINGS`].
+fn wrung(turn: Quat, axis: Vec3) -> f32 {
+    let [out, inward] = WRINGS;
+    let middle = 0.5 * (out + inward);
+    let about = Vec3::new(turn.x, turn.y, turn.z).dot(axis);
+    let about = 2.0 * det::atan2(about, turn.w) - middle;
+    // the short way round from the middle
+    let whole = core::f32::consts::TAU;
+    let about = about - whole * (about / whole + 0.5).floor() + middle;
+    about - about.clamp(out, inward)
 }
 
 /// The turn that brings `up` and `side` of the one to those of the other.
@@ -1193,7 +1208,19 @@ impl Tumble {
                 let neutral = arc(up * -1.0, ways[0]).rotate(ahead);
                 let own = self.joints[usize::from(upper)].rotation;
                 let was = [clip[b] - clip[a], own.rotate(self.rest.fronts[k][i])];
-                let first = turned(was, [ways[0], front(neutral, ways, sense)]);
+                let mut first = turned(was, [ways[0], front(neutral, ways, sense)]);
+                if k == 1 {
+                    let joint = skeleton.joints()[usize::from(upper)];
+                    let holds = joint.parent.map_or(place.rotation, |j| {
+                        chest * self.joints[usize::from(j)].rotation
+                    });
+                    let along = skeleton.joints()[usize::from(lower)].rest.translation;
+                    let along = joint.rest.rotation.rotate(along).normalized();
+                    let side = if i == 0 { 1.0 } else { -1.0 };
+                    let turn = holds.conjugate() * first * own * joint.rest.rotation.conjugate();
+                    let over = wrung(turn, along * side);
+                    first = Quat::from_axis_angle(ways[0], -over * side) * first;
+                }
                 let mut second = bone(first, b, c);
                 let mut third = bone(second, c, d);
                 if k == 1 {

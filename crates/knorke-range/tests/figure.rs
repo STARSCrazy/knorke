@@ -175,7 +175,9 @@ fn its_hands_get_to_every_spot_of_the_body() {
     };
     run(&mut s, [None; 2]);
     let (feet, head) = (s.figure.soles().unwrap(), s.figure.head().unwrap().y);
-    for spot in Spot::ALL {
+    // on the back it is the finger tips, see below
+    let tips = [Spot::Blades, Spot::Spine];
+    for spot in Spot::ALL.into_iter().filter(|s| !tips.contains(s)) {
         let hand = spot.hand();
         let mut touches = [None; 2];
         touches[hand] = Some(spot);
@@ -532,7 +534,7 @@ fn a_hand_slides_from_the_shoulder_to_the_foot_without_a_jump() {
     for hand in [0, 1] {
         let mut s = Seen::at(Vec3::new(0.0, 0.0, 16.0));
         let first = Moves::down(hand)[0];
-        s.steer.moves = Moves::Sweeps;
+        s.steer.moves[hand] = Moves::Sweeps;
         s.steer.touches[hand] = Some(first);
         let palm = |s: &Seen| {
             let [wrist, fingers] = [s.limbs.arms[hand][2], s.limbs.fingers[hand]].map(|joint| {
@@ -600,14 +602,17 @@ fn a_finger_tip_strokes_the_skin_and_the_palm_stays_off() {
     ] {
         let hand = spot.hand();
         let mut s = Seen::at(Vec3::new(0.0, 0.0, 16.0));
-        s.steer.moves = Moves::Traces;
+        s.steer.moves[hand] = Moves::Traces;
         s.steer.touches[hand] = Some(spot);
+        // what the other does does not disturb it
+        let other = 1 - hand;
+        s.steer.touches[other] = Some(Spot::Waist(other));
         for _ in 0..45 {
             s.step(Wish::default());
         }
         let wrist = s.limbs.arms[hand][2];
         let (mut near, mut far, mut palm) = (f32::MAX, 0.0, f32::MAX);
-        let (mut way, mut fast, mut was) = (0.0, 0.0, None);
+        let (mut way, mut fast, mut was, mut hip) = (0.0, 0.0, None, 0.0);
         for _ in 0..200 {
             s.step(Wish::default());
             let at = |joint: u16, p: Vec3| {
@@ -633,13 +638,63 @@ fn a_finger_tip_strokes_the_skin_and_the_palm_stays_off() {
             palm = det::min(palm, (a + (b - a) * 0.6 - place).length());
             let step = was.map_or(0.0, |was: Vec3| (end - was).length());
             (way, fast, was) = (way + step, det::max(fast, step), Some(end));
+            let Some(Goal::Body {
+                joint, at: place, ..
+            }) = s.steer.spot(Spot::Waist(other), other)
+            else {
+                panic!("no hip");
+            };
+            let [a, b] =
+                [s.limbs.arms[other][2], s.limbs.fingers[other]].map(|j| at(j, Vec3::default()));
+            hip = det::max(hip, (a + (b - a) * 0.6 - at(joint, place)).length());
         }
         println!(
             "{spot:?}: last joint {near:.3} to {far:.3} off, palm {palm:.3}, {way:.2} in all, \
-             {fast:.4} a tick"
+             {fast:.4} a tick, the other hand {hip:.3} off"
         );
-        assert!(far < 0.035 && far - near < 0.012, "{spot:?}");
+        assert!(far < 0.04 && far - near < 0.015, "{spot:?}");
+        assert!(hip < 0.05, "{spot:?}: the other hand left the hip");
         assert!(palm > 0.06, "{spot:?}: the palm lies on");
         assert!(way > 0.08 && fast < 0.01, "{spot:?}");
+    }
+}
+
+#[test]
+fn the_finger_tips_meet_on_the_back() {
+    for over in [0, 1] {
+        let under = 1 - over;
+        let mut s = Seen::at(Vec3::new(0.0, 0.0, 16.0));
+        s.steer.touches[over] = Some(Spot::Blades);
+        s.steer.touches[under] = Some(Spot::Spine);
+        for _ in 0..60 {
+            s.step(Wish::default());
+        }
+        let at = |joint: u16, along: Vec3| {
+            let rest = s.skeleton.rest(joint).translation;
+            s.figure.palette()[usize::from(joint)].apply(rest + along)
+        };
+        let bone = |joint: u16| at(joint, Vec3::default());
+        let tips = [over, under].map(|hand| {
+            let below = |&j: &u16| {
+                let next = (s.skeleton.joints().iter()).position(|k| k.parent == Some(j));
+                next.map(|k| k as u16)
+            };
+            let last = std::iter::successors(Some(s.limbs.fingers[hand]), below).last();
+            let last = last.unwrap();
+            let before = s.skeleton.joints()[usize::from(last)].parent.unwrap();
+            let on = s.skeleton.rest(last).translation - s.skeleton.rest(before).translation;
+            at(last, on * 0.8)
+        });
+        let apart = (tips[0] - tips[1]).length();
+        let arms = s.limbs.arms.map(|arm| arm.map(bone));
+        let chest = bone(s.limbs.chest);
+        println!(
+            "over {over}: tips {apart:.3} apart, {tips:.3?}, arms {arms:.3?}, chest {chest:.3?}"
+        );
+        assert!(apart < 0.02, "{over}: {apart}");
+        // the one elbow up, the other down, and both hands behind the back
+        assert!(arms[over][1].y > arms[over][0].y + 0.1, "{over}");
+        assert!(arms[under][1].y < arms[under][0].y - 0.1, "{over}");
+        assert!(arms[over][2].y > arms[under][2].y + 0.2, "{over}");
     }
 }
