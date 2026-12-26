@@ -259,7 +259,11 @@ pub(crate) fn spots(figure: &Model, skeleton: &Skeleton) -> (Vec<[Vec<Goal>; 2]>
         .collect();
     // where the line out of a bone starts, and the joint that carries the place
     let line = |spot: Spot, hand: usize, [further, aside]: [f32; 2]| {
-        let ([joint, next], along, out) = spot.place(limbs, hand);
+        let ([joint, next], along, mut out) = spot.place(limbs, hand);
+        if matches!(spot, Spot::InnerThigh(_)) && !skirt.is_empty() {
+            // a skirt hangs from thigh to thigh: the hand stays before it
+            out = Vec3::new(0.2 * out.x, 0.0, out.z).normalized();
+        }
         let on = skeleton.rest(joint);
         let bone = skeleton.rest(next).translation - on.translation;
         let mut from = on.translation + bone * (along + further) + Vec3::new(aside, 0.0, 0.0);

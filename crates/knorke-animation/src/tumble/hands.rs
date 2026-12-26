@@ -68,6 +68,9 @@ const SINKS: [f32; 2] = [0.64, 0.2];
 const LEANS: [f32; 3] = [0.9, 0.85, -0.6];
 /// How much of the lean and of the way down is left in a squat.
 const SQUATS: [f32; 2] = [0.5, 1.2];
+/// How far the shoulders turn, in radians, to bring down that of a hand that goes to the body alone.
+/// More pulls a cape off the back, and from 0.25 on a knee jerks.
+const TURNS: f32 = 0.15;
 /// How much of the lean an arm that has nothing to do leaves out: it hangs.
 const HANGS: f32 = 0.85;
 /// How much of an arm is used before the trunk helps.
@@ -179,15 +182,15 @@ impl Palm {
 }
 
 /// Bends the trunk ahead by the share `leans` of `much`, 0 to 1, and the knees by the share `deep`
-/// of that; the feet stay. `joints` are those of
-/// `pose` after that.
+/// of that; the feet stay. `turns` is how far the shoulders turn down to the left, or to the right
+/// below 0. `joints` are those of `pose` after that.
 fn stoop(
     limbs: &Limbs,
     skeleton: &Skeleton,
     pose: &mut [Xform],
     joints: &mut Vec<Xform>,
     much: f32,
-    [leans, deep]: [f32; 2],
+    [leans, deep, turns]: [f32; 3],
 ) {
     skeleton.placed(pose, Xform::IDENTITY, joints);
     if much <= 0.0 {
@@ -208,11 +211,14 @@ fn stoop(
         spine = p;
     }
     let left = Vec3::new(1.0, 0.0, 0.0);
-    for (j, lean) in [pelvis, spine, usize::from(limbs.neck)]
+    let ahead = Vec3::new(0.0, 0.0, 1.0);
+    for ((j, lean), turn) in [pelvis, spine, usize::from(limbs.neck)]
         .into_iter()
         .zip(LEANS)
+        .zip([0.0, -1.0, 0.6])
     {
-        let turn = Quat::from_axis_angle(left, lean * leans * much);
+        let turn = Quat::from_axis_angle(ahead, turn * turns * much)
+            * Quat::from_axis_angle(left, lean * leans * much);
         let (parent, own) = (
             above(j).map_or(Quat::IDENTITY, |p| joints[p].rotation),
             joints[j],
@@ -332,15 +338,17 @@ impl Poser {
         let squats = hands
             .iter()
             .any(|(goal, weight)| *weight > 0.0 && squats(goal));
+        // the shoulder of a hand that goes there alone turns down to it
+        let turns = TURNS * (hands[0].1 - hands[1].1) * f32::from(u8::from(all));
         // from 1 on it is the knees that give more, and the back comes up again: the head stays
         // above the hips
         let share = |bend: f32| match (all, squats) {
             (true, _) => {
                 let deep = det::max(bend - 1.0, 0.0);
-                [0.9 - 0.2 * deep, 0.4 + 0.7 * deep]
+                [0.75 - 0.1 * deep, 0.5 + 0.6 * deep, turns]
             }
-            (_, true) => SQUATS,
-            _ => [1.0; 2],
+            (_, true) => [SQUATS[0], SQUATS[1], 0.0],
+            _ => [1.0, 1.0, 0.0],
         };
         let most = if all { 2.0 } else { 1.0 };
         let mut much = 0.0;
