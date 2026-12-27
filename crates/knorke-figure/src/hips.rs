@@ -76,6 +76,8 @@ const PUSHED_TO: [f32; 2] = [0.06, 0.15];
 const ROUNDS_LEVEL: usize = 60;
 const LEVEL: [f32; 2] = [0.5, 0.5];
 const LEVEL_TO: [f32; 2] = [0.12, 0.2];
+/// How much of that goes inwards: all of it would take the hip its breadth.
+const INWARDS: f32 = 0.2;
 /// The most either of them moves the skin.
 const MOST: f32 = 0.05;
 /// How near another piece of the same skin is where one is sewn on.
@@ -483,7 +485,8 @@ impl Fold {
                 .zip(&self.round)
                 .map(|((((along, way, off), &at), far), &(side, _, level))| {
                     let level = level * folds.round[side] * ends(along, LEVEL_TO);
-                    at + way * ((far - held(off)) * level)
+                    let by = far - held(off);
+                    at + way * (by * level * if by < 0.0 { INWARDS } else { 1.0 })
                 }),
         );
         core::mem::swap(at, next);
