@@ -30,7 +30,7 @@ const TURNS: [f32; 2] = [0.25, 0.3];
 /// Thighs turned this differently, in radians, no longer leave each other less room.
 const ALIKE: f32 = 1.0;
 /// Tight cloth lies in folds where it is pushed together, so far apart on the cloth.
-const CREASE: f32 = 0.026;
+const CREASE: f32 = 0.016;
 /// It feels so far up and down the leg how much it is pushed together.
 const SPAN: f32 = 0.07;
 
