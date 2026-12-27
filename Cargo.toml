@@ -35,6 +35,7 @@ members = [
     "crates/knorke-game",
     "crates/knorke-stealth",
     "crates/knorke-range",
+    "crates/knorke-touch",
     "bindings/knorke-pixel-c",
     "bindings/knorke-nav-c",
     "crates/knorke-report",
@@ -96,6 +97,7 @@ knorke-text = { path = "crates/knorke-text", version = "0.0.1" }
 knorke-collision = { path = "crates/knorke-collision", version = "0.0.1" }
 knorke-physics = { path = "crates/knorke-physics", version = "0.0.1" }
 knorke-game = { path = "crates/knorke-game", version = "0.0.1" }
+knorke-touch = { path = "crates/knorke-touch", version = "0.0.1" }
 knorke-stealth = { path = "crates/knorke-stealth", version = "0.0.1" }
 png = "0.17"
 # TrueType rasteriser for knorke-text (feature `ttf`, ADR 0025); without hashbrown/simd.

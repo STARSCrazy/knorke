@@ -26,6 +26,7 @@ use knorke_input::{Button, InputState, MouseButton, PadAxis, PadButton, Scancode
 use knorke_math::{Vec2, Vec3};
 use knorke_range::beach::{self, Beach};
 use knorke_range::hub::{self, Gate, Zone};
+use knorke_range::nerves::Nerves;
 use knorke_range::play::{HAUNTED, Play, Shot, Spray, Strike, Wish as PlayWish};
 use knorke_range::stroll::{self, Stroll, Stroller};
 use knorke_range::view::sound::{self, Sound};
@@ -33,6 +34,7 @@ use knorke_range::view::{Haunts, THREADS, View};
 use knorke_range::{Command, Player, Sim, TICKS_PER_SECOND};
 use knorke_replay::Simulation;
 use knorke_runtime::FixedStep;
+use knorke_touch::{Person, Reaction};
 use knorke_types::Tick;
 use load::shown;
 
@@ -66,6 +68,8 @@ fn portal_draws(
 struct Worlds {
     hub: Stroll,
     play: Play,
+    nerves: Nerves,
+    reaction: Option<Reaction>,
     play_built: bool,
     beach: Beach,
     range: Sim,
@@ -79,10 +83,13 @@ impl Worlds {
         let hub = Stroll::new();
         let before_stroller = hub.figure;
         let range = Sim::new();
+        let play = Play::new();
         let before_player = range.world.player;
         Self {
             hub,
-            play: Play::new(),
+            nerves: Nerves::new(Person::relaxed(), &play.figure),
+            reaction: None,
+            play,
             play_built: false,
             beach: Beach::new(),
             range,
@@ -111,6 +118,7 @@ impl Worlds {
             }
             Zone::Play => {
                 self.play = Play::new();
+                self.nerves = Nerves::new(Person::relaxed(), &self.play.figure);
                 self.before_stroller = self.play.figure;
                 haunts.everywhere = false;
                 steer.yaw = 0.0;
@@ -350,6 +358,7 @@ fn main() -> Result<(), String> {
                     }
                     if tapped(Scancode::R, PadButton::Start) {
                         worlds.play = Play::new();
+                        worlds.nerves = Nerves::new(Person::relaxed(), &worlds.play.figure);
                     }
                     let click = |m, b| input.pressed(Button::Mouse(m)) || b;
                     let pulls = input.axis(PadAxis::LeftTrigger) > 0.5;
@@ -399,6 +408,7 @@ fn main() -> Result<(), String> {
                     };
                     worlds.before_stroller = worlds.play.figure;
                     worlds.play.step(next, &[wish]);
+                    worlds.reaction = Some(worlds.nerves.step(&worlds.play.figure));
                     if let Some(text) =
                         playing::exclaims([&worlds.before_stroller, &worlds.play.figure])
                     {
@@ -470,6 +480,7 @@ fn main() -> Result<(), String> {
                     step.alpha(),
                     seconds,
                 );
+                playing::feels(&mut view, worlds.reaction.as_ref());
                 if let Some(led) = view.led.as_mut().filter(|_| menu.is_some()) {
                     Fitting::aside(led);
                 }

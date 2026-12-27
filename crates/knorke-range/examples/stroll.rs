@@ -55,6 +55,7 @@ use knorke_figure::steer;
 use knorke_host::{Host, HostConfig, audio};
 use knorke_input::{Button, InputState, MouseButton, PadAxis, PadButton, Scancode};
 use knorke_math::Vec2;
+use knorke_range::nerves::Nerves;
 use knorke_range::play::{HAUNTED, Play, Shot, Spray, Strike, Wish};
 use knorke_range::stroll;
 use knorke_range::view::sound::{self, Sound};
@@ -62,6 +63,7 @@ use knorke_range::view::{Haunts, THREADS, View};
 use knorke_range::{Sim, TICKS_PER_SECOND};
 use knorke_replay::Simulation;
 use knorke_runtime::FixedStep;
+use knorke_touch::Person;
 use knorke_types::Tick;
 use load::shown;
 
@@ -122,6 +124,8 @@ fn main() -> Result<(), String> {
     let yard = Sim::new();
     let player = yard.world.player;
     let mut sim = Play::new();
+    let mut nerves = Nerves::new(Person::relaxed(), &sim.figure);
+    let mut reaction = None;
     let mut step = FixedStep::new(1_000_000_000 / TICKS_PER_SECOND, 4);
     let mut next = Tick(120);
     let mut input = InputState::new();
@@ -226,6 +230,7 @@ fn main() -> Result<(), String> {
             }
             if tapped(Scancode::R, PadButton::Start) {
                 sim = Play::new();
+                nerves = Nerves::new(Person::relaxed(), &sim.figure);
             }
             let click = |m, b| input.pressed(Button::Mouse(m)) || b;
             let pulls = input.axis(PadAxis::LeftTrigger) > 0.5;
@@ -279,6 +284,7 @@ fn main() -> Result<(), String> {
             };
             before = sim.figure;
             sim.step(next, &[wish]);
+            reaction = Some(nerves.step(&sim.figure));
             if let Some(text) = playing::exclaims([&before, &sim.figure]) {
                 view.say(0, text);
             }
@@ -298,6 +304,7 @@ fn main() -> Result<(), String> {
             }
         }
         playing::show(&mut view, &mut steer, &sim, &before, step.alpha(), seconds);
+        playing::feels(&mut view, reaction.as_ref());
         let menu = fitting.as_mut().filter(|f| f.open);
         if let Some(led) = view.led.as_mut().filter(|_| menu.is_some()) {
             Fitting::aside(led);

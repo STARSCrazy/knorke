@@ -623,6 +623,7 @@ Details in den ADRs unter `docs/adr/`, Inventuren unter `docs/inventory/`. **Aus
 | Auftrieb neben dem verdrängten Wasser (2026-12-23): Körper schwimmen auch mit `with_inertial_flow`, Widerstand wächst mit dem Quadrat der Geschwindigkeit | `knorke-physics` | 0037 |
 | Skelett-Animation (2026-12-21): `knorke-animation` mit Skelett, Clips, Überblenden und CPU-Skinning; die Wachen im Schießstand stehen, laufen, zielen, schießen und fallen damit | [17.4](#174-animation), [Stand und Test](3d/3d-5-shooter.md) | – |
 | Figuren aus GLB-Dateien (2026-12-21): `knorke-mesh/2` – `knorke-assets` liest Skin, Gelenke und Animationen (`Mesh::rig`, `MeshPart::skin`); der Schießstand nimmt `models/guard.glb` statt der eingebauten Figur (`View::with_figure`) | [17.4](#174-animation), [Stand und Test](3d/3d-5-shooter.md) | 0028 |
+| Gefühl bei Berührung (2026-12-27): das ganze TouchLab-Modell mit Erregungsverlauf als Baustein, darüber `Feeling`/`Reaction` für Spiele; im Spielplatz zeigt das Gesicht der Figur, was Schläge auslösen (`knorke_range::nerves`) | `knorke-touch`, `knorke-range` ([17.18](#1718-allgemeine-simulationsbausteine-und-touchlab-port-2026-12-03)) | 0010, 0011 |
 | Mausrad (2026-12-24): `InputEvent::MouseWheel` vom Host, Summe je Tick in `InputState::wheel`; Verbraucher ist PhysiX (stufenloser Zoom) | `knorke-input`, `knorke-host` | 0022 |
 | Schießstand als zweites Spiel (3D-5 Weg A und B, 2026-12-20): `knorke-range` mit Laufen, Mausblick, Schüssen, Marken und Funken im Hof aus virtualisierter Geometrie, Wachen, die zurückschießen; `Host::capture_mouse`, `InputEvent::MouseMove` | [Stand und Test](3d/3d-5-shooter.md) | 0021, 0031 |
 
@@ -1263,6 +1264,9 @@ Frage Manuel: Soll Knorke einen allgemeinen Simulationskern bekommen, ohne konkr
 |---|---|
 | `knorke_math::det64` und `dynamics::{approach, noisy_or, Dwell, Real}` (für `f32` und `f64`) | erledigt 2026-12-03 (16) |
 | TouchLab-Modell (`src/model`) nach Rust: Crate `touchlab-sim` im TouchLab-Repo (`TouchLab/rust/`), nutzt Knorke per Pfad; Daten und Modell bleiben dort, nicht in Knorke. Prüfung gegen 15 JS-Referenzläufe: 319 085 Werte bitgleich, Experimente 9/9 gleich (JS selbst 8/9), Snapshot-Test grün | erledigt 2026-12-03 (nicht committet). Offen: Gleichstand beim Kontakt-Sortieren ungetestet; Restore alloziert; Vorschläge `SnapshotValue` für `String`/`BTreeMap<String,_>`, `det64::clamp` |
+| TouchLab-Modell als Crate `knorke-touch` in Knorke (Manuel, 2026-12-27; ersetzt „bleiben dort, nicht in Knorke“). Verbraucher: der Spielplatz in `knorke-range`. Abnahme: 20 JS-Referenzläufe gleich, Tests für `Feeling`, Snapshot und Replay | erledigt 2026-12-27 (16). Am Bild hängen nur Schläge und nicht-sexuelle Reaktionen; Erregung gibt es nur als Zahlen |
+| TouchLab auf `knorke-touch` umstellen, damit das Modell nicht doppelt gepflegt wird | offen |
+| Sanfte Berührung und Kitzeln an der Figur im Spielplatz auslösen | offen |
 | Ereignisse zu beliebigen Zeitpunkten (Drake-Witness, FMI-Event-Mode) statt nur fester Tick | offen – erst mit Nutzer |
 | Co-Simulation mit FMI 3.0 (FMU importieren/exportieren) | offen – erst mit Nutzer |
 | Instanz-Batching (viele Welten parallel, MuJoCo `mjBatch`, Brax `vmap`) | offen – mit `Parallel` heute schon von außen möglich |

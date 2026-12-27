@@ -66,12 +66,14 @@ use knorke_gpu::{CommandBuffer, Gpu, LiveCounter, Texture};
 use knorke_math::{Vec2, Vec3, det, linear_to_srgb};
 use knorke_range::arena;
 use knorke_range::beach::Beach;
+use knorke_range::nerves::Nerves;
 use knorke_range::play::{HAUNTED, Play, Shot as Thrown, Spray, Strike, Wish as PlayWish};
 use knorke_range::stroll::{CRATES, Stroll, Wish};
 use knorke_range::view::THREADS;
 use knorke_range::view::{Haunts, View, crate_block};
 use knorke_range::{EYE, Player, Sim};
 use knorke_replay::Simulation;
+use knorke_touch::Person;
 use knorke_types::{Diagnostic, Tick};
 
 /// Width and height of a picture and of a film.
@@ -587,6 +589,7 @@ fn play_film<'d>(
     view.set_stations(playing::signs()?);
     let yard = Sim::new();
     let mut play = Play::new();
+    let mut nerves = Nerves::new(Person::relaxed(), &play.figure);
     let yaw = yaw.to_radians();
     (play.figure.pos, play.figure.yaw) = (Vec3::new(x, y, z), core::f32::consts::PI - yaw);
     (steer.yaw, steer.pitch) = (yaw, -0.16);
@@ -650,6 +653,7 @@ fn play_film<'d>(
         let before = play.figure;
         let start = Instant::now();
         play.step(Tick(u64::from(t)), &[w]);
+        let reaction = nerves.step(&play.figure);
         spent[0] += start.elapsed().as_secs_f32();
         let start = Instant::now();
         if let Some(haunts) = &mut haunts {
@@ -666,6 +670,7 @@ fn play_film<'d>(
             steer = by.looking_like(&steer);
         }
         playing::show(&mut view, &mut steer, &play, &before, 1.0, 1.0 / 60.0);
+        playing::feels(&mut view, Some(&reaction));
         if let Some(led) = view.led.as_mut().filter(|_| menu.is_some()) {
             closet::Fitting::aside(led);
         }

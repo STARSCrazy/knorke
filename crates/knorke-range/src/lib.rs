@@ -8,6 +8,7 @@
 //! - [`stroll`] is a figure to steer through the yard, for trying out motions and clothes.
 //! - [`beach`] is a sunny beach for that figure, with a sea of `knorke-render3d` before it.
 //! - [`play`] puts that figure among bodies, water and machines of `knorke-physics`.
+//! - [`nerves`] lets it feel blows (`knorke-touch`).
 //! - Feature `view` adds the picture on the GPU 3D renderer ([`view::View`]); the window
 //!   program is the example `shooting_range`.
 //!
@@ -21,6 +22,7 @@
 pub mod arena;
 pub mod beach;
 pub mod hub;
+pub mod nerves;
 pub mod play;
 pub mod stroll;
 // The picture reads the game and never feeds it: it may use the platform's float functions.

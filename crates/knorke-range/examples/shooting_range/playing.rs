@@ -2,13 +2,14 @@
 //! in it.
 
 use knorke_math::{Vec2, Vec3, det};
-use knorke_range::beach;
 use knorke_range::play::{Play, SIGNS};
 use knorke_range::stroll::{Act, BLAST_TICKS, Stroller};
 use knorke_range::view::View;
+use knorke_range::{beach, nerves};
 use knorke_scene3d::Texture;
 use knorke_scene3d::sea::Moment;
 use knorke_text::{Align, Font, Style, draw_rgba8, layout};
+use knorke_touch::Reaction;
 
 use knorke_figure::steer::{self, Steer};
 
@@ -168,6 +169,14 @@ pub(crate) fn on_the_beach(
     let level = sea.at(Vec2::new(eye.x, eye.z)).level;
     eye.y = steer.dip(ticks[1], eye.y, level, seconds);
     view.led = Some(led);
+}
+
+/// Its face shows what it feels, where the motion does not ask for a face of its own.
+#[allow(dead_code, reason = "only used by the playground")]
+pub(crate) fn feels(view: &mut View<'_>, reaction: Option<&Reaction>) {
+    if let Some(led) = view.led.as_mut().filter(|l| l.limp.is_none()) {
+        led.mood = led.mood.or_else(|| reaction.and_then(nerves::mood));
+    }
 }
 
 /// What it says to what happened in this tick; only its lips move, there is no sound.

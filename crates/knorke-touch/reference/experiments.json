@@ -1,0 +1,104 @@
+{
+ "revision": "worktree-sha256:07fa498863bdce42d2dd4023b0502da8b206497c3a3cb924ad8ddffb65bb0ebf",
+ "rows": [
+  {
+   "name": "Kontext: Valenz erwünscht − unerwünscht",
+   "control": 0,
+   "effect": 0.9438874925987348,
+   "delta": 0.9438874925987348,
+   "criterion": "Effekt ≥ 0,40",
+   "pass": true
+  },
+  {
+   "name": "Kontextablation: Valenzdifferenz",
+   "control": 0,
+   "effect": 0,
+   "delta": 0,
+   "criterion": "Betrag < 1e−9",
+   "pass": true
+  },
+  {
+   "name": "CT: 3 − 30 cm/s",
+   "control": 0,
+   "effect": 0.8971109510790432,
+   "delta": 0.8971109510790432,
+   "criterion": "Effekt ≥ 0,15",
+   "pass": true
+  },
+  {
+   "name": "Vibration: an − aus",
+   "control": 0,
+   "effect": 0.5199990875187727,
+   "delta": 0.5199990875187727,
+   "criterion": "Effekt ≥ 0,15",
+   "pass": true
+  },
+  {
+   "name": "Adaptation: SA-Abnahme 0,5 → 8 s",
+   "control": 0,
+   "effect": 0.3036717996557802,
+   "delta": 0.3036717996557802,
+   "criterion": "Effekt ≥ 0,10; Kontrolle < 0,01",
+   "pass": true
+  },
+  {
+   "name": "Gesamtintensität: Abnahme 0,5 → 8 s",
+   "control": 0,
+   "effect": 0.4025477445304725,
+   "delta": 0.4025477445304725,
+   "criterion": "Effekt ≥ 0,10",
+   "pass": true
+  },
+  {
+   "name": "Eigenvorhersage: relative Abschwächung",
+   "control": 0,
+   "effect": 0.21639267032893772,
+   "delta": 0.21639267032893772,
+   "criterion": "Effekt ≥ 0,20; Kontrolle < 1e−9",
+   "pass": true
+  },
+  {
+   "name": "Peripherie: Selbst/Fremd max. Abweichung",
+   "control": 0,
+   "effect": 0,
+   "delta": 0,
+   "criterion": "Effekt < 1e−9",
+   "pass": true
+  },
+  {
+   "name": "Ohne Adaptation: Gesamtintensitätsabnahme",
+   "control": 0,
+   "effect": 0.13471189686307905,
+   "delta": 0.13471189686307905,
+   "criterion": "Ursprüngliches Ziel < 0,01",
+   "pass": false
+  }
+ ],
+ "sweep": [
+  {
+   "speed": 0.3,
+   "ct": 0.050214457393328304,
+   "valence": 0.09229509295274005
+  },
+  {
+   "speed": 1,
+   "ct": 0.48539979459667315,
+   "valence": 0.31003992430989685
+  },
+  {
+   "speed": 3,
+   "ct": 0.9473254084723715,
+   "valence": 0.5443471731592588
+  },
+  {
+   "speed": 10,
+   "ct": 0.42435381549008905,
+   "valence": 0.2793210096589243
+  },
+  {
+   "speed": 30,
+   "ct": 0.050214457393328304,
+   "valence": 0.09229509295274003
+  }
+ ]
+}

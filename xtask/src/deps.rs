@@ -138,6 +138,14 @@ const RULES: &[Rule] = &[
         through: &[],
         why: "knorke-figure is a figure for any game: simulation on types and math, its body on animation, scene and assets; no GPU, host, exec or game (plan 17.4)",
     },
+    // Plan 17.18: what a figure feels; the game carries it to a body.
+    Rule {
+        from: &["knorke-touch"],
+        to: &["*"],
+        except: &["knorke-types", "knorke-math", "bytemuck", "mint", "libm"],
+        through: &[],
+        why: "knorke-touch is a model on knorke-types and knorke-math only and knows no figure; closed dependency list (plan 17.18)",
+    },
     // ADR 0021: the GPU 3D renderer reads the same scene; it shares nothing with the CPU path.
     Rule {
         from: &["knorke-render3d"],

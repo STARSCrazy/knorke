@@ -14,6 +14,8 @@ knorke-replay = { workspace = true }
 knorke-collision = { workspace = true }
 # The figure to steer; its body is part of the picture.
 knorke-figure = { workspace = true }
+# What it feels (module `nerves`).
+knorke-touch = { workspace = true }
 # The physics playground (module `play`).
 knorke-physics = { workspace = true }
 knorke-observe = { workspace = true }
