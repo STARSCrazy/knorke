@@ -375,6 +375,16 @@ fn finer(part: &mut MeshPart) {
     part.normals = own.map(|_| normals.iter().map(|n| [n.x, n.y, n.z]).collect());
 }
 
+/// Leaves out the triangles of `part` that were `gone` before it hung: the pieces [`finer`] made
+/// of each lie in its place.
+pub(crate) fn leave_out(part: &mut MeshPart, gone: &[bool]) {
+    let triangles = part.indices.as_chunks::<3>().0;
+    let pieces = triangles.len() / gone.len().max(1);
+    let shown = triangles.iter().enumerate();
+    let shown = shown.filter(|(i, _)| !gone[i / pieces]);
+    part.indices = shown.flat_map(|(_, t)| *t).collect();
+}
+
 pub(crate) type Bound = ([u16; 4], [f32; 4]);
 
 /// The four strongest joints of both.
@@ -740,6 +750,25 @@ mod tests {
         let mut tucked = tube();
         hang(&mut tucked, &joints, fit(0.0, Some(0.25)));
         assert!(front(&tucked, 0.2) < 0.153, "{}", front(&tucked, 0.2));
+    }
+
+    #[test]
+    fn what_was_gone_before_it_hung_is_left_out_piece_by_piece() {
+        let joints = Joints {
+            limbs: vec![(Limb::Trunk, false)],
+        };
+        let mut shirt = tube();
+        let high = |part: &MeshPart| -> Vec<bool> {
+            let of =
+                |t: &[u32; 3]| t.map(|i| part.positions[i as usize][1]).iter().sum::<f32>() > 1.2;
+            part.indices.as_chunks::<3>().0.iter().map(of).collect()
+        };
+        let gone = high(&shirt);
+        hang(&mut shirt, &joints, fit(0.7, None));
+        let left = high(&shirt).iter().filter(|high| !**high).count();
+        leave_out(&mut shirt, &gone);
+        assert!(!high(&shirt).contains(&true));
+        assert_eq!(shirt.indices.len(), 3 * left);
     }
 
     #[test]

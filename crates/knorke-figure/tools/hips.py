@@ -6,8 +6,9 @@ The mesh is tight trousers on a figure of the wardrobe (used: `kleidung/yogahose
 without any detail. It is filled with a lattice. What lies in the pelvis and in the thigh bone
 moves with those, all between them stays as rigid as possible (Sorkine and Alexa 2007) and does
 not go through itself. What the skin does beyond its joints is kept for each way the left thigh
-is turned, as a few moves of which all are mixed. Needs numpy, scipy and numba; 12 threads take
-about ten minutes.
+is turned, as a few moves of which all are mixed, and so is what is different when both thighs
+are turned alike: between them one leaves the other no room. Needs numpy, scipy and numba; 12
+threads take about an hour.
 """
 
 import json
@@ -221,34 +222,37 @@ class Tissue:
             bone[within(bend, knee, 0.022)] = thigh
         return bone
 
-    def pose(self, up, out, about, share):
-        """The joints with the left thigh so far there."""
-        hip, knee = self.joints[self.thighs["l"]], self.joints[self.knees["l"]]
-        down = (knee - hip) / np.linalg.norm(knee - hip)
-        rest_up, rest_out = np.arctan2(down[2], -down[1]), np.arcsin(down[0])
-        turn = (
-            Rotation.from_rotvec([-up, 0, 0])
-            * Rotation.from_rotvec([0, 0, out - rest_out])
-            * Rotation.from_rotvec([rest_up, 0, 0])
-            * Rotation.from_rotvec(down * about)
-        )
-        turn = Rotation.from_rotvec(turn.as_rotvec() * share)
+    def pose(self, up, out, about, legs, share):
+        """The joints with the thighs of these `legs` so far there."""
         turns, moves = np.tile([0, 0, 0, 1.0], (len(self.joints), 1)), np.zeros((len(self.joints), 3))
-        for name, j in self.names.items():
-            if name.endswith("_l") and name.split("_")[0] in ("thigh", "calf", "foot", "patella", "ball"):
-                turns[j], moves[j] = turn.as_quat(), hip - turn.apply(hip)
+        for leg in legs:
+            side = 1 if leg == "l" else -1
+            hip, knee = self.joints[self.thighs[leg]], self.joints[self.knees[leg]]
+            down = (knee - hip) / np.linalg.norm(knee - hip)
+            rest_up, rest_out = np.arctan2(down[2], -down[1]), np.arcsin(down[0] * side)
+            turn = (
+                Rotation.from_rotvec([-up, 0, 0])
+                * Rotation.from_rotvec([0, 0, side * (out - rest_out)])
+                * Rotation.from_rotvec([rest_up, 0, 0])
+                * Rotation.from_rotvec(down * about * side)
+            )
+            turn = Rotation.from_rotvec(turn.as_rotvec() * share)
+            for name, j in self.names.items():
+                part, _, of = name.rpartition("_")
+                if of == leg and part in ("thigh", "calf", "foot", "patella", "ball"):
+                    turns[j], moves[j] = turn.as_quat(), hip - turn.apply(hip)
         return turns, moves
 
-    def solve(self, way):
+    def solve(self, way, legs):
         x, n = self.x, len(self.x)
         free, held = np.where(~self.held)[0], np.where(self.held)[0]
         inner = self.net[free][:, free]
         solver = splu((inner + diags(np.full(len(free), TOUCH))).tocsc())
         ends = self.net[free][:, held]
-        was, _ = skinned(x, self.x_on, *self.pose(*way, 0.0))
+        was, _ = skinned(x, self.x_on, *self.pose(*way, legs, 0.0))
         at = was.copy()
         for step in range(1, STEPS + 1):
-            now, _ = skinned(x, self.x_on, *self.pose(*way, step / STEPS))
+            now, _ = skinned(x, self.x_on, *self.pose(*way, legs, step / STEPS))
             at, was = at + now - was, now
             at[held] = now[held]
             for _ in range(ROUNDS if step < STEPS else LAST):
@@ -274,9 +278,9 @@ class Tissue:
                 at[free] = solver.solve(pull[free] - ends @ at[held] + TOUCH * goal[free])
         return at, turn
 
-    def beyond(self, way):
+    def beyond(self, way, legs):
         """How far the skin goes beyond its joints, as moves of the figure at rest."""
-        at, turn = self.solve(way)
+        at, turn = self.solve(way, legs)
         skin = self.at[self.region]
         there = np.einsum("vkij,vkj->vki", turn[self.near], skin[:, None] - self.x[self.near]) + at[self.near]
         there = (there * self.shares[:, :, None]).sum(1)
@@ -284,12 +288,24 @@ class Tissue:
             sinks, normals = self.sinks(there)
             out = 0.5 * self.much * np.clip(sinks - self.hollow, 0, 0.003)
             there = there + normals * out[:, None]
-        plain, turns = skinned(skin, four(self.skin_on), *self.pose(*way, 1.0))
-        return Rotation.from_quat(turns).inv().apply(there - plain) * self.much[:, None]
+        plain, turns = skinned(skin, four(self.skin_on), *self.pose(*way, legs, 1.0))
+        there = plain + (there - plain) * self.much[:, None]
+        # soft parts give way and do not shrink: where the skin is drawn taut it does not sink in
+        normals = self.normals(there)
+        there += normals * np.maximum(((plain - there) * normals).sum(1), 0)[:, None]
+        return Rotation.from_quat(turns).inv().apply(there - plain)
 
-    def write(self, table, path):
+    def mirrored(self, table):
+        """What the right thigh does, from what the left one does."""
+        skin = self.at[self.region] - self.middle
+        far, near = cKDTree(skin).query(skin * [-1, 1, 1], 3)
+        w = 1 / (far + 0.001) ** 2
+        w /= w.sum(1, keepdims=True)
+        return (table[:, near] * w[:, :, None]).sum(2) * [-1, 1, 1]
+
+    def moves(self, table):
+        """`table` as a few moves, and how much of each there is per way."""
         n = len(self.region)
-        skin = self.at[self.region]
         flat = table.transpose(1, 0, 2).reshape(n, -1)
         for _ in range(EVEN):
             flat = flat + 0.5 * (self.around @ flat - flat)
@@ -300,6 +316,10 @@ class Tissue:
         moves = np.round(moves / most[:, None]).astype("<i2")
         off = np.linalg.norm(((shares * most) @ moves - table).reshape(-1, 3), axis=1) * 1000
         print(f"{MOVES} moves: off by {off.mean():.2f} mm, 1 of 100 by {np.percentile(off, 99):.2f}")
+        return shares * most, moves.reshape(MOVES, n, 3).transpose(1, 0, 2)
+
+    def write(self, one, both, path):
+        (shares, moves), (more, both) = (self.moves(t) for t in (one, both - one - self.mirrored(one)))
         on = self.skin_on
         on = np.stack(
             [on[:, self.pelvis], on[:, self.names["spine_01"]]]
@@ -309,12 +329,14 @@ class Tissue:
         )
         on /= on.sum(1, keepdims=True)
         size = np.linalg.norm(self.joints[self.knees["l"]] - self.joints[self.thighs["l"]])
-        counts = [n, MOVES, len(UP), len(OUT), len(ABOUT)]
-        floats = [[size], UP, OUT, ABOUT, (shares * most).ravel(), np.c_[skin - self.middle, self.normals(skin), on].ravel()]
+        skin = self.at[self.region]
+        counts = [len(skin), MOVES, len(UP), len(OUT), len(ABOUT)]
+        floats = [[size], UP, OUT, ABOUT, shares.ravel(), more.ravel(), np.c_[skin - self.middle, self.normals(skin), on].ravel()]
         with open(path, "wb") as file:
             file.write(np.array(counts, "<u4").tobytes())
             file.write(np.concatenate(floats).astype("<f4").tobytes())
-            file.write(moves.reshape(MOVES, n, 3).transpose(1, 0, 2).tobytes())
+            file.write(moves.tobytes())
+            file.write(both.tobytes())
 
 
 def four(on):
@@ -329,17 +351,21 @@ def begin(path):
     tissue = Tissue(path)
 
 
-def beyond(way):
-    return tissue.beyond(way)
+def beyond(job):
+    return tissue.beyond(*job)
 
 
 if __name__ == "__main__":
     mesh, out = sys.argv[1:]
     ways = [(a, b, c) for a in UP for b in OUT for c in ABOUT]
-    table = []
+    # both thighs across the middle would stand in each other
+    pairs = [(a, max(b, OUT[1]), c) for a, b, c in ways]
+    jobs = [(way, "l") for way in ways] + [(way, "lr") for way in sorted(set(pairs))]
+    done = {}
     with ProcessPoolExecutor(9, initializer=begin, initargs=(mesh,)) as pool:
-        for moved in pool.map(beyond, ways):
-            table.append(moved)
-            if len(table) % 18 == 0:
-                print(f"{len(table)} of {len(ways)}", flush=True)
-    Tissue(mesh).write(np.array(table), out)
+        for job, moved in zip(jobs, pool.map(beyond, jobs)):
+            done[job] = moved
+            if len(done) % 18 == 0:
+                print(f"{len(done)} of {len(jobs)}", flush=True)
+    one, both = (np.array([done[way, legs] for way in of]) for of, legs in ((ways, "l"), (pairs, "lr")))
+    Tissue(mesh).write(one, both, out)

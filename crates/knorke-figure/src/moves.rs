@@ -607,7 +607,7 @@ pub fn yoga() -> [(&'static str, Stance); 24] {
         ..start
     };
     let seated = Stance {
-        hips: v(0.0, 0.11, 0.0),
+        hips: v(0.0, 0.12, 0.0),
         lean: [0.86, 1.63, 1.95],
         hands: two(v(0.1, 0.15, 0.78)),
         feet: two(v(0.09, 0.08, 0.86)),
@@ -670,10 +670,10 @@ pub fn yoga() -> [(&'static str, Stance); 24] {
         ..seated
     };
     let sits_wide = Stance {
-        hips: v(0.0, 0.11, 0.0),
-        lean: [-0.5, -0.15, 0.0],
-        hands: two(v(0.45, 0.63, 0.24)),
-        feet: two(v(0.52, 0.76, 0.3)),
+        hips: v(0.0, 0.12, 0.0),
+        lean: [-0.2, 0.0, 0.0],
+        hands: two(v(0.44, 0.7, 0.3)),
+        feet: two(v(0.55, 0.91, 0.38)),
         points: [0.6; 2],
         ..straddle
     };

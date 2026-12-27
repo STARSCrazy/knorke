@@ -631,9 +631,12 @@ impl Tumble {
         let hung = |i: usize| put(own[0], hips, clip[HIPS[i]] - clip[PELVIS]);
         let legs = [0, 1].map(|i| [long(HIPS[i], KNEES[i]), long(KNEES[i], FEET[i])]);
         for i in [0, 1, 0, 1] {
+            // legs held up lift nobody who sits off the floor
+            let sits = ((0.25 - s.hips.y) / 0.1).clamp(0.0, 1.0);
+            let held = ((s.feet[i].y - 0.2) / 0.1).clamp(0.0, 1.0);
             let way = s.feet[i] - (p[PELVIS] + hung(i));
             let over = way.length() - 0.99 * (legs[i][0] + legs[i][1]);
-            p[PELVIS] += way.normalized() * det::max(over, 0.0);
+            p[PELVIS] += way.normalized() * (det::max(over, 0.0) * (1.0 - sits * held));
         }
         p[CHEST] = p[PELVIS] + hips[0] * long(PELVIS, CHEST);
         p[NECK] = p[CHEST] + chest[0] * long(CHEST, NECK);

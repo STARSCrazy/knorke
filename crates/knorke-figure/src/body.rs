@@ -273,7 +273,7 @@ pub struct Figure {
     /// Skin and tight clothes about the hips.
     fold: Option<Fold>,
     /// For [`Fold::bend`].
-    normals: Vec<Vec3>,
+    normals: Vec<[Vec3; 2]>,
     poser: Poser,
     /// See [`Figure::soles`].
     soles: [[Vec3; 2]; 2],
@@ -295,7 +295,7 @@ pub struct Figure {
 
 /// How thick hips and thighs are about their joints, how close something comes before it is asked
 /// whether it presses, and the share of how deep it is in that bulges out beside it.
-const HIPS: f32 = 0.13;
+const HIPS: f32 = 0.11;
 const NEAR: f32 = 0.1;
 const BULGES: f32 = 0.9;
 
@@ -415,7 +415,8 @@ impl ModelPart {
         (layers.corners).extend(corners().map(|c| corner(&self.vertices[c])));
         layers.normals.extend(corners().map(|c| self.normals[c]));
         layers.bindings.extend(corners().map(|c| self.bindings[c]));
-        layers.ends.push(layers.corners.len());
+        let cloth = self.surface.is_some_and(|s| s.finish == Finish::Cloth);
+        layers.ends.push((layers.corners.len(), cloth));
         let uv = corners().map(|c| [self.vertices[c].u, self.vertices[c].v]);
         Shape::Hips(from..layers.corners.len(), uv.collect())
     }

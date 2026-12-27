@@ -3,6 +3,7 @@
 // -180 degrees to 2.9 for 180. Length 1 = no strand.
 // Wet cloth: 3, and 8 steps up to 11 for how covered the skin below it is, and up to 0.9 for how wet it is.
 // Under slime: 20, and up to 0.9 for how much of it.
+// Tight cloth: 32, a step per 1/256 fold, and 0.05 to 0.95 for how deep the folds are.
 #ifndef KNORKE_SCENE3D_STRAND_HLSLI
 #define KNORKE_SCENE3D_STRAND_HLSLI
 
@@ -29,6 +30,17 @@ float3 TakeStrand(inout float3 normal)
     float3 a, b;
     Across(normal, a, b);
     return a * cos(turn) + b * sin(turn);
+}
+
+// Takes how many folds there are up to here (x) and how deep they are (y) out of `normal`.
+float2 TakeCrease(inout float3 normal)
+{
+    float l = length(normal);
+    if (l < 31.5) {
+        return 0.0;
+    }
+    normal /= l;
+    return float2(floor(l - 32.0) / 256.0, saturate((frac(l) - 0.05) / 0.9));
 }
 
 // Takes how wet (x; below 0: how much slime is on it) and how covered (y) out of `normal`.

@@ -17,7 +17,9 @@ use crate::closet::GLASSES;
 use crate::cut::PATTERNS;
 use crate::dress::{self, Notes};
 use crate::gait::Shoes;
-use crate::hang::{Fit, Joints, between, drape, hang, moved, normals_of, smooth, welded};
+use crate::hang::{
+    Fit, Joints, between, drape, hang, leave_out, moved, normals_of, smooth, welded,
+};
 use crate::hat::Shell;
 use crate::over::{Worn, hair_over};
 use crate::seat::{How, Seat, Skin, Surface as Below, sum_of};
@@ -852,18 +854,19 @@ fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
     };
     let skirt = skirt.map(|(layer, part)| (layer, high(part)));
 
-    // A sock under trousers comes through as soon as the knee bends, so it is not drawn.
+    // Per part the triangles that are not drawn. They are left out last: what remains of trousers
+    // below a shirt would hang about the hips like a barrel.
+    let mut gone: Vec<Vec<bool>> = (whole.parts.iter())
+        .map(|p| vec![false; p.indices.len() / 3])
+        .collect();
+
+    // A sock under trousers comes through as soon as the knee bends.
     for &(layer, under) in &tight {
         let above = tight.iter().filter(|(l, _)| *l > layer);
         let cover = Cover::new(above.flat_map(|&(_, i)| corners(&whole.parts[i])).collect());
-        let hidden: Vec<bool> = (corners(&whole.parts[under]).iter())
-            .map(|t| cover.hides(*t))
-            .collect();
-        let part = &mut whole.parts[under];
-        let triangles = part.indices.as_chunks::<3>().0.iter().zip(&hidden);
-        part.indices = (triangles.filter(|(_, h)| !**h))
-            .flat_map(|(t, _)| *t)
-            .collect();
+        for (gone, t) in gone[under].iter_mut().zip(corners(&whole.parts[under])) {
+            *gone = cover.hides(t);
+        }
     }
 
     // So does the skin about the shoulder joint when an arm goes up or behind the back.
@@ -897,14 +900,11 @@ fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
 
     // What is tucked into a skirt would come through at the belt, for cloth feels no other cloth.
     if let Some((above, belt)) = skirt {
-        for (part, _) in (whole.parts[bare..].iter_mut().zip(&layers)).filter(|(_, l)| **l < above)
-        {
-            let shows = |&&t: &&[u32; 3]| {
-                (t.iter())
-                    .any(|&i| !(belt - 0.3..belt - 0.02).contains(&part.positions[i as usize][1]))
-            };
-            let triangles = part.indices.as_chunks::<3>().0.iter();
-            part.indices = triangles.filter(shows).flatten().copied().collect();
+        let parts = whole.parts[bare..].iter().zip(&mut gone[bare..]);
+        for ((part, gone), _) in parts.zip(&layers).filter(|(_, l)| **l < above) {
+            for (gone, t) in gone.iter_mut().zip(corners(part)) {
+                *gone |= (t.iter()).all(|p| (belt - 0.3..belt - 0.02).contains(&p.y));
+            }
         }
     }
 
@@ -926,6 +926,9 @@ fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
             }
         }
         worn.push(part);
+    }
+    for (part, gone) in whole.parts.iter_mut().zip(&gone) {
+        leave_out(part, gone);
     }
 
     let body = whole.parts.iter().find(|p| p.name == SKIN);

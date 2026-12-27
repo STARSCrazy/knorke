@@ -951,9 +951,16 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
             s *= 2.0; // the sky in the cornea, a little plainer than it is
         }
         if (Finish == kCloth) {
+            float sunward = 0.0;
+            if (SunDir.w != 0.0) {
+                // the sky is brightest around the sun, which the six sides of the probe do not tell: without this a
+                // leg in the shade is one flat grey
+                sunward = smoothstep(-1.0, 0.6, -Dot3(n, SunDir.xyz));
+                l *= lerp(0.68, 1.36, sunward);
+            }
             // the threads that stand up at the edge
             float edge = 1.0 - saturate(ndv);
-            s = l * (0.06 * edge * edge * edge);
+            s = l * (lerp(0.06, 0.18, sunward) * edge * edge * edge);
         }
         if (Finish == kHair) {
             // strands mirror a whole ring of the surroundings each, which leaves no picture of them

@@ -56,6 +56,7 @@ OpaqueOut main(SurfaceOut i)
     float3 ay = ddy_fine(at);
     float2 ux = ddx_fine(i.uv);
     float2 uy = ddy_fine(i.uv);
+    float2 folds = float2(ddx_fine(i.under.x), ddy_fine(i.under.x));
     Strand = (ay * ux.x - ax * uy.x) * (ux.x * uy.y - uy.x * ux.y < 0.0 ? -1.0 : 1.0);
     Round = i.normal.xyz;
     Fine = i.axis.x;
@@ -124,6 +125,22 @@ OpaqueOut main(SurfaceOut i)
         Strand = i.strand.xyz;
     }
     Damp = Finish == kEye ? 0.0 : max(i.strand.w, 0.0);
+    if (i.under.a < 0.0 && i.strand.w == 0.0) {
+        // tight cloth pushed together: narrow valleys with smooth cloth between them. Each has its own depth, so they
+        // end at different places, and none is finer than the pixels.
+        float turn = i.under.x;
+        float own = frac(sin(round(turn) * 12.9898) * 43758.5453);
+        float deep = saturate(-1.5 * i.under.a - 0.6 * own) * saturate(2.0 - 4.0 * length(folds));
+        float c = 0.5 + 0.5 * cos(6.2831853 * turn);
+        // `deep` times 2.2 mm times c^4 down (Mikkelsen, as for the slime below)
+        float slope = deep * 0.0022 * 12.566371 * c * c * c * sin(6.2831853 * turn);
+        float3 r1 = cross(ay, Round);
+        float3 r2 = cross(Round, ax);
+        float area = dot(ax, r1);
+        normal.xyz = Normalized(abs(area) * normal.xyz - (area < 0.0 ? -slope : slope) * (folds.x * r1 + folds.y * r2));
+        Shine = normal.xyz;
+        base *= 1.0 - 0.45 * deep * c * c * c * c; // little light gets down there
+    }
     if (Damp > 0.0) {
         // cloth and hair drink the water: light is caught between wet threads. Skin does not.
         float drinks = Finish == kSkin ? 0.12 : Finish == kHair ? 0.55 : 0.5;
