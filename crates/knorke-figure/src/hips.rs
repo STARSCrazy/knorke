@@ -1,6 +1,7 @@
 //! The skin around the hips when both legs go far up and out to the side. A thigh alone does not
 //! get that far: the pelvis rolls after it, and the skin between the legs stays with the pelvis.
 
+use core::ops::{Add, Mul, Sub};
 use std::collections::BTreeMap;
 
 use knorke_animation::{Binding, Joint, Limbs, Morph, Skeleton, Xform};
@@ -40,13 +41,43 @@ const CELL: f32 = 0.008;
 /// where all of it, and where it ends.
 const EVENED_DOWN: [f32; 2] = [0.12, 0.22];
 const EVENED_UP: [f32; 2] = [0.09, 0.17];
-/// How often each point goes how far towards the middle of its neighbours. That takes the thighs
-/// their volume: how often what is given back for it is evened out in turn, and all once more.
-/// More rounds draw the skin between the legs to a point.
-const ROUNDS: usize = 25;
-const ROUNDS_BACK: usize = 15;
-const ROUNDS_LAST: usize = 3;
+/// How often each point goes how far towards the middle of its neighbours, how often what that
+/// takes from the volume is evened out and given back, and all once more at the end.
+const ROUNDS: usize = 20;
+const ROUNDS_BACK: usize = 10;
+const BACKS: usize = 2;
+const ROUNDS_LAST: usize = 6;
 const PULL: f32 = 0.6;
+/// A thigh stays round up into the fold: every `RING` down the thigh from the hip the middle of
+/// that form (out to the side and ahead) and its radius, from `RINGS_FROM` on. Measured on a thigh
+/// as long as `LONG`; above the hip, where it lies over the buttock, set by eye.
+const RINGS: [[f32; 3]; 9] = [
+    [0.006, -0.044, 0.105],
+    [-0.002, -0.050, 0.117],
+    [0.005, -0.041, 0.113],
+    [0.011, -0.021, 0.107],
+    [0.018, 0.005, 0.097],
+    [0.017, 0.021, 0.093],
+    [0.015, 0.029, 0.090],
+    [0.012, 0.031, 0.087],
+    [0.008, 0.032, 0.085],
+];
+const RING: f32 = 0.03;
+const RINGS_FROM: f32 = -0.03;
+const LONG: f32 = 0.42;
+/// Where the form ends above the hip, as half a ball.
+const TOP: f32 = -0.05;
+/// Skin that sinks into the form is pushed out onto it: from which share of the thigh in the skin
+/// on, over which range, and where that ends down the thigh.
+const PUSHED: [f32; 2] = [-0.04, 0.1];
+const PUSHED_TO: [f32; 2] = [0.06, 0.15];
+/// How far it is from the form is evened out so often, or grooves stay along the thigh; for which
+/// skin, as above.
+const ROUNDS_LEVEL: usize = 60;
+const LEVEL: [f32; 2] = [0.5, 0.5];
+const LEVEL_TO: [f32; 2] = [0.12, 0.2];
+/// The most either of them moves the skin.
+const MOST: f32 = 0.05;
 /// How near another piece of the same skin is where one is sewn on.
 const SEWN: f32 = 0.015;
 /// How far from a hem skin is evened out in full.
@@ -155,6 +186,36 @@ fn share(model: &mut Model, own: &[u16], hips: f32) {
     }
 }
 
+/// A thigh at rest, for its round form.
+#[derive(Clone, Copy)]
+pub(crate) struct Thigh {
+    /// The joint, and the one [`Hips`] added for its inner skin.
+    joints: [u16; 2],
+    pub(crate) hip: Vec3,
+    /// Down the thigh, out to the side and ahead.
+    axes: [Vec3; 3],
+    /// Against [`LONG`].
+    size: f32,
+}
+
+impl Thigh {
+    /// How far down the thigh `at` is (in the figure at rest), the way there from the middle of
+    /// the round form, and how far it is outside of that.
+    fn form(&self, at: Vec3) -> (f32, Vec3, f32) {
+        let [down, out, ahead] = self.axes;
+        let at = (at - self.hip) * (1.0 / self.size);
+        let along = at.dot(down);
+        let ring = ((along - RINGS_FROM) / RING).clamp(0.0, (RINGS.len() - 1) as f32);
+        let i = (ring as usize).min(RINGS.len() - 2);
+        let mix = |k: usize| RINGS[i][k] + (RINGS[i + 1][k] - RINGS[i][k]) * (ring - i as f32);
+        let way = down * det::min(along - TOP, 0.0)
+            + out * (at.dot(out) - mix(0))
+            + ahead * (at.dot(ahead) - mix(1));
+        let far = way.length();
+        (along, way.normalized(), (far - mix(2)) * self.size)
+    }
+}
+
 /// Skin about the hips that is evened out once it is bent, or its folds are sharp: joints alone
 /// cannot round them.
 pub(crate) struct Fold {
@@ -163,6 +224,12 @@ pub(crate) struct Fold {
     on: Vec<Binding>,
     /// Per point how much of it is evened out.
     much: Vec<f32>,
+    thighs: [Thigh; 2],
+    /// Per point its thigh, how much it is pushed out onto the round form of that, and how much
+    /// its distance from that is evened out.
+    round: Vec<(usize, f32, f32)>,
+    /// How far this skin is outside of the form at rest: the build of the figure, or cloth.
+    thick: f32,
     /// 1 if the triangles run about their normals as `cross` does, or -1.
     winds: f32,
     /// Per point where its neighbours in `near` end, and those with their shares.
@@ -170,13 +237,24 @@ pub(crate) struct Fold {
     near: Vec<(u32, f32)>,
 }
 
+/// How much a [`Fold`] has to do in a pose, 0 to 1.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Folds {
+    pub(crate) evened: f32,
+    /// How round each thigh stays: a hanging one is as it is at rest.
+    round: [f32; 2],
+}
+
 /// What [`Fold::bend`] works with, one per point.
 #[derive(Debug, Default)]
 pub(crate) struct Evened {
     was: Vec<Vec3>,
     at: Vec<Vec3>,
+    next: Vec<Vec3>,
     way: Vec<Vec3>,
-    back: Vec<Vec3>,
+    /// Lengths, and where [`Fold::even`] puts the next ones.
+    far: Vec<f32>,
+    far_next: Vec<f32>,
 }
 
 impl Fold {
@@ -185,14 +263,15 @@ impl Fold {
         within(y, EVENED_DOWN, EVENED_UP) > 0.0
     }
 
-    /// Of `skin` with these `corners` on so many `joints`, with the hip joints at the height `hips`.
+    /// Of `skin` with these `corners` on so many `joints`, over these `thighs`.
     pub(crate) fn new(
         skin: Morph,
         corners: &[Vec3],
         bindings: &[Binding],
         joints: usize,
-        hips: f32,
+        thighs: [Thigh; 2],
     ) -> Self {
+        let hips = thighs[0].hip.y;
         let mut links: BTreeMap<(u32, u32), (f32, u32)> = BTreeMap::new();
         let triangles = skin.corners().as_chunks::<3>().0;
         for (on, at) in triangles.iter().zip(corners.as_chunks::<3>().0) {
@@ -221,6 +300,20 @@ impl Fold {
         for (&p, &binding) in skin.corners().iter().zip(bindings) {
             on[p as usize] = binding;
         }
+        let (mut thick, mut counted) = (0.0, 0.0);
+        let mut round = Vec::with_capacity(count);
+        for ((at, _), on) in rest.iter().zip(&on) {
+            let side = usize::from(at.x * thighs[0].hip.x < 0.0);
+            let thigh = &thighs[side];
+            let of = |(j, w): (&u16, &f32)| if thigh.joints.contains(j) { *w } else { 0.0 };
+            let own: f32 = on.joints.iter().zip(&on.weights).map(of).sum();
+            let (along, _, off) = thigh.form(*at);
+            if own > 0.5 && (LEVEL_TO[0]..LEVEL_TO[1]).contains(&along) {
+                (thick, counted) = (thick + off, counted + 1.0);
+            }
+            let part = |[from, over]: [f32; 2]| smooth((own - from) / over);
+            round.push((side, part(PUSHED), part(LEVEL)));
+        }
         let mut piece: Vec<usize> = (0..count).collect();
         let first = |piece: &[usize], mut p: usize| {
             while piece[p] != p {
@@ -244,7 +337,11 @@ impl Fold {
         for (p, much) in much.iter_mut().enumerate().filter(|(_, much)| **much > 0.0) {
             // other skin or cloth goes on there, and must not come apart from this
             let to = ends_at.iter().map(|&q| far(p, q));
-            *much *= smooth(to.fold(HEMS, det::min) / HEMS);
+            let free = smooth(to.fold(HEMS, det::min) / HEMS);
+            *much *= free;
+            let (_, push, level) = &mut round[p];
+            *push *= free;
+            *level *= free;
         }
         let mut near = vec![Vec::new(); count];
         for ((a, b), (long, sides)) in links {
@@ -269,6 +366,9 @@ impl Fold {
             skin,
             on,
             much,
+            thighs,
+            round,
+            thick: thick / det::max(counted, 1.0),
             winds,
             ends,
             near: all,
@@ -276,7 +376,10 @@ impl Fold {
     }
 
     /// Moves each of `values` towards the mean of its neighbours, `rounds` times.
-    fn even(&self, values: &mut Vec<Vec3>, next: &mut Vec<Vec3>, share: f32, rounds: usize) {
+    fn even<T>(&self, values: &mut Vec<T>, next: &mut Vec<T>, rounds: usize)
+    where
+        T: Copy + Default + Add<Output = T> + Sub<Output = T> + Mul<f32, Output = T>,
+    {
         for _ in 0..rounds {
             next.clear();
             let mut from = 0;
@@ -284,15 +387,26 @@ impl Fold {
             next.extend(points.map(|((&v, much), &end)| {
                 let near = &self.near[from..end as usize];
                 from = end as usize;
-                if near.is_empty() {
+                if near.is_empty() || *much == 0.0 {
                     return v;
                 }
-                let sum = |sum: Vec3, &(p, share): &(u32, f32)| sum + values[p as usize] * share;
-                let mean = near.iter().fold(Vec3::default(), sum);
-                v + (mean - v) * (PULL * much * share)
+                let sum = |sum: T, &(p, share): &(u32, f32)| sum + values[p as usize] * share;
+                let mean = near.iter().fold(T::default(), sum);
+                v + (mean - v) * (PULL * much)
             }));
             core::mem::swap(values, next);
         }
+    }
+
+    /// For each point in `at` how far it is down its thigh, the way out from the round form of
+    /// that, and how far it is outside of it.
+    fn forms(&self, palette: &[Xform], at: &[Vec3]) -> impl Iterator<Item = (f32, Vec3, f32)> {
+        let bent = self.thighs.map(|t| palette[usize::from(t.joints[0])]);
+        let back = bent.map(Xform::inverse);
+        at.iter().zip(&self.round).map(move |(&at, &(side, ..))| {
+            let (along, way, off) = self.thighs[side].form(back[side].apply(at));
+            (along, bent[side].rotation.rotate(way), off - self.thick)
+        })
     }
 
     /// The unit normal of the skin with its points `at`.
@@ -317,38 +431,72 @@ impl Fold {
         self.skin.corners()
     }
 
-    /// The skin in the pose of `palette`, evened out by `share` (0 to 1), into `out`: place and
+    /// The skin in the pose of `palette`, evened out by `folds`, into `out`: place and
     /// normal per point. `pressed` moves a point with its normal by what presses on it.
     pub(crate) fn bend(
         &self,
         palette: &[Xform],
-        share: f32,
+        folds: Folds,
         out: &mut Vec<(Vec3, Vec3)>,
         evened: &mut Evened,
         pressed: impl Fn(Vec3, Vec3, &Binding) -> Vec3,
     ) {
         self.skin.bend(&[], palette, out);
-        let Evened { was, at, way, back } = evened;
+        let Evened {
+            was,
+            at,
+            next,
+            way,
+            far,
+            far_next,
+        } = evened;
+        at.clear();
+        at.extend(out.iter().map(|point| point.0));
+        let ends = |along: f32, [from, to]: [f32; 2]| 1.0 - smooth((along - from) / (to - from));
         was.clear();
-        was.extend(out.iter().map(|point| point.0));
+        was.extend(self.forms(palette, at).zip(&*at).zip(&self.round).map(
+            |(((along, way, off), &at), &(side, push, _))| {
+                let push = push * folds.round[side] * ends(along, PUSHED_TO);
+                at + way * ((-off).clamp(0.0, MOST) * push)
+            },
+        ));
         at.clone_from(was);
-        self.even(at, way, share, ROUNDS);
-        self.normals(at, way);
-        back.clear();
-        let lost = was.iter().zip(&*at).zip(&*way);
-        // only what is along its normal, or the folds come back with it
-        back.extend(lost.map(|((&was, &at), &n)| Vec3::new((was - at).dot(n), 0.0, 0.0)));
-        self.even(back, was, share, ROUNDS_BACK);
-        for ((at, &n), back) in at.iter_mut().zip(&*way).zip(&*back) {
-            *at += n * back.x;
+        self.even(at, next, ROUNDS);
+        for _ in 0..BACKS {
+            self.normals(at, way);
+            far.clear();
+            let lost = was.iter().zip(&*at).zip(&*way);
+            // only what is along its normal, or the folds come back with it
+            far.extend(lost.map(|((&was, &at), &n)| (was - at).dot(n)));
+            self.even(far, far_next, ROUNDS_BACK);
+            for ((at, &n), &far) in at.iter_mut().zip(&*way).zip(&*far) {
+                *at += n * far;
+            }
         }
-        self.even(at, was, share, ROUNDS_LAST);
-        self.normals(at, way);
+        let held = |off: f32| off.clamp(-MOST, MOST);
+        far.clear();
+        far.extend(self.forms(palette, at).map(|(.., off)| held(off)));
+        self.even(far, far_next, ROUNDS_LEVEL);
+        next.clear();
+        next.extend(
+            (self.forms(palette, at).zip(&*at).zip(&*far))
+                .zip(&self.round)
+                .map(|((((along, way, off), &at), far), &(side, _, level))| {
+                    let level = level * folds.round[side] * ends(along, LEVEL_TO);
+                    at + way * ((far - held(off)) * level)
+                }),
+        );
+        core::mem::swap(at, next);
+        self.even(at, next, ROUNDS_LAST);
         for (point, &at) in out.iter_mut().zip(&*at) {
-            point.0 = at;
+            point.0 += (at - point.0) * folds.evened;
         }
+        at.clear();
+        at.extend(out.iter().map(|point| point.0));
+        self.normals(at, way);
         for (((_, normal), &way), much) in out.iter_mut().zip(&*way).zip(&self.much) {
-            *normal = (*normal + (way - *normal) * det::min(4.0 * much * share, 1.0)).normalized();
+            *normal =
+                (*normal + (way - *normal) * det::min(4.0 * much * folds.evened, 1.0)).normalized();
         }
         for ((at, normal), on) in out.iter_mut().zip(&self.on) {
             *at = pressed(*at, *normal, on);
@@ -435,14 +583,32 @@ impl Hips {
         })
     }
 
+    /// The thighs, for a [`Fold`].
+    pub(crate) fn thighs(&self, skeleton: &Skeleton) -> [Thigh; 2] {
+        [0, 1].map(|i| {
+            let [thigh, knee, _] = self.limbs.legs[i];
+            let hip = skeleton.rest(thigh).translation;
+            let bone = skeleton.rest(knee).translation - hip;
+            let down = bone.normalized();
+            let side = Vec3::new(1.0_f32.copysign(hip.x), 0.0, 0.0);
+            let out = (side - down * side.dot(down)).normalized();
+            let ahead = down.cross(out);
+            Thigh {
+                joints: [thigh, self.inner[i]],
+                hip,
+                axes: [down, out, ahead * 1.0_f32.copysign(ahead.z)],
+                size: bone.length() / LONG,
+            }
+        })
+    }
+
     /// The joints it added.
     pub(crate) fn added(&self) -> [u16; 3] {
         [self.inner[0], self.inner[1], self.middle]
     }
 
-    /// Moves the skin in `palette`, that of the pose to be drawn. Returns how much a [`Fold`] has to
-    /// even out, 0 to 1.
-    pub(crate) fn step(&self, skeleton: &Skeleton, palette: &mut [Xform]) -> f32 {
+    /// Moves the skin in `palette`, that of the pose to be drawn. Returns what a [`Fold`] has to do.
+    pub(crate) fn step(&self, skeleton: &Skeleton, palette: &mut [Xform]) -> Folds {
         let pelvis = usize::from(self.limbs.pelvis);
         let hips = palette[pelvis].rotation;
         let thighs = self.limbs.legs.map(|leg| leg[0]);
@@ -506,7 +672,10 @@ impl Hips {
         for (j, x) in self.inner.into_iter().zip(inner) {
             palette[usize::from(j)] = x;
         }
-        smooth((det::max(legs[0].1, legs[1].1) - 0.05) / 0.3)
+        Folds {
+            evened: smooth((det::max(legs[0].1, legs[1].1) - 0.05) / 0.3),
+            round: legs.map(|(_, up)| smooth((up - 0.1) / 0.35)),
+        }
     }
 }
 
@@ -587,6 +756,52 @@ mod tests {
         assert!(near(is[7], was[3]) > 0.02 && near(is[9], is[0]) > 0.02);
     }
 
+    /// Two thighs on joint 0, their hips `x` to the sides.
+    fn thighs(x: f32) -> [Thigh; 2] {
+        [x, -x].map(|x| Thigh {
+            joints: [0, 0],
+            hip: Vec3::new(x, 0.95, 0.0),
+            axes: [
+                Vec3::new(0.0, -1.0, 0.0),
+                Vec3::new(1.0_f32.copysign(x), 0.0, 0.0),
+                Vec3::new(0.0, 0.0, 1.0),
+            ],
+            size: 1.0,
+        })
+    }
+
+    #[test]
+    fn skin_that_sinks_into_a_thigh_comes_out_round() {
+        // a flat strip inside of the thigh
+        let at = |i: i32, j: i32| Vec3::new(0.02 * i as f32, 0.83 + 0.02 * j as f32, 0.04);
+        let mut corners = Vec::new();
+        for (i, j) in (0..8).flat_map(|i| (0..9).map(move |j| (i, j))) {
+            let square = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)];
+            corners.extend([0, 1, 2, 0, 2, 3].map(|k| square[k]));
+        }
+        let out = vec![Vec3::new(0.0, 0.0, 1.0); corners.len()];
+        let on = vec![Binding::rigid(0); corners.len()];
+        let skin = Morph::new(&corners, &out, &on, &[], &[]).unwrap();
+        let mut fold = Fold::new(skin, &corners, &on, 1, thighs(0.08));
+        fold.thick = 0.0;
+        let mut skin = Vec::new();
+        let evened = &mut Evened::default();
+        let folds = Folds {
+            evened: 1.0,
+            round: [1.0; 2],
+        };
+        fold.bend(&[Xform::default()], folds, &mut skin, evened, |p, _, _| p);
+        let middle = |p: Vec3| (p.x - 0.08).abs() < 0.01 && (p.y - 0.91).abs() < 0.01;
+        let seen: Vec<_> = (fold.corners().iter().zip(&corners))
+            .filter(|(_, was)| middle(**was))
+            .map(|(&c, was)| (skin[c as usize].0 - *was).z)
+            .collect();
+        assert!(
+            !seen.is_empty() && seen.iter().all(|z| *z > 0.01),
+            "{seen:?}"
+        );
+    }
+
     #[test]
     fn a_fold_is_evened_out_and_keeps_its_hem_and_its_side() {
         // a strip with a sharp ridge across, wound either way
@@ -608,11 +823,16 @@ mod tests {
             let out = vec![Vec3::new(0.0, 0.0, 1.0); corners.len()];
             let on = vec![Binding::rigid(0); corners.len()];
             let skin = Morph::new(&corners, &out, &on, &[], &[]).unwrap();
-            let fold = Fold::new(skin, &corners, &on, 1, 0.95);
+            // the thighs are elsewhere
+            let fold = Fold::new(skin, &corners, &on, 1, thighs(1.0));
             let bend = |share: f32| {
                 let (mut skin, mut next) = (Vec::new(), Evened::default());
                 let still = [Xform::default()];
-                fold.bend(&still, share, &mut skin, &mut next, |p, _, _| p);
+                let folds = Folds {
+                    evened: share,
+                    round: [1.0; 2],
+                };
+                fold.bend(&still, folds, &mut skin, &mut next, |p, _, _| p);
                 fold.corners()
                     .iter()
                     .map(|&c| skin[c as usize])

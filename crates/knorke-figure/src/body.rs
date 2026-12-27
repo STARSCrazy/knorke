@@ -16,7 +16,7 @@ use knorke_scene3d::{
 };
 use knorke_types::{Diagnostic, Handle, Parallel, Seed};
 
-use crate::hips::{Evened, Fold, Hips};
+use crate::hips::{Evened, Fold, Folds, Hips, Thigh};
 use crate::model::{Model, ModelPart};
 use crate::moves;
 use crate::soak::Soaked;
@@ -417,7 +417,7 @@ impl ModelPart {
     }
 
     /// The triangles in `keep` as skin that is evened out.
-    fn fold(&self, keep: &[usize], joints: usize, hips: f32) -> Result<Shape, Diagnostic> {
+    fn fold(&self, keep: &[usize], joints: usize, thighs: [Thigh; 2]) -> Result<Shape, Diagnostic> {
         let corners: Vec<_> = keep.iter().flat_map(|&t| 3 * t..3 * t + 3).collect();
         let points: Vec<_> = corners.iter().map(|&c| corner(&self.vertices[c])).collect();
         let normals: Vec<_> = corners.iter().map(|&c| self.normals[c]).collect();
@@ -427,7 +427,7 @@ impl ModelPart {
             .iter()
             .map(|&c| [self.vertices[c].u, self.vertices[c].v]);
         Ok(Shape::Hips(
-            Box::new(Fold::new(skin, &points, &bindings, joints, hips)),
+            Box::new(Fold::new(skin, &points, &bindings, joints, thighs)),
             uv.collect(),
         ))
     }
@@ -561,14 +561,15 @@ impl Figure {
         });
         let mut parts = Vec::with_capacity(model.parts.len());
         let mut textures = Vec::new();
-        let hip = (model.limbs).map(|l| skeleton.rest(l.legs[0][0]).translation.y);
+        let thighs = hips.as_ref().map(|h| h.thighs(&skeleton));
         for p in model.parts {
             let (hair, sheer) = (!p.strands.is_empty(), p.wet.1);
             let mut rest = Vec::new();
             let mut shapes = Vec::new();
             let mut hairs = None;
             let folds = p.loose.is_none() && !p.normals.is_empty() && !hair && p.hairs.is_none();
-            let hip = hip.filter(|_| folds && !p.long);
+            let thighs = thighs.filter(|_| folds && !p.long);
+            let hip = thighs.map(|t| t[0].hip.y);
             let all = (0..p.vertices.len() / 3).collect();
             let has_face = !p.forms.is_empty() && !p.normals.is_empty();
             if p.loose.is_none() && (has_face || !p.split_hips(all, hip).1.is_empty()) {
@@ -582,9 +583,9 @@ impl Figure {
                     let body = scene.meshes.insert(p.only(&body));
                     shapes.push((Shape::Body(body), When::Always));
                 }
-                if let Some(hip) = hip.filter(|_| !folded.is_empty()) {
+                if let Some(thighs) = thighs.filter(|_| !folded.is_empty()) {
                     shapes.push((
-                        p.fold(&folded, skeleton.joints().len(), hip)?,
+                        p.fold(&folded, skeleton.joints().len(), thighs)?,
                         When::Folded(true),
                     ));
                     let plain = scene.meshes.insert(p.only(&folded));
@@ -871,9 +872,9 @@ impl Figure {
         self.scratch.clone_from(&self.pose);
         palette(&self.skeleton, &mut self.pose);
         let hips = self.hips.as_ref();
-        let evened = hips.map_or(0.0, |h| h.step(&self.skeleton, &mut self.pose));
+        let folds = hips.map_or(Folds::default(), |h| h.step(&self.skeleton, &mut self.pose));
         // only the graphics card shows how wet cloth clings
-        actor.folded = evened > 0.0 && !stiff && !far && actor.soaked.places().is_empty();
+        actor.folded = folds.evened > 0.0 && !stiff && !far && actor.soaked.places().is_empty();
         actor.cloths[0].lie(&self.tight, &self.pose);
         if !self.presses.is_empty() {
             let (presses, gives) = (&self.presses, &self.gives);
@@ -922,7 +923,7 @@ impl Figure {
             }
             if let (Shape::Hips(fold, _), true) = (&part.shape, actor.folded) {
                 let (presses, gives) = (&self.presses, &self.gives);
-                fold.bend(&self.pose, evened, skin, &mut self.evened, |p, n, on| {
+                fold.bend(&self.pose, folds, skin, &mut self.evened, |p, n, on| {
                     let on = on.joints.iter().zip(&on.weights);
                     let soft = on.map(|(&j, w)| gives[usize::from(j)] * w).sum();
                     presses.iter().fold(p, |p, press| press.moved(p, n, soft))
