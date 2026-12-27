@@ -446,7 +446,7 @@ pub fn skin(points: &[Vec3], bindings: &[Binding], palette: &[Xform], out: &mut 
 
 /// The movement of a point on several joints: their dual quaternions mixed, as the renderer
 /// does it.
-fn blended(b: &Binding, palette: &[Xform]) -> Xform {
+pub fn blended(b: &Binding, palette: &[Xform]) -> Xform {
     let first = palette[usize::from(b.joints[0])].rotation;
     let (mut turn, mut dual) = ([0.0; 4], [0.0; 4]);
     for (&joint, &weight) in b.joints.iter().zip(&b.weights) {

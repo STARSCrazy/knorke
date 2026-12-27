@@ -17,7 +17,7 @@ use knorke_scene3d::{
 };
 use knorke_types::{Diagnostic, Handle, Parallel, Seed};
 
-use crate::hips::{Evened, Fold, Folds, Hips, Layers};
+use crate::hips::{Fold, Folds, Hips, Layers};
 use crate::model::{Model, ModelPart};
 use crate::moves;
 use crate::soak::Soaked;
@@ -97,7 +97,7 @@ enum When {
     Always,
     /// Only in place of a face that moves (true) or as one (false).
     Stiff(bool),
-    /// Only while the skin about the hips is evened out (true) or while it is not (false).
+    /// Only while the skin about the hips folds (true) or while it hangs on the joints alone (false).
     Folded(bool),
 }
 
@@ -128,7 +128,7 @@ pub struct Actor {
     skins: Vec<Vec<(Vec3, Vec3)>>,
     /// The same of the hips.
     fold: Vec<(Vec3, Vec3)>,
-    /// The skin about its hips is evened out.
+    /// The skin about its hips folds.
     folded: bool,
     swing: Option<Swing>,
     wobble: Wobble,
@@ -273,7 +273,7 @@ pub struct Figure {
     /// Skin and tight clothes about the hips.
     fold: Option<Fold>,
     /// For [`Fold::bend`].
-    evened: Evened,
+    normals: Vec<Vec3>,
     poser: Poser,
     /// See [`Figure::soles`].
     soles: [[Vec3; 2]; 2],
@@ -293,9 +293,6 @@ pub struct Figure {
     scratch: Vec<Xform>,
 }
 
-/// How far the skin about the hips goes to the side, not to take the hands for it.
-const HIPS_WIDE: f32 = 0.24;
-
 /// How thick hips and thighs are about their joints, how close something comes before it is asked
 /// whether it presses, and the share of how deep it is in that bulges out beside it.
 const HIPS: f32 = 0.13;
@@ -304,12 +301,7 @@ const BULGES: f32 = 0.9;
 
 /// Per joint how its skin gives way to what presses on it ([`JointMotion`]): soft parts most,
 /// the belly to the thighs, buttocks and thighs only to what is not of the body.
-fn gives(
-    skeleton: &Skeleton,
-    limbs: Option<&Limbs>,
-    hips: Option<&Hips>,
-    softs: &[Soft],
-) -> Vec<f32> {
+fn gives(skeleton: &Skeleton, limbs: Option<&Limbs>, softs: &[Soft]) -> Vec<f32> {
     let joints = skeleton.joints();
     let mut gives = vec![0.0; joints.len()];
     let Some(l) = limbs else {
@@ -327,9 +319,6 @@ fn gives(
         if j == usize::from(l.pelvis) || thighs.contains(&(j as u16)) || helps && !knee {
             gives[j] = 0.5;
         }
-    }
-    for j in hips.into_iter().flat_map(Hips::added) {
-        gives[usize::from(j)] = 0.5;
     }
     for s in softs {
         // where half as much hangs on it as anywhere it gives way fully
@@ -409,19 +398,17 @@ impl ModelPart {
         mesh
     }
 
-    /// Splits those of the triangles in `keep` off that a [`Fold`] evens out, with the hip joints
-    /// at the height `hips`.
-    fn split_hips(&self, keep: Vec<usize>, hips: Option<f32>) -> (Vec<usize>, Vec<usize>) {
+    /// Splits those of the triangles in `keep` off that go along with the tissue about the `hips`.
+    fn split_hips(&self, keep: Vec<usize>, hips: Option<&Hips>) -> (Vec<usize>, Vec<usize>) {
         let held = |c: usize| {
-            // not the hands beside them
-            let v = &self.vertices[c];
-            hips.is_some_and(|hips| Fold::has(v.y - hips)) && v.x.abs() < HIPS_WIDE
+            let much = |h: &Hips| h.much(corner(&self.vertices[c]), &self.bindings[c]);
+            hips.is_some_and(|h| much(h) > 0.0)
         };
         keep.into_iter()
             .partition(|&t| !(3 * t..3 * t + 3).any(held))
     }
 
-    /// The triangles in `keep` as one more of the `layers` that are evened out.
+    /// The triangles in `keep` as one more of the `layers` of the [`Fold`].
     fn fold(&self, keep: &[usize], layers: &mut Layers) -> Shape {
         let corners = || keep.iter().flat_map(|&t| 3 * t..3 * t + 3);
         let from = layers.corners.len();
@@ -562,7 +549,6 @@ impl Figure {
         });
         let mut parts = Vec::with_capacity(model.parts.len());
         let mut textures = Vec::new();
-        let thighs = hips.as_ref().map(|h| h.thighs(&skeleton));
         let mut layers = Layers::default();
         for p in model.parts {
             let (hair, sheer) = (!p.strands.is_empty(), p.wet.1);
@@ -570,7 +556,7 @@ impl Figure {
             let mut shapes = Vec::new();
             let mut hairs = None;
             let folds = p.loose.is_none() && !p.normals.is_empty() && !hair && p.hairs.is_none();
-            let hip = thighs.filter(|_| folds && !p.long).map(|t| t[0].hip.y);
+            let hip = hips.as_ref().filter(|_| folds && !p.long);
             let all = (0..p.vertices.len() / 3).collect();
             let has_face = !p.forms.is_empty() && !p.normals.is_empty();
             if p.loose.is_none() && (has_face || !p.split_hips(all, hip).1.is_empty()) {
@@ -671,8 +657,8 @@ impl Figure {
             parts.extend(shapes.into_iter().map(part));
         }
         let count = skeleton.joints().len();
-        let fold = thighs.filter(|_| !layers.ends.is_empty());
-        let fold = fold.map(|t| Fold::new(&layers, count, t)).transpose()?;
+        let fold = hips.as_ref().filter(|_| !layers.ends.is_empty());
+        let fold = fold.map(|h| Fold::new(&layers, count, h)).transpose()?;
         Ok(Self {
             textures,
             skin,
@@ -682,10 +668,10 @@ impl Figure {
             soles: Default::default(),
             presses: Vec::with_capacity(PRESSES),
             pushes: Vec::with_capacity(model.softs.len()),
-            gives: gives(&skeleton, model.limbs.as_ref(), hips.as_ref(), &model.softs),
+            gives: gives(&skeleton, model.limbs.as_ref(), &model.softs),
             hips,
             fold,
-            evened: Evened::default(),
+            normals: Vec::new(),
             swing,
             wobble: Wobble::new(model.softs),
             support: model.support,
@@ -875,9 +861,9 @@ impl Figure {
         self.scratch.clone_from(&self.pose);
         palette(&self.skeleton, &mut self.pose);
         let hips = self.hips.as_ref();
-        let folds = hips.map_or(Folds::default(), |h| h.step(&self.skeleton, &mut self.pose));
+        let folds = hips.map_or(Folds::default(), |h| h.folds(&self.pose));
         // only the graphics card shows how wet cloth clings
-        actor.folded = folds.evened > 0.0 && !stiff && !far && actor.soaked.places().is_empty();
+        actor.folded = folds.any() && !stiff && !far && actor.soaked.places().is_empty();
         actor.cloths[0].lie(&self.tight, &self.pose);
         if !self.presses.is_empty() {
             let (presses, gives) = (&self.presses, &self.gives);
@@ -927,8 +913,8 @@ impl Figure {
         }
         if let (Some(fold), true) = (&self.fold, actor.folded) {
             let (presses, gives) = (&self.presses, &self.gives);
-            let (skin, evened) = (&mut actor.fold, &mut self.evened);
-            fold.bend(pool, &self.pose, folds, skin, evened, |p, n, on| {
+            let (skin, normals) = (&mut actor.fold, &mut self.normals);
+            fold.bend(pool, &self.pose, folds, skin, normals, |p, n, on| {
                 let on = on.joints.iter().zip(&on.weights);
                 let soft = on.map(|(&j, w)| gives[usize::from(j)] * w).sum();
                 presses.iter().fold(p, |p, press| press.moved(p, n, soft))

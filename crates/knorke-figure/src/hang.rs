@@ -379,11 +379,16 @@ pub(crate) type Bound = ([u16; 4], [f32; 4]);
 
 /// The four strongest joints of both.
 pub(crate) fn between(a: Bound, b: Bound) -> Bound {
-    let mut all: Vec<(u16, f32)> = Vec::with_capacity(8);
-    for (joint, weight) in [a, b].iter().flat_map(|(j, w)| j.iter().zip(w)) {
-        match all.iter_mut().find(|(j, _)| j == joint) {
+    most([a, b].into_iter().flat_map(|(j, w)| j.into_iter().zip(w)))
+}
+
+/// The four joints that pull most of those in `all`, which may name one more than once.
+pub(crate) fn most(from: impl Iterator<Item = (u16, f32)>) -> Bound {
+    let mut all: Vec<(u16, f32)> = Vec::with_capacity(9);
+    for (joint, weight) in from {
+        match all.iter_mut().find(|(j, _)| *j == joint) {
             Some(known) => known.1 += weight,
-            None => all.push((*joint, *weight)),
+            None => all.push((joint, weight)),
         }
     }
     all.sort_by(|a, b| b.1.total_cmp(&a.1));
