@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use knorke_animation::{Binding, Joint, Limbs, Morph, Skeleton, Xform};
 use knorke_math::{Quat, Vec3, Vec3Ext, det};
+use knorke_types::{Diagnostic, Parallel};
 
 use crate::hang::{Bound, between};
 use crate::model::Model;
@@ -39,15 +40,17 @@ const CELL: f32 = 0.008;
 
 /// The skin that is evened out once it is bent ([`Fold`]), from the hip joints down and up: up to
 /// where all of it, and where it ends.
-const EVENED_DOWN: [f32; 2] = [0.12, 0.22];
+const EVENED_DOWN: [f32; 2] = [0.18, 0.28];
 const EVENED_UP: [f32; 2] = [0.09, 0.17];
 /// How often each point goes how far towards the middle of its neighbours, how often what that
 /// takes from the volume is evened out and given back, and all once more at the end.
 const ROUNDS: usize = 20;
 const ROUNDS_BACK: usize = 10;
 const BACKS: usize = 2;
-const ROUNDS_LAST: usize = 6;
+const ROUNDS_LAST: usize = 8;
 const PULL: f32 = 0.6;
+/// So many points a thread takes at once.
+const CHUNK: usize = 1024;
 /// A thigh stays round up into the fold: every `RING` down the thigh from the hip the middle of
 /// that form (out to the side and ahead) and its radius, from `RINGS_FROM` on. Measured on a thigh
 /// as long as `LONG`; above the hip, where it lies over the buttock, set by eye.
@@ -75,13 +78,16 @@ const PUSHED_TO: [f32; 2] = [0.06, 0.15];
 /// skin, as above.
 const ROUNDS_LEVEL: usize = 60;
 const LEVEL: [f32; 2] = [0.5, 0.5];
-const LEVEL_TO: [f32; 2] = [0.12, 0.2];
+const LEVEL_TO: [f32; 2] = [0.16, 0.26];
 /// How much of that goes inwards: all of it would take the hip its breadth.
 const INWARDS: f32 = 0.2;
 /// The most either of them moves the skin.
 const MOST: f32 = 0.05;
 /// How near another piece of the same skin is where one is sewn on.
 const SEWN: f32 = 0.015;
+/// How far above or below a hem another layer is that it lies on, and how far beside.
+const LIES: f32 = 0.05;
+const BESIDE: f32 = 0.004;
 /// How far from a hem skin is evened out in full.
 const HEMS: f32 = 0.04;
 
@@ -218,8 +224,44 @@ impl Thigh {
     }
 }
 
-/// Skin about the hips that is evened out once it is bent, or its folds are sharp: joints alone
-/// cannot round them.
+/// The corners about the hips of all layers, skin and clothes.
+#[derive(Default)]
+pub(crate) struct Layers {
+    pub(crate) corners: Vec<Vec3>,
+    pub(crate) normals: Vec<Vec3>,
+    pub(crate) bindings: Vec<Binding>,
+    /// Where the corners of each layer end.
+    pub(crate) ends: Vec<usize>,
+}
+
+/// The shares of its corners in the point of the triangle nearest to `p`.
+fn nearest(p: Vec3, t: [Vec3; 3]) -> [f32; 3] {
+    let across = (t[1] - t[0]).cross(t[2] - t[0]);
+    let per = 1.0 / det::max(across.dot(across), 1e-20);
+    let share = |i: usize| {
+        let (b, c) = (t[(i + 1) % 3], t[(i + 2) % 3]);
+        (c - b).cross(p - b).dot(across) * per
+    };
+    let inside = [0, 1, 2].map(share);
+    if inside.iter().all(|&s| s >= 0.0) {
+        return inside;
+    }
+    let edges = [0, 1, 2].map(|i| {
+        let j = (i + 1) % 3;
+        let way = t[j] - t[i];
+        let far = ((p - t[i]).dot(way) / det::max(way.dot(way), 1e-20)).clamp(0.0, 1.0);
+        let mut shares = [0.0; 3];
+        (shares[i], shares[j]) = (1.0 - far, far);
+        ((t[i] + way * far - p).length_squared(), shares)
+    });
+    let first = edges
+        .into_iter()
+        .reduce(|a, b| if b.0 < a.0 { b } else { a });
+    first.map_or([1.0, 0.0, 0.0], |e| e.1)
+}
+
+/// Skin about the hips and the clothes on it, evened out once they are bent, or its folds are
+/// sharp: joints alone cannot round them.
 pub(crate) struct Fold {
     skin: Morph,
     /// Per point what it hangs on.
@@ -230,13 +272,17 @@ pub(crate) struct Fold {
     /// Per point its thigh, how much it is pushed out onto the round form of that, and how much
     /// its distance from that is evened out.
     round: Vec<(usize, f32, f32)>,
-    /// How far this skin is outside of the form at rest: the build of the figure, or cloth.
-    thick: f32,
-    /// 1 if the triangles run about their normals as `cross` does, or -1.
-    winds: f32,
+    /// Per point how far its layer is outside of the form at rest: the build of the figure, or
+    /// cloth.
+    thick: Vec<f32>,
+    /// The points of each triangle, so that `cross` shows outwards.
+    triangles: Vec<[u32; 3]>,
     /// Per point where its neighbours in `near` end, and those with their shares.
     ends: Vec<u32>,
     near: Vec<(u32, f32)>,
+    /// The points of hems that lie on another layer, and how far above it; their neighbours are
+    /// of that.
+    lies: Vec<(u32, f32)>,
 }
 
 /// How much a [`Fold`] has to do in a pose, 0 to 1.
@@ -254,6 +300,8 @@ pub(crate) struct Evened {
     at: Vec<Vec3>,
     next: Vec<Vec3>,
     way: Vec<Vec3>,
+    /// Per point how far it is from the mean of its neighbours when even.
+    above: Vec<Vec3>,
     /// Lengths, and where [`Fold::even`] puts the next ones.
     far: Vec<f32>,
     far_next: Vec<f32>,
@@ -265,14 +313,16 @@ impl Fold {
         within(y, EVENED_DOWN, EVENED_UP) > 0.0
     }
 
-    /// Of `skin` with these `corners` on so many `joints`, over these `thighs`.
+    /// Of `layers` on so many `joints`, over these `thighs`. Fails like [`Morph::new`].
     pub(crate) fn new(
-        skin: Morph,
-        corners: &[Vec3],
-        bindings: &[Binding],
+        layers: &Layers,
         joints: usize,
         thighs: [Thigh; 2],
-    ) -> Self {
+    ) -> Result<Self, Diagnostic> {
+        let Layers {
+            corners, bindings, ..
+        } = layers;
+        let skin = Morph::new(corners, &layers.normals, bindings, &[], &[])?;
         let hips = thighs[0].hip.y;
         let mut links: BTreeMap<(u32, u32), (f32, u32)> = BTreeMap::new();
         let triangles = skin.corners().as_chunks::<3>().0;
@@ -288,11 +338,20 @@ impl Fold {
         let mut rest = Vec::new();
         let still = vec![Xform::default(); joints];
         skin.bend(&[], &still, &mut rest);
-        let with = triangles.iter().map(|on| {
-            let [a, b, c] = on.map(|p| rest[p as usize]);
-            (b.0 - a.0).cross(c.0 - a.0).dot(a.1)
-        });
-        let winds = 1.0_f32.copysign(with.sum());
+        let mut triangles = triangles.to_vec();
+        let mut from = 0;
+        for &end in &layers.ends {
+            // files wind either way
+            let own = &mut triangles[from / 3..end / 3];
+            let out = own.iter().map(|on| {
+                let [a, b, c] = on.map(|p| rest[p as usize]);
+                (b.0 - a.0).cross(c.0 - a.0).dot(a.1)
+            });
+            if out.sum::<f32>() < 0.0 {
+                own.iter_mut().for_each(|t| t.swap(1, 2));
+            }
+            from = end;
+        }
         let count = skin.corners().iter().max().map_or(0, |&m| m as usize + 1);
         let mut much = vec![0.0; count];
         for (&p, at) in skin.corners().iter().zip(corners) {
@@ -302,16 +361,21 @@ impl Fold {
         for (&p, &binding) in skin.corners().iter().zip(bindings) {
             on[p as usize] = binding;
         }
-        let (mut thick, mut counted) = (0.0, 0.0);
+        let mut layer = vec![0; count];
+        for (k, &p) in skin.corners().iter().enumerate() {
+            layer[p as usize] = layers.ends.partition_point(|&end| end <= k);
+        }
+        let mut thick = vec![(0.0, 0.0); layers.ends.len()];
         let mut round = Vec::with_capacity(count);
-        for ((at, _), on) in rest.iter().zip(&on) {
+        for (((at, _), on), &layer) in rest.iter().zip(&on).zip(&layer) {
             let side = usize::from(at.x * thighs[0].hip.x < 0.0);
             let thigh = &thighs[side];
             let of = |(j, w): (&u16, &f32)| if thigh.joints.contains(j) { *w } else { 0.0 };
             let own: f32 = on.joints.iter().zip(&on.weights).map(of).sum();
             let (along, _, off) = thigh.form(*at);
             if own > 0.5 && (LEVEL_TO[0]..LEVEL_TO[1]).contains(&along) {
-                (thick, counted) = (thick + off, counted + 1.0);
+                let (sum, counted) = &mut thick[layer];
+                (*sum, *counted) = (*sum + off, *counted + 1.0);
             }
             let part = |[from, over]: [f32; 2]| smooth((own - from) / over);
             round.push((side, part(PUSHED), part(LEVEL)));
@@ -334,8 +398,52 @@ impl Fold {
         }
         let piece: Vec<_> = (0..count).map(|p| first(&piece, p)).collect();
         let far = |p: usize, q: usize| (rest[q].0 - rest[p].0).length();
-        let sewn = |p: usize| (0..count).any(|q| piece[q] != piece[p] && far(p, q) < SEWN);
-        let ends_at: Vec<_> = (0..count).filter(|&p| hem[p] && !sewn(p)).collect();
+        // the triangle of another layer a point lies on, and how far above
+        let below = |p: usize| {
+            let (at, _) = rest[p];
+            let others = triangles
+                .iter()
+                .filter(|t| layer[t[0] as usize] != layer[p]);
+            let near = others.filter_map(|t| {
+                let points = t.map(|q| rest[q as usize].0);
+                if (points[0] - at).length() > 2.0 * LIES {
+                    return None;
+                }
+                let shares = nearest(at, points);
+                let mean =
+                    |of: [Vec3; 3]| of[0] * shares[0] + of[1] * shares[1] + of[2] * shares[2];
+                let way = at - mean(points);
+                let out = mean(t.map(|q| rest[q as usize].1)).normalized();
+                let above = way.dot(out);
+                let on = above.abs() < LIES && (way - out * above).length() < BESIDE;
+                on.then_some((way.length(), above, [0, 1, 2].map(|k| (t[k], shares[k]))))
+            });
+            near.reduce(|a, b| if b.0 < a.0 { b } else { a })
+        };
+        let mut on_others = BTreeMap::new();
+        for p in (0..count).filter(|&p| hem[p] && much[p] > 0.0) {
+            if let Some((_, above, points)) = below(p) {
+                on_others.insert(p, (above, points));
+            }
+        }
+        // a layer that ends above the thighs is as far outside as those it lies on, and on top
+        let mean = |(sum, counted): (f32, f32)| (counted > 0.0).then_some(sum / counted);
+        let most = (thick.iter().copied().filter_map(mean)).reduce(det::max);
+        let on_top = |l: usize| {
+            let hems = on_others.iter().filter(|(p, _)| layer[**p] == l);
+            let above = hems.fold((0.0, 0.0), |(sum, n), (_, on)| (sum + on.0, n + 1.0));
+            most.unwrap_or(0.0) + det::max(mean(above).unwrap_or(0.0), 0.0)
+        };
+        let thick = thick.iter().enumerate();
+        let thick: Vec<f32> = thick
+            .map(|(l, &t)| mean(t).unwrap_or_else(|| on_top(l)))
+            .collect();
+        let sewn = |p: usize| {
+            let own = |q: usize| layer[q] == layer[p] && piece[q] != piece[p];
+            (0..count).any(|q| own(q) && far(p, q) < SEWN)
+        };
+        let loose = |p: usize| hem[p] && !on_others.contains_key(&p) && !sewn(p);
+        let ends_at: Vec<_> = (0..count).filter(|&p| loose(p)).collect();
         for (p, much) in much.iter_mut().enumerate().filter(|(_, much)| **much > 0.0) {
             // other skin or cloth goes on there, and must not come apart from this
             let to = ends_at.iter().map(|&q| far(p, q));
@@ -357,6 +465,9 @@ impl Fold {
                 }
             }
         }
+        for (&p, (_, points)) in &on_others {
+            near[p] = points.to_vec();
+        }
         let mut ends = Vec::with_capacity(count);
         let mut all = Vec::new();
         for near in near {
@@ -364,38 +475,55 @@ impl Fold {
             all.extend(near.into_iter().map(|(p, share)| (p, share / sum)));
             ends.push(all.len() as u32);
         }
-        Self {
+        Ok(Self {
             skin,
             on,
             much,
             thighs,
             round,
-            thick: thick / det::max(counted, 1.0),
-            winds,
+            thick: layer.iter().map(|&l| thick[l]).collect(),
+            triangles,
             ends,
             near: all,
-        }
+            lies: (on_others.iter())
+                .map(|(&p, (above, _))| (p as u32, *above))
+                .collect(),
+        })
     }
 
-    /// Moves each of `values` towards the mean of its neighbours, `rounds` times.
-    fn even<T>(&self, values: &mut Vec<T>, next: &mut Vec<T>, rounds: usize)
-    where
-        T: Copy + Default + Add<Output = T> + Sub<Output = T> + Mul<f32, Output = T>,
+    /// Moves each of `values` towards the mean of its neighbours, `rounds` times; to stay `above`
+    /// that, if any are. On the threads of `pool`, with the same result on any number of them.
+    fn even<T>(
+        &self,
+        pool: &impl Parallel,
+        values: &mut Vec<T>,
+        next: &mut Vec<T>,
+        above: &[T],
+        rounds: usize,
+    ) where
+        T: Copy + Default + Send + Sync,
+        T: Add<Output = T> + Sub<Output = T> + Mul<f32, Output = T>,
     {
+        next.clear();
+        next.resize(values.len(), T::default());
         for _ in 0..rounds {
-            next.clear();
-            let mut from = 0;
-            let points = values.iter().zip(&self.much).zip(&self.ends);
-            next.extend(points.map(|((&v, much), &end)| {
-                let near = &self.near[from..end as usize];
-                from = end as usize;
-                if near.is_empty() || *much == 0.0 {
-                    return v;
+            pool.for_each_chunk_mut(next, CHUNK, |chunk, next| {
+                let first = chunk * CHUNK;
+                let mut from = first.checked_sub(1).map_or(0, |p| self.ends[p] as usize);
+                for (p, next) in (first..).zip(next) {
+                    let near = &self.near[from..self.ends[p] as usize];
+                    from = self.ends[p] as usize;
+                    let (v, much) = (values[p], self.much[p]);
+                    if near.is_empty() || much == 0.0 {
+                        *next = v;
+                        continue;
+                    }
+                    let sum = |sum: T, &(q, share): &(u32, f32)| sum + values[q as usize] * share;
+                    let own = above.get(p).copied().unwrap_or_default();
+                    let mean = near.iter().fold(own, sum);
+                    *next = v + (mean - v) * (PULL * much);
                 }
-                let sum = |sum: T, &(p, share): &(u32, f32)| sum + values[p as usize] * share;
-                let mean = near.iter().fold(T::default(), sum);
-                v + (mean - v) * (PULL * much)
-            }));
+            });
             core::mem::swap(values, next);
         }
     }
@@ -405,9 +533,10 @@ impl Fold {
     fn forms(&self, palette: &[Xform], at: &[Vec3]) -> impl Iterator<Item = (f32, Vec3, f32)> {
         let bent = self.thighs.map(|t| palette[usize::from(t.joints[0])]);
         let back = bent.map(Xform::inverse);
-        at.iter().zip(&self.round).map(move |(&at, &(side, ..))| {
+        let points = at.iter().zip(&self.round).zip(&self.thick);
+        points.map(move |((&at, &(side, ..)), thick)| {
             let (along, way, off) = self.thighs[side].form(back[side].apply(at));
-            (along, bent[side].rotation.rotate(way), off - self.thick)
+            (along, bent[side].rotation.rotate(way), off - thick)
         })
     }
 
@@ -415,7 +544,7 @@ impl Fold {
     fn normals(&self, at: &[Vec3], out: &mut Vec<Vec3>) {
         out.clear();
         out.resize(at.len(), Vec3::default());
-        for on in self.skin.corners().as_chunks::<3>().0 {
+        for on in &self.triangles {
             let [a, b, c] = on.map(|p| at[p as usize]);
             let across = (b - a).cross(c - a);
             for p in on {
@@ -423,8 +552,19 @@ impl Fold {
             }
         }
         for n in out {
-            // files wind either way
-            *n = n.normalized() * self.winds;
+            *n = n.normalized();
+        }
+    }
+
+    /// Where hems are `above` the layers they lie on, for skin with these `normals`.
+    fn above(&self, normals: &[Vec3], above: &mut Vec<Vec3>) {
+        above.clear();
+        above.resize(normals.len(), Vec3::default());
+        for &(p, far) in &self.lies {
+            let p = p as usize;
+            let near = &self.near[self.ends[p] as usize - 3..self.ends[p] as usize];
+            let sum = |sum: Vec3, &(q, share): &(u32, f32)| sum + normals[q as usize] * share;
+            above[p] = near.iter().fold(Vec3::default(), sum).normalized() * far;
         }
     }
 
@@ -433,10 +573,12 @@ impl Fold {
         self.skin.corners()
     }
 
-    /// The skin in the pose of `palette`, evened out by `folds`, into `out`: place and
-    /// normal per point. `pressed` moves a point with its normal by what presses on it.
+    /// The skin in the pose of `palette`, evened out by `folds`, into `out`: place and normal per
+    /// point, on the threads of `pool`. `pressed` moves a point with its normal by what presses on
+    /// it.
     pub(crate) fn bend(
         &self,
+        pool: &impl Parallel,
         palette: &[Xform],
         folds: Folds,
         out: &mut Vec<(Vec3, Vec3)>,
@@ -449,6 +591,7 @@ impl Fold {
             at,
             next,
             way,
+            above,
             far,
             far_next,
         } = evened;
@@ -463,14 +606,16 @@ impl Fold {
             },
         ));
         at.clone_from(was);
-        self.even(at, next, ROUNDS);
+        self.normals(at, way);
+        self.above(way, above);
+        self.even(pool, at, next, above, ROUNDS);
         for _ in 0..BACKS {
             self.normals(at, way);
             far.clear();
             let lost = was.iter().zip(&*at).zip(&*way);
             // only what is along its normal, or the folds come back with it
             far.extend(lost.map(|((&was, &at), &n)| (was - at).dot(n)));
-            self.even(far, far_next, ROUNDS_BACK);
+            self.even(pool, far, far_next, &[], ROUNDS_BACK);
             for ((at, &n), &far) in at.iter_mut().zip(&*way).zip(&*far) {
                 *at += n * far;
             }
@@ -478,7 +623,7 @@ impl Fold {
         let held = |off: f32| off.clamp(-MOST, MOST);
         far.clear();
         far.extend(self.forms(palette, at).map(|(.., off)| held(off)));
-        self.even(far, far_next, ROUNDS_LEVEL);
+        self.even(pool, far, far_next, &[], ROUNDS_LEVEL);
         next.clear();
         next.extend(
             (self.forms(palette, at).zip(&*at).zip(&*far))
@@ -490,7 +635,9 @@ impl Fold {
                 }),
         );
         core::mem::swap(at, next);
-        self.even(at, next, ROUNDS_LAST);
+        self.normals(at, way);
+        self.above(way, above);
+        self.even(pool, at, next, above, ROUNDS_LAST);
         for (point, &at) in out.iter_mut().zip(&*at) {
             point.0 += (at - point.0) * folds.evened;
         }
@@ -685,6 +832,7 @@ impl Hips {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use knorke_types::Serial;
 
     #[test]
     fn hips_roll_after_legs_far_out_and_up_and_stay_else() {
@@ -773,6 +921,58 @@ mod tests {
         })
     }
 
+    fn one(corners: &[Vec3], normals: Vec<Vec3>, bindings: Vec<Binding>) -> Layers {
+        Layers {
+            corners: corners.to_vec(),
+            normals,
+            bindings,
+            ends: vec![corners.len()],
+        }
+    }
+
+    #[test]
+    fn a_hem_goes_along_with_the_layer_below() {
+        // cloth 3 mm above skin with a ridge, and its hem right beside that
+        let at = |i: i32, j: i32, up: f32| {
+            let ridge = if i == 4 { 0.02 } else { 0.0 };
+            Vec3::new(0.02 * i as f32, 0.89 + 0.02 * j as f32, ridge + up)
+        };
+        let mut layers = Layers::default();
+        for (wide, up) in [(9, 0.0), (5, 0.003)] {
+            for (i, j) in (0..wide).flat_map(|i| (0..6).map(move |j| (i, j))) {
+                let square = [(0, 0), (1, 0), (1, 1), (0, 1)].map(|(a, b)| at(i + a, j + b, up));
+                layers.corners.extend([0, 1, 2, 0, 2, 3].map(|k| square[k]));
+            }
+            layers.ends.push(layers.corners.len());
+        }
+        layers.normals = vec![Vec3::new(0.0, 0.0, 1.0); layers.corners.len()];
+        layers.bindings = vec![Binding::rigid(0); layers.corners.len()];
+        let fold = Fold::new(&layers, 1, thighs(1.0)).unwrap();
+        let (mut skin, evened) = (Vec::new(), &mut Evened::default());
+        let folds = Folds {
+            evened: 1.0,
+            round: [1.0; 2],
+        };
+        fold.bend(
+            &Serial,
+            &[Xform::default()],
+            folds,
+            &mut skin,
+            evened,
+            |p, _, _| p,
+        );
+        let z = |i: i32, up: f32| {
+            let there = |p: &Vec3| (*p - at(i, 3, up)).length() < 1e-5;
+            let k = layers.corners.iter().position(there).unwrap();
+            skin[fold.corners()[k] as usize].0.z
+        };
+        assert!(z(4, 0.0) < 0.015);
+        for i in [4, 5] {
+            let above = z(i, 0.003) - z(i, 0.0);
+            assert!((0.001..0.006).contains(&above), "{i}: {above}");
+        }
+    }
+
     #[test]
     fn skin_that_sinks_into_a_thigh_comes_out_round() {
         // a flat strip inside of the thigh
@@ -784,16 +984,22 @@ mod tests {
         }
         let out = vec![Vec3::new(0.0, 0.0, 1.0); corners.len()];
         let on = vec![Binding::rigid(0); corners.len()];
-        let skin = Morph::new(&corners, &out, &on, &[], &[]).unwrap();
-        let mut fold = Fold::new(skin, &corners, &on, 1, thighs(0.08));
-        fold.thick = 0.0;
+        let mut fold = Fold::new(&one(&corners, out, on), 1, thighs(0.08)).unwrap();
+        fold.thick.fill(0.0);
         let mut skin = Vec::new();
         let evened = &mut Evened::default();
         let folds = Folds {
             evened: 1.0,
             round: [1.0; 2],
         };
-        fold.bend(&[Xform::default()], folds, &mut skin, evened, |p, _, _| p);
+        fold.bend(
+            &Serial,
+            &[Xform::default()],
+            folds,
+            &mut skin,
+            evened,
+            |p, _, _| p,
+        );
         let middle = |p: Vec3| (p.x - 0.08).abs() < 0.01 && (p.y - 0.91).abs() < 0.01;
         let seen: Vec<_> = (fold.corners().iter().zip(&corners))
             .filter(|(_, was)| middle(**was))
@@ -825,9 +1031,8 @@ mod tests {
             }
             let out = vec![Vec3::new(0.0, 0.0, 1.0); corners.len()];
             let on = vec![Binding::rigid(0); corners.len()];
-            let skin = Morph::new(&corners, &out, &on, &[], &[]).unwrap();
             // the thighs are elsewhere
-            let fold = Fold::new(skin, &corners, &on, 1, thighs(1.0));
+            let fold = Fold::new(&one(&corners, out, on), 1, thighs(1.0)).unwrap();
             let bend = |share: f32| {
                 let (mut skin, mut next) = (Vec::new(), Evened::default());
                 let still = [Xform::default()];
@@ -835,7 +1040,7 @@ mod tests {
                     evened: share,
                     round: [1.0; 2],
                 };
-                fold.bend(&still, folds, &mut skin, &mut next, |p, _, _| p);
+                fold.bend(&Serial, &still, folds, &mut skin, &mut next, |p, _, _| p);
                 fold.corners()
                     .iter()
                     .map(|&c| skin[c as usize])

@@ -688,7 +688,9 @@ fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
             take(name, pattern.slot, 1.0)?;
             let body = whole.parts.iter().find(|p| p.name == SKIN);
             let body = body.ok_or("the figure has no part `Koerper`")?;
-            let (part, under) = pattern.cut(body, &Joints::of(&rig));
+            let thigh = rig.joints.iter().position(|j| j.name == "thigh_l");
+            let hips = thigh.map(|j| global(&rig, j).translation.y);
+            let (part, under) = pattern.cut(body, &Joints::of(&rig), hips);
             (hidden.iter_mut().zip(under)).for_each(|(h, under)| *h |= under);
             let cloth = Finished {
                 roughness: pattern.roughness,

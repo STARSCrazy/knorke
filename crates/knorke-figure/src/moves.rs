@@ -553,7 +553,7 @@ pub fn yoga() -> [(&'static str, Stance); 24] {
     };
     let pigeon = Stance {
         hips: v(0.0, 0.13, 0.0),
-        lean: [0.05, 0.0, 0.0],
+        lean: [0.6, 0.15, 0.0],
         hands: two(v(0.33, 0.06, 0.08)),
         flat: [0.5; 2],
         feet: [v(-0.02, 0.06, 0.28), v(-0.1, 0.07, -0.84)],

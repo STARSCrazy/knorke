@@ -11,7 +11,9 @@ use crate::hang::{Joints, between, normals_of, smooth, welded};
 /// How thick it is.
 const THICK: f32 = 0.0025;
 /// The body goes on so far below its edges.
-const UNDER: f32 = 0.015;
+const UNDER: f32 = 0.006;
+/// How high the hip joints are in the body the patterns are drawn for.
+const HIPS: f32 = 0.865;
 
 /// One piece.
 pub(crate) struct Pattern {
@@ -55,10 +57,9 @@ pub(crate) const PATTERNS: [Pattern; 3] = [
 
 fn swimsuit(p: Vec3) -> f32 {
     let side = p.x.abs();
-    // the leg holes: lower behind; between the legs a strip goes through
-    let rise = 0.4 + 0.35 * smooth((p.z + 0.08) / 0.2);
-    let leg = p.y - 0.862 - rise * det::max(side - 0.03, 0.0);
-    let leg = det::max(leg, 0.03 - side);
+    // the leg holes: lower behind. The bodies have dark briefs painted on, which must not look out
+    let rise = 0.55 + 0.45 * smooth((p.z + 0.08) / 0.2);
+    let leg = p.y - (HIPS - 0.1) - rise * det::max(side - 0.03, 0.0);
     let strap = 0.022 - (side - 0.095).abs();
     // a round neckline
     let top = 1.35 + 9.0 * side * side * (1.0 - smooth((side - 0.1) / 0.05));
@@ -68,11 +69,21 @@ fn swimsuit(p: Vec3) -> f32 {
 }
 
 impl Pattern {
-    /// The piece for `body`, and which triangles of that it hides.
-    pub(crate) fn cut(&self, body: &MeshPart, joints: &Joints) -> (MeshPart, Vec<bool>) {
+    /// The piece for `body` with its hip joints at the height `hips`, and which triangles of that
+    /// it hides.
+    pub(crate) fn cut(
+        &self,
+        body: &MeshPart,
+        joints: &Joints,
+        hips: Option<f32>,
+    ) -> (MeshPart, Vec<bool>) {
+        let size = HIPS / hips.unwrap_or(HIPS);
         let arms = joints.arms(body);
         let inside: Vec<f32> = (body.positions.iter().zip(&arms))
-            .map(|(&p, arm)| det::min((self.inside)(p.into()), (0.5 - arm) * 0.1))
+            .map(|(&p, arm)| {
+                let inside = (self.inside)(Vec3::from(p) * size) / size;
+                det::min(inside, (0.5 - arm) * 0.1)
+            })
             .collect();
         let hides = |t: &[u32; 3]| t.iter().all(|&i| inside[i as usize] > UNDER);
         let triangles = body.indices.as_chunks::<3>().0;
@@ -213,7 +224,7 @@ mod tests {
             joints: vec![joint],
             clips: Vec::new(),
         };
-        let (cloth, hidden) = PATTERNS[0].cut(&body, &Joints::of(&rig));
+        let (cloth, hidden) = PATTERNS[0].cut(&body, &Joints::of(&rig), None);
         let skin = cloth.skin.as_ref().unwrap();
         assert_eq!(skin.joints.len(), cloth.positions.len());
         let ys = || cloth.positions.iter().map(|p| p[1]);
@@ -236,6 +247,6 @@ mod tests {
             });
             there.all(|(_, h)| *h)
         };
-        assert!(hidden(0.5) && !hidden(0.108) && !hidden(1.044));
+        assert!(hidden(0.5) && !hidden(0.104) && !hidden(1.044));
     }
 }
