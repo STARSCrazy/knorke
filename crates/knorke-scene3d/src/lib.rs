@@ -47,7 +47,8 @@ pub use light::{
     slope_bias, step_light, sun_box,
 };
 pub use mesh::{
-    Clung, FaceLight, JointMotion, Mesh, MeshDraw, Pose, SOAKS, Skin, Soak, Wet, face_normal,
+    Clung, FaceLight, Hard, JointMotion, Mesh, MeshDraw, PRESSES, Pose, Press, SOAKS, Skin, Soak,
+    Wet, face_normal,
 };
 pub use palette::Palette;
 pub use particles::{Bubbles, Burst, Emitter, Particle, emit_one};

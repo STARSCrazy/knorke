@@ -17,7 +17,9 @@ use crate::closet::GLASSES;
 use crate::cut::PATTERNS;
 use crate::dress::{self, Notes};
 use crate::gait::Shoes;
-use crate::hang::{Fit, Joints, drape, hang, moved, normals_of, smooth, welded};
+use crate::hang::{
+    Fit, Joints, between, drape, hang, leave_out, moved, normals_of, smooth, welded,
+};
 use crate::hat::Shell;
 use crate::over::{Worn, hair_over};
 use crate::seat::{How, Seat, Skin, Surface as Below, sum_of};
@@ -29,6 +31,9 @@ const SKIN: &str = "Koerper";
 const LOOSE: f32 = 0.12;
 /// How far below its belt the briefs under a skirt end.
 const BRIEFS: f32 = 0.24;
+/// Between these shares of the way from the middle to the shoulder joint the upper arm begins to
+/// take the skin and the clothes along.
+const NECK: [f32; 2] = [0.5, 1.0];
 
 /// How bright brows and lashes are beside the hair, by the start of the part's name.
 const BROWS: [(&str, f32); 2] = [("Brauen", 0.45), ("Wimpern", 0.2)];
@@ -601,21 +606,24 @@ impl Cover {
             let hit = |way| {
                 let cells = Self::touched(&[from, from + way * LOOSE]);
                 let mut near = cells.filter_map(|cell| self.cells.get(&cell)).flatten();
-                near.any(|&i| hits(from, way, &self.triangles[i as usize]))
+                near.any(|&i| {
+                    meets(from, way, &self.triangles[i as usize])
+                        .is_some_and(|far| (0.0..LOOSE).contains(&far))
+                })
             };
             ways.into_iter().all(hit)
         })
     }
 }
 
-/// Whether the ray meets the triangle within [`LOOSE`] (Möller and Trumbore 1997).
-fn hits(from: Vec3, way: Vec3, [a, b, c]: &[Vec3; 3]) -> bool {
+/// How far along `way` the line through `from` meets the triangle (Möller and Trumbore 1997).
+pub(crate) fn meets(from: Vec3, way: Vec3, [a, b, c]: &[Vec3; 3]) -> Option<f32> {
     let (ab, ac, to) = (*b - *a, *c - *a, from - *a);
     let p = way.cross(ac);
     let q = to.cross(ab);
     let per = 1.0 / ab.dot(p);
     let (u, v, far) = (to.dot(p) * per, way.dot(q) * per, ac.dot(q) * per);
-    u >= 0.0 && v >= 0.0 && u + v <= 1.0 && (0.0..LOOSE).contains(&far)
+    (u >= 0.0 && v >= 0.0 && u + v <= 1.0).then_some(far)
 }
 
 /// The figure in `pieces`.
@@ -636,6 +644,9 @@ fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
         ..Notes::default()
     };
     let mut rig = whole.rig.take().ok_or("the figure has no skin")?;
+    for part in &mut whole.parts {
+        free_neck(part, &rig);
+    }
     let mut hidden = vec![false; figure.figure.triangles];
     let mut taken: Vec<String> = Vec::new();
     let mut take = |id: &str, slot: &str, layer: f32| {
@@ -679,7 +690,9 @@ fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
             take(name, pattern.slot, 1.0)?;
             let body = whole.parts.iter().find(|p| p.name == SKIN);
             let body = body.ok_or("the figure has no part `Koerper`")?;
-            let (part, under) = pattern.cut(body, &Joints::of(&rig));
+            let thigh = rig.joints.iter().position(|j| j.name == "thigh_l");
+            let hips = thigh.map(|j| global(&rig, j).translation.y);
+            let (part, under) = pattern.cut(body, &Joints::of(&rig), hips);
             (hidden.iter_mut().zip(under)).for_each(|(h, under)| *h |= under);
             let cloth = Finished {
                 roughness: pattern.roughness,
@@ -739,6 +752,7 @@ fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
                     *joint = joints[usize::from(*joint)];
                 }
             }
+            free_neck(&mut part, &rig);
             if let Some(single) = piece.hairs.as_ref().filter(|h| h.part == part.name) {
                 let hairs = single_hairs(assets, &id, single, &part.indices)?;
                 out.hairs = Some((whole.parts.len(), hairs.0, wish.unwrap_or(hairs.1)));
@@ -840,30 +854,57 @@ fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
     };
     let skirt = skirt.map(|(layer, part)| (layer, high(part)));
 
-    // A sock under trousers comes through as soon as the knee bends, so it is not drawn.
+    // Per part the triangles that are not drawn. They are left out last: what remains of trousers
+    // below a shirt would hang about the hips like a barrel.
+    let mut gone: Vec<Vec<bool>> = (whole.parts.iter())
+        .map(|p| vec![false; p.indices.len() / 3])
+        .collect();
+
+    // A sock under trousers comes through as soon as the knee bends.
     for &(layer, under) in &tight {
         let above = tight.iter().filter(|(l, _)| *l > layer);
         let cover = Cover::new(above.flat_map(|&(_, i)| corners(&whole.parts[i])).collect());
-        let hidden: Vec<bool> = (corners(&whole.parts[under]).iter())
-            .map(|t| cover.hides(*t))
-            .collect();
-        let part = &mut whole.parts[under];
-        let triangles = part.indices.as_chunks::<3>().0.iter().zip(&hidden);
-        part.indices = (triangles.filter(|(_, h)| !**h))
-            .flat_map(|(t, _)| *t)
-            .collect();
+        for (gone, t) in gone[under].iter_mut().zip(corners(&whole.parts[under])) {
+            *gone = cover.hides(t);
+        }
+    }
+
+    // So does the skin about the shoulder joint when an arm goes up or behind the back.
+    let body = whole.parts.iter().find(|p| p.name == SKIN);
+    if let Some((body, skin)) = body.and_then(|b| Some((b, b.skin.as_ref()?))) {
+        let cover = Cover::new(
+            (tight.iter())
+                .flat_map(|&(_, i)| corners(&whole.parts[i]))
+                .collect(),
+        );
+        let turns = |i: u32| {
+            let i = i as usize;
+            let on = skin.joints[i].iter().zip(skin.weights[i]);
+            let [arm, trunk] = ["upperarm", "spine clavicle"].map(|names| {
+                let names = |j: u16| {
+                    let own = &rig.joints[usize::from(j)].name;
+                    names.split(' ').any(|n| own.starts_with(n))
+                };
+                on.clone()
+                    .filter(|(j, _)| names(**j))
+                    .map(|(_, w)| w)
+                    .sum::<f32>()
+            });
+            det::min(arm, trunk) > 0.02
+        };
+        let triangles = body.indices.as_chunks::<3>().0.iter();
+        for ((t, points), hidden) in triangles.zip(corners(body)).zip(&mut hidden) {
+            *hidden |= t.iter().any(|&i| turns(i)) && cover.hides(points);
+        }
     }
 
     // What is tucked into a skirt would come through at the belt, for cloth feels no other cloth.
     if let Some((above, belt)) = skirt {
-        for (part, _) in (whole.parts[bare..].iter_mut().zip(&layers)).filter(|(_, l)| **l < above)
-        {
-            let shows = |&&t: &&[u32; 3]| {
-                (t.iter())
-                    .any(|&i| !(belt - 0.3..belt - 0.02).contains(&part.positions[i as usize][1]))
-            };
-            let triangles = part.indices.as_chunks::<3>().0.iter();
-            part.indices = triangles.filter(shows).flatten().copied().collect();
+        let parts = whole.parts[bare..].iter().zip(&mut gone[bare..]);
+        for ((part, gone), _) in parts.zip(&layers).filter(|(_, l)| **l < above) {
+            for (gone, t) in gone.iter_mut().zip(corners(part)) {
+                *gone |= (t.iter()).all(|p| (belt - 0.3..belt - 0.02).contains(&p.y));
+            }
         }
     }
 
@@ -885,6 +926,9 @@ fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
             }
         }
         worn.push(part);
+    }
+    for (part, gone) in whole.parts.iter_mut().zip(&gone) {
+        leave_out(part, gone);
     }
 
     let body = whole.parts.iter().find(|p| p.name == SKIN);
@@ -956,6 +1000,31 @@ fn below_hat(parts: &mut [MeshPart], rig: &Rig, hat: usize) {
         let mut points: Vec<Vec3> = part.positions.iter().map(|&p| p.into()).collect();
         shell.press(&mut points);
         moved(part, &points);
+    }
+}
+
+/// Lets the collarbone lead beside the neck, in place of the upper arm: a raised one would pull a
+/// collar up in steps, for the files give it a share from one point to the next.
+fn free_neck(part: &mut MeshPart, rig: &Rig) {
+    let Some(skin) = &mut part.skin else { return };
+    let arms: Vec<_> = (rig.joints.iter().enumerate())
+        .filter(|(_, j)| matches!(&*j.name, "upperarm_l" | "upperarm_r"))
+        .filter_map(|(i, j)| Some((i as u16, j.parent?, global(rig, i).translation.x)))
+        .collect();
+    let points = part.positions.iter().zip(&mut skin.joints);
+    for ((p, joints), weights) in points.zip(&mut skin.weights) {
+        for &(arm, collarbone, shoulder) in &arms {
+            let Some(k) = joints.iter().position(|&j| j == arm) else {
+                continue;
+            };
+            let stays = smooth((p[0] / shoulder - NECK[0]) / (NECK[1] - NECK[0]));
+            let goes = weights[k] * (1.0 - stays);
+            if goes > 0.0 {
+                weights[k] -= goes;
+                let goes = ([collarbone; 4], [goes, 0.0, 0.0, 0.0]);
+                (*joints, *weights) = between((*joints, *weights), goes);
+            }
+        }
     }
 }
 
@@ -1116,6 +1185,47 @@ mod tests {
         dye_brows(&mut parts);
         let [r, g, b, a] = colour(&parts);
         assert!(r > g && g > b && r < 120 && a == 90, "{r} {g} {b} {a}");
+    }
+
+    #[test]
+    fn a_raised_arm_takes_no_collar_along() {
+        let joint = |name: &str, parent, x| knorke_assets::RigJoint {
+            name: name.into(),
+            parent,
+            translation: [x, 0.0, 0.0],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+        };
+        let rig = Rig {
+            joints: vec![
+                joint("clavicle_r", None, -0.05),
+                joint("upperarm_r", Some(0), -0.1),
+            ],
+            clips: Vec::new(),
+        };
+        let mut part = MeshPart {
+            name: "T-Shirt".into(),
+            positions: vec![[-0.07, 0.0, 0.0], [-0.12, 0.0, 0.0], [-0.2, 0.0, 0.0]],
+            normals: None,
+            strands: None,
+            indices: Vec::new(),
+            surface: Surface::Plain,
+            base_color: [1.0; 4],
+            anim: None,
+            relief: None,
+            skin: Some(knorke_assets::Skin {
+                joints: vec![[0, 1, 0, 0]; 3],
+                weights: vec![[0.6, 0.4, 0.0, 0.0]; 3],
+            }),
+            shapes: Vec::new(),
+        };
+        free_neck(&mut part, &rig);
+        let skin = part.skin.unwrap();
+        let [neck, between, arm] = [0, 1, 2].map(|i| {
+            let on = skin.joints[i].iter().zip(skin.weights[i]);
+            on.filter(|(j, _)| **j == 1).map(|(_, w)| w).sum::<f32>()
+        });
+        assert!(neck < 1e-6 && between < 0.3 && between > 0.1, "{between}");
+        assert!((arm - 0.4).abs() < 1e-6, "{arm}");
     }
 
     /// A square upright in the figure's space, 1 wide and 2 high, dyed and with one band across.

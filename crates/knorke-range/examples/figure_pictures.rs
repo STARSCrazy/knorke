@@ -24,12 +24,14 @@
 //! The script is a row of ticks and what to do, as `30w20.1e`: `w` `a` `s` `d` go, `W` run,
 //! `A` `S` `D` go without turning,
 //! `j` jump, `e` hold, `b` ball, `B` bullet, `x` blast, `f` fist, `o` heavy ball, `c` car, `u` the camera
-//! round (60 are half a turn), `v` wind, `m` moon, `h` handstand, `k` a ball pressed into its
+//! round (60 are half a turn), `v` wind, `m` moon, `h` handstand, `Y` the next posture of yoga, `E` the exercises, `F` from the
+//! sweeps on, `z` from the finger tip on, `T` a hand to the next [`Spot`], `k` a ball pressed into its
 //! clothes, `p` `q` `g` `l` `n` water at it (toy pistol, pumped toy gun, garden hose, fire hose,
 //! water cannon), as capitals out of its own hands, `.` nothing.
 //!
 //! Prefix the script with `cycle=9000:` to preview one isolated cycle after 9000 ticks.
 //! For touch reactions use `i` for a full shot, `I` for a portrait, `t` to tickle, `r` for pain, `y` for a stroke.
+//! In a folder whose name ends in `quer` or `vorn` the camera of that is at its side or before it.
 //!
 //! `strand <n> <nth> <x> <z> <yaw> <pitch> <script>` gives `n` pictures of the beach in the same way.
 //!
@@ -59,6 +61,7 @@ use knorke_assets::{Folder, MISSING, Rig};
 use knorke_exec::Rayon;
 use knorke_figure::gait::Shoes;
 use knorke_figure::model::{self, Model};
+use knorke_figure::spots::Spot;
 use knorke_figure::steer::{self, Steer};
 use knorke_figure::{dress, motions, wardrobe};
 use knorke_gpu::sys::gpu::{
@@ -235,10 +238,13 @@ fn main() -> Result<(), String> {
     let gpu = Gpu::new(&device, &counter);
     let rig = motions::standard().map_err(told)?;
     let shoes = notes.as_ref().map_or(Shoes::default(), |n| n.shoes);
-    let library = [motions::Library::new(&rig, &mesh)
-        .map_err(told)?
-        .in_shoes(shoes)];
-    let motion = |name: &str| library[0].clip(name);
+    let made = motions::made().map_err(told)?;
+    let fits = |rig| motions::Library::new(rig, &mesh).map_err(told);
+    let library = [
+        fits(&rig)?.in_shoes(shoes),
+        fits(&made)?.in_shoes(shoes).mended(),
+    ];
+    let motion = |name: &str| library.iter().find_map(|l| l.clip(name));
     let dressed = || -> Result<Model, String> {
         let mut figure = Model::from_mesh(&mesh).map_err(told)?;
         if let Some(notes) = &notes {
@@ -612,9 +618,16 @@ fn play_film<'d>(
         menu.toggle();
         steer.face(&play.figure);
     }
+    // `quer`, `vorn`: the camera from the side or from the front, with the same way to go
+    let round = match folder.file_name().and_then(|n| n.to_str()) {
+        Some(n) if n.ends_with("quer") => 1.45,
+        Some(n) if n.ends_with("vorn") => 2.6,
+        _ => 0.0,
+    };
     let steps = steps_of(script);
     let mut spent = [0.0_f32; 2];
     let mut pokes = 0.0_f32;
+    let mut touched = 0;
     for t in 0..n * nth {
         let mut w = PlayWish {
             slime,
@@ -655,6 +668,18 @@ fn play_film<'d>(
                 w.sprayed = c.is_ascii_lowercase();
             }
             Some('h') => steer.flips = !steer.flips,
+            Some('Y') => steer.yoga = Some(steer.yoga.map_or(0, |i| i + 1)),
+            Some('E') => steer.exercises = Some(0.0),
+            // the sweeps among them
+            Some('F') => steer.exercises = Some(76.8),
+            Some('z') => steer.exercises = Some(98.8),
+            Some('T') => {
+                steer.touches = [None; 2];
+                if let Some(&spot) = Spot::ALL.get(touched) {
+                    steer.touches[spot.hand()] = Some(spot);
+                }
+                touched += 1;
+            }
             Some('k') => {
                 // up and down and slowly around
                 pokes += 1.0 / 60.0;
@@ -690,7 +715,9 @@ fn play_film<'d>(
             view.change(figure).map_err(|d| d.message)?;
             steer = by.looking_like(&steer);
         }
+        steer.yaw += round;
         playing::show(&mut view, &mut steer, &play, &before, 1.0, 1.0 / 60.0);
+        steer.yaw -= round;
         if steer.near
             && let Some(led) = &mut view.led
         {

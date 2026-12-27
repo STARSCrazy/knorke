@@ -505,6 +505,7 @@ fn soft(joints: &[Joint], parts: &[ModelPart], joint: u16) -> Option<Soft> {
     let per = 1.0 / whole;
     let middle = points().fold(Vec3::default(), |sum, (p, w)| sum + p * (w * per));
     let wide = points().map(|(p, w)| (p - middle).length_squared() * w * per);
+    let round = wide.sum::<f32>().sqrt();
     let mut frame = Xform::IDENTITY;
     let mut at = Some(joint);
     while let Some(j) = at {
@@ -515,8 +516,9 @@ fn soft(joints: &[Joint], parts: &[ModelPart], joint: u16) -> Option<Soft> {
     Some(Soft {
         joint,
         at: frame.inverse().apply(middle),
+        round,
         pace: SWAY,
-        reach: REACH * wide.sum::<f32>().sqrt(),
+        reach: REACH * round,
         share: points().map(|(_, w)| w).fold(0.0, det::max),
     })
 }

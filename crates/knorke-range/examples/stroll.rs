@@ -90,6 +90,11 @@ fn stick(input: &InputState, x: PadAxis, y: PadAxis) -> Vec2 {
     }
 }
 
+/// The 9 above the letters.
+const NINE: Scancode = Scancode(38);
+/// The 0 beside it.
+const ZERO: Scancode = Scancode(39);
+
 fn main() -> Result<(), String> {
     let mut preview = None;
     let limit = match std::env::args().nth(1) {
@@ -105,7 +110,7 @@ fn main() -> Result<(), String> {
     };
     let (figure, mut steer, gestures) = load::stroller().map_err(shown)?;
     let host = Host::new(&HostConfig {
-        title: "Knorke | WASD gehen, Umschalt rennen, Alt seitwärts, Strg ducken, Leertaste springen/klettern, X Explosion, F Schubs, 4 bis 8 Wasser spritzen, P Wasser auf die Figur, V Wind, E greifen, Maus links werfen, Maus rechts schießen, M Mond, J Grusel, T Umhang, K Kleiderschrank, U BH, B Kugel an die Kleidung drücken, H Handstand, G Gesicht, Q sprechen, N nächste Bewegung, R neu, Esc Ende".into(),
+        title: "Knorke | WASD gehen, Umschalt rennen, Alt seitwärts, Strg ducken, Leertaste springen/klettern, X Explosion, F Schubs, 4 bis 8 Wasser spritzen, P Wasser auf die Figur, V Wind, E greifen, Maus links werfen, Maus rechts schießen, M Mond, J Grusel, T Umhang, K Kleiderschrank, U BH, B Kugel an die Kleidung drücken, H Handstand, 0 nächste Yoga-Haltung, G Gesicht, Q sprechen, N nächste Bewegung, 9 sich berühren, R neu, Esc Ende".into(),
         shader_packs: load::pack_specs()?,
         ..HostConfig::default()
     })
@@ -231,6 +236,13 @@ fn main() -> Result<(), String> {
             }
             if input.pressed(Button::Key(Scancode::H)) {
                 steer.flips = !steer.flips;
+            }
+            if input.pressed(Button::Key(ZERO)) {
+                steer.yoga = Some(steer.yoga.map_or(0, |i| i + 1));
+            }
+            if input.pressed(Button::Key(NINE)) {
+                steer.exercises = steer.exercises.is_none().then_some(0.0);
+                (steer.touches, steer.moves) = Default::default();
             }
             if tapped(Scancode::Q, PadButton::DpadLeft) {
                 view.say(0, LINES[line]);

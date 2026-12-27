@@ -42,7 +42,8 @@ pub struct Mesh {
 }
 
 /// Where a joint moves a point of the rest pose: a unit quaternion `[x, y, z, w]`, then a
-/// translation `[x, y, z, 0]`.
+/// translation and how its skin gives way to a [`Press`]: `[x, y, z, soft]`, from 0.4 on fully to what
+/// is not of the body, from 1.2 on to its own bones too.
 pub type JointMotion = [[f32; 4]; 2];
 
 /// Where a vertex of cloth goes when it is soaked ([`Mesh::with_clung`]).
@@ -71,6 +72,83 @@ pub struct Soak {
     /// It is slime ([`Wet::slime`]), which lies on it.
     pub slime: bool,
 }
+
+/// Something hard in the scene that presses soft skin flat.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Press {
+    /// What it is.
+    pub by: Hard,
+    /// By how much skin close to where it presses bulges out along its surface.
+    pub bulge: f32,
+}
+
+/// The shape of a [`Press`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Hard {
+    /// A bone of the same body between two ends, and how thick it is there. Only what is softest
+    /// gives way to it: a thigh is not to flatten itself.
+    Bone([(Vec3, f32); 2]),
+    /// A ball: its middle and radius.
+    Ball(Vec3, f32),
+    /// A box: its middle, half its size and how it is turned.
+    Box(Vec3, Vec3, Quat),
+}
+
+impl Hard {
+    /// The way out of it at `p`, one unit long, and how far `p` is outside; below 0 it is inside.
+    /// Out of a box never down.
+    pub fn out(&self, p: Vec3) -> (Vec3, f32) {
+        match *self {
+            Self::Ball(at, r) => ((p - at).normalized(), (p - at).length() - r),
+            Self::Bone([(a, r), (b, s)]) => {
+                let (bone, off) = (b - a, p - a);
+                let t = off.dot(bone) / det::max(bone.length_squared(), 1e-8);
+                let t = t.clamp(0.0, 1.0);
+                let off = off - bone * t;
+                (off.normalized(), off.length() - r - (s - r) * t)
+            }
+            Self::Box(at, half, turn) => {
+                let own = turn.inv_rotate(p - at);
+                let side = |x: f32| 1.0_f32.copysign(x);
+                let top = if own.y < 0.0 { -1e3 } else { own.y - half.y };
+                let over = [
+                    (Vec3::new(side(own.x), 0.0, 0.0), own.x.abs() - half.x),
+                    (Vec3::new(0.0, 0.0, side(own.z)), own.z.abs() - half.z),
+                    (Vec3::new(0.0, 1.0, 0.0), top),
+                ];
+                let far = over
+                    .into_iter()
+                    .reduce(|a, b| if b.1 > a.1 { b } else { a });
+                let (way, far) = far.expect("three sides");
+                (turn.rotate(way), far)
+            }
+        }
+    }
+}
+
+impl Press {
+    /// Where skin at `p` with the normal `n` goes that gives way by `soft` ([`JointMotion`]):
+    /// what `Pressed` in `scene3d_skin.comp.hlsl` does, for clothes on top of it.
+    pub fn moved(&self, p: Vec3, n: Vec3, soft: f32) -> Vec3 {
+        const NEAR: f32 = 0.012;
+        let much = match self.by {
+            Hard::Bone(_) => (soft - 0.6) / 0.6,
+            _ => 2.5 * soft,
+        };
+        let much = much.clamp(0.0, 1.0);
+        let (out, gap) = self.by.out(p);
+        let t = (1.0 - gap / 0.08).clamp(0.0, 1.0);
+        let bulge = self.bulge * much * t * t * (3.0 - 2.0 * t);
+        let p = p + (n - out * n.dot(out)) * bulge;
+        if gap >= NEAR {
+            return p;
+        }
+        p + out * ((NEAR * det::exp((gap - NEAR) / NEAR) - gap) * much)
+    }
+}
+
+/// So many of them press on a mesh at once.
+pub const PRESSES: usize = 8;
 
 /// So many wet places a mesh shows at once.
 pub const SOAKS: usize = 16;
@@ -170,6 +248,7 @@ pub struct Pose {
     body: Handle<Mesh>,
     joints: Vec<JointMotion>,
     soaks: Vec<Soak>,
+    presses: Vec<Press>,
 }
 
 impl Pose {
@@ -186,6 +265,11 @@ impl Pose {
     /// Where it is wet, at most [`SOAKS`] places.
     pub fn soaks(&self) -> &[Soak] {
         &self.soaks
+    }
+
+    /// What presses on it, at most [`PRESSES`].
+    pub fn presses(&self) -> &[Press] {
+        &self.presses
     }
 }
 
@@ -286,6 +370,7 @@ impl Mesh {
                 body,
                 joints: Vec::new(),
                 soaks: Vec::new(),
+                presses: Vec::new(),
             }),
             ..Self::default()
         }
@@ -305,6 +390,15 @@ impl Mesh {
         if let Some(pose) = &mut self.pose {
             pose.soaks.clear();
             pose.soaks.extend(soaks.iter().take(SOAKS));
+            self.revision.bump();
+        }
+    }
+
+    /// Presses on the soft skin of a [`Mesh::posed`]; the first [`PRESSES`] count.
+    pub fn set_presses(&mut self, presses: &[Press]) {
+        if let Some(pose) = &mut self.pose {
+            pose.presses.clear();
+            pose.presses.extend(presses.iter().take(PRESSES));
             self.revision.bump();
         }
     }
@@ -485,6 +579,18 @@ mod tests {
             u: 0.0,
             v: 0.0,
         }
+    }
+
+    #[test]
+    fn soft_skin_in_a_box_comes_out_of_its_near_side_and_hard_skin_stays() {
+        let half = Vec3::new(0.5, 0.5, 0.5);
+        let by = Hard::Box(Vec3::default(), half, Quat::IDENTITY);
+        let press = Press { by, bulge: 0.0 };
+        let skin = Vec3::new(0.0, 0.1, 0.45);
+        let back = Vec3::new(0.0, 0.0, -1.0);
+        assert_eq!(press.moved(skin, back, 0.0), skin);
+        let out = press.moved(skin, back, 1.0);
+        assert!(out.z > 0.5 && out.z < 0.513 && out.y == 0.1, "{out:?}");
     }
 
     #[test]

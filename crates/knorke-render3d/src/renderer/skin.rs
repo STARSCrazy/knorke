@@ -4,7 +4,7 @@
 
 use knorke_gpu::sys::gpu::SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ;
 use knorke_gpu::{Compute64, ComputeInput, Storage};
-use knorke_scene3d::mesh::{JointMotion, Pose, SOAKS, Skin, Soak};
+use knorke_scene3d::mesh::{Hard, JointMotion, PRESSES, Pose, Press, SOAKS, Skin, Soak};
 
 use super::*;
 
@@ -46,6 +46,8 @@ struct Job {
     first: u32,
     /// Wet places in `Skins::soaks`: the first and how many.
     soaks: [u32; 2],
+    /// The same of `Skins::presses`.
+    presses: [u32; 2],
 }
 
 /// From the first posed mesh on.
@@ -58,6 +60,7 @@ pub(super) struct Skins<'d> {
     jobs: Vec<Job>,
     joints: Vec<JointMotion>,
     soaks: Vec<Soak>,
+    presses: Vec<Press>,
     table: Buffer<'d>,
 }
 
@@ -121,6 +124,7 @@ impl<'d> Renderer3d<'d> {
                 jobs: Vec::new(),
                 joints: Vec::new(),
                 soaks: Vec::new(),
+                presses: Vec::new(),
                 table: Buffer::with_usage(gpu, SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, "joints"),
             });
         }
@@ -165,9 +169,11 @@ impl<'d> Renderer3d<'d> {
             vertices,
             first: skins.joints.len() as u32,
             soaks: [skins.soaks.len(), pose.soaks().len()].map(|n| n as u32),
+            presses: [skins.presses.len(), pose.presses().len()].map(|n| n as u32),
         });
         skins.joints.extend_from_slice(pose.joints());
         skins.soaks.extend_from_slice(pose.soaks());
+        skins.presses.extend_from_slice(pose.presses());
         self.stats.skinned += vertices;
         Ok(())
     }
@@ -213,13 +219,29 @@ impl<'d> Skins<'d> {
             let rest = rest.ok_or_else(|| not_prepared("a rest pose"))?;
             let mesh = meshes.get(j.mesh).ok_or_else(|| not_prepared("a mesh"))?;
             let [from, count] = j.soaks;
-            let mut job = [[0_u32; 4]; 1 + 2 * SOAKS];
-            job[0] = [j.vertices, j.first, count, 0];
+            let mut job = [[0_u32; 4]; 1 + 2 * SOAKS + 3 * PRESSES];
+            job[0] = [j.vertices, j.first, count, j.presses[1]];
             let soaks = &self.soaks[from as usize..(from + count) as usize];
             for (to, s) in job[1..].as_chunks_mut::<2>().0.iter_mut().zip(soaks) {
                 to[0] = [s.at.x, s.at.y, s.at.z, s.radius].map(f32::to_bits);
                 let much = if s.slime { -s.much } else { s.much };
                 to[1] = [s.run, much, 0.0, 0.0].map(f32::to_bits);
+            }
+            let [from, count] = j.presses.map(|n| n as usize);
+            let to = job[1 + 2 * SOAKS..].as_chunks_mut::<3>().0.iter_mut();
+            for (to, p) in to.zip(&self.presses[from..from + count]) {
+                let four = |v: Vec3, w: f32| [v.x, v.y, v.z, w];
+                *to = match p.by {
+                    Hard::Bone([(a, r), (b, s)]) => {
+                        [four(a, r), four(b, s), [0.0, 0.0, 0.0, p.bulge]]
+                    }
+                    Hard::Ball(at, r) => [four(at, r), four(at, r), [1.0, 0.0, 0.0, p.bulge]],
+                    // no ball is less than nothing
+                    Hard::Box(at, half, q) => {
+                        [four(at, -1.0), four(half, p.bulge), [q.x, q.y, q.z, q.w]]
+                    }
+                }
+                .map(|v| v.map(f32::to_bits));
             }
             self.kernel.run(
                 cmd,
@@ -231,6 +253,7 @@ impl<'d> Skins<'d> {
         }
         self.joints.clear();
         self.soaks.clear();
+        self.presses.clear();
         Ok(())
     }
 }

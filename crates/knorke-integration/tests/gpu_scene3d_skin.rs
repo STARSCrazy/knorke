@@ -18,7 +18,9 @@ use knorke_render::camera::View;
 use knorke_render::texture::Texture;
 use knorke_render::{Camera, DrawItem, DrawList, Mesh, MeshDraw, Scene3d, Vec3, Vertex};
 use knorke_render3d::{Frame3d, Options3d, RENDER3D_HAIR, RENDER3D_POSE, Renderer3d};
-use knorke_scene3d::{Clung, HairPoint, HairShow, Hairs, JointMotion, Skin, Soak, Wet};
+use knorke_scene3d::{
+    Clung, HairPoint, HairShow, Hairs, Hard, JointMotion, Press, Skin, Soak, Wet,
+};
 
 use common::render3d::{draw, hdr_target};
 
@@ -178,6 +180,56 @@ fn joints_bend_a_body_as_if_its_corners_were_moved() {
         mesh.set_pose([motion(turn(0.0), elbow, by[0])]);
         let short = r3.prepare(&frame(&scene, &list), target.texture_ref());
         assert_eq!(short.expect_err("a joint is missing").code, RENDER3D_POSE);
+    });
+    println!("backends: {runs:?}");
+}
+
+#[test]
+fn soft_skin_lies_flat_on_what_presses_and_hard_skin_does_not() {
+    let runs = on_each_backend(|gpu, packs| {
+        let target = hdr_target(gpu, W, H);
+        let face = |low: f32| board(Vec3::new(-0.8, low, 0.0), Vec3::new(0.8, 2.3, 0.0));
+        let shot = |mesh: Mesh, soft: Option<(f32, Hard, f32)>| {
+            let mut scene = Scene3d::new();
+            let (mut list, how) = build(&mut scene);
+            let mut handle = scene.meshes.insert(mesh);
+            if let Some((soft, by, bulge)) = soft {
+                let mut posed = Mesh::posed(handle);
+                let mut still = motion(turn(0.0), Vec3::default(), Vec3::default());
+                still[1][3] = soft;
+                posed.set_pose([still]);
+                posed.set_presses(&[Press { by, bulge }]);
+                handle = scene.meshes.insert(posed);
+            }
+            list.push(DrawItem::Mesh(handle, how));
+            let mut r3 = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+            draw(gpu, &mut r3, &frame(&scene, &list), &target)
+        };
+        let skinned = |soft: f32, by: Hard| {
+            let skin = Skin::new(vec![[0; 4]; 6], vec![[1.0, 0.0, 0.0, 0.0]; 6]);
+            shot(Mesh::new(&face(0.7)).with_skin(skin), Some((soft, by, 0.0)))
+        };
+        let same = |got: &[u8], want: &[u8]| {
+            let budget = ParityBudget::STRICT;
+            let result = compare_rgba8(got, want, W as u32, H as u32, &[], &budget).unwrap();
+            result.within(&budget)
+        };
+        let whole = shot(Mesh::new(&face(0.7)), None);
+        let pushed_up = shot(Mesh::new(&face(1.5)), None);
+        assert!(!same(&whole, &pushed_up));
+        let ground = Hard::Box(
+            Vec3::new(0.0, 0.5, 0.0),
+            Vec3::new(5.0, 1.0, 5.0),
+            Quat::IDENTITY,
+        );
+        assert!(same(&skinned(0.0, ground), &whole));
+        assert!(same(&skinned(0.5, ground), &pushed_up));
+        // its own bones press only what is softest
+        let [a, b] = [-0.8, 0.8].map(|x| (Vec3::new(x, 0.65, 0.0), 0.3));
+        let bone = Hard::Bone([a, b]);
+        assert!(same(&skinned(0.5, bone), &whole));
+        assert!(!same(&skinned(2.4, bone), &whole));
+        assert!(!same(&skinned(0.5, Hard::Ball(a.0, 0.3)), &whole));
     });
     println!("backends: {runs:?}");
 }

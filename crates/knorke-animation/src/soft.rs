@@ -29,6 +29,8 @@ pub struct Soft {
     pub joint: u16,
     /// Its middle, relative to the joint.
     pub at: Vec3,
+    /// How far its skin is from there.
+    pub round: f32,
     /// How often it swings by itself, per second, without support.
     pub pace: f32,
     /// How far it gets away from its place.
@@ -70,10 +72,12 @@ impl Wobble {
     /// Moves them on by `dt` seconds and shifts their joints in `pose` (relative to the
     /// parents, before [`Skeleton::palette`]). `place` is where the figure stands, `gravity`
     /// the pull there; the modelled shape hangs under `gravity` when it stands upright.
-    /// `support` goes from 0, none, to 1, a firm sports bra.
+    /// `support` goes from 0, none, to 1, a firm sports bra. `pushes` is by how much something
+    /// that touches each part shoves it aside; what is missing is not touched.
     ///
     /// # Panics
     /// If `pose` has not one entry per joint, or a soft part names a joint that is not there.
+    #[allow(clippy::too_many_arguments)]
     pub fn step(
         &mut self,
         skeleton: &Skeleton,
@@ -82,6 +86,7 @@ impl Wobble {
         dt: f32,
         gravity: Vec3,
         support: f32,
+        pushes: &[Vec3],
     ) {
         assert_eq!(pose.len(), skeleton.joints().len(), "one entry per joint");
         let fresh = self.points.len() != self.softs.len();
@@ -90,7 +95,7 @@ impl Wobble {
         let steps = (dt / STEP).ceil();
         let h = dt / det::max(steps, 1.0);
         let support = support.clamp(0.0, 1.0);
-        for (soft, p) in self.softs.iter().zip(&mut self.points) {
+        for (i, (soft, p)) in self.softs.iter().zip(&mut self.points).enumerate() {
             let joint = usize::from(soft.joint);
             let mut above = Xform::IDENTITY;
             let mut parent = skeleton.joints()[joint].parent;
@@ -121,10 +126,13 @@ impl Wobble {
             let pace = std::f32::consts::TAU * soft.pace * (1.0 + (TIGHTER - 1.0) * support);
             let damping = 2.0 * pace * (DAMPING[0] + (DAMPING[1] - DAMPING[0]) * support);
             let reach = soft.reach * (1.0 - (1.0 - HELD) * support);
+            // it springs about where it is shoved to, less far if something holds it
+            let shoved = pushes.get(i).copied().unwrap_or_default() * (reach / soft.reach);
+            let shoved = shoved * det::min(1.0, reach / det::max(shoved.length(), 1e-6));
             for _ in 0..steps as u32 {
                 // skin stretches less the further it is stretched
                 let far = p.off.length_squared() / (reach * reach);
-                let pull = p.off * (-pace * pace * (1.0 + 2.0 * far));
+                let pull = (p.off - shoved) * (-pace * pace * (1.0 + 2.0 * far));
                 p.speed += (pull - p.speed * damping + push) * h;
                 p.off += p.speed * h;
                 let len = p.off.length();

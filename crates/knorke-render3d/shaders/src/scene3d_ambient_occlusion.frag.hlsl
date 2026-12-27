@@ -115,12 +115,18 @@ float4 main(float4 position : SV_Position) : SV_Target0
         return kOpen;
     }
     n /= len;
-    int wide = int(kRound * reach);
-    if (wide > 1) {
-        // each side by itself: beside a strand of hair the other one still tells how the cheek bends
-        dx = 0.05 * normalize(dx) + Along(p + ex * wide, c, n) - Along(p - ex * wide, c, n);
-        dy = 0.05 * normalize(dy) + Along(p + ey * wide, c, n) - Along(p - ey * wide, c, n);
-        n = normalize(cross(dx, dy));
+    // Closer by first: seen from a single triangle's face, what counts as an edge would change from one triangle to the
+    // next, and the shade would get their ragged outline.
+    float own = 0.05;
+    for (int closer = 4; closer >= 0; closer -= 2) {
+        int w = int(kRound * reach) >> closer;
+        if (w > 1) {
+            // each side by itself: beside a strand of hair the other one still tells how the cheek bends
+            dx = own * normalize(dx) + Along(p + ex * w, c, n) - Along(p - ex * w, c, n);
+            dy = own * normalize(dy) + Along(p + ey * w, c, n) - Along(p - ey * w, c, n);
+            n = normalize(cross(dx, dy));
+            own = 0.5;
+        }
     }
     uint k = kBayer4[p.y & 3][p.x & 3];
     float turn = (float(k) + 0.5) * (3.14159265 / 16.0);

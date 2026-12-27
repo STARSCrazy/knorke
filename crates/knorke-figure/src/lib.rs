@@ -36,6 +36,8 @@ mod hang;
 #[cfg(feature = "body")]
 mod hat;
 #[cfg(feature = "body")]
+mod hips;
+#[cfg(feature = "body")]
 pub mod model;
 #[cfg(feature = "body")]
 pub mod motions;
@@ -49,6 +51,8 @@ mod over;
 mod seat;
 #[cfg(feature = "body")]
 pub mod soak;
+#[cfg(feature = "body")]
+pub mod spots;
 #[cfg(feature = "body")]
 pub mod steer;
 pub mod stroll;

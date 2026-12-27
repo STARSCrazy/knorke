@@ -146,7 +146,8 @@ fn it_carries_a_case_and_throws_it() {
     let mut t = Try::at(Vec3::new(-2.0, 0.0, 16.0), 0.0);
     let hold = Wish { hold: true, ..NONE };
     t.run(1, hold);
-    t.run(60, NONE);
+    // up to it, down to it and up again
+    t.run(140, NONE);
     let (at, _) = t.sim.holds().expect("in its hands");
     println!("held at {at:?}");
     assert!(at.y > 0.85, "{at:?}");
@@ -172,7 +173,8 @@ fn it_carries_a_case_and_throws_it() {
 fn heavy_things_are_dragged_not_lifted() {
     let mut t = Try::at(Vec3::new(-4.0, 0.0, 17.1), 0.0);
     t.run(1, Wish { hold: true, ..NONE });
-    t.run(30, NONE);
+    // up to it, and tries in vain
+    t.run(200, NONE);
     let (at, _) = t.sim.holds().expect("held");
     assert!(at.y < 0.6, "{at:?}");
     t.run(120, go(0.0, 1.0));
@@ -320,7 +322,7 @@ fn cold_ice_stays_and_warm_ice_melts() {
     // one of them carried off into the warmth
     let mut t = Try::at(Vec3::new(14.0, 0.0, -2.9), 0.0);
     t.run(1, Wish { hold: true, ..NONE });
-    t.run(30, NONE);
+    t.run(100, NONE);
     assert!(t.sim.holds().is_some());
     t.run(300, go(0.0, 1.0));
     t.run(1500, NONE);
@@ -339,6 +341,7 @@ fn the_laser_reaches_the_charge_once_the_way_is_free() {
     t.run(200, NONE);
     assert!(there(&t) && t.sim.beam()[1].x < 14.5);
     t.run(1, Wish { hold: true, ..NONE });
+    t.run(110, NONE);
     t.run(90, go(0.0, 1.0));
     t.run(30, go(-1.0, 0.0));
     let beam = t.sim.beam();
@@ -515,7 +518,7 @@ fn struck(strike: Strike, turn: u32, from_behind: bool) -> (Act, Vec3) {
 
 #[test]
 fn blows_do_what_their_force_and_place_do() {
-    let (stagger, kneel, falls) = (Act::Stagger, Act::Kneel, Act::Blast);
+    let (stagger, falls) = (Act::Stagger, Act::Blast);
     for (strike, turn, behind, does) in [
         // a fist costs a step, wherever it hits
         (Strike::Fist, 0, true, stagger),
@@ -526,8 +529,8 @@ fn blows_do_what_their_force_and_place_do() {
         (Strike::Ball, 0, false, stagger),
         (Strike::Ball, 1, true, falls),
         (Strike::Ball, 1, false, falls),
-        (Strike::Ball, 2, true, kneel),
-        (Strike::Ball, 2, false, falls),
+        (Strike::Ball, 2, true, stagger),
+        (Strike::Ball, 2, false, stagger),
         (Strike::Car, 0, true, falls),
         (Strike::Car, 0, false, falls),
     ] {
@@ -535,7 +538,8 @@ fn blows_do_what_their_force_and_place_do() {
         assert_eq!(did, does, "{strike:?} {turn} {behind}");
         let far = Vec3::new(way.x, 0.0, way.z).length();
         println!("{far} m");
-        let most = if strike == Strike::Car { 8.0 } else { 1.5 };
+        // some steps after its weight, or thrown
+        let most = if strike == Strike::Car { 8.0 } else { 2.0 };
         assert!(
             far > 0.05 && far < most,
             "{strike:?} {turn} {behind}: {way:?}"
@@ -557,7 +561,7 @@ fn blow_after_blow_brings_it_down() {
         acts.push(t.sim.figure.act());
         t.run(6, NONE);
     }
-    assert_eq!(acts, [Act::Stagger, Act::Kneel, Act::Blast]);
+    assert_eq!(acts, [Act::Stagger, Act::Stagger, Act::Blast]);
     // from its left it goes over to the right and lies along the way
     let mut t = Try::at(Vec3::new(0.0, 0.0, 4.5), 0.0);
     t.sim.figure.yaw = 0.0;

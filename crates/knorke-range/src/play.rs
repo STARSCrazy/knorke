@@ -8,6 +8,7 @@
 //! World space of `knorke-scene3d` (y up). The physics works with z up (ADR 0038); only this
 //! module and [`level`] convert between the two.
 
+mod carry;
 mod level;
 
 use knorke_math::{At, Quat, Vec2, Vec3, Vec3Ext, det};
@@ -27,10 +28,12 @@ use knorke_types::{
 
 use crate::stroll::{self, Act, GRAVITY, Ground, RADIUS, REACH, STEP, Stroller, heading};
 use crate::{DT, slide, walls};
+pub use carry::Grip;
+use carry::Held;
 pub(crate) use level::seen;
 pub use level::{
     BLOWER, DROP, HAUNTED, HEAT, LASER, LIFT, PLATE, PLATES, POOL, SIGNS, SLIME_AT, SPRINGBOARD,
-    ZONES,
+    TRAIL, ZONES,
 };
 use level::{Body, FERRY, FIGURE, Fixed, LOOSE, Level, phys};
 #[cfg(feature = "view")]
@@ -203,15 +206,6 @@ by_tag! { Spray, SnapshotError::Invalid("knorke.range: what sprays") => {
     0 => None, 1 => Pistol, 2 => Soaker, 3 => Garden, 4 => Fire, 5 => Cannon,
 } }
 
-/// What the figure holds.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Held {
-    joint: JointHandle<D3>,
-    body: Body,
-    /// Half its width.
-    wide: f32,
-}
-
 /// A blast on its way out.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Blast {
@@ -252,15 +246,18 @@ struct State {
     own: bool,
     mouth: Vec3,
     way: Vec3,
+    /// It walks against what is right before it.
+    pushes: bool,
+    /// How well its feet hold ([`Ground::grip`]).
+    grip: f32,
 }
 
 by_fields! {
     Prop { look, heat, water };
     Wish { walk, aim, hold, shot, strike, spray, slime, sprayed, wind, moon };
-    Held { joint, body, wide };
     Blast { wave, age };
     State { ticks, held, blasts, thrown, car, came, strikes, wind, moon, catch, lance, done, linings, on, film,
-        spray, slime, own, mouth, way };
+        spray, slime, own, mouth, way, pushes, grip };
 }
 
 /// Most balls at a time; the oldest goes when one more is thrown.
@@ -273,6 +270,8 @@ const PULL: f32 = 520.0;
 /// The heaviest body it pushes along, and how heavy one at half its speed is.
 const HEAVY: f32 = 80.0;
 const HALF_SPEED: f32 = 45.0;
+/// No foot stands on what is lighter than that.
+const LIGHT: f32 = 5.0;
 /// The figure: kilograms, half its height, and how far its body begins above its feet, so
 /// that a step does not stop it.
 const MASS: f32 = 60.0;
@@ -356,7 +355,35 @@ struct Among<'a> {
     slime: &'a LiquidHeightfield,
     walls: &'a knorke_collision::GridWorld,
     held: Option<Body>,
+    /// It ducks, so what is at the height of its head is not in its way.
+    ducks: bool,
     near: core::cell::RefCell<&'a mut Vec<Body>>,
+}
+
+impl Among<'_> {
+    /// Where a body takes up room above its feet.
+    fn heights(&self) -> &'static [f32] {
+        const ALL: [f32; 3] = [STEP + RADIUS, 1.0, 1.45];
+        if self.ducks { &ALL[..2] } else { &ALL }
+    }
+
+    /// Whether what is above the feet at `pos` or right ahead of them along `way` lets one pass
+    /// that ducks, but nobody upright.
+    fn low(&self, pos: Vec3, way: Vec2) -> bool {
+        let others = QueryFilter {
+            exclude: self.held,
+            ..OTHERS
+        };
+        let way = Vec3::new(way.x, 0.0, way.y);
+        let ball = Shape3::sphere(0.8 * RADIUS);
+        let stops = |high: f32| {
+            let from = phys(pos - way * 0.45 + Vec3::new(0.0, high, 0.0));
+            (self.world)
+                .shape_cast(&ball, from, Quat::IDENTITY, phys(way), 1.0, &others)
+                .is_some_and(|hit| self.mass(hit.body) > HEAVY)
+        };
+        stops(1.5) && !stops(1.0)
+    }
 }
 
 /// Slime this deep holds the legs, and what it leaves of the speed where it is full.
@@ -454,7 +481,7 @@ impl Ground for Among<'_> {
                 let Some(b) = self.world.body(body) else {
                     continue;
                 };
-                for high in [STEP + RADIUS, 1.0, 1.45] {
+                for &high in self.heights() {
                     let p = Vec3::new(at.x, pos.y + high, at.y);
                     let off = p - seen(b.closest_point(phys(p)));
                     let away = Vec2::new(off.x, off.z);
@@ -486,9 +513,8 @@ impl Ground for Among<'_> {
             let side = Vec2::new(out.x, out.z);
             stops.then(|| (hit.t, side * (1.0 / side.length())))
         };
-        [STEP + RADIUS, 1.0, 1.45]
-            .into_iter()
-            .filter_map(hit)
+        (self.heights().iter())
+            .filter_map(|high| hit(*high))
             .min_by(|a, b| a.0.total_cmp(&b.0))
     }
 
@@ -810,9 +836,34 @@ impl Play {
             let lance = &self.lances[usize::from(i)];
             return Some((seen(lance.points()[0]), lance.material().radius + 0.008));
         }
-        let held = self.state.held?;
+        let held = self.state.held.filter(Held::taken)?;
         let body = self.world.body(held.body)?;
-        Some((seen(body.position()), held.wide))
+        Some((seen(body.position()), 0.3))
+    }
+
+    /// Height of what carries a foot at `at`, up to half a unit higher or lower, and the way out
+    /// of it.
+    pub fn ground(&self, at: Vec3) -> Option<(f32, Vec3)> {
+        let mut others = QueryFilter {
+            exclude: self.state.held.map(|h| h.body),
+            ..OTHERS
+        };
+        let from = phys(at + Vec3::new(0.0, 0.5, 0.0));
+        for _ in 0..3 {
+            let hit = (self.world).raycast(from, Vec3::new(0.0, 0.0, -1.0), 1.0, &others)?;
+            let body = self.world.body(hit.body)?;
+            // what is light rolls away, and it does not stand on what it stands in
+            if hit.t > 0.0 && (body.kind() != BodyKind::Dynamic || body.mass() > LIGHT) {
+                return Some((hit.point.z, seen(hit.normal)));
+            }
+            others.exclude = Some(hit.body);
+        }
+        None
+    }
+
+    /// How little its feet hold, 0 to 1.
+    pub fn slips(&self) -> f32 {
+        1.0 - self.state.grip
     }
 
     /// How far one sees from `at` along `way` (length 1), `most` at best.
@@ -872,13 +923,14 @@ impl Play {
     fn walk(&mut self, mut walk: stroll::Wish) {
         let held = self.state.held.map(|h| h.body);
         let mut near = core::mem::take(&mut self.near);
-        let among = Among {
+        let mut among = Among {
             world: &self.world,
             props: &self.props,
             jets: &self.jets,
             slime: &self.slime,
             walls: &self.walls,
             held,
+            ducks: false,
             near: core::cell::RefCell::new(&mut near),
         };
         let f = &mut self.figure;
@@ -974,12 +1026,27 @@ impl Play {
         }
         // what is too heavy to lift is dragged, facing it
         let drags = (held.and_then(|h| self.world.body(h)))
-            .filter(|b| b.mass() * among.gravity() > PULL)
+            .filter(|b| b.mass() * among.gravity() >= PULL)
             .map(|b| seen(b.position()) - f.pos);
         if drags.is_some() {
             walk.go *= 0.5;
             (walk.run, walk.jump) = (false, false);
+        } else if let Some(held) = &self.state.held {
+            held.slows(&mut walk);
         }
+        let look = heading(f.yaw);
+        let goes = walk.go.length() > 0.1;
+        let way = if goes {
+            walk.go * (1.0 / walk.go.length())
+        } else {
+            look
+        };
+        if f.act() == Act::Stand && (goes || f.ducked) {
+            walk.duck |= among.low(f.pos, way);
+        }
+        among.ducks = walk.duck;
+        self.state.pushes = f.act() == Act::Stand && goes && way.dot(look) > 0.7;
+        self.state.grip = among.grip(f.pos);
         f.apply(&walk, &among);
         if let Some(way) = drags {
             f.yaw = det::atan2(way.x, way.z);
@@ -1028,11 +1095,12 @@ impl Play {
             return;
         }
         if let Some(held) = self.state.held {
-            let hold = self.holding_at(held.wide);
+            let hold = held.place(self.figure.pos, self.ahead());
             let at = self.world.body(held.body).map(|b| b.position());
             let lost = at.is_none_or(|at| (at - phys(hold)).length() > 1.7);
             if w.hold || lost || !able || w.shot != Shot::None {
                 self.world.remove_joint(held.joint);
+                let _ = (self.world).set_filter(held.body, 1 | LOOSE, u32::MAX);
                 self.state.held = None;
                 if able && w.shot != Shot::None && !lost {
                     let mass = self.world.body(held.body).map_or(1.0, |b| b.mass());
@@ -1163,11 +1231,6 @@ impl Play {
         phys(Vec3::new(v.x, 0.0, v.y))
     }
 
-    /// Where it holds something `wide`.
-    fn holding_at(&self, wide: f32) -> Vec3 {
-        self.figure.pos + self.ahead() * (RADIUS + 0.12 + wide) + Vec3::new(0.0, 1.12, 0.0)
-    }
-
     /// Takes hold of what is ahead, first at the height of its hands.
     fn take(&mut self) {
         let loose = QueryFilter {
@@ -1175,7 +1238,7 @@ impl Play {
             ..OTHERS
         };
         let ahead = phys(self.ahead());
-        let found = [0.9, 0.35, 1.4].into_iter().find_map(|high| {
+        let found = [0.9, 0.3, 1.4].into_iter().find_map(|high| {
             let from = phys(self.figure.pos + Vec3::new(0.0, high, 0.0));
             let hand = Shape3::sphere(0.28);
             (self.world).shape_cast(&hand, from, Quat::IDENTITY, ahead, 1.0, &loose)
@@ -1184,11 +1247,7 @@ impl Play {
         let Some(b) = self.world.body(hit.body) else {
             return;
         };
-        let bounds = b.shape().bounds(b.position(), b.rotation());
-        let size = (bounds.max - bounds.min) * 0.5;
-        let wide = det::min(det::max(size.x, size.y), 0.6);
-        let middle = b.position();
-        let mut desc = JointDesc::grab(hit.body, middle, phys(self.holding_at(wide)), PULL);
+        let mut desc = JointDesc::grab(hit.body, b.position(), b.position(), PULL);
         if let JointDesc::Grab {
             angular_damping, ..
         } = &mut desc
@@ -1196,11 +1255,9 @@ impl Play {
             *angular_damping = 8.0;
         }
         if let Ok(joint) = self.world.insert_joint(&desc) {
-            self.state.held = Some(Held {
-                joint,
-                body: hit.body,
-                wide,
-            });
+            self.state.held = Held::new(self, hit.body, joint);
+            // it does not hold itself back
+            let _ = (self.world).set_filter(hit.body, 1 | LOOSE, !FIGURE);
         }
     }
 
@@ -1646,11 +1703,14 @@ impl Play {
             self.state.blasts.push(blast(at, 1.0));
         }
         self.machines();
-        self.walk(stroll::Wish {
+        let mut walk = stroll::Wish {
             blast: false,
             ..w.walk
-        });
+        };
+        self.fetch(&mut walk);
+        self.walk(walk);
         self.hands(w);
+        self.turn_held();
         self.strike(w.strike, w.aim);
         self.spray(w, tick);
         self.elements();
@@ -1732,7 +1792,7 @@ pub struct Shown<'a> {
 
 impl knorke_types::Snapshot for State {
     const ID: &'static str = "knorke.range.play";
-    const VERSION: u16 = 6;
+    const VERSION: u16 = 9;
 
     fn save(&self, w: &mut Writer<'_>) {
         w.put(self);

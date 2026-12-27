@@ -1,7 +1,8 @@
 //! The playground of `knorke_range::play` for a window or a film: its signs, and the figure
 //! in it.
 
-use knorke_math::{Vec2, Vec3, det};
+use knorke_animation::Goal;
+use knorke_math::{Vec2, Vec3, Vec3Ext, det};
 use knorke_range::play::{Play, SIGNS};
 use knorke_range::stroll::{Act, BLAST_TICKS, Stroller};
 use knorke_range::view::View;
@@ -15,6 +16,9 @@ use knorke_figure::steer::{self, Steer};
 
 const FONT: &[u8] =
     include_bytes!("../../../knorke-stealth/assets/fonts/atkinson_hyperlegible.ttf");
+
+/// It ducks from a blast that is nearer than this.
+const LOUD: f32 = 12.0;
 
 /// Paints one sign texture with `title\nsubtitle` text.
 #[allow(dead_code, reason = "used by the hub and the playground")]
@@ -112,10 +116,18 @@ pub(crate) fn show(
     view.wind = play.air(f.pos + Vec3::new(0.0, 1.0, 0.0)) + steer::gust(f);
     steer.beside = true;
     steer.holds = play.holds();
+    steer.grips = play.grips().map(|both| both.map(|g| g.map(Goal::from)));
+    if play.blasts().any(|(at, _)| (at - f.pos).length() < LOUD) {
+        steer.startle();
+    }
     // as far back as nothing that stays is in between
     let sight = |middle: Vec3, back: Vec3, most: f32| {
         det::max(play.sight(middle, back, most + 0.2) - 0.2, 0.1)
     };
+    steer.slips = play.slips();
+    steer.load = play.load();
+    steer.lies = view.lies(f);
+    steer.tread(f, view.soles(), &|at| play.ground(at));
     let head = view.head(0);
     let led = steer.led([before, f], alpha, seconds, head, &sight);
     view.poke = steer.ray(&led.camera);
@@ -133,7 +145,9 @@ pub(crate) fn in_hub(
 ) {
     view.wind = steer::gust(ticks[1]);
     steer.beside = false;
-    steer.holds = None;
+    (steer.holds, steer.grips, steer.slips) = (None, None, 0.0);
+    steer.load = 0.0;
+    steer.lies = view.lies(ticks[1]);
     let head = view.head(0);
     let sight = |_: Vec3, _: Vec3, most: f32| most;
     let led = steer.led(ticks, alpha, seconds, head, &sight);
@@ -164,6 +178,14 @@ pub(crate) fn on_the_beach(
         let far = steps.take_while(|&far| far <= most && free(far)).last();
         far.unwrap_or(0.1)
     };
+    steer.lies = view.lies(ticks[1]);
+    steer.tread(ticks[1], view.soles(), &|at| {
+        let high = |x: f32, z: f32| beach::height(Vec2::new(at.x + x, at.z + z));
+        let steep = |a: f32, b: f32| (a - b) / 0.2;
+        let x = steep(high(-0.1, 0.0), high(0.1, 0.0));
+        let z = steep(high(0.0, -0.1), high(0.0, 0.1));
+        Some((high(0.0, 0.0), Vec3::new(x, 1.0, z).normalized()))
+    });
     let mut led = steer.led(ticks, alpha, seconds, head, &sight);
     let eye = &mut led.camera.position;
     let level = sea.at(Vec2::new(eye.x, eye.z)).level;

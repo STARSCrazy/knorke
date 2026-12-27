@@ -10,7 +10,7 @@
 
 use std::io::Cursor;
 
-use knorke_animation::{Ball, Block, Flood, Interest, Mood, Xform};
+use knorke_animation::{Ball, Block, Flood, Goal, Interest, Mood, Stance, Xform};
 use knorke_gpu::kpak::ShaderPacks;
 use knorke_gpu::sys::gpu::{
     SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, SDL_GPU_TEXTUREUSAGE_SAMPLER, SDL_GPUTextureUsageFlags,
@@ -31,7 +31,7 @@ use knorke_scene3d::{
 use knorke_types::{Diagnostic, Handle, Parallel, Seed};
 
 use crate::arena::{self, HALF, PANEL, PILLAR_HEIGHT, SIDES, WALL_HEIGHT, tangent};
-use crate::play::Play;
+use crate::play::{Grip, Play};
 use crate::stroll::Crate;
 use crate::{
     BOARD_HEIGHT, BOARD_WIDTH, BOARDS, FALL_TICKS, GUARD_STARTS, PLAYER_HEALTH, Player,
@@ -592,6 +592,25 @@ pub struct View<'d> {
     large: Option<GpuTexture<'d>>,
 }
 
+impl From<Grip> for Goal {
+    fn from(grip: Grip) -> Self {
+        let Grip {
+            at,
+            out,
+            fingers,
+            curl,
+            squats,
+        } = grip;
+        Self::Thing {
+            at,
+            out,
+            fingers,
+            curl,
+            squats,
+        }
+    }
+}
+
 impl<'d> View<'d> {
     /// Builds the yard with the built-in guards.
     pub fn new(gpu: Gpu<'d>, packs: ShaderPacks) -> Result<Self, Diagnostic> {
@@ -972,6 +991,16 @@ impl<'d> View<'d> {
                 Zone::humanoid(limbs, skeleton, hit.joint?)
             });
         }
+    }
+
+    /// The soles of the guard drawn last ([`body::Figure::soles`]).
+    pub fn soles(&self) -> Option<[[Vec3; 2]; 2]> {
+        self.worn.figure.soles()
+    }
+
+    /// How guard 0 lay in the last picture if it is about to get up ([`body::Actor::lies`]).
+    pub fn lies(&self, f: &knorke_figure::stroll::Stroller) -> Option<Stance> {
+        self.worn.actors[0].lies(f)
     }
 
     /// The body of the guard drawn last, as [`knorke_animation::skin`] takes it.
@@ -1467,8 +1496,10 @@ impl<'d> View<'d> {
                 bra: self.bra,
                 mood,
                 stance: led.and_then(|l| l.stance),
+                footing: led.and_then(|l| l.footing),
                 reach: led.and_then(|l| l.reach),
                 limp: led.and_then(|l| l.limp),
+                leans: led.map_or(0.0, |l| l.leans),
                 blow: led.and_then(|l| l.blow),
                 interests: &self.interests,
             };

@@ -5,7 +5,8 @@
 //! for the [`Skeleton::palette`] and hands it to a renderer that bends the body itself
 //! (`knorke_scene3d::Mesh::set_pose`), or moves its own points on the CPU with [`skin`].
 //!
-//! [`retarget`] takes a clip made for another skeleton over.
+//! [`retarget`] takes a clip made for another skeleton over. [`Tread`] puts its feet on stones and
+//! slopes.
 //!
 //! [`Swing`] lets hair and strips lag behind the clips, [`Cloth`] dresses the figure.
 //!
@@ -28,9 +29,12 @@ mod face;
 mod flinch;
 mod gaze;
 mod morph;
+mod polish;
 mod retarget;
 mod soft;
 mod swing;
+mod toes;
+mod tread;
 mod tumble;
 
 pub use cloth::{Cloth, Fabric, Garment, Tight};
@@ -38,10 +42,13 @@ pub use face::{FACE, Face, Mood};
 pub use flinch::{Blow, Flinch, HEAD_HIGH};
 pub use gaze::{Gaze, Interest, Look};
 pub use morph::{Form, Morph};
+pub use polish::{Legs, Report, follow, judge, plant, smooth};
 pub use retarget::{Aim, Pair, pace, retarget};
 pub use soft::{Soft, Wobble};
 pub use swing::{Around, Ball, Block, Capsule, Chain, Flood, Swing};
-pub use tumble::{Limbs, Limp, Poser, Stance, Tumble};
+pub use toes::give_toes;
+pub use tread::{Footing, Tread};
+pub use tumble::{Goal, Limbs, Limp, Poser, Stance, Touch, Tumble};
 
 /// A rigid motion: rotate, then move.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -188,6 +195,15 @@ impl Skeleton {
             if let Some(parent) = joint.parent {
                 pose[i] = pose[usize::from(parent)].then(pose[i]);
             }
+        }
+    }
+
+    /// Fills `joints` with those of `pose` (relative to the parents) of a figure at `place`.
+    fn placed(&self, pose: &[Xform], place: Xform, joints: &mut Vec<Xform>) {
+        joints.clear();
+        for (x, joint) in pose.iter().zip(&self.joints) {
+            let parent = joint.parent.map_or(place, |p| joints[usize::from(p)]);
+            joints.push(parent.then(*x));
         }
     }
 
@@ -432,7 +448,7 @@ pub fn skin(points: &[Vec3], bindings: &[Binding], palette: &[Xform], out: &mut 
 
 /// The movement of a point on several joints: their dual quaternions mixed, as the renderer
 /// does it.
-fn blended(b: &Binding, palette: &[Xform]) -> Xform {
+pub fn blended(b: &Binding, palette: &[Xform]) -> Xform {
     let first = palette[usize::from(b.joints[0])].rotation;
     let (mut turn, mut dual) = ([0.0; 4], [0.0; 4]);
     for (&joint, &weight) in b.joints.iter().zip(&b.weights) {

@@ -34,6 +34,7 @@ SurfaceOut main(uint vertexId : SV_VertexID)
     o.texture = asuint(Draw.w) | 0x80000000u;
     o.light = Draw.z;
     float3 normal = v.b.yzw;
+    float2 crease = TakeCrease(normal);
     float2 wear = TakeWear(normal);
     float3 strand = TakeStrand(normal);
 #ifdef SCENE3D_SMOOTH
@@ -51,6 +52,9 @@ SurfaceOut main(uint vertexId : SV_VertexID)
     worn.w = wear.x > 0.0 ? float((lining >> 19) & 15u) / 15.0 : 0.0;
     // also beside the slime, or its rim takes the colour of the skin
     o.under = wet < 0.0 || (wet == 0.0 && any(slime > 0.0)) ? float4(slime, 1.0) : lerp(skin, worn, wear.y);
+    if (wet == 0.0 && crease.x > 0.0) {
+        o.under = float4(crease.x, 0.0, 0.0, -crease.y);
+    }
 #endif
     o.normal = float4(normal, 0.0);
     o.axis = float2(0.0, 0.0);
