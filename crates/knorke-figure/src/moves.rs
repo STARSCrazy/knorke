@@ -663,17 +663,17 @@ pub fn yoga() -> [(&'static str, Stance); 24] {
     let straddle = Stance {
         hips: v(0.0, 0.15, 0.0),
         lean: [-2.1, -1.15, -0.3],
-        hands: two(v(0.64, 0.38, -0.24)),
+        hands: two(v(0.52, 0.38, -0.5)),
         flat: [0.0; 2],
-        feet: two(v(0.76, 0.36, -0.25)),
+        feet: two(v(0.59, 0.35, -0.54)),
         points: [0.8; 2],
         ..seated
     };
     let sits_wide = Stance {
         hips: v(0.0, 0.11, 0.0),
         lean: [-0.4, 0.05, 0.0],
-        hands: two(v(0.5, 0.72, 0.3)),
-        feet: two(v(0.58, 0.72, 0.36)),
+        hands: two(v(0.44, 0.7, 0.2)),
+        feet: two(v(0.48, 0.73, 0.24)),
         points: [0.6; 2],
         ..straddle
     };

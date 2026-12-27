@@ -35,6 +35,7 @@ mod haar;
 mod hang;
 #[cfg(feature = "body")]
 mod hat;
+mod hips;
 #[cfg(feature = "body")]
 pub mod model;
 #[cfg(feature = "body")]

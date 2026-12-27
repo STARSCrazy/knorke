@@ -16,6 +16,7 @@ use knorke_scene3d::{
 };
 use knorke_types::{Diagnostic, Handle, Parallel, Seed};
 
+use crate::hips::Hips;
 use crate::model::{Model, ModelPart};
 use crate::moves;
 use crate::soak::Soaked;
@@ -252,6 +253,7 @@ pub struct Figure {
     below_hair: Tight,
     look: Option<Look>,
     limbs: Option<Limbs>,
+    hips: Option<Hips>,
     poser: Poser,
     /// See [`Figure::soles`].
     soles: [[Vec3; 2]; 2],
@@ -276,12 +278,15 @@ pub struct Figure {
 const HIPS: f32 = 0.13;
 const NEAR: f32 = 0.1;
 const BULGES: f32 = 0.9;
-/// How far the skin of the hips goes down and ahead with both legs out to the side.
-const FILLS: Vec3 = Vec3::new(0.0, -0.042, 0.032);
 
 /// Per joint how its skin gives way to what presses on it ([`JointMotion`]): soft parts most,
 /// the belly to the thighs, buttocks and thighs only to what is not of the body.
-fn gives(skeleton: &Skeleton, limbs: Option<&Limbs>, softs: &[Soft]) -> Vec<f32> {
+fn gives(
+    skeleton: &Skeleton,
+    limbs: Option<&Limbs>,
+    hips: Option<&Hips>,
+    softs: &[Soft],
+) -> Vec<f32> {
     let joints = skeleton.joints();
     let mut gives = vec![0.0; joints.len()];
     let Some(l) = limbs else {
@@ -300,29 +305,14 @@ fn gives(skeleton: &Skeleton, limbs: Option<&Limbs>, softs: &[Soft]) -> Vec<f32>
             gives[j] = 0.5;
         }
     }
+    for j in hips.into_iter().flat_map(Hips::added) {
+        gives[usize::from(j)] = 0.5;
+    }
     for s in softs {
         // where half as much hangs on it as anywhere it gives way fully
         gives[usize::from(s.joint)] = 2.4 / det::max(s.share, 0.1);
     }
     gives
-}
-
-/// Legs out to the side turn the thighs and buttocks up around the hips, which would leave the skin
-/// between them behind as a hollow; tendons and muscle keep it level there. `palette` is that of
-/// the pose to be drawn.
-fn fill_hips(limbs: &Limbs, skeleton: &Skeleton, palette: &mut [Xform]) {
-    let hips = palette[usize::from(limbs.pelvis)].rotation;
-    let apart = limbs.legs.map(|[thigh, knee, _]| {
-        let rest = skeleton.rest(knee).translation - skeleton.rest(thigh).translation;
-        let way = palette[usize::from(thigh)]
-            .rotation
-            .rotate(rest * (1.0 / rest.length()));
-        let out = hips.inv_rotate(way).x * 1.0_f32.copysign(skeleton.rest(thigh).translation.x);
-        let t = ((out - 0.25) / 0.55).clamp(0.0, 1.0);
-        t * t * (3.0 - 2.0 * t)
-    });
-    let by = FILLS * (0.5 * (apart[0] + apart[1]));
-    palette[usize::from(limbs.pelvis)].translation += hips.rotate(by);
 }
 
 /// The colour of `hairs` from root to tip: that of the opaque texels of the `cards` below them.
@@ -428,7 +418,7 @@ impl Figure {
     /// [`FIGURE`](crate::FIGURE) if a part or the muzzle names a joint the model does not have or a part's
     /// vertices and bindings differ in number, and like [`Skeleton::new`], [`Swing::new`] and
     /// [`Garment::new`].
-    pub fn new(model: Model, scene: &mut Scene3d) -> Result<Self, Diagnostic> {
+    pub fn new(mut model: Model, scene: &mut Scene3d) -> Result<Self, Diagnostic> {
         let joints = model.joints.len();
         let known = |joint: u16| usize::from(joint) < joints;
         let fits = model.parts.iter().all(|p| {
@@ -449,6 +439,8 @@ impl Figure {
                 "a part, the look or the muzzle does not fit the model's {joints} joints"
             )));
         }
+        let bare = Skeleton::new(model.joints.clone())?;
+        let hips = Hips::new(&mut model, &bare);
         let skeleton = Skeleton::new(model.joints)?;
         let mut pose = Vec::new();
         skeleton.rest_pose(&mut pose);
@@ -621,7 +613,8 @@ impl Figure {
             soles: Default::default(),
             presses: Vec::with_capacity(PRESSES),
             pushes: Vec::with_capacity(model.softs.len()),
-            gives: gives(&skeleton, model.limbs.as_ref(), &model.softs),
+            gives: gives(&skeleton, model.limbs.as_ref(), hips.as_ref(), &model.softs),
+            hips,
             swing,
             wobble: Wobble::new(model.softs),
             support: model.support,
@@ -752,9 +745,9 @@ impl Figure {
         }
         // on a posture it looks where that goes
         let focus = stance.filter(|s| s.1 >= 1.0 && self.limbs.is_some());
-        let focus = focus.map(|_| Interest {
+        let focus = focus.map(|(stance, _)| Interest {
             id: u32::MAX,
-            at: place.apply(self.poser.focus()),
+            at: place.apply(self.poser.focus(&stance)),
             pull: 1.0,
         });
         let interests = focus.as_ref().map_or(interests, core::slice::from_ref);
@@ -808,8 +801,8 @@ impl Figure {
         );
         self.scratch.clone_from(&self.pose);
         palette(&self.skeleton, &mut self.pose);
-        if let Some(limbs) = &self.limbs {
-            fill_hips(limbs, &self.skeleton, &mut self.pose);
+        if let Some(hips) = &self.hips {
+            hips.step(&self.skeleton, &mut self.pose);
         }
         actor.cloths[0].lie(&self.tight, &self.pose);
         if !self.presses.is_empty() {

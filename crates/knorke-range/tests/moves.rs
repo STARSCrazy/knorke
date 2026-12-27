@@ -288,9 +288,12 @@ fn feet_go_on_from_their_shins_and_hands_hold_them_in_yoga() {
         }
         if name.contains("Straddle") || name.contains("Wide") {
             for (i, [hip, knee, foot]) in LIMBS.legs.into_iter().enumerate() {
-                let up = world[0].rotation.rotate(Vec3::new(0.0, 1.0, 0.0));
                 let front = world[usize::from(hip)].rotation.rotate(ahead);
-                assert!(front.dot(up) > 0.3, "{name}: kneecap {i} {front:?}");
+                let front = world[0].rotation.inv_rotate(front);
+                let way = world[0].rotation.inv_rotate(at(knee) - at(hip));
+                // to the head with the leg out ahead, to the back with it up along the trunk
+                let to = Vec3::new(0.0, way.z, -way.y).normalized();
+                assert!(front.dot(to) > 0.3, "{name}: kneecap {i} {front:?}");
                 let (a, b, hand) = (at(knee), at(foot), at(LIMBS.arms[i][2]));
                 let t = (hand - a).dot(b - a) / (b - a).length_squared();
                 let off = (hand - a - (b - a) * t.clamp(0.0, 1.0)).length();

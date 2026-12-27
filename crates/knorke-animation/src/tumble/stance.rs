@@ -60,6 +60,8 @@ const TILTS: f32 = 0.25;
 const GRIPS: f32 = 0.7;
 /// How far the toes of a pointed foot bend down, in radians.
 const CURLS: f32 = 0.4;
+/// Hands or feet farther apart than this are not looked at together.
+const APART: f32 = 0.7;
 /// How often the trunk is lifted at most.
 const LIFTS: usize = 8;
 /// The numbers of a [`Stance`].
@@ -325,7 +327,9 @@ impl Poser {
         body.write(limbs, skeleton, pose, Xform::IDENTITY, 0.0);
         for (i, closed) in fists.into_iter().enumerate().filter(|f| f.1 > 0.0) {
             let palm = body.rest.palms[i];
-            close(limbs, skeleton, pose, (i, None), palm, (closed, false), 1.0);
+            // the thumb over the fingers of a fist, around a shin it stays off them
+            let hooks = stance.fists[i] > 0.5;
+            close(limbs, skeleton, pose, (i, None), palm, (closed, hooks), 1.0);
         }
         for (toes, points) in limbs.toes.into_iter().zip(stance.points) {
             curl(skeleton, pose, toes, -CURLS * points);
@@ -337,20 +341,30 @@ impl Poser {
 }
 
 impl Poser {
-    /// What a body in the stance last taken looks at: its hands or feet if they are before its
-    /// face, else what is ahead, or the floor there.
-    pub fn focus(&self) -> Vec3 {
+    /// What a body in the `stance` last taken looks at: its hands or feet if they are before its
+    /// face, else what is ahead, or the floor there. With closed fists it is the foot that kicks.
+    pub fn focus(&self, stance: &Stance) -> Vec3 {
         let p = &self.body.points;
         let up = (p[HEAD] - p[NECK]).normalized();
         let side = p[SHOULDERS[0]] - p[SHOULDERS[1]];
         let ahead = side.cross(up).normalized();
-        let middle = |of: [usize; 2]| (p[of[0]] + p[of[1]]) * 0.5;
-        let spots = [middle(HANDS), p[FEET[0]], p[FEET[1]], middle(FEET)];
+        if stance.fists[0] > 0.5 && stance.fists[1] > 0.5 {
+            let kicks = FEET.map(|i| p[i]).into_iter().find(|f| f.y > p[PELVIS].y);
+            if let Some(foot) = kicks {
+                return foot;
+            }
+        }
+        let middle = |[a, b]: [usize; 2]| {
+            let near = (p[a] - p[b]).length() < APART;
+            near.then_some((p[a] + p[b]) * 0.5)
+        };
+        let feet = FEET.map(|i| Some(p[i]));
+        let spots = [middle(HANDS), feet[0], feet[1], middle(FEET)];
         let seen = |at: &Vec3| {
             let way = *at - p[HEAD];
             way.length() > 0.25 && way.normalized().dot(ahead) > 0.75
         };
-        spots.into_iter().find(seen).unwrap_or_else(|| {
+        spots.into_iter().flatten().find(seen).unwrap_or_else(|| {
             let far = if ahead.y < 0.0 {
                 det::min(p[HEAD].y / -ahead.y, 3.0)
             } else {
@@ -502,7 +516,10 @@ impl Tumble {
             // as near to the ankle as the arm gets
             let on = |t: f32| knee + bone * t;
             let near = |at: &Vec3| (*at - shoulder).length() < 1.08 * (arm[0] + arm[1]);
-            let at = [0.95, 0.88, 0.8, 0.7, 0.6].map(on).into_iter().find(near);
+            let at = [1.0, 0.94, 0.88, 0.8, 0.7, 0.6]
+                .map(on)
+                .into_iter()
+                .find(near);
             let at = at.unwrap_or(on(0.5));
             ((hand - at).length() - thick[1], at, bone.normalized())
         });
