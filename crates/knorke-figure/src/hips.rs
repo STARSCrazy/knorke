@@ -16,11 +16,12 @@ const FOLLOWS: f32 = 0.2;
 /// begins to end, and over which length.
 const WIDE: f32 = 0.13;
 const DEEP: [f32; 2] = [0.075, 0.145];
-/// How far the skin of the pelvis goes down and ahead there, or a hollow would stay.
+/// How far the skin of the pelvis goes down and ahead there, or a hollow would stay. The higher
+/// the legs, the more of it: all of it below a leg that hangs would stand out as a wedge.
 const FILLS: Vec3 = Vec3::new(0.0, -0.058, 0.03);
 /// How much farther its middle goes, and how far that reaches to the side, up from the hips and to
 /// the back: where it begins to end, and over which length.
-const MIDDLE: Vec3 = Vec3::new(0.0, -0.02, 0.045);
+const MIDDLE: Vec3 = Vec3::new(0.0, -0.016, 0.036);
 const MIDDLE_WIDE: [f32; 2] = [0.02, 0.12];
 const MIDDLE_UP: [f32; 2] = [-0.04, 0.14];
 const MIDDLE_BACK: f32 = 0.06;
@@ -116,15 +117,24 @@ impl Hips {
         let thighs = self.limbs.legs.map(|leg| leg[0]);
         let at = thighs.map(|j| palette[usize::from(j)].apply(skeleton.rest(j).translation));
         // how far each leg is out to the side
-        let apart = self.limbs.legs.map(|[thigh, knee, _]| {
+        let legs = self.limbs.legs.map(|[thigh, knee, _]| {
             let rest = skeleton.rest(knee).translation - skeleton.rest(thigh).translation;
             let way = palette[usize::from(thigh)]
                 .rotation
                 .rotate(rest.normalized());
-            let out = hips.inv_rotate(way).x * 1.0_f32.copysign(skeleton.rest(thigh).translation.x);
-            smooth((out - 0.25) / 0.55)
+            let way = hips.inv_rotate(way);
+            let out = way.x * 1.0_f32.copysign(skeleton.rest(thigh).translation.x);
+            // from hanging to straight up
+            (smooth((out - 0.25) / 0.55), 0.5 + 0.5 * way.y)
         });
-        let both = 0.5 * (apart[0] + apart[1]);
+        let apart = legs.map(|leg| leg.0);
+        let of_both = |by: fn(f32) -> f32| {
+            let [a, b] = legs.map(|(apart, up)| apart * by(up));
+            0.5 * (a + b)
+        };
+        let both = of_both(|_| 1.0);
+        let fills = FILLS * of_both(|up| 0.2 + 0.85 * up);
+        let middle_fills = MIDDLE * of_both(|up| smooth((up - 0.5) / 0.4));
         let turned = |hips: Quat, thigh: u16| {
             let turn = hips.conjugate() * palette[usize::from(thigh)].rotation;
             // the short way round
@@ -157,9 +167,9 @@ impl Hips {
             x.rotation = (by * x.rotation).normalize();
             x.translation = middle + by.rotate(x.translation - middle);
         }
-        palette[pelvis].translation += hips.rotate(FILLS * both);
+        palette[pelvis].translation += hips.rotate(fills);
         palette[usize::from(self.middle)] = Xform {
-            translation: palette[pelvis].translation + hips.rotate(MIDDLE * both),
+            translation: palette[pelvis].translation + hips.rotate(middle_fills),
             ..palette[pelvis]
         };
         for (j, x) in self.inner.into_iter().zip(inner) {
@@ -230,6 +240,12 @@ mod tests {
                 assert!(near(is[j], was[like]) < 1e-4, "{up}: {j}");
             }
         }
+        // a leg that hangs out to the side leaves less to fill than one that is up as well
+        let filled = |up: f32| {
+            let (was, is) = step(up, 0.7);
+            (is[9].translation - was[0].translation).length()
+        };
+        assert!(filled(1.2) < filled(1.8));
         let (was, is) = step(2.4, 1.0);
         let rolls = is[0].rotation.rotate(Vec3::new(0.0, 1.0, 0.0));
         let by = det::atan2(-rolls.z, rolls.y);
