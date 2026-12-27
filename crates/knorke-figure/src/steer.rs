@@ -12,7 +12,7 @@ use crate::model::{MOTIONS, Model};
 use crate::motions::Library;
 use crate::spots::{self, Moves, Places, Spot};
 use crate::stroll::{
-    Act, BLAST_TICKS, CALM_TICKS, GATHER, Motion, SWIMS, Stroller, TICKS_PER_SECOND,
+    Act, BLAST_TICKS, CALM_TICKS, GATHER, Motion, SWIMS, Stroller, TICKS_PER_SECOND, leans_back,
 };
 use crate::{moves, wrong};
 
@@ -505,7 +505,7 @@ impl Steer {
             .filter(|&(number, since)| since < self.gestures[number]);
         let clip = (self.gesture).map_or(i, |(number, _)| Motion::ALL.len() + number);
         // so that both together are over the feet
-        let leans = leans(self.load);
+        let leans = leans_back(self.load);
         self.leans += (leans - self.leans) * (1.0 - det::exp(-5.0 * seconds));
         self.struck.1 += seconds;
         let struck = b.hits != self.struck.0 && b.hits != 0;
@@ -800,12 +800,6 @@ fn smooth(t: f32) -> f32 {
 const GATHERS: f32 = GATHER as f32 / TICKS_PER_SECOND as f32;
 /// Seconds a hand takes to a spot of the body.
 const TOUCHES: f32 = 0.7;
-/// How far one leans back for a `load` in kilograms times how far before the feet it is, in
-/// radians: a trunk of 40 kilograms has its middle 0.3 above the hips. The other half the hips and
-/// ankles do, which does not show.
-pub fn leans(load: f32) -> f32 {
-    det::min(0.5 * load / (40.0 * 0.3), 0.3)
-}
 
 /// Seconds one stroke takes, there and back.
 const STROKES: f32 = 2.4;

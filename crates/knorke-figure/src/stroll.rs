@@ -343,6 +343,13 @@ pub fn heading(yaw: f32) -> Vec2 {
     Vec2::new(s, c)
 }
 
+/// How far one leans back for a `load` in kilograms times how far before the feet it is, in
+/// radians: a trunk of 40 kilograms has its middle 0.3 above the hips. The other half the hips and
+/// ankles do, which does not show.
+pub fn leans_back(load: f32) -> f32 {
+    det::min(0.5 * load / (40.0 * 0.3), 0.3)
+}
+
 impl Stroller {
     /// Standing at `pos`, looking along `yaw`.
     pub fn at(pos: Vec3, yaw: f32) -> Self {

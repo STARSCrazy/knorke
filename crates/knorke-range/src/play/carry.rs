@@ -1,8 +1,7 @@
 //! Picking something up and carrying it: up to it, down with the hands, up with it, and how it
 //! lies in them then. Any body will do; how the hands take it follows from its size.
 
-use knorke_figure::steer::leans;
-use knorke_figure::stroll::{self, RADIUS};
+use knorke_figure::stroll::{self, RADIUS, leans_back};
 use knorke_math::{Quat, Vec2, Vec3, Vec3Ext, det};
 use knorke_physics::{BodyKind, D3, JointHandle, Shape3, ShapeOps};
 
@@ -171,7 +170,7 @@ impl Held {
             let high = (LOWEST + lies.far(up)).clamp(1.02, 1.24);
             let wide = det::min(lies.far(ahead), 0.6);
             // as far back as the trunk it lies against
-            let back = leans(b.mass() * (CLOSE + wide));
+            let back = leans_back(b.mass() * (CLOSE + wide));
             let wide = wide - back * (high - HIPS);
             (Quat::from_axis_angle(left, -back) * turn, wide, high)
         };
