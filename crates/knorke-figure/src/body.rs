@@ -16,7 +16,7 @@ use knorke_scene3d::{
 };
 use knorke_types::{Diagnostic, Handle, Parallel, Seed};
 
-use crate::hips::Hips;
+use crate::hips::{Evened, Fold, Hips};
 use crate::model::{Model, ModelPart};
 use crate::moves;
 use crate::soak::Soaked;
@@ -80,8 +80,7 @@ impl Bra {
 struct Part {
     shape: Shape,
     texture: i32,
-    /// Drawn only in place of a face that moves (true) or as one (false); `None`: always.
-    stiff: Option<bool>,
+    when: When,
     /// Single hairs for close by, and the texture of their colour.
     hairs: Option<(Handle<Hairs>, i32)>,
     /// It is hair, and how much of the skin shows through it when it is wet.
@@ -91,6 +90,16 @@ struct Part {
     rest: Vec<Vec3>,
 }
 
+/// When a part is drawn.
+#[derive(Clone, Copy, PartialEq)]
+enum When {
+    Always,
+    /// Only in place of a face that moves (true) or as one (false).
+    Stiff(bool),
+    /// Only while the skin about the hips is evened out (true) or while it is not (false).
+    Folded(bool),
+}
+
 enum Shape {
     /// In the rest pose, with its skin.
     Body(Handle<Mesh>),
@@ -98,6 +107,8 @@ enum Shape {
     Cloth(Box<Garment>, Vec<[f32; 2]>),
     /// Skin that changes its form, and the texture coordinates of the corners.
     Face(Box<Morph>, Vec<[f32; 2]>),
+    /// Skin about the hips, and the texture coordinates of the corners.
+    Hips(Box<Fold>, Vec<[f32; 2]>),
 }
 
 /// One of the figures with the body of a [`Figure`]: which motion it is in, how its hair and
@@ -112,8 +123,10 @@ pub struct Actor {
     pub face: Face,
     /// One per part.
     meshes: Vec<Handle<Mesh>>,
-    /// One per part: place and normal of each point of a face.
+    /// One per part: place and normal of each point of a face or of the hips.
     skins: Vec<Vec<(Vec3, Vec3)>>,
+    /// The skin about its hips is evened out.
+    folded: bool,
     swing: Option<Swing>,
     wobble: Wobble,
     tread: Tread,
@@ -254,6 +267,8 @@ pub struct Figure {
     look: Option<Look>,
     limbs: Option<Limbs>,
     hips: Option<Hips>,
+    /// For [`Fold::bend`].
+    evened: Evened,
     poser: Poser,
     /// See [`Figure::soles`].
     soles: [[Vec3; 2]; 2],
@@ -272,6 +287,9 @@ pub struct Figure {
     pose: Vec<Xform>,
     scratch: Vec<Xform>,
 }
+
+/// How far the skin about the hips goes to the side, not to take the hands for it.
+const HIPS_WIDE: f32 = 0.24;
 
 /// How thick hips and thighs are about their joints, how close something comes before it is asked
 /// whether it presses, and the share of how deep it is in that bulges out beside it.
@@ -376,12 +394,42 @@ impl ModelPart {
         let vertices: Vec<_> = corners().map(|c| self.vertices[c]).collect();
         let bindings = corners().map(|c| (self.bindings[c].joints, self.bindings[c].weights));
         let (joints, weights) = bindings.unzip();
-        let mesh = Mesh::new(&vertices).with_skin(Skin::new(joints, weights));
-        if self.normals.is_empty() {
-            mesh
-        } else {
-            mesh.with_vertex_normals(corners().map(|c| self.normals[c]).collect())
+        let mut mesh = Mesh::new(&vertices).with_skin(Skin::new(joints, weights));
+        if !self.normals.is_empty() {
+            mesh = mesh.with_vertex_normals(corners().map(|c| self.normals[c]).collect());
         }
+        if !self.wet.0.is_empty() {
+            mesh = mesh.with_clung(corners().map(|c| self.wet.0[c]).collect());
+        }
+        mesh
+    }
+
+    /// Splits those of the triangles in `keep` off that a [`Fold`] evens out, with the hip joints
+    /// at the height `hips`.
+    fn split_hips(&self, keep: Vec<usize>, hips: Option<f32>) -> (Vec<usize>, Vec<usize>) {
+        let held = |c: usize| {
+            // not the hands beside them
+            let v = &self.vertices[c];
+            hips.is_some_and(|hips| Fold::has(v.y - hips)) && v.x.abs() < HIPS_WIDE
+        };
+        keep.into_iter()
+            .partition(|&t| !(3 * t..3 * t + 3).any(held))
+    }
+
+    /// The triangles in `keep` as skin that is evened out.
+    fn fold(&self, keep: &[usize], joints: usize, hips: f32) -> Result<Shape, Diagnostic> {
+        let corners: Vec<_> = keep.iter().flat_map(|&t| 3 * t..3 * t + 3).collect();
+        let points: Vec<_> = corners.iter().map(|&c| corner(&self.vertices[c])).collect();
+        let normals: Vec<_> = corners.iter().map(|&c| self.normals[c]).collect();
+        let bindings: Vec<_> = corners.iter().map(|&c| self.bindings[c]).collect();
+        let skin = Morph::new(&points, &normals, &bindings, &[], &[])?;
+        let uv = corners
+            .iter()
+            .map(|&c| [self.vertices[c].u, self.vertices[c].v]);
+        Ok(Shape::Hips(
+            Box::new(Fold::new(skin, &points, &bindings, joints, hips)),
+            uv.collect(),
+        ))
     }
 
     /// The triangles in `keep`, with their forms.
@@ -513,20 +561,39 @@ impl Figure {
         });
         let mut parts = Vec::with_capacity(model.parts.len());
         let mut textures = Vec::new();
+        let hip = (model.limbs).map(|l| skeleton.rest(l.legs[0][0]).translation.y);
         for p in model.parts {
             let (hair, sheer) = (!p.strands.is_empty(), p.wet.1);
             let mut rest = Vec::new();
             let mut shapes = Vec::new();
             let mut hairs = None;
-            if p.loose.is_none() && !p.forms.is_empty() && !p.normals.is_empty() {
-                let (body, face) = p.split();
+            let folds = p.loose.is_none() && !p.normals.is_empty() && !hair && p.hairs.is_none();
+            let hip = hip.filter(|_| folds && !p.long);
+            let all = (0..p.vertices.len() / 3).collect();
+            let has_face = !p.forms.is_empty() && !p.normals.is_empty();
+            if p.loose.is_none() && (has_face || !p.split_hips(all, hip).1.is_empty()) {
+                let (body, face) = if has_face {
+                    p.split()
+                } else {
+                    ((0..p.vertices.len() / 3).collect(), Vec::new())
+                };
+                let (body, folded) = p.split_hips(body, hip);
                 if !body.is_empty() {
-                    shapes.push((Shape::Body(scene.meshes.insert(p.only(&body))), None));
+                    let body = scene.meshes.insert(p.only(&body));
+                    shapes.push((Shape::Body(body), When::Always));
+                }
+                if let Some(hip) = hip.filter(|_| !folded.is_empty()) {
+                    shapes.push((
+                        p.fold(&folded, skeleton.joints().len(), hip)?,
+                        When::Folded(true),
+                    ));
+                    let plain = scene.meshes.insert(p.only(&folded));
+                    shapes.push((Shape::Body(plain), When::Folded(false)));
                 }
                 if !face.is_empty() {
-                    shapes.push((p.morph(&face)?, Some(false)));
+                    shapes.push((p.morph(&face)?, When::Stiff(false)));
                     let stiff = scene.meshes.insert(p.only(&face));
-                    shapes.push((Shape::Body(stiff), Some(true)));
+                    shapes.push((Shape::Body(stiff), When::Stiff(true)));
                 }
             } else if let Some(loose) = p.loose {
                 let corners: Vec<_> = p.vertices.iter().map(corner).collect();
@@ -547,7 +614,7 @@ impl Figure {
                     .iter()
                     .map(|v| Vec3::new(v.x, v.y, v.z))
                     .collect();
-                shapes.push((Shape::Cloth(Box::new(garment), uv), None));
+                shapes.push((Shape::Cloth(Box::new(garment), uv), When::Always));
             } else {
                 let (joints, weights) = p.bindings.iter().map(|b| (b.joints, b.weights)).unzip();
                 let mut body = Mesh::new(&p.vertices).with_skin(Skin::new(joints, weights));
@@ -583,7 +650,7 @@ impl Figure {
                     scene.textures.set_surface(colour, p.surface);
                     hairs = Some((scene.hairs.insert(single), colour));
                 }
-                shapes.push((Shape::Body(scene.meshes.insert(body)), None));
+                shapes.push((Shape::Body(scene.meshes.insert(body)), When::Always));
             }
             let texture = scene.textures.add(p.texture);
             textures.push(texture);
@@ -593,10 +660,10 @@ impl Figure {
                 textures.push(map);
                 scene.textures.set_relief(texture, Some((map, repeat)));
             }
-            let part = |(shape, stiff)| Part {
+            let part = |(shape, when)| Part {
                 shape,
                 texture,
-                stiff,
+                when,
                 hairs,
                 hair,
                 sheer,
@@ -615,6 +682,7 @@ impl Figure {
             pushes: Vec::with_capacity(model.softs.len()),
             gives: gives(&skeleton, model.limbs.as_ref(), hips.as_ref(), &model.softs),
             hips,
+            evened: Evened::default(),
             swing,
             wobble: Wobble::new(model.softs),
             support: model.support,
@@ -671,7 +739,7 @@ impl Figure {
     pub fn actor(&self, seed: Seed, scene: &mut Scene3d) -> Actor {
         let mesh = |p: &Part| match p.shape {
             Shape::Body(body) => Mesh::posed(body),
-            Shape::Cloth(..) | Shape::Face(..) => Mesh::default(),
+            Shape::Cloth(..) | Shape::Face(..) | Shape::Hips(..) => Mesh::default(),
         };
         let meshes = self.parts.iter().map(mesh);
         Actor {
@@ -681,6 +749,7 @@ impl Figure {
             gaze: Gaze::new(seed.derive(0)),
             face: Face::new(seed.derive(1)),
             skins: vec![Vec::new(); self.parts.len()],
+            folded: false,
             swing: self.swing.clone(),
             wobble: self.wobble.clone(),
             tread: Tread::default(),
@@ -801,9 +870,10 @@ impl Figure {
         );
         self.scratch.clone_from(&self.pose);
         palette(&self.skeleton, &mut self.pose);
-        if let Some(hips) = &self.hips {
-            hips.step(&self.skeleton, &mut self.pose);
-        }
+        let hips = self.hips.as_ref();
+        let evened = hips.map_or(0.0, |h| h.step(&self.skeleton, &mut self.pose));
+        // only the graphics card shows how wet cloth clings
+        actor.folded = evened > 0.0 && !stiff && !far && actor.soaked.places().is_empty();
         actor.cloths[0].lie(&self.tight, &self.pose);
         if !self.presses.is_empty() {
             let (presses, gives) = (&self.presses, &self.gives);
@@ -849,6 +919,14 @@ impl Figure {
         for (part, skin) in self.parts.iter().zip(&mut actor.skins) {
             if let (Shape::Face(morph, _), false) = (&part.shape, stiff) {
                 morph.bend(actor.face.weights(), &self.pose, skin);
+            }
+            if let (Shape::Hips(fold, _), true) = (&part.shape, actor.folded) {
+                let (presses, gives) = (&self.presses, &self.gives);
+                fold.bend(&self.pose, evened, skin, &mut self.evened, |p, n, on| {
+                    let on = on.joints.iter().zip(&on.weights);
+                    let soft = on.map(|(&j, w)| gives[usize::from(j)] * w).sum();
+                    presses.iter().fold(p, |p, press| press.moved(p, n, soft))
+                });
             }
         }
         let (joint, rest) = self.muzzle?;
@@ -1016,7 +1094,12 @@ impl Figure {
                     continue;
                 }
             }
-            if part.stiff.is_some_and(|only| only != stiff) {
+            let shows = match part.when {
+                When::Always => true,
+                When::Stiff(only) => only == stiff,
+                When::Folded(only) => only == actor.folded,
+            };
+            if !shows {
                 continue;
             }
             let handle = actor.meshes[i];
@@ -1081,6 +1164,13 @@ impl Figure {
             Shape::Face(morph, uv) => {
                 let skin = &actor.skins[i];
                 mesh.set_round(morph.corners().iter().zip(uv).map(|(&c, &[u, v])| {
+                    let (Vec3 { x, y, z }, n) = skin[c as usize];
+                    (Vertex { x, y, z, u, v }, n)
+                }));
+            }
+            Shape::Hips(fold, uv) => {
+                let skin = &actor.skins[i];
+                mesh.set_round(fold.corners().iter().zip(uv).map(|(&c, &[u, v])| {
                     let (Vec3 { x, y, z }, n) = skin[c as usize];
                     (Vertex { x, y, z, u, v }, n)
                 }));
