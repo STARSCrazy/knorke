@@ -674,6 +674,15 @@ impl Cloth {
         }
     }
 
+    /// Moves the points of something tight ([`Cloth::lie`]) on: `by` tells from where one is, the
+    /// way out of the body there and what it hangs on where it goes.
+    pub fn give(&mut self, tight: &Tight, by: impl Fn(Vec3, Vec3, &Binding) -> Vec3) {
+        let points = self.points.iter_mut().zip(&self.normals);
+        for ((p, &n), b) in points.zip(&tight.bindings) {
+            *p = by(*p, n, b);
+        }
+    }
+
     /// Where a ball on its way from `from` to `to` touches the points of this piece, which may be
     /// something tight ([`Cloth::lie`]); `None`: it passes.
     pub fn stops(&self, [from, to]: [Vec3; 2], radius: f32) -> Option<Vec3> {

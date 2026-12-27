@@ -84,7 +84,7 @@ const HANGS: f32 = 0.85;
 /// How much of an arm is used before the trunk helps.
 const STRETCH: f32 = 0.96;
 /// From the bones of a hand to its palm.
-const THICK: f32 = 0.022;
+pub(super) const THICK: f32 = 0.022;
 /// From the end of the bones of a finger to its pad.
 const PAD: f32 = 0.006;
 /// How far the back bulges under a hand when the shoulder blades move.
@@ -681,7 +681,7 @@ fn tip(limbs: &Limbs, skeleton: &Skeleton, i: usize, with: Option<Tip>) -> Vec3 
 
 /// Closes the fingers of hand `i` by `curl`, all but the one that ends in `points`; `palm` is where that looks, as the hand sees it. Those
 /// that hook are side by side, the thumb almost.
-fn close(
+pub(super) fn close(
     limbs: &Limbs,
     skeleton: &Skeleton,
     pose: &mut [Xform],

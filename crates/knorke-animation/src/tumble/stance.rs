@@ -3,10 +3,12 @@
 
 use knorke_math::{Quat, Vec3, Vec3Ext, det};
 
+use super::hands::{THICK, close};
 use super::{
     CHEST, ELBOWS, FEET, FINGERS, HANDS, HEAD, HIPS, KNEES, NECK, PELVIS, Points, ROUND, SHOULDERS,
-    TOES, Tumble, across, frames,
+    TOES, Tumble, across, frames, shin_front, thigh_front,
 };
+use crate::toes::curl;
 use crate::{Limbs, Skeleton, Soft, Xform};
 
 /// A posture. Places are the figure's own: it looks along +z, y is up, its left is +x. Left
@@ -18,12 +20,16 @@ pub struct Stance {
     /// How far hips, chest and head lean ahead, in radians: 0 upright, a quarter turn face
     /// down.
     pub lean: [f32; 3],
+    /// The same to the left.
+    pub side: [f32; 3],
     /// How far the hips turn against the chest about their length, in radians: to its right.
     pub twist: f32,
     /// The wrists.
     pub hands: [Vec3; 2],
     /// How flat each hand lies on something, 0 to 1.
     pub flat: [f32; 2],
+    /// How far each hand is closed, 0 to 1. One on the lower end of a shin closes around that.
+    pub fists: [f32; 2],
     /// The ankles.
     pub feet: [Vec3; 2],
     /// How far each foot points down, in radians: 0 flat on the floor.
@@ -45,10 +51,19 @@ const THIGH: [f32; 2] = [0.1, 0.065];
 const SHIN: [f32; 2] = [0.065, 0.045];
 /// The share of its size a soft part keeps under the weight of the body.
 const GIVES: f32 = 0.25;
+/// How far an ankle bends, as the angle between the foot and what is square to the shin, in
+/// radians: up, and until the foot goes on along the shin.
+const ANKLE: [f32; 2] = [-0.3, 1.4];
+/// How far a foot leans to the side of its shin.
+const TILTS: f32 = 0.25;
+/// How far the fingers close around a shin.
+const GRIPS: f32 = 0.7;
+/// How far the toes of a pointed foot bend down, in radians.
+const CURLS: f32 = 0.4;
 /// How often the trunk is lifted at most.
 const LIFTS: usize = 8;
 /// The numbers of a [`Stance`].
-const NUMBERS: usize = 27;
+const NUMBERS: usize = 32;
 
 impl Stance {
     fn numbers(&self) -> [f32; NUMBERS] {
@@ -85,6 +100,11 @@ impl Stance {
             self.twist,
             self.points[0],
             self.points[1],
+            self.side[0],
+            self.side[1],
+            self.side[2],
+            self.fists[0],
+            self.fists[1],
         ]
     }
 
@@ -100,6 +120,8 @@ impl Stance {
             knees: [n[22], n[23]],
             twist: n[24],
             points: [n[25], n[26]],
+            side: [n[27], n[28], n[29]],
+            fists: [n[30], n[31]],
         }
     }
 
@@ -280,14 +302,34 @@ impl Poser {
         body.stand(limbs, skeleton, pose, Xform::IDENTITY);
         body.points = body.rests(stance, &self.bust);
         let up = Vec3::new(0.0, 1.0, 0.0);
+        let mut fists = stance.fists;
         body.palms = [0, 1].map(|i| {
             // a hand on the floor stays there
             let flat = stance.flat[i];
-            body.holds(i, 1.0 - 2.0 * flat).unwrap_or((flat, up))
+            let held = body.holds(i, 1.0 - 2.0 * flat);
+            fists[i] = det::max(fists[i], held.map_or(0.0, |h| GRIPS * h.0));
+            held.unwrap_or((flat, up))
         });
         self.was.clear();
         self.was.extend_from_slice(pose);
         body.write(limbs, skeleton, pose, Xform::IDENTITY, 0.0);
+        // the spine bends bit by bit, so the shoulders are not quite where they were planned
+        let off = [0, 1].map(|i| {
+            body.joints[usize::from(limbs.arms[i][0])].translation - body.points[SHOULDERS[i]]
+        });
+        body.shift_hands(off);
+        pose.copy_from_slice(&self.was);
+        let points = body.points;
+        body.stand(limbs, skeleton, pose, Xform::IDENTITY);
+        body.points = points;
+        body.write(limbs, skeleton, pose, Xform::IDENTITY, 0.0);
+        for (i, closed) in fists.into_iter().enumerate().filter(|f| f.1 > 0.0) {
+            let palm = body.rest.palms[i];
+            close(limbs, skeleton, pose, (i, None), palm, (closed, false), 1.0);
+        }
+        for (toes, points) in limbs.toes.into_iter().zip(stance.points) {
+            curl(skeleton, pose, toes, -CURLS * points);
+        }
         for (x, was) in pose.iter_mut().zip(&self.was) {
             *x = was.mix(*x, weight);
         }
@@ -424,13 +466,18 @@ impl Tumble {
             let arm = [SHOULDERS, ELBOWS, HANDS].map(|l| p[l[i]]);
             p[ELBOWS[i]] = above(arm, BONY * ROUND[ELBOWS[i]]);
         }
-        for (joint, tip) in [(HANDS, FINGERS), (FEET, TOES)] {
+        for (above, joint, tip) in [(ELBOWS, HANDS, FINGERS), (KNEES, FEET, TOES)] {
             for i in 0..2 {
                 let (from, low) = (p[joint[i]], ROUND[tip[i]]);
                 let way = p[tip[i]] - from;
                 if from.y + way.y < low {
-                    let flat = Vec3::new(way.x, 0.0, way.z).normalized();
+                    let level = |v: Vec3| Vec3::new(v.x, 0.0, v.z);
                     let long = way.length();
+                    // one that stands on its tip goes on as the bone above it
+                    let on = level(from - p[above[i]]);
+                    let on = on * 1.0_f32.copysign(level(way).dot(on));
+                    let steep = det::max(0.5 - level(way).length() / long, 0.0);
+                    let flat = (level(way) + on * steep).normalized();
                     let y = det::min(low - from.y, long);
                     let far = det::max(long * long - y * y, 0.0).sqrt();
                     p[tip[i]] = from + flat * far + Vec3::new(0.0, y, 0.0);
@@ -440,32 +487,59 @@ impl Tumble {
         p
     }
 
-    /// Lays hand `i` around the shin it is on, if it is, as much as `most`; how much, and the way
-    /// away from there.
+    /// Lays hand `i` around the lower end of the shin it is near, if it is, as much as `most`; how
+    /// much, and the way away from there.
     fn holds(&mut self, i: usize, most: f32) -> Option<(f32, Vec3)> {
+        let clip = &self.clip[1];
+        let long = |a: usize, b: usize| (clip[b] - clip[a]).length();
+        let arm = [long(SHOULDERS[i], ELBOWS[i]), long(ELBOWS[i], HANDS[i])];
+        let palm = long(HANDS[i], FINGERS[i]);
         let p = &mut self.points;
-        let (hand, elbow) = (p[HANDS[i]], p[ELBOWS[i]]);
+        let [shoulder, elbow, hand, fingers] = [SHOULDERS, ELBOWS, HANDS, FINGERS].map(|l| p[l[i]]);
         let [_, left, _, right] = legs(p);
-        let near = [left, right].map(|(bone, thick)| {
-            let (deep, out) = inside(hand, ROUND[HANDS[i]], bone, thick);
-            (deep, out, (bone[1] - bone[0]).normalized())
+        let near = [left, right].map(|([knee, foot], thick)| {
+            let bone = foot - knee;
+            // as near to the ankle as the arm gets
+            let on = |t: f32| knee + bone * t;
+            let near = |at: &Vec3| (*at - shoulder).length() < 1.08 * (arm[0] + arm[1]);
+            let at = [0.95, 0.88, 0.8, 0.7, 0.6].map(on).into_iter().find(near);
+            let at = at.unwrap_or(on(0.5));
+            ((hand - at).length() - thick[1], at, bone.normalized())
         });
-        let (deep, out, bone) = near.into_iter().max_by(|a, b| a.0.total_cmp(&b.0))?;
-        // up to 4 cm off
-        let much = det::min((deep + 0.04) / 0.025, most).clamp(0.0, 1.0);
+        let (far, at, bone) = near.into_iter().min_by(|a, b| a.0.total_cmp(&b.0))?;
+        let much = det::min((0.2 - far) / 0.08, most).clamp(0.0, 1.0);
         if much <= 0.0 {
             return None;
         }
-        let on = (hand - elbow).normalized();
-        let round = out.cross(bone);
-        let round = round * (round.dot(on) * 4.0).clamp(-1.0, 1.0);
-        let long = (p[FINGERS[i]] - hand).length();
-        // half around it, half on along the arm
-        let fingers = across(round + across(on, out) * 0.6, out).normalized();
-        let was = (p[FINGERS[i]] - hand).normalized();
-        let fingers = (was * (1.0 - much) + fingers * much).normalized();
-        p[FINGERS[i]] = hand + fingers * long;
+        // the hand goes past beside the bone and the fingers around behind it, with the thumb up
+        let on = across(at - shoulder, bone).normalized();
+        let beside = bone.cross(on);
+        let thumb = if i == 0 { -bone.y } else { bone.y };
+        let beside = beside * if thumb < 0.0 { -1.0 } else { 1.0 };
+        let (sin, cos) = (0.87, 0.5);
+        let out = beside * sin - on * cos;
+        let round = on * sin + beside * cos;
+        let wrist = at + out * (SHIN[1] + THICK) - round * (0.6 * palm);
+        let wrist = hand + (wrist - hand) * much;
+        let was = (fingers - hand).normalized();
+        let round = (was * (1.0 - much) + round * much).normalized();
+        [p[ELBOWS[i]], p[HANDS[i]]] = between(shoulder, wrist, arm, elbow - shoulder);
+        p[FINGERS[i]] = p[HANDS[i]] + round * palm;
         Some((much, out))
+    }
+
+    /// Bends the arms so that the hands get where they are from shoulders that are `off`.
+    fn shift_hands(&mut self, off: [Vec3; 2]) {
+        let clip = &self.clip[1];
+        let long = |a: usize, b: usize| (clip[b] - clip[a]).length();
+        let p = &mut self.points;
+        for (i, off) in off.into_iter().enumerate() {
+            let [shoulder, elbow, hand] = [SHOULDERS, ELBOWS, HANDS].map(|l| p[l[i]]);
+            let arm = [long(SHOULDERS[i], ELBOWS[i]), long(ELBOWS[i], HANDS[i])];
+            let fingers = p[FINGERS[i]] - hand;
+            [p[ELBOWS[i]], p[HANDS[i]]] = between(shoulder, hand - off, arm, elbow - shoulder);
+            p[FINGERS[i]] = p[HANDS[i]] + fingers;
+        }
     }
 
     /// Brings arm `i` out of trunk, head and legs: the hand to the skin, the elbow around it.
@@ -521,7 +595,12 @@ impl Tumble {
             let (sin, cos) = det::sin_cos(by);
             [Vec3::new(0.0, cos, sin), Vec3::new(0.0, -sin, cos), left]
         };
-        let [mut hips, chest, head] = s.lean.map(leaning);
+        let mut trunk = s.lean.map(leaning);
+        for (frame, by) in trunk.iter_mut().zip(s.side) {
+            let over = Quat::from_axis_angle(frame[1], -by);
+            *frame = frame.map(|v| over.rotate(v));
+        }
+        let [mut hips, chest, head] = trunk;
         let turn = Quat::from_axis_angle(hips[0], -s.twist);
         hips = hips.map(|v| turn.rotate(v));
         let own = frames(clip);
@@ -547,18 +626,24 @@ impl Tumble {
             let out = hips[2] * side;
             // a hanging leg bends ahead, one held out ahead upwards, and so on
             // round
-            let ahead = (s.feet[i] - p[HIPS[i]]).normalized().cross(hips[2]);
+            let ahead = thigh_front(hips, (s.feet[i] - p[HIPS[i]]).normalized());
             let knee = ahead * (1.0 - s.knees[i]) + out * s.knees[i];
             [p[KNEES[i]], p[FEET[i]]] = between(p[HIPS[i]], s.feet[i], legs[i], knee);
             // the sole flat, but for what the foot points down
             let down = core::f32::consts::FRAC_PI_2 - self.rest.ankles[i] + s.toes[i];
             let (sin, cos) = det::sin_cos(down);
             let foot = turn.rotate(Vec3::new(0.0, -sin, cos)) + out * 0.12;
-            // a shin goes on a little ahead of itself
-            let shin = (p[FEET[i]] - p[KNEES[i]]).normalized();
-            let on = shin + across(shin.cross(hips[2]) * -1.0, shin).normalized() * 0.45;
-            let on = on.normalized() * s.points[i];
-            let foot = (foot.normalized() * (1.0 - s.points[i]) + on).normalized();
+            // an ankle is a hinge: the foot goes from up to the shin's front to on along it
+            let leg = [HIPS, KNEES, FEET].map(|l| p[l[i]]);
+            let along = (leg[2] - leg[1]).normalized();
+            let front = shin_front(hips, leg);
+            let bends = det::atan2(foot.dot(along), foot.dot(front));
+            let bends = bends.clamp(ANKLE[0], ANKLE[1]);
+            let bends = bends + (ANKLE[1] - bends) * s.points[i];
+            let tilt = along.cross(front);
+            let tilt = tilt * foot.normalized().dot(tilt).clamp(-TILTS, TILTS);
+            let (sin, cos) = det::sin_cos(bends);
+            let foot = (along * sin + front * cos + tilt * (1.0 - s.points[i])).normalized();
             p[TOES[i]] = p[FEET[i]] + foot * long(FEET[i], TOES[i]);
 
             let shoulder = p[CHEST] + put(own[1], chest, clip[SHOULDERS[i]] - clip[CHEST]);

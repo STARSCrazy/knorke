@@ -56,7 +56,7 @@ float3 Turn(float4 q, float3 p)
 
 // Skin at `p` out of what presses on it. Close by it nears the surface ever slower, so layers of cloth keep their
 // order and never pass it. What is pressed away there bulges out beside it, where the skin's normal `n` points along
-// the surface.
+// the surface. `Press::moved` of knorke-scene3d does the same on the CPU.
 float3 Pressed(float3 p, float3 n, float soft)
 {
     const float near = 0.012;

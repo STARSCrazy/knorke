@@ -31,6 +31,7 @@ mod polish;
 mod retarget;
 mod soft;
 mod swing;
+mod toes;
 mod tread;
 mod tumble;
 
@@ -43,6 +44,7 @@ pub use polish::{Legs, Report, follow, judge, plant, smooth};
 pub use retarget::{Aim, Pair, pace, retarget};
 pub use soft::{Soft, Wobble};
 pub use swing::{Around, Ball, Block, Capsule, Chain, Flood, Swing};
+pub use toes::give_toes;
 pub use tread::{Footing, Tread};
 pub use tumble::{Goal, Limbs, Limp, Poser, Stance, Touch, Tumble};
 

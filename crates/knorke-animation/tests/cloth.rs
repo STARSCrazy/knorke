@@ -826,3 +826,24 @@ fn soaked_cloth_flutters_less_sticks_to_what_is_below_and_dries() {
     // it hangs down all the same, and lets go
     assert!(wet.1 < 0.03 && again.0 > wet.0 + 0.002, "{wet:?} {again:?}");
 }
+
+#[test]
+fn a_cloth_follows_what_gives_way_below_it() {
+    let g = coarse(0.06);
+    let far = |gives: f32| {
+        let (mut tight, mut cloth) = (Cloth::default(), Cloth::default());
+        for _ in 0..180 {
+            let wall = wall(0.08, 1.0);
+            tight.lie(&wall, &[Xform::IDENTITY; 2]);
+            tight.give(&wall, |p, n, on| p - n * (gives * on.weights[0]));
+            let at = [Xform::IDENTITY; 2];
+            let below = core::slice::from_ref(&tight);
+            cloth.step_over(&Serial, &g, &skeleton(), &at, FRAME, &air(STILL), below);
+        }
+        let at = places(&cloth, &g);
+        let low = at.iter().filter(|p| p.y < 0.1);
+        low.map(|p| p.z).fold(f32::MAX, det::min)
+    };
+    let (firm, soft) = (far(0.0), far(0.04));
+    assert!(firm > 0.075 && soft < firm - 0.015, "{firm} {soft}");
+}

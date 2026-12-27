@@ -222,6 +222,8 @@ const KNEE: [f32; 3] = [0.05, 2.4, 0.7];
 /// An ankle's bends count from how the foot stands at rest. Up as far as it bends with the
 /// body's weight on it.
 const ANKLE: [f32; 3] = [-0.75, 0.6, 0.35];
+/// How far a sole tips to its side to lie flat, in radians: towards the other foot and away.
+const TIPS: [f32; 2] = [0.6, 0.3];
 /// An upper arm turns this far about itself, from the rest pose with the arms out: outwards and
 /// inwards, in radians. Beyond that the skin of the shoulder wrings.
 const WRINGS: [f32; 2] = [-1.85, 2.2];
@@ -284,6 +286,8 @@ struct Rest {
     fronts: [[Vec3; 2]; 2],
     /// Where the palms look, as the hands see it.
     palms: [Vec3; 2],
+    /// Where the feet have their upper side, as they see it.
+    insteps: [Vec3; 2],
     /// Between shin and foot.
     ankles: [f32; 2],
 }
@@ -397,6 +401,28 @@ fn frames(p: &Points) -> [[Vec3; 3]; 2] {
 fn front(neutral: Vec3, [upper, lower]: [Vec3; 2], sense: f32) -> Vec3 {
     let bent = across(lower, upper) * sense;
     across(neutral * 0.2 + bent, upper).normalized()
+}
+
+/// Where a thigh that points `way` has its front as long as nothing turns it about itself: hips
+/// `[up, ahead, left]` bring it up ahead first and then out. The shortest way there would wring the skin
+/// of a leg that is up and out. Right to the side it is halfway.
+fn thigh_front([up, ahead, left]: [Vec3; 3], way: Vec3) -> Vec3 {
+    let (a, u) = (way.dot(ahead), way.dot(up));
+    // one far out and past square to the trunk keeps its kneecap to the head
+    let past = (2.5 * (a * a + u * u).sqrt() - 1.25).clamp(0.0, 1.0);
+    let raised = up * a - ahead * if u > 0.0 { u * past } else { u };
+    let short = arc(up * -1.0, way).rotate(ahead);
+    let sure = det::min(2.5 * raised.length(), 1.0);
+    let mixed = raised.normalized() * sure + short * (1.0 - sure);
+    let least = across(left.cross(way), way) * 1e-3;
+    across(mixed + least, way).normalized()
+}
+
+/// The front of the shin of a leg from the hip over the knee to the foot, which hangs on `hips`.
+fn shin_front(hips: [Vec3; 3], [hip, knee, foot]: [Vec3; 3]) -> Vec3 {
+    let ways = [knee - hip, foot - knee].map(|v| v.normalized());
+    let thigh = front(thigh_front(hips, ways[0]), ways, -1.0);
+    arc(ways[0], ways[1]).rotate(thigh)
 }
 
 /// How far `turn` goes about `axis` beyond [`WRINGS`].
@@ -525,6 +551,7 @@ impl Tumble {
             let hand = (p[FINGERS[i]] - p[HANDS[i]]).normalized();
             let palm = across((chest[2] * side + chest[0]) * -1.0, hand).normalized();
             rest.palms[i] = own(l.arms[i][2], palm);
+            rest.insteps[i] = own(l.legs[i][2], Vec3::new(0.0, 1.0, 0.0));
             rest.ankles[i] = between(p[FEET[i]] - p[KNEES[i]], p[TOES[i]] - p[FEET[i]]);
         }
         rest
@@ -1186,7 +1213,7 @@ impl Tumble {
         turns[2] = (l.neck, bone(chest, NECK, HEAD));
         let frames = frames(p);
         for i in 0..2 {
-            for (k, ([up, ahead, _], [a, b, c, d], [upper, lower, end], sense)) in [
+            for (k, (frame, [a, b, c, d], [upper, lower, end], sense)) in [
                 (
                     frames[0],
                     [HIPS[i], KNEES[i], FEET[i], TOES[i]],
@@ -1205,7 +1232,11 @@ impl Tumble {
             {
                 // the way the lower bone bends shows how the upper one is turned
                 let ways = [p[b] - p[a], p[c] - p[b]].map(|v| v.normalized());
-                let neutral = arc(up * -1.0, ways[0]).rotate(ahead);
+                let neutral = if k == 0 {
+                    thigh_front(frame, ways[0])
+                } else {
+                    arc(frame[0] * -1.0, ways[0]).rotate(frame[1])
+                };
                 let own = self.joints[usize::from(upper)].rotation;
                 let was = [clip[b] - clip[a], own.rotate(self.rest.fronts[k][i])];
                 let mut first = turned(was, [ways[0], front(neutral, ways, sense)]);
@@ -1236,6 +1267,17 @@ impl Tumble {
                     let roll = roll.clamp(-ROLL, ROLL) * flat * sure * (1.0 - t);
                     second = Quat::from_axis_angle(ways[1], 0.5 * roll) * second;
                     third = Quat::from_axis_angle(fingers, roll) * third;
+                } else {
+                    // a foot that nearly stands is tipped flat
+                    let foot = (p[d] - p[c]).normalized();
+                    let own = self.joints[usize::from(end)].rotation;
+                    let top = (third * own).rotate(self.rest.insteps[i]);
+                    let stands = ((top.y - 0.4) * 2.5).clamp(0.0, 1.0);
+                    let want = across(Vec3::new(0.0, 1.0, 0.0), foot);
+                    let roll = det::atan2(top.cross(want).dot(foot), top.dot(want));
+                    let side = if i == 0 { -1.0 } else { 1.0 };
+                    let roll = (roll * side).clamp(-TIPS[1], TIPS[0]) * side;
+                    third = Quat::from_axis_angle(foot, roll * stands * (1.0 - t)) * third;
                 }
                 let n = 3 + 3 * k + 6 * i;
                 (turns[n], turns[n + 1], turns[n + 2]) =

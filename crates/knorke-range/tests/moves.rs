@@ -1,6 +1,8 @@
 //! Up from the floor and up a crate, with a figure of sticks.
 
-use knorke_animation::{Around, Joint, Limbs, Limp, Poser, Skeleton, Stance, Tumble, Xform};
+use knorke_animation::{
+    Around, Joint, Limbs, Limp, Poser, Skeleton, Stance, Tumble, Xform, give_toes,
+};
 use knorke_figure::moves;
 use knorke_math::{Vec3, Vec3Ext, det};
 use knorke_range::stroll::{BLAST_TICKS, CLIMB_FROM, Stroll, TOPPLES, Wish};
@@ -53,11 +55,19 @@ fn skeleton() -> Skeleton {
 
 /// Every joint of `pose` in the world.
 fn joints(skeleton: &Skeleton, pose: &[Xform]) -> Vec<Vec3> {
+    placed(skeleton, pose)
+        .iter()
+        .map(|x| x.translation)
+        .collect()
+}
+
+/// The same with their turns.
+fn placed(skeleton: &Skeleton, pose: &[Xform]) -> Vec<Xform> {
     let mut world: Vec<Xform> = Vec::new();
     for (x, j) in pose.iter().zip(skeleton.joints()) {
         world.push(j.parent.map_or(*x, |p| world[usize::from(p)].then(*x)));
     }
-    world.iter().map(|x| x.translation).collect()
+    world
 }
 
 /// The pose of `stance`.
@@ -256,4 +266,78 @@ fn the_weight_is_over_what_carries_it_in_yoga() {
         }
     }
     assert!(off.is_empty(), "{off:#?}");
+}
+
+#[test]
+fn feet_go_on_from_their_shins_and_hands_hold_them_in_yoga() {
+    let skeleton = skeleton();
+    let ahead = Vec3::new(0.0, 0.0, 1.0);
+    for (name, stance) in moves::yoga() {
+        let pose = posed(&skeleton, &stance);
+        let world = placed(&skeleton, &pose);
+        let at = |j: u16| world[usize::from(j)].translation;
+        for (i, [_, knee, foot]) in LIMBS.legs.into_iter().enumerate() {
+            let along = (at(foot) - at(knee)).normalized();
+            let front = world[usize::from(knee)].rotation.rotate(ahead);
+            let toes = (at(LIMBS.toes[i]) - at(foot)).normalized();
+            let bends = det::atan2(toes.dot(along), toes.dot(front));
+            let aside = toes.dot(along.cross(front));
+            // the bones of the sticks are a little askew to their fronts
+            let fine = (-0.6..1.75).contains(&bends) && aside.abs() < 0.35;
+            assert!(fine, "{name}: foot {i} {bends} {aside}");
+        }
+        if name.contains("Straddle") || name.contains("Wide") {
+            for (i, [hip, knee, foot]) in LIMBS.legs.into_iter().enumerate() {
+                let up = world[0].rotation.rotate(Vec3::new(0.0, 1.0, 0.0));
+                let front = world[usize::from(hip)].rotation.rotate(ahead);
+                assert!(front.dot(up) > 0.3, "{name}: kneecap {i} {front:?}");
+                let (a, b, hand) = (at(knee), at(foot), at(LIMBS.arms[i][2]));
+                let t = (hand - a).dot(b - a) / (b - a).length_squared();
+                let off = (hand - a - (b - a) * t.clamp(0.0, 1.0)).length();
+                assert!(off < 0.12, "{name}: hand {i} is {off} from the shin");
+            }
+        }
+    }
+}
+
+#[test]
+fn soles_lie_flat_with_the_legs_apart_and_toes_bend_on_the_floor() {
+    let skeleton = skeleton();
+    let up = Vec3::new(0.0, 1.0, 0.0);
+    let start = moves::handstand()[0].1;
+    let wide = [0.5, -0.5].map(|x| Vec3::new(x, start.feet[0].y, 0.0));
+    let wide = Stance {
+        hips: Vec3::new(0.0, 0.72, 0.0),
+        feet: wide,
+        ..start
+    };
+    let world = placed(&skeleton, &posed(&skeleton, &wide));
+    for (i, foot) in FEET.into_iter().enumerate() {
+        let lean = world[foot].translation - world[foot - 1].translation;
+        assert!(lean.normalized().x.abs() > 0.4, "{i}: {lean:?}");
+        let top = world[foot].rotation.rotate(up);
+        assert!(top.x.abs() < 0.05, "{i}: {top:?}");
+    }
+
+    // on tiptoe, on the instep, and in the air
+    for (pitch, high, bends) in [(0.9, 0.16, 0.8), (3.0, -0.035, -0.3), (0.9, 0.5, 0.0)] {
+        let mut pose = Vec::new();
+        skeleton.rest_pose(&mut pose);
+        let foot = placed(&skeleton, &pose)[FEET[0]].translation;
+        let turn = knorke_math::Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), pitch);
+        pose[FEET[0]].rotation = turn;
+        let place = Xform::at(Vec3::new(0.0, high - foot.y, 0.0));
+        let around = Around::default();
+        give_toes(
+            &LIMBS,
+            &skeleton,
+            &mut pose,
+            place,
+            &around,
+            &mut Vec::new(),
+        );
+        let ahead = pose[18].rotation.rotate(Vec3::new(0.0, 0.0, 1.0));
+        let by = det::atan2(ahead.y, ahead.z);
+        assert!((by - bends).abs() < 0.2, "{pitch} {high}: {by}");
+    }
 }
