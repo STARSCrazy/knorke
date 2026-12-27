@@ -385,6 +385,19 @@ impl Mesh {
     }
 }
 
+/// Per-instance changes to skin and eye shading on smooth GPU meshes.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FaceLight {
+    /// Cheek centres in world coordinates, metres.
+    pub cheeks: [Vec3; 2],
+    /// Local warmth and perspiration, each zero to one.
+    pub flush: f32,
+    /// Skin gloss from perspiration.
+    pub sheen: f32,
+    /// Pupil dilation relative to the texture, zero to one.
+    pub pupil: f32,
+}
+
 /// How one mesh is drawn; the same parameters as `Renderer::draw_triangles_ex`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MeshDraw {
@@ -405,6 +418,8 @@ pub struct MeshDraw {
     /// Darker and shinier where it is wet; the GPU renderer's alone, on opaque meshes with a
     /// normal per vertex.
     pub wet: Wet,
+    /// Per-actor skin and eye response.
+    pub face: FaceLight,
     /// Single hairs over the cards of a [`Mesh::posed`].
     pub hairs: Option<HairShow>,
 }
@@ -452,6 +467,7 @@ impl MeshDraw {
             alpha: 1.0,
             blend: BLEND_NONE,
             wet: Wet::default(),
+            face: FaceLight::default(),
             hairs: None,
         }
     }

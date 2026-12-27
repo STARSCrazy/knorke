@@ -341,6 +341,72 @@ impl Face {
         }
     }
 
+    /// Apply once after stepping. Speech retains control over the jaw.
+    pub fn express(&mut self, e: crate::Expression) {
+        if e == crate::Expression::default() {
+            return;
+        }
+        for side in 0..2 {
+            let w = &mut self.weights[BLINK + side];
+            let old = *w;
+            *w = det::max(old, e.lids.clamp(0., 1.));
+            if *w > old {
+                let left = (1. - *w) / (1. - old);
+                for lid in [0, 2] {
+                    self.weights[LIDS + lid + side] *= left;
+                }
+            }
+        }
+        let talking = self.talking();
+        let mut add = |name: &str, value: f32| {
+            let w = &mut self.weights[place(name)];
+            *w = (*w + value).clamp(0., 1.);
+        };
+        let mouth = if talking { 0.25 } else { 1. };
+        if !talking {
+            add("jawOpen", e.jaw);
+            add("mouthFunnel", 0.18 * e.inhale + 0.15 * e.awe);
+            for name in ["mouthLowerDownLeft", "mouthLowerDownRight"] {
+                add(name, 0.11 * e.awe);
+            }
+            for name in ["mouthDimpleLeft", "mouthDimpleRight"] {
+                add(name, 0.25 * e.smile * e.soften);
+            }
+        }
+        add(
+            "browInnerUp",
+            0.48 * e.strain + 0.25 * e.surprise + 0.32 * e.brace + 0.38 * e.awe,
+        );
+        for name in ["mouthSmileLeft", "mouthSmileRight"] {
+            add(name, 0.68 * e.smile * mouth);
+        }
+        for name in ["cheekSquintLeft", "cheekSquintRight"] {
+            add(name, 0.45 * e.smile + 0.12 * e.awe);
+        }
+        for name in ["eyeSquintLeft", "eyeSquintRight"] {
+            add(name, 0.35 * e.smile + 0.45 * e.strain + 0.32 * e.brace);
+        }
+        for name in ["eyeWideLeft", "eyeWideRight"] {
+            add(name, 0.8 * e.surprise);
+        }
+        for name in ["browDownLeft", "browDownRight"] {
+            add(name, 0.44 * e.strain);
+        }
+        for name in ["mouthStretchLeft", "mouthStretchRight"] {
+            add(name, 0.48 * e.strain * mouth);
+        }
+        for name in ["noseSneerLeft", "noseSneerRight"] {
+            add(name, 0.22 * e.nostrils);
+        }
+        if !talking {
+            add("mouthClose", 0.13 * e.swallow);
+            for name in ["mouthPressLeft", "mouthPressRight"] {
+                add(name, 0.095 * e.swallow);
+            }
+        }
+        add("mouthFunnel", e.jaw * e.strain * 0.48 * mouth);
+    }
+
     /// The weight of each shape in [`FACE`], 0 to 1.
     pub fn weights(&self) -> &[f32] {
         &self.weights

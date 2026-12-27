@@ -8,6 +8,9 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+knorke-touch = { workspace = true, optional = true }
+knorke-animation = { workspace = true, optional = true }
+knorke-scene3d = { workspace = true, optional = true }
 knorke-types = { workspace = true, optional = true }
 knorke-ai = { workspace = true, optional = true }
 knorke-grid = { workspace = true, optional = true }
@@ -26,6 +29,7 @@ knorke-collision = { workspace = true, optional = true }
 knorke-physics = { workspace = true, optional = true }
 
 [features]
+touch = ["dep:knorke-types", "dep:knorke-touch", "dep:knorke-animation", "dep:knorke-scene3d", "dep:knorke-physics", "dep:knorke-math"]
 default = ["ai", "pixel", "physics"]
 ai = ["dep:knorke-ai", "dep:knorke-grid", "dep:knorke-navigation", "dep:knorke-observe", "dep:knorke-perception", "dep:knorke-types"]
 pixel = ["dep:knorke-math", "dep:knorke-render", "dep:knorke-lighting", "dep:knorke-exec", "dep:knorke-types"]
@@ -82,6 +86,10 @@ required-features = ["physics", "pixel"]
 [[example]]
 name = "liquid_heightfield"
 required-features = ["physics", "pixel"]
+
+[[example]]
+name = "touch_trace"
+required-features = ["touch"]
 
 [dev-dependencies]
 knorke-observe = { workspace = true }

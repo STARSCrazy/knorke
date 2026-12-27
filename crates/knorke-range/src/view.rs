@@ -957,6 +957,23 @@ impl<'d> View<'d> {
         self.guards[i].head
     }
 
+    /// Resolve touches against the last pose of the steered figure.
+    pub(crate) fn resolve_contacts(&self, contacts: &mut knorke_integration::touch::Contacts) {
+        use knorke_integration::touch::Zone;
+        let figure = &self.worn.figure;
+        let (Some(limbs), skeleton) = figure.anatomy() else {
+            return;
+        };
+        if self.led.is_none() {
+            return;
+        }
+        for mesh in figure.surfaces(&self.scene) {
+            contacts.mesh(mesh, Xform::IDENTITY, figure.palette(), |hit| {
+                Zone::humanoid(limbs, skeleton, hit.joint?)
+            });
+        }
+    }
+
     /// The body of the guard drawn last, as [`knorke_animation::skin`] takes it.
     pub fn palette(&self) -> &[Xform] {
         self.worn.figure.palette()
@@ -966,6 +983,25 @@ impl<'d> View<'d> {
     /// corners each.
     pub fn worn(&self, i: usize) -> impl Iterator<Item = impl Iterator<Item = Vec3>> {
         self.worn.figure.worn(&self.worn.actors[i])
+    }
+
+    /// Give the steered actor an expression for the next frame.
+    pub fn express(&mut self, mut e: knorke_animation::Expression) {
+        if let Some(led) = self.led.filter(|l| l.limp.is_none()) {
+            if led.rate > 1.05 || led.reach.is_some() {
+                e.crouch = 0.;
+            }
+            let idle =
+                knorke_figure::model::MOTIONS.len() + knorke_figure::stroll::Motion::Idle as usize;
+            if led.clip as usize != idle || led.reach.is_some() || led.stance.is_some() {
+                e.brace = 0.;
+                e.soften = 0.;
+                e.shift = 0.;
+                e.shake = 0.;
+                e.curl = [0.; 2];
+            }
+            self.worn.actors[0].expression = e;
+        }
     }
 
     /// Guard `i` shows `mood`; `None` leaves it to what happens in the game.

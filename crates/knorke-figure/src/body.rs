@@ -76,6 +76,7 @@ impl Bra {
 
 struct Part {
     shape: Shape,
+    finish: Finish,
     texture: i32,
     /// Drawn only in place of a face that moves (true) or as one (false); `None`: always.
     stiff: Option<bool>,
@@ -107,6 +108,9 @@ pub struct Actor {
     pub gaze: Gaze,
     /// Its face.
     pub face: Face,
+    /// Optional expression consumed by the next pose.
+    pub expression: knorke_animation::Expression,
+    response: knorke_scene3d::FaceLight,
     /// One per part.
     meshes: Vec<Handle<Mesh>>,
     /// One per part: place and normal of each point of a face.
@@ -231,6 +235,7 @@ pub struct Figure {
     below_hair: Tight,
     look: Option<Look>,
     limbs: Option<Limbs>,
+    digits: [[Option<[u16; 3]>; 5]; 2],
     poser: Poser,
     /// The muzzle's joint and where that joint is in the rest pose.
     muzzle: Option<(u16, Vec3)>,
@@ -274,7 +279,39 @@ fn dye(hairs: &Hairs, cards: &Mesh, texture: &Texture) -> Texture {
     texture.smoothed()
 }
 
+const SWALLOW: &str = "knorkeSwallow";
+
 impl ModelPart {
+    // Smooth displacement in rest space. The regular morph path recomputes
+    // normal changes and transports the result with the moving neck.
+    fn throat(&mut self, neck: Vec3, head: Vec3) {
+        let span = head.y - neck.y;
+        if !(0.05..=0.25).contains(&span) {
+            return;
+        }
+        let moves = self
+            .vertices
+            .iter()
+            .enumerate()
+            .filter_map(|(i, v)| {
+                let d = (corner(v) - neck) * (1. / span);
+                let r = (d.x / 0.21) * (d.x / 0.21)
+                    + ((d.y - 0.09) / 0.31) * ((d.y - 0.09) / 0.31)
+                    + ((d.z - 0.46) / 0.24) * ((d.z - 0.46) / 0.24);
+                (r < 1.).then_some((
+                    i as u32,
+                    Vec3::new(0., 0.055, 0.03) * (span * (1. - r) * (1. - r)),
+                ))
+            })
+            .collect::<Vec<_>>();
+        if !moves.is_empty() {
+            self.forms.push(Form {
+                name: SWALLOW.into(),
+                moves,
+            });
+        }
+    }
+
     /// Splits off the triangles whose points change their form, and one row around them that
     /// both keep, so that no gap shows between the two.
     fn split(&self) -> (Vec<usize>, Vec<usize>) {
@@ -282,7 +319,10 @@ impl ModelPart {
             let v = &self.vertices[c];
             [v.x, v.y, v.z].map(f32::to_bits)
         };
-        let forms = self.forms.iter().filter(|f| FACE.contains(&&*f.name));
+        let forms = self
+            .forms
+            .iter()
+            .filter(|f| f.name == SWALLOW || FACE.contains(&&*f.name));
         let moved: BTreeSet<_> = forms
             .flat_map(|f| f.moves.iter().map(|m| key(m.0 as usize)))
             .collect();
@@ -331,7 +371,9 @@ impl ModelPart {
         let normals: Vec<_> = corners.iter().map(|&c| self.normals[c]).collect();
         let bindings: Vec<_> = corners.iter().map(|&c| self.bindings[c]).collect();
         let forms: Vec<_> = self.forms.iter().map(form).collect();
-        let morph = Morph::new(&points, &normals, &bindings, &forms, &FACE)?;
+        let mut names = FACE.to_vec();
+        names.push(SWALLOW);
+        let morph = Morph::new(&points, &normals, &bindings, &forms, &names)?;
         let uv = corners
             .iter()
             .map(|&c| [self.vertices[c].u, self.vertices[c].v]);
@@ -360,7 +402,15 @@ impl Figure {
             let turning = l.turning.iter().map(|t| t.0);
             turning.chain(l.eyes).chain([l.head]).all(known)
         });
-        if !fits || !sees || !model.muzzle.is_none_or(known) {
+        let fingers = model
+            .digits
+            .iter()
+            .flatten()
+            .flatten()
+            .flatten()
+            .copied()
+            .all(known);
+        if !fits || !sees || !fingers || !model.muzzle.is_none_or(known) {
             return Err(wrong(format!(
                 "a part, the look or the muzzle does not fit the model's {joints} joints"
             )));
@@ -437,7 +487,17 @@ impl Figure {
         });
         let mut parts = Vec::with_capacity(model.parts.len());
         let mut textures = Vec::new();
-        for p in model.parts {
+        for mut p in model.parts {
+            let finish = p.surface.map_or(Finish::Plain, |s| s.finish);
+            if finish == Finish::Skin
+                && !p.forms.is_empty()
+                && let Some(l) = model.limbs
+            {
+                p.throat(
+                    skeleton.rest(l.neck).translation,
+                    skeleton.rest(l.head).translation,
+                );
+            }
             let (hair, sheer) = (!p.strands.is_empty(), p.wet.1);
             let mut rest = Vec::new();
             let mut shapes = Vec::new();
@@ -518,6 +578,7 @@ impl Figure {
                 scene.textures.set_relief(texture, Some((map, repeat)));
             }
             let part = |(shape, stiff)| Part {
+                finish,
                 shape,
                 texture,
                 stiff,
@@ -532,6 +593,7 @@ impl Figure {
             textures,
             skin,
             limbs: model.limbs,
+            digits: model.digits,
             poser: Poser::default(),
             swing,
             wobble: Wobble::new(model.softs),
@@ -598,6 +660,8 @@ impl Figure {
             meshes: meshes.map(|m| scene.meshes.insert(m)).collect(),
             gaze: Gaze::new(seed.derive(0)),
             face: Face::new(seed.derive(1)),
+            expression: Default::default(),
+            response: Default::default(),
             skins: vec![Vec::new(); self.parts.len()],
             swing: self.swing.clone(),
             wobble: self.wobble.clone(),
@@ -653,22 +717,61 @@ impl Figure {
             &mut self.scratch,
         );
         actor.seam.mend(&actor.animator, &mut self.pose);
+        let mut expression = core::mem::take(&mut actor.expression);
+        if limp.is_some() || matches!(mood, Mood::Dead | Mood::Asleep) {
+            expression = Default::default();
+        }
+        let stance = stance.or_else(|| {
+            if reach.is_none() {
+                expression.shelter()
+            } else {
+                None
+            }
+        });
         if let (Some(limbs), Some((stance, weight))) = (&self.limbs, &stance) {
             let (skeleton, pose) = (&self.skeleton, &mut self.pose);
             (self.poser).pose(limbs, skeleton, pose, stance, *weight);
+        }
+        if let Some(limbs) = &self.limbs {
+            if stance.is_none() && reach.is_none() {
+                self.poser
+                    .balance(limbs, &self.skeleton, &mut self.pose, expression);
+            }
+            expression.apply(limbs, &mut self.pose);
         }
         if let (Some(limbs), Some(hands)) = (&self.limbs, reach) {
             let (skeleton, pose) = (&self.skeleton, &mut self.pose);
             self.poser.reach(limbs, skeleton, pose, hands);
         }
+        if reach.is_none() && stance.is_none() {
+            for (digits, curl) in self.digits.iter().zip(expression.curl) {
+                if curl < 0.001 {
+                    continue;
+                }
+                for (finger, scale) in digits.iter().zip([0.72, 0.89, 0.98, 1., 0.32]) {
+                    if let Some(chain) = finger {
+                        for (j, angle) in chain.iter().zip([0.50, 0.81, 0.47]) {
+                            let joint = &mut self.pose[usize::from(*j)];
+                            let bend = knorke_math::Quat::from_axis_angle(
+                                Vec3::new(1., 0., 0.),
+                                curl * angle * scale,
+                            );
+                            joint.rotation = (joint.rotation * bend).normalize();
+                        }
+                    }
+                }
+            }
+        }
         let mut eyes = [0.0; 2];
         if let Some(look) = &self.look {
             let interests = (mood != Mood::Dead && limp.is_none()).then_some(interests);
             let (skeleton, pose) = (&self.skeleton, &mut self.pose);
+            actor.gaze.glance_down(expression.glance);
             eyes = (actor.gaze).step(look, skeleton, pose, place, interests, seconds);
         }
         actor.face.feel(mood);
         actor.face.step(seconds, eyes);
+        actor.face.express(expression);
         if let Some(limbs) = &self.limbs {
             let (skeleton, pose) = (&self.skeleton, &mut self.pose);
             let blow = blow.filter(|_| limp.is_none());
@@ -720,9 +823,26 @@ impl Figure {
             palette(pose);
             core::mem::swap(&mut self.pose, &mut self.scratch);
         }
+        actor.response = Default::default();
+        if let Some(look) = &self.look {
+            let eyes = look.eyes.map(|j| self.skeleton.rest(j).translation);
+            let span = (eyes[0] - eyes[1]).length();
+            let head = self.pose[usize::from(look.head)];
+            actor.response = knorke_scene3d::FaceLight {
+                cheeks: eyes.map(|p| head.apply(p + Vec3::new(0., -0.51 * span, 0.17 * span))),
+                flush: expression.flush,
+                sheen: expression.sheen,
+                pupil: expression.pupil,
+            };
+        }
+        let mut weights = [0.; FACE.len() + 1];
+        weights[..FACE.len()].copy_from_slice(actor.face.weights());
+        if !actor.face.talking() {
+            weights[FACE.len()] = expression.swallow;
+        }
         for (part, skin) in self.parts.iter().zip(&mut actor.skins) {
             if let (Shape::Face(morph, _), false) = (&part.shape, stiff) {
-                morph.bend(actor.face.weights(), &self.pose, skin);
+                morph.bend(&weights, &self.pose, skin);
             }
         }
         let (joint, rest) = self.muzzle?;
@@ -800,6 +920,20 @@ impl Figure {
         }))
     }
 
+    /// Rest meshes for surface queries with the current palette. Excludes loose
+    /// cloth and hair. Uses the rigid face proxy even when the face moves.
+    pub fn surfaces<'a>(&'a self, scene: &'a Scene3d) -> impl Iterator<Item = &'a Mesh> {
+        self.parts.iter().filter_map(|part| match part.shape {
+            Shape::Body(id) if !part.hair => scene.meshes.get(id),
+            _ => None,
+        })
+    }
+
+    /// Joint labels and hierarchy for attaching gameplay zones.
+    pub fn anatomy(&self) -> (Option<&Limbs>, &Skeleton) {
+        (self.limbs.as_ref(), &self.skeleton)
+    }
+
     /// Per joint how it moves the skin of the pose last taken, already in the world.
     pub fn palette(&self) -> &[Xform] {
         &self.pose
@@ -844,6 +978,17 @@ impl Figure {
             self.show(i, actor, mesh);
             // cloth shows its lining
             let draw = MeshDraw {
+                face: match part.finish {
+                    Finish::Skin => knorke_scene3d::FaceLight {
+                        pupil: 0.,
+                        ..actor.response
+                    },
+                    Finish::Eye => knorke_scene3d::FaceLight {
+                        pupil: actor.response.pupil,
+                        ..Default::default()
+                    },
+                    _ => Default::default(),
+                },
                 wet: if part.hair && actor.soaked.hair() > actor.wet.much {
                     Wet {
                         to: f32::MAX,

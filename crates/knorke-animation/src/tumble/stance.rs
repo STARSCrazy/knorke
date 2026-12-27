@@ -163,6 +163,58 @@ impl Poser {
 }
 
 impl Poser {
+    /// Shift a standing body while keeping both ankle targets from the clip.
+    /// The caller suppresses this layer during locomotion or reach.
+    pub fn balance(
+        &mut self,
+        limbs: &Limbs,
+        skeleton: &Skeleton,
+        pose: &mut [Xform],
+        e: crate::Expression,
+    ) {
+        let amount = det::max(e.soften, e.brace);
+        if amount < 0.001 {
+            return;
+        }
+        let body = &mut self.body;
+        if body.joints.is_empty() {
+            body.rest = Tumble::rest(limbs, skeleton);
+        }
+        body.stand(limbs, skeleton, pose, Xform::IDENTITY);
+        let clip = body.clip[1];
+        // Bend the knees under the hips. The floor is wherever the clip put it.
+        let shift = Vec3::new(
+            e.shift,
+            -0.115 * e.soften - 0.009 * e.brace + 0.065 * e.shake,
+            -0.048 * e.soften,
+        );
+        let mut p = clip.map(|point| point + shift);
+        for (i, side) in [1., -1.].into_iter().enumerate() {
+            let (a, b, c) = (HIPS[i], KNEES[i], FEET[i]);
+            let legs = [(clip[b] - clip[a]).length(), (clip[c] - clip[b]).length()];
+            let toward = Vec3::new(side * 0.16 + 1.8 * e.shake, 0., 1.);
+            [p[b], p[c]] = between(p[a], clip[c], legs, toward);
+            p[TOES[i]] = p[c] + (clip[TOES[i]] - clip[c]);
+        }
+        body.points = p;
+        body.palms = [(0., Vec3::new(0., 1., 0.)); 2];
+        self.was.clear();
+        self.was.extend_from_slice(pose);
+        body.write(limbs, skeleton, pose, Xform::IDENTITY, 0.);
+        // Keep the original upper-body rotations and blend out the IK pole
+        // near full extension to prevent a pop as the knee straightens.
+        let mix = (amount * 8.).clamp(0., 1.);
+        for (i, (x, was)) in pose.iter_mut().zip(&self.was).enumerate() {
+            if i == usize::from(limbs.pelvis)
+                || limbs.legs.iter().flatten().any(|&j| usize::from(j) == i)
+            {
+                *x = was.mix(*x, mix);
+            } else {
+                *x = *was;
+            }
+        }
+    }
+
     /// Brings the wrists of `pose` to these places of the figure's own (see [`Stance`]), left
     /// before right, each the share of the way that comes with it; all but the arms stays.
     ///

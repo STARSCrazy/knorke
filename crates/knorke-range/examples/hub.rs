@@ -220,6 +220,9 @@ fn main() -> Result<(), String> {
         );
         let range_walk = i8::from(key(Scancode::W)) - i8::from(key(Scancode::S));
         let range_strafe = i8::from(key(Scancode::D)) - i8::from(key(Scancode::A));
+        let example = [(63, 't'), (64, 'r'), (65, 'y')]
+            .into_iter()
+            .find(|(code, _)| key(Scancode(*code)));
         let run = key(Scancode::LSHIFT) || input.axis(PadAxis::RightTrigger) > 0.3;
         let keep = key(Scancode::LALT);
         let duck = key(Scancode::LCTRL) || key(Scancode::C) || pad(PadButton::East);
@@ -408,7 +411,13 @@ fn main() -> Result<(), String> {
                     };
                     worlds.before_stroller = worlds.play.figure;
                     worlds.play.step(next, &[wish]);
-                    worlds.reaction = Some(worlds.nerves.step(&worlds.play.figure));
+                    if let Some((_, key)) = example {
+                        worlds.nerves.sample(key);
+                    }
+                    worlds.reaction = Some(worlds.nerves.step_play(&worlds.play, &view));
+                    if let (Some(speaker), Some(cue)) = (speakers.as_ref(), worlds.nerves.cue) {
+                        let _ = speaker.send(sound::vocalize(cue));
+                    }
                     if let Some(text) =
                         playing::exclaims([&worlds.before_stroller, &worlds.play.figure])
                     {
@@ -481,6 +490,7 @@ fn main() -> Result<(), String> {
                     seconds,
                 );
                 playing::feels(&mut view, worlds.reaction.as_ref());
+                view.express(worlds.nerves.performance.expression);
                 if let Some(led) = view.led.as_mut().filter(|_| menu.is_some()) {
                     Fitting::aside(led);
                 }

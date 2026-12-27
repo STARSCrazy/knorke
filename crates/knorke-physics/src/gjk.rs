@@ -50,7 +50,7 @@ fn closest_segment<V: Vector>(a: V, b: V) -> [f32; 2] {
 }
 
 /// Weights of the triangle point closest to the origin.
-pub(crate) fn closest_triangle<V: Vector>(a: V, b: V, c: V) -> [f32; 3] {
+pub fn closest_triangle<V: Vector>(a: V, b: V, c: V) -> [f32; 3] {
     let ab = b - a;
     let ac = c - a;
     let ap = -a;

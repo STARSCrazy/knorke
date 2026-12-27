@@ -260,5 +260,6 @@ pub(super) fn model() -> Model {
         capsules: Vec::new(),
         look: None,
         limbs: None,
+        digits: Default::default(),
     }
 }

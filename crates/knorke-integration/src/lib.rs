@@ -3,6 +3,7 @@
 //! Games live in their own crates and use these adapters (ADR 0031, e.g. `knorke-stealth`).
 //!
 //! Each profile is a feature, so a host pulls in only the modules it joins:
+//! - feature `touch`: model surfaces, skeletons and physical contacts.
 //! - feature `ai`: navigation, perception and AI (ADR 0012), see below.
 //! - feature `pixel`: [`pixel`], software renderer (`knorke-render`) + light pass
 //!   (`knorke-lighting`), profile `scene.render.lighting` (ADR 0013).
@@ -106,3 +107,10 @@ pub mod debug {
     pub use knorke_observe::{Collector, Overflow, Record};
     pub use knorke_perception::{ContagionTrace, PerceptionTrace};
 }
+
+#[cfg(feature = "touch")]
+pub mod cycle;
+#[cfg(feature = "touch")]
+pub mod performance;
+#[cfg(feature = "touch")]
+pub mod touch;

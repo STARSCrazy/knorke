@@ -849,6 +849,11 @@ impl Play {
         self.state.moon
     }
 
+    /// The kinematic body used to collect contact loads.
+    pub fn figure_body(&self) -> knorke_physics::BodyHandle<D3> {
+        self.fixed.figure
+    }
+
     /// The bodies of the simulation, for tests.
     pub fn world(&self) -> &World<D3> {
         &self.world

@@ -70,6 +70,7 @@ pub use command::{Command, Event, Explosion, PressureWave};
 pub use cup::{CupShape, CupWater};
 pub use dim::{Bounds, D2, D3, Dim, Vector};
 pub use environment::{Laser, LaserHit, ThermalBody, ThermalZone, Wind};
+pub use gjk::closest_triangle;
 pub use jet::{Fluid, Jet, Jets, Puddle, Slug, Splash};
 pub use joint::{Joint, JointDesc, JointHandle, Spring};
 pub use liquid::{Liquid, LiquidDomain, LiquidHeightfield, Parcel};

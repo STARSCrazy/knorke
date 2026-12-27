@@ -48,6 +48,61 @@ fn skeleton() -> Skeleton {
     Skeleton::new(at.map(joint).to_vec()).unwrap()
 }
 
+#[test]
+fn each_elbow_follows_its_own_hand() {
+    let sk = skeleton();
+    for side in 0..2 {
+        let mut pose = Vec::new();
+        sk.rest_pose(&mut pose);
+        let mut e = knorke_animation::Expression::default();
+        e.curl[side] = 0.8;
+        e.apply(&LIMBS, &mut pose);
+        for (i, j) in sk.joints().iter().enumerate() {
+            if let Some(parent) = j.parent {
+                pose[i] = pose[usize::from(parent)].then(pose[i]);
+            }
+        }
+        let offset = |id: u16| pose[usize::from(id)].translation - sk.rest(id).translation;
+        let hand = offset(LIMBS.arms[side][2]);
+        assert!(hand.z > 0.03 && hand.z < 0.18);
+        assert!(offset(LIMBS.arms[1 - side][2]).length() < 0.0001);
+        assert!(offset(LIMBS.head).length() < 0.0001);
+    }
+}
+
+#[test]
+fn weight_shift_keeps_ankles_planted_and_inhale_moves_shoulders() {
+    use knorke_animation::{Expression, Poser};
+    let sk = skeleton();
+    let mut poser = Poser::default();
+    let mut pose = Vec::new();
+    for shift in [-0.032, 0., 0.032] {
+        sk.rest_pose(&mut pose);
+        let e = Expression {
+            soften: 0.85,
+            shift,
+            inhale: 1.,
+            lift: 0.026,
+            ..Expression::default()
+        };
+        poser.balance(&LIMBS, &sk, &mut pose, e);
+        e.apply(&LIMBS, &mut pose);
+        for (i, j) in sk.joints().iter().enumerate() {
+            if let Some(parent) = j.parent {
+                pose[i] = pose[usize::from(parent)].then(pose[i]);
+            }
+        }
+        for [_, knee, foot] in LIMBS.legs {
+            let at = pose[usize::from(foot)].translation;
+            assert!((at - sk.rest(foot).translation).length() < 0.001, "{at:?}");
+            assert!(pose[usize::from(knee)].translation.z > 0.1);
+        }
+        assert!(pose[0].translation.y < 0.87);
+        assert!(pose[1].translation.y - pose[0].translation.y > 0.32);
+        assert!(pose[4].translation.x - pose[7].translation.x > 0.35);
+    }
+}
+
 struct Fall {
     skeleton: Skeleton,
     tumble: Tumble,

@@ -8,6 +8,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+knorke-integration = { workspace = true, default-features = false, features = ["touch"] }
 knorke-types = { workspace = true }
 knorke-math = { workspace = true }
 knorke-replay = { workspace = true }
@@ -68,6 +69,10 @@ required-features = ["view"]
 [[test]]
 name = "moves"
 required-features = ["view"]
+
+[[example]]
+name = "reaction_probe"
+required-features = ["sound"]
 
 [dev-dependencies]
 # The window program and the tests: host, input, loop, picture checks.

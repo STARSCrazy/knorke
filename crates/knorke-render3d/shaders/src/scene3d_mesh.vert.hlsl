@@ -19,6 +19,9 @@ cbuffer MeshDraw : register(b1, space1)
 #ifdef SCENE3D_SMOOTH
     float4 Soaked; // up to which height (world y), how much and slime (TakeMuch), what shows through (r + 256 g + 65536 b), what is worn below (3 x 5 bits)
                    // and how much shows of both (4 bits each)
+    float4 CheekL; // world position, flush
+    float4 CheekR; // world position, perspiration
+    float4 Pupil;  // dilation in x
 #endif
 };
 
@@ -51,6 +54,17 @@ SurfaceOut main(uint vertexId : SV_VertexID)
 #endif
     o.normal = float4(normal, 0.0);
     o.axis = float2(0.0, 0.0);
+#ifdef SCENE3D_SMOOTH
+    // Normal.w is unused for smooth meshes. Interpolate the mask with the skin,
+    // then clear it before lighting (the billboard flag for other surfaces).
+    if (CheekL.w > 0.0 || CheekR.w > 0.0) {
+        float d = min(length(v.a.xyz - CheekL.xyz), length(v.a.xyz - CheekR.xyz));
+        o.normal.w = saturate(CheekL.w) * (1.0 - smoothstep(0.008, 0.048, d));
+        float film = saturate(CheekR.w) * (1.0 - smoothstep(0.044, 0.12, d));
+        if (wet >= 0.0) o.strand.w = max(wet, film);
+    }
+    o.axis.y = saturate(Pupil.x);
+#endif
     float3 p = ToView(v.a.xyz);
     o.near = Proj.w;
     o.face = float4(0.0, 0.0, Target.z, -Target.w); // meshes pick per pixel, as the CPU's draw_tris

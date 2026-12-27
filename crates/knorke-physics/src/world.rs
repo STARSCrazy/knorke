@@ -167,6 +167,40 @@ impl<D: Dim> World<D> {
         })
     }
 
+    /// Loaded contacts of one body after a step. Each item gives the other body,
+    /// world point and estimated normal force (last substep or peak impact).
+    /// Sleeping pairs retain their cached support load. Sensors carry no load.
+    pub fn contact_loads(
+        &self,
+        body: BodyHandle<D>,
+    ) -> impl Iterator<Item = (BodyHandle<D>, D::Vector, f32)> + '_ {
+        let rate = self.settings.substeps as f32 / self.settings.dt;
+        self.contacts
+            .iter()
+            .filter_map(move |c| {
+                if c.sensor || !c.touching {
+                    return None;
+                }
+                let a = self.bodies.handle_at(c.a)?;
+                let b = self.bodies.handle_at(c.b)?;
+                let other = if a == body {
+                    b
+                } else if b == body {
+                    a
+                } else {
+                    return None;
+                };
+                Some((other, c))
+            })
+            .flat_map(move |(other, c)| {
+                c.points().iter().filter_map(move |p| {
+                    let force =
+                        knorke_math::det::max(p.normal_impulse, p.max_normal_impulse) * rate;
+                    (force > 0.0 && force.is_finite()).then_some((other, p.point, force))
+                })
+            })
+    }
+
     /// Adds a body.
     pub fn insert(&mut self, desc: &BodyDesc<D>) -> Result<BodyHandle<D>, Diagnostic> {
         desc.validate()

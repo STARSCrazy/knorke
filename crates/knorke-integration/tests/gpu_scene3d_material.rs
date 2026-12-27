@@ -508,3 +508,91 @@ fn wet_cloth_is_darker_as_far_up_as_it_is_wet() {
         );
     });
 }
+
+/// The same GPU mesh may be drawn on actors with different expressions.
+/// A face control must not change its shared texture or unrelated materials.
+#[test]
+fn face_response_is_per_draw_and_material() {
+    use knorke_scene3d::FaceLight;
+    on_each_backend(|gpu, packs| {
+        let target = hdr_target(gpu, W, H);
+        let mut scene = Scene3d::new();
+        scene.lights.ambient = (Srgba8::WHITE, 0.8);
+        let mut texels = Vec::new();
+        for y in 0..64 {
+            for x in 0..64 {
+                let d = (x - 32) * (x - 32) + (y - 32) * (y - 32);
+                let v = if d < 25 { 18 } else { 160 };
+                texels.extend_from_slice(&[v, v, v, 255]);
+            }
+        }
+        let texture = scene
+            .textures
+            .add(Texture::from_rgba(64, 64, &texels).unwrap().smoothed());
+        let corner = |u: f32, v: f32| Vertex {
+            x: (u - 0.5) * 0.20,
+            y: (0.5 - v) * 0.20,
+            z: -0.22,
+            u,
+            v,
+        };
+        let [a, b, c, d] = [
+            corner(0., 0.),
+            corner(1., 0.),
+            corner(1., 1.),
+            corner(0., 1.),
+        ];
+        let mesh =
+            Mesh::new(&[a, b, c, a, c, d]).with_vertex_normals(vec![Vec3::new(0., 0., 1.); 6]);
+        let mesh = scene.meshes.insert(mesh);
+        let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+        let mut shot = |finish, face| {
+            scene.textures.set_surface(
+                texture,
+                Some(Surface {
+                    roughness: 0.5,
+                    metallic: 0.,
+                    finish,
+                }),
+            );
+            let mut list = DrawList::new();
+            list.push(DrawItem::Mesh(
+                mesh,
+                MeshDraw {
+                    face,
+                    ..MeshDraw::new(texture, 1., false)
+                },
+            ));
+            let frame = Frame3d {
+                scene: &scene,
+                list: &list,
+                view: View::new(&Camera::default(), W, H, 0.),
+                time: 0.,
+                options: Options3d {
+                    lighting: true,
+                    ..Options3d::default()
+                },
+                palette: None,
+            };
+            draw(gpu, &mut r, &frame, &target)
+        };
+        let default = FaceLight::default();
+        let flush = FaceLight {
+            cheeks: [Vec3::new(a.x, a.y, a.z), Vec3::new(c.x, c.y, c.z)],
+            flush: 1.,
+            ..default
+        };
+        let pupil = FaceLight {
+            pupil: 1.,
+            ..default
+        };
+        let different = |a: &[u8], b: &[u8]| a.iter().zip(b).any(|(&s, &t)| s.abs_diff(t) > 3);
+        let skin = shot(Finish::Skin, default);
+        assert!(different(&skin, &shot(Finish::Skin, flush)));
+        assert!(skin == shot(Finish::Skin, default));
+        let eye = shot(Finish::Eye, default);
+        assert!(different(&eye, &shot(Finish::Eye, pupil)));
+        assert!(eye == shot(Finish::Eye, default));
+        assert!(shot(Finish::Plain, default) == shot(Finish::Plain, flush));
+    });
+}

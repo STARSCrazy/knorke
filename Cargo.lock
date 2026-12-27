@@ -344,6 +344,7 @@ name = "knorke-integration"
 version = "0.0.1"
 dependencies = [
  "knorke-ai",
+ "knorke-animation",
  "knorke-collision",
  "knorke-contract-tests",
  "knorke-exec",
@@ -360,6 +361,7 @@ dependencies = [
  "knorke-render",
  "knorke-render3d",
  "knorke-scene3d",
+ "knorke-touch",
  "knorke-types",
  "png",
 ]
@@ -500,6 +502,7 @@ dependencies = [
  "knorke-gpu",
  "knorke-host",
  "knorke-input",
+ "knorke-integration",
  "knorke-math",
  "knorke-observe",
  "knorke-physics",

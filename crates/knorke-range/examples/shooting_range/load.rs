@@ -1,5 +1,9 @@
 //! What the window programs read from the asset folder.
 
+#[path = "portrait.rs"]
+mod portrait;
+pub(crate) use portrait::finish_face;
+
 use std::path::{Path, PathBuf};
 
 use knorke_assets::{Folder, MISSING, Mesh};
@@ -47,7 +51,7 @@ pub(crate) fn shown(d: Diagnostic) -> String {
 /// The guard from the asset folder and what its file cannot say, or the standard puppet if the
 /// folder has none.
 fn guard(assets: &Folder) -> Result<(Mesh, Option<Notes>), Diagnostic> {
-    let mesh = match assets.mesh("models/guard") {
+    let mut mesh = match assets.mesh("models/guard") {
         Ok(mesh) => mesh,
         Err(d) if d.code == MISSING => return Ok((motions::mannequin()?, None)),
         Err(d) => return Err(d),
@@ -60,6 +64,7 @@ fn guard(assets: &Folder) -> Result<(Mesh, Option<Notes>), Diagnostic> {
         Err(d) if d.code == MISSING => None,
         Err(d) => return Err(d),
     };
+    finish_face(&mut mesh);
     Ok((mesh, notes))
 }
 
@@ -91,7 +96,8 @@ pub(crate) fn outfits() -> Vec<(String, Vec<String>)> {
 /// The figure in these pieces ([`wardrobe::clothed`]), with the motions to steer it.
 pub(crate) fn dressed(pieces: &[String]) -> Result<(Model, Steer), Diagnostic> {
     let pieces: Vec<&str> = pieces.iter().map(String::as_str).collect();
-    let (mesh, notes) = wardrobe::clothed(&assets(), &pieces)?;
+    let (mut mesh, notes) = wardrobe::clothed(&assets(), &pieces)?;
+    finish_face(&mut mesh);
     let (figure, steer, _) = to_steer(&mesh, Some(&notes))?;
     Ok((figure, steer))
 }

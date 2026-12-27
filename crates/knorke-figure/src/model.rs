@@ -57,6 +57,9 @@ pub struct Model {
     pub look: Option<Look>,
     /// The joints it falls over with; `None`: only as the clips do.
     pub limbs: Option<Limbs>,
+    /// Optional three-joint finger chains per hand in the Figure rig.
+    /// Index, middle, ring, little finger, thumb.
+    pub digits: [[Option<[u16; 3]>; 5]; 2],
 }
 
 /// One part of a [`Model`] with its own texture.
@@ -463,6 +466,12 @@ fn read(mesh: &Mesh) -> Result<Model, String> {
     Ok(Model {
         look,
         limbs: limbs(),
+        digits: ["l", "r"].map(|side| {
+            ["index", "middle", "ring", "pinky", "thumb"].map(|name| {
+                let [a, b, c] = ["01", "02", "03"].map(|k| joint(&format!("{name}_{k}_{side}")));
+                Some([a?, b?, c?])
+            })
+        }),
         joints,
         clips,
         more: Vec::new(),

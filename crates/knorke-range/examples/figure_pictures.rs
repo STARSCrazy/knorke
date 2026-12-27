@@ -28,6 +28,9 @@
 //! clothes, `p` `q` `g` `l` `n` water at it (toy pistol, pumped toy gun, garden hose, fire hose,
 //! water cannon), as capitals out of its own hands, `.` nothing.
 //!
+//! Prefix the script with `cycle=9000:` to preview one isolated cycle after 9000 ticks.
+//! For touch reactions use `i` for a full shot, `I` for a portrait, `t` to tickle, `r` for pain, `y` for a stroke.
+//!
 //! `strand <n> <nth> <x> <z> <yaw> <pitch> <script>` gives `n` pictures of the beach in the same way.
 //!
 //! With `rock` or `umhang` it gets clothes and long hair of cloth and swinging joints, more
@@ -186,7 +189,7 @@ fn main() -> Result<(), String> {
     let listed = parts.and_then(|n| n.strip_prefix('='));
     let listed: Option<Vec<String>> = listed.map(|n| n.split(',').map(str::to_owned).collect());
     let parts = parts.and_then(|n| n.parse::<usize>().ok());
-    let (mesh, notes) = if let Some(pieces) = listed {
+    let (mut mesh, notes) = if let Some(pieces) = listed {
         names.remove(0);
         let pieces: Vec<&str> = pieces.iter().map(String::as_str).collect();
         let (mesh, notes) = wardrobe::clothed(&assets, &pieces).map_err(told)?;
@@ -214,6 +217,7 @@ fn main() -> Result<(), String> {
         let notes = notes.map(|n| dress::Notes::read(&n)).transpose();
         (mesh.map_err(told)?, notes.map_err(told)?)
     };
+    load::finish_face(&mut mesh);
     for note in &mesh.notes {
         println!("{}: {}", note.code, note.message);
     }
@@ -590,6 +594,13 @@ fn play_film<'d>(
     let yard = Sim::new();
     let mut play = Play::new();
     let mut nerves = Nerves::new(Person::relaxed(), &play.figure);
+    let script = if let Some(spec) = script.strip_prefix("cycle=") {
+        let (offset, keys) = spec.split_once(':').ok_or("cycle=<tick>:<keys>")?;
+        nerves.preview_cycle(offset.parse().map_err(|_| "invalid cycle tick")?)?;
+        keys
+    } else {
+        script
+    };
     let yaw = yaw.to_radians();
     (play.figure.pos, play.figure.yaw) = (Vec3::new(x, y, z), core::f32::consts::PI - yaw);
     (steer.yaw, steer.pitch) = (yaw, -0.16);
@@ -626,6 +637,13 @@ fn play_film<'d>(
             Some('b') => w.shot = Thrown::Ball,
             Some('B') => w.shot = Thrown::Bullet,
             Some('u') => steer.yaw += core::f32::consts::PI / 60.0,
+            Some(key @ ('i' | 'I')) => {
+                steer.face(&play.figure);
+                steer.near = *key == 'I';
+                if steer.near {
+                    steer.yaw = 0.14 - play.figure.yaw;
+                }
+            }
             Some('f') => w.strike = Strike::Fist,
             Some('o') => w.strike = Strike::Ball,
             Some('c') => w.strike = Strike::Car,
@@ -653,7 +671,10 @@ fn play_film<'d>(
         let before = play.figure;
         let start = Instant::now();
         play.step(Tick(u64::from(t)), &[w]);
-        let reaction = nerves.step(&play.figure);
+        if let Some(&key) = steps.get(t as usize) {
+            nerves.sample(key);
+        }
+        let reaction = nerves.step_play(&play, &view);
         spent[0] += start.elapsed().as_secs_f32();
         let start = Instant::now();
         if let Some(haunts) = &mut haunts {
@@ -670,7 +691,14 @@ fn play_film<'d>(
             steer = by.looking_like(&steer);
         }
         playing::show(&mut view, &mut steer, &play, &before, 1.0, 1.0 / 60.0);
+        if steer.near
+            && let Some(led) = &mut view.led
+        {
+            // Keep the head tracker and perspective of the game, with a portrait lens.
+            led.camera.fov_y = 32.0;
+        }
         playing::feels(&mut view, Some(&reaction));
+        view.express(nerves.performance.expression);
         if let Some(led) = view.led.as_mut().filter(|_| menu.is_some()) {
             closet::Fitting::aside(led);
         }

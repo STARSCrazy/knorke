@@ -22,6 +22,8 @@ use knorke_math::{Quat, Vec3};
 use knorke_types::{Diagnostic, DiagnosticCode, by_fields};
 
 mod cloth;
+mod expression;
+pub use expression::Expression;
 mod face;
 mod flinch;
 mod gaze;

@@ -37,6 +37,7 @@
 //!
 //! `cargo run --release -p knorke-range --features window,sdl-build-static --example stroll -- [seconds]`
 //!
+//! `cycle=<tick>` in place of seconds starts the isolated preview from that tick.
 //! `seconds` ends the run after that long (for smoke runs). The asset folder
 //! (`KNORKE_RANGE_ASSETS`) may have a body, `models/guard.glb`, in place of the standard puppet.
 //! The wardrobe is `schrank/` (see `knorke_figure::closet`).
@@ -90,7 +91,12 @@ fn stick(input: &InputState, x: PadAxis, y: PadAxis) -> Vec2 {
 }
 
 fn main() -> Result<(), String> {
+    let mut preview = None;
     let limit = match std::env::args().nth(1) {
+        Some(s) if s.starts_with("cycle=") => {
+            preview = Some(s[6..].parse::<u32>().map_err(|_| "invalid cycle tick")?);
+            None
+        }
         Some(s) => {
             let seconds: f64 = s.parse().map_err(|_| format!("unknown argument {s}"))?;
             Some((seconds * 1e9) as u64)
@@ -125,6 +131,10 @@ fn main() -> Result<(), String> {
     let player = yard.world.player;
     let mut sim = Play::new();
     let mut nerves = Nerves::new(Person::relaxed(), &sim.figure);
+    if let Some(tick) = preview {
+        nerves.preview_cycle(tick)?;
+        steer.face(&sim.figure);
+    }
     let mut reaction = None;
     let mut step = FixedStep::new(1_000_000_000 / TICKS_PER_SECOND, 4);
     let mut next = Tick(120);
@@ -161,6 +171,9 @@ fn main() -> Result<(), String> {
             axis(Scancode::W, Scancode::S) - left.y,
             axis(Scancode::D, Scancode::A) + left.x,
         );
+        let example = [(63, 't'), (64, 'r'), (65, 'y')]
+            .into_iter()
+            .find(|(code, _)| key(Scancode(*code)));
         let run = key(Scancode::LSHIFT) || input.axis(PadAxis::RightTrigger) > 0.3;
         let keep = key(Scancode::LALT);
         let duck = key(Scancode::LCTRL) || key(Scancode::C) || pad(PadButton::East);
@@ -231,6 +244,10 @@ fn main() -> Result<(), String> {
             if tapped(Scancode::R, PadButton::Start) {
                 sim = Play::new();
                 nerves = Nerves::new(Person::relaxed(), &sim.figure);
+                if let Some(tick) = preview {
+                    nerves.preview_cycle(tick)?;
+                    steer.face(&sim.figure);
+                }
             }
             let click = |m, b| input.pressed(Button::Mouse(m)) || b;
             let pulls = input.axis(PadAxis::LeftTrigger) > 0.5;
@@ -284,7 +301,13 @@ fn main() -> Result<(), String> {
             };
             before = sim.figure;
             sim.step(next, &[wish]);
-            reaction = Some(nerves.step(&sim.figure));
+            if let Some((_, key)) = example {
+                nerves.sample(key);
+            }
+            reaction = Some(nerves.step_play(&sim, &view));
+            if let (Some(speaker), Some(cue)) = (speakers.as_ref(), nerves.cue) {
+                let _ = speaker.send(sound::vocalize(cue));
+            }
             if let Some(text) = playing::exclaims([&before, &sim.figure]) {
                 view.say(0, text);
             }
@@ -305,6 +328,7 @@ fn main() -> Result<(), String> {
         }
         playing::show(&mut view, &mut steer, &sim, &before, step.alpha(), seconds);
         playing::feels(&mut view, reaction.as_ref());
+        view.express(nerves.performance.expression);
         let menu = fitting.as_mut().filter(|f| f.open);
         if let Some(led) = view.led.as_mut().filter(|_| menu.is_some()) {
             Fitting::aside(led);

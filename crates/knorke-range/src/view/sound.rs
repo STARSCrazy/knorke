@@ -57,8 +57,177 @@ fn clip(seconds: f32, at: impl FnMut(f32) -> f32) -> Vec<f32> {
 }
 
 /// The sounds, in the order of their ids.
-pub fn clips() -> [Vec<f32>; 5] {
-    [wind(), hum(), crackle(), heart(), breakers()]
+pub fn clips() -> [Vec<f32>; 12] {
+    [
+        wind(),
+        hum(),
+        crackle(),
+        heart(),
+        breakers(),
+        vocal(Cue::Laugh),
+        vocal(Cue::Groan),
+        vocal(Cue::Gasp),
+        vocal(Cue::Breath),
+        vocal(Cue::Pant),
+        vocal(Cue::Sigh),
+        vocal(Cue::Puff),
+    ]
+}
+
+use knorke_integration::performance::Cue;
+
+/// A breathy glottal source through three vowel resonances. The amplitude
+/// curve is shared with the actor's mouth and shoulders.
+fn vocal(cue: Cue) -> Vec<f32> {
+    let mut phase = 0.;
+    let mut state = [[0.; 2]; 3];
+    let mut previous = 0.;
+    let breath = matches!(cue, Cue::Breath | Cue::Pant | Cue::Puff | Cue::Sigh);
+    let (up, down) = cue.breath_times();
+    let mut last_source = 0.;
+    let mut samples = clip(cue.duration(), |t| {
+        let env = cue.envelope(t);
+        let x = t / cue.duration();
+        let noise = hash01(781, (t * RATE as f32) as i64, 0) * 2. - 1.;
+        let exhale = ((t - up - 0.04) / down).clamp(0., 1.);
+        let outflow = t > up;
+        let (pitch, air, formants) = match cue {
+            Cue::Laugh => {
+                let local = if t < 0.205 {
+                    t
+                } else if t < 0.46 {
+                    t - 0.205
+                } else {
+                    t - 0.46
+                };
+                let air = 0.25 + 0.69 * (1. - local / 0.115).clamp(0., 1.);
+                (
+                    247. + 40. * env - 68. * x + 7. * (t * 22.).sin(),
+                    air,
+                    [840., 1480., 2770.],
+                )
+            }
+            Cue::Groan => (176. + 43. * env - 66. * x, 0.19, [480., 1090., 2510.]),
+            Cue::Gasp => (288. - 60. * x, 0.88, [820., 1630., 2930.]),
+            Cue::Breath | Cue::Pant | Cue::Sigh | Cue::Puff => {
+                // Inward air is brighter. On the way out the jaw releases
+                // and a little irregular voicing fades into unvoiced air.
+                let (base, voiced, open) = match cue {
+                    Cue::Pant => (228., 0.15, 1.08),
+                    Cue::Puff => (211., 0.085, 0.94),
+                    Cue::Sigh => (218., 0.25, 1.),
+                    _ => (182., 0.055, 0.87),
+                };
+                let flow = if outflow { exhale } else { t / up };
+                let pitch = base + 15. * env - 64. * exhale.sqrt() + 5. * (t * 19.).sin();
+                let tone = if outflow {
+                    voiced * (1. - exhale) * (1. - 0.62 * exhale)
+                } else {
+                    0.
+                };
+                let f = if outflow {
+                    [
+                        open * (760. - 305. * flow),
+                        1460. - 235. * flow,
+                        2670. - 190. * flow,
+                    ]
+                } else {
+                    [
+                        open * (520. + 230. * flow),
+                        1690. + 335. * flow,
+                        3120. + 290. * flow,
+                    ]
+                };
+                (pitch, 1. - tone, f)
+            }
+        };
+        phase += (pitch + 2.6 * (t * 34.).sin() + noise * 4.) / RATE as f32;
+        phase -= phase.floor();
+        let glottis = (TAU * phase.clamp(0., 0.68) / 0.68).sin();
+        let rasp = if cue == Cue::Laugh {
+            0.11 * ((TAU * phase * 3.).sin() + 0.44 * (TAU * phase * 5.).sin())
+        } else {
+            0.
+        };
+        let source = if breath {
+            let drift = 0.94 + 0.07 * (t * 41.).sin() + 0.04 * (t * 103.).sin();
+            let voice = (TAU * phase).sin()
+                + 0.24 * (2. * TAU * phase).sin()
+                + 0.09 * (3. * TAU * phase).sin();
+            drift * (voice * (1. - air) + noise * air)
+        } else {
+            ((glottis - previous) * 12. + rasp) * (1. - air) + noise * air
+        };
+        // Feed the breath filters a pressure change. This keeps the lowest
+        // resonance from swamping the softer turbulent part of the breath.
+        let input = if breath {
+            source - 0.97 * last_source
+        } else {
+            source
+        };
+        last_source = source;
+        previous = glottis;
+        let mut out = 0.;
+        for (i, pair) in state.iter_mut().enumerate() {
+            // Air has broad resonances. Narrow vocal formants made each
+            // breath whistle at the same pitch, particularly on the inhale.
+            let radius = if breath {
+                if outflow {
+                    [0.969, 0.961, 0.938][i]
+                } else {
+                    [0.963, 0.949, 0.934][i]
+                }
+            } else {
+                [0.993, 0.989, 0.982][i]
+            };
+            let angle = TAU * formants[i] * (0.94 + 0.06 * env) / RATE as f32;
+            let filtered = input + 2. * radius * angle.cos() * pair[0] - radius * radius * pair[1];
+            *pair = [filtered, pair[0]];
+            out += filtered
+                * if breath {
+                    if outflow {
+                        [0.89, 0.81, 0.56][i]
+                    } else {
+                        [0.87, 0.78, 0.45][i]
+                    }
+                } else {
+                    [1., 0.75, 0.45][i]
+                };
+        }
+        if breath {
+            let amplitude = if outflow { 1. - 0.67 * exhale } else { 0.74 };
+            env.sqrt() * amplitude * out * (0.79 + 0.21 * env)
+        } else {
+            env * out
+        }
+    });
+    let peak = samples.iter().fold(0.001f32, |a, s| a.max(s.abs()));
+    for s in &mut samples {
+        *s *= 0.78 / peak;
+    }
+    samples
+}
+
+/// Start the actor's sound on its own voice. Each cue replaces any earlier one.
+pub fn vocalize(cue: Cue) -> Command {
+    let (id, gain) = match cue {
+        Cue::Laugh => (5, 0.6),
+        Cue::Groan => (6, 0.58),
+        Cue::Gasp => (7, 0.46),
+        Cue::Breath => (8, 0.205),
+        Cue::Pant => (9, 0.19),
+        Cue::Sigh => (10, 0.215),
+        Cue::Puff => (11, 0.145),
+    };
+    Command::Play {
+        voice: VoiceId(103),
+        play: Play {
+            sound: SoundId(id),
+            gain,
+            priority: 180,
+            ..Play::default()
+        },
+    }
 }
 
 /// Noise through a narrow filter whose pitch goes up and down as gusts do. Everything repeats

@@ -65,6 +65,12 @@ OpaqueOut main(SurfaceOut i)
     if (Finish == kEye) {
         eye = EyeAt(i.uv, at, ax, ay, ux, uy);
         i.uv = eye.uv;
+        // Remap the pupil after corneal refraction. Keep the iris rim fixed.
+        if (i.axis.y > 0.0) {
+            float2 d = i.uv - 0.5;
+            float centre = 1.0 - smoothstep(0.25, 0.95, length(d) / kIris);
+            i.uv -= d * (0.32 * i.axis.y * centre);
+        }
     }
 #endif
     info = SurfaceLevel(info, i.uv, i.position, i.near, i.face, repeat, Lod);
@@ -120,6 +126,10 @@ OpaqueOut main(SurfaceOut i)
         base = Decoded(texel);
     }
 #ifdef SCENE3D_SMOOTH
+    if (Finish == kSkin) {
+        base *= lerp(float3(1.0, 1.0, 1.0), float3(1.24, 0.71, 0.75), saturate(i.normal.w));
+    }
+    normal.w = 0.0;
     if (any(i.strand.xyz != 0.0)) {
         Strand = i.strand.xyz;
     }

@@ -256,6 +256,7 @@ fn post() -> Model {
         support: 0.0,
         glow: None,
         limbs: None,
+        digits: Default::default(),
         capsules: Vec::new(),
     }
 }

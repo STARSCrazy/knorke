@@ -797,7 +797,8 @@ enum Draw {
         vertices: u32,
         /// du, dv, light, texture id (bits), up to which height it is wet, how much and slime, what shows
         /// through there (r + 256 g + 65536 b), and what is worn there with how much shows of both
-        params: GridParams,
+        /// plus the cheek centres, skin response and pupil dilation of a smooth mesh.
+        params: [f32; 20],
         cull: bool,
         /// A normal per vertex.
         smooth: bool,
@@ -1693,10 +1694,32 @@ impl<'d> Renderer3d<'d> {
                         let lining = bits(l.r, 5) | bits(l.g, 5) << 5 | bits(l.b, 5) << 10;
                         let lining = lining | bits(u.a, 4) << 15 | bits(l.a, 4) << 19;
                         let under = [under as f32, lining as f32];
+                        let [a, b] = d.face.cheeks;
                         self.draws.push(Draw::Mesh {
                             mesh: handle,
                             vertices,
-                            params: [du, dv, d.light, params[3], wet.0, wet.1, under[0], under[1]],
+                            params: [
+                                du,
+                                dv,
+                                d.light,
+                                params[3],
+                                wet.0,
+                                wet.1,
+                                under[0],
+                                under[1],
+                                a.x,
+                                a.y,
+                                a.z,
+                                d.face.flush,
+                                b.x,
+                                b.y,
+                                b.z,
+                                d.face.sheen,
+                                d.face.pupil,
+                                0.,
+                                0.,
+                                0.,
+                            ],
                             cull: d.cull,
                             smooth: body.vertex_normals().is_some(),
                         });
