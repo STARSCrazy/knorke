@@ -74,6 +74,11 @@ const TOP: f32 = -0.05;
 /// on, over which range, and where that ends down the thigh.
 const PUSHED: [f32; 2] = [-0.04, 0.1];
 const PUSHED_TO: [f32; 2] = [0.06, 0.15];
+/// The buttock is stretched flat behind a raised thigh: by how much, and from where to where down
+/// the thigh, each with its fade.
+const FLAT: f32 = 0.02;
+const FLAT_FROM: [f32; 2] = [-0.08, 0.06];
+const FLAT_TO: [f32; 2] = [0.05, 0.17];
 /// How far it is from the form is evened out so often, or grooves stay along the thigh; for which
 /// skin, as above.
 const ROUNDS_LEVEL: usize = 60;
@@ -620,6 +625,8 @@ impl Fold {
                 *at += n * far;
             }
         }
+        let turned = |t: Thigh| palette[usize::from(t.joints[0])].rotation.rotate(t.axes[2]);
+        let ahead = self.thighs.map(turned);
         let held = |off: f32| off.clamp(-MOST, MOST);
         far.clear();
         far.extend(self.forms(palette, at).map(|(.., off)| held(off)));
@@ -628,10 +635,14 @@ impl Fold {
         next.extend(
             (self.forms(palette, at).zip(&*at).zip(&*far))
                 .zip(&self.round)
-                .map(|((((along, way, off), &at), far), &(side, _, level))| {
+                .map(|((((along, way, off), &at), far), &(side, push, level))| {
                     let level = level * folds.round[side] * ends(along, LEVEL_TO);
                     let by = far - held(off);
-                    at + way * (by * level * if by < 0.0 { INWARDS } else { 1.0 })
+                    let behind = det::max(-way.dot(ahead[side]), 0.0);
+                    let there =
+                        smooth((along - FLAT_FROM[0]) / FLAT_FROM[1]) * ends(along, FLAT_TO);
+                    let flat = FLAT * behind * behind * there * push * folds.round[side];
+                    at + way * (by * level * if by < 0.0 { INWARDS } else { 1.0 } - flat)
                 }),
         );
         core::mem::swap(at, next);
@@ -1009,6 +1020,38 @@ mod tests {
             !seen.is_empty() && seen.iter().all(|z| *z > 0.01),
             "{seen:?}"
         );
+    }
+
+    #[test]
+    fn the_buttock_behind_a_raised_thigh_is_flat() {
+        // skin round about the back of the thigh
+        let at = |i: i32, j: i32| {
+            let turn = 0.2 * (i - 6) as f32;
+            let (x, z) = (0.113 * det::sin(turn), 0.113 * det::cos(turn));
+            Vec3::new(0.08 + x, 0.79 + 0.02 * j as f32, -0.045 - z)
+        };
+        let mut corners = Vec::new();
+        for (i, j) in (0..12).flat_map(|i| (0..12).map(move |j| (i, j))) {
+            let square = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)];
+            corners.extend([0, 2, 1, 0, 3, 2].map(|k| square[k]));
+        }
+        let out = vec![Vec3::new(0.0, 0.0, -1.0); corners.len()];
+        let on = vec![Binding::rigid(0); corners.len()];
+        let mut fold = Fold::new(&one(&corners, out, on), 1, thighs(0.08)).unwrap();
+        fold.thick.fill(0.0);
+        let k = corners.iter().position(|p| *p == at(6, 7)).unwrap();
+        let back = |round: f32| {
+            let (mut skin, mut evened) = (Vec::new(), Evened::default());
+            let folds = Folds {
+                evened: 1.0,
+                round: [round; 2],
+            };
+            let still = [Xform::default()];
+            fold.bend(&Serial, &still, folds, &mut skin, &mut evened, |p, _, _| p);
+            skin[fold.corners()[k] as usize].0.z
+        };
+        let (hangs, raised) = (back(0.0), back(1.0));
+        assert!(raised > hangs + 0.005, "{hangs} {raised}");
     }
 
     #[test]
