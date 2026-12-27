@@ -143,14 +143,18 @@ impl Tissue {
     }
 }
 
-/// How much of each move of the [`Tissue`] there is in a pose, for the left and the right thigh
-/// and for both together.
+/// What the [`Tissue`] does in a pose.
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct Folds([[f32; MOVES]; 3]);
+pub(crate) struct Folds {
+    /// How much of each move there is, for the left and the right thigh and for both together.
+    shares: [[f32; MOVES]; 3],
+    /// How much of it all shows, 0 where the skin hangs on the joints alone.
+    much: f32,
+}
 
 impl Folds {
     pub(crate) fn any(&self) -> bool {
-        self.0.as_flattened().iter().any(|&m| m != 0.0)
+        self.much > 0.0
     }
 }
 
@@ -332,7 +336,7 @@ impl Fold {
             for (out, (p, moves)) in out.iter_mut().zip(own) {
                 let mut at = p.at;
                 if p.much > 0.0 {
-                    for (moves, shares) in moves.iter().zip(&folds.0) {
+                    for (moves, shares) in moves.iter().zip(&folds.shares) {
                         for (&by, &share) in moves.iter().zip(shares) {
                             at += by * share;
                         }
@@ -363,7 +367,7 @@ impl Fold {
             *normal = (*normal + (new - *normal) * share).normalized();
             *at = pressed(*at, *normal, &p.on);
             if let Some(crease) = &p.crease {
-                *normal = crease.mark(*normal, along, p.much);
+                *normal = crease.mark(*normal, along, p.much * folds.much);
             }
         }
     }
@@ -467,11 +471,14 @@ impl Hips {
         let off: f32 = a.iter().zip(&b).map(|(a, b)| (a - b) * (a - b)).sum();
         let alike = smooth(1.0 - off.sqrt() / ALIKE) * det::min(left, right);
         let between = std::array::from_fn(|k| 0.5 * (a[k] + b[k]));
-        Folds([
-            mixed(0, left, a),
-            mixed(0, right, b),
-            mixed(1, alike, between),
-        ])
+        Folds {
+            shares: [
+                mixed(0, left, a),
+                mixed(0, right, b),
+                mixed(1, alike, between),
+            ],
+            much: det::max(left, right),
+        }
     }
 }
 
@@ -630,5 +637,8 @@ mod tests {
         assert!(deepest(&trousers, 0.0) < 0.01);
         assert!(deepest(&trousers, 1.8) > 0.4, "{}", deepest(&trousers, 1.8));
         assert_eq!(deepest(&shirt, 1.8), 0.0);
+        // there the mesh without folds takes over
+        let first = deepest(&trousers, TURNS[0] + 0.02);
+        assert!(first < 0.05, "{first}");
     }
 }
