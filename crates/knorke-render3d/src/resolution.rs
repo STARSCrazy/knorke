@@ -24,6 +24,8 @@ pub struct DynamicResolution {
     spare: u32,
     /// Frames with time to spare before the next step up.
     wait: u32,
+    /// Whether the last step went up.
+    rose: bool,
 }
 
 /// Frames until the time at a new size counts: the first ones carry the making of the maps and
@@ -48,6 +50,7 @@ impl DynamicResolution {
             since: 0,
             spare: 0,
             wait: WAIT,
+            rose: false,
         }
     }
 
@@ -73,7 +76,7 @@ impl DynamicResolution {
         let at = |step: u32| taken * (self.share_of(step) / self.share()).powi(2);
         if taken > self.target && self.step > 0 && self.since > 2 * SETTLE {
             let fits = (0..self.step).rev().find(|&s| at(s) <= 0.95 * self.target);
-            if self.since < WAIT {
+            if self.rose && self.since < WAIT {
                 // hardly up and too slow: this size is not worth another try soon
                 self.wait = (self.wait * 2).min(WAIT_MOST);
             }
@@ -90,6 +93,7 @@ impl DynamicResolution {
     }
 
     fn go(&mut self, step: u32) {
+        self.rose = step > self.step;
         (self.step, self.since, self.spare, self.taken) = (step, 0, 0, None);
     }
 }
@@ -131,5 +135,16 @@ mod tests {
         run(&mut r, 200, 30.0, 30.0);
         assert_eq!(r.share(), 0.5);
         assert_eq!(r.next(f32::NAN), 0.5);
+    }
+
+    #[test]
+    fn a_short_load_that_takes_several_steps_down_is_soon_forgotten() {
+        let mut r = DynamicResolution::new(10.0, 0.5, 5);
+        // most of the time does not go into pixels, so each step down gains less than it promised
+        let down = run(&mut r, 120, 8.0, 6.0);
+        assert!(changes(&down) >= 3 && r.share() == 0.5, "{down:?}");
+        // five steps up of a second each
+        run(&mut r, 5 * 70, 2.0, 5.0);
+        assert_eq!(r.share(), 1.0);
     }
 }
