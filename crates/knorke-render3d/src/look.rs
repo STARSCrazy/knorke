@@ -373,7 +373,8 @@ pub fn flare_uniform(flare: &Flare, size: (u32, u32)) -> FlareUniform {
 /// Fragment uniform of the lens programs (`scene3d_lens.hlsli`), `float4` rows: near plane, the
 /// distances up to and from which all is sharp with the blur in pixels between them; width and height, share of the way the exposure goes, grain; aim,
 /// factors, 1 = exposure on; how dark the corners are, pixels a side of a grain, its picture, how
-/// far the colours part in the corners in pixels; 1 = flare on (the renderer sets it).
+/// far the colours part in the corners in pixels; 1 = flare on, 1 = colour table on
+/// (the renderer sets both).
 pub type LensUniform = [[f32; 4]; 5];
 
 /// The uniform of a frame of `size` pixels, `since` seconds after the last one (`None` = there

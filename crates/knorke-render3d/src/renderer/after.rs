@@ -29,7 +29,8 @@ impl<'d> Renderer3d<'d> {
             self.prepare_motion(o.motion_blur, frame.time);
             self.after.push(After::Motion);
         }
-        if o.lens() {
+        let lens = o.lens() || (self.lut.is_some() && o.inspect.is_none());
+        if lens {
             self.after.push(After::Lens);
         }
         // a palette is about hard pixels
@@ -58,7 +59,7 @@ impl<'d> Renderer3d<'d> {
             let into = if last { format } else { PICTURE_FORMAT };
             self.pipelines.get(&mut self.shaders, program, into)?;
         }
-        if o.lens() {
+        if lens {
             self.prepare_lens(frame, w, h)?;
         }
         Ok(())

@@ -1,16 +1,34 @@
 //! The lens: [`Exposure`], [`Focus`] and [`Film`] of `look.rs`, a pass of the chain in `after.rs`.
 //! After the transparent draws `scene3d_meter.frag` measures how bright the picture is into one
 //! pixel that keeps what it held before, `scene3d_near.frag` spreads what is before the thing in
-//! focus in a map of half the size, and `scene3d_lens.frag` draws the picture blurred and exposed.
+//! focus in a map of half the size, and `scene3d_lens.frag` draws the picture blurred and exposed, through a colour
+//! table ([`Lut`]) if there is one.
 //!
 //! [`Exposure`]: crate::Exposure
 //! [`Focus`]: crate::Focus
 //! [`Film`]: crate::Film
 use super::*;
 
+use crate::Lut;
 use crate::look::lens_uniform;
 
 impl<'d> Renderer3d<'d> {
+    /// Draws from the next `prepare` on every picture through `lut`, at the end of the lens and so
+    /// before palette and outlines; `None` = as it is. The pictures of the probe and of
+    /// `Options3d::inspect` do not take it.
+    pub fn set_lut(&mut self, lut: Option<&Lut>) -> Result<(), Diagnostic> {
+        let Some(lut) = lut else {
+            self.lut = None;
+            return Ok(());
+        };
+        let gpu = self.gpu;
+        let buffer = self
+            .lut
+            .get_or_insert_with(|| Buffer::new(gpu, "colour table"));
+        self.lut_pending = true;
+        buffer.write(bytemuck::cast_slice(lut.rows()))
+    }
+
     /// The lens of a frame of `w` x `h`: its uniform, the meter and its pipeline.
     pub(super) fn prepare_lens(
         &mut self,
@@ -42,6 +60,9 @@ impl<'d> Renderer3d<'d> {
         if let Some(flare) = &o.flare {
             self.prepare_flare(flare, w, h)?;
             self.lens[4][0] = 1.0;
+        }
+        if self.lut.is_some() {
+            self.lens[4][1] = 1.0;
         }
         Ok(())
     }
@@ -77,6 +98,8 @@ impl<'d> Renderer3d<'d> {
             self.linear(flare),
         ];
         let uniforms: [&[u8]; 1] = [bytemuck::cast_slice(&self.lens[..])];
+        // without a table any buffer does
+        let table = [self.lut.as_ref().unwrap_or(&self.srgb).buffer()?];
         let fragment = |samplers| StageBindings {
             samplers,
             uniforms: &uniforms,
@@ -94,6 +117,10 @@ impl<'d> Renderer3d<'d> {
         if self.spreads_near() {
             self.cover(cmd, NEAR, near, Load::DontCare, fragment(&read[..2]))?;
         }
-        self.cover(cmd, LENS, into, Load::DontCare, fragment(&read))
+        let lens = StageBindings {
+            storage_buffers: &table,
+            ..fragment(&read)
+        };
+        self.cover(cmd, LENS, into, Load::DontCare, lens)
     }
 }

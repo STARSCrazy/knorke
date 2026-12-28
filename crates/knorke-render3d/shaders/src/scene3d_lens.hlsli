@@ -19,7 +19,7 @@ cbuffer Lens : register(b0, space3)
     float4 Aim;   // brightness aimed at, smallest and largest factor; w: 1 = exposure on
     float4 Rim;   // how dark the corners are (0 = as they are), pixels a side of a grain, number of the grain's picture,
                   // pixels red and blue are off green in the corners (0 = none)
-    float4 On;    // 1 = flare
+    float4 On;    // 1 = flare, 1 = colour table
 };
 
 static const float3 kLuma = float3(0.2126, 0.7152, 0.0722);

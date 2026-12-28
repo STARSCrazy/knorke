@@ -1185,6 +1185,9 @@ pub struct Renderer3d<'d> {
     /// The passes over the frame's finished picture, and the pictures between them.
     after: Vec<after::After>,
     between: [Option<Texture<'d>>; 2],
+    /// The colour table ([`Renderer3d::set_lut`]), and whether it still has to go to the GPU.
+    lut: Option<Buffer<'d>>,
+    lut_pending: bool,
     /// View and time of the last frame with motion blur, and the motion since.
     last_view: Option<(ViewUniform, f64)>,
     motion: MotionUniform,
@@ -1315,6 +1318,8 @@ impl<'d> Renderer3d<'d> {
             sea_maps: None,
             after: Vec::new(),
             between: [None, None],
+            lut: None,
+            lut_pending: false,
             last_view: None,
             motion: [[0.0; 4]; 5],
             lens: [[0.0; 4]; 5],
@@ -2811,6 +2816,10 @@ impl<'d> Renderer3d<'d> {
             if self.srgb_pending {
                 self.srgb.upload(&mut copy)?;
                 self.srgb_pending = false;
+            }
+            if let Some(lut) = self.lut.as_ref().filter(|_| self.lut_pending) {
+                lut.upload(&mut copy)?;
+                self.lut_pending = false;
             }
             if self.palette_pending {
                 self.palette.upload(&mut copy)?;

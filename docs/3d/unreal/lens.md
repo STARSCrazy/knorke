@@ -57,3 +57,12 @@ Stand 2026-12-28.
 - **Sprung:** Ändert sich der Ort um mehr als 3 Einheiten, die Richtung um mehr als 45°, die Brennweite um mehr als etwa ein Drittel oder die Bildgröße, oder liegt das letzte Bild mehr als 0,25 s zurück, bleibt das Bild scharf.
 - **Test** (`a_moving_camera_blurs_and_a_standing_or_jumping_one_does_not`, Vulkan und D3D12, dazu `the_camera_moves_or_jumps`): Eine Drehung verwischt Streifen. Beim Schritt zur Seite verwischt das nahe Brett, die fernen Streifen behalten ihren Kontrast. Stehende Kamera, erstes Bild und Schnitt sind bitgleich.
 - **Grenzen:** Alles gilt als in der Welt stehend. Was sich selbst bewegt, bleibt vor einer ruhigen Kamera scharf. Eine Figur, der die Kamera folgt, verwischt dagegen mit. Wandert Nahes schnell über einen langsamen Hintergrund, bleibt seine äußere Kante halb hart. Durchsichtiges verwischt wie das, was dahinter liegt.
+
+## Farbtabelle
+
+Stand 2026-12-28.
+
+- **Angabe:** `Lut::from_cube(text)` liest den Text einer `.cube`-Datei (3D, 2 bis 64 Stufen, `DOMAIN_MIN`/`DOMAIN_MAX`), `Renderer3d::set_lut(Some(&lut))` legt sie über jedes Bild, `None` nimmt sie weg. Die Farbstimmung lässt sich so in jedem Bildprogramm an einem Bildschirmfoto machen. Fehler tragen den Code `knorke.render3d.lut.invalid` und nennen die Zeile. Unbekannte Schlüsselwörter sind Fehler, auch `LUT_3D_INPUT_RANGE` mancher Programme.
+- **Verfahren** (`scene3d_lut.hlsli`): am Ende der Linse, in sRGB-Werten, zwischen den Stufen aus vier Ecken gemischt (Tetraeder). Grau wird so nur aus Grau gemischt. Licht über dem Bereich der Tabelle behält seinen Überschuss.
+- **Test** (`a_colour_table_changes_what_it_says_and_nothing_else`, Vulkan und D3D12): Tabellen mit 2, 17 und 33 Stufen, die nichts ändern, lassen eine Wand aus 40 960 Farben mit fast allen Rotwerten bitgleich. Vertauscht eine Tabelle Rot und Blau, stimmt jedes Pixel genau. Die Tiefenansicht bleibt unberührt. Das Lesen prüft `a_cube_file_is_read_and_a_broken_one_names_its_line`.
+- **Grenzen:** Das Setzen schreibt die ganze Tabelle neu (64 Stufen: 4 MB), ein weicher Übergang zwischen zwei Tabellen ist also Sache des Hosts. Bilder der Sonde nehmen die Tabelle nicht an.

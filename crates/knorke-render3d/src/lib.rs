@@ -34,6 +34,7 @@ mod inspect;
 #[cfg_attr(not(feature = "gpu"), allow(dead_code, reason = "for the renderer"))]
 mod light;
 mod look;
+mod lut;
 mod material;
 mod pool;
 #[cfg(feature = "gpu")]
@@ -59,6 +60,7 @@ pub use look::{
     lens_uniform, look_uniform, mist_uniform, motion_uniform, occlusion_uniform, palette_table,
     pixel_uniform,
 };
+pub use lut::{Lut, RENDER3D_LUT};
 pub use material::{Material, materials};
 pub use pool::{TexInfo, TexelPool};
 #[cfg(all(feature = "gpu", feature = "virtual-geometry"))]

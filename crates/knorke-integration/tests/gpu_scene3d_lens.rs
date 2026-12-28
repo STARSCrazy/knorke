@@ -14,7 +14,9 @@ use knorke_math::srgb_to_linear;
 use knorke_render::camera::View;
 use knorke_render::texture::Texture;
 use knorke_render::{Camera, DrawItem, DrawList, Mesh, MeshDraw, Palette, Scene3d, Vec3, Vertex};
-use knorke_render3d::{Exposure, Film, Flare, Focus, Frame3d, Options3d, Outlines, Renderer3d};
+use knorke_render3d::{
+    Exposure, Film, Flare, Focus, Frame3d, Inspect, Lut, Options3d, Outlines, Renderer3d,
+};
 
 use common::render3d::{draw, hdr_target};
 
@@ -687,5 +689,83 @@ fn a_moving_camera_blurs_and_a_standing_or_jumping_one_does_not() {
             ..Options3d::default()
         };
         look(gpu, packs, "motion_turn", options, |r, shot| shot(r, 0.08));
+    });
+}
+
+/// The text of a `.cube` file with `side` steps up to `most` that holds `of` each colour.
+fn cube(side: usize, most: f32, of: impl Fn([f32; 3]) -> [f32; 3]) -> String {
+    let mut text = format!("LUT_3D_SIZE {side}\nDOMAIN_MAX {most} {most} {most}\n");
+    for k in 0..side * side * side {
+        let at = |i: usize| most * (i % side) as f32 / (side - 1) as f32;
+        let [r, g, b] = of([at(k), at(k / side), at(k / side / side)]);
+        text += &format!("{r} {g} {b}\n");
+    }
+    text
+}
+
+#[test]
+fn a_colour_table_changes_what_it_says_and_nothing_else() {
+    on_each_backend(|gpu, packs| {
+        let target = hdr_target(gpu, W, H);
+        // a wall of colours, every value of each channel among them
+        let (mut wall, mut list) = scene(&[(&[0], 9.0, 0.0, 9.0)]);
+        let texels: Vec<u8> = (0..256 * 160u32)
+            .flat_map(|k| {
+                let mixed = k.wrapping_mul(2_654_435_761).to_le_bytes();
+                [k as u8, mixed[2], mixed[3], 255]
+            })
+            .collect();
+        let colours = Texture::from_rgba(256, 160, &texels).unwrap();
+        let colours = wall.textures.add(colours);
+        let side = |x: f32, y: f32| Vertex {
+            x: x * 0.92,
+            y: y * 0.575,
+            z: -1.0,
+            u: 0.5 + 0.5 * x,
+            v: 0.5 - 0.5 * y,
+        };
+        let [a, b, c, d] = [(-1., 1.), (1., 1.), (1., -1.), (-1., -1.)].map(|(x, y)| side(x, y));
+        let mesh = wall.meshes.insert(Mesh::new(&[a, b, c, a, c, d]));
+        list.push(DrawItem::Mesh(mesh, MeshDraw::new(colours, 1.0, false)));
+        let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+        let mut shot = |text: Option<String>, inspect| {
+            let lut = text.map(|t| Lut::from_cube(&t).unwrap());
+            r.set_lut(lut.as_ref()).unwrap();
+            let options = Options3d {
+                inspect,
+                ..Options3d::default()
+            };
+            draw(gpu, &mut r, &frame(&wall, &list, 0.0, options), &target)
+        };
+        let plain = shot(None, None);
+        let red: std::collections::BTreeSet<u8> = plain.iter().step_by(4).copied().collect();
+        assert!(red.len() > 250, "{} shades of red", red.len());
+        for (side, most) in [(2, 1.0), (33, 1.0), (17, 2.0)] {
+            let same = shot(Some(cube(side, most, |c| c)), None);
+            assert!(same == plain, "a table that changes nothing, {side} {most}");
+        }
+        let swapped = shot(Some(cube(5, 1.0, |[r, g, b]| [b, g, r])), None);
+        for (a, b) in plain.chunks(4).zip(swapped.chunks(4)) {
+            assert_eq!([a[2], a[1], a[0]], b[..3]);
+        }
+        let depth = shot(None, Some(Inspect::Depth));
+        let table = Some(cube(2, 1.0, |_| [0.0; 3]));
+        assert!(
+            shot(table, Some(Inspect::Depth)) == depth,
+            "a view of depth keeps its values"
+        );
+        // dusk: cold shadows, warm lights
+        let dusk = cube(16, 1.0, |[r, g, b]| {
+            let light = 0.3 * r + 0.6 * g + 0.1 * b;
+            let curve = |v: f32| v * v * (3.0 - 2.0 * v);
+            [
+                curve(r) * (0.7 + 0.45 * light),
+                curve(g) * 0.95,
+                0.12 * (1.0 - light) + b * 0.8,
+            ]
+        });
+        look(gpu, packs, "lut", Options3d::default(), |r, _| {
+            r.set_lut(Some(&Lut::from_cube(&dusk).unwrap())).unwrap();
+        });
     });
 }

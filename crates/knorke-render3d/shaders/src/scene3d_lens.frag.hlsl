@@ -1,8 +1,10 @@
 // The lens (`Exposure` and `Focus` of look.rs), last pass: the finished picture, blurred where it lies behind what
 // is in focus and covered by the blurred front of scene3d_near.frag, its colours apart towards the corners (`Film`), and
 // the flare of scene3d_flare_glass.frag over it; times the factor scene3d_meter.frag found; then the dark corners and
-// the grain of `Film`.
+// the grain of `Film`, and what the colour table makes of it.
+#define SCENE3D_LUT t5
 #include "scene3d_lens.hlsli"
+#include "scene3d_lut.hlsli"
 
 Texture2D<float4> Met : register(t2, space2);
 SamplerState MetPoint : register(s2, space2);
@@ -113,6 +115,9 @@ float4 main(float4 position : SV_Position) : SV_Target0
         float grain = float(((h >> 22) ^ h) & 0xffffffu) / 16777216.0 - 0.5;
         float3 seen = max(sqrt(max(c, 0.0)) + Meter.w * grain, 0.0);
         c = seen * seen;
+    }
+    if (On.y != 0.0) {
+        c = Graded(c);
     }
     return float4(c, 1.0);
 }

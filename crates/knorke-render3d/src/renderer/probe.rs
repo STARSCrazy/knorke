@@ -162,7 +162,7 @@ impl<'d> Renderer3d<'d> {
     /// the larger, the sharper a smooth surface mirrors). From then on `Options3d::probe`
     /// lights the surfaces by them, until the next call replaces them.
     ///
-    /// The pictures are drawn with the frame's options, but without probe, colour grade,
+    /// The pictures are drawn with the frame's options, but without probe, colour grade and table,
     /// palette, outlines and ambient occlusion: the frame that mirrors them applies those itself. Leave out of the
     /// list what moves, a mirror image does not follow it. Billboards and backdrop layers are
     /// drawn for each view apart and may break where two pictures meet; a sky gradient does not.
@@ -286,8 +286,8 @@ impl<'d> Renderer3d<'d> {
             ..o.bare()
         };
         let target = target.texture_ref();
-        // what the frames mirror outlasts the pictures
-        let mirror = self.mirror.take();
+        // what the frames mirror outlasts the pictures, and their colour table is not for them
+        let (mirror, lut) = (self.mirror.take(), self.lut.take());
         let drawn = (0..FACES.len()).try_for_each(|face| {
             let shot = Frame3d {
                 view: face_view(frame.view.eye, frame.view.near, face, size),
@@ -300,7 +300,7 @@ impl<'d> Renderer3d<'d> {
             cmd.copy_pass()?
                 .copy_texture_region(target, [0, 0], strip, at, [size, size], anew)
         });
-        self.mirror = mirror;
+        (self.mirror, self.lut) = (mirror, lut);
         drawn
     }
 }
