@@ -33,6 +33,11 @@ Auftrag Manuel, 2026-12-28: ein freies Projekt von Epic in Knorke zeigen und dan
   - *Was ging:* Fehler gegen den Path Tracer im geschlossenen Raum 2,6 % statt 53 %, im Hof 1,1 % statt 5,6 %. Im Tempel war das Tageslicht im geschlossenen Gang weg.
   - *Was nicht ging:* ein Gang mit Knick lag 29 % daneben (Ziel 15 %), die Halle blieb zu dunkel, die Statue in Bild 1 wurde zu hell. Es kostete im Tempel grob 31 bis 109 ms je Bild statt 24 bis 40 (RX 6700 XT, 1200×643, Rechner nebenher belegt).
   - *Beim nächsten Versuch zuerst:* die Kosten der Spiegelstrahlen je Pixel messen. Sie sind vermutlich der größte Posten.
+- **Was die Bilder vom 2026-12-28 noch zeigen** (alles eingeschaltet, 27 bis 30 ms je Bild bei 1200×643, RX 6700 XT, ohne den ersten Ort, der die Programme baut):
+  - Bild 1: Die Statue ist hell silbern statt fast schwarz. Ursache unbekannt.
+  - Bild 2: Die Halle ist viel zu dunkel, es fehlt mehrfach zurückgeworfenes Licht.
+  - Bild 3: Tageslicht sickert durch die Wand, und in der Mitte steht ein dunkler Streifen zwischen zwei Lichtorten.
+  - Bild 4: Himmel und Unterseiten sind zu dunkel, die Bäume zu wenig grün.
 - **Schattenkarten der Lampen behalten,** solange sich nichts bewegt, wie es `shadow_levels` für die Sonne tut. Ein Entwurf (Commit `72f156ff`) war geschrieben, aber nie getestet, und ist nicht übernommen.
 - **Schärfe in Bewegung** bei `temporal`: Das Bild ist im Gehen weicher als im Stehen. Stärker nachzuschärfen (`SHARPEN_BY` in `temporal.rs`) ist nicht versucht.
 - **`as_photo` auf mehreren Threads** im Beispiel `sun_temple`: Der Aufbau der Szene dauert mit einem Kern über eine Minute.
