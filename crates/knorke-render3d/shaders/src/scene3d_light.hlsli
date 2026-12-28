@@ -25,7 +25,7 @@ cbuffer Light : register(b1, space3)
     float4 LightProj;    // cx, cy, focal, near (pixels)
     float4 Ambient;      // linear rgb; w: 1 = lighting on
     float4 SunDir;       // normalized direction the light travels; w: 1 = sun
-    float4 SunColor;     // colour times strength; w: SunMaskV
+    float4 SunColor;     // colour times strength; w: mask and light channels (MaskOf, Lit)
     uint4 Counts;        // point lights, light levels, point light soft width (float bits), first surface entry
                          // of the texture table (0 = every texture is matte)
     float4 ShadowOrigin; // sun shadow box (shadow.rs SunRows): origin xyz, half size
@@ -53,9 +53,9 @@ cbuffer Light : register(b1, space3)
     float4 PlaceStep;     // 1 / distance of two neighbours
     float4 PlaceCount;    // how many each way; w: how much they count beside the one place
     float4 SunMaskU;      // the sun's mask (SunLight): u of its texture is the sum of x, y and z times these and w
-    float4 SunMaskV;      // v; the id of the texture + 1 lies in the bits of SunColor.w, 0 = no mask
-    float4 Extras[MAX_LIGHTS]; // per light its mask (MaskShare): texture id + 1 (bits; 0 = none), how much wider its
-                               // shadow map is than the slide (0 = a profile)
+    float4 SunMaskV;      // v
+    float4 Extras[MAX_LIGHTS]; // per light its mask and light channels (MaskOf, Lit), how much wider its shadow map is
+                               // than the slide of its mask (0 = a profile)
     float4 Panels[2 * MAX_LIGHTS]; // per light with a panel: its middle to its right side and w = 1, its middle to its
                                    // upper side (knorke_scene3d::light::Panel::sides)
 };
@@ -465,11 +465,23 @@ float ConeFactor(Lamp lamp, float3 to, float d)
     return f;
 }
 
+// The texture id + 1 of a light's mask, 0 = none; `bits` also holds the light channels that it does not light.
+uint MaskOf(float bits)
+{
+    return asuint(bits) & kTexture;
+}
+
+// Whether a draw is lit by the light with `bits`: they share a light channel. `texture` as the draw passed it on.
+bool Lit(uint texture, float bits)
+{
+    return (((texture | asuint(bits)) >> 23) & 255u) != 255u;
+}
+
 // The share of each colour that the lamp's mask (knorke_scene3d::light::LightMask) lets through towards the point that
 // `to` leads from.
 float3 MaskShare(Lamp lamp, float3 to)
 {
-    uint id = asuint(lamp.extra.x);
+    uint id = MaskOf(lamp.extra.x);
     if (id == 0u) {
         return 1.0;
     }
@@ -560,13 +572,13 @@ float3 PanelPoint(Lamp lamp, float3 to, float3 r)
 float3 SunShare(float3 pos)
 {
     float2 uv = float2(Dot3(pos, SunMaskU.xyz) + SunMaskU.w, Dot3(pos, SunMaskV.xyz) + SunMaskV.w);
-    return SmoothSample(TextureInfo(asuint(SunColor.w) - 1u), uv, true, 0.0).rgb;
+    return SmoothSample(TextureInfo(MaskOf(SunColor.w) - 1u), uv, true, 0.0).rgb;
 }
 
 // The sun's colour at `pos`.
 float3 SunLight(float3 pos)
 {
-    return asuint(SunColor.w) == 0u ? SunColor.rgb : SunColor.rgb * SunShare(pos);
+    return MaskOf(SunColor.w) == 0u ? SunColor.rgb : SunColor.rgb * SunShare(pos);
 }
 
 // knorke_scene3d::light::step_light: levels steps by the strongest channel, keeping the hue.
@@ -1068,7 +1080,7 @@ void AddLamp(Lamp lamp, uint k, float4 position, float3 pos, float3 n, float3 v,
         return;
     }
     float3 color = lamp.color.rgb;
-    if (asuint(lamp.extra.x) != 0u) {
+    if (MaskOf(lamp.extra.x) != 0u) {
         color *= MaskShare(lamp, to);
     }
     precise float ndl = normal.w != 0.0 ? 1.0 : Dot3(n, to) / d;
@@ -1126,8 +1138,9 @@ void AddLamp(Lamp lamp, uint k, float4 position, float3 pos, float3 n, float3 v,
 
 // The light factor of a lit surface pixel (SV_Position `position`), with its front normal (xyz, w = 1 billboard), a
 // billboard's axis and the draw light. With rough > 0 `spec` takes the mirrored light of a surface with reflectance
-// f0 (stepped and clamped like the factor, to add to the colour); else 0.
-float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, float3 f0, float rough, out float3 spec)
+// f0 (stepped and clamped like the factor, to add to the colour); else 0. `texture` as the draw passed it on.
+float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, float3 f0, float rough, uint texture,
+                    out float3 spec)
 {
     // the world position as the CPU's world_pos: the ray through the pixel centre (position.xy) to the view depth,
     // which is near / depth (reverse-Z)
@@ -1218,7 +1231,7 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
         }
 #endif
     }
-    if (SunDir.w != 0.0) {
+    if (SunDir.w != 0.0 && Lit(texture, SunColor.w)) {
 #ifdef SCENE3D_SMOOTH
         AddLight(SunLight(pos), RoundSunShadow(pos), n, v, -SunDir.xyz, f0, rough, l, s);
 #else
@@ -1234,7 +1247,7 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
 #endif
     }
     for (uint k = 0u; k < Counts.x; k++) {
-        if (Reaches(Points[2u * k], pos)) {
+        if (Reaches(Points[2u * k], pos) && Lit(texture, Extras[k].x)) {
             AddLamp(LampAt(k), k, position, pos, n, v, normal, axis, f0, rough, l, s);
         }
     }
@@ -1251,9 +1264,9 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
 
 // shade.rs surface_h: the colour of a surface pixel of linear colour `base` under the frame's light and fog (C5).
 // Unlit, the light levels step light times fog together, and the fog colour fills what the distance took away.
-// Lit, a texture (`id`) with a surface (C7) keeps base * (1 - metallic) for the diffuse light and adds what it
+// Lit, a `texture` (as the draw passed it on) with a surface (C7) keeps base * (1 - metallic) for the diffuse light and adds what it
 // mirrors; billboards stay matte (they face every light, so they have no highlight).
-float3 SurfaceColor(float3 base, float4 position, float4 normal, float2 axis, float light, uint id)
+float3 SurfaceColor(float3 base, float4 position, float4 normal, float2 axis, float light, uint texture)
 {
     float z = ViewDepth(position);
     bool fogOn = FogColor.w != 0.0;
@@ -1280,7 +1293,7 @@ float3 SurfaceColor(float3 base, float4 position, float4 normal, float2 axis, fl
         precise float3 c = base * lf + FogColor.rgb * fade;
         return c;
     }
-    float2 surface = normal.w != 0.0 ? float2(0.0, 0.0) : SurfaceOf(id);
+    float2 surface = normal.w != 0.0 ? float2(0.0, 0.0) : SurfaceOf(texture & kTexture);
     float3 f0 = lerp(float3(0.04, 0.04, 0.04), base, surface.y);
 #ifdef SCENE3D_SMOOTH
     if (Finish == kCloth) {
@@ -1300,7 +1313,7 @@ float3 SurfaceColor(float3 base, float4 position, float4 normal, float2 axis, fl
     surface.x = lerp(surface.x, 0.16, Slimy);
 #endif
     float3 spec;
-    float3 l = SurfaceLight(position, normal, axis, light, f0, surface.x, spec);
+    float3 l = SurfaceLight(position, normal, axis, light, f0, surface.x, texture, spec);
     float f = fogOn ? FogBlend(z) : 1.0;
     if (surface.x > 0.0) {
         float3 m = base * (1.0 - surface.y) * l + spec;

@@ -44,7 +44,7 @@ OpaqueOut main(SurfaceOut i)
 {
 #endif
     bool repeat = (i.texture & 0x80000000u) != 0u;
-    uint4 info = TextureInfo(i.texture & 0x7fffffffu);
+    uint4 info = TextureInfo(i.texture & kTexture);
     uint whole = info.y;
     uint4 base_info = info;
     float foot = Footprint(info, i.uv, i.position, i.near);
@@ -60,7 +60,7 @@ OpaqueOut main(SurfaceOut i)
     Strand = (ay * ux.x - ax * uy.x) * (ux.x * uy.y - uy.x * ux.y < 0.0 ? -1.0 : 1.0);
     Round = i.normal.xyz;
     Fine = i.axis.x;
-    Finish = FinishOf(i.texture & 0x7fffffffu);
+    Finish = FinishOf(i.texture & kTexture);
     Shine = Round;
     Eye eye = (Eye)0;
     if (Finish == kEye) {
@@ -82,7 +82,7 @@ OpaqueOut main(SurfaceOut i)
     }
     float4 normal = i.normal;
     float3 base;
-    if (TextureSmooth(i.texture & 0x7fffffffu)) {
+    if (TextureSmooth(i.texture & kTexture)) {
         float4 c = SmoothSample(base_info, i.uv, repeat, Lod.x != 0.0 ? foot + Lod.y : 0.0);
         // soft: of each 2 x 2 pixels as many as the texel covers, without the haze around the strands
         static const float kCut[4] = { 0.35, 0.55, 0.65, 0.45 };
@@ -99,7 +99,7 @@ OpaqueOut main(SurfaceOut i)
         }
         base = c.rgb;
 #ifdef SCENE3D_SMOOTH
-        uint relief = ReliefOf(i.texture & 0x7fffffffu);
+        uint relief = ReliefOf(i.texture & kTexture);
         if (relief != 0u) {
             uint4 map = TextureInfo(relief & 0xffffu);
             float often = float(relief >> 16);
@@ -193,5 +193,5 @@ OpaqueOut main(SurfaceOut i)
     if (LookOn.w == kInspectLight) {
         base = 1.0;
     }
-    return Opaque(SurfaceColor(base, i.position, normal, i.axis, i.light, i.texture & 0x7fffffffu), i.normal.xyz, i.position);
+    return Opaque(SurfaceColor(base, i.position, normal, i.axis, i.light, i.texture), i.normal.xyz, i.position);
 }

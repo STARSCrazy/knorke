@@ -50,6 +50,10 @@ uint4 TextureInfo(uint id)
     return info;
 }
 
+// The texture id in what a draw passes on; above it in 8 bits the light channels it is not lit by (Lit in
+// scene3d_light.hlsli) and in the highest whether the texture repeats.
+static const uint kTexture = 0x7fffffu;
+
 // A photo or painting (pool.rs SMOOTH): SmoothSample in place of Sample.
 bool TextureSmooth(uint id)
 {

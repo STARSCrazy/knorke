@@ -58,3 +58,17 @@ Unreal: Rect Light.
   gespiegelten Stelle, so breit und mit 0,89 statt 0,90 so hell, wie sie ist.
 - **Grenzen:** Der Schatten hat harte Kanten wie bei einem Punkt. Was die Scheibe selbst darstellt, muss hinter dem Licht liegen, sonst wirft
   es Schatten. Partikel und Dunst rechnen mit dem Raumwinkel statt der genauen Form. Ein Dia passt nicht davor.
+
+## Lichtkanäle
+
+Unreal: Lighting Channels.
+
+- **Problem:** Ein Fülllicht für die Figur hellte auch den Boden auf.
+- **Angabe:** `channels: u8` an `PointLight`, `Sun` und `MeshDraw`, vorgegeben sind alle Bits. Ein Licht wirkt nur auf Netze, mit denen es
+  ein Bit gemeinsam hat.
+- **Verfahren:** Die fehlenden Kanäle stehen in freien Bits über der Textur-Id, beim Licht über der Id seiner Maske. Voreingestellt sind sie
+  0, die Zeichendaten ändern sich also nicht.
+- **Test:** drei Bodenstreifen auf verschiedenen Kanälen unter Sonne und zwei Lampen, flach, rund und durchscheinend. Jeder Streifen
+  ist bitgleich zu dem Bild, in dem nur seine Lichter an sind. Ein Brett auf einem fremden Kanal wirft weiter Schatten.
+- **Grenzen:** Raster und Sprites haben immer alle Kanäle. Partikel, Dunst und Meer beachten sie nicht. Umgebungslicht und Sonde wirken auf
+  alles.

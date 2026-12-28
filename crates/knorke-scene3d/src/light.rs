@@ -30,6 +30,9 @@ pub struct Sun {
     pub shadows: bool,
     /// What lies before it, such as clouds; `None` = clear. Only the GPU renderer knows it, for surfaces and mist.
     pub mask: Option<SunMask>,
+    /// Lights only the draws it shares a bit with ([`MeshDraw::channels`](crate::mesh::MeshDraw::channels)); all bits
+    /// set = every draw. Only the GPU renderer knows it; what is not lit still casts its shadow.
+    pub channels: u8,
 }
 
 impl Default for Sun {
@@ -41,6 +44,7 @@ impl Default for Sun {
             strength: 1.0,
             shadows: false,
             mask: None,
+            channels: u8::MAX,
         }
     }
 }
@@ -105,6 +109,8 @@ pub struct PointLight {
     pub mask: Option<LightMask>,
     /// Shines from a rectangle around `pos` instead of from a point; `None` = a point. Only the GPU renderer knows it.
     pub panel: Option<Panel>,
+    /// As [`Sun::channels`].
+    pub channels: u8,
 }
 
 impl Default for PointLight {
@@ -121,6 +127,7 @@ impl Default for PointLight {
             cone: None,
             mask: None,
             panel: None,
+            channels: u8::MAX,
         }
     }
 }

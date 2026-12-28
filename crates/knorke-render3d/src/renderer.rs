@@ -89,7 +89,7 @@ pub use skin::RENDER3D_POSE;
 use crate::backdrop::{BackLayer, back_layers};
 use crate::grid_chunks::{CHUNK, GridChunks, GridQuad, NO_CAST, build_shadow, grid_quad};
 use crate::inspect::{Inspect, Map};
-use crate::light::{FrameLight, LightUniform, NEAR_BOXES, NO_LIGHT};
+use crate::light::{FrameLight, LightUniform, NEAR_BOXES, NO_LIGHT, unlit};
 use crate::look::{
     AmbientOcclusion, Exposure, Film, Focus, Fog, LensUniform, LookUniform, Mist, MistUniform,
     OcclusionUniform, Outlines, PixelUniform, look_uniform, palette_table, pixel_uniform,
@@ -1702,6 +1702,7 @@ impl<'d> Renderer3d<'d> {
                     let [du, dv] = off.unwrap_or([0.0, 0.0]);
                     let vertices = body.vertices().len() as u32;
                     let params = [du, dv, d.light, f32::from_bits(tex as u32)];
+                    let texture = unlit(d.channels, tex as u32);
                     let Some(add) = blend_mode(d.blend) else {
                         #[cfg(feature = "virtual-geometry")]
                         if let Some(stream) = self.streams.get_mut(handle)
@@ -1733,7 +1734,7 @@ impl<'d> Renderer3d<'d> {
                                 du,
                                 dv,
                                 d.light,
-                                params[3],
+                                texture,
                                 wet.0,
                                 wet.1,
                                 under[0],
@@ -1777,7 +1778,7 @@ impl<'d> Renderer3d<'d> {
                                 self.write_hair(handle, cards, h, hairs, (&frame.view, finest))?;
                             if let Some((vertices, cast)) = planned {
                                 let per = f32::from_bits(hairs.per() as u32);
-                                let texture = f32::from_bits(h.texture as u32);
+                                let texture = unlit(d.channels, h.texture as u32);
                                 self.hair_draws.push(Draw::Hairs {
                                     mesh: handle,
                                     vertices,
@@ -1835,7 +1836,7 @@ impl<'d> Renderer3d<'d> {
                     let what = GlassKind::Mesh {
                         mesh: handle,
                         vertices,
-                        params,
+                        params: [du, dv, d.light, texture],
                         cull: d.cull,
                         alpha: d.alpha,
                         add,

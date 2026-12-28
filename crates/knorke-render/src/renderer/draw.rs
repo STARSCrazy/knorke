@@ -333,6 +333,7 @@ impl RendererCore {
             wet: _,
             face: _,
             hairs: _,
+            channels: _,
         } = *d;
         if !self.frame_open {
             return;

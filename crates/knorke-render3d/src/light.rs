@@ -59,8 +59,8 @@ pub(crate) const NEAR_BOXES: usize = HEAD - NEAR;
 /// frame's picture in its pixels (eye, 1 = there is one), (right, width), (up, height), forward and
 /// projection; then the places of the probe's light (first, its entry in the table), 1 / (their
 /// distance) and (how many each way, how much they count, 0..1); then the sun's mask
-/// (`SunMask::rows`; its texture's id + 1 lies in the bits of the sun colour's w); then per point light its
-/// mask (texture id + 1 as bits, `ConeShape::slide_scale` or 0 = a profile); then per point light its panel
+/// (`SunMask::rows`; its texture's id + 1 lies in the bits of the sun colour's w, with its light channels,
+/// [`unlit`]); then per point light its mask (the same, `ConeShape::slide_scale` or 0 = a profile); then per point light its panel
 /// (`Panel::sides`; w = 1 there is one).
 pub type LightUniform = [[f32; 4]; ROWS];
 
@@ -142,6 +142,11 @@ impl Places {
     }
 }
 
+/// The light `channels` that something does not have, in the bits above a texture id: 0 for all of them.
+pub(crate) fn unlit(channels: u8, texture: u32) -> f32 {
+    f32::from_bits(texture | u32::from(!channels) << 23)
+}
+
 /// The table before the first frame.
 pub(crate) const NO_LIGHT: LightUniform = [[0.0; 4]; ROWS];
 
@@ -182,7 +187,7 @@ impl FrameLight {
                 let d = sun.dir.normalized();
                 let c = color_scaled(sun.color, sun.strength);
                 uniform[6] = [d.x, d.y, d.z, 1.0];
-                uniform[7] = [c[0], c[1], c[2], 0.0];
+                uniform[7] = [c[0], c[1], c[2], unlit(sun.channels, 0)];
                 let f = d.normalized();
                 uniform[13] = [f.x, f.y, f.z, 0.0];
             }
@@ -200,6 +205,7 @@ impl FrameLight {
                         uniform[CONES + 3 * k + 1] = row(s.right, s.offset);
                         uniform[CONES + 3 * k + 2] = row(s.up, 0.0);
                     }
+                    uniform[EXTRAS + k][0] = unlit(l.channels, 0);
                     if let Some([wide, high]) = l.panel.and_then(|p| p.sides()) {
                         uniform[PANELS + 2 * k] = [wide.x, wide.y, wide.z, 1.0];
                         uniform[PANELS + 2 * k + 1] = [high.x, high.y, high.z, 0.0];
@@ -292,14 +298,14 @@ impl FrameLight {
     pub fn set_masks(&mut self, lights: &Lights, textures: &Textures, time: f64) {
         let entry = |texture: i32| {
             let (id, _) = textures.resolve(texture, time);
-            textures.get(id).map(|_| f32::from_bits(id as u32 + 1))
+            textures.get(id).map(|_| id as u32 + 1)
         };
         if let Some((sun, mask)) = lights.sun.and_then(|s| Some((s, s.mask?)))
             && let Some(id) = entry(mask.texture).filter(|_| self.on && mask.size > 0.0)
         {
             let rows = mask.rows(sun.dir.normalized(), time);
             self.uniform[SUN_MASK..EXTRAS].copy_from_slice(&rows);
-            self.uniform[7][3] = id;
+            self.uniform[7][3] = unlit(sun.channels, id);
         }
         let extras = self.uniform[EXTRAS..PANELS].iter_mut();
         for (row, (id, _)) in extras.zip(&self.picked[..self.count]) {
@@ -310,7 +316,7 @@ impl FrameLight {
                 _ => continue,
             };
             if let Some(id) = entry(texture) {
-                [row[0], row[1]] = [id, scale];
+                [row[0], row[1]] = [unlit(l.channels, id), scale];
             }
         }
     }

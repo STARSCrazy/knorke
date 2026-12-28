@@ -1,5 +1,6 @@
 //! More and better light of the GPU 3D renderer (docs/3d/unreal/light.md): the sun's shadow in several boxes, masks
-//! before sun and lamps, panels.
+//! before sun and lamps, panels, light
+//! channels.
 //!
 //! Needs a GPU device and the packs of `cargo xtask shaders`; skips without them (a failure with
 //! `KNORKE_REQUIRE_GPU=1`). `KNORKE_LOOK=1` writes pictures into `target/look`.
@@ -12,7 +13,9 @@ use knorke_gpu::{Gpu, ShaderPacks};
 use knorke_math::{Srgba8, Vec3Ext};
 use knorke_render::camera::View;
 use knorke_render::texture::Texture;
-use knorke_render::{Camera, DrawItem, DrawList, Mesh, MeshDraw, Scene3d, Vec3, Vertex};
+use knorke_render::{
+    BLEND_ALPHA, BLEND_NONE, Camera, DrawItem, DrawList, Mesh, MeshDraw, Scene3d, Vec3, Vertex,
+};
 use knorke_render3d::{Frame3d, Mist, Options3d, Renderer3d};
 use knorke_scene3d::IesProfile;
 use knorke_scene3d::light::{Cone, LightMask, Panel, PointLight, Sun, SunMask};
@@ -35,6 +38,8 @@ struct Stage<'d> {
     scene: Scene3d,
     list: DrawList,
     white: i32,
+    /// How the next quads are drawn.
+    how: MeshDraw,
     time: f64,
 }
 
@@ -49,6 +54,7 @@ impl<'d> Stage<'d> {
             scene,
             list: DrawList::new(),
             white,
+            how: MeshDraw::new(white, 1.0, false),
             time: 0.0,
         }
     }
@@ -66,8 +72,7 @@ impl<'d> Stage<'d> {
             mesh = mesh.with_vertex_normals(vec![v(0.0, 1.0, 0.0); 6]);
         }
         let mesh = self.scene.meshes.insert(mesh);
-        let how = MeshDraw::new(self.white, 1.0, false);
-        self.list.push(DrawItem::Mesh(mesh, how));
+        self.list.push(DrawItem::Mesh(mesh, self.how));
     }
 
     /// The linear picture as the renderer left it.
@@ -629,5 +634,100 @@ fn a_panel_lights_as_its_area_does_and_shines_to_one_side() {
         println!("mirrored {inside}, beside {beside}, above {above}");
         assert!(inside > 0.7 && inside < 1.0 && beside < 0.1 && above < 0.1);
         assert!(seen(1.2, 1.2) > 0.6 * inside, "as wide as it is");
+    });
+}
+
+/// Three strips of floor side by side, each on its own light channels: every one is lit as if only its lights were
+/// there, and shadows fall across the channels.
+#[test]
+fn lights_reach_only_the_draws_on_their_channels() {
+    on_each_backend(|gpu, packs| {
+        let camera = above(0.0, 6.0, 0.0);
+        for (round, blend) in [
+            (false, BLEND_NONE),
+            (true, BLEND_NONE),
+            (false, BLEND_ALPHA),
+        ] {
+            let picture = |channels: [u8; 3], sun_on: u8, lamps: [u8; 2], strengths: [f32; 3]| {
+                let mut stage = Stage::new(gpu, &packs);
+                stage.scene.lights.ambient = (Srgba8::WHITE, 0.05);
+                for (k, channels) in channels.into_iter().enumerate() {
+                    stage.how = MeshDraw {
+                        channels,
+                        blend,
+                        ..stage.how
+                    };
+                    let west = -3.0 + 2.0 * k as f32;
+                    stage.quad(
+                        [v(west, 0.0, -2.0), v(2.0, 0.0, 0.0), v(0.0, 0.0, 4.0)],
+                        round,
+                    );
+                }
+                // a board over all three, on a channel of its own
+                stage.how = MeshDraw {
+                    channels: 128,
+                    blend: BLEND_NONE,
+                    ..stage.how
+                };
+                stage.quad(
+                    [v(-3.0, 1.0, 0.6), v(6.0, 0.0, 0.0), v(0.0, 0.0, 0.3)],
+                    round,
+                );
+                stage.scene.lights.sun = Some(Sun {
+                    strength: strengths[0],
+                    channels: sun_on,
+                    ..sun(v(0.2, -1.0, 0.1))
+                });
+                for k in 0..2 {
+                    stage.scene.lights.create(PointLight {
+                        pos: v(k as f32 - 0.5, 2.0, -0.5),
+                        color: [Srgba8::rgb(255, 90, 0), Srgba8::rgb(0, 90, 255)][k],
+                        strength: strengths[1 + k],
+                        radius: 6.0,
+                        shadows: true,
+                        channels: lamps[k],
+                        ..PointLight::default()
+                    });
+                }
+                let picture = stage.shot(&camera, Options3d::default());
+                if strengths == [0.5; 3] {
+                    stage.look(
+                        &format!("channels_{round}_{blend}"),
+                        &camera,
+                        Options3d::default(),
+                    );
+                }
+                picture
+            };
+            let all = [255; 3];
+            // the first strip on channel 1, the second on 2, the last on none; the sun on 1, the lamps on 2 and 1 + 2
+            let got = picture([1, 2, 0], 1, [2, 3], [0.5; 3]);
+            let every = picture(all, 255, [255; 2], [0.5; 3]);
+            // what each strip should be: the same with the other lights out
+            let want = [[0.5, 0.0, 0.5], [0.0, 0.5, 0.5], [0.0; 3]];
+            let want = want.map(|strengths| picture(all, 255, [255; 2], strengths));
+            let (mut other, mut wrong) = (0, [0; 3]);
+            let view = View::new(&camera, W, H, 0.0);
+            for k in 0..W * H {
+                let ray = view.ray(k % W, k / W);
+                let p = view.eye + ray * (-view.eye.y / ray.y);
+                // not where the board stands before the floor
+                if p.x.abs() > 2.95 || p.z.abs() > 1.95 || (0.6..1.2).contains(&p.z) {
+                    continue;
+                }
+                let strip = ((p.x + 3.0) / 2.0) as usize;
+                if ((p.x + 3.0) / 2.0).fract() > 0.98 || ((p.x + 3.0) / 2.0).fract() < 0.02 {
+                    continue;
+                }
+                let at = 8 * k..8 * k + 8;
+                wrong[strip] += usize::from(got[at.clone()] != want[strip][at.clone()]);
+                other += usize::from(got[at.clone()] != every[at]);
+            }
+            println!(
+                "round {round} blend {blend}: {wrong:?} wrong, {other} unlike without channels"
+            );
+            assert_eq!(wrong, [0; 3]);
+            assert!(other > 10_000, "{other}");
+        }
     });
 }
