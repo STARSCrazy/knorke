@@ -129,17 +129,20 @@ impl TexelPool {
     }
 
     /// How many textures there are.
+    #[cfg(feature = "gpu")]
     pub(crate) fn textures(&self) -> usize {
         self.textures
     }
 
     /// Whether any texture has an entry of extras.
+    #[cfg(any(test, feature = "gpu"))]
     pub(crate) fn has_extras(&self) -> bool {
         let surfaces = self.infos.iter().skip(self.surfaces as usize);
         self.surfaces != 0 && surfaces.take(self.textures).any(|i| i[2] & EXTRAS != 0)
     }
 
     /// The entries of texture `id` and its levels, widest first.
+    #[cfg(feature = "gpu")]
     pub(crate) fn chain(&self, id: usize) -> impl Iterator<Item = TexInfo> + '_ {
         let next = |k: u32| self.infos.get(k as usize).copied();
         std::iter::successors(self.infos.get(id).copied(), move |i| {

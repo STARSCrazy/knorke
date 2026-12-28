@@ -211,6 +211,7 @@ pub fn occlusion_uniform(
 /// The same for the passes that light the picture once more: contact shadows that reach `contact`
 /// world units, the ambient occlusion that is on the light around alone, so many `capsules` and
 /// bounced light; `None` while there is none of them.
+#[cfg(feature = "gpu")]
 pub(crate) fn relight_uniform(
     contact: Option<f32>,
     around: Option<&AmbientOcclusion>,
