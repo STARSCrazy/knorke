@@ -696,8 +696,8 @@ fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
             (hidden.iter_mut().zip(under)).for_each(|(h, under)| *h |= under);
             let cloth = Finished {
                 roughness: pattern.roughness,
-                metallic: 0.0,
                 finish: Finish::Cloth,
+                ..Finished::default()
             };
             out.finishes.insert(part.name.clone(), cloth);
             let own = (whole.parts.len(), pattern.slot.to_owned());
@@ -805,8 +805,8 @@ fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
             if !matches!(&*piece.slot, "haare" | "fuesse" | "brille") {
                 let cloth = Finished {
                     roughness: 0.85,
-                    metallic: 0.0,
                     finish: Finish::Cloth,
+                    ..Finished::default()
                 };
                 out.finishes.insert(part.name.clone(), cloth);
             }
@@ -814,8 +814,8 @@ fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
                 paint(&mut part, style);
                 let finish = Finished {
                     roughness: style.roughness,
-                    metallic: 0.0,
                     finish: style.finish,
+                    ..Finished::default()
                 };
                 out.finishes.insert(part.name.clone(), finish);
                 if style.finish == Finish::Glow {
