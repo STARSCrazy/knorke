@@ -115,7 +115,11 @@ impl<'d> Renderer3d<'d> {
                 samplers: &read,
                 storage_textures: &[sun, lamps, surface],
                 storage_buffers: &[probe, capsules],
-                uniforms: &[bytemuck::cast_slice(&uniform[..]), light],
+                uniforms: &[
+                    bytemuck::cast_slice(&uniform[..]),
+                    light,
+                    bytemuck::cast_slice(&self.look[..]),
+                ],
             };
             self.cover(cmd, program, picture, Load::Load, fragment)
         };

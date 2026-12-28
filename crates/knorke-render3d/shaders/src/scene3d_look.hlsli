@@ -59,8 +59,8 @@ float3 Grade(float3 c)
 }
 
 // The targets of an opaque program (C6): the colour and, for the outlines of the look pass and what lights the picture
-// once more, the face normal and the view depth as the CPU's G-buffer holds them (depth 0 = nothing drawn). Passes without outlines have no second
-// target, and its write is dropped.
+// once more, the face normal and the view depth as the CPU's G-buffer holds them (depth 0 = nothing drawn). Passes
+// without either have no second target, and its write is dropped.
 struct OpaqueOut
 {
     float4 color : SV_Target0;
@@ -91,11 +91,18 @@ OpaqueOut Opaque(float3 color, float3 normal, float4 position)
     return o;
 }
 
-// The mark in the second target of a pixel with light of its own, which scene3d_relight.hlsli must not take for what
-// falls on it: a normal two long, which halving gives back to the bit.
+// Marks in the second target for scene3d_relight.hlsli, as the length of the normal, which SurfaceAt of the look
+// pass gives back to the bit. Two long: a pixel with light of its own, not to be taken for what falls on it.
 OpaqueOut Shining(OpaqueOut o)
 {
     o.surface.xyz *= 2.0;
+    return o;
+}
+
+// Half as long: a billboard, which lamps light as if it faced them.
+OpaqueOut Board(OpaqueOut o)
+{
+    o.surface.xyz *= 0.5;
     return o;
 }
 

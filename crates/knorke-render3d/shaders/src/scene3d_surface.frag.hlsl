@@ -198,6 +198,10 @@ OpaqueOut main(SurfaceOut i)
     if (Finish == kGlow && Band > 0.0) {
         o = Shining(o);
     }
+#else
+    if (normal.w != 0.0) {
+        o = Board(o);
+    }
 #endif
     return o;
 }

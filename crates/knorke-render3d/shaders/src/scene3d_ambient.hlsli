@@ -169,8 +169,8 @@ bool OnFace(int2 p, out float3 face, out float4 on[4])
 }
 
 // How much texels of a smaller map count for a pixel by their depth: `there` is the depth buffer's value where the
-// pixel's face (value d) goes on to, z the view depth the texel was taken at. Where every texel missed the pixel's face, as
-// beside a wire, those next to it in depth stand in.
+// pixel's face (value d) goes on to, z the view depth the texel was taken at. Where every texel missed the pixel's
+// face, as beside a wire, those next to it in depth stand in.
 float4 SameFace(float4 z, float4 there, float d)
 {
     float4 off = abs(Proj.w / max(z, Proj.w) - there) / (0.01 * d);
@@ -184,8 +184,8 @@ Texture2D<float4> Shut : register(SCENE3D_SHUT, space2);
 SamplerState ShutPoint : register(SCENE3D_SHUT_POINT, space2);
 
 // The share of the light around that pixel p is shut off from: the mean of the 4 x 4 pixels around it, one of each of
-// the sixteen directions of scene3d_ambient_occlusion.frag and each by its say, leaving out those on another surface. `face` and `on` as from OnFace. At half the
-// size the same with the 4 x 4 texels around.
+// the sixteen directions of scene3d_ambient_occlusion.frag and each by its say, leaving out those on another surface.
+// `face` and `on` as from OnFace. At half the size the same with the 4 x 4 texels around.
 float ShutOff(int2 p, float3 face, float4 on[4])
 {
     float shut = 0.0, say = 0.0;

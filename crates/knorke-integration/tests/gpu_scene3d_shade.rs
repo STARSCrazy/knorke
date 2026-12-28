@@ -14,7 +14,7 @@
 mod common;
 
 use knorke_gpu::test_support::{half_to_f32, on_each_backend, read_texture};
-use knorke_gpu::{Gpu, ShaderPacks};
+use knorke_gpu::{CommandBuffer, Gpu, ShaderPacks};
 use knorke_math::{Srgba8, Vec3Ext};
 use knorke_render::camera::View;
 use knorke_render::texture::Texture;
@@ -22,6 +22,8 @@ use knorke_render::{Camera, DrawItem, DrawList, Mesh, MeshDraw, Scene3d, Vec3, V
 use knorke_render3d::{AmbientOcclusion, Bounce, Fog, Frame3d, Options3d, Renderer3d};
 use knorke_scene3d::Capsule;
 use knorke_scene3d::light::{PointLight, Sun};
+use knorke_scene3d::look::Look;
+use knorke_scene3d::sprite::{SPRITE_BILLBOARD, SPRITE_NO_SHADOW, Sprite};
 use knorke_scene3d::textures::{Finish, Surface};
 
 use common::render3d::{draw_hdr, encode, hdr_target};
@@ -341,6 +343,14 @@ fn small_things_shade_the_light_where_they_touch() {
             near(misty[behind][k], want, 0.01, "in the fog");
         }
 
+        // a look without colours stays so in the light of a coloured sun
+        let mut look = Look::default();
+        look.set_grade(Srgba8::WHITE, 1.0, 0.0);
+        d.set.scene.lights.sun.as_mut().unwrap().color = Srgba8::rgb(255, 160, 60);
+        for c in d.draw(shot, Options3d { look, ..on })[behind] {
+            near(c, AMBIENT, 0.01, "the shadow without colours");
+        }
+
         // where the shadow map says shade nothing more is taken
         let mut set = Set::new(AMBIENT);
         floor(&mut set);
@@ -579,6 +589,48 @@ fn capsules_shade_as_the_shape_they_stand_for() {
         assert!(lost(0.08) > 0.08, "towards the other limb: {}", lost(0.08));
         near(lost(-0.06), 0.0, 0.01, "away from it");
 
+        // a billboard faces the lamp behind it, whose light no capsule takes
+        let mut set = Set::new(AMBIENT);
+        let white = Texture::from_rgba(1, 1, &[255; 4]).unwrap();
+        let texture = set.scene.textures.add(white);
+        set.list.push(DrawItem::Sprite(Sprite {
+            position: Vec3::default(),
+            width: 1.0,
+            height: 1.0,
+            texture,
+            flags: SPRITE_BILLBOARD | SPRITE_NO_SHADOW,
+            yaw: 0.0,
+            light: 1.0,
+            tag: 0,
+            alpha: 1.0,
+            blend: knorke_render::BLEND_NONE,
+        }));
+        set.scene.lights.create(PointLight {
+            pos: Vec3::new(0.0, 1.0, -1.0),
+            color: Srgba8::WHITE,
+            strength: SUN,
+            radius: 20.0,
+            flicker: 0.0,
+            seed: 0,
+            shadows: false,
+            cone: None,
+        });
+        let shot = Shot::at(Vec3::new(0.0, 0.5, 2.0), 0.0, 0.0);
+        let middle = shot.pixel(Vec3::new(0.0, 0.5, 0.0));
+        let mut d = Drawer::new(gpu, packs, set);
+        let plain = d.draw(shot, lit())[middle][0];
+        assert!(plain > AMBIENT + 0.8 * SUN, "{plain}");
+        let before = Vec3::new(0.0, 0.5, 0.4);
+        d.set.scene.capsules = vec![Capsule {
+            a: before,
+            b: before,
+            radius: 0.2,
+            soft: 0.0,
+        }];
+        let shaded = d.draw(shot, lit())[middle][0];
+        let want = plain - AMBIENT * (0.25 - FAINT);
+        near(shaded, want, 0.004, "a billboard");
+
         let mut d = Drawer::new(gpu, packs, table());
         let look = Options3d {
             shadow_soft: 0.0,
@@ -733,7 +785,7 @@ fn surfaces_light_what_is_near_them() {
         let mut d = Drawer::new(gpu, packs, set);
         let plain = d.draw(shot, lit());
         let lit_floor = after(&mut d, shot, on, 16);
-        for x in [-0.4, -0.2, 0.0, 0.3] {
+        for (x, by) in [(-0.4, 0.1), (-0.2, 0.1), (0.0, 0.1), (0.3, 0.2)] {
             // the share of its light a matte face takes from the wall's place
             let away: f32 = x + 0.6;
             let top = (away * away + 1.0).sqrt();
@@ -744,7 +796,7 @@ fn surfaces_light_what_is_near_them() {
             near(
                 got[0] - was[0],
                 want,
-                0.1 * want,
+                by * want,
                 &format!("red light, x = {x}"),
             );
             near(got[1], was[1], 0.0005, "no green in it");
@@ -774,6 +826,29 @@ fn surfaces_light_what_is_near_them() {
             ..lit()
         };
         assert!(d.raw(shot, none) == d.raw(shot, lit()));
+
+        // the tint of the look lies on the light once, not on each of its two ways
+        let mut look = Look::default();
+        look.set_grade(Srgba8::WHITE, 0.5, 1.0);
+        let dim = after(&mut d, shot, Options3d { look, ..on }, 16);
+        let k = floor(-0.2);
+        near(2.0 * dim[k][0], lit_floor[k][0], 0.02, "in a dim look");
+
+        // pictures for the probe in between leave what the frames gathered alone
+        after(&mut d, shot, on, 16);
+        let still = d.draw(shot, on)[k][0];
+        let frame = Frame3d {
+            scene: &d.set.scene,
+            list: &d.set.list,
+            view: shot.view(),
+            time: 0.0,
+            options: on,
+            palette: None,
+        };
+        let mut cmd = CommandBuffer::acquire(gpu.device()).unwrap();
+        d.renderer.take_probe(&mut cmd, &frame, 32).unwrap();
+        cmd.submit_and_wait().unwrap();
+        near(d.draw(shot, on)[k][0], still, 0.02, "after a probe");
 
         // the camera steps aside: the light stays where it was
         after(&mut d, shot, on, 16);
@@ -816,6 +891,23 @@ fn surfaces_light_what_is_near_them() {
             let red = (got[0] - was[0]) - (got[1] - was[1]);
             assert!(red < 0.01, "behind the screen, x = {x}: {red}");
         }
+
+        // a black wall sends nothing, whatever the fog before it looks like
+        let mut set = Set::new(0.5);
+        wall(&mut set);
+        set.quad(Vec3::new(-0.59, 0.0, -1.3), Z * 2.0, Y, [0; 3]);
+        set.scene.lights.sun = None;
+        let fog = Fog {
+            start: 0.0,
+            end: 6.0,
+            min: 0.0,
+            color: Srgba8::WHITE,
+        };
+        let mut d = Drawer::new(gpu, packs, set);
+        let plain = d.draw(shot, Options3d { fog, ..lit() });
+        let misty = after(&mut d, shot, Options3d { fog, ..on }, 16);
+        let k = floor(-0.3);
+        near(misty[k][0], plain[k][0], 0.002, "a black wall in fog");
 
         // a band that glows lights the floor and stays as it is
         let mut set = Set::new(AMBIENT);

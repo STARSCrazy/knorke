@@ -1,7 +1,6 @@
 // What the programs share that light a pixel of the finished opaque picture once more (contact shadows, bounced light,
-// relight): its
-// place in the world out of the depth buffer, the way its face looks as the opaque programs wrote it, and the sun and the
-// frame's lamps on it.
+// relight): its place in the world out of the depth buffer, the way its face looks as the opaque programs wrote it, and
+// the sun and the frame's lamps on it.
 #ifndef KNORKE_SCENE3D_RELIGHT_HLSLI
 #define KNORKE_SCENE3D_RELIGHT_HLSLI
 
@@ -21,6 +20,7 @@ Texture2D<float4> Surface : register(SCENE3D_SURFACE, space2);
 struct Spot
 {
     bool round; // of a mesh with a normal per vertex
+    bool board; // of a billboard, which faces every lamp
     float3 at;
     float3 n;
     float3 pos;
@@ -43,9 +43,12 @@ bool SpotAt(int2 p, out Spot s)
     s = (Spot)0;
     float z = Deep(DepthAt(p));
     float4 surface = Surface.Load(int3(p, 0));
-    if (z <= 0.0 || surface.w == 0.0 || dot(surface.xyz, surface.xyz) > 2.0) {
+    float mark = dot(surface.xyz, surface.xyz);
+    if (z <= 0.0 || surface.w == 0.0 || mark > 2.0) {
         return false;
     }
+    s.board = mark < 0.5;
+    surface.xyz *= s.board ? 2.0 : 1.0;
     s.at = Place(p, z);
     s.pos = LightEye.xyz + ToWorld(s.at);
     s.round = surface.w < 0.0;
@@ -75,7 +78,7 @@ float3 SunLight(float4 position, Spot s)
 float3 LampLight(uint k, Spot s, out float3 to, out float d, out float ndl)
 {
     float share = LampShare(k, s.pos, to, d);
-    ndl = share > 0.0 ? saturate(dot(s.normal, to) / d) : 0.0;
+    ndl = share > 0.0 ? (s.board ? 1.0 : saturate(dot(s.normal, to) / d)) : 0.0;
     return Points[2u * k + 1u].rgb * (share * ndl);
 }
 
@@ -90,8 +93,9 @@ float Strength(float3 light)
 static const float kDeep = 0.5;
 
 // Walks from the spot of pixel p through the frame's depth buffer in the unit direction l, up to `far` away, in so many
-// steps, short ones first; `first` (0..1) is where in its step each sample lies. How much what it meets counts, 0 = it meets nothing:
-// less towards the end of the way and at the picture's edge, beyond which nothing is known. q is the pixel that shows it.
+// steps, short ones first; `first` (0..1) is where in its step each sample lies. How much what it meets counts,
+// 0 = it meets nothing: less towards the end of the way and at the picture's edge, beyond which nothing is known. q is
+// the pixel that shows it.
 float Meet(int2 p, Spot s, float3 l, float far, int steps, float first, out int2 q)
 {
     q = p;

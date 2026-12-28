@@ -1,5 +1,6 @@
-// Corrects the light of the opaque picture: the surface programs do not know its depth, so they miss the contact shadows, the ambient occlusion that is to darken the light around alone, and the
-// capsules, and the light other surfaces send on. The pixel is lit once more as a matte surface, before and after, and the picture is multiplied by what is
+// Corrects the light of the opaque picture: the surface programs do not know its depth, so they miss the contact
+// shadows, the ambient occlusion that is to darken the light around alone, the capsules, and the light other surfaces
+// send on. The pixel is lit once more as a matte surface, before and after, and the picture is multiplied by what is
 // left of its light. Exact on matte surfaces that take the plain Lambert light, close on the others: what a surface
 // mirrors goes with the light it scatters. Under fog a second draw adds the fog's share of the colour back, which the
 // multiplication took with it.
@@ -39,7 +40,11 @@ float3 Sent(int2 p, float3 face)
         float there = face.x + dot(face.yz, way);
         sum += float4(c.rgb, 1.0) * (near.x * near.y * SameFace(c.w, there, face.x).x);
     }
-    return sum.w > 0.0 ? Bounce.x * sum.rgb / sum.w : 0.0;
+    if (sum.w <= 0.0) {
+        return 0.0;
+    }
+    // it comes from the graded picture, and the grade's tint lies on this pixel already
+    return Bounce.x * sum.rgb / sum.w / (LookOn.x != 0u ? max(GradeTint.rgb, 1e-4) : 1.0);
 }
 
 // What pixel p keeps of its light, if so much of the light around and of sun and strongest lamp is left and `sent` comes on
@@ -78,7 +83,11 @@ float3 Kept(int2 p, float d, float around, float2 contact, float3 sent)
         if (strength <= 0.0) {
             continue;
         }
-        e *= PointShadow(k, position, s.pos, s.normal, float4(s.normal, 0.0), 0.0, s.pos + to, far, lean);
+        // a billboard's shadow is that of its axis, which nobody knows here: its lamps count as if nothing stood
+        // before them
+        if (!s.board) {
+            e *= PointShadow(k, position, s.pos, s.normal, float4(s.normal, 0.0), 0.0, s.pos + to, far, lean);
+        }
         before += e;
         after += e;
         if (strength > most) {
@@ -87,9 +96,11 @@ float3 Kept(int2 p, float d, float around, float2 contact, float3 sent)
         }
     }
     after -= lamp * (1.0 - contact.y);
-    before = saturate(StepLight(before, Counts.y));
-    after = saturate(StepLight(after, Counts.y));
-    return select(before > 0.0, after / before, 1.0);
+    // graded as the picture, or coloured light would show in one without colours
+    before = Grade(saturate(StepLight(before, Counts.y)));
+    after = max(Grade(saturate(StepLight(after, Counts.y))), 0.0);
+    // past the largest half float the blend may turn a black channel into NaN
+    return select(before > 0.0, min(after / before, 65504.0), 1.0);
 }
 
 float4 main(float4 position : SV_Position) : SV_Target0

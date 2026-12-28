@@ -89,11 +89,12 @@ uint3 Rounded(float3 s)
 }
 
 // Normal and view depth of pixel q, 0 = nothing; the sign of the depth and the length of the normal are for others
-// (Opaque, Shining).
+// (Opaque, Shining, Board).
 float4 SurfaceAt(int2 q)
 {
     float4 s = Surface.Load(int3(q, 0));
-    return float4(dot(s.xyz, s.xyz) > 2.0 ? 0.5 * s.xyz : s.xyz, abs(s.w));
+    float mark = dot(s.xyz, s.xyz);
+    return float4(s.xyz * (mark > 2.0 ? 0.5 : mark < 0.5 ? 2.0 : 1.0), abs(s.w));
 }
 
 // apply_outlines' test of one neighbour of a pixel at depth z with normal n.

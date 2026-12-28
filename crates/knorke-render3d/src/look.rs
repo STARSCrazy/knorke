@@ -116,9 +116,9 @@ impl Default for Outlines {
 /// `radius`, and loses the share of the light a matte face would take from behind them: a
 /// floor right at a high wall keeps half its light.
 ///
-/// Only the GPU renderer knows it. The shade lies over the finished opaque picture; fog covers it as it covers the surface, and transparent draws
-/// come after it. What the picture does not show casts none: the far side of a thing, and
-/// what lies beyond the picture's edge.
+/// Only the GPU renderer knows it. The shade lies over the finished opaque picture; fog covers
+/// it as it covers the surface, and transparent draws come after it. What the picture does not
+/// show casts none: the far side of a thing, and what lies beyond the picture's edge.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AmbientOcclusion {
     /// How far a surface looks for what stands in its light, in world units. What stands
@@ -180,10 +180,9 @@ impl Default for Bounce {
 /// (`scene3d_ambient.hlsli`), `float4` rows: projection (cx, cy, focal, near, as
 /// `ViewUniform`); radius, strength, target width and height in pixels; the fog's colour as
 /// the picture shows it (linear, graded; w = 1 fog on); fog start, end and the light left at
-/// the end; how far contact shadows reach, how many capsules, how
-/// thick things are in the occlusion (0 = endless), 1 = the second draw under fog. The row
-/// before ends with 1 = the occlusion map has half the size, the last one is the strength of
-/// the bounced light and three unused.
+/// the end, 1 = the occlusion map has half the size; how far contact shadows reach, how many
+/// capsules, how thick things are in the occlusion (0 = endless), 1 = the second draw under fog;
+/// the strength of the bounced light and three unused.
 pub type OcclusionUniform = [[f32; 4]; 6];
 
 /// The uniform of `occlusion` for a frame with the view uniform `view` (its projection and
@@ -205,9 +204,9 @@ pub fn occlusion_uniform(
     Some(uniform)
 }
 
-/// The same for the passes that light the picture once more: contact shadows
-/// that reach `contact` world units, the ambient occlusion that is on the light around alone
-/// so many `capsules` and bounced light; `None` while there is none of them.
+/// The same for the passes that light the picture once more: contact shadows that reach `contact`
+/// world units, the ambient occlusion that is on the light around alone, so many `capsules` and
+/// bounced light; `None` while there is none of them.
 pub(crate) fn relight_uniform(
     contact: Option<f32>,
     around: Option<&AmbientOcclusion>,
