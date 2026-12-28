@@ -433,7 +433,7 @@ uint ReliefOf(uint id)
 }
 
 // The extras of texture `id` (pool.rs): the map of its glow + 1 (0 = itself), the strength of that, the depth of its
-// relief, unused; 0 = none.
+// relief, how much varnish lies on it; 0 = none.
 uint4 ExtrasOf(uint id)
 {
     uint z = Counts.w == 0u ? 0u : STORAGE_LOAD(TexInfo, Infos, Counts.w + id).info.z;
@@ -893,6 +893,45 @@ float4 MirrorAlong(float3 pos, float3 d, float rough, float dither)
 }
 #endif
 
+// What a surface at pos with the normal m mirrors along the way to the eye, unit v with m.v = ndv.
+float3 MirroredLight(float4 position, float3 pos, float3 m, float3 v, float ndv, float rough)
+{
+    float3 r = m * (2.0 * ndv) - v;
+    float3 around = Ambient.rgb;
+    if (ProbeAt.w != 0.0) {
+        around = ProbeAlong(ProbeDir(pos, r), rough);
+    } else if (EnvZenith.w != 0.0) {
+        // a rough surface gathers light from all around the mirrored view direction
+        around = lerp(EnvAlong(r), EnvAround(r), rough);
+    }
+#ifdef SCENE3D_MIRROR
+#ifdef SCENE3D_SMOOTH
+    if (Finish == 0u)
+#endif
+    {
+        float4 seen = MirrorAlong(pos, r, rough, DitherAt(position));
+        around = lerp(around, seen.rgb, seen.a);
+    }
+#endif
+    return around;
+}
+
+// How much varnish lies on the surface (Surface::coat), as SurfaceColor sets it, and what SurfaceLight finds that it
+// mirrors, before the share, and takes from the light below.
+static float Coat = 0.0;
+static float3 Varnish = float3(0.0, 0.0, 0.0);
+static float Veil = 0.0;
+static const float kFilm = 0.1; // its roughness
+
+// Light e from unit direction l in varnish that faces `film`.
+void AddVarnish(float3 e, float3 film, float3 v, float3 l)
+{
+    float g = Dot3(film, l);
+    if (Coat > 0.0 && g > 0.0) {
+        Varnish += e * g * Specular(film, v, l, g, float3(0.04, 0.04, 0.04), kFilm);
+    }
+}
+
 // The light factor of a lit surface pixel (SV_Position `position`), with its front normal (xyz, w = 1 billboard), a
 // billboard's axis and the draw light. With rough > 0 `spec` takes the mirrored light of a surface with reflectance
 // f0 (stepped and clamped like the factor, to add to the colour); else 0.
@@ -939,6 +978,7 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
 #endif
     float3 v = float3(0.0, 0.0, 0.0);
     float3 s = float3(0.0, 0.0, 0.0);
+    float3 film = n;
     if (rough > 0.0) {
         v = Normalized(LightEye.xyz - pos);
 #ifdef SCENE3D_SMOOTH
@@ -947,24 +987,19 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
         float3 m = n;
 #endif
         float ndv = Dot3(m, v);
-        float3 around = Ambient.rgb;
-        if (probe) {
-            around = ProbeAlong(ProbeDir(pos, m * (2.0 * ndv) - v), rough);
-        } else if (env) {
-            // the mirrored view direction; a rough surface gathers light from all around it
-            float3 r = m * (2.0 * ndv) - v;
-            around = lerp(EnvAlong(r), EnvAround(r), rough);
-        }
-#ifdef SCENE3D_MIRROR
+        s = MirroredLight(position, pos, m, v, ndv, rough) * AmbientSpecular(f0, rough, saturate(ndv));
+        if (Coat > 0.0) {
+            // smooth over the relief below
 #ifdef SCENE3D_SMOOTH
-        if (Finish == 0u)
+            film = Normalized(Round - r * max(Dot3(Round, r), 0.0));
+#else
+            film = Leans ? Facet : n;
 #endif
-        {
-            float4 seen = MirrorAlong(pos, m * (2.0 * ndv) - v, rough, DitherAt(position));
-            around = lerp(around, seen.rgb, seen.a);
+            float facing = saturate(Dot3(film, v));
+            float3 f = AmbientSpecular(float3(0.04, 0.04, 0.04), kFilm, facing);
+            Varnish = MirroredLight(position, pos, film, v, facing, kFilm) * f;
+            Veil = 0.04 + 0.96 * pow(1.0 - facing, 5.0);
         }
-#endif
-        s = around * AmbientSpecular(f0, rough, saturate(ndv));
 #ifdef SCENE3D_SMOOTH
         if (Finish == kEye) {
             s *= 2.0; // the sky in the cornea, a little plainer than it is
@@ -989,16 +1024,21 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
     }
     if (SunDir.w != 0.0) {
 #ifdef SCENE3D_SMOOTH
-        AddLight(SunColor.rgb, RoundSunShadow(pos) * SunIn, n, v, -SunDir.xyz, f0, rough, l, s);
+        float shadow = RoundSunShadow(pos);
+        AddLight(SunColor.rgb, shadow * SunIn, n, v, -SunDir.xyz, f0, rough, l, s);
+        AddVarnish(SunColor.rgb * shadow, film, v, -SunDir.xyz);
 #else
         float ndl = max(-Dot3(n, SunDir.xyz), 0.0);
-        if (ndl > 0.0) {
+        if (ndl > 0.0 || Coat > 0.0) {
             float shadow;
             if (Leans) {
                 float facing = -Dot3(Facet, SunDir.xyz);
-                shadow = SunShadow(position, pos, Facet, facing) * (saturate(8.0 * facing) * SunIn);
+                shadow = SunShadow(position, pos, Facet, facing) * saturate(8.0 * facing);
+                AddVarnish(SunColor.rgb * shadow, film, v, -SunDir.xyz);
+                shadow *= SunIn;
             } else {
                 shadow = SunShadow(position, pos, n, ndl);
+                AddVarnish(SunColor.rgb * shadow, film, v, -SunDir.xyz);
             }
             precise float3 e = SunColor.rgb * ndl * shadow;
             l += e;
@@ -1029,9 +1069,13 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
 #ifdef SCENE3D_SMOOTH
         float shadow = PointShadow(k, position, pos, n, normal, axis, p.xyz, d, max(ndl, 0.0));
         AddLight(Points[2u * k + 1u].rgb * fall, shadow, n, v, to / d, f0, rough, l, s);
+        AddVarnish(Points[2u * k + 1u].rgb * (fall * shadow), film, v, to / d);
 #else
         if (ndl <= 0.0) {
-            continue;
+            if (Coat <= 0.0) {
+                continue;
+            }
+            ndl = 0.0;
         }
         float shadow;
         if (Leans) {
@@ -1040,6 +1084,7 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
         } else {
             shadow = PointShadow(k, position, pos, n, normal, axis, p.xyz, d, ndl);
         }
+        AddVarnish(Points[2u * k + 1u].rgb * (fall * shadow), film, v, to / d);
         precise float3 e = Points[2u * k + 1u].rgb * ndl * fall * shadow;
         l += e;
         if (rough > 0.0) {
@@ -1108,11 +1153,15 @@ float3 SurfaceColor(float3 base, float4 position, float4 normal, float2 axis, fl
     }
     surface.x = lerp(surface.x, 0.16, Slimy);
 #endif
+    Coat = surface.x > 0.0 && normal.w == 0.0 ? asfloat(ExtrasOf(id).w) : 0.0;
     float3 spec;
     float3 l = SurfaceLight(position, normal, axis, light, f0, surface.x, spec);
     float f = fogOn ? FogBlend(z) : 1.0;
     if (surface.x > 0.0) {
         float3 m = base * (1.0 - surface.y) * l + spec;
+        if (Coat > 0.0) {
+            m = m * (1.0 - Coat * Veil) + Coat * saturate(StepLight(Varnish * light, Counts.y));
+        }
 #ifdef SCENE3D_SMOOTH
         if (Finish == kGlow) {
             m += base * (1.5 * Band);

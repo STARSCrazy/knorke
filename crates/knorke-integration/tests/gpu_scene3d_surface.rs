@@ -20,7 +20,7 @@ use knorke_render::{
     BLEND_ALPHA, Camera, Cell, DrawItem, DrawList, GridMap, Mesh, MeshDraw, Scene3d, SceneGrid,
     Vec3, Vertex, Wall,
 };
-use knorke_render3d::{Fog, Frame3d, Glow, Options3d, Renderer3d};
+use knorke_render3d::{Environment, Fog, Frame3d, Glow, Options3d, Renderer3d, Surface};
 use knorke_scene3d::light::Sun;
 
 use common::render3d::{draw_hdr, encode, hdr_target};
@@ -634,5 +634,101 @@ fn a_deep_relief_hides_what_lies_low() {
                 brick_room(scene, list, 0.06);
             },
         );
+    });
+}
+
+/// Varnish over a rough wall mirrors the lamp in one sharp spot, over a relief too, and darkens the rest a little.
+#[test]
+fn varnish_mirrors_by_itself() {
+    on_each_backend(|gpu, packs| {
+        for kind in KINDS {
+            let picture = |coat: [f32; 2], relief: bool| {
+                let (mut scene, mut list) = (Scene3d::new(), DrawList::new());
+                let ids = [0, 1].map(|_| scene.textures.add(texel([150, 90, 60, 255])));
+                for (id, coat) in ids.into_iter().zip(coat) {
+                    let surface = Surface {
+                        roughness: 0.8,
+                        coat,
+                        ..Surface::default()
+                    };
+                    assert!(scene.textures.set_surface(id, Some(surface)));
+                }
+                // leans to all sides from texel to texel
+                let lean = [[190, 128], [128, 190], [66, 128], [128, 66]];
+                let lean: Vec<u8> = lean.iter().flat_map(|&[r, g]| [r, g, 220, 255]).collect();
+                let map = scene.textures.add(Texture::from_rgba(2, 2, &lean).unwrap());
+                if relief {
+                    assert!(scene.textures.set_relief(ids[0], Some((map, 32))));
+                }
+                wall(&mut scene, &mut list, kind, ids[0]);
+                // nothing around that it could mirror as well
+                scene.lights.ambient = (Srgba8::WHITE, 0.0);
+                // its mirror image lies half a unit right of the middle
+                scene.lights.create(lamp([3.0, 1.5, 3.0], 0.8, 20.0));
+                raw(gpu, packs, &scene, &list, &before_the_wall(), lit(), (W, H))
+            };
+            let bare = picture([0.0; 2], false);
+            assert!(
+                bare == picture([0.0, 1.0], false),
+                "{kind:?}: the coat of another"
+            );
+            // the greatest green of the middle row, and the middle of where it is: the spot is cut off at white
+            let spot = |p: &[u8]| {
+                let row: Vec<f32> = (0..W)
+                    .map(|x| linear(p, (x as f32 + 0.5) / W as f32, 0.5)[1])
+                    .collect();
+                let top = row.iter().copied().fold(0.0, f32::max);
+                let bright = |&g: &f32| g > 0.9 * top;
+                let (first, last) = (row.iter().position(bright), row.iter().rposition(bright));
+                (top, (first.unwrap() + last.unwrap()) / 2)
+            };
+            let at = |p: &[u8], x: f32| linear(p, x, 0.5)[1];
+            for relief in [false, true] {
+                let (dull, coated) = (picture([0.0; 2], relief), picture([1.0, 0.0], relief));
+                let (light, x) = spot(&coated);
+                assert!(
+                    (x as f32 / W as f32 - 0.59).abs() < 0.012,
+                    "{kind:?}, relief {relief}: the spot is at {x}"
+                );
+                assert!(light > at(&dull, 0.59) + 0.3, "{kind:?}: {light}");
+                for beside in [0.45, 0.72] {
+                    let (was, is) = (at(&dull, beside), at(&coated, beside));
+                    assert!(
+                        is < was && is > 0.9 * was,
+                        "{kind:?}: {was} to {is} beside it"
+                    );
+                }
+            }
+        }
+        let options = Options3d {
+            shadow_half: 8.0,
+            environment: Some(Environment {
+                zenith: Srgba8::from_rgb_u32(0x6080b0),
+                horizon: Srgba8::from_rgb_u32(0xd0d0d0),
+                ground: Srgba8::from_rgb_u32(0x403830),
+                strength: 0.5,
+            }),
+            ..lit()
+        };
+        for (name, coat) in [("surface_coat_none", 0.0), ("surface_coat", 1.0)] {
+            look(
+                gpu,
+                packs,
+                name,
+                &into_the_room(),
+                options,
+                |scene, list| {
+                    brick_room(scene, list, 0.0);
+                    for id in [0, 2] {
+                        let surface = Surface {
+                            roughness: 0.7,
+                            coat,
+                            ..Surface::default()
+                        };
+                        assert!(scene.textures.set_surface(id, Some(surface)));
+                    }
+                },
+            );
+        }
     });
 }

@@ -12,8 +12,8 @@ use knorke_types::Revision;
 /// or a normal map, one more entry per texture id follows the levels: roughness and metallic as
 /// float bits (roughness 0 = matte), the finish, and the map's id with its repeats in the upper
 /// half (0 = none), starting at [`TexelPool::surfaces`]. A texture with a
-/// [`Glow`](knorke_scene3d::textures::Glow) or a depth has an entry for extras after those: the
-/// glow's map + 1 (0 = the texture itself), its strength and the depth as float bits; the finish
+/// [`Glow`](knorke_scene3d::textures::Glow) a depth or a coat has an entry for extras after those: the
+/// glow's map + 1 (0 = the texture itself), its strength, the depth and the coat as float bits; the finish
 /// then has the top bit set and the number of that entry from bit 4 on. The height of a [smooth](Texture::smooth) texture
 /// has its top bit set.
 pub type TexInfo = [u32; 4];
@@ -167,7 +167,13 @@ fn extras(store: &Textures, id: usize) -> Option<TexInfo> {
     let (glow, depth) = (store.glows()[id], store.depths()[id]);
     let map = glow.and_then(|g| g.map).map_or(0, |map| map as u32 + 1);
     let strength = glow.map_or(0.0, |g| g.strength);
-    (glow.is_some() || depth > 0.0).then_some([map, strength.to_bits(), depth.to_bits(), 0])
+    let coat = store.surfaces()[id].map_or(0.0, |s| s.coat.clamp(0.0, 1.0));
+    (glow.is_some() || depth > 0.0 || coat > 0.0).then_some([
+        map,
+        strength.to_bits(),
+        depth.to_bits(),
+        coat.to_bits(),
+    ])
 }
 
 #[cfg(test)]
@@ -245,6 +251,7 @@ mod tests {
             roughness: 0.0,
             metallic: 2.0,
             finish: knorke_scene3d::textures::Finish::Hair,
+            coat: 0.0,
         };
         assert!(store.set_surface(2, Some(s)));
         assert!(pool.refresh(&store));
@@ -273,6 +280,9 @@ mod tests {
         assert!(store.set_depth(3, 0.25) && !store.set_depth(3, 2.0) && pool.refresh(&store));
         assert_eq!(pool.infos()[first..], [[0, 0, 0.25f32.to_bits(), 0]]);
         assert!(store.set_depth(3, 0.0));
+        let coated = Some(knorke_scene3d::textures::Surface { coat: 7.0, ..s });
+        assert!(store.set_surface(2, coated) && pool.refresh(&store));
+        assert_eq!(pool.infos()[first..], [[0, 0, 0, 1f32.to_bits()]]);
         assert!(store.set_surface(2, None) && pool.refresh(&store));
         assert_eq!((pool.surfaces(), pool.infos().len()), (0, n));
     }

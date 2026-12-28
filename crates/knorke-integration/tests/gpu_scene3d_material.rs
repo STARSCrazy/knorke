@@ -353,6 +353,7 @@ fn bands_send_light_back_or_shine() {
                 roughness: 0.8,
                 metallic: 0.0,
                 finish,
+                ..Surface::default()
             };
             assert!(scene.textures.set_surface(texture, Some(surface)));
             if let Some(pos) = lamp {
@@ -553,6 +554,7 @@ fn face_response_is_per_draw_and_material() {
                     roughness: 0.5,
                     metallic: 0.,
                     finish,
+                    ..Surface::default()
                 }),
             );
             let mut list = DrawList::new();

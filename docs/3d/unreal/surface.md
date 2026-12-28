@@ -32,3 +32,12 @@ Stand 2026-12-28.
 - **Schatten:** Wirft die Sonne Schatten, wirft auch das Relief welche auf sich selbst.
 - **Test** (`a_deep_relief_hides_what_lies_low`, Vulkan und D3D12): Streifen, abwechselnd hoch und tief. Für jeden Pixel einer Bildzeile stimmt mit dem gerechneten Strahl überein, ob er hoch oder tief trifft und ob dort Sonne hinkommt, von vorn und schräg. Aus der Ferne und von hinten ist das Bild bitgleich zu flach.
 - **Grenzen:** Der Umriss bleibt gerade, und die Tiefe des Bilds kennt das Relief nicht. Lampen werfen darin keine Schatten. Auf grob gewölbten Netzen kann es an Kanten der Dreiecke springen.
+
+## Klarlack
+
+Stand 2026-12-28.
+
+- **Angabe:** `Surface { coat, .. }` von 0 bis 1: wie viel klarer Lack über der Fläche liegt, etwa auf lackiertem Holz, Autolack oder nassem Stein. 0 = keiner.
+- **Verfahren:** Eine zweite, glatte Schicht (Rauheit 0,1, 4 % Spiegelung von vorn) bekommt eigene Glanzlichter von Sonne und Lampen und ein eigenes Spiegelbild aus Umgebung, Aufnahme oder Spiegelung im Bild. Sie folgt der Fläche selbst, nicht der Normal-Map darunter. Was sie spiegelt, fehlt der Schicht darunter, bei flachem Blick mehr.
+- **Test** (`varnish_mirrors_by_itself`, Vulkan und D3D12): Auf rauen Flächen aller Arten sitzt ein Glanzpunkt an der berechneten Stelle, auch über einer Normal-Map, die von Texel zu Texel kippt. Daneben wird es bis zu 10 % dunkler. Trägt eine andere Textur der Szene Lack, ist das Bild bitgleich.
+- **Grenzen:** Der Glanz ist wie jedes Licht der Flächen bei Weiß abgeschnitten. Ohne `Environment` oder Aufnahme spiegelt der Lack nur das gleichmäßige Umgebungslicht. Auf durchsichtigen Flächen verblasst er mit deren Deckkraft.

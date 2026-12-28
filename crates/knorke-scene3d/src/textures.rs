@@ -24,6 +24,10 @@ pub struct Surface {
     pub metallic: f32,
     /// What it is made of, where roughness and metallic do not tell.
     pub finish: Finish,
+    /// How much of a thin clear varnish lies over it, 0 = none to 1: lacquered wood, car paint,
+    /// a wet stone. It mirrors sharply by itself, smooth over any normal map, and takes a little
+    /// light from what is below, more where the eye grazes it.
+    pub coat: f32,
 }
 
 /// Materials that light does not treat like paint or metal. Only meshes with a normal per
@@ -221,7 +225,11 @@ impl Textures {
     /// The renderer looks it up by the texture it samples: an animation takes the surface of
     /// its current frame, not its own. False for an unknown id or values that are not finite.
     pub fn set_surface(&mut self, id: i32, surface: Option<Surface>) -> bool {
-        let finite = surface.is_none_or(|s| s.roughness.is_finite() && s.metallic.is_finite());
+        let finite = surface.is_none_or(|s| {
+            [s.roughness, s.metallic, s.coat]
+                .iter()
+                .all(|v| v.is_finite())
+        });
         if id < 0 || id as usize >= self.list.len() || !finite {
             return false;
         }
