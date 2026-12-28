@@ -73,14 +73,14 @@ impl<'d> Renderer3d<'d> {
     }
 
     /// Records the passes over `picture`, the target the opaque draws went into; `sun` and `lamps`
-    /// are their shadow maps, `probe` the probe's table or any buffer. The normals come
-    /// from the opaque programs' second target.
+    /// are their shadow maps, `lit` the tables the
+    /// surface programs read. The normals come from the opaque programs' second target.
     pub(super) fn record_relight(
         &self,
         cmd: &mut CommandBuffer<'d>,
         picture: TextureRef<'_>,
         [sun, lamps]: [TextureRef<'_>; 2],
-        probe: BufferRef<'_>,
+        [infos, texels, _, probe, many]: [BufferRef<'_>; 5],
         uniform: &OcclusionUniform,
     ) -> Result<(), Diagnostic> {
         // any texture does for a map the uniform turns off
@@ -100,8 +100,8 @@ impl<'d> Renderer3d<'d> {
             let walk = StageBindings {
                 samplers: &read[..1],
                 storage_textures: &[surface],
+                storage_buffers: &[infos, texels],
                 uniforms: &[bytemuck::cast_slice(&uniform[..]), light],
-                ..Default::default()
             };
             self.cover(cmd, CONTACT, map, Load::DontCare, walk)?;
         }
@@ -114,7 +114,7 @@ impl<'d> Renderer3d<'d> {
             let fragment = StageBindings {
                 samplers: &read,
                 storage_textures: &[sun, lamps, surface],
-                storage_buffers: &[probe, capsules],
+                storage_buffers: &[probe, capsules, infos, texels, many],
                 uniforms: &[
                     bytemuck::cast_slice(&uniform[..]),
                     light,

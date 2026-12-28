@@ -180,6 +180,7 @@ impl DayCycle {
                 color,
                 strength: strength * smooth(height * 4.0),
                 shadows: self.shadows,
+                ..Default::default()
             },
             ambient_color: mix(night.0, full.0, day),
             ambient_strength: night.1 + (full.1 - night.1) * day,

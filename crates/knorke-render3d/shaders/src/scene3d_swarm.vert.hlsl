@@ -66,9 +66,15 @@ float3 LightAt(float3 p)
 {
     float3 l = Ambient.rgb + SunColor.rgb * (SunDir.w * max(-SunDir.y, 0.0));
     for (uint k = 0u; k < Counts.x; k++) {
-        float3 to = Points[2u * k].xyz - p;
-        float d = length(to);
-        l += Points[2u * k + 1u].rgb * (Falloff(d, Points[2u * k].w) * ConeFactor(k, to, max(d, 1e-6)));
+        Lamp lamp = LampAt(k);
+        float3 to = lamp.at.xyz - p;
+        float d = max(length(to), 1e-6);
+        float share = LampFalloff(lamp, d) * ConeFactor(lamp, to, d);
+        if (lamp.wide.w != 0.0) {
+            float seen = PanelShare(lamp, to, d);
+            share *= seen / (1.0 + 0.5 * seen); // Panel::share
+        }
+        l += lamp.color.rgb * share;
     }
     return saturate(l);
 }

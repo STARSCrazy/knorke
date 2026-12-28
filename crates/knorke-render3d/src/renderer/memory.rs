@@ -101,7 +101,8 @@ impl Renderer3d<'_> {
         ] {
             held.buffer(buffer);
         }
-        self.lut.iter().for_each(|b| held.buffer(b));
+        let rare = self.lut.iter().chain(&self.many_rows);
+        rare.for_each(|b| held.buffer(b));
         self.crowds.iter().for_each(|(_, c)| held.buffer(&c.places));
         for (_, g) in self.grids.iter() {
             let chunks = g.buffers.iter().chain(&g.shadow_buffers);

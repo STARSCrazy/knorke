@@ -22,29 +22,31 @@ struct Decode
 
 // The lit surface programs read the sun shadow map and the cube atlas as storage textures t0 and t1
 // (scene3d_light.hlsli); SDL binds storage textures before storage buffers, so the pool moves up by two there.
+// A program with samplers of its own says where the pool comes after them.
+#ifndef SCENE3D_INFOS
 #ifdef SCENE3D_MIRROR
 // and the picture of the last frame as t2
-STORAGE_BUFFER(TexInfo, Infos, t3, space2);
-STORAGE_BUFFER(Texels, Pool, t4, space2);
-STORAGE_BUFFER(Decode, Srgb, t5, space2);
-#elif defined(SCENE3D_SKY_PICTURE)
+#define SCENE3D_INFOS t3
+#define SCENE3D_POOL t4
+#define SCENE3D_SRGB t5
+#elif defined(SCENE3D_SKY_PICTURE) || defined(SCENE3D_AFTER_SAMPLER)
 // after the depth buffer
-STORAGE_BUFFER(TexInfo, Infos, t1, space2);
-STORAGE_BUFFER(Texels, Pool, t2, space2);
-STORAGE_BUFFER(Decode, Srgb, t3, space2);
+#define SCENE3D_INFOS t1
+#define SCENE3D_POOL t2
+#define SCENE3D_SRGB t3
 #elif defined(SCENE3D_SUN_SHADOW)
-STORAGE_BUFFER(TexInfo, Infos, t2, space2);
-STORAGE_BUFFER(Texels, Pool, t3, space2);
-STORAGE_BUFFER(Decode, Srgb, t4, space2);
-#elif defined(SCENE3D_AFTER_SAMPLER)
-STORAGE_BUFFER(TexInfo, Infos, t1, space2);
-STORAGE_BUFFER(Texels, Pool, t2, space2);
-STORAGE_BUFFER(Decode, Srgb, t3, space2);
+#define SCENE3D_INFOS t2
+#define SCENE3D_POOL t3
+#define SCENE3D_SRGB t4
 #else
-STORAGE_BUFFER(TexInfo, Infos, t0, space2);
-STORAGE_BUFFER(Texels, Pool, t1, space2);
-STORAGE_BUFFER(Decode, Srgb, t2, space2);
+#define SCENE3D_INFOS t0
+#define SCENE3D_POOL t1
+#define SCENE3D_SRGB t2
 #endif
+#endif
+STORAGE_BUFFER(TexInfo, Infos, SCENE3D_INFOS, space2);
+STORAGE_BUFFER(Texels, Pool, SCENE3D_POOL, space2);
+STORAGE_BUFFER(Decode, Srgb, SCENE3D_SRGB, space2);
 
 uint4 TextureInfo(uint id)
 {
@@ -52,6 +54,10 @@ uint4 TextureInfo(uint id)
     info.z &= 0x7fffffffu;
     return info;
 }
+
+// The texture id in what a draw passes on; above it in 8 bits the light channels it is not lit by (Lit in
+// scene3d_light.hlsli) and in the highest whether the texture repeats.
+static const uint kTexture = 0x7fffffu;
 
 // A photo or painting (pool.rs SMOOTH): SmoothSample in place of Sample.
 bool TextureSmooth(uint id)

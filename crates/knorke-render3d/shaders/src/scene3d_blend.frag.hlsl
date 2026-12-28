@@ -23,7 +23,7 @@ float4 main(SurfaceOut i) : SV_Target0
         return kLayer;
     }
     bool repeat = (i.texture & 0x80000000u) != 0u;
-    uint4 info = TextureInfo(i.texture & 0x7fffffffu);
+    uint4 info = TextureInfo(i.texture & kTexture);
     info = SurfaceLevel(info, i.uv, i.position, i.near, i.face, repeat, Lod);
     uint texel = Sample(info, i.uv, repeat);
     float a = StepAlpha(Blend.x, texel >> 24);
@@ -34,5 +34,5 @@ float4 main(SurfaceOut i) : SV_Target0
         precise float fade = a * FogFactor(ViewDepth(i.position));
         return float4(Grade(Decoded(texel) * fade), 1.0);
     }
-    return float4(Grade(SurfaceColor(Decoded(texel), i.position, i.normal, i.axis, i.light, i.texture & 0x7fffffffu)), a);
+    return float4(Grade(SurfaceColor(Decoded(texel), i.position, i.normal, i.axis, i.light, i.texture)), a);
 }

@@ -37,6 +37,8 @@ mod inspect;
 mod light;
 mod look;
 mod lut;
+#[cfg_attr(not(feature = "gpu"), allow(dead_code, reason = "for the renderer"))]
+mod many;
 mod material;
 mod pool;
 #[cfg(feature = "gpu")]

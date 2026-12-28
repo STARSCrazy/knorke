@@ -833,6 +833,7 @@ mod tests {
             color: Srgba8::WHITE,
             strength: 0.5,
             shadows: true,
+            ..Sun::default()
         });
         let base = Srgba8::rgb(128, 128, 128).to_linear().r;
         // the lower half, all floor

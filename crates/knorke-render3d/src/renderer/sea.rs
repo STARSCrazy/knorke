@@ -275,8 +275,9 @@ impl<'d> Renderer3d<'d> {
                     table,
                 ],
                 storage_textures: shadows,
+                // the sun's mask
+                storage_buffers: &[self.infos.buffer()?, self.texels.buffer()?],
                 uniforms: &[sea, light, look, air],
-                ..Default::default()
             },
         };
         pass.bind_program(self.pipeline(SEA, self.scene_format)?, &bindings)?;

@@ -132,6 +132,7 @@ fn room(shiny: bool) -> (Scene3d, DrawList) {
         seed: 0,
         shadows: true,
         cone: None,
+        ..Default::default()
     });
     scene.prepare();
     (scene, list)

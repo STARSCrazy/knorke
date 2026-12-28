@@ -32,7 +32,7 @@ cbuffer Light : register(SCENE3D_LIGHT_SLOT)
     float4 LightProj;    // cx, cy, focal, near (pixels)
     float4 Ambient;      // linear rgb; w: 1 = lighting on
     float4 SunDir;       // normalized direction the light travels; w: 1 = sun
-    float4 SunColor;     // colour times strength
+    float4 SunColor;     // colour times strength; w: mask and light channels (MaskOf, Lit)
     uint4 Counts;        // point lights, light levels, point light soft width (float bits), first surface entry
                          // of the texture table (0 = every texture is matte)
     float4 ShadowOrigin; // sun shadow box (shadow.rs SunRows): origin xyz, half size
@@ -46,7 +46,8 @@ cbuffer Light : register(SCENE3D_LIGHT_SLOT)
     float4 ProbeAt;      // where the probe was taken; w: its strength, 0 = no probe
     float4 ProbeMin;     // lower corner of the box its pictures lie on; w: texels a side of a face on level 0
     float4 ProbeMax;     // upper corner (not above the lower one: no box); w: levels
-    float4 ShadowNear;   // the finer sun shadow box: origin, half size (0 = none); its map lies right of the other
+    float4 ShadowNear[3]; // the finer sun shadow boxes, the finest first: origin, half size (0 = none); map k lies
+                          // k + 1 maps right of the wide one
     float4 Points[2 * MAX_LIGHTS]; // per light: position, radius; colour times flickered strength, cube atlas row + 1
     float4 Cones[3 * MAX_LIGHTS];  // per light its cone (ConeShape): axis, scale (0 = none); map x axis, offset; map
                                    // y axis, atlas column
@@ -58,9 +59,76 @@ cbuffer Light : register(SCENE3D_LIGHT_SLOT)
     float4 PlaceMin;      // the places the probe's light was taken at (Places of light.rs): the first; w: its entry
     float4 PlaceStep;     // 1 / distance of two neighbours
     float4 PlaceCount;    // how many each way; w: how much they count beside the one place
+    float4 SunMaskU;      // the sun's mask (SunLight): u of its texture is the sum of x, y and z times these and w
+    float4 SunMaskV;      // v
+    float4 Extras[MAX_LIGHTS]; // per light its mask and light channels (MaskOf, Lit), how much wider its shadow map is
+                               // than the slide of its mask (0 = a profile)
+    float4 Panels[2 * MAX_LIGHTS]; // per light with a panel: its middle to its right side and w = 1, its middle to its
+                                   // upper side (knorke_scene3d::light::Panel::sides)
+    float4 ManyGrid; // the lamps beyond these (many.rs): cells per pixel across and down, layers per doubling of the
+                     // distance, layer at 1
+    uint4 ManyRows;  // rows of ManyRow: the first cell, the first lamp number; how many lamps (0 = none)
 };
 
+// A point light as the table has it.
+struct Lamp
+{
+    float4 at;    // Points
+    float4 color;
+    float4 axis;  // Cones
+    float4 right;
+    float4 up;
+    float4 extra; // Extras
+    float4 wide;  // Panels
+    float4 high;
+};
+
+Lamp LampAt(uint k)
+{
+    Lamp lamp = { Points[2u * k], Points[2u * k + 1u], Cones[3u * k], Cones[3u * k + 1u], Cones[3u * k + 2u],
+                  Extras[k], Panels[2u * k], Panels[2u * k + 1u] };
+    return lamp;
+}
+
 #ifndef SCENE3D_LIGHT_ONLY
+#if defined(SCENE3D_SUN_SHADOW) && !defined(SCENE3D_MANY)
+#ifdef SCENE3D_MIRROR
+#define SCENE3D_MANY t7
+#else
+#define SCENE3D_MANY t6
+#endif
+#endif
+#ifdef SCENE3D_MANY
+struct ManyRow
+{
+    uint4 r;
+};
+STORAGE_BUFFER(ManyRow, Many, SCENE3D_MANY, space2);
+
+// The lamp at place j of a run (ManyRun).
+Lamp ManyLamp(uint j)
+{
+    uint row = 8u * STORAGE_LOAD(ManyRow, Many, ManyRows.y + (j >> 2u)).r[j & 3u];
+    float4 r[8];
+    [unroll] for (uint k = 0u; k < 8u; k++) {
+        r[k] = asfloat(STORAGE_LOAD(ManyRow, Many, row + k).r);
+    }
+    Lamp lamp = { r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7] };
+    return lamp;
+}
+
+// Where the numbers of the lamps stand that reach the cell of a pixel at depth z, and how many there are: many.rs.
+uint2 ManyRun(float2 pixel, float z)
+{
+    static const uint3 kCells = uint3(16u, 9u, 24u);
+    uint2 at = min(uint2(pixel * ManyGrid.xy), kCells.xy - 1u);
+    uint layer = uint(clamp(log2(z) * ManyGrid.z + ManyGrid.w, 0.0, float(kCells.z - 1u)));
+    uint cell = (layer * kCells.y + at.y) * kCells.x + at.x;
+    uint4 two = STORAGE_LOAD(ManyRow, Many, ManyRows.x + (cell >> 1u)).r;
+    return (cell & 1u) != 0u ? two.zw : two.xy;
+}
+#endif
+
 // The sun shadow map (R32F, linear depth along SunDir), read with Load only.
 // A program with samplers of its own says where the maps come after them.
 #ifndef SCENE3D_SUN_MAP
@@ -98,6 +166,13 @@ float Dot3(float3 a, float3 b)
     return d;
 }
 
+// Vec3::cross.
+float3 Cross3(float3 a, float3 b)
+{
+    precise float3 c = float3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
+    return c;
+}
+
 #ifndef SCENE3D_LIGHT_ONLY
 // knorke_scene3d::light::slope_bias of the frame's bias for n.l = ndl.
 float SlopeBias(float ndl)
@@ -110,10 +185,31 @@ float SlopeBias(float ndl)
 // (knorke-lighting shadow.rs TAP_CONE).
 #define TAP_CONE 2.0
 
+static const uint kNearBoxes = 3u;
+
+// The finest sun box that holds `pos` (kNearBoxes = the wide one), and in `share` how much of the light its map
+// decides: over its outer tenth ever less, the next coarser box the rest, so that no line shows between two boxes.
+uint SunBoxAt(float3 pos, out float share)
+{
+    share = 1.0;
+    for (uint k = 0u; k < kNearBoxes && ShadowNear[k].w > 0.0; k++) {
+        float3 e = pos - ShadowNear[k].xyz;
+        float out_ = max(abs(Dot3(e, ShadowRight.xyz)), abs(Dot3(e, ShadowUp.xyz))) / ShadowNear[k].w;
+        // four texels less than the map: room for soft edges
+        float room = 1.0 - 8.0 / Shadow.z - out_;
+        if (room > 0.0) {
+            share = min(10.0 * room, 1.0);
+            return k;
+        }
+    }
+    return kNearBoxes;
+}
+
 // knorke-lighting shadow.rs lookup_tap for the sun map: 1 lit, 0 in shadow; outside the map's area or depth range
 // lit. A tap `lateral` world units beside the receiver point `centre` counts a blocker only in front of the nearer of
-// both depths by bias plus TAP_CONE * lateral; lateral 0 is the hard lookup.
-float SunTap(float3 pos, float3 centre, float lateral, float bias)
+// both depths by bias plus TAP_CONE * lateral; lateral 0 is the hard lookup. The finest box that holds `pos` counts,
+// but none finer than `from`.
+float SunTap(uint from, float3 pos, float3 centre, float lateral, float bias)
 {
     precise float3 d = pos - ShadowOrigin.xyz;
     precise float lx = Dot3(d, ShadowRight.xyz);
@@ -129,14 +225,15 @@ float SunTap(float3 pos, float3 centre, float lateral, float bias)
     if (!(x >= 0.0 && y >= 0.0 && x < n && y < n)) {
         return 1.0;
     }
-    if (ShadowNear.w > 0.0) {
-        // both origins lie in the plane through 0 across the sun's direction, so the depth is the same
-        float3 e = pos - ShadowNear.xyz;
-        float2 at = float2(0.5 + 0.5 * Dot3(e, ShadowRight.xyz) / ShadowNear.w,
-                           0.5 - 0.5 * Dot3(e, ShadowUp.xyz) / ShadowNear.w) * n;
+    for (uint k = from; k < kNearBoxes && ShadowNear[k].w > 0.0; k++) {
+        // all origins lie in the plane through 0 across the sun's direction, so the depth is the same
+        float3 e = pos - ShadowNear[k].xyz;
+        float2 at = float2(0.5 + 0.5 * Dot3(e, ShadowRight.xyz) / ShadowNear[k].w,
+                           0.5 - 0.5 * Dot3(e, ShadowUp.xyz) / ShadowNear[k].w) * n;
         if (all(at >= 0.0) && all(at < n)) {
-            x = n + at.x;
+            x = n * float(k + 1u) + at.x;
             y = at.y;
+            break;
         }
     }
     float blocker = SunShadowMap.Load(int3(int(x), int(y), 0));
@@ -201,13 +298,6 @@ float CubeTap(float3 world, float3 centre, float3 light, float lateral, float bi
     return behind > blocker ? 0.0 : 1.0;
 }
 
-// Vec3::cross.
-float3 Cross3(float3 a, float3 b)
-{
-    precise float3 c = float3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
-    return c;
-}
-
 // Vec3Ext::normalized: times 1 / length, zero for zero.
 float3 Normalized(float3 v)
 {
@@ -216,8 +306,8 @@ float3 Normalized(float3 v)
     return n;
 }
 
-// One tap of the soft pattern: the sun map (cube false) or the maps of point light `lamp` at `light`,
-// with the normal offset `off` on tap and centre (soft_point).
+// One tap of the soft pattern: the sun map from box `lamp` on (cube false) or the maps of point light `lamp` at
+// `light`, with the normal offset `off` on tap and centre (soft_point).
 float Tap(bool cube, float3 p, float3 centre, float lateral, float bias, float3 light, float3 off, uint lamp)
 {
     if (cube) {
@@ -225,7 +315,7 @@ float Tap(bool cube, float3 p, float3 centre, float lateral, float bias, float3 
         precise float3 c = centre + off;
         return CubeTap(q, c, light, lateral, bias, lamp);
     }
-    return SunTap(p, centre, lateral, bias);
+    return SunTap(lamp, p, centre, lateral, bias);
 }
 
 // knorke-lighting shadow.rs soft_shadow: 0, 1/3, 2/3 or 1 at `pos` (normal n) for light along `f` (unit, with the
@@ -275,19 +365,28 @@ float DitherAt(float4 position)
     return (float(kBayer4[p.y][p.x]) + 0.5) / 16.0;
 }
 
-// The sun's shadow on a surface point (n.l = ndl): hard, or soft over SunSoft.w (soft_sun).
+// The sun's shadow on a surface point (n.l = ndl) by the maps from box `from` on: hard, or soft over SunSoft.w
+// (soft_sun).
+float SunShadowFrom(uint from, float4 position, float3 pos, float3 n, float ndl)
+{
+    float bias = SlopeBias(ndl);
+    if (SunSoft.w > 0.0) {
+        float3 none = float3(0.0, 0.0, 0.0);
+        return SoftShadow(pos, n, SunSoft.xyz, ShadowRight.xyz, ShadowUp.xyz, SunSoft.w, DitherAt(position), false,
+                          bias, none, none, from);
+    }
+    return SunTap(from, pos, pos, 0.0, bias);
+}
+
 float SunShadow(float4 position, float3 pos, float3 n, float ndl)
 {
     if (Shadow.x == 0.0) {
         return 1.0;
     }
-    float bias = SlopeBias(ndl);
-    if (SunSoft.w > 0.0) {
-        float3 none = float3(0.0, 0.0, 0.0);
-        return SoftShadow(pos, n, SunSoft.xyz, ShadowRight.xyz, ShadowUp.xyz, SunSoft.w, DitherAt(position), false,
-                          bias, none, none, 0u);
-    }
-    return SunTap(pos, pos, 0.0, bias);
+    float share;
+    uint box = SunBoxAt(pos, share);
+    float lit = SunShadowFrom(box, position, pos, n, ndl);
+    return share < 1.0 ? lerp(SunShadowFrom(box + 1u, position, pos, n, ndl), lit, share) : lit;
 }
 
 #ifdef SCENE3D_SMOOTH
@@ -299,28 +398,24 @@ static float Fine = 0.0;
 
 // The sun's shadow on a round mesh: the lit share of a square SunSoft.w wide, each texel by how much of it lies in the
 // square, so no texel shows. The mesh is flat between its vertices and would shade itself triangle by triangle where
-// Round is not: the point is lifted off along Round, more where the light grazes.
-float RoundSunShadow(float3 pos)
+// Round is not: `pos` is lifted off (RoundSunShadow). By the maps from box `from` on.
+float RoundSunFrom(uint from, float3 pos, float ndl)
 {
-    if (Shadow.x == 0.0) {
-        return 1.0;
-    }
-    float ndl = saturate(-Dot3(Round, SunDir.xyz));
-    pos += Round * ((0.004 + 0.012 * (1.0 - ndl)) * (1.0 - 0.8 * Fine));
     float n = Shadow.z;
     float3 d = pos - ShadowOrigin.xyz;
     float z = Dot3(d, SunDir.xyz);
     float size = 2.0 * ShadowOrigin.w / n;
     float2 at = float2(0.5 * n + Dot3(d, ShadowRight.xyz) / size, 0.5 * n - Dot3(d, ShadowUp.xyz) / size);
     float left = 0.0;
-    if (ShadowNear.w > 0.0) {
-        float3 e = pos - ShadowNear.xyz;
-        float fine = 2.0 * ShadowNear.w / n;
+    for (uint k = from; k < kNearBoxes && ShadowNear[k].w > 0.0; k++) {
+        float3 e = pos - ShadowNear[k].xyz;
+        float fine = 2.0 * ShadowNear[k].w / n;
         float2 by = float2(0.5 * n + Dot3(e, ShadowRight.xyz) / fine, 0.5 * n - Dot3(e, ShadowUp.xyz) / fine);
         if (all(by >= 4.0) && all(by < n - 4.0)) {
             at = by;
             size = fine;
-            left = n;
+            left = n * float(k + 1u);
+            break;
         }
     }
     if (z < ShadowRight.w || z > ShadowUp.w || any(at < 4.0) || any(at >= n - 4.0)) {
@@ -344,6 +439,20 @@ float RoundSunShadow(float3 pos)
     }
     return lit / (4.0 * h * h);
 }
+
+// The sun's shadow on a round mesh at `pos`, lifted off along Round, more where the light grazes.
+float RoundSunShadow(float3 pos)
+{
+    if (Shadow.x == 0.0) {
+        return 1.0;
+    }
+    float ndl = saturate(-Dot3(Round, SunDir.xyz));
+    pos += Round * ((0.004 + 0.012 * (1.0 - ndl)) * (1.0 - 0.8 * Fine));
+    float share;
+    uint box = SunBoxAt(pos, share);
+    float lit = RoundSunFrom(box, pos, ndl);
+    return share < 1.0 ? lerp(RoundSunFrom(box + 1u, pos, ndl), lit, share) : lit;
+}
 #endif
 
 // The shadow of point light `k` (at `lp`, distance d, n.l = ndl) on a surface point, as light_at_impl: pushed about one
@@ -352,9 +461,6 @@ float RoundSunShadow(float3 pos)
 float PointShadow(uint k, float4 position, float3 pos, float3 n, float4 normal, float2 axis, float3 lp, float d,
                   float ndl)
 {
-    if (Points[2u * k + 1u].w == 0.0) {
-        return 1.0;
-    }
     // how wide the light's map is against a cube face
     float wide = 1.0;
     if (Cones[3u * k].w != 0.0) {
@@ -402,36 +508,195 @@ float Falloff(float d, float r)
     return f;
 }
 
-// knorke_scene3d::light ConeShape::factor: the share of light k that its cone lets through towards a point `d` away; `to`
-// leads from the point to the light. 1 without a cone.
-float ConeFactor(uint k, float3 to, float d)
+// Falloff of the lamp's light at a distance d. A panel's thins out by itself (PanelShare); its radius only ends it.
+float LampFalloff(Lamp lamp, float d)
 {
-    float4 axis = Cones[3u * k];
-    if (axis.w == 0.0) {
+    float r = lamp.at.w;
+    return lamp.wide.w != 0.0 ? Falloff(d * d, r * r) : Falloff(d, r);
+}
+
+// knorke_scene3d::light ConeShape::factor: the share of the light that the lamp's cone lets through towards a point `d`
+// away; `to` leads from the point to the light. 1 without a cone.
+float ConeFactor(Lamp lamp, float3 to, float d)
+{
+    if (lamp.axis.w == 0.0) {
         return 1.0;
     }
-    precise float c = -Dot3(axis.xyz, to) / d;
-    precise float t = saturate(c * axis.w + Cones[3u * k + 1u].w);
+    precise float c = -Dot3(lamp.axis.xyz, to) / d;
+    precise float t = saturate(c * lamp.axis.w + lamp.right.w);
     precise float f = t * t;
     return f;
 }
 
+// How much of the view a panel fills from a point `d` from its middle, its solid angle over pi: a small one far away
+// lights a surface that faces it by that much of its own brightness. 0 behind it. `to` leads to the middle.
+float PanelShare(Lamp lamp, float3 to, float d)
+{
+    float seen = -4.0 * Dot3(Cross3(lamp.wide.xyz, lamp.high.xyz), to) / d;
+    return seen > 0.0 ? seen / (3.14159265 * d * d + 0.5 * seen) : 0.0;
+}
+
 #ifndef SCENE3D_LIGHT_ONLY
-// How many point lights have a pixel in range and in their cone (`Inspect::Lamps`).
+// Whether a light can reach `pos`; `at` as in Points.
+bool Reaches(float4 at, float3 pos)
+{
+    precise float3 to = at.xyz - pos;
+    float r2 = at.w * at.w * 1.001;
+    return !(Dot3(to, to) > r2);
+}
+
+// The share of its light that a lamp sends to pos past its reach and its cone, before any shadow; `to` leads from pos to
+// the lamp, d far. A panel's still thins out by PanelShare.
+float LampReach(Lamp lamp, float3 pos, out float3 to, out float d)
+{
+    precise float3 way = lamp.at.xyz - pos;
+    precise float far = sqrt(Dot3(way, way));
+    to = way;
+    d = far;
+    float fall = LampFalloff(lamp, far);
+    return fall <= 0.0 || far <= 0.0 ? 0.0 : fall * ConeFactor(lamp, way, far);
+}
+
+// How many point lights have a pixel in range, in their cone and before their panel (`Inspect::Lamps`).
 uint LampsAt(float4 position)
 {
     float2 s = float2(position.x - LightProj.x, LightProj.y - position.y) / LightProj.z;
     float3 pos = LightEye.xyz
         + (LightForward.xyz + LightRight.xyz * s.x + LightUp.xyz * s.y) * (LightProj.w / position.z);
+    uint2 run = 0u;
+#ifdef SCENE3D_MANY
+    if (ManyRows.z != 0u) {
+        run = ManyRun(position.xy, LightProj.w / position.z);
+    }
+#endif
     uint n = 0u;
-    for (uint k = 0u; k < Counts.x; k++) {
-        float3 to = Points[2u * k].xyz - pos;
-        float d = length(to);
-        if (Falloff(d, Points[2u * k].w) * ConeFactor(k, to, d) > 0.0) {
+    for (uint k = 0u; k < Counts.x + run.y; k++) {
+        Lamp lamp;
+#ifdef SCENE3D_MANY
+        if (k >= Counts.x) {
+            lamp = ManyLamp(run.x + k - Counts.x);
+        } else
+#endif
+        {
+            lamp = LampAt(k);
+        }
+        float3 to;
+        float d;
+        if (LampReach(lamp, pos, to, d) > 0.0 && (lamp.wide.w == 0.0 || PanelShare(lamp, to, d) > 0.0)) {
             n++;
         }
     }
     return n;
+}
+
+// The texture id + 1 of a light's mask, 0 = none; `bits` also holds the light channels that it does not light.
+uint MaskOf(float bits)
+{
+    return asuint(bits) & kTexture;
+}
+
+// Whether a draw is lit by the light with `bits`: they share a light channel. `texture` as the draw passed it on.
+bool Lit(uint texture, float bits)
+{
+    return (((texture | asuint(bits)) >> 23) & 255u) != 255u;
+}
+
+// The share of each colour that the lamp's mask (knorke_scene3d::light::LightMask) lets through towards the point that
+// `to` leads from.
+float3 MaskShare(Lamp lamp, float3 to)
+{
+    uint id = MaskOf(lamp.extra.x);
+    if (id == 0u) {
+        return 1.0;
+    }
+    uint4 info = TextureInfo(id - 1u);
+    // right of the lamp as it looks, above and ahead of it; its map's x axis points left
+    float3 p = float3(Dot3(to, lamp.right.xyz), -Dot3(to, lamp.up.xyz), -Dot3(to, lamp.axis.xyz));
+    if (lamp.extra.y > 0.0) {
+        return SmoothSample(info, 0.5 + float2(0.5, -0.5) * lamp.extra.y * p.xy / max(p.z, 1e-6), false, 0.0).rgb;
+    }
+    // the middles of the first and last row are the lamp's middle and its back, that of the first column its map's x
+    static const float kPi = 3.14159265;
+    // a cone's right and up are as long as its map is narrow
+    float ahead = p.z * length(lamp.right.xyz);
+    float down = atan2(length(p.xy), ahead) / kPi * float(info.z - 1u) + 0.5;
+    float around = p.x == 0.0 && p.y == 0.0 ? 0.0 : atan2(p.y, -p.x) / (2.0 * kPi) * float(info.y);
+    return SmoothSample(info, float2(around + 0.5, down) / float2(info.yz), true, 0.0).rgb;
+}
+
+// The next corner `p` of a polygon around a point (Lambert, 1760): adds the arc of the unit sphere from the corner
+// before, its length over 2 pi along the normal of its plane, by the fit of Heitz and Hill ("Real-Time Area Lighting: a
+// Journey from Research to Production", 2016) instead of acos, which is too coarse on GPUs.
+void PanelCorner(float3 p, inout float3 sum, inout float4 last)
+{
+    p = Normalized(p);
+    if (last.w != 0.0) {
+        float x = Dot3(last.xyz, p);
+        float y = abs(x);
+        float a = 0.8543985 + (0.4965155 + 0.0145206 * y) * y;
+        float b = 3.4175940 + (4.1616724 + y) * y;
+        float arc = x > 0.0 ? a / b : 0.5 / sqrt(max(1.0 - x * x, 1e-7)) - a / b;
+        sum += Cross3(last.xyz, p) * arc;
+    }
+    last = float4(p, 1.0);
+}
+
+// The light of the panel on a matte surface facing unit direction n, as a vector: its dot product with n is the share
+// of a surface as bright as the panel all around. Exact, also where the panel dips below the surface's horizon.
+float3 PanelLight(Lamp lamp, float3 to, float3 n)
+{
+    float3 r = lamp.wide.xyz;
+    float3 u = lamp.high.xyz;
+    float3 corners[4] = { to - r - u, to - r + u, to + r + u, to + r - u };
+    float3 sum = 0.0;
+    float4 last = 0.0;
+    float3 first = 0.0;
+    // the last side ends at the first corner above the horizon
+    for (uint k = 0u; k < 4u; k++) {
+        float3 a = corners[k];
+        float3 b = corners[(k + 1u) & 3u];
+        float da = Dot3(a, n);
+        float db = Dot3(b, n);
+        if (da > 0.0) {
+            first = last.w == 0.0 ? a : first;
+            PanelCorner(a, sum, last);
+        }
+        if ((da > 0.0) != (db > 0.0)) {
+            float3 at = a + (b - a) * (da / (da - db));
+            first = last.w == 0.0 ? at : first;
+            PanelCorner(at, sum, last);
+        }
+    }
+    if (last.w != 0.0) {
+        PanelCorner(first, sum, last);
+    }
+    return sum;
+}
+
+// The way from a surface to the point of the panel its highlight comes from (Karis, "Real Shading in Unreal Engine 4",
+// 2013): where the mirrored view direction `r` meets the panel, or the point of the panel next to that.
+float3 PanelPoint(Lamp lamp, float3 to, float3 r)
+{
+    float3 facing = Cross3(lamp.wide.xyz, lamp.high.xyz);
+    // a direction past the plane goes on along it, to the side of the panel it is nearest to
+    float3 off = r * (Dot3(facing, to) / min(Dot3(facing, r), -1e-3 * length(facing))) - to;
+    float2 at = float2(Dot3(off, lamp.wide.xyz) / Dot3(lamp.wide.xyz, lamp.wide.xyz),
+                       Dot3(off, lamp.high.xyz) / Dot3(lamp.high.xyz, lamp.high.xyz));
+    at = clamp(at, -1.0, 1.0);
+    return to + lamp.wide.xyz * at.x + lamp.high.xyz * at.y;
+}
+
+// What the sun's mask (knorke_scene3d::light::SunMask) leaves of each colour at `pos`; it must have one.
+float3 SunShare(float3 pos)
+{
+    float2 uv = float2(Dot3(pos, SunMaskU.xyz) + SunMaskU.w, Dot3(pos, SunMaskV.xyz) + SunMaskV.w);
+    return SmoothSample(TextureInfo(MaskOf(SunColor.w) - 1u), uv, true, 0.0).rgb;
+}
+
+// The sun's colour at `pos`.
+float3 SunLight(float3 pos)
+{
+    return MaskOf(SunColor.w) == 0u ? SunColor.rgb : SunColor.rgb * SunShare(pos);
 }
 
 // knorke_scene3d::light::step_light: levels steps by the strongest channel, keeping the hue.
@@ -920,32 +1185,86 @@ float3 Around(float3 pos, float3 n)
     return EnvZenith.w != 0.0 ? EnvAround(n) : Ambient.rgb;
 }
 
-// The share of its light that lamp k sends to pos past its reach and its cone, before any shadow; `to` leads from pos to
-// the lamp, d far.
-float LampShare(uint k, float3 pos, out float3 to, out float d)
+// Adds light k of the frame, or one without a shadow, to the light `l` on a surface and to what it mirrors, `s`.
+void AddLamp(Lamp lamp, uint k, float4 position, float3 pos, float3 n, float3 v, float4 normal, float2 axis, float3 f0,
+             float rough, inout float3 l, inout float3 s)
 {
-    float4 p = Points[2u * k];
-    precise float3 way = p.xyz - pos;
-    to = way;
-    d = 0.0;
-    float r2 = p.w * p.w * 1.001;
-    float dd = Dot3(way, way);
-    if (dd > r2) {
-        return 0.0;
+    precise float3 to;
+    precise float d;
+    float fall = LampReach(lamp, pos, to, d);
+    bool panel = lamp.wide.w != 0.0;
+    float share = panel ? PanelShare(lamp, to, d) : 1.0;
+    if (fall <= 0.0 || share <= 0.0) {
+        return;
     }
-    precise float far = sqrt(dd);
-    d = far;
-    float fall = Falloff(far, p.w);
-    if (fall <= 0.0 || far <= 0.0) {
-        return 0.0;
+    float3 color = lamp.color.rgb;
+    if (MaskOf(lamp.extra.x) != 0u) {
+        color *= MaskShare(lamp, to);
     }
-    return fall * ConeFactor(k, way, far);
+    precise float ndl = normal.w != 0.0 ? 1.0 : Dot3(n, to) / d;
+    float3 sum = 0.0;
+    float much = 0.0;
+    if (panel) {
+        // a billboard faces it: Panel::share
+        sum = normal.w != 0.0 ? n * (share / (1.0 + 0.5 * share)) : PanelLight(lamp, to, n);
+        much = length(sum);
+        if (much <= 0.0) {
+            return;
+        }
+    }
+#ifndef SCENE3D_SMOOTH
+    else if (ndl <= 0.0) {
+        return;
+    }
+#endif
+    float shadow =
+        lamp.color.w == 0.0 ? 1.0 : PointShadow(k, position, pos, n, normal, axis, lamp.at.xyz, d, max(ndl, 0.0));
+    if (panel) {
+        float3 e = color * fall;
+#ifdef SCENE3D_SMOOTH
+        float3 none = 0.0;
+        AddLight(e * much, shadow, n, v, sum / much, f0, 0.0, l, none);
+        float3 m = Shine;
+#else
+        e *= shadow;
+        l += e * Dot3(sum, n);
+        float3 m = n;
+#endif
+        if (rough > 0.0) {
+            float ndv = Dot3(m, v);
+            float3 way = Normalized(PanelPoint(lamp, to, m * (2.0 * ndv) - v));
+            // Spread over the panel the highlight is as much wider as the panel looks, and as much weaker: a mirror
+            // shows the panel as bright as it is. A lobe covers 4 pi a^2 n.v, less at a glance.
+            float a = rough * rough;
+            float lobe = a * a * max(ndv, 1e-2);
+            e *= share * lobe / (lobe + 0.25 * share);
+#ifdef SCENE3D_SMOOTH
+            AddLight(e, shadow, n, v, way, f0, rough, none, s);
+#else
+            float glance = Dot3(n, way);
+            if (glance > 0.0) {
+                s += e * glance * Specular(n, v, way, glance, f0, rough);
+            }
+#endif
+        }
+        return;
+    }
+#ifdef SCENE3D_SMOOTH
+    AddLight(color * fall, shadow, n, v, to / d, f0, rough, l, s);
+#else
+    precise float3 e = color * ndl * fall * shadow;
+    l += e;
+    if (rough > 0.0) {
+        s += e * Specular(n, v, to / d, ndl, f0, rough);
+    }
+#endif
 }
 
 // The light factor of a lit surface pixel (SV_Position `position`), with its front normal (xyz, w = 1 billboard), a
 // billboard's axis and the draw light. With rough > 0 `spec` takes the mirrored light of a surface with reflectance
-// f0 (stepped and clamped like the factor, to add to the colour); else 0.
-float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, float3 f0, float rough, out float3 spec)
+// f0 (stepped and clamped like the factor, to add to the colour); else 0. `texture` as the draw passed it on.
+float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, float3 f0, float rough, uint texture,
+                    out float3 spec)
 {
     // the world position as the CPU's world_pos: the ray through the pixel centre (position.xy) to the view depth,
     // which is near / depth (reverse-Z)
@@ -1031,14 +1350,14 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
         }
 #endif
     }
-    if (SunDir.w != 0.0) {
+    if (SunDir.w != 0.0 && Lit(texture, SunColor.w)) {
 #ifdef SCENE3D_SMOOTH
-        AddLight(SunColor.rgb, RoundSunShadow(pos), n, v, -SunDir.xyz, f0, rough, l, s);
+        AddLight(SunLight(pos), RoundSunShadow(pos), n, v, -SunDir.xyz, f0, rough, l, s);
 #else
         float ndl = max(-Dot3(n, SunDir.xyz), 0.0);
         if (ndl > 0.0) {
             float shadow = SunShadow(position, pos, n, ndl);
-            precise float3 e = SunColor.rgb * ndl * shadow;
+            precise float3 e = SunLight(pos) * ndl * shadow;
             l += e;
             if (rough > 0.0) {
                 s += e * Specular(n, v, -SunDir.xyz, ndl, f0, rough);
@@ -1046,30 +1365,22 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
         }
 #endif
     }
-    for (uint k = 0u; k < Counts.x; k++) {
-        float4 p = Points[2u * k];
-        float3 to;
-        float d;
-        float fall = LampShare(k, pos, to, d);
-        if (fall <= 0.0) {
-            continue;
+    [loop] for (uint k = 0u; k < Counts.x; k++) {
+        if (Reaches(Points[2u * k], pos) && Lit(texture, Extras[k].x)) {
+            AddLamp(LampAt(k), k, position, pos, n, v, normal, axis, f0, rough, l, s);
         }
-        precise float ndl = normal.w != 0.0 ? 1.0 : Dot3(n, to) / d;
-#ifdef SCENE3D_SMOOTH
-        float shadow = PointShadow(k, position, pos, n, normal, axis, p.xyz, d, max(ndl, 0.0));
-        AddLight(Points[2u * k + 1u].rgb * fall, shadow, n, v, to / d, f0, rough, l, s);
-#else
-        if (ndl <= 0.0) {
-            continue;
-        }
-        float shadow = PointShadow(k, position, pos, n, normal, axis, p.xyz, d, ndl);
-        precise float3 e = Points[2u * k + 1u].rgb * ndl * fall * shadow;
-        l += e;
-        if (rough > 0.0) {
-            s += e * Specular(n, v, to / d, ndl, f0, rough);
-        }
-#endif
     }
+#ifdef SCENE3D_MANY
+    if (ManyRows.z != 0u) {
+        uint2 run = ManyRun(position.xy, z);
+        [loop] for (uint j = run.x; j < run.x + run.y; j++) {
+            Lamp lamp = ManyLamp(j);
+            if (Reaches(lamp.at, pos) && Lit(texture, lamp.extra.x)) {
+                AddLamp(lamp, 0u, position, pos, n, v, normal, axis, f0, rough, l, s);
+            }
+        }
+    }
+#endif
 #ifdef SCENE3D_SMOOTH
     if (Finish == kSkin) {
         // red is full first; cut off by itself it would turn bright skin green
@@ -1083,9 +1394,9 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
 
 // shade.rs surface_h: the colour of a surface pixel of linear colour `base` under the frame's light and fog (C5).
 // Unlit, the light levels step light times fog together, and the fog colour fills what the distance took away.
-// Lit, a texture (`id`) with a surface (C7) keeps base * (1 - metallic) for the diffuse light and adds what it
+// Lit, a `texture` (as the draw passed it on) with a surface (C7) keeps base * (1 - metallic) for the diffuse light and adds what it
 // mirrors; billboards stay matte (they face every light, so they have no highlight).
-float3 SurfaceColor(float3 base, float4 position, float4 normal, float2 axis, float light, uint id)
+float3 SurfaceColor(float3 base, float4 position, float4 normal, float2 axis, float light, uint texture)
 {
     float z = ViewDepth(position);
     bool fogOn = FogColor.w != 0.0;
@@ -1115,7 +1426,7 @@ float3 SurfaceColor(float3 base, float4 position, float4 normal, float2 axis, fl
 #ifdef SCENE3D_LAYERS
     float2 surface = Layered.xy;
 #else
-    float2 surface = normal.w != 0.0 ? float2(0.0, 0.0) : SurfaceOf(id);
+    float2 surface = normal.w != 0.0 ? float2(0.0, 0.0) : SurfaceOf(texture & kTexture);
 #endif
     float3 f0 = lerp(float3(0.04, 0.04, 0.04), base, surface.y);
 #ifdef SCENE3D_SMOOTH
@@ -1136,7 +1447,7 @@ float3 SurfaceColor(float3 base, float4 position, float4 normal, float2 axis, fl
     surface.x = lerp(surface.x, 0.16, Slimy);
 #endif
     float3 spec;
-    float3 l = SurfaceLight(position, normal, axis, light, f0, surface.x, spec);
+    float3 l = SurfaceLight(position, normal, axis, light, f0, surface.x, texture, spec);
 #ifdef SCENE3D_LAYERS
     spec *= Layered.z;
 #endif

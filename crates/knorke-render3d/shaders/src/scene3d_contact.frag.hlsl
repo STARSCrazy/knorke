@@ -4,10 +4,13 @@
 // the light through the frame's depth buffer, in short steps first, and starts each at another place in every pixel of a
 // 4 x 4 block; scene3d_relight.frag.hlsl takes the mean of a block.
 #define SCENE3D_SURFACE t1
+#define SCENE3D_INFOS t2
+#define SCENE3D_POOL t3
+#define SCENE3D_SRGB t4
 #include "scene3d_relight.hlsli"
 
 // 1 = lit, 0 = shaded: the light from the unit direction l, up to `far` away, on the spot of pixel p.
-float Lit(int2 p, Spot s, float3 l, float far, float first)
+float Open(int2 p, Spot s, float3 l, float far, float first)
 {
     int2 q;
     return 1.0 - Meet(p, s, l, far, 12, first, q);
@@ -23,14 +26,14 @@ float4 main(float4 position : SV_Position) : SV_Target0
     }
     float first = (float(kBayer4[p.y & 3][p.x & 3]) + 0.5) / 16.0;
     if (SunDir.w != 0.0) {
-        lit.x = Lit(p, s, -FromWorld(SunDir.xyz), Spare.x, first);
+        lit.x = Open(p, s, -FromWorld(SunDir.xyz), Spare.x, first);
     }
     float most = 0.0;
     float3 lamp = 0.0;
     for (uint k = 0u; k < Counts.x; k++) {
         float3 to;
         float d, ndl;
-        float e = Strength(LampLight(k, s, to, d, ndl));
+        float e = Strength(LampLight(LampAt(k), s, to, d, ndl));
         if (e > most) {
             most = e;
             lamp = to;
@@ -38,7 +41,7 @@ float4 main(float4 position : SV_Position) : SV_Target0
     }
     if (most > 0.0) {
         float d = length(lamp);
-        lit.y = Lit(p, s, FromWorld(lamp / d), min(Spare.x, d), first);
+        lit.y = Open(p, s, FromWorld(lamp / d), min(Spare.x, d), first);
     }
     return float4(lit, 0.0, 0.0);
 }

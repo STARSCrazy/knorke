@@ -63,6 +63,7 @@ fn lamp(x: f32, cone: Option<Cone>) -> PointLight {
         seed: 0,
         shadows: true,
         cone,
+        ..Default::default()
     }
 }
 

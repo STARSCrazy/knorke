@@ -108,12 +108,13 @@ pub use upscale::Upscaler;
 use crate::backdrop::{BackLayer, back_layers};
 use crate::grid_chunks::{CHUNK, GridChunks, GridQuad, NO_CAST, build_shadow, grid_quad};
 use crate::inspect::{Inspect, Map};
-use crate::light::{FrameLight, LightUniform, NO_LIGHT};
+use crate::light::{FrameLight, LightUniform, NEAR_BOXES, NO_LIGHT, unlit};
 use crate::look::{
     AmbientOcclusion, Bounce, Exposure, Film, Flare, FlareUniform, Focus, Fog, FogUniform,
     LensUniform, LookUniform, Mist, MistUniform, MotionUniform, OcclusionUniform, Outlines,
     PixelUniform, look_uniform, palette_table, pixel_uniform,
 };
+use crate::many::ManyLights;
 use crate::material::{Material, materials};
 use crate::pool::TexelPool;
 use crate::shadow::{
@@ -581,8 +582,18 @@ pub struct Options3d {
     pub shadow_half: f32,
     /// Half-size of a second sun shadow box right before the eye, with a map of its own of
     /// `shadow_res`: fine shadows on what is near, whatever `shadow_half` is. Costs a second
-    /// drawing of the casters; 0 = none. The CPU has no such box.
+    /// drawing of the casters; 0 = none. The CPU has no such box. Over its outer tenth its shadow
+    /// passes into that of the next wider box.
     pub shadow_near: f32,
+    /// With `shadow_near`: how many finer boxes there are in all, 1 to 3, each the same factor
+    /// wider than the last on the way to `shadow_half`, so that the shadows coarsen evenly into
+    /// the distance. Each has a map of its own and draws the casters once more. Single hairs cast
+    /// into the finest only.
+    pub shadow_cascades: u8,
+    /// Beyond the 16 lamps nearest to the eye up to 1008 more shine, without shadows and only on
+    /// surfaces, not on particles or in mist. A pixel asks only the lamps around it. With 16
+    /// lamps or fewer it costs nothing.
+    pub many_lights: bool,
     /// Shadow bias in world units; the slope term is 2x this scaled by 1 - n.l (the CPU's
     /// `shadow_bias`).
     pub shadow_bias: f32,
@@ -679,6 +690,8 @@ impl Default for Options3d {
             shadow_res: 512,
             shadow_half: 32.0,
             shadow_near: 0.0,
+            shadow_cascades: 1,
+            many_lights: false,
             shadow_bias: 0.02,
             point_shadow_res: 128,
             shadow_soft: 0.0,
@@ -1199,6 +1212,18 @@ fn on_face(rows: &SunRows, centre: Vec3) -> bool {
     beside(right) && beside(up)
 }
 
+/// Half-sizes of the finer sun shadow boxes, the finest first.
+fn near_boxes(o: &Options3d) -> impl Iterator<Item = f32> + Clone + use<> {
+    let near = o.shadow_near;
+    let count = match usize::from(o.shadow_cascades).clamp(1, NEAR_BOXES) {
+        _ if near.is_nan() || near <= 0.0 => 0,
+        n if near < o.shadow_half => n,
+        _ => 1,
+    };
+    let factor = (o.shadow_half / near).powf(1.0 / count.max(1) as f32);
+    (0..count).map(move |k| near * factor.powi(k as i32))
+}
+
 fn viewport(x: u32, y: u32, w: u32, h: u32) -> SDL_GPUViewport {
     SDL_GPUViewport {
         x: x as f32,
@@ -1230,6 +1255,10 @@ pub struct Renderer3d<'d> {
     /// Pool and decode table written by the last prepare and not yet copied.
     pool_pending: bool,
     srgb_pending: bool,
+    /// The lamps beyond the picked ones, made with the first frame that has any.
+    many: ManyLights,
+    many_rows: Option<Buffer<'d>>,
+    many_pending: bool,
     grids: HandleMap<SceneGrid, GpuGrid<'d>>,
     meshes: HandleMap<Mesh, GpuMesh<'d>>,
     crowds: HandleMap<Crowd, GpuCrowd<'d>>,
@@ -1299,8 +1328,8 @@ pub struct Renderer3d<'d> {
     sun: SunRows,
     /// The stipple anchor of the sun map (`sun_anchor`).
     sun_anchor: [i32; 4],
-    /// Rows and anchor of the finer box, if there is one (`Options3d::shadow_near`).
-    sun_near: Option<(SunRows, [i32; 4])>,
+    /// Rows and anchor of the finer boxes, the finest first (`Options3d::shadow_near`).
+    sun_near: Vec<(SunRows, [i32; 4])>,
     /// Key of the map's content, and the key the frame draws the map for (None: the map is
     /// current or the sun casts no shadow).
     shadow_key: Option<u64>,
@@ -1435,6 +1464,9 @@ impl<'d> Renderer3d<'d> {
             materials: Buffer::new(gpu, "material table"),
             pool_pending: false,
             srgb_pending: false,
+            many: ManyLights::default(),
+            many_rows: None,
+            many_pending: false,
             grids: HandleMap::new(),
             meshes: HandleMap::new(),
             crowds: HandleMap::new(),
@@ -1493,7 +1525,7 @@ impl<'d> Renderer3d<'d> {
             casters: Buffer::new(gpu, "shadow casters"),
             sun: [[0.0; 4]; 4],
             sun_anchor: [0; 4],
-            sun_near: None,
+            sun_near: Vec::new(),
             shadow_key: None,
             shadow_pending: None,
             billboards: Vec::new(),
@@ -1751,6 +1783,22 @@ impl<'d> Renderer3d<'d> {
             self.pool_pending = true;
         }
         light.set_surfaces(self.pool.surfaces());
+        light.set_masks(&scene.lights, &scene.textures, frame.time);
+        if o.many_lights
+            && light.set_many(
+                &mut self.many,
+                &self.view,
+                &scene.lights,
+                &scene.textures,
+                frame.time,
+            )
+        {
+            let buffer = self
+                .many_rows
+                .get_or_insert_with(|| Buffer::new(self.gpu, "many lights"));
+            buffer.write(bytemuck::cast_slice(&self.many.rows))?;
+            self.many_pending = true;
+        }
         if self.srgb.bytes == 0 {
             let table: [f32; 256] =
                 std::array::from_fn(|c| Srgba8::new(c as u8, 0, 0, 255).to_linear().r);
@@ -2010,6 +2058,7 @@ impl<'d> Renderer3d<'d> {
                     let [du, dv] = off.unwrap_or([0.0, 0.0]);
                     let vertices = body.vertices().len() as u32;
                     let params = [du, dv, d.light, f32::from_bits(tex as u32)];
+                    let texture = unlit(d.channels, tex as u32);
                     let Some(add) = blend_mode(d.blend) else {
                         #[cfg(feature = "virtual-geometry")]
                         if let Some(stream) = self.streams.get_mut(handle)
@@ -2053,7 +2102,7 @@ impl<'d> Renderer3d<'d> {
                                     du,
                                     dv,
                                     d.light,
-                                    params[3],
+                                    texture,
                                     wet.0,
                                     wet.1,
                                     under[0],
@@ -2100,7 +2149,7 @@ impl<'d> Renderer3d<'d> {
                                 self.write_hair(handle, cards, h, hairs, (&frame.view, finest))?;
                             if let Some((vertices, cast)) = planned {
                                 let per = f32::from_bits(hairs.per() as u32);
-                                let texture = f32::from_bits(h.texture as u32);
+                                let texture = unlit(d.channels, h.texture as u32);
                                 if !hidden {
                                     self.hair_draws.push(Draw::Hairs {
                                         mesh: handle,
@@ -2163,7 +2212,7 @@ impl<'d> Renderer3d<'d> {
                     let what = GlassKind::Mesh {
                         mesh: handle,
                         vertices,
-                        params,
+                        params: [du, dv, d.light, texture],
                         cull: d.cull,
                         alpha: d.alpha,
                         add,
@@ -2293,8 +2342,8 @@ impl<'d> Renderer3d<'d> {
         // the map always exists: the surface programs bind it
         let res = o.shadow_res.max(1);
         let size = if shadow_sun.is_some() { res } else { 1 };
-        let near = o.shadow_near > 0.0 && shadow_sun.is_some();
-        let wide = if near { 2 * size } else { size };
+        let near = near_boxes(o).filter(|_| shadow_sun.is_some());
+        let wide = size * (1 + near.clone().count() as u32);
         if self.shadow_map.as_ref().is_none_or(|t| {
             shadow_sun.is_some() && (t.desc().width, t.desc().height) != (wide, size)
         }) {
@@ -2308,7 +2357,7 @@ impl<'d> Renderer3d<'d> {
             self.shadow_depth = Some(Texture::depth_target(self.gpu, wide, size, DEPTH_FORMAT)?);
             self.shadow_key = None;
         }
-        self.sun_near = None;
+        self.sun_near.clear();
         let wide_box = shadow_sun
             .filter(|_| !self.shadow_draws.is_empty())
             .and_then(|s| sun_box(&s, eye, o.shadow_half, res as usize, heights.0, heights.1));
@@ -2316,21 +2365,22 @@ impl<'d> Renderer3d<'d> {
             light.set_sun_shadow(&b, res, o.shadow_bias);
             self.sun = sun_rows(&b);
             self.sun_anchor = sun_anchor(&b, res);
-            self.sun_near = near
-                .then(|| eye + frame.view.forward * (0.7 * o.shadow_near))
-                .and_then(|at| sun_box(&shadow_sun?, at, o.shadow_near, res as usize, 0.0, 0.0))
-                .map(|small| {
-                    // the depth of every caster the wide box takes: a far wall shades the near
-                    let small = SunBox {
-                        near: b.near,
-                        far: b.far,
-                        ..small
-                    };
-                    light.set_near_sun_shadow(&small);
-                    let [x, y, ..] = sun_anchor(&small, res);
-                    let x = (i64::from(x) - i64::from(res)).rem_euclid(4) as i32;
-                    (sun_rows(&small), [x, y, 0, 0])
-                });
+            for (k, half) in near.enumerate() {
+                let at = eye + frame.view.forward * (0.7 * half);
+                let small = shadow_sun.and_then(|s| sun_box(&s, at, half, res as usize, 0.0, 0.0));
+                let Some(small) = small else { break };
+                // the depth of every caster the wide box takes: a far wall shades the near
+                let small = SunBox {
+                    near: b.near,
+                    far: b.far,
+                    ..small
+                };
+                light.set_near_sun_shadow(k, &small);
+                let [x, y, ..] = sun_anchor(&small, res);
+                let left = (k as i64 + 1) * i64::from(res);
+                let x = (i64::from(x) - left).rem_euclid(4) as i32;
+                self.sun_near.push((sun_rows(&small), [x, y, 0, 0]));
+            }
             let key = self.shadow_key_of(frame, &b, res);
             if self.shadow_key != Some(key) {
                 self.shadow_pending = Some(key);
@@ -2401,7 +2451,7 @@ impl<'d> Renderer3d<'d> {
             })
             .sum();
         if self.shadow_pending.is_some() {
-            let maps = 1 + u32::from(self.sun_near.is_some());
+            let maps = 1 + self.sun_near.len() as u32;
             s.shadow_draws += maps * self.shadow_draws.len() as u32 + self.hair_casts.len() as u32;
         }
         for d in self.draws.iter().chain(&self.hair_draws) {
@@ -3161,6 +3211,10 @@ impl<'d> Renderer3d<'d> {
                 lut.upload(&mut copy)?;
                 self.lut_pending = false;
             }
+            if let Some(many) = self.many_rows.as_ref().filter(|_| self.many_pending) {
+                many.upload(&mut copy)?;
+                self.many_pending = false;
+            }
             if self.palette_pending {
                 self.palette.upload(&mut copy)?;
                 self.palette_pending = false;
@@ -3311,13 +3365,16 @@ impl<'d> Renderer3d<'d> {
         };
         let view = bytemuck::bytes_of(&self.view);
         let srgb = self.srgb.buffer()?;
-        // the lit programs bind the probe's table after the pool; without one any buffer does
+        // the lit programs bind the probe's table and the lamps beyond the first after the pool; without
+        // them any buffer does
         let probe = self.probe.as_ref().and_then(|maps| maps.table());
+        let many = self.many_rows.as_ref().map(|b| b.buffer()).transpose()?;
         let lit = [
             self.infos.buffer()?,
             self.texels.buffer()?,
             srgb,
             probe.unwrap_or(srgb),
+            many.unwrap_or(srgb),
         ];
         let fragment = &lit[..3];
         let materials = self.materials.buffer()?;
@@ -3693,7 +3750,7 @@ impl<'d> Renderer3d<'d> {
             if let Some(bounce) = &self.bounce {
                 self.record_bounce(cmd, picture, bounce, uniform)?;
             }
-            self.record_relight(cmd, picture, shadow_map, lit[3], uniform)?;
+            self.record_relight(cmd, picture, shadow_map, lit, uniform)?;
         }
         if !self.hair_draws.is_empty() {
             // after ambient occlusion, which would take a thousand hairs for as many creases
@@ -3791,16 +3848,14 @@ impl<'d> Renderer3d<'d> {
             },
         )?;
         let res = map.desc().height;
-        let near = self
-            .sun_near
-            .iter()
-            .map(|(rows, anchor)| (res, rows, *anchor));
+        let near = self.sun_near.iter().zip(1..);
+        let near = near.map(|((rows, anchor), k)| (k * res, rows, *anchor));
         for (x, rows, anchor) in [(0, &self.sun, self.sun_anchor)].into_iter().chain(near) {
             pass.set_viewport(&viewport(x, 0, res, res));
             for d in &self.shadow_draws {
                 self.draw_shadow(&mut pass, d, rows, anchor)?;
             }
-            let hairs = if x > 0 { &self.hair_casts[..] } else { &[] };
+            let hairs = if x == res { &self.hair_casts[..] } else { &[] };
             for (cast, vertices) in hairs {
                 self.draw_hair_shadow(&mut pass, cast, *vertices, (rows, res), anchor)?;
             }

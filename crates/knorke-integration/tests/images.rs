@@ -274,7 +274,7 @@ fn light_ids_stable() {
         flicker: 0.0,
         seed: 0,
         shadows: false,
-        cone: None,
+        ..Default::default()
     };
     let a = r.create_light(l(0.0));
     let b = r.create_light(l(1.0));
@@ -530,7 +530,7 @@ fn torch(pos: [f32; 3], shadows: bool) -> PointLight {
         flicker: 0.0,
         seed: 7,
         shadows,
-        cone: None,
+        ..Default::default()
     }
 }
 
@@ -1692,7 +1692,7 @@ fn glass_wall_shows_room_behind() {
             flicker: 0.0,
             seed: 1,
             shadows: true,
-            cone: None,
+            ..Default::default()
         });
         common::render(&mut s, &common::camera(), 0.0);
         s.renderer.rgba().to_vec()
@@ -2391,7 +2391,7 @@ fn torch_lights_glass_beyond_opaque_pixels() {
                 flicker: 0.0,
                 seed: 1,
                 shadows: false,
-                cone: None,
+                ..Default::default()
             });
         }
         r.begin(&Camera::default());
@@ -2419,7 +2419,7 @@ fn stats_of_last_frame() {
         flicker: 0.0,
         seed: 1,
         shadows: true,
-        cone: None,
+        ..Default::default()
     });
     // covers the whole view
     let big: Vec<Vertex> = square(-2.0)

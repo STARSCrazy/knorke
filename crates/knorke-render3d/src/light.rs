@@ -8,29 +8,42 @@
 
 use knorke_math::{Srgba8, Vec3, Vec3Ext};
 use knorke_scene3d::light::{
-    Lights, MAX_LIGHTS, SunBox, color_scaled, light_point, point_base, soft_width, step_light,
+    ConeShape, LightMask, Lights, MAX_LIGHTS, PointLight, SunBox, color_scaled, frame_color,
+    light_point, point_base, soft_width, step_light,
 };
 use knorke_scene3d::particles::{PARTICLE_EMISSIVE, Particle};
+use knorke_scene3d::textures::Textures;
 
+use crate::many::ManyLights;
 use crate::shadow::sun_rows;
 use crate::view::{ViewUniform, stand};
 
 /// Rows of [`LightUniform`] before the point lights.
-const HEAD: usize = 21;
+const HEAD: usize = 23;
 /// Row of the first point light's cone, three rows each.
 const CONES: usize = HEAD + 2 * MAX_LIGHTS;
 /// Row of the eye of the picture smooth surfaces mirror; its axes, size and projection follow.
 const MIRROR: usize = CONES + 3 * MAX_LIGHTS;
 /// Row of the first of the [`Places`]; what lies between them and how many there are follow.
 const PLACES: usize = MIRROR + 5;
+/// Row of the sun's mask, two rows.
+const SUN_MASK: usize = PLACES + 3;
+/// Row of the first point light's extras, one row each.
+const EXTRAS: usize = SUN_MASK + 2;
+/// Row of the first point light's panel, two rows each.
+const PANELS: usize = EXTRAS + MAX_LIGHTS;
+/// Row of the grid of the lamps beyond these, two rows.
+const MANY: usize = PANELS + 2 * MAX_LIGHTS;
 /// Rows of [`LightUniform`].
-const ROWS: usize = PLACES + 3;
+const ROWS: usize = MANY + 2;
 /// Row of the environment's zenith; horizon and ground follow.
 const ENVIRONMENT: usize = 14;
 /// Row of the probe's place; the corners of its room follow.
 const PROBE: usize = 17;
-/// Row of the finer sun shadow box.
+/// Row of the first of the finer sun shadow boxes.
 const NEAR: usize = 20;
+/// Most finer sun shadow boxes beside the wide one.
+pub(crate) const NEAR_BOXES: usize = HEAD - NEAR;
 
 /// Fragment uniform of the lit surface programs (`scene3d_light.hlsli`), `float4` rows: eye,
 /// right, up, forward, projection (as [`ViewUniform`], for the world position of a pixel);
@@ -43,12 +56,15 @@ const NEAR: usize = 20;
 /// soft width); the environment's zenith (colour times strength, w = 1 environment on),
 /// horizon and ground; where the probe's pictures were taken (w = its strength, 0 = no probe),
 /// the lower corner of its room (w = texels a side of a picture) and the upper (w = levels of
-/// its table); the finer sun shadow box (origin, half; 0 = none); per point light (position, radius) and (colour times flickered strength, cube
+/// its table); three finer sun shadow boxes, the finest first (origin, half; 0 = none); per point light (position, radius) and (colour times flickered strength, cube
 /// atlas row + 1 or 0 = no shadow); then per point light its cone (`ConeShape`): (axis, scale,
 /// 0 = no cone), (map x axis, offset) and (map y axis, atlas column); then the view of the last
 /// frame's picture in its pixels (eye, 1 = there is one), (right, width), (up, height), forward and
 /// projection; then the places of the probe's light (first, its entry in the table), 1 / (their
-/// distance) and (how many each way, how much they count, 0..1).
+/// distance) and (how many each way, how much they count, 0..1); then the sun's mask
+/// (`SunMask::rows`; its texture's id + 1 lies in the bits of the sun colour's w, with its light channels,
+/// `unlit`); then per point light its mask (the same, `ConeShape::slide_scale` or 0 = a profile); then per point light its panel
+/// (`Panel::sides`; w = 1 there is one); then where the lamps beyond these are found (`ManyUniform`).
 pub type LightUniform = [[f32; 4]; ROWS];
 
 /// Light from the surroundings in place of the flat ambient light: the sky above, the horizon
@@ -129,6 +145,55 @@ impl Places {
     }
 }
 
+/// The light `channels` that something does not have, in the bits above a texture id: 0 for all of them.
+pub(crate) fn unlit(channels: u8, texture: u32) -> f32 {
+    f32::from_bits(texture | u32::from(!channels) << 23)
+}
+
+/// Rows of a lamp in the programs (`Lamp` of scene3d_light.hlsli): (place, radius), (colour, 0 = no shadow), its
+/// cone, its mask and its panel, as [`LightUniform`] tells them.
+pub(crate) const LAMP_ROWS: usize = 8;
+
+/// The rows of `l`, whose light has the colour `c` and whose mask the texture `mask` - 1.
+fn lamp_rows(l: &PointLight, c: [f32; 3], mask: u32) -> [[f32; 4]; LAMP_ROWS] {
+    let row = |v: Vec3, w: f32| [v.x, v.y, v.z, w];
+    let mut rows = [[0.0; 4]; LAMP_ROWS];
+    rows[0] = row(l.pos, l.radius);
+    rows[1] = [c[0], c[1], c[2], 0.0];
+    let shape = l.cone.map(|cone| cone.shape());
+    // a profile turns with the cone; without one the lamp hangs, and scale 0 lets all light by
+    let hangs = matches!(l.mask, Some(LightMask::Profile(_)));
+    if let Some(s) = shape.or_else(|| hangs.then(ConeShape::hanging)) {
+        rows[2] = row(s.axis, s.scale);
+        rows[3] = row(s.right, s.offset);
+        rows[4] = row(s.up, 0.0);
+    }
+    let slide = shape.filter(|_| !hangs).map_or(0.0, |s| s.slide_scale());
+    rows[5] = [unlit(l.channels, mask), slide, 0.0, 0.0];
+    if let Some([wide, high]) = l.panel.and_then(|p| p.sides()) {
+        rows[6] = row(wide, 1.0);
+        rows[7] = row(high, 0.0);
+    }
+    rows
+}
+
+/// What a light's mask of `texture` shows at `time`: its texture id + 1.
+fn mask_entry(textures: &Textures, texture: i32, time: f64) -> Option<u32> {
+    let (id, _) = textures.resolve(texture, time);
+    textures.get(id).map(|_| id as u32 + 1)
+}
+
+/// The same of a lamp, 0 = no mask.
+fn lamp_mask(textures: &Textures, l: &PointLight, time: f64) -> u32 {
+    let texture = match (l.mask, l.cone) {
+        (Some(LightMask::Slide(t)), Some(_)) | (Some(LightMask::Profile(t)), _) => Some(t),
+        _ => None,
+    };
+    texture
+        .and_then(|t| mask_entry(textures, t, time))
+        .unwrap_or(0)
+}
+
 /// The table before the first frame.
 pub(crate) const NO_LIGHT: LightUniform = [[0.0; 4]; ROWS];
 
@@ -169,21 +234,17 @@ impl FrameLight {
                 let d = sun.dir.normalized();
                 let c = color_scaled(sun.color, sun.strength);
                 uniform[6] = [d.x, d.y, d.z, 1.0];
-                uniform[7] = [c[0], c[1], c[2], 0.0];
+                uniform[7] = [c[0], c[1], c[2], unlit(sun.channels, 0)];
                 let f = d.normalized();
                 uniform[13] = [f.x, f.y, f.z, 0.0];
             }
             for (k, (id, c)) in picked[..count].iter().enumerate() {
                 if let Some(l) = lights.get(*id) {
-                    uniform[HEAD + 2 * k] = [l.pos.x, l.pos.y, l.pos.z, l.radius];
-                    uniform[HEAD + 2 * k + 1] = [c[0], c[1], c[2], 0.0];
-                    if let Some(cone) = l.cone {
-                        let s = cone.shape();
-                        let row = |v: Vec3, w: f32| [v.x, v.y, v.z, w];
-                        uniform[CONES + 3 * k] = row(s.axis, s.scale);
-                        uniform[CONES + 3 * k + 1] = row(s.right, s.offset);
-                        uniform[CONES + 3 * k + 2] = row(s.up, 0.0);
-                    }
+                    let rows = lamp_rows(l, *c, 0);
+                    uniform[HEAD + 2 * k..][..2].copy_from_slice(&rows[..2]);
+                    uniform[CONES + 3 * k..][..3].copy_from_slice(&rows[2..5]);
+                    uniform[EXTRAS + k] = rows[5];
+                    uniform[PANELS + 2 * k..][..2].copy_from_slice(&rows[6..]);
                 }
             }
         }
@@ -207,10 +268,10 @@ impl FrameLight {
         self.uniform[12][..3].copy_from_slice(&[1.0, bias, res as f32]);
     }
 
-    /// Shadows the sun by the finer map of `near` where it reaches, right of the other one in
-    /// the same texture.
-    pub fn set_near_sun_shadow(&mut self, near: &SunBox) {
-        self.uniform[NEAR] = sun_rows(near)[0];
+    /// Shadows the sun by the finer map `k` (0 the finest, up to 2) of `near` where it reaches,
+    /// `k + 1` maps right of the wide one in the same texture.
+    pub fn set_near_sun_shadow(&mut self, k: usize, near: &SunBox) {
+        self.uniform[NEAR..HEAD][k] = sun_rows(near)[0];
     }
 
     /// Smooth surfaces mirror the picture of `width` x `height` pixels taken with `view`, whose
@@ -267,6 +328,57 @@ impl FrameLight {
         self.uniform[PLACES + 2] = [x, y, z, share];
     }
 
+    /// Puts the masks of the sun and of the picked point lights before them, as their textures show at
+    /// `time`; one without a texture masks nothing.
+    pub fn set_masks(&mut self, lights: &Lights, textures: &Textures, time: f64) {
+        if let Some((sun, mask)) = lights.sun.and_then(|s| Some((s, s.mask?)))
+            && let Some(id) = mask_entry(textures, mask.texture, time)
+            && self.on
+            && mask.size > 0.0
+        {
+            let rows = mask.rows(sun.dir.normalized(), time);
+            self.uniform[SUN_MASK..EXTRAS].copy_from_slice(&rows);
+            self.uniform[7][3] = unlit(sun.channels, id);
+        }
+        for (k, (id, c)) in self.picked[..self.count].iter().enumerate() {
+            if let Some(l) = lights.get(*id) {
+                self.uniform[EXTRAS + k] = lamp_rows(l, *c, lamp_mask(textures, l, time))[5];
+            }
+        }
+    }
+
+    /// Lets the surface programs take the lamps beyond the picked ones from the table that `many` fills.
+    pub(crate) fn set_many(
+        &mut self,
+        many: &mut ManyLights,
+        view: &ViewUniform,
+        lights: &Lights,
+        textures: &Textures,
+        time: f64,
+    ) -> bool {
+        let picked = &self.picked[..self.count];
+        // with room among the picked no lamp is left over
+        if self.count < MAX_LIGHTS {
+            return false;
+        }
+        let others = lights
+            .iter()
+            .filter(|(id, _)| picked.iter().all(|p| p.0 != *id));
+        let lamps = others.filter_map(|(_, l)| {
+            let c = frame_color(l, time)?;
+            Some((
+                l.pos,
+                l.radius,
+                lamp_rows(l, c, lamp_mask(textures, l, time)),
+            ))
+        });
+        let Some(rows) = many.build(view, lamps) else {
+            return false;
+        };
+        self.uniform[MANY..].copy_from_slice(&rows);
+        true
+    }
+
     /// Lets the surface programs read the textures' surfaces from entry `first` of the texel
     /// pool's table (`TexelPool::surfaces`; 0 = every texture is matte).
     pub fn set_surfaces(&mut self, first: u32) {
@@ -298,8 +410,12 @@ impl FrameLight {
         let picked = self.picked[..self.count].iter().filter_map(|&(id, c)| {
             let l = lights.get(id)?;
             let to = l.pos - p.position;
-            let share = l.cone.map_or(1.0, |c| c.shape().factor(to, to.length()));
-            Some((l, c.map(|c| c * share)))
+            let cone = l.cone.map_or(1.0, |c| c.shape().factor(to, to.length()));
+            // `light_point` takes the falloff of a point, which this turns into that of a panel (`LampFalloff`)
+            let panel = l.panel.filter(|p| p.sides().is_some()).map_or(1.0, |p| {
+                p.share(to) * (1.0 + to.dot(to) / (l.radius * l.radius)).powi(2)
+            });
+            Some((l, c.map(|c| c * cone * panel)))
         });
         let l = step_light(light_point(self.base, picked, p.position), self.levels);
         std::array::from_fn(|k| tint[k] * l[k].clamp(0.0, 1.0))
@@ -310,7 +426,7 @@ impl FrameLight {
 mod tests {
     use super::*;
     use knorke_math::Srgba8;
-    use knorke_scene3d::light::{Cone, PointLight, Sun};
+    use knorke_scene3d::light::{Cone, Sun};
 
     #[test]
     fn table_holds_ambient_sun_and_flickered_lights() {
@@ -321,6 +437,7 @@ mod tests {
             color: Srgba8::WHITE,
             strength: 0.5,
             shadows: false,
+            ..Default::default()
         });
         let torch = PointLight {
             pos: Vec3::new(1.0, 1.0, 1.0),
@@ -330,7 +447,7 @@ mod tests {
             flicker: 0.5,
             seed: 4,
             shadows: false,
-            cone: None,
+            ..Default::default()
         };
         lights.create(torch);
         let view = [[0.0; 4]; 6];
@@ -417,6 +534,31 @@ mod tests {
         };
         let down = below(Vec3::new(0.0, -1.0, 0.0));
         assert!(down > below(Vec3::new(0.0, 1.0, 0.0)) + 0.05, "{down}");
+        // a panel lights one before it as a wall that faces it, by its own falloff
+        lights.ambient.1 = 0.0;
+        lights.sun = None;
+        let panel = knorke_scene3d::light::Panel {
+            facing: Vec3::new(0.0, -1.0, 0.0),
+            half_width: 0.5,
+            half_height: 0.5,
+        };
+        let lamp = PointLight {
+            panel: Some(panel),
+            flicker: 0.0,
+            ..torch
+        };
+        assert!(lights.set(0, lamp));
+        let frame = FrameLight::new(&lights, &view, 0.7, true, 0);
+        let at = |y: f32| {
+            let position = torch.pos - Vec3::new(0.0, y, 0.0);
+            frame.particle(&lights, &Particle { position, ..p }, [1.0; 3])[0]
+        };
+        let end = |q: f32| (1.0 - q.powi(4)).powi(2);
+        for y in [0.5f32, 1.5, 2.0] {
+            let want = end(y / 3.0) / (1.0 + std::f32::consts::PI * y * y);
+            assert!((at(y) - want).abs() < 1e-5, "{y}: {} {want}", at(y));
+        }
+        assert_eq!(at(-0.5), 0.0, "behind it");
         let glow = Particle {
             flags: PARTICLE_EMISSIVE,
             ..p

@@ -519,6 +519,10 @@ pub struct MeshDraw {
     pub face: FaceLight,
     /// Single hairs over the cards of a [`Mesh::posed`].
     pub hairs: Option<HairShow>,
+    /// Lit only by the sun and the lamps it shares a bit with
+    /// ([`channels`](crate::light::PointLight::channels)); all bits set = by every light. The GPU
+    /// renderer's alone. Whatever is no mesh, grids and sprites, has all of them.
+    pub channels: u8,
 }
 
 /// How wet a mesh is ([`MeshDraw::wet`]); by default dry.
@@ -567,6 +571,7 @@ impl MeshDraw {
             wet: Wet::default(),
             face: FaceLight::default(),
             hairs: None,
+            channels: u8::MAX,
         }
     }
 }

@@ -1,6 +1,6 @@
 # Schritt 3D-3: GPU-Licht in `knorke-render3d`
 
-Stand: 2026-12-18 (E1–E5 entschieden nach den Empfehlungen, Manuel 2026-12-18; ADR 0021 Schnitt 3D-3; C0 bis C6 erledigt, volle Abnahme 2026-12-18; C7 Materialien nachgezogen 2026-12-20, C8 Umgebungslicht und C9 Sonde 2026-12-21, C10 Dunkle Ecken und C11 Diagnose-Ansichten 2026-12-22) · Bezug: ADR 0021, ADR 0013, ADR 0014, ADR 0002, `docs/3d/3d-2-gpu-raster.md`, Plan 17.14
+Stand: 2026-12-18 (E1–E5 entschieden nach den Empfehlungen, Manuel 2026-12-18; ADR 0021 Schnitt 3D-3; C0 bis C6 erledigt, volle Abnahme 2026-12-18; C7 Materialien nachgezogen 2026-12-20, C8 Umgebungslicht und C9 Sonde 2026-12-21, C10 Dunkle Ecken und C11 Diagnose-Ansichten 2026-12-22; was am 2026-12-28 dazukam, steht je Paket in [`unreal/`](unreal/)) · Bezug: ADR 0021, ADR 0013, ADR 0014, ADR 0002, `docs/3d/3d-2-gpu-raster.md`, Plan 17.14
 
 ## Befunde
 
@@ -575,7 +575,7 @@ Stand 2026-12-24.
 - **Schießstand:** Je Einschuss ein dunkles Loch und ein ausgefranster Rand. In `stroll` bleibt nach einer Explosion Ruß am Boden, höchstens 24 Flecken.
 - **Test** (`gpu_scene3d_stain.rs`, Vulkan und D3D12): Eine Spur an einer Stufe färbt Oberseite und Stirnseite, flach nur die Oberseite. Außerhalb bleibt das Bild gleich, zwei Spuren wirken doppelt, eine um das Auge herum färbt alles, eine hinter dem Auge nichts.
 - **Messung** (RX 6700 XT, Windows 11, 2026-12-24, Release, ein Lauf, je 16 Bilder am Stück, Median, 24 große Spuren vor einer Wand, 3840×2160): 0,43 → 1,13 ms (Vulkan), 0,41 → 1,08 ms (D3D12). Ohne Spuren entsteht kein Durchgang.
-- **Grenzen:** Auch was sich in die Reichweite stellt, wird gefärbt. Spuren haften am Ort und nicht an bewegten Kisten. In dichtem Nebel dunkeln sie den Nebel mit ab. Nur im GPU-Renderer.
+- **Grenzen:** Auch was sich in die Reichweite stellt, wird gefärbt. Spuren haften am Ort; auf einer bewegten Kiste bewegt das Spiel `at`, `normal` und `along` mit. In dichtem Nebel dunkeln sie den Nebel mit ab. Nur im GPU-Renderer.
 - **Länglich und eingedrückt** (`Stain::along`, `dent`, 2026-12-24): Eine Spur kann gestreckt sein und wie ein Fußabdruck wirken. Die Wand zur Sonne liegt im Schatten, die andere leuchtet, außen steht ein flacher Rand. Nur gemalt, der Boden bleibt eben. Ohne Sonne sieht man nur die Farbe.
 
 ### C22 Schwaden, dunkle Ränder, Filmkorn

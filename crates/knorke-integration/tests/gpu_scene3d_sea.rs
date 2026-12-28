@@ -40,6 +40,7 @@ fn coast() -> (Scene3d, DrawList) {
         color: Srgba8::WHITE,
         strength: 1.0,
         shadows: false,
+        ..Default::default()
     });
     let red = Texture::from_rgba(1, 1, &[220, 60, 40, 255]).unwrap();
     let red = scene.textures.add(red);

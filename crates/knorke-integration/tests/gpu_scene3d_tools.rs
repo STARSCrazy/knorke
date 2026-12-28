@@ -15,7 +15,7 @@ use std::time::Instant;
 
 use knorke_gpu::test_support::{half_to_f32, on_each_backend, read_texture};
 use knorke_gpu::{CommandBuffer, Gpu, ShaderPacks, global_live_gpu_objects};
-use knorke_lighting::Sun;
+use knorke_lighting::{PointLight, Sun};
 use knorke_math::{Srgba8, Vec2};
 use knorke_render::camera::View;
 use knorke_render::texture::Texture;
@@ -70,6 +70,7 @@ fn yard() -> (Scene3d, DrawList) {
         color: Srgba8::WHITE,
         strength: 0.8,
         shadows: true,
+        ..Default::default()
     });
     let at = Vec3::new;
     let solid = MeshDraw::new(texture, 1.0, false);
@@ -137,6 +138,13 @@ fn full() -> (Scene3d, DrawList) {
     let hill = Terrain::new(&hill, 4, &mut scene.meshes);
     let how = MeshDraw::new(shares, 1.0, false);
     hill.draw(&mut list, at(0., 1.4, 4.), 100.0, how);
+    for k in 0..20 {
+        scene.lights.create(PointLight {
+            pos: at(0.3 * k as f32 - 3.0, 1.0, -1.0),
+            radius: 1.0,
+            ..PointLight::default()
+        });
+    }
     scene.fogs.push(FogBank::default());
     scene.capsules.push(Capsule {
         a: at(-1., 0.3, 0.),
@@ -162,6 +170,9 @@ fn all() -> Options3d {
     Options3d {
         lighting: true,
         shadow_half: 6.0,
+        shadow_near: 2.0,
+        shadow_cascades: 2,
+        many_lights: true,
         ambient_occlusion: Some(AmbientOcclusion::default()),
         mist: Some(Mist::default()),
         sea: Some(Sea::default()),
@@ -323,7 +334,8 @@ fn listed<'d>(gpu: Gpu<'d>, packs: &ShaderPacks) {
     let texture = one("sun shadow map").texture.expect("a texture");
     assert_eq!(
         (texture.width, one("sun shadow map").bytes),
-        (512, 512 * 512 * 4)
+        // the wide map and the two finer ones beside it
+        (3 * 512, 3 * 512 * 512 * 4)
     );
     for m in &memory {
         println!("{:>9} {:>8} {}", m.bytes, m.staging, m.name);

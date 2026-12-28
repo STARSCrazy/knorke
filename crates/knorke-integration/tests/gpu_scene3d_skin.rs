@@ -79,6 +79,7 @@ fn build(scene: &mut Scene3d) -> (DrawList, MeshDraw) {
         color: Srgba8::WHITE,
         strength: 0.8,
         shadows: true,
+        ..Default::default()
     });
     (list, draw)
 }
@@ -463,6 +464,7 @@ fn single_hairs_go_where_the_cards_go() {
                     seed: 0,
                     shadows: true,
                     cone,
+                    ..Default::default()
                 });
                 let darker = shadow(&scene);
                 scene.lights.destroy(lamp);

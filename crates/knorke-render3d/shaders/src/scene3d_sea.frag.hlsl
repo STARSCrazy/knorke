@@ -8,6 +8,9 @@
 #define SCENE3D_SUN_SHADOW
 #define SCENE3D_SUN_MAP t4
 #define SCENE3D_CUBE_MAP t5
+#define SCENE3D_INFOS t6
+#define SCENE3D_POOL t7
+#define SCENE3D_SRGB t8
 #include "scene3d.hlsli"
 #include "scene3d_texel.hlsli"
 #define SCENE3D_LOOK b2
@@ -175,7 +178,10 @@ float4 main(SeaOut i) : SV_Target0
 
     float3 l = -SunDir.xyz;
     float3 sun = SunColor.rgb * SunDir.w;
-    float shadow = SunDir.w != 0.0 && Shadow.x != 0.0 ? SunTap(i.pos, i.pos, 0.0, 0.02) : 1.0;
+    float shadow = SunDir.w != 0.0 && Shadow.x != 0.0 ? SunTap(0u, i.pos, i.pos, 0.0, 0.02) : 1.0;
+    if (MaskOf(SunColor.w) != 0u) {
+        shadow *= SunShare(i.pos).g; // clouds are grey
+    }
     float3 zenith = Zenith();
     float3 around = lerp(Back.rgb, zenith, 0.45);
 

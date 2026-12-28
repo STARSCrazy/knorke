@@ -74,6 +74,8 @@ const SUN: Sun = Sun {
     color: Srgba8::rgb(255, 240, 220),
     strength: 0.9,
     shadows: true,
+    mask: None,
+    channels: 255,
 };
 
 /// 400 boards all around the eye, one mesh each, give the picture of one mesh with all of them, shadows included;
@@ -356,6 +358,7 @@ fn a_crowd_is_the_same_as_each_by_itself() {
                     inner: 30.0,
                     outer: 45.0,
                 }),
+                ..Default::default()
             });
             let texels = [90, 150, 60, 255, 40, 80, 30, 255];
             let green = scene

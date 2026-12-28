@@ -108,6 +108,7 @@ impl World {
             color,
             strength,
             shadows: false,
+            ..Default::default()
         });
         Environment::under(&light)
     }
@@ -689,6 +690,7 @@ fn banks_of_fog_lie_where_they_are_put() {
             color: Srgba8::WHITE,
             strength: 1.0,
             shadows: true,
+            ..Default::default()
         });
         // from above: behind the board it is dark, beside it the fog shines
         world.eye = v(0.0, 14.0, -10.0);
@@ -722,6 +724,7 @@ fn banks_of_fog_lie_where_they_are_put() {
             seed: 0,
             shadows: true,
             cone: None,
+            ..Default::default()
         });
         land.scene.fogs = (0..12)
             .map(|k| FogBank {

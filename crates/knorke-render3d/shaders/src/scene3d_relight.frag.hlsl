@@ -10,6 +10,10 @@
 #define SCENE3D_CUBE_MAP t5
 #define SCENE3D_SURFACE t6
 #define SCENE3D_PROBE t7
+#define SCENE3D_INFOS t9
+#define SCENE3D_POOL t10
+#define SCENE3D_MANY t11
+#define SCENE3D_SRGB t12
 #include "scene3d_relight.hlsli"
 #include "scene3d_capsule.hlsli"
 #include "scene3d_bounce.hlsli"
@@ -70,7 +74,7 @@ float3 Kept(int2 p, float d, float around, float2 contact, float3 sent)
     float4 position = float4(float2(p) + 0.5, d, 1.0);
     float3 before = Around(s.pos, s.normal);
     float3 after = before * around + sent;
-    float3 sun = SunLight(position, s);
+    float3 sun = SunOn(position, s);
     before += sun;
     after += sun * contact.x;
     float most = 0.0;
@@ -78,14 +82,14 @@ float3 Kept(int2 p, float d, float around, float2 contact, float3 sent)
     for (uint k = 0u; k < Counts.x; k++) {
         float3 to;
         float far, lean;
-        float3 e = LampLight(k, s, to, far, lean);
+        float3 e = LampLight(LampAt(k), s, to, far, lean);
         float strength = Strength(e);
         if (strength <= 0.0) {
             continue;
         }
         // a billboard's shadow is that of its axis, which nobody knows here: its lamps count as if nothing stood
         // before them
-        if (!s.board) {
+        if (!s.board && Points[2u * k + 1u].w != 0.0) {
             e *= PointShadow(k, position, s.pos, s.normal, float4(s.normal, 0.0), 0.0, s.pos + to, far, lean);
         }
         before += e;
@@ -96,6 +100,16 @@ float3 Kept(int2 p, float d, float around, float2 contact, float3 sent)
         }
     }
     after -= lamp * (1.0 - contact.y);
+    if (ManyRows.z != 0u) {
+        uint2 run = ManyRun(position.xy, s.at.z);
+        [loop] for (uint j = run.x; j < run.x + run.y; j++) {
+            float3 to;
+            float far, lean;
+            float3 e = LampLight(ManyLamp(j), s, to, far, lean);
+            before += e;
+            after += e;
+        }
+    }
     // graded as the picture, or coloured light would show in one without colours
     before = Grade(saturate(StepLight(before, Counts.y)));
     after = max(Grade(saturate(StepLight(after, Counts.y))), 0.0);

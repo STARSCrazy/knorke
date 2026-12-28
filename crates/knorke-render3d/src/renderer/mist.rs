@@ -83,8 +83,9 @@ impl<'d> Renderer3d<'d> {
         let walk = StageBindings {
             samplers: &read[..1],
             storage_textures: shadows,
+            // the masks of the lights
+            storage_buffers: &[self.infos.buffer()?, self.texels.buffer()?],
             uniforms: &uniforms[..count],
-            ..Default::default()
         };
         self.cover(cmd, program, map, Load::DontCare, walk)?;
         let lay = StageBindings {

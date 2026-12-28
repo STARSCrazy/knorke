@@ -57,6 +57,7 @@ fn steady_state_lit_frame_allocates_nothing() {
         color: Srgba8::rgb(0xff, 0xf0, 0xd0),
         strength: 0.8,
         shadows: true,
+        ..Default::default()
     }));
     r.set_ambient(Srgba8::rgb(0x80, 0x90, 0xb0), 0.3);
     for (x, z) in [(1.5, 4.5), (4.5, 1.5)] {
@@ -68,7 +69,7 @@ fn steady_state_lit_frame_allocates_nothing() {
             flicker: 0.5,
             seed: 3,
             shadows: true,
-            cone: None,
+            ..Default::default()
         });
     }
     let mut g = GridMap::new(7, 7, 1.0);

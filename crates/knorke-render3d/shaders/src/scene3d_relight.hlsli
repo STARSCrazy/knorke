@@ -64,22 +64,37 @@ bool SpotAt(int2 p, out Spot s)
 }
 
 // The light of the sun on the spot of pixel `position`, past its shadow map.
-float3 SunLight(float4 position, Spot s)
+float3 SunOn(float4 position, Spot s)
 {
     float ndl = SunDir.w != 0.0 ? -dot(s.normal, SunDir.xyz) : 0.0;
     if (ndl <= 0.0) {
         return 0.0;
     }
     Round = s.normal;
-    return SunColor.rgb * (ndl * (s.round ? RoundSunShadow(s.pos) : SunShadow(position, s.pos, s.normal, ndl)));
+    return SunLight(s.pos) * (ndl * (s.round ? RoundSunShadow(s.pos) : SunShadow(position, s.pos, s.normal, ndl)));
 }
 
-// The light of lamp k on the spot before any shadow; `to` leads from the spot to the lamp, d far, ndl = n.l.
-float3 LampLight(uint k, Spot s, out float3 to, out float d, out float ndl)
+// The light of a lamp on the spot before any shadow; `to` leads from the spot to the lamp, d far, ndl = n.l. The light
+// channels of what the pixel shows are not known: it counts as lit by all of them.
+float3 LampLight(Lamp lamp, Spot s, out float3 to, out float d, out float ndl)
 {
-    float share = LampShare(k, s.pos, to, d);
-    ndl = share > 0.0 ? (s.board ? 1.0 : saturate(dot(s.normal, to) / d)) : 0.0;
-    return Points[2u * k + 1u].rgb * (share * ndl);
+    to = 0.0;
+    d = 0.0;
+    ndl = 0.0;
+    if (!Reaches(lamp.at, s.pos)) {
+        return 0.0;
+    }
+    float share = LampReach(lamp, s.pos, to, d);
+    if (share <= 0.0) {
+        return 0.0;
+    }
+    ndl = s.board ? 1.0 : saturate(dot(s.normal, to) / d);
+    float falls = ndl;
+    if (lamp.wide.w != 0.0) {
+        float seen = PanelShare(lamp, to, d);
+        falls = seen <= 0.0 ? 0.0 : s.board ? seen / (1.0 + 0.5 * seen) : max(dot(PanelLight(lamp, to, s.normal), s.normal), 0.0);
+    }
+    return lamp.color.rgb * MaskShare(lamp, to) * (share * falls);
 }
 
 // How strong a light is: by its brightest channel, as the light levels count.

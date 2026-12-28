@@ -21,7 +21,7 @@ use knorke_render::texture::Texture;
 use knorke_render::{Camera, DrawItem, DrawList, Mesh, MeshDraw, Scene3d, Vec3, Vertex};
 use knorke_render3d::{AmbientOcclusion, Bounce, Fog, Frame3d, Options3d, Renderer3d};
 use knorke_scene3d::Capsule;
-use knorke_scene3d::light::{PointLight, Sun};
+use knorke_scene3d::light::{Cone, LightMask, Panel, PointLight, Sun, SunMask};
 use knorke_scene3d::look::Look;
 use knorke_scene3d::sprite::{SPRITE_BILLBOARD, SPRITE_NO_SHADOW, Sprite};
 use knorke_scene3d::textures::{Finish, Surface};
@@ -139,6 +139,7 @@ impl Set {
             color: Srgba8::WHITE,
             strength,
             shadows,
+            ..Default::default()
         });
     }
 }
@@ -394,6 +395,7 @@ fn small_things_shade_the_light_where_they_touch() {
             seed: 0,
             shadows: false,
             cone: None,
+            ..Default::default()
         };
         set.scene.lights.create(lamp(1.0, 0.2));
         let mut d = Drawer::new(gpu, packs, set);
@@ -480,6 +482,105 @@ fn occlusion_can_leave_sun_and_lamps_alone() {
         };
         d.look("around_off", LOOK, on(false));
         d.look("around_on", LOOK, on(true));
+    });
+}
+
+/// The shade on the light around takes the same from a pixel whatever else lights it: the pass must know a mask, a
+/// panel and the lamps beyond the first sixteen as the surfaces do.
+#[test]
+fn occlusion_on_the_light_around_knows_every_light() {
+    let shot = Shot::at(Vec3::new(0.0, 1.5, 2.0), 0.0, -0.6);
+    let options = |ambient_only: bool| Options3d {
+        ambient_occlusion: ambient_only.then(|| AmbientOcclusion {
+            radius: 1.0,
+            ambient_only,
+            ..AmbientOcclusion::default()
+        }),
+        many_lights: true,
+        ..lit()
+    };
+    let room = || {
+        let mut set = Set::new(0.3);
+        set.quad(Vec3::new(-4.0, 0.0, -1.0), X * 8.0, Z * 6.0, WHITE);
+        set.quad(Vec3::new(-4.0, 0.0, -1.0), X * 8.0, Y * 4.0, WHITE);
+        set
+    };
+    let half = |set: &mut Set| {
+        let texels = [255, 255, 255, 255, 40, 80, 120, 255];
+        let texture = Texture::from_rgba(2, 1, &texels).unwrap();
+        set.scene.textures.add(texture)
+    };
+    let hung = |pos: Vec3, radius: f32| PointLight {
+        pos,
+        radius,
+        color: Srgba8::WHITE,
+        strength: 0.5,
+        shadows: false,
+        ..PointLight::default()
+    };
+    let lights: [(&str, &dyn Fn(&mut Set)); 4] = [
+        ("a sun behind a mask", &|set| {
+            let texture = half(set);
+            set.sun(Vec3::new(0.0, -1.0, -0.5), 0.5, false);
+            set.scene.lights.sun.as_mut().unwrap().mask = Some(SunMask {
+                texture,
+                size: 1.0,
+                drift: [0.0; 2],
+            });
+        }),
+        ("a slide", &|set| {
+            let texture = half(set);
+            set.scene.lights.create(PointLight {
+                cone: Some(Cone {
+                    dir: Vec3::new(0.0, -1.0, -0.3),
+                    inner: 30.0,
+                    outer: 40.0,
+                }),
+                mask: Some(LightMask::Slide(texture)),
+                ..hung(Vec3::new(0.0, 2.0, 0.0), 6.0)
+            });
+        }),
+        ("a panel", &|set| {
+            set.scene.lights.create(PointLight {
+                panel: Some(Panel {
+                    facing: Vec3::new(0.0, -1.0, -0.2),
+                    half_width: 0.6,
+                    half_height: 0.3,
+                }),
+                strength: 1.5,
+                ..hung(Vec3::new(0.0, 1.0, 0.0), 6.0)
+            });
+        }),
+        ("fifty lamps", &|set| {
+            for k in 0..50 {
+                let (column, row) = (k % 10, k / 10);
+                let pos = Vec3::new(0.5 * column as f32 - 2.3, 0.4, 0.5 * row as f32 - 0.7);
+                set.scene.lights.create(hung(pos, 0.7));
+            }
+        }),
+    ];
+    on_each_backend(|gpu, packs| {
+        let mut pair = |set: Set| {
+            let mut d = Drawer::new(gpu, packs, set);
+            [d.draw(shot, options(false)), d.draw(shot, options(true))]
+        };
+        let [dark, shut] = pair(room());
+        for (name, add) in lights {
+            let mut set = room();
+            add(&mut set);
+            let [plain, around] = pair(set);
+            let brighter = (0..W * H).filter(|&k| plain[k][0] > dark[k][0] + 0.05);
+            assert!(brighter.count() > W * H / 10, "{name} lights the room");
+            for k in 0..W * H {
+                let took = plain[k][0] - around[k][0];
+                near(
+                    took,
+                    dark[k][0] - shut[k][0],
+                    0.004,
+                    &format!("{name}, pixel {k}"),
+                );
+            }
+        }
     });
 }
 
@@ -614,6 +715,7 @@ fn capsules_shade_as_the_shape_they_stand_for() {
             seed: 0,
             shadows: false,
             cone: None,
+            ..Default::default()
         });
         let shot = Shot::at(Vec3::new(0.0, 0.5, 2.0), 0.0, 0.0);
         let middle = shot.pixel(Vec3::new(0.0, 0.5, 0.0));

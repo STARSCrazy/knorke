@@ -27,6 +27,7 @@ pub mod grid;
 pub mod grid_mesh;
 pub mod hair;
 pub mod hdr;
+pub mod ies;
 pub mod light;
 pub mod look;
 pub mod mesh;
@@ -51,10 +52,11 @@ pub use grid::{Cell, DoorMode, GridHit, GridMap, Part, Quad, Span, Wall};
 pub use grid_mesh::GridMesh;
 pub use hair::{Comb, HairPoint, HairShow, Hairs};
 pub use hdr::{SCENE3D_HDR, read_hdr};
+pub use ies::IesProfile;
 pub use light::{
-    Cone, ConeShape, Lights, MAX_CONE, MAX_LIGHTS, PointLight, Sun, SunBox, color_scaled, falloff,
-    flickered_strength, frame_color, light_basis, light_point, noise, pick_lights, point_base,
-    slope_bias, step_light, sun_box,
+    Cone, ConeShape, LightMask, Lights, MAX_CONE, MAX_LIGHTS, Panel, PointLight, Sun, SunBox,
+    SunMask, color_scaled, falloff, flickered_strength, frame_color, light_basis, light_point,
+    noise, pick_lights, point_base, slope_bias, step_light, sun_box,
 };
 pub use mesh::{
     Clung, FaceLight, Hard, JointMotion, Mesh, MeshDraw, PRESSES, Pose, Press, SOAKS, Skin, Soak,

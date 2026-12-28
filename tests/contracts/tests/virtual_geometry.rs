@@ -544,6 +544,7 @@ fn gpu_selection_streaming_and_baseline() {
             color: knorke_math::Srgba8::WHITE,
             strength: 1.,
             shadows: true,
+            ..Default::default()
         });
         let mut totals = [0; 2];
         for (lit, total) in totals.iter_mut().enumerate() {
