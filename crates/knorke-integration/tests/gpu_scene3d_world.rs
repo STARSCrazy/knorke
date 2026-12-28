@@ -659,6 +659,11 @@ fn terrain_has_no_gaps_and_shows_its_layers() {
         };
         assert!(scene.textures.set_layers(shares, Some(mix)));
         let plain = Terrain::new(&flat, 2, &mut scene.meshes);
+        // with the outlines' second target too: the mix has a program of its own for that
+        let options = Options3d {
+            outlines: Some(knorke_render3d::Outlines::default()),
+            ..options
+        };
         let camera = Camera {
             position: Vec3::new(0.0, 4.0, 5.0),
             pitch: -0.9,
@@ -819,7 +824,7 @@ fn a_swarm_follows_the_time_alone() {
             size: (0.02, 0.02),
             ..one
         };
-        let sums = [0.0, 3.3, 1e6].map(|t| shot(&mut scene, many, t, bare).0);
+        let sums = [0.0, 3.3, 1e6, -7.0].map(|t| shot(&mut scene, many, t, bare).0);
         // three quarters of the longest life on average
         let each = 3.0 * 0.2159 * (0.02 * per * 2.0 / 3.0).powi(2);
         for (_, sum) in sums {

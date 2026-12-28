@@ -45,8 +45,12 @@ fn swarm_uniform(s: &Swarm, texture: u32, wind: Vec3, time: f64) -> SwarmUniform
     let (births, span) = match s.births {
         Births::Between(from, to) => {
             let spans = time / long;
+            let whole = spans.floor();
             let ages = [time - from, time - to].map(|a| a as f32);
-            ([0.0, spans.fract() as f32, ages[0], ages[1]], spans as i64)
+            (
+                [0.0, (spans - whole) as f32, ages[0], ages[1]],
+                whole as i64,
+            )
         }
         Births::Once(at, within) => ([1.0, (time - at) as f32, within, 0.0], 0),
     };
