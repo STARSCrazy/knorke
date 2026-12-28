@@ -160,6 +160,8 @@ fn reflection_counts_match_the_shader_contracts() {
     check("scene3d_sea.vert", V, r(1, 0, 2));
     check("scene3d_sea.frag", F, rt(3, 2, 0, 3));
     check("scene3d_sky.frag", F, r(1, 0, 3));
+    // the camera's motion: picture and depth
+    check("scene3d_motion.frag", F, r(2, 0, 1));
     // what flares in the lens: the picture, then maps
     check("scene3d_flare_bright.frag", F, r(1, 0, 1));
     check("scene3d_flare_spread.frag", F, r(1, 0, 1));

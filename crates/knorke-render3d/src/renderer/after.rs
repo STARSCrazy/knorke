@@ -6,6 +6,8 @@ use super::*;
 /// One pass of the chain, in this order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum After {
+    /// `motion.rs`.
+    Motion,
     /// `lens.rs`; also with [`Options3d::reflections`] alone, which read the picture.
     Lens,
     /// [`Options3d::smooth_edges`]: `scene3d_edges.frag`.
@@ -23,6 +25,10 @@ impl<'d> Renderer3d<'d> {
     ) -> Result<(), Diagnostic> {
         let o = &frame.options;
         self.after.clear();
+        if o.motion_blur > 0.0 {
+            self.prepare_motion(o.motion_blur, frame.time);
+            self.after.push(After::Motion);
+        }
         if o.lens() {
             self.after.push(After::Lens);
         }
@@ -44,6 +50,7 @@ impl<'d> Renderer3d<'d> {
         }
         for (k, what) in self.after.iter().enumerate() {
             let program = match what {
+                After::Motion => MOTION,
                 After::Lens => LENS,
                 After::Edges => EDGES,
             };
@@ -82,6 +89,7 @@ impl<'d> Renderer3d<'d> {
                 map_ref(&self.between[(k + 1) % 2], "the picture")?
             };
             match what {
+                After::Motion => self.record_motion(cmd, from, into)?,
                 After::Lens => self.record_lens(cmd, from, into)?,
                 After::Edges => {
                     let fragment = StageBindings {

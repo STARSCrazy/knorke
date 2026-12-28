@@ -47,3 +47,13 @@ Stand 2026-12-28.
   Die Linse legt das Ergebnis vor der Belichtung über das Bild.
 - **Test** (`bright_light_flares_in_the_lens_and_dull_light_does_not`, Vulkan und D3D12): Unter der Schwelle und mit allen Stärken auf 0 ist das Bild bitgleich. Schein, Abbild und Ring stehen, wo sie hingehören. Schmutz zeigt sich nur im Schein. Eine Lampe von 2×2 Pixeln gibt an acht Stellen gleich viel Licht (Abweichung unter 10 %), sie flackert also nicht.
 - **Grenzen:** Es zählt nur, was im Bild steht. Am Bildrand blenden Abbilder und Ring aus, bevor die Lampe das Bild verlässt. Helle Wände über der Schwelle scheinen auch. Der Ring reißt nahe der Bildmitte auf, wenn die Lampe genau um seinen Radius daneben steht.
+
+## Bewegungsunschärfe der Kamera
+
+Stand 2026-12-28.
+
+- **Angabe:** `Options3d::motion_blur`: Anteil der Zeit zwischen zwei Bildern, in der die Blende offen steht. 0 = aus, 0,5 = wie im Film.
+- **Verfahren** (`renderer/motion.rs`, `scene3d_motion.frag`): Aus der Tiefe eines Pixels und der Ansicht des letzten Bildes folgt, wo er damals stand. Entlang dieses Weges mitteln bis zu 24 Proben, höchstens 9 % der Bildhöhe weit. Etwas Näheres, das selbst kaum wandert, zieht keine Schlieren über den Hintergrund. Der Pass läuft vor der Linse.
+- **Sprung:** Ändert sich der Ort um mehr als 3 Einheiten, die Richtung um mehr als 45°, die Brennweite um mehr als etwa ein Drittel oder die Bildgröße, oder liegt das letzte Bild mehr als 0,25 s zurück, bleibt das Bild scharf.
+- **Test** (`a_moving_camera_blurs_and_a_standing_or_jumping_one_does_not`, Vulkan und D3D12, dazu `the_camera_moves_or_jumps`): Eine Drehung verwischt Streifen. Beim Schritt zur Seite verwischt das nahe Brett, die fernen Streifen behalten ihren Kontrast. Stehende Kamera, erstes Bild und Schnitt sind bitgleich.
+- **Grenzen:** Alles gilt als in der Welt stehend. Was sich selbst bewegt, bleibt vor einer ruhigen Kamera scharf. Eine Figur, der die Kamera folgt, verwischt dagegen mit. Wandert Nahes schnell über einen langsamen Hintergrund, bleibt seine äußere Kante halb hart. Durchsichtiges verwischt wie das, was dahinter liegt.

@@ -44,6 +44,7 @@ mod hair;
 mod lens;
 mod mirror;
 mod mist;
+mod motion;
 #[cfg(feature = "virtual-geometry")]
 mod occlusion;
 mod probe;
@@ -94,8 +95,8 @@ use crate::inspect::{Inspect, Map};
 use crate::light::{FrameLight, LightUniform, NO_LIGHT};
 use crate::look::{
     AmbientOcclusion, Exposure, Film, Flare, FlareUniform, Focus, Fog, LensUniform, LookUniform,
-    Mist, MistUniform, OcclusionUniform, Outlines, PixelUniform, look_uniform, palette_table,
-    pixel_uniform,
+    Mist, MistUniform, MotionUniform, OcclusionUniform, Outlines, PixelUniform, look_uniform,
+    palette_table, pixel_uniform,
 };
 use crate::material::{Material, materials};
 use crate::pool::TexelPool;
@@ -179,6 +180,8 @@ const NEAR: ProgramIndex = 48;
 const FLARE_BRIGHT: ProgramIndex = 49;
 const FLARE_SPREAD: ProgramIndex = 50;
 const FLARE_GLASS: ProgramIndex = 51;
+/// The camera's motion.
+const MOTION: ProgramIndex = 52;
 
 /// Format of the second target of the opaque programs with outlines: face normal and view depth
 /// in full floats, as the CPU's G-buffer compares them.
@@ -344,8 +347,8 @@ const LOOK_PROGRAM: ProgramDesc =
 /// The scene programs, the opaque ones again with the outlines' second target, the look pass
 /// and the passes of ambient occlusion, mist, lens, mirror, stains, sea and sky, and those over
 /// the finished picture.
-const PROGRAMS: [ProgramDesc; FLARE_GLASS + 1] = {
-    let mut all = [LOOK_PROGRAM; FLARE_GLASS + 1];
+const PROGRAMS: [ProgramDesc; MOTION + 1] = {
+    let mut all = [LOOK_PROGRAM; MOTION + 1];
     let mut i = 0;
     while i < LOOK {
         all[i] = if i < NORMALS {
@@ -410,6 +413,7 @@ const PROGRAMS: [ProgramDesc; FLARE_GLASS + 1] = {
     all[FLARE_BRIGHT] = ProgramDesc::new(full, "scene3d_flare_bright.frag", Blend::Opaque);
     all[FLARE_SPREAD] = ProgramDesc::new(full, "scene3d_flare_spread.frag", Blend::Opaque);
     all[FLARE_GLASS] = ProgramDesc::new(full, "scene3d_flare_glass.frag", Blend::Opaque);
+    all[MOTION] = ProgramDesc::new(full, "scene3d_motion.frag", Blend::Opaque);
     all
 };
 
@@ -527,6 +531,12 @@ pub struct Options3d {
     pub film: Option<Film>,
     /// Glow, ghosts and ring that bright light leaves in the lens; `None` = clean glass.
     pub flare: Option<Flare>,
+    /// Blur along the way the camera moves and turns: the share of the time between two frames
+    /// the shutter is open, 0 = none, 0.5 = as film. It comes from the frame's depth and the view
+    /// of the last frame alone. So a thing that moves by itself stays sharp before a standing
+    /// camera, and one that keeps up with a moving camera blurs as if it stood in the world. A cut
+    /// to another place blurs nothing.
+    pub motion_blur: f32,
     /// Edges of the finished picture without steps, found by their brightness; textures lose a
     /// trace of their finest detail. Not with a palette (`quantize`), and the lines of `outlines`
     /// stay hard too.
@@ -576,6 +586,7 @@ impl Default for Options3d {
             focus: None,
             film: None,
             flare: None,
+            motion_blur: 0.0,
             smooth_edges: false,
             reflections: false,
             inspect: None,
@@ -605,6 +616,7 @@ impl Options3d {
             focus: None,
             film: None,
             flare: None,
+            motion_blur: 0.0,
             smooth_edges: false,
             reflections: false,
             inspect: None,
@@ -1173,6 +1185,9 @@ pub struct Renderer3d<'d> {
     /// The passes over the frame's finished picture, and the pictures between them.
     after: Vec<after::After>,
     between: [Option<Texture<'d>>; 2],
+    /// View and time of the last frame with motion blur, and the motion since.
+    last_view: Option<(ViewUniform, f64)>,
+    motion: MotionUniform,
     /// The lens, while it is one of them.
     lens: LensUniform,
     meter: Option<Texture<'d>>,
@@ -1300,6 +1315,8 @@ impl<'d> Renderer3d<'d> {
             sea_maps: None,
             after: Vec::new(),
             between: [None, None],
+            last_view: None,
+            motion: [[0.0; 4]; 5],
             lens: [[0.0; 4]; 5],
             meter: None,
             near_map: None,

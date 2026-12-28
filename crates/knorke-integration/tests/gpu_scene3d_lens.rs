@@ -627,3 +627,65 @@ fn bright_light_flares_in_the_lens_and_dull_light_does_not() {
         look(gpu, packs, "flare_strong", options, |_, _| ());
     });
 }
+
+#[test]
+fn a_moving_camera_blurs_and_a_standing_or_jumping_one_does_not() {
+    on_each_backend(|gpu, packs| {
+        let target = hdr_target(gpu, W, H);
+        // stripes 9 pixels wide at depth 3 behind a narrow board at depth 1
+        let stripes: Vec<u8> = (0..64).map(|k| if k % 2 == 0 { 40 } else { 200 }).collect();
+        let yard = scene(&[(&stripes, 5.0, 0.0, 3.0), (&[255], 0.1, 0.0, 1.0)]);
+        let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+        // each frame a sixtieth of a second after the last
+        let mut frames = 0;
+        let mut shot = |x: f32, yaw: f32, motion_blur: f32| {
+            let camera = Camera {
+                position: Vec3::new(x, 0.0, 0.0),
+                yaw,
+                ..Camera::default()
+            };
+            frames += 1;
+            let options = Options3d {
+                motion_blur,
+                ..Options3d::default()
+            };
+            let frame = Frame3d {
+                view: View::new(&camera, W, H, 0.0),
+                ..frame(&yard.0, &yard.1, f64::from(frames) / 60.0, options)
+            };
+            draw(gpu, &mut r, &frame, &target)
+        };
+        let turned = shot(0.0, 0.3, 0.0);
+        assert!(shot(0.0, 0.3, 0.5) == turned, "nothing before the first");
+        assert!(shot(0.0, 0.3, 0.5) == turned, "a standing camera");
+        let contrast = |r: &[u8]| r.iter().max().unwrap() - r.iter().min().unwrap();
+        // a turn of 0.1 is some 17 pixels, a light and a dark stripe
+        let sharp = shot(0.0, 0.2, 0.0);
+        shot(0.0, 0.3, 0.5);
+        let soft = shot(0.0, 0.2, 1.0);
+        let part = |p: &[u8]| contrast(&row(p)[10..80]);
+        assert!(part(&sharp) == 160 && part(&soft) < 60, "{}", part(&soft));
+        // to the side the board goes three times as far as the stripes
+        shot(0.0, 0.0, 0.5);
+        let aside = row(&shot(0.03, 0.0, 0.5));
+        let hard = row(&shot(0.03, 0.0, 0.0));
+        let mixed = |r: &[u8], from: usize, to: usize| {
+            let known = |v: &&u8| [40, 200, 255].iter().all(|k| v.abs_diff(*k) > 3);
+            r[from..to].iter().filter(known).count()
+        };
+        assert_eq!(mixed(&hard, 0, W), 0);
+        // the board's right edge at 172
+        let edge = mixed(&aside, 169, 176);
+        assert!((2..6).contains(&edge), "{edge}: {aside:?}");
+        assert_eq!(contrast(&aside[20..100]), 160, "{aside:?}");
+        // a cut to another place, and to another way to look
+        let there = shot(1.5, 1.2, 0.0);
+        shot(1.5, -0.2, 0.5);
+        assert!(shot(1.5, 1.2, 0.5) == there, "a cut");
+        let options = Options3d {
+            motion_blur: 0.5,
+            ..Options3d::default()
+        };
+        look(gpu, packs, "motion_turn", options, |r, shot| shot(r, 0.08));
+    });
+}

@@ -10,6 +10,8 @@ use knorke_math::{LUMA_709, Srgba8, Vec3, Vec3Ext};
 use knorke_scene3d::look::Look;
 use knorke_scene3d::palette::Palette;
 
+use crate::view::ViewUniform;
+
 /// Fragment uniform of the colour programs, `float4` rows: fog colour (linear, w = 1 fog on);
 /// fog start, end, the light left at the end (clamped to 0..1) and the near plane (the view
 /// depth of a fragment is near / depth); grade factor per channel and saturation; zenith colour
@@ -409,6 +411,37 @@ pub fn lens_uniform(
     ]
 }
 
+/// Fragment uniform of the camera's motion (`scene3d_motion.frag`), `float4` rows: what the last
+/// view's right, up and forward are to a direction of this one, w = how far the eye has moved
+/// along each; projection (cx, cy, focal, near) of this view; cx, cy and focal of the last one
+/// and the share of the way the shutter is open for.
+pub type MotionUniform = [[f32; 4]; 5];
+
+/// Eye moves beyond this (world units) and turns beyond this (cosine) from one frame to the next
+/// are cuts to another place, not motion.
+const JUMP: (f32, f32) = (3.0, core::f32::consts::FRAC_1_SQRT_2);
+
+/// The uniform of the motion from the view `last` to `view` for a shutter open for `share` of the
+/// time between them. `None` if there is none to blur: another picture size, or a jump.
+pub fn motion_uniform(last: &ViewUniform, view: &ViewUniform, share: f32) -> Option<MotionUniform> {
+    let v = |r: [f32; 4]| Vec3::new(r[0], r[1], r[2]);
+    let moved = v(view[0]) - v(last[0]);
+    let turned = |i: usize| v(view[i]).dot(v(last[i])) < JUMP.1;
+    let zoomed = view[4][2] / last[4][2];
+    let jump = moved.length() > JUMP.0 || turned(2) || turned(3) || !(0.7..1.4).contains(&zoomed);
+    if jump || view[5] != last[5] {
+        return None;
+    }
+    let row = |i: usize| {
+        let to = v(last[i]);
+        let of = |i: usize| to.dot(v(view[i]));
+        [of(1), of(2), of(3), to.dot(moved)]
+    };
+    let [cx, cy, focal, _] = last[4];
+    let share = share.clamp(0.0, 1.0);
+    Some([row(1), row(2), row(3), view[4], [cx, cy, focal, share]])
+}
+
 /// Fragment uniform of the look pass, `float4` rows: switches as bits (quantize to the palette,
 /// dither, lighting, outlines); dither strength, outline depth, outline normal and outline mix
 /// (clamped to 0..1); outline colour (sRGB, 0..255) and the palette size (bits).
@@ -534,6 +567,34 @@ mod tests {
             u[2]
         );
         assert_eq!(u[3], [2.0, 6.0, 0.25, 0.0]);
+    }
+
+    #[test]
+    fn the_camera_moves_or_jumps() {
+        use crate::view::view_uniform;
+        use knorke_scene3d::{camera::Camera, view::View};
+        let at = |x: f32, yaw: f32, fov_y: f32, width: usize| {
+            let camera = Camera {
+                position: Vec3::new(x, 1.0, 2.0),
+                yaw,
+                fov_y,
+                ..Camera::default()
+            };
+            view_uniform(&View::new(&camera, width, 100, 0.0), width as u32, 100)
+        };
+        let last = at(0.0, 0.0, 60.0, 160);
+        let moved = motion_uniform(&last, &at(0.5, 0.0, 60.0, 160), 2.0).unwrap();
+        assert_eq!(moved[0], [1.0, 0.0, 0.0, 0.5], "half a unit to the right");
+        assert_eq!(moved[4][3], 1.0, "never open for longer than the frame");
+        assert!(motion_uniform(&last, &at(0.0, 0.5, 62.0, 160), 0.5).is_some());
+        for (what, view) in [
+            ("another place", at(4.0, 0.0, 60.0, 160)),
+            ("another way", at(0.0, 1.0, 60.0, 160)),
+            ("another lens", at(0.0, 0.0, 30.0, 160)),
+            ("another size", at(0.0, 0.0, 60.0, 200)),
+        ] {
+            assert!(motion_uniform(&last, &view, 0.5).is_none(), "{what}");
+        }
     }
 
     #[test]
