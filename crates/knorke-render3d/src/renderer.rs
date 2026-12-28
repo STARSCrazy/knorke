@@ -115,8 +115,8 @@ use crate::inspect::{Inspect, Map};
 use crate::light::{FrameLight, LightUniform, NEAR_BOXES, NO_LIGHT, unlit};
 use crate::look::{
     AmbientOcclusion, Bounce, Exposure, Film, Flare, FlareUniform, Focus, Fog, FogUniform,
-    LensUniform, LookUniform, Mist, MistUniform, MotionUniform, OcclusionUniform, Outlines,
-    PixelUniform, look_uniform, palette_table, pixel_uniform,
+    LensUniform, LookUniform, Mist, MistUniform, OcclusionUniform, Outlines, PixelUniform,
+    look_uniform, palette_table, pixel_uniform,
 };
 use crate::many::ManyLights;
 use crate::material::{Material, materials};
@@ -202,7 +202,7 @@ const NEAR: ProgramIndex = 48;
 const FLARE_BRIGHT: ProgramIndex = 49;
 const FLARE_SPREAD: ProgramIndex = 50;
 const FLARE_GLASS: ProgramIndex = 51;
-/// The camera's motion.
+/// The motion since the last frame; [`MOTION_OWN`] where something moves by itself too.
 const MOTION: ProgramIndex = 52;
 /// A mesh at many places: `+ 1` seen from both sides, `+ 2` with a normal per vertex, and
 /// `+ CROWD_NORMALS` with the outlines' second target.
@@ -231,8 +231,12 @@ const FOGS: ProgramIndex = 82;
 const CLOUD_LAY: ProgramIndex = 83;
 /// Glass that bends what is behind it, `+ 1` with back faces culled; it knows all that [`RICH`] does.
 const BEND: ProgramIndex = 84;
+/// How far each pixel of what moves by itself goes, the longest such way of each tile, and [`MOTION`] with both.
+const WAYS: ProgramIndex = 86;
+const WAY_TILES: ProgramIndex = 87;
+const MOTION_OWN: ProgramIndex = 88;
 /// Programs in all.
-const COUNT: usize = 86;
+const COUNT: usize = 89;
 /// `program + RICH`: a program again that also knows what is rare ([`rich`]): panels, masks, the lamps beyond the first
 /// 16, textures with extras (`pool.rs`) and rooms. Only frames with one of them pay for that.
 const RICH: ProgramIndex = COUNT;
@@ -515,6 +519,9 @@ const PROGRAMS: [ProgramDesc; 2 * COUNT] = {
     all[FLARE_SPREAD] = ProgramDesc::new(full, "scene3d_flare_spread.frag", Blend::Opaque);
     all[FLARE_GLASS] = ProgramDesc::new(full, "scene3d_flare_glass.frag", Blend::Opaque);
     all[MOTION] = ProgramDesc::new(full, "scene3d_motion.frag", Blend::Opaque);
+    all[WAYS] = ProgramDesc::new("scene3d_ways.vert", "scene3d_ways.frag", Blend::Opaque);
+    all[WAY_TILES] = ProgramDesc::new(full, "scene3d_way_tiles.frag", Blend::Opaque);
+    all[MOTION_OWN] = ProgramDesc::new(full, "scene3d_motion_own.frag", Blend::Opaque);
     let mut cull = 0;
     while cull < 2 {
         // only its nearest face, which shows what is behind the whole of it
@@ -703,11 +710,12 @@ pub struct Options3d {
     pub film: Option<Film>,
     /// Glow, ghosts and ring that bright light leaves in the lens; `None` = clean glass.
     pub flare: Option<Flare>,
-    /// Blur along the way the camera moves and turns: the share of the time between two frames
-    /// the shutter is open, 0 = none, 0.5 = as film. It comes from the frame's depth and the view
-    /// of the last frame alone. So a thing that moves by itself stays sharp before a standing
-    /// camera, and one that keeps up with a moving camera blurs as if it stood in the world. A cut
-    /// to another place blurs nothing.
+    /// Blur along the way things go in the picture, by the camera's motion and their own: the share
+    /// of the time between two frames the shutter is open, 0 = none, 0.5 = as film. A thing that
+    /// keeps up with the camera stays sharp. By itself moves an opaque [`MeshDraw`] whose mesh got
+    /// other vertices or another pose since the last frame, and as many; its last ones are kept for
+    /// that. Crowds, swarms, single hairs, sprites, grids and see-through things count as standing in
+    /// the world. A cut of the camera to another place blurs nothing.
     pub motion_blur: f32,
     /// Edges of the finished picture without steps, found by their brightness; textures lose a
     /// trace of their finest detail. Not with a palette (`quantize`), and the lines of `outlines`
@@ -967,6 +975,7 @@ struct GpuMesh<'d> {
     centre: Vec3,
     /// Corners of the box around the vertices.
     bounds: Bounds,
+    kept: motion::Kept<'d>,
 }
 
 /// The uniform of `scene3d_grid.vert`: eye x, eye z, farthest column distance, material count
@@ -1498,9 +1507,7 @@ pub struct Renderer3d<'d> {
     lut_pending: bool,
     /// The host's own passes ([`Renderer3d::add_effect`]).
     effects: Vec<effect::Effect<'d>>,
-    /// View and time of the last frame with motion blur, and the motion since.
-    last_view: Option<(ViewUniform, f64)>,
-    motion: MotionUniform,
+    motion: motion::Motion<'d>,
     /// The lens, while it is one of them.
     lens: LensUniform,
     meter: Option<Texture<'d>>,
@@ -1663,8 +1670,7 @@ impl<'d> Renderer3d<'d> {
             lut: None,
             lut_pending: false,
             effects: Vec::new(),
-            last_view: None,
-            motion: [[0.0; 4]; 5],
+            motion: motion::Motion::default(),
             lens: [[0.0; 4]; 5],
             meter: None,
             near_map: None,
@@ -2161,6 +2167,9 @@ impl<'d> Renderer3d<'d> {
                             None => self.write_mesh(handle, mesh)?,
                         }
                     }
+                    if o.motion_blur > 0.0 {
+                        self.follow(handle);
+                    }
                     // a virtual mesh picks its parts on the GPU
                     let hidden = self.meshes.get(handle).is_some_and(|m| {
                         let reach = Vec3::splat(d.hairs.map_or(0.0, |_| HAIR_REACH));
@@ -2543,6 +2552,9 @@ impl<'d> Renderer3d<'d> {
                 Draw::Backdrop { .. } => false,
                 _ => true,
             });
+        }
+        if o.motion_blur > 0.0 {
+            self.prepare_ways(w, h)?;
         }
         if o.lighting {
             self.stats.lights = light.picked().len() as u32;
@@ -3283,7 +3295,8 @@ impl<'d> Renderer3d<'d> {
     fn write_mesh(&mut self, handle: Handle<Mesh>, mesh: &Mesh) -> Result<(), Diagnostic> {
         self.vertex_scratch.clear();
         self.vertex_scratch.extend(mesh_vertices(mesh));
-        let mut buffer = match self.meshes.remove(handle).map(|m| m.buffer) {
+        let (buffer, kept) = self.take_vertices(handle);
+        let mut buffer = match buffer {
             Some(skin::Vertices::Written(b)) => b,
             _ => Buffer::new(self.gpu, "mesh"),
         };
@@ -3300,6 +3313,7 @@ impl<'d> Renderer3d<'d> {
                 buffer: skin::Vertices::Written(buffer),
                 centre: sum * (1.0 / mesh.vertices().len().max(1) as f32),
                 bounds: bounds(corners),
+                kept,
             },
         );
         self.uploads.push(Upload::Mesh(handle));
@@ -3987,6 +4001,7 @@ impl<'d> Renderer3d<'d> {
                 .ok_or_else(|| not_prepared("geometry"))?
                 .uploaded();
         }
+        self.motion.recorded();
         Ok(())
     }
 

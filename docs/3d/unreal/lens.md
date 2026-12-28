@@ -48,15 +48,31 @@ Stand 2026-12-28.
 - **Test** (`bright_light_flares_in_the_lens_and_dull_light_does_not`, Vulkan und D3D12): Unter der Schwelle und mit allen Stärken auf 0 ist das Bild bitgleich. Schein, Abbild und Ring stehen, wo sie hingehören. Schmutz zeigt sich nur im Schein. Eine Lampe von 2×2 Pixeln gibt an acht Stellen gleich viel Licht (Abweichung unter 10 %), sie flackert also nicht. In einem 2160 Pixel hohen Bild fällt der Schein ohne Streifen ab.
 - **Grenzen:** Es zählt nur, was im Bild steht. Am Bildrand blenden Abbilder und Ring aus, bevor die Lampe das Bild verlässt. Helle Wände über der Schwelle scheinen auch. Der Ring reißt nahe der Bildmitte auf, wenn die Lampe genau um seinen Radius daneben steht.
 
-## Bewegungsunschärfe der Kamera
+## Bewegungsunschärfe
 
-Stand 2026-12-28.
+Stand 2026-12-28. Unreal: Motion Blur mit einem Bild der Geschwindigkeiten.
 
-- **Angabe:** `Options3d::motion_blur`: Anteil der Zeit zwischen zwei Bildern, in der die Blende offen steht. 0 = aus, 0,5 = wie im Film.
-- **Verfahren** (`renderer/motion.rs`, `scene3d_motion.frag`): Aus der Tiefe eines Pixels und der Ansicht des letzten Bildes folgt, wo er damals stand. Entlang dieses Weges mitteln bis zu 24 Proben, höchstens 9 % der Bildhöhe weit. Etwas Näheres, das selbst kaum wandert, zieht keine Schlieren über den Hintergrund. Der Pass läuft vor der Linse.
-- **Sprung:** Ändert sich der Ort um mehr als 3 Einheiten, die Richtung um mehr als 45°, die Brennweite um mehr als etwa ein Drittel oder die Bildgröße, oder liegt das letzte Bild mehr als 0,25 s zurück, bleibt das Bild scharf.
-- **Test** (`a_moving_camera_blurs_and_a_standing_or_jumping_one_does_not`, Vulkan und D3D12, dazu `the_camera_moves_or_jumps`): Eine Drehung verwischt Streifen. Beim Schritt zur Seite verwischt das nahe Brett, die fernen Streifen behalten ihren Kontrast. Stehende Kamera, erstes Bild und Schnitt sind bitgleich.
-- **Grenzen:** Alles gilt als in der Welt stehend. Was sich selbst bewegt, bleibt vor einer ruhigen Kamera scharf. Eine Figur, der die Kamera folgt, verwischt dagegen mit. Wandert Nahes schnell über einen langsamen Hintergrund, bleibt seine äußere Kante halb hart. Sehr schnelle Schwenks (Weg über etwa 50 Pixel) zeigen an kleinen Lampen feine Streifen, weil es bei 24 Proben bleibt. Durchsichtiges verwischt wie das, was dahinter liegt.
+- **Angabe:** `Options3d::motion_blur`: Anteil der Zeit zwischen zwei Bildern, in der die Blende offen steht. 0 = aus, 0,5 = wie im Film. Es verwischt, was sich im Bild bewegt, durch die Kamera und von selbst. Eine Figur, der die Kamera folgt, bleibt scharf, und die Welt hinter ihr zieht Schlieren.
+- **Verfahren** (`renderer/motion.rs`, `scene3d_motion.frag`): Aus der Tiefe eines Pixels und der Ansicht des letzten Bildes folgt, wo er damals stand. Entlang dieses Weges mitteln bis zu 24 Proben, höchstens 9 % der Bildhöhe weit. Etwas Näheres, das selbst kaum wandert, zieht keine Schlieren über den Hintergrund. Der Pass läuft vor der Linse. Wie weit ein Pixel wandert, sagt für Kamera und Dinge dieselbe Regel (`Way` in `scene3d_motion.hlsli`).
+- **Was sich selbst bewegt:** Bekommt ein Netz neue Punkte (`Mesh::set_vertices`, `set_round`) oder eine neue Haltung (`Mesh::set_pose`), bleiben die des letzten Bildes in einem zweiten Puffer liegen; die beiden tauschen, kopiert wird nichts. Nur ein Bild, in dem ein solches Netz zu sehen ist, braucht vier Durchgänge statt einem, nach McGuire u. a. 2012 („A Reconstruction Filter for Plausible Motion Blur“):
+  1. `scene3d_ways` zeichnet die bewegten Netze in eine Karte ihrer Wege, nur dort, wo das Bild genau diese Fläche zeigt.
+  2. `scene3d_way_tiles.frag` sucht in zwei Schritten den längsten Weg je Kachel. Eine Kachel ist so groß wie der längste erlaubte Weg.
+  3. `scene3d_motion_own.frag` verwischt jeden Pixel entlang seines eigenen Weges und legt darüber, was aus den vier nächsten Kacheln über ihn hinwegzieht, nach dem Anteil der Zeit. So läuft ein Ding auch außerhalb seines Umrisses weich aus.
+- **Keine eigene Bewegung** hat ein Netz, das im letzten Bild nicht dabei war oder jetzt eine andere Zahl von Punkten hat. Bilder der Sonde und `Inspect` verwischen nichts und stören das Aufgehobene nicht. Ohne `motion_blur` wird nichts aufgehoben.
+- **Sprung:** Ändert sich der Ort der Kamera um mehr als 3 Einheiten, die Richtung um mehr als 45°, die Brennweite um mehr als etwa ein Drittel oder die Bildgröße, oder liegt das letzte Bild mehr als 0,25 s zurück, bleibt das ganze Bild scharf.
+- **Test** (alle auf Vulkan und D3D12):
+  - `a_moving_camera_blurs_and_a_standing_or_jumping_one_does_not`, dazu `the_camera_moves_or_jumps`: Eine Drehung verwischt Streifen. Beim Schritt zur Seite verwischt das nahe Brett, die fernen Streifen behalten ihren Kontrast. Stehende Kamera, erstes Bild und Schnitt sind bitgleich.
+  - `a_thing_that_moves_by_itself_blurs_and_what_keeps_up_with_the_camera_does_not`: Ein Brett, das bei halb offener Blende 13 Pixel weit wandert, hat auf beiden Seiten einen 11 bis 15 Pixel breiten, gleichmäßigen Verlauf, zur Hälfte außerhalb seines Umrisses. Die Wand daneben ist bitgleich. Geht das Brett mit der Kamera mit, bleibt es scharf, und die Streifen dahinter verwischen. Steht alles, im ersten Bild, bei einem Schnitt und wenn das Brett im letzten Bild fehlte oder die Zahl seiner Punkte wechselt, ist das Bild bitgleich. Sondenbilder und eine Prüfansicht dazwischen ändern nichts.
+  - `a_posed_mesh_blurs_as_a_written_one`: Ein Netz an einem Gelenk verwischt wie eines mit neuen Punkten.
+- **Kosten** (3840×2160, RX 6700 XT, 2026-12-28, Testprofil mit `opt-level = 1`; Zeit von `record` bis das Bild fertig ist, kürzestes von 49 Bildern in zwei Läufen, andere Programme liefen mit), Wand und ein Brett aus 60 000 Punkten vor der Kamera, Vulkan / D3D12: ohne Unschärfe 0,6 / 0,6 ms; an, aber alles steht 0,7 / 0,7 ms; nur die Kamera wandert 1,7 / 1,5 ms; nur das Brett wandert 2,5 / 2,6 ms (samt Hochladen seiner Punkte); beide 3,3 / 3,5 ms.
+- **Grenzen:**
+  - Mengen, Schwärme, einzelne Haare, Sprites, Gitter und Durchsichtiges haben keine eigene Bewegung. Sie verwischen, als stünden sie in der Welt; Durchsichtiges wie das, was dahinter liegt. Einzelne Haare auf einer Figur bleiben also scharf, wenn sie vor ruhiger Kamera läuft, und verwischen, wenn die Kamera ihr folgt.
+  - Je Gegend zählt der längste Weg. Ziehen zwei Dinge dicht nebeneinander in verschiedene Richtungen, bleibt die äußere Kante des langsameren hart, die innere weich.
+  - Der Weg eines Punktes ist gerade: Ein schnelles Rad verwischt entlang der Sehne, nicht des Bogens.
+  - Was in einem Bild weit versetzt wird, zieht dort einen Streifen, denn der Renderer hält den Sprung für einen Weg. Bekommt ein Netz nur in jedem zweiten Bild neue Punkte, verwischt es nur in diesen.
+  - Hinter der verwischten Kante wird der Hintergrund aus der Nachbarschaft geraten.
+  - Sehr schnelle Bewegungen (Weg über etwa 50 Pixel) zeigen an kleinen Lampen feine Streifen, weil es bei 24 Proben bleibt.
+  - Bewegte Netze belegen auf der GPU den doppelten Platz, bis `motion_blur` wieder 0 ist.
 
 ## Farbtabelle
 

@@ -146,7 +146,7 @@ fn steady_state_render3d_allocates_nothing() {
             u: x,
             v: y,
         };
-        let tri = [v(5.0, 0.2, 4.0), v(6.0, 0.9, 4.0), v(6.5, 0.2, 4.2)];
+        let mut tri = [v(5.0, 0.2, 4.0), v(6.0, 0.9, 4.0), v(6.5, 0.2, 4.2)];
         let mesh = scene.meshes.insert(Mesh::new(&tri));
         scene.prepare();
         let mut list = DrawList::new();
@@ -289,6 +289,9 @@ fn steady_state_render3d_allocates_nothing() {
                     cone.dir.x += 0.01;
                 }
                 scene.lights.set(spot, lamp);
+                // a thing that moves by itself: its last vertices, and the maps of the ways
+                tri[0].x += 0.01;
+                scene.meshes.get_mut(mesh).unwrap().set_vertices(&tri);
                 let mut cmd = CommandBuffer::acquire(gpu.device()).unwrap();
                 let before = allocations();
                 let frame = Frame3d {

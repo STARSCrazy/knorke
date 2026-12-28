@@ -165,8 +165,12 @@ fn reflection_counts_match_the_shader_contracts() {
     // the sky's table, its uniform and what tells of rare light too
     check("scene3d_sea.frag", F, rt(4, 2, 2, 4));
     check("scene3d_sky.frag", F, r(1, 0, 3));
-    // the camera's motion: picture and depth
+    // the motion: picture and depth; with the maps of what moves by itself
     check("scene3d_motion.frag", F, r(2, 0, 1));
+    check("scene3d_motion_own.frag", F, r(4, 0, 1));
+    check("scene3d_ways.vert", V, r(0, 2, 2)); // vertices now and before; view, motion
+    check("scene3d_ways.frag", F, r(1, 0, 1));
+    check("scene3d_way_tiles.frag", F, r(1, 0, 1));
     // what flares in the lens: the picture, then maps
     check("scene3d_flare_bright.frag", F, r(1, 0, 1));
     check("scene3d_flare_spread.frag", F, r(1, 0, 1));

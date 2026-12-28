@@ -9,8 +9,8 @@
 
 mod common;
 
-use knorke_gpu::CommandBuffer;
 use knorke_gpu::test_support::{half_to_f32, on_each_backend, read_texture};
+use knorke_gpu::{CommandBuffer, Gpu, ShaderPacks};
 use knorke_math::srgb_to_linear;
 use knorke_render::camera::View;
 use knorke_render::texture::Texture;
@@ -19,6 +19,7 @@ use knorke_render3d::{
     Exposure, Film, Flare, Focus, Frame3d, Inspect, Lut, Options3d, Outlines, RENDER3D_EFFECT,
     Renderer3d, Upscaler,
 };
+use knorke_scene3d::Skin;
 
 use common::render3d::{draw, draw_hdr, hdr_target};
 
@@ -733,6 +734,262 @@ fn a_moving_camera_blurs_and_a_standing_or_jumping_one_does_not() {
             ..Options3d::default()
         };
         look(gpu, packs, "motion_turn", options, |r, shot| shot(r, 0.08));
+    });
+}
+
+/// The mesh of the `k`th draw, moved by `by`.
+fn push_aside(scene: &mut Scene3d, list: &DrawList, k: usize, by: Vec3) {
+    let DrawItem::Mesh(mesh, _) = list.items()[k] else {
+        unreachable!("a mesh")
+    };
+    let mesh = scene.meshes.get_mut(mesh).unwrap();
+    let moved = |v: &Vertex| Vertex {
+        x: v.x + by.x,
+        y: v.y + by.y,
+        z: v.z + by.z,
+        ..*v
+    };
+    let moved: Vec<Vertex> = mesh.vertices().iter().map(moved).collect();
+    mesh.set_vertices(&moved);
+}
+
+#[test]
+fn a_thing_that_moves_by_itself_blurs_and_what_keeps_up_with_the_camera_does_not() {
+    on_each_backend(moves_by_itself);
+}
+
+fn moves_by_itself<'d>(gpu: Gpu<'d>, packs: &ShaderPacks) {
+    let target = hdr_target(gpu, W, H);
+    let new = || Renderer3d::new(gpu, packs.clone()).expect("renderer");
+    let half_open = Options3d {
+        motion_blur: 0.5,
+        ..Options3d::default()
+    };
+    let mut frames = 0;
+    // each frame a sixtieth of a second after the last, seen from x
+    let mut shot =
+        |r: &mut Renderer3d<'d>, yard: (&Scene3d, &DrawList), x: f32, options: Options3d| {
+            let camera = Camera {
+                position: Vec3::new(x, 0.0, 0.0),
+                ..Camera::default()
+            };
+            frames += 1;
+            let frame = Frame3d {
+                view: View::new(&camera, W, H, 0.0),
+                ..frame(yard.0, yard.1, f64::from(frames) / 60.0, options)
+            };
+            draw(gpu, r, &frame, &target)
+        };
+    let aside = |x: f32| Vec3::new(x, 0.0, 0.0);
+    // a dark wall and before it a bright board 69 pixels wide
+    let mut yard = scene(&[(&[40], 5.0, 0.0, 3.0), (&[255], 0.2, 0.0, 1.0)]);
+    let mut r = new();
+    let start = shot(&mut r, (&yard.0, &yard.1), 0.0, half_open);
+    assert!(
+        shot(&mut r, (&yard.0, &yard.1), 0.0, half_open) == start,
+        "all things stand"
+    );
+    // 26 pixels to the right, half of them while the shutter is open
+    push_aside(&mut yard.0, &yard.1, 1, aside(0.15));
+    let soft = shot(&mut r, (&yard.0, &yard.1), 0.0, half_open);
+    let after = shot(&mut r, (&yard.0, &yard.1), 0.0, half_open);
+    let mut plain = new();
+    let hard = shot(&mut plain, (&yard.0, &yard.1), 0.0, Options3d::default());
+    assert!(after == hard, "it stands again");
+    assert!(
+        shot(&mut plain, (&yard.0, &yard.1), 0.0, half_open) == hard,
+        "a first frame"
+    );
+    let line = row(&soft);
+    let light = |x: usize| {
+        let [v, dark] = [line[x], 40].map(|v| srgb_to_linear(f32::from(v) / 255.0));
+        (v - dark) / (1.0 - dark)
+    };
+    for (edge, sign) in [(151, 1), (221, -1)] {
+        let ramp: Vec<f32> = (-9..9).map(|k| light((edge + sign * k) as usize)).collect();
+        assert!(ramp.is_sorted_by(|a, b| *a <= b + 0.01), "{ramp:?}");
+        let mixed = ramp.iter().filter(|v| (0.01..0.99).contains(*v)).count();
+        assert!((11..=15).contains(&mixed), "{mixed}: {ramp:?}");
+        assert!((0.35..0.65).contains(&ramp[9]), "{ramp:?}");
+    }
+    for (i, (a, b)) in soft.chunks(4).zip(hard.chunks(4)).enumerate() {
+        let (x, y) = (i % W, i / W);
+        let near = (142..230).contains(&x) && (64..136).contains(&y);
+        assert!(near || a == b, "the wall at {x} {y}");
+    }
+    // pictures of the probe and an inspection between two frames see the new place first
+    push_aside(&mut yard.0, &yard.1, 1, aside(-0.15));
+    shot(&mut r, (&yard.0, &yard.1), 0.0, half_open);
+    push_aside(&mut yard.0, &yard.1, 1, aside(0.15));
+    let mut cmd = CommandBuffer::acquire(gpu.device()).unwrap();
+    let around = frame(&yard.0, &yard.1, 0.0, half_open);
+    r.take_probe(&mut cmd, &around, 16).expect("probe");
+    cmd.submit_and_wait().unwrap();
+    let inspected = Options3d {
+        inspect: Some(Inspect::Depth),
+        ..half_open
+    };
+    assert!(
+        shot(&mut r, (&yard.0, &yard.1), 0.0, inspected)
+            == shot(&mut plain, (&yard.0, &yard.1), 0.0, inspected),
+        "an inspection is sharp"
+    );
+    assert!(
+        shot(&mut r, (&yard.0, &yard.1), 0.0, half_open) == soft,
+        "undisturbed"
+    );
+    // a cut of the camera, and a thing that was away
+    push_aside(&mut yard.0, &yard.1, 1, aside(0.05));
+    let cut = shot(&mut r, (&yard.0, &yard.1), 3.5, half_open);
+    assert!(cut == shot(&mut plain, (&yard.0, &yard.1), 3.5, Options3d::default()));
+    shot(&mut r, (&yard.0, &one(&yard.1, 0)), 0.0, half_open);
+    push_aside(&mut yard.0, &yard.1, 1, aside(-0.05));
+    assert!(
+        shot(&mut r, (&yard.0, &yard.1), 0.0, half_open) == hard,
+        "it was not there before"
+    );
+    let DrawItem::Mesh(board, _) = yard.1.items()[1] else {
+        unreachable!("a mesh")
+    };
+    let board = yard.0.meshes.get_mut(board).unwrap();
+    board.set_vertices(&[board.vertices(), &board.vertices()[..3]].concat());
+    push_aside(&mut yard.0, &yard.1, 1, aside(0.05));
+    let hard = shot(&mut plain, (&yard.0, &yard.1), 0.0, Options3d::default());
+    assert!(
+        shot(&mut r, (&yard.0, &yard.1), 0.0, half_open) == hard,
+        "as many vertices as before"
+    );
+    // without blur nothing is kept
+    let named = |r: &Renderer3d<'_>, name| {
+        let list = r.memory();
+        list.iter().filter(|m| m.name == name).count()
+    };
+    assert_eq!((named(&r, "mesh"), named(&r, "ways")), (3, 1));
+    assert!(shot(&mut r, (&yard.0, &yard.1), 0.0, Options3d::default()) == hard);
+    assert_eq!((named(&r, "mesh"), named(&r, "ways")), (2, 0));
+
+    // stripes 9 pixels wide that go two of them far, and a board that goes with the camera
+    let stripes: Vec<u8> = (0..64).map(|k| if k % 2 == 0 { 40 } else { 200 }).collect();
+    let mut yard = scene(&[(&stripes, 5.0, 0.0, 3.0), (&[255], 0.2, 0.0, 1.0)]);
+    let mut r = new();
+    shot(&mut r, (&yard.0, &yard.1), 0.0, half_open);
+    push_aside(&mut yard.0, &yard.1, 1, aside(0.6));
+    let [line, sharp] = [half_open, Options3d::default()]
+        .map(|options| row(&shot(&mut r, (&yard.0, &yard.1), 0.6, options)));
+    let board = 126..194;
+    assert!(board.clone().all(|x| sharp[x] == 255));
+    assert!(board.clone().all(|x| line[x] == 255), "{line:?}");
+    assert!(line[..125].iter().chain(&line[196..]).all(|&v| v <= 200));
+    let contrast = |r: &[u8]| r.iter().max().unwrap() - r.iter().min().unwrap();
+    for part in [20..124, 196..300] {
+        assert_eq!(contrast(&sharp[part.clone()]), 160);
+        assert!(contrast(&line[part]) < 60, "{line:?}");
+    }
+    look_at_moving(gpu, packs);
+}
+
+/// The yard for `target/look`, if `KNORKE_LOOK` is set: of the coloured blocks one goes to the right, one rises, one
+/// turns and one stands, once before a standing camera and once before one that goes along with the first.
+#[allow(clippy::disallowed_methods, reason = "a picture to look at")]
+fn look_at_moving(gpu: Gpu<'_>, packs: &ShaderPacks) {
+    if std::env::var_os("KNORKE_LOOK").is_none() {
+        return;
+    }
+    let (w, h) = (960, 540);
+    let target = hdr_target(gpu, w, h);
+    let format = packs.format().expect("a format").tag();
+    for (name, follows) in [("motion_own", 0.0), ("motion_follow", 1.0)] {
+        let (mut yard, list) = yard_to_look_at();
+        let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+        let mut picture = Vec::new();
+        for k in 0..2 {
+            let camera = Camera {
+                position: Vec3::new(0.12 * follows * k as f32, 1.3, 1.0),
+                ..Camera::default()
+            };
+            let options = Options3d {
+                motion_blur: 0.5,
+                smooth_edges: true,
+                ..Options3d::default()
+            };
+            let frame = Frame3d {
+                view: View::new(&camera, w, h, 0.0),
+                ..frame(&yard, &list, 0.0, options)
+            };
+            picture = draw(gpu, &mut r, &frame, &target);
+            for side in 0..5 {
+                push_aside(&mut yard, &list, 1600 + side, Vec3::new(0.12, 0.0, 0.0));
+                push_aside(&mut yard, &list, 1605 + side, Vec3::new(0.0, 0.25, 0.0));
+                let DrawItem::Mesh(mesh, _) = list.items()[1615 + side] else {
+                    unreachable!("a mesh")
+                };
+                let mesh = yard.meshes.get_mut(mesh).unwrap();
+                let (sin, cos) = 0.3_f32.sin_cos();
+                let turned = |v: &Vertex| {
+                    let (x, z) = (v.x - 1.15, v.z + 7.5);
+                    Vertex {
+                        x: 1.15 + cos * x + sin * z,
+                        z: -7.5 + cos * z - sin * x,
+                        ..*v
+                    }
+                };
+                let turned: Vec<Vertex> = mesh.vertices().iter().map(turned).collect();
+                mesh.set_vertices(&turned);
+            }
+        }
+        save_look(&format!("{name}_{format}"), w, h, &picture);
+    }
+}
+
+#[test]
+fn a_posed_mesh_blurs_as_a_written_one() {
+    on_each_backend(|gpu, packs| {
+        let target = hdr_target(gpu, W, H);
+        let stripes: Vec<u8> = (0..9).map(|k| if k % 2 == 0 { 90 } else { 255 }).collect();
+        let things = [(&[40][..], 5.0, 0.0, 3.0), (&stripes, 0.3, 0.0, 1.0)];
+        let (mut yard, written) = scene(&things);
+        let DrawItem::Mesh(board, how) = written.items()[1] else {
+            unreachable!("a mesh")
+        };
+        let body = Mesh::new(yard.meshes.get(board).unwrap().vertices());
+        let count = body.vertices().len();
+        let skin = Skin::new(vec![[0; 4]; count], vec![[1.0, 0.0, 0.0, 0.0]; count]);
+        let body = yard.meshes.insert(body.with_skin(skin));
+        let figure = yard.meshes.insert(Mesh::posed(body));
+        let mut posed = one(&written, 0);
+        posed.push(DrawItem::Mesh(figure, how));
+        let mut pictures = |list: &DrawList| {
+            let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+            let mut was = 0.0;
+            let shots = [0.0, 0.1, 0.2].map(|x| {
+                let pose = [[[0.0, 0.0, 0.0, 1.0], [x, 0.5 * x, 0.0, 0.0]]];
+                yard.meshes.get_mut(figure).unwrap().set_pose(pose);
+                let step = x - std::mem::replace(&mut was, x);
+                push_aside(&mut yard, &written, 1, Vec3::new(step, 0.5 * step, 0.0));
+                let options = Options3d {
+                    motion_blur: 0.5,
+                    ..Options3d::default()
+                };
+                draw(
+                    gpu,
+                    &mut r,
+                    &frame(&yard, list, f64::from(x), options),
+                    &target,
+                )
+            });
+            push_aside(&mut yard, &written, 1, Vec3::new(-was, -0.5 * was, 0.0));
+            shots
+        };
+        let [of_pose, of_vertices] = [&posed, &written].map(&mut pictures);
+        for (k, (a, b)) in of_pose.iter().zip(&of_vertices).enumerate() {
+            let far = a.iter().zip(b).filter(|(a, b)| a.abs_diff(**b) > 3).count();
+            assert!(far < 20, "{far} bytes of picture {k}");
+        }
+        let hard = |p: &[u8]| {
+            let line = row(p);
+            line.windows(2).filter(|w| w[0].abs_diff(w[1]) > 60).count()
+        };
+        assert_eq!((hard(&of_pose[0]), hard(&of_pose[2])), (8, 0));
     });
 }
 

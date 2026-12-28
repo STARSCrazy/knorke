@@ -531,11 +531,17 @@ pub fn lens_uniform(
     ]
 }
 
-/// Fragment uniform of the camera's motion (`scene3d_motion.frag`), `float4` rows: what the last
+/// Uniform of the motion since the last frame (`scene3d_motion.hlsli`), `float4` rows: what the last
 /// view's right, up and forward are to a direction of this one, w = how far the eye has moved
 /// along each; projection (cx, cy, focal, near) of this view; cx, cy and focal of the last one
-/// and the share of the way the shutter is open for.
-pub type MotionUniform = [[f32; 4]; 5];
+/// and the share of the way the shutter is open for; the longest streak and the side of a tile of
+/// `scene3d_way_tiles.frag` in pixels, unused.
+pub type MotionUniform = [[f32; 4]; 6];
+
+/// Longest streak as a share of the picture's height.
+const LONGEST_STREAK: f32 = 0.09;
+/// Pixels a side that the first step to the tiles puts into one.
+pub(crate) const WAY_BLOCK: u32 = 8;
 
 /// Eye moves beyond this (world units) and turns beyond this (cosine) from one frame to the next
 /// are cuts to another place, not motion.
@@ -559,7 +565,18 @@ pub fn motion_uniform(last: &ViewUniform, view: &ViewUniform, share: f32) -> Opt
     };
     let [cx, cy, focal, _] = last[4];
     let share = share.clamp(0.0, 1.0);
-    Some([row(1), row(2), row(3), view[4], [cx, cy, focal, share]])
+    let longest = LONGEST_STREAK * view[5][1];
+    // whole blocks, and at least the longest streak: half of it reaches no farther than the next tile
+    let block = WAY_BLOCK as f32;
+    let tile = (longest / block).ceil() * block;
+    Some([
+        row(1),
+        row(2),
+        row(3),
+        view[4],
+        [cx, cy, focal, share],
+        [longest, tile, 0.0, 0.0],
+    ])
 }
 
 /// Fragment uniform of the look pass, `float4` rows: switches as bits (quantize to the palette,
