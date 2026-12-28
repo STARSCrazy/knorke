@@ -89,10 +89,16 @@ name = "liquid_heightfield"
 required-features = ["physics", "pixel"]
 
 [[example]]
+name = "sun_temple"
+required-features = ["gpu", "pixel"]
+
+[[example]]
 name = "touch_trace"
 required-features = ["touch"]
 
 [dev-dependencies]
+# The reader of the comparison scene (example `sun_temple`).
+knorke-assets = { workspace = true }
 knorke-observe = { workspace = true }
 # GPU scene test (feature `gpu`): golden PNGs and the parity metric of the Chiaro port (P3).
 png = { workspace = true }

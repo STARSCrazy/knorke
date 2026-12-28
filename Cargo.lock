@@ -346,6 +346,7 @@ version = "0.0.1"
 dependencies = [
  "knorke-ai",
  "knorke-animation",
+ "knorke-assets",
  "knorke-collision",
  "knorke-contract-tests",
  "knorke-exec",
