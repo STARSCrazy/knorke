@@ -479,7 +479,12 @@ fn a_map_of_the_shine_is_as_sharp_as_the_colour() {
             let (mut scene, list) = relief(painted(1, |_, _| [128, 128, 255, 255]), 0.0);
             scene.textures.set_relief(0, None);
             let map = scene.textures.add(lines().as_photo(kind));
-            scene.textures.set_surface(0, Some(Surface::default()));
+            let metal = Surface {
+                roughness: 1.0,
+                metallic: 1.0,
+                ..Surface::default()
+            };
+            scene.textures.set_surface(0, Some(metal));
             scene.textures.set_surface_map(0, Some(map));
             let mut r = Renderer3d::new(gpu, packs.clone()).unwrap();
             let o = Options3d {
