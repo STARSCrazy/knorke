@@ -3114,14 +3114,20 @@ impl<'d> Renderer3d<'d> {
                     let mut first = batch.first;
                     let end = first + batch.count;
                     let fine = shows_geometry.then(|| stream.fineness(batch));
+                    let mask = |i: u32| stream::ranks(stream.records[i as usize][1][3]);
                     while first < end {
                         let mut next = end;
                         if let Some(fine) = &fine {
+                            // of levels that fade into each other the one with the middle rank
+                            let (lo, hi) = mask(first);
+                            if !(lo..hi).contains(&8) {
+                                first += 1;
+                                continue;
+                            }
                             next = first + 1;
                             local[5][2] = fine(first);
                             local[5][3] = if first % 2 == 0 { -1.0 } else { -0.6 };
                         } else if stream.fade {
-                            let mask = |i: u32| stream::ranks(stream.records[i as usize][1][3]);
                             let (lo, hi) = mask(first);
                             if lo == hi {
                                 first += 1;
