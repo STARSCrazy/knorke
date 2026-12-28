@@ -40,6 +40,7 @@ mod ambient;
 mod cover;
 mod hair;
 mod lens;
+mod memory;
 mod mirror;
 mod mist;
 #[cfg(feature = "virtual-geometry")]
@@ -85,6 +86,7 @@ use knorke_types::{BitSet, Diagnostic, DiagnosticCode, Handle, HandleMap, Revisi
 
 use hair::HairCast;
 pub use hair::RENDER3D_HAIR;
+pub use memory::Memory3d;
 pub use skin::RENDER3D_POSE;
 
 use crate::backdrop::{BackLayer, back_layers};

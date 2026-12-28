@@ -703,6 +703,13 @@ impl<'d> Stream<'d> {
         kernel.dispatch(cmd, nodes, self.indirect.buffer(), bytes, count)
     }
 
+    pub(super) fn memory(&self, held: &mut memory::Held) {
+        held.storage("geometry pool", &self.pool);
+        held.storage("geometry draws", &self.indirect);
+        held.upload(&self.metadata);
+        held.upload(&self.transfer);
+    }
+
     pub(super) fn uploaded(&mut self) {
         self.metadata_dirty = false;
         if let Some(loader) = self.loader.as_mut() {

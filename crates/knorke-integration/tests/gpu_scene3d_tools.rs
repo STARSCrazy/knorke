@@ -10,7 +10,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 
 use knorke_gpu::test_support::{on_each_backend, read_texture};
-use knorke_gpu::{CommandBuffer, Gpu, ShaderPacks};
+use knorke_gpu::{CommandBuffer, Gpu, ShaderPacks, global_live_gpu_objects};
 use knorke_lighting::Sun;
 use knorke_math::Srgba8;
 use knorke_render::camera::View;
@@ -213,4 +213,52 @@ fn warmed<'d>(gpu: Gpu<'d>, packs: &ShaderPacks) {
     println!(
         "{built} pipelines in {warming:?}, at most {longest:?} for 4; first picture {warm:?}, of a new renderer {cold:?}"
     );
+}
+
+#[test]
+fn the_memory_list_holds_every_texture_and_buffer() {
+    on_both(listed);
+}
+
+fn listed<'d>(gpu: Gpu<'d>, packs: &ShaderPacks) {
+    let target = hdr_target(gpu, W, H);
+    let (scene, list) = yard();
+    let palette = palette();
+    let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+    assert!(r.memory().is_empty());
+    // the pipelines count as objects too
+    r.warm(&all(), target.desc().format, usize::MAX)
+        .expect("warm");
+    let before = global_live_gpu_objects();
+    let frame = Frame3d {
+        scene: &scene,
+        list: &list,
+        view: view(),
+        time: 0.0,
+        options: all(),
+        palette: palette.as_ref(),
+    };
+    draw_hdr(gpu, &mut r, &frame, &target);
+    let memory = r.memory();
+    // a buffer that the host writes has a transfer buffer besides
+    let listed: u32 = memory.iter().map(|m| 1 + u32::from(m.staging > 0)).sum();
+    assert_eq!(global_live_gpu_objects() - before, listed);
+
+    assert!(memory.is_sorted_by(|a, b| a.bytes >= b.bytes));
+    let one = |name| {
+        let mut named = memory.iter().filter(|m| m.name == name);
+        let first = *named.next().unwrap_or_else(|| panic!("no {name}"));
+        assert!(named.next().is_none(), "two {name}");
+        first
+    };
+    assert_eq!(one("depth").bytes, 320 * 200 * 4);
+    assert_eq!(one("picture before the look pass").bytes, 320 * 200 * 8);
+    let texture = one("sun shadow map").texture.expect("a texture");
+    assert_eq!(
+        (texture.width, one("sun shadow map").bytes),
+        (512, 512 * 512 * 4)
+    );
+    for m in &memory {
+        println!("{:>9} {:>8} {}", m.bytes, m.staging, m.name);
+    }
 }

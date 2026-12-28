@@ -29,6 +29,14 @@ pub(super) struct SeaMaps<'d> {
     swell: Swell,
 }
 
+impl SeaMaps<'_> {
+    pub(super) fn memory(&self, held: &mut memory::Held) {
+        held.texture("sea waves", &self.tiles);
+        held.texture("sea foam", &self.foam);
+        held.texture("sea ground", &self.ground);
+    }
+}
+
 /// What a frame shows: the uniform, and the waves if there is a sea.
 pub(super) struct SeaDraw {
     uniform: SeaUniform,

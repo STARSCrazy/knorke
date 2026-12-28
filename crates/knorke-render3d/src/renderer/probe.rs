@@ -145,6 +145,17 @@ impl<'d> ProbeMaps<'d> {
     }
 }
 
+impl ProbeMaps<'_> {
+    pub(super) fn memory(&self, held: &mut memory::Held) {
+        held.texture("probe picture", &self.face);
+        held.texture("probe depth", &self.depth);
+        held.texture("probe picture of a place", &self.small);
+        held.texture("probe depth of a place", &self.small_depth);
+        held.texture("probe pictures", &self.strip);
+        held.storage("probe table", &self.table);
+    }
+}
+
 /// Entries of the table for pictures of `size` a side: six pictures of every halved size down
 /// to one texel, then the light of each side.
 pub(super) fn entries(size: u32) -> u32 {

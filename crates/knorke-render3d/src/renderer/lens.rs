@@ -21,6 +21,11 @@ impl LensMaps<'_> {
     pub(super) fn picture(&self) -> TextureRef<'_> {
         self.picture.texture_ref()
     }
+
+    pub(super) fn memory(&self, held: &mut memory::Held) {
+        held.texture("picture before the lens", &self.picture);
+        held.texture("exposure", &self.meter);
+    }
 }
 
 impl<'d> Renderer3d<'d> {

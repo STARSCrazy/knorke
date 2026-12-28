@@ -176,6 +176,13 @@ pub(super) struct DepthPyramid<'d> {
     pub levels: Storage<'d>,
 }
 
+impl DepthPyramid<'_> {
+    pub(super) fn memory(&self, held: &mut memory::Held) {
+        held.storage("depth tiles", &self.base);
+        held.storage("depth pyramid", &self.levels);
+    }
+}
+
 impl<'d> DepthPyramid<'d> {
     pub(super) fn build(
         &self,

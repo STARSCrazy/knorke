@@ -11,3 +11,10 @@ Vorbild ist das, was die Unreal Engine 5.8 dafür mitbringt. Tests: `crates/knor
 - **Test:** Nach `warm` in Schritten zu vier bauen Sonde und ein Bild mit allen Angaben keine einzige der 50 Pipelines mehr, das Bild gleicht dem eines neuen Renderers Bit für Bit, und mitten im Spiel gehen keine hochgeladenen Netze verloren.
 - **Messung** (RX 6700 XT, 2026-12-28, Debug, 320 x 200, der Rechner baute nebenher anderes, die Werte schwanken also stark): Vulkan mit leerem Zwischenspeicher des Treibers: erstes Bild 104 s und 142 s, nach `warm` (122 s) noch 0,54 s. Eine einzelne Pipeline kann dabei Sekunden dauern. Mit vollem Zwischenspeicher kostet das Bauen fast nichts: erstes Bild 33 ms ohne und 36 ms mit `warm` unter Vulkan, 71 ms und 105 ms unter D3D12, dort also kein Gewinn. D3D12 mit leerem Zwischenspeicher wurde nicht gemessen.
 - **Grenzen:** `warm` baut im Aufruf, nicht auf einem anderen Thread. Ein Programm, das beim ersten Start nicht minutenlang stehen soll, ruft es mit `viele = 1` je Bild eines Ladebildschirms.
+
+## Liste des GPU-Speichers (Unreal: Render Resource Viewer)
+
+- **Angabe:** `Renderer3d::memory()` liefert jede Textur und jeden Puffer mit Name, Größe, Format und Bytes, das Größte zuerst; `staging` sind die Bytes des Puffers im Hauptspeicher, aus dem er gefüllt wird.
+- **Verfahren:** Der Aufruf geht die Felder des Renderers und seiner Module ab, eine zweite Buchhaltung gibt es nicht. Wer einem Modul eine Karte gibt, trägt sie in dessen `memory` ein.
+- **Test:** Die Zahl der Einträge ist genau das, um was der Zähler lebender GPU-Objekte beim Zeichnen wächst; Tiefe, HDR-Bild und Schattenkarte haben die erwarteten Bytes.
+- **Grenzen:** Bytes sind dicht gepackte Texel. Was der Treiber aufrundet, seine Pipelines, SDLs bis zu drei Kopien wechselnder Puffer und die Ziele des Spiels stehen nicht darin.

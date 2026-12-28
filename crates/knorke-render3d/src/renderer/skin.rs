@@ -179,6 +179,13 @@ impl<'d> Renderer3d<'d> {
     }
 }
 
+impl Skins<'_> {
+    pub(super) fn memory(&self, held: &mut memory::Held) {
+        self.bodies.iter().for_each(|(_, b)| held.buffer(&b.rest));
+        held.buffer(&self.table);
+    }
+}
+
 impl<'d> Skins<'d> {
     /// At the start of a frame.
     pub(super) fn retain(&mut self, scene: &Scene3d) {
