@@ -87,6 +87,9 @@ OpaqueOut main(SurfaceOut i)
         if (rank < i.face.z || rank >= -i.face.w) discard;
     }
     float4 normal = i.normal;
+#ifdef SCENE3D_SMOOTH
+    normal.w = 0.0; // how flushed a cheek is, no billboard
+#endif
     float3 base;
     bool mixed = TextureSmooth(i.texture & 0x7fffffffu);
     uint relief = normal.w != 0.0 ? 0u : ReliefOf(i.texture & 0x7fffffffu);
@@ -143,7 +146,6 @@ OpaqueOut main(SurfaceOut i)
     if (Finish == kSkin) {
         base *= lerp(float3(1.0, 1.0, 1.0), float3(1.24, 0.71, 0.75), saturate(i.normal.w));
     }
-    normal.w = 0.0;
     if (any(i.strand.xyz != 0.0)) {
         Strand = i.strand.xyz;
     }

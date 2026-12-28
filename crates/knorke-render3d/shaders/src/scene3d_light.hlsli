@@ -832,10 +832,10 @@ float3 ProbeAround(float3 pos, float3 n)
     return lerp(one, sum, PlaceCount.w);
 }
 
-// Where to look up pictures taken at `at` in the box lo, hi for a ray from `pos` along unit direction r: towards the point where the ray leaves
-// the box, seen from where they were taken. So the mirror image of a wall on the box sits where the
-// wall is, wherever the mirror is. A surface on a wall of the box or beyond it mirrors as the nearest point of the
-// box. Without a box r itself: the scene is far away.
+// Where to look up pictures taken at `at` in the box lo, hi for a ray from `pos` along unit direction r: towards the
+// point where the ray leaves the box, seen from where they were taken. So the mirror image of a wall on the box sits
+// where the wall is, wherever the mirror is. A surface on a wall of the box or beyond it mirrors as the nearest point
+// of the box. Without a box r itself: the scene is far away.
 float3 ProbeDir(float3 pos, float3 r, float3 at, float3 lo, float3 hi)
 {
     if (any(hi <= lo)) {

@@ -518,7 +518,7 @@ fn face_response_is_per_draw_and_material() {
     on_each_backend(|gpu, packs| {
         let target = hdr_target(gpu, W, H);
         let mut scene = Scene3d::new();
-        scene.lights.ambient = (Srgba8::WHITE, 0.8);
+        scene.lights.ambient = (Srgba8::WHITE, 0.4);
         let mut texels = Vec::new();
         for y in 0..64 {
             for x in 0..64 {
@@ -530,6 +530,20 @@ fn face_response_is_per_draw_and_material() {
         let texture = scene
             .textures
             .add(Texture::from_rgba(64, 64, &texels).unwrap().smoothed());
+        // a face keeps its normal map while it blushes
+        let map = Texture::from_rgba(1, 1, &[200, 128, 230, 255]).unwrap();
+        let map = scene.textures.add(map.smoothed());
+        assert!(scene.textures.set_relief(texture, Some((map, 1))));
+        scene.lights.create(PointLight {
+            pos: Vec3::new(1., 0., 0.),
+            color: Srgba8::WHITE,
+            strength: 0.5,
+            radius: 5.,
+            flicker: 0.,
+            seed: 0,
+            shadows: false,
+            cone: None,
+        });
         let corner = |u: f32, v: f32| Vertex {
             x: (u - 0.5) * 0.20,
             y: (0.5 - v) * 0.20,
