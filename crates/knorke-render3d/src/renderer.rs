@@ -48,6 +48,7 @@ mod probe;
 mod sea;
 mod skin;
 mod stains;
+mod warm;
 #[cfg(feature = "virtual-geometry")]
 pub(crate) mod stream;
 

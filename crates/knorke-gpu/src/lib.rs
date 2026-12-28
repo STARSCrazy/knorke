@@ -119,8 +119,8 @@ pub use upload::{
 pub use binding::{BINDING_MISMATCH, Bindings, SamplerBinding, StageBindings, check_bindings};
 #[cfg(feature = "sdl")]
 pub use pipeline_cache::{
-    Blend, Cull, DepthState, PIPELINE_CREATE_FAILED, PIPELINE_STAGE_MISMATCH, PipelineCache,
-    ProgramDesc, ProgramIndex, SecondTarget, blend_state,
+    Blend, Cull, DepthState, PIPELINE_CREATE_FAILED, PIPELINE_LIMIT, PIPELINE_STAGE_MISMATCH,
+    PipelineCache, ProgramDesc, ProgramIndex, SecondTarget, blend_state,
 };
 #[cfg(feature = "sdl")]
 pub use shader_library::{

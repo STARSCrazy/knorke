@@ -1,0 +1,13 @@
+# Werkzeuge des GPU-Renderers
+
+Vorbild ist das, was die Unreal Engine 5.8 dafür mitbringt. Tests: `crates/knorke-integration/tests/gpu_scene3d_tools.rs`, je auf Vulkan und D3D12.
+
+## Pipelines vorab bauen (Unreal: PSO Precaching)
+
+- **Angabe:** `Renderer3d::warm(&options, format, viele)` baut bis zu `viele` Pipelines und meldet, ob alle da sind; `Renderer3d::pipelines()` zählt sie.
+- **Verfahren:** Erst die Compute-Programme aus der Liste `KERNELS`, dann bereitet ein zweiter, leerer Renderer ein leeres Bild von 1 x 1 mit denselben Angaben vor und leiht dafür Shader und Pipelines des ersten. So gibt es keine Liste der Grafik-Pipelines, die veralten könnte. Was erst eine bestimmte Szene braucht (Flecken), liegt in der leeren Szene; neue Compute-Programme gehören in `KERNELS`.
+- **Verbraucher:** `knorke-range` baut vor dem ersten Bild auch, was erst ein nahes Gesicht oder der Strand braucht.
+- **Zwischenspeicher:** SDL 3.4 gibt keinen her. Unter Vulkan legt es Pipelines ohne `VkPipelineCache` an, unter D3D12 bleibt `CachedPSO` leer. Es bleibt der Zwischenspeicher des Treibers auf der Platte; der hält über Programmstarts, solange sich Shader und Treiber nicht ändern.
+- **Test:** Nach `warm` in Schritten zu vier bauen Sonde und ein Bild mit allen Angaben keine einzige der 50 Pipelines mehr, das Bild gleicht dem eines neuen Renderers Bit für Bit, und mitten im Spiel gehen keine hochgeladenen Netze verloren.
+- **Messung** (RX 6700 XT, 2026-12-28, Debug, 320 x 200, der Rechner baute nebenher anderes, die Werte schwanken also stark): Vulkan mit leerem Zwischenspeicher des Treibers: erstes Bild 104 s und 142 s, nach `warm` (122 s) noch 0,54 s. Eine einzelne Pipeline kann dabei Sekunden dauern. Mit vollem Zwischenspeicher kostet das Bauen fast nichts: erstes Bild 33 ms ohne und 36 ms mit `warm` unter Vulkan, 71 ms und 105 ms unter D3D12, dort also kein Gewinn. D3D12 mit leerem Zwischenspeicher wurde nicht gemessen.
+- **Grenzen:** `warm` baut im Aufruf, nicht auf einem anderen Thread. Ein Programm, das beim ersten Start nicht minutenlang stehen soll, ruft es mit `viele = 1` je Bild eines Ladebildschirms.
