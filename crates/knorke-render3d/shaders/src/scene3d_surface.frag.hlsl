@@ -112,9 +112,11 @@ OpaqueOut main(SurfaceOut i)
         }
         base = Decoded(texel);
     }
+    Reading reading = { i.uv, foot, whole, mixed, repeat, i.position, Lod };
+    float3 shines = GlowAt(ExtrasOf(i.texture & 0x7fffffffu), base, reading);
     uint relief = normal.w != 0.0 ? 0u : ReliefOf(i.texture & 0x7fffffffu);
     if (relief != 0u) {
-        float3 n = ReliefAt(relief, i.uv, foot, whole, mixed, repeat, i.position.xy, Lod);
+        float3 n = ReliefAt(relief, reading);
 #ifdef SCENE3D_SMOOTH
         normal.xyz = Leaned(normal.xyz, n, grain, back ? -1.0 : 1.0);
         Shine = normal.xyz;
@@ -192,6 +194,8 @@ OpaqueOut main(SurfaceOut i)
     }
     if (LookOn.w == kInspectLight) {
         base = 1.0;
+        shines = 0.0;
     }
-    return Opaque(SurfaceColor(base, i.position, normal, i.axis, i.light, i.texture & 0x7fffffffu), i.normal.xyz, i.position);
+    float3 c = SurfaceColor(base, i.position, normal, i.axis, i.light, i.texture & 0x7fffffffu) + shines;
+    return Opaque(c, i.normal.xyz, i.position);
 }

@@ -9,7 +9,7 @@
 
 mod common;
 
-use knorke_gpu::test_support::on_each_backend;
+use knorke_gpu::test_support::{half_to_f32, on_each_backend, read_texture};
 use knorke_gpu::{Gpu, ShaderPacks};
 use knorke_lighting::PointLight;
 use knorke_math::{Srgba8, Vec3Ext};
@@ -20,10 +20,10 @@ use knorke_render::{
     BLEND_ALPHA, Camera, Cell, DrawItem, DrawList, GridMap, Mesh, MeshDraw, Scene3d, SceneGrid,
     Vec3, Vertex, Wall,
 };
-use knorke_render3d::{Frame3d, Options3d, Renderer3d};
+use knorke_render3d::{Fog, Frame3d, Glow, Options3d, Renderer3d};
 use knorke_scene3d::light::Sun;
 
-use common::render3d::{draw, hdr_target};
+use common::render3d::{draw_hdr, encode, hdr_target};
 
 const W: usize = 320;
 const H: usize = 200;
@@ -124,8 +124,8 @@ fn before_the_wall() -> Camera {
     }
 }
 
-/// One picture by a renderer of its own, which knows the textures of one scene.
-fn shot(
+/// One picture, linear half floats, by a renderer of its own, which knows the textures of one scene.
+fn raw(
     gpu: Gpu<'_>,
     packs: &ShaderPacks,
     scene: &Scene3d,
@@ -143,7 +143,28 @@ fn shot(
         options,
         palette: None,
     };
-    draw(gpu, &mut r, &frame, &hdr_target(gpu, w, h))
+    let target = hdr_target(gpu, w, h);
+    draw_hdr(gpu, &mut r, &frame, &target);
+    read_texture(gpu, target.texture_ref())
+}
+
+/// [`raw`] as sRGB bytes.
+fn shot(
+    gpu: Gpu<'_>,
+    packs: &ShaderPacks,
+    scene: &Scene3d,
+    list: &DrawList,
+    camera: &Camera,
+    options: Options3d,
+    size: (usize, usize),
+) -> Vec<u8> {
+    encode(&raw(gpu, packs, scene, list, camera, options, size))
+}
+
+/// The linear colour of the pixel `x`, `y` of the width and height (0..1) of a [`raw`] picture.
+fn linear(raw: &[u8], x: f32, y: f32) -> [f32; 3] {
+    let k = 8 * ((y * H as f32) as usize * W + (x * W as f32) as usize);
+    std::array::from_fn(|c| half_to_f32(u16::from_le_bytes([raw[k + 2 * c], raw[k + 2 * c + 1]])))
 }
 
 /// The green of the pixel `x`, `y` of the picture's width and height (0..1).
@@ -341,6 +362,127 @@ fn a_normal_map_leans_every_surface() {
                 ..lit()
             },
             |scene, list| brick_room(scene, list, 0.0),
+        );
+    });
+}
+
+/// In the dark a texture with a glow shows the colours of its map, brighter than white if it is told to, less in fog;
+/// lit or not, on whatever it lies.
+#[test]
+fn a_texture_shines_by_itself() {
+    on_each_backend(|gpu, packs| {
+        for (kind, smooth) in KINDS.iter().flat_map(|&k| [(k, false), (k, true)]) {
+            let of = |t: Texture| if smooth { t.smoothed() } else { t };
+            // which of the two textures shines, by the map or by itself
+            let picture = |glow: Option<(usize, bool)>, options: Options3d, ambient: f32| {
+                let (mut scene, mut list) = (Scene3d::new(), DrawList::new());
+                let paint = scene.textures.add(of(texel([188, 188, 0, 255])));
+                let map = [[0, 188, 255, 255], [0, 0, 0, 255]];
+                let map = Texture::from_rgba(2, 1, map.as_flattened()).unwrap();
+                let map = scene.textures.add(of(map));
+                if let Some((which, own)) = glow {
+                    let glow = Glow {
+                        map: (!own).then_some(map),
+                        strength: 3.0,
+                    };
+                    assert!(scene.textures.set_glow([paint, map][which], Some(glow)));
+                }
+                wall(&mut scene, &mut list, kind, paint);
+                scene.lights.ambient = (Srgba8::WHITE, ambient);
+                raw(
+                    gpu,
+                    packs,
+                    &scene,
+                    &list,
+                    &before_the_wall(),
+                    options,
+                    (W, H),
+                )
+            };
+            let near = |got: [f32; 3], want: [f32; 3]| {
+                let off = got.iter().zip(want).any(|(g, w)| (g - w).abs() > 0.02);
+                assert!(!off, "{kind:?}, smooth {smooth}: {got:?} for {want:?}");
+            };
+            // the middles of the map's texels
+            let [left, right] = if kind == Kind::Grid {
+                [0.545, 0.635]
+            } else {
+                [0.32, 0.68]
+            };
+            let dark = picture(Some((0, false)), lit(), 0.0);
+            near(linear(&dark, left, 0.45), [0.0, 1.51, 3.0]);
+            near(linear(&dark, right, 0.45), [0.0; 3]);
+            near(
+                linear(&picture(Some((0, true)), lit(), 0.0), left, 0.45),
+                [1.51, 1.51, 0.0],
+            );
+            let dim = picture(Some((0, false)), lit(), 0.2);
+            near(linear(&dim, left, 0.45), [0.1, 1.61, 3.0]);
+            let foggy = Options3d {
+                fog: Fog {
+                    start: 0.0,
+                    end: 6.0,
+                    color: Srgba8::from_rgb_u32(0xff0000),
+                    ..Fog::default()
+                },
+                ..lit()
+            };
+            near(
+                linear(&picture(Some((0, false)), foggy, 0.0), left, 0.45),
+                [0.5, 0.75, 1.5],
+            );
+            let unlit = Options3d {
+                lighting: false,
+                ..lit()
+            };
+            near(
+                linear(&picture(Some((0, false)), unlit, 0.0), left, 0.45),
+                [0.5, 2.01, 3.0],
+            );
+            let none = picture(None, lit(), 0.2);
+            near(linear(&none, left, 0.45), [0.1, 0.1, 0.0]);
+            assert!(
+                none == picture(Some((1, true)), lit(), 0.2),
+                "{kind:?}: the glow of another"
+            );
+        }
+        look(
+            gpu,
+            packs,
+            "surface_glow",
+            &into_the_room(),
+            Options3d {
+                shadow_half: 8.0,
+                ..lit()
+            },
+            |scene, list| {
+                brick_room(scene, list, 0.0);
+                scene.lights.sun = None;
+                let sign: Vec<u8> = (0..64 * 24)
+                    .flat_map(|k| {
+                        let (x, y) = ((k % 64) as f32 - 31.5, (k / 64) as f32 - 11.5);
+                        let wave = (y - 6.0 * (x * 0.25).sin()).abs() < 1.8 && x.abs() < 28.0;
+                        let c = if wave { [40, 255, 190] } else { [0; 3] };
+                        [c[0], c[1], c[2], 255]
+                    })
+                    .collect();
+                let sign = Texture::from_rgba(64, 24, &sign).unwrap().smoothed();
+                let sign = scene.textures.add(sign);
+                let plate = scene.textures.add(texel([30, 30, 34, 255]));
+                let glow = Glow {
+                    map: Some(sign),
+                    strength: 2.0,
+                };
+                assert!(scene.textures.set_glow(plate, Some(glow)));
+                let mesh = quad([
+                    [1.0, 2.4, 0.05],
+                    [3.4, 2.4, 0.05],
+                    [3.4, 1.5, 0.05],
+                    [1.0, 1.5, 0.05],
+                ]);
+                let mesh = scene.meshes.insert(mesh);
+                list.push(DrawItem::Mesh(mesh, MeshDraw::new(plate, 1.0, false)));
+            },
         );
     });
 }

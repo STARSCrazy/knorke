@@ -52,6 +52,17 @@ pub enum Finish {
     Cloth = 6,
 }
 
+/// Light a texture gives off by itself, whatever falls on it: windows at night, screens, embers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Glow {
+    /// The texture whose colours shine, black = not at all; once across the coordinates of the one
+    /// they belong to. `None` = that texture itself.
+    pub map: Option<i32>,
+    /// Factor on those colours: at 1 it is as bright as if fully lit, and what goes beyond white
+    /// blooms in `knorke-post`.
+    pub strength: f32,
+}
+
 /// Textures by id (`i32`, as the draw calls take them; negative = none).
 #[derive(Clone, Debug, Default)]
 pub struct Textures {
@@ -66,6 +77,8 @@ pub struct Textures {
     surfaces: Vec<Option<Surface>>,
     /// Per texture id: the texture that says which way it faces, and how often it goes into it.
     reliefs: Vec<Option<(i32, u16)>>,
+    /// Per texture id: the light it gives off.
+    glows: Vec<Option<Glow>>,
     /// Ids of removed textures, for the next ones.
     free: Vec<i32>,
     /// Bumped on add, replace and new level; part of the light pass's shadow cache keys.
@@ -134,6 +147,7 @@ impl Textures {
         self.scroll.push([0.0, 0.0]);
         self.surfaces.push(None);
         self.reliefs.push(None);
+        self.glows.push(None);
         self.bump();
         self.list.len() as i32 - 1
     }
@@ -149,6 +163,7 @@ impl Textures {
         self.scroll[i] = [0.0, 0.0];
         self.surfaces[i] = None;
         self.reliefs[i] = None;
+        self.glows[i] = None;
         self.free.push(id);
         true
     }
@@ -240,6 +255,29 @@ impl Textures {
     /// [`set_relief`](Self::set_relief).
     pub fn reliefs(&self) -> &[Option<(i32, u16)>] {
         &self.reliefs
+    }
+
+    /// Lets texture `id` shine by itself (`None` = not) on meshes, grids and sprites that are not
+    /// additive. It lights nothing around it: that takes a light of its own. The GPU renderer's
+    /// alone. False for an unknown id or a strength that is not finite or below 0.
+    ///
+    /// [`Finish::Glow`] is another thing: bands on cloth that never get brighter than white.
+    pub fn set_glow(&mut self, id: i32, glow: Option<Glow>) -> bool {
+        let known = |id: i32| id >= 0 && (id as usize) < self.list.len();
+        let good = |g: Glow| g.map.is_none_or(known) && g.strength.is_finite() && g.strength >= 0.0;
+        if !known(id) || !glow.is_none_or(good) {
+            return false;
+        }
+        if self.glows[id as usize] != glow {
+            self.glows[id as usize] = glow;
+            self.levels_revision.bump();
+        }
+        true
+    }
+
+    /// Per texture id its [`Glow`].
+    pub fn glows(&self) -> &[Option<Glow>] {
+        &self.glows
     }
 
     /// Gives texture `id` a far level of its own (see [`Texture::add_level`]).

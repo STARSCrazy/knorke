@@ -1,5 +1,5 @@
-// What a texture brings beside its colour, for the surface programs: its normal map (Textures::set_relief). Needs
-// scene3d_texel.hlsli and scene3d_light.hlsli.
+// What a texture brings beside its colour, for the surface programs: its normal map (Textures::set_relief) and the
+// light it gives off (Textures::set_glow). Needs scene3d_texel.hlsli, scene3d_look.hlsli and scene3d_light.hlsli.
 #ifndef KNORKE_SCENE3D_RELIEF_HLSLI
 #define KNORKE_SCENE3D_RELIEF_HLSLI
 
@@ -26,21 +26,50 @@ Grain GrainAt(float4 position, float2 uv)
     return g;
 }
 
-// The normal map `relief` (ReliefOf) at `uv` of its texture, `whole` texels wide with footprint `foot`. It is read as
-// the texture itself: `mixed` between its texels, or one texel of one level.
-float3 ReliefAt(uint relief, float2 uv, float foot, uint whole, bool mixed, bool repeat, float2 pixel, float4 lod)
+// How a program reads a texture, for the maps that belong to it.
+struct Reading
 {
-    uint4 map = TextureInfo(relief & 0xffffu);
-    float often = float(relief >> 16);
-    float l = foot + log2(often * float(map.y) / float(whole)) + lod.y;
-    if (mixed) {
-        return SmoothBytes(map, uv * often, true, lod.x != 0.0 ? l : 0.0).rgb * 2.0 - 1.0;
+    float2 uv;
+    float foot; // its footprint
+    uint whole; // its width in texels
+    bool mixed; // between its texels, or one texel of one level
+    bool repeat;
+    float4 position; // of the pixel
+    float4 lod;
+};
+
+// The bytes, 0..1, of texture `id` that goes `often` into the one that is read.
+float4 MapAt(uint id, float often, Reading r)
+{
+    uint4 map = TextureInfo(id);
+    float l = r.foot + log2(often * float(map.y) / float(r.whole)) + r.lod.y;
+    if (r.mixed) {
+        return SmoothBytes(map, r.uv * often, r.repeat || often > 1.0, r.lod.x != 0.0 ? l : 0.0);
     }
-    if (lod.x != 0.0) {
-        map = PickLevel(map, l, pixel, lod.z != 0.0);
+    if (r.lod.x != 0.0) {
+        map = PickLevel(map, l, r.position.xy, r.lod.z != 0.0);
     }
-    uint t = Sample(map, uv * often, repeat || often > 1.0);
-    return float3(t & 255u, (t >> 8) & 255u, (t >> 16) & 255u) * (2.0 / 255.0) - 1.0;
+    uint t = Sample(map, r.uv * often, r.repeat || often > 1.0);
+    return float4(t & 255u, (t >> 8) & 255u, (t >> 16) & 255u, t >> 24) / 255.0;
+}
+
+// The normal of the map `relief` (ReliefOf).
+float3 ReliefAt(uint relief, Reading r)
+{
+    return MapAt(relief & 0xffffu, float(relief >> 16), r).rgb * 2.0 - 1.0;
+}
+
+// The light the texture with these ExtrasOf gives off, `base` its colour.
+float3 GlowAt(uint4 extras, float3 base, Reading r)
+{
+    float strength = asfloat(extras.y);
+    if (strength <= 0.0) {
+        return 0.0;
+    }
+    if (extras.x != 0u) {
+        base = FromCodes(MapAt(extras.x - 1u, 1.0, r)).rgb;
+    }
+    return base * (strength * FogFactor(ViewDepth(r.position)));
 }
 
 // `normal` leaned by `n` of a normal map: along u and against v in the world, square to the normal. Seen from behind

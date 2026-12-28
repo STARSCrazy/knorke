@@ -432,6 +432,13 @@ uint ReliefOf(uint id)
     return Counts.w == 0u ? 0u : STORAGE_LOAD(TexInfo, Infos, Counts.w + id).info.w;
 }
 
+// The extras of texture `id` (pool.rs): the map of its glow + 1 (0 = itself), the strength of that, unused; 0 = none.
+uint4 ExtrasOf(uint id)
+{
+    uint z = Counts.w == 0u ? 0u : STORAGE_LOAD(TexInfo, Infos, Counts.w + id).info.z;
+    return (z >> 31) != 0u ? STORAGE_LOAD(TexInfo, Infos, (z & 0x7fffffffu) >> 4).info : 0u;
+}
+
 #ifndef SCENE3D_SMOOTH
 // Whether a normal map leans the normal of a flat face, and that face's own, towards the eye; the program sets both
 // before SurfaceColor. Shadows fall on the face: its relief is not in the maps.
@@ -461,7 +468,8 @@ static float3 Strand = float3(0.0, 1.0, 0.0);
 
 uint FinishOf(uint id)
 {
-    return Counts.w == 0u ? 0u : STORAGE_LOAD(TexInfo, Infos, Counts.w + id).info.z;
+    uint z = Counts.w == 0u ? 0u : STORAGE_LOAD(TexInfo, Infos, Counts.w + id).info.z;
+    return (z >> 31) != 0u ? z & 15u : z;
 }
 
 // An eyeball: its texture shows the iris in the middle, kIris of its width in radius.

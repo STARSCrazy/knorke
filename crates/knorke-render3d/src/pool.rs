@@ -11,12 +11,18 @@ use knorke_types::Revision;
 /// follow, so 0 never names a level. If any texture has a [`Surface`](knorke_scene3d::textures::Surface)
 /// or a normal map, one more entry per texture id follows the levels: roughness and metallic as
 /// float bits (roughness 0 = matte), the finish, and the map's id with its repeats in the upper
-/// half (0 = none), starting at [`TexelPool::surfaces`]. The height of a
-/// [smooth](Texture::smooth) texture has its top bit set.
+/// half (0 = none), starting at [`TexelPool::surfaces`]. A texture with a
+/// [`Glow`](knorke_scene3d::textures::Glow) has an entry for extras after those: the glow's map + 1
+/// (0 = the texture itself) and its strength as float bits; the finish then has the top bit set
+/// and the number of that entry from bit 4 on. The height of a [smooth](Texture::smooth) texture
+/// has its top bit set.
 pub type TexInfo = [u32; 4];
 
 /// Bit of the height in [`TexInfo`]: the surface programs mix neighbouring texels and levels.
 pub(crate) const SMOOTH: u32 = 1 << 31;
+
+/// Bit of the finish in [`TexInfo`]: the entry of extras follows from bit 4 on.
+const EXTRAS: u32 = 1 << 31;
 
 /// Below this roughness the highlight of a point-sized light shrinks under a pixel.
 const MIN_ROUGHNESS: f32 = 0.045;
@@ -59,7 +65,9 @@ impl TexelPool {
         }
         self.surfaces = 0;
         let (surfaces, reliefs) = (store.surfaces(), store.reliefs());
-        if surfaces.iter().any(Option::is_some) || reliefs.iter().any(Option::is_some) {
+        let has_extras = (0..list.len()).any(|id| extras(store, id).is_some());
+        if surfaces.iter().any(Option::is_some) || reliefs.iter().any(Option::is_some) || has_extras
+        {
             self.surfaces = self.infos.len() as u32;
             self.infos
                 .extend(surfaces.iter().zip(reliefs).map(|(s, relief)| {
@@ -75,6 +83,13 @@ impl TexelPool {
                         ]
                     })
                 }));
+            for id in 0..list.len() {
+                if let Some(row) = extras(store, id) {
+                    let entry = self.infos.len() as u32;
+                    self.infos[self.surfaces as usize + id][2] |= EXTRAS | entry << 4;
+                    self.infos.push(row);
+                }
+            }
         }
         self.revision = Some(store.levels_revision());
         true
@@ -145,6 +160,13 @@ impl TexelPool {
             .get(offset as usize + (y * w + x) as usize)
             .copied()
     }
+}
+
+/// The entry of extras of texture `id`, if it has any.
+fn extras(store: &Textures, id: usize) -> Option<TexInfo> {
+    let glow = store.glows()[id]?;
+    let map = glow.map.map_or(0, |map| map as u32 + 1);
+    Some([map, glow.strength.to_bits(), 0, 0])
 }
 
 #[cfg(test)]
@@ -235,6 +257,18 @@ mod tests {
         assert!(store.set_relief(1, Some((3, 26))) && pool.refresh(&store));
         assert_eq!(pool.infos()[n + 1], [0, 0, 0, 26 << 16 | 3]);
         assert!(store.set_relief(1, None));
+        // extras follow the surfaces
+        let glow = |map| Some(knorke_scene3d::textures::Glow { map, strength: 2.0 });
+        assert!(store.set_glow(2, glow(Some(0))) && !store.set_glow(2, glow(Some(99))));
+        assert!(store.set_glow(3, glow(None)) && pool.refresh(&store));
+        let first = n + store.len();
+        assert_eq!(pool.infos()[n + 2][2], 2 | EXTRAS | (first as u32) << 4);
+        assert_eq!(pool.infos()[n + 3][2], EXTRAS | (first as u32 + 1) << 4);
+        assert_eq!(
+            pool.infos()[first..],
+            [[1, 2f32.to_bits(), 0, 0], [0, 2f32.to_bits(), 0, 0]]
+        );
+        assert!(store.set_glow(2, None) && store.set_glow(3, None));
         assert!(store.set_surface(2, None) && pool.refresh(&store));
         assert_eq!((pool.surfaces(), pool.infos().len()), (0, n));
     }

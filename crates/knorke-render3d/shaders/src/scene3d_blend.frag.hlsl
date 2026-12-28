@@ -38,10 +38,14 @@ float4 main(SurfaceOut i) : SV_Target0
         precise float fade = a * FogFactor(ViewDepth(i.position));
         return float4(Grade(Decoded(texel) * fade), 1.0);
     }
+    // these programs read every texture texel by texel
+    Reading reading = { i.uv, foot, whole, false, repeat, i.position, Lod };
+    float3 base = Decoded(texel);
+    float3 shines = GlowAt(ExtrasOf(i.texture & 0x7fffffffu), base, reading);
     uint relief = i.normal.w != 0.0 ? 0u : ReliefOf(i.texture & 0x7fffffffu);
     if (relief != 0u) {
-        // these programs read every texture texel by texel
-        i.normal.xyz = LeanedFace(i.normal.xyz, ReliefAt(relief, i.uv, foot, whole, false, repeat, i.position.xy, Lod), grain);
+        i.normal.xyz = LeanedFace(i.normal.xyz, ReliefAt(relief, reading), grain);
     }
-    return float4(Grade(SurfaceColor(Decoded(texel), i.position, i.normal, i.axis, i.light, i.texture & 0x7fffffffu)), a);
+    float3 c = SurfaceColor(base, i.position, i.normal, i.axis, i.light, i.texture & 0x7fffffffu) + shines;
+    return float4(Grade(c), a);
 }

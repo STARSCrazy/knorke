@@ -45,8 +45,8 @@ mod sea;
 mod shadow;
 mod view;
 
-/// The surface of a texture (3D-3 C7), set with `Textures::set_surface`.
-pub use knorke_scene3d::textures::Surface;
+/// The surface of a texture (3D-3 C7), set with `Textures::set_surface`, and the light it gives off.
+pub use knorke_scene3d::textures::{Glow, Surface};
 
 pub use backdrop::{BackLayer, back_layers};
 pub use grid_chunks::{

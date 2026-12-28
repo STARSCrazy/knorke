@@ -11,3 +11,13 @@ Stand 2026-12-28.
 - **Schatten** fallen auf die ebene Fläche, nicht auf das Relief, sonst beschattet sie sich selbst. Was der Fläche im Rücken liegt, beleuchtet auch ihr Relief nicht.
 - **Test** (`a_normal_map_leans_every_surface`, Vulkan und D3D12): deckendes, rundes und durchsichtiges Netz und Raster, je weich und pixelig. Nach rechts oder oben geneigt wird die Wand heller, andersherum dunkler. Zwischen zwei Texeln ist die Kante hart. Hat eine andere Textur der Szene die Karte, ist das Bild bitgleich.
 - **Grenzen:** Aufsteller, die sich zum Auge drehen, haben kein Relief. Pixel-Texturen flimmern in der Ferne, wenn Textur und Karte keine kleineren Stufen haben.
+
+## Eigenes Leuchten
+
+Stand 2026-12-28.
+
+- **Angabe:** `Textures::set_glow(id, Some(Glow { map, strength }))`. Die Karte sagt, welche Farben leuchten, Schwarz gar nicht; ohne Karte leuchtet die Textur selbst. Bei Stärke 1 ist sie so hell wie voll beleuchtet. Was heller ist als Weiß, bringt `knorke-post` zum Überstrahlen.
+- **Verfahren:** Das Leuchten kommt nach dem Licht dazu, mit oder ohne Beleuchtung, und verschwindet im Nebel wie alles andere. Es wirkt auf Netze, Raster und Aufsteller, auch auf durchsichtige, nicht auf additive.
+- **`Finish::Glow` bleibt daneben bestehen:** Dessen Streifen werden zusammen mit dem Licht auf Weiß begrenzt. Ein gemeinsamer Weg hätte sein Bild geändert.
+- **Test** (`a_texture_shines_by_itself`, Vulkan und D3D12): die erwarteten linearen Werte über 1 im Dunkeln, bei Licht, im halben Nebel und unbeleuchtet, je Flächenart, weich und pixelig. Leuchtet eine andere Textur der Szene, ist das Bild bitgleich.
+- **Grenzen:** Es beleuchtet nichts in der Umgebung, dafür braucht es eine Lampe. Umgebungsverdeckung (`ambient_occlusion`) und Spuren (`Stain`) liegen danach über dem deckenden Bild und dunkeln es in Ecken mit ab.
