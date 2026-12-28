@@ -25,9 +25,9 @@ float4 main(float4 position : SV_Position) : SV_Target0
     float3 ray = LightForward.xyz + LightRight.xyz * ((position.x - LightProj.x) / LightProj.z)
         + LightUp.xyz * ((LightProj.y - position.y) / LightProj.z);
     float along = length(ray);
-    float far = 0.001 * along * LightProj.w / d;
-    // so little that no 8-bit picture shows it
-    if (far * (kRayleigh.b + kDust.y * AirEye.y) < 0.002) {
+    // without the first metres, whose air hardly shows: near things cost nothing, and no edge shows where it starts
+    float far = 0.001 * along * LightProj.w / d - 0.002 / (kRayleigh.b + kDust.y * AirEye.y);
+    if (far <= 0.0) {
         discard;
     }
     float3 left;

@@ -267,6 +267,32 @@ fn far_things_take_the_colour_of_the_air_and_stars_show_only_at_night() {
         let bright = world.shot(gpu, &mut r, (W, H), red(day));
         assert!((red_of(&bright) - red_of(&clear)).abs() < 0.03);
 
+        // no edge where the air begins to show, not even on black ground towards a low sun
+        let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+        let floor = [
+            v(-900.0, 0.0, -900.0),
+            v(1800.0, 0.0, 0.0),
+            v(0.0, 0.0, 900.0),
+        ];
+        let mut floor = World::new(&[(floor, Srgba8::BLACK)]);
+        floor.eye.y = 6.0;
+        floor.pitch = -0.1;
+        let low = Air {
+            to_sun: Some(sun_at(5.0)),
+            ..Air::default()
+        };
+        let ground = floor.shot(gpu, &mut r, (W, H), sky(low));
+        let row = |far: f32| {
+            let off = |y: usize| (floor.view(W, H).ray(W / 2, y).y + 6.0 / far).abs();
+            (0..H).min_by(|&a, &b| off(a).total_cmp(&off(b))).unwrap()
+        };
+        let (far, near) = (row(100.0), row(20.0));
+        assert!(at(&ground, W / 2, far)[0] > 2e-3);
+        for y in far..near {
+            let (a, b) = (at(&ground, W / 2, y)[0], at(&ground, W / 2, y + 1)[0]);
+            assert!(a - b < 1e-3, "row {y}: {a} above {b}");
+        }
+
         // pictures to look at
         let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
         let mut land = World::towers();
@@ -345,6 +371,7 @@ fn a_picture_is_the_sky_and_lights_the_scene() {
         };
         let full = knorke_math::srgb_to_linear(200.0 / 255.0);
         let near = |c: [f32; 3], want: [f32; 3]| (0..3).all(|i| (c[i] - want[i]).abs() < 0.01);
+        let without = above(&world, Options3d::default());
         let (north, down) = above(&world, with(photo, 0.0, 1.0));
         assert!(near(north, [full, 0.0, 0.0]), "{north:?}");
         assert_eq!(down, [0.0; 3], "the board hides it and has no light");
@@ -354,6 +381,7 @@ fn a_picture_is_the_sky_and_lights_the_scene() {
         assert!(near(turned, [0.0, 0.5 * full, 0.0]), "{turned:?}");
         let gone = above(&world, with(99, 0.0, 1.0)).0;
         assert_eq!(gone, [0.0; 3], "no such texture, no picture");
+        assert!(above(&world, Options3d::default()) == without, "off is off");
 
         // a photo with its light: four times as bright as white
         let light = [
@@ -367,6 +395,15 @@ fn a_picture_is_the_sky_and_lights_the_scene() {
             (bright[0] - 4.0).abs() < 0.05 && (bright[1] - 2.0).abs() < 0.05,
             "{bright:?}"
         );
+        // and one with a sun brighter than the picture can hold
+        let sun = [
+            b"#?RADIANCE\n\n-Y 1 +X 2\n".as_slice(),
+            &[128, 64, 0, 160].repeat(2),
+        ]
+        .concat();
+        let sun = world.scene.textures.add(read_hdr(&sun).unwrap());
+        let bright = above(&world, with(sun, 0.0, 1.0)).0;
+        assert!(bright[0] > 1e4 && bright[0].is_finite(), "{bright:?}");
 
         // the board faces south: with the sky in the probe its light is the blue of that side
         let mut lit = with(photo, 0.0, 1.0);
@@ -501,6 +538,20 @@ fn clouds_have_a_body() {
         let row = 8 * W * (H - 20);
         assert!(ground[row..] == below[row..], "a cloud lies over the board");
 
+        // nor on flat land up to the horizon, where no texel of their map is as far as the pixel
+        let mut far = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+        land.eye.y = 20.0;
+        land.pitch = 0.0;
+        land.yaw = 0.0;
+        let view = land.view(W, H);
+        let open = land.shot(gpu, &mut far, (W, H), without(air));
+        let closed = land.shot(gpu, &mut far, (W, H), with(1.0, air));
+        let first = (0..H).find(|&y| view.ray(5, y).y < -0.001).unwrap();
+        for y in first..first + 8 {
+            let (a, b) = (at(&open, 5, y)[1], at(&closed, 5, y)[1]);
+            assert!((a - b).abs() < 0.01, "row {y}: {a} without, {b} with");
+        }
+
         // the sun is on their upper side: from above an overcast sky is brighter than from below
         let mean = |picture: &[u8]| {
             (0..W * H)
@@ -581,6 +632,30 @@ fn banks_of_fog_lie_where_they_are_put() {
         let glow = at(&misty, mid.0, mid.1)[1] - at(&only, mid.0, mid.1)[1];
         assert!(glow > 0.25, "{glow}");
         assert!((at(&misty, high.0, high.1)[1] - at(&only, high.0, high.1)[1]).abs() < 0.01);
+
+        // the mist ends where it does also where a bank lies beyond
+        let short = Options3d {
+            mist: Some(Mist {
+                density: 0.1,
+                reach: 15.0,
+                ..mist.mist.unwrap()
+            }),
+            ..mist
+        };
+        world.scene.fogs.clear();
+        world.scene.lights.ambient = (Srgba8::WHITE, 1.0);
+        let only = at(&shot(&world, short), mid.0, mid.1)[1];
+        world.scene.fogs = vec![FogBank {
+            at: v(0.0, 0.0, -25.0),
+            density: 1e-6,
+            ..bank
+        }];
+        let beyond = at(&shot(&world, short), mid.0, mid.1)[1];
+        assert!(
+            only > 0.1 && (only - beyond).abs() < 0.003,
+            "{only} {beyond}"
+        );
+        world.scene.lights.ambient = (Srgba8::WHITE, 0.0);
 
         // the board's shadow falls into it
         world.scene.fogs = vec![FogBank {

@@ -43,7 +43,8 @@ float3 PictureSky(float3 n)
     float2 f = at - floor(at);
     float3 upper = lerp(LightOf(info, c.x, c.y), LightOf(info, c.x + 1, c.y), f.x);
     float3 lower = lerp(LightOf(info, c.x, c.y + 1), LightOf(info, c.x + 1, c.y + 1), f.x);
-    return PictureBy.y * lerp(upper, lower, f.y);
+    // a photographed sun may be brighter than a 16-bit float can be
+    return min(PictureBy.y * lerp(upper, lower, f.y), 3.0e4);
 }
 #endif
 

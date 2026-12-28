@@ -26,8 +26,11 @@ float4 main(float4 position : SV_Position) : SV_Target0
     for (int k = 0; k < side * side; k++) {
         int2 step_ = int2(k % side, k / side);
         int2 t = clamp(first + step_, 0, last);
-        float w = max(1.0 - 8.0 * abs(DepthOf(PixelOf(t)) - z) / z, 1e-3);
+        float off = abs(DepthOf(PixelOf(t)) - z) / z;
+        float w = max(1.0 - 8.0 * off, 1e-3);
 #ifdef SCENE3D_SMOOTH_LAY
+        // where none is as far, as on flat land near the horizon, the nearest: else the clouds of the sky lie on it
+        w /= 1.0 + off * off;
         float2 share = select(step_ == 0, 1.0 - part, select(step_ == 4, part, 1.0));
         w *= share.x * share.y;
 #endif

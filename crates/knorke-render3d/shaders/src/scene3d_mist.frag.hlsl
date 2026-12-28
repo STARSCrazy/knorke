@@ -153,7 +153,8 @@ float4 main(float4 position : SV_Position) : SV_Target0
             thick *= Uneven(pos);
         }
 #ifdef SCENE3D_FOGS
-        thick = to > Grain.w ? 0.0 : thick;
+        // the mist ends at its reach, amid a step if a bank lies farther
+        thick *= saturate((Grain.w - from) / (to - from));
         float3 color = thick;
         float3 glow = 0.0;
         for (uint m = 0u; m < many; m++) {
