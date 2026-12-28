@@ -5,6 +5,7 @@
 //!
 //! Needs a Vulkan device and the packs of `cargo xtask shaders`; skips without them (a failure with
 //! `KNORKE_REQUIRE_GPU=1`).
+#![allow(clippy::disallowed_methods)] // pictures and their expectations, no simulation
 #![cfg(all(feature = "gpu", feature = "pixel"))]
 
 mod common;

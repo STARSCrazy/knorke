@@ -794,23 +794,19 @@ float3 ProbeAround(float3 pos, float3 n)
     if (PlaceCount.w < 1.0) {
         uint whole = uint(ProbeMin.w);
         uint sides = 8u * whole * whole - 2u;
-        one = ProbeSides(sides, n);
+        float total = 0.0;
+        float most = 0.0;
         uint rooms = uint(PlaceStep.w);
-        if (rooms != 0u) {
-            float3 mix = 0.0;
-            float total = 0.0;
-            float most = 0.0;
-            for (uint j = 0u; j < rooms; j++) {
-                float share = RoomShare(j, pos, n);
-                if (share > 0.0) {
-                    mix += share * ProbeSides(uint(Rooms[3u * j].w) + sides, n);
-                    total += share;
-                    most = max(most, share);
-                }
+        [loop] for (uint j = 0u; j <= rooms; j++) {
+            // the probe last, as ProbeMirrored
+            float share = j < rooms ? RoomShare(j, pos, n) : 1.0 - most;
+            if (share > 0.0) {
+                one += share * ProbeSides(sides + (j < rooms ? uint(Rooms[3u * j].w) : 0u), n);
+                total += share;
+                most = max(most, share);
             }
-            // the probe's own only as far as no room is near
-            one = (mix + (1.0 - most) * one) / (total + 1.0 - most);
         }
+        one /= total;
         if (PlaceCount.w <= 0.0) {
             return one;
         }
@@ -850,29 +846,34 @@ float3 ProbeDir(float3 pos, float3 r, float3 at, float3 lo, float3 hi)
     return from + r * min(t.x, min(t.y, t.z)) - at;
 }
 
-// What a surface at `pos` with the normal m and roughness `rough` mirrors along r of the probe and the rooms.
+// What a surface at `pos` with the normal m and roughness `rough` mirrors along r of the rooms and, as far as none is
+// near, of the probe. One loop over both: a second place that reads pictures makes the driver compile much longer.
 float3 ProbeMirrored(float3 pos, float3 m, float3 r, float rough)
 {
     float3 mix = 0.0;
     float total = 0.0;
     float most = 0.0;
     uint rooms = uint(PlaceStep.w);
-    for (uint k = 0u; k < rooms; k++) {
-        float share = RoomShare(k, pos, m);
-        if (share > 0.0) {
-            float4 at = Rooms[3u * k];
-            ProbeFirst = uint(at.w);
-            mix += share * ProbeAlong(ProbeDir(pos, r, at.xyz, Rooms[3u * k + 1u].xyz, Rooms[3u * k + 2u].xyz), rough);
-            total += share;
+    [loop] for (uint k = 0u; k <= rooms; k++) {
+        float share = 1.0 - most;
+        float3 at = ProbeAt.xyz;
+        float3 lo = ProbeMin.xyz;
+        float3 hi = ProbeMax.xyz;
+        ProbeFirst = 0u;
+        if (k < rooms) {
+            share = RoomShare(k, pos, m);
             most = max(most, share);
+            at = Rooms[3u * k].xyz;
+            lo = Rooms[3u * k + 1u].xyz;
+            hi = Rooms[3u * k + 2u].xyz;
+            ProbeFirst = uint(Rooms[3u * k].w);
+        }
+        if (share > 0.0) {
+            mix += share * ProbeAlong(ProbeDir(pos, r, at, lo, hi), rough);
+            total += share;
         }
     }
-    if (most == 1.0) {
-        return mix / total;
-    }
-    ProbeFirst = 0u;
-    float3 one = ProbeAlong(ProbeDir(pos, r, ProbeAt.xyz, ProbeMin.xyz, ProbeMax.xyz), rough);
-    return total == 0.0 ? one : (mix + (1.0 - most) * one) / (total + 1.0 - most);
+    return mix / total;
 }
 
 #ifdef SCENE3D_MIRROR
@@ -1044,7 +1045,7 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
         float3 m = n;
 #endif
         float ndv = Dot3(m, v);
-        s = MirroredLight(position, pos, m, v, ndv, rough) * AmbientSpecular(f0, rough, saturate(ndv));
+        float facing = 0.0;
         if (Coat > 0.0) {
             // smooth over the relief below
 #ifdef SCENE3D_SMOOTH
@@ -1052,10 +1053,16 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
 #else
             film = Leans ? Facet : n;
 #endif
-            float facing = saturate(Dot3(film, v));
-            float3 f = AmbientSpecular(float3(0.04, 0.04, 0.04), kFilm, facing);
-            Varnish = MirroredLight(position, pos, film, v, facing, kFilm) * f;
+            facing = saturate(Dot3(film, v));
             Veil = 0.04 + 0.96 * pow(1.0 - facing, 5.0);
+        }
+        // the surface, then its varnish: in a loop for the reason ProbeMirrored has one
+        [loop] for (int k = Coat > 0.0 ? 1 : 0; k >= 0; k--) {
+            float seen = k > 0 ? facing : ndv;
+            float gloss = k > 0 ? kFilm : rough;
+            Varnish = s;
+            s = MirroredLight(position, pos, k > 0 ? film : m, v, seen, gloss)
+                * AmbientSpecular(k > 0 ? float3(0.04, 0.04, 0.04) : f0, gloss, saturate(seen));
         }
 #ifdef SCENE3D_SMOOTH
         if (Finish == kEye) {

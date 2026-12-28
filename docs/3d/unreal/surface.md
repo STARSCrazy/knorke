@@ -84,3 +84,14 @@ Stand 2026-12-28.
   - Mit dem ersten Raum entsteht gleich Platz für alle acht: bei 256 Punkten Kantenlänge 27 MB samt Arbeitsbild, bei 512 109 MB (gerechnet).
   - Wo `take_light` Licht an Orten aufgenommen hat, bleiben matte Flächen dabei.
   - Kästen sollten aneinanderstoßen. In einer Lücke scheint die erste Aufnahme durch.
+
+## Übersetzungszeit der Shader
+
+Je mehr die Flächenprogramme können, desto länger übersetzt sie der Treiber beim allerersten Start. Danach liegen sie in seinem Zwischenspeicher. Gemessen auf der RX 6700 XT unter Vulkan, 2026-12-28, Debug-Bau, erstes `prepare` einer leeren Szene mit Licht, je zwei Läufe mit neuem Programmnamen:
+
+| Stand | erstes `prepare` | zusätzlich mit Umrissen |
+| --- | --- | --- |
+| vor diesem Paket | 2,1 und 2,4 s | 1,7 und 1,9 s |
+| mit allen sieben Teilen | 4,4 und 4,7 s | 3,7 s |
+
+Teuer ist jede weitere Stelle, die Spiegelbilder liest. Darum laufen Räume und erste Aufnahme sowie Fläche und Lack in je einer Schleife. Vorher waren es rund 8 s.
