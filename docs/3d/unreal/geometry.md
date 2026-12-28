@@ -6,7 +6,7 @@ Stand 2026-12-28. Alles hier gibt es nur im GPU-Renderer. Unbenutzt kostet es ni
 
 - **Angabe:** nichts, es gilt immer. `MeshDraw::sight` setzt dazu eine Sichtweite je Netz (0 = keine).
 - **Verfahren:** Je Netz und je Kachel eines Rasters steht ein Quader fest, neu gerechnet nur mit der Geometrie. `View::sees` prüft ihn gegen die Seiten des Bilds. Was außerhalb liegt, wird nicht gezeichnet, wirft aber weiter Schatten. `Stats3d::culled` zählt mit.
-- **Test:** `what_does_not_show_is_not_drawn` und `chunks_that_do_not_show_are_not_drawn`: gleiches Bild wie ein einziges großes Netz.
+- **Test:** `what_does_not_show_is_not_drawn` (gleiches Bild wie ein einziges großes Netz) und `chunks_that_do_not_show_are_not_drawn` (auch die Zeichenweite eines Rasters von hoch oben).
 - **Grenzen:** Ein Quader, der nur mit einer Ecke neben dem Bild vorbeigeht, kann mitgezeichnet werden. Was hinter einer Wand steht, wird nicht erkannt. Mit `sight` verschwindet ein einzelnes Netz auf einen Schlag. Virtuelle Geometrie wählt wie bisher selbst aus.
 
 ## G2 Mengen aus einem Netz
@@ -23,9 +23,10 @@ Stand 2026-12-28. Alles hier gibt es nur im GPU-Renderer. Unbenutzt kostet es ni
 
 - **Angabe:** `Heights::new(ursprung, schritt, größe, höhe)` hält die Höhen, `Heights::at(x, z)` sagt die Höhe an einer Stelle, genau auf den gezeichneten Dreiecken. `Terrain::new` baut die Kacheln, `Terrain::draw` wählt je Kachel die Stufe nach der Entfernung.
 - **Boden:** `Heights::paint` malt eine Textur mit den Anteilen von vier Schichten, zum Beispiel nach Höhe und Steilheit. `Textures::set_layers(id, Layers { textures, repeat })` macht sie zur Mischung. Jede Schicht behält Rauheit, Metall und Normalenkarte.
-- **Verfahren:** Jede Stufe hat halb so viele Punkte je Seite. Wo zwei Stufen aufeinandertreffen, füllt eine Schürze am Rand jeder Kachel den Spalt. An den Übergängen der Schichten bleiben die Stellen am längsten stehen, die heller sind als der Rest ihrer Schicht, so ragen Steine aus dem Sand. Die Mischung sitzt im Programm für glatte Netze (`scene3d_layers.hlsli`).
+- **Verfahren:** Jede Stufe hat halb so viele Punkte je Seite. Wo zwei Stufen aufeinandertreffen, füllt eine Schürze am Rand jeder Kachel den Spalt. An den Übergängen der Schichten bleiben die Stellen am längsten stehen, die heller sind als der Rest ihrer Schicht, so ragen Steine aus dem Sand. Matte Schichten bleiben matt; wo sie an eine glänzende stoßen, läuft der Glanz aus. Die Mischung ist ein eigenes Programm (`scene3d_layers.frag`), das nur Netze mit einer solchen Textur benutzen.
+- **Messung** (RX 6700 XT, 2026-12-28, Testprofil, 24 bildfüllende glatte Flächen übereinander, 1920 × 1080): Im gemeinsamen Programm für glatte Netze machte die Mischung jede glatte Fläche langsamer, auch ohne Schichten: 19,3 auf 21,6 ms (Vulkan) und 20,3 auf 21,8 ms (D3D12) ohne Normalenkarte, 31,1 auf 34,7 ms und 34,5 auf 35,9 ms bei Haut mit Normalenkarte. Mit dem eigenen Programm sind die alten Zeiten wieder da.
 - **Test:** `terrain_has_no_gaps_and_shows_its_layers`, dazu `the_ground_is_where_its_triangles_are` und `the_skirts_reach_every_neighbour`.
-- **Grenzen:** Der Wechsel der Stufe ist ein kleiner Sprung im Umriss. Die Texturen liegen von oben auf und ziehen sich an Steilwänden in die Länge. Keine Höhlen und Überhänge. Die Höhe für die Übergänge ist nur die Helligkeit der Schicht. Weit weg sieht man, dass sich eine Schicht wiederholt.
+- **Grenzen:** Der Wechsel der Stufe ist ein kleiner Sprung im Umriss. Die Texturen liegen von oben auf und ziehen sich an Steilwänden in die Länge. Keine Höhlen und Überhänge. Mengen (G2) zeigen keine Mischung, und eine Mischung kann keine andere enthalten. Die Höhe für die Übergänge ist nur die Helligkeit der Schicht. Weit weg sieht man, dass sich eine Schicht wiederholt.
 
 ## G4 Netz entlang einer Kurve
 
@@ -47,8 +48,8 @@ Stand 2026-12-28. Alles hier gibt es nur im GPU-Renderer. Unbenutzt kostet es ni
 - **Angabe:** `View::parallel(kamera, mitte, höhe, tiefe, größe)` statt `View::new`. `höhe` ist die Bildhöhe in Welteinheiten.
 - **Verfahren:** Das Auge steht 2000 Bildhöhen weit weg, mit entsprechend engem Winkel; die vordere Ebene rückt mit. Schatten, Lampenwahl, Nebel und Sichtweiten rechnen von der Bildmitte aus (`View::stand`).
 - **Genauigkeit:** Bei 1080 Zeilen liegt ein Punkt am Bildrand je Bildhöhe Tiefe um 0,27 Bildpunkte daneben, dazu rund 0,15 durch Rundung.
-- **Test:** `parallel_lines_stay_parallel`, `a_parallel_picture_has_no_vanishing_point` (gleiche Größe vorn und hinten, Schatten und dunkle Ecken).
-- **Grenzen:** Es ist eine `View`, keine `Camera`: Der CPU-Renderer kennt sie nicht. Dunst und Meer sind damit nicht geprüft. Nebel beginnt an der Bildmitte.
+- **Test:** `parallel_lines_stay_parallel`, `a_parallel_picture_has_no_vanishing_point` (gleiche Größe vorn und hinten, Schatten und dunkle Ecken), `a_grid_casts_in_a_parallel_picture` (Schatten eines Rasters).
+- **Grenzen:** Es ist eine `View`, keine `Camera`: Der CPU-Renderer kennt sie nicht. Dunst, Meer und Spiegelung sind damit nicht geprüft. Eine Sonde nimmt man mit einer gewöhnlichen `View` auf, denn sie steht am Auge. Nebel beginnt an der Bildmitte.
 
 ## G7 Schrift in der Welt
 
