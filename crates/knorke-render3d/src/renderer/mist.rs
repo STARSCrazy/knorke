@@ -52,7 +52,7 @@ impl<'d> Renderer3d<'d> {
     }
 
     /// The programs that walk and spread, and how many uniforms the first has.
-    fn mist_programs(&self) -> (ProgramIndex, ProgramIndex, usize) {
+    pub(super) fn mist_programs(&self) -> (ProgramIndex, ProgramIndex, usize) {
         if self.fogs.is_some() {
             (FOGS, SMOOTH_LAY, 4)
         } else {
@@ -80,14 +80,14 @@ impl<'d> Renderer3d<'d> {
             bytemuck::cast_slice(fogs),
         ];
         let (program, spread, count) = self.mist_programs();
+        let masks = [self.infos.buffer()?, self.texels.buffer()?];
         let walk = StageBindings {
             samplers: &read[..1],
             storage_textures: shadows,
-            // the masks of the lights
-            storage_buffers: &[self.infos.buffer()?, self.texels.buffer()?],
+            storage_buffers: if self.lamps > 0 { &masks } else { &[] },
             uniforms: &uniforms[..count],
         };
-        self.cover(cmd, program, map, Load::DontCare, walk)?;
+        self.cover(cmd, program + self.lamps, map, Load::DontCare, walk)?;
         let lay = StageBindings {
             samplers: &read,
             uniforms: &uniforms[..1],

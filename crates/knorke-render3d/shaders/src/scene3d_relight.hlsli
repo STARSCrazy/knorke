@@ -6,6 +6,7 @@
 
 #define SCENE3D_FRAGMENT
 #define SCENE3D_SMOOTH // for RoundSunShadow
+#define SCENE3D_LAMPS
 #include "scene3d.hlsli"
 #include "scene3d_texel.hlsli"
 #define SCENE3D_LOOK b2
@@ -90,7 +91,7 @@ float3 LampLight(Lamp lamp, Spot s, out float3 to, out float d, out float ndl)
     }
     ndl = s.board ? 1.0 : saturate(dot(s.normal, to) / d);
     float falls = ndl;
-    if (lamp.wide.w != 0.0) {
+    if (IsPanel(lamp)) {
         float seen = PanelShare(lamp, to, d);
         falls = seen <= 0.0 ? 0.0 : s.board ? seen / (1.0 + 0.5 * seen) : max(dot(PanelLight(lamp, to, s.normal), s.normal), 0.0);
     }

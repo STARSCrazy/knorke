@@ -18,7 +18,7 @@ use knorke_render::texture::Texture;
 use knorke_render::{
     BLEND_ALPHA, BLEND_NONE, Camera, DrawItem, DrawList, Mesh, MeshDraw, Scene3d, Vec3, Vertex,
 };
-use knorke_render3d::{Frame3d, Mist, Options3d, Renderer3d};
+use knorke_render3d::{Frame3d, Mist, Options3d, Outlines, Renderer3d};
 use knorke_scene3d::IesProfile;
 use knorke_scene3d::light::{Cone, LightMask, Panel, PointLight, Sun, SunMask, light_basis};
 use knorke_scene3d::textures::Surface;
@@ -707,6 +707,16 @@ fn a_panel_lights_as_its_area_does_and_shines_to_one_side() {
         println!("mirrored {inside}, beside {beside}, above {above}");
         assert!(inside > 0.7 && inside < 1.0 && beside < 0.1 && above < 0.1);
         assert!(seen(1.2, 1.2) > 0.6 * inside, "as wide as it is");
+        // the programs with the outlines' second target know panels too
+        let outlined = stage.shot(
+            &camera,
+            Options3d {
+                outlines: Some(Outlines::default()),
+                ..Options3d::default()
+            },
+        );
+        let bright = |p: &[u8]| (0..W * H).filter(|&k| value(p, k, 0) > 0.7).count();
+        assert_eq!(bright(&outlined), bright(&picture));
     });
 }
 

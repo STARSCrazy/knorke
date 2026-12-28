@@ -4,6 +4,7 @@
 
 // The light table, for whole particles.
 #define SCENE3D_LIGHT_ONLY b2, space1
+#define SCENE3D_LAMPS
 #include "scene3d_light.hlsli"
 
 // `SwarmUniform` of renderer/swarm.rs.
@@ -70,7 +71,7 @@ float3 LightAt(float3 p)
         float3 to = lamp.at.xyz - p;
         float d = max(length(to), 1e-6);
         float share = LampFalloff(lamp, d) * ConeFactor(lamp, to, d);
-        if (lamp.wide.w != 0.0) {
+        if (IsPanel(lamp)) {
             float seen = PanelShare(lamp, to, d);
             share *= seen / (1.0 + 0.5 * seen); // Panel::share
         }

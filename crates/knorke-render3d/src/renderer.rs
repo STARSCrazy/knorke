@@ -226,6 +226,9 @@ const FOGS: ProgramIndex = 82;
 const CLOUD_LAY: ProgramIndex = 83;
 /// Programs in all.
 const COUNT: usize = 84;
+/// `program + LAMPS`: a program again that also knows panels, masks and the lamps beyond the first 16
+/// ([`with_lamps`]); only frames with one of them pay for that.
+const LAMPS: ProgramIndex = COUNT;
 
 /// `SMOOTH_CULL` and `SMOOTH` for a texture that mixes others, and `+ LAYERED_NORMALS` with the outlines' second target.
 const LAYERED: ProgramIndex = 67;
@@ -405,12 +408,27 @@ const NORMAL_TARGET: Option<SecondTarget> = Some(SecondTarget {
 const LOOK_PROGRAM: ProgramDesc =
     ProgramDesc::new("scene3d_backdrop.vert", "scene3d_look.frag", Blend::Opaque);
 
+/// The fragment shader for [`LAMPS`] in place of `fragment`, if that is lit.
+const fn with_lamps(fragment: &str) -> Option<&'static str> {
+    match fragment.as_bytes() {
+        b"scene3d_surface.frag" => Some("scene3d_surface_lamps.frag"),
+        b"scene3d_smooth.frag" => Some("scene3d_smooth_lamps.frag"),
+        b"scene3d_blend.frag" => Some("scene3d_blend_lamps.frag"),
+        b"scene3d_mist.frag" => Some("scene3d_mist_lamps.frag"),
+        b"scene3d_fogs.frag" => Some("scene3d_fogs_lamps.frag"),
+        b"scene3d_crowd.frag" => Some("scene3d_crowd_lamps.frag"),
+        b"scene3d_crowd_smooth.frag" => Some("scene3d_crowd_smooth_lamps.frag"),
+        b"scene3d_layers.frag" => Some("scene3d_layers_lamps.frag"),
+        _ => None,
+    }
+}
+
 /// The scene programs, the opaque ones again with a second target, the look pass
 /// and the passes of ambient occlusion, mist, lens, mirror, stains, sea and sky, those over the
 /// finished picture, the crowds, swarms and ribbons, the mixed textures, less light, air, clouds
-/// and fog.
-const PROGRAMS: [ProgramDesc; COUNT] = {
-    let mut all = [LOOK_PROGRAM; COUNT];
+/// and fog; then all of them once more for [`LAMPS`].
+const PROGRAMS: [ProgramDesc; 2 * COUNT] = {
+    let mut all = [LOOK_PROGRAM; 2 * COUNT];
     let mut i = 0;
     while i < LOOK {
         all[i] = if i < NORMALS {
@@ -518,6 +536,14 @@ const PROGRAMS: [ProgramDesc; COUNT] = {
             fragment: "scene3d_layers.frag",
             ..all[SMOOTH_CULL + i % 2 + if i < LAYERED_NORMALS { 0 } else { NORMALS }]
         };
+        i += 1;
+    }
+    let mut i = 0;
+    while i < LAMPS {
+        all[LAMPS + i] = all[i];
+        if let Some(fragment) = with_lamps(all[i].fragment) {
+            all[LAMPS + i].fragment = fragment;
+        }
         i += 1;
     }
     all
@@ -1259,6 +1285,8 @@ pub struct Renderer3d<'d> {
     many: ManyLights,
     many_rows: Option<Buffer<'d>>,
     many_pending: bool,
+    /// [`LAMPS`] if the frame's light needs those programs, else 0.
+    lamps: ProgramIndex,
     grids: HandleMap<SceneGrid, GpuGrid<'d>>,
     meshes: HandleMap<Mesh, GpuMesh<'d>>,
     crowds: HandleMap<Crowd, GpuCrowd<'d>>,
@@ -1467,6 +1495,7 @@ impl<'d> Renderer3d<'d> {
             many: ManyLights::default(),
             many_rows: None,
             many_pending: false,
+            lamps: 0,
             grids: HandleMap::new(),
             meshes: HandleMap::new(),
             crowds: HandleMap::new(),
@@ -1799,6 +1828,21 @@ impl<'d> Renderer3d<'d> {
             buffer.write(bytemuck::cast_slice(&self.many.rows))?;
             self.many_pending = true;
         }
+        self.lamps = if light.needs_lamps() { LAMPS } else { 0 };
+        if self.lamps > 0 {
+            let last = if self.surfaces { LOOK } else { NORMALS };
+            for (p, program) in PROGRAMS[..last].iter().enumerate() {
+                if with_lamps(program.fragment).is_some() {
+                    self.pipelines
+                        .get(&mut self.shaders, LAMPS + p, self.scene_format)?;
+                }
+            }
+            if self.mist.is_some() {
+                let walk = LAMPS + self.mist_programs().0;
+                self.pipelines
+                    .get(&mut self.shaders, walk, PICTURE_FORMAT)?;
+            }
+        }
         if self.srgb.bytes == 0 {
             let table: [f32; 256] =
                 std::array::from_fn(|c| Srgba8::new(c as u8, 0, 0, 255).to_linear().r);
@@ -2088,7 +2132,7 @@ impl<'d> Renderer3d<'d> {
                             let layered = smooth && scene.textures.layers()[tex as usize].is_some();
                             if layered {
                                 let second = if self.surfaces { LAYERED_NORMALS } else { 0 };
-                                let program = LAYERED + usize::from(!d.cull) + second;
+                                let program = LAYERED + usize::from(!d.cull) + second + self.lamps;
                                 self.pipelines.get(
                                     &mut self.shaders,
                                     program,
@@ -3369,14 +3413,15 @@ impl<'d> Renderer3d<'d> {
         // them any buffer does
         let probe = self.probe.as_ref().and_then(|maps| maps.table());
         let many = self.many_rows.as_ref().map(|b| b.buffer()).transpose()?;
-        let lit = [
+        let all = [
             self.infos.buffer()?,
             self.texels.buffer()?,
             srgb,
             probe.unwrap_or(srgb),
             many.unwrap_or(srgb),
         ];
-        let fragment = &lit[..3];
+        let lit = &all[..if self.lamps > 0 { 5 } else { 4 }];
+        let fragment = &all[..3];
         let materials = self.materials.buffer()?;
         let light: &[u8] = bytemuck::cast_slice(&self.light[..]);
         let look: &[u8] = bytemuck::cast_slice(&self.look[..]);
@@ -3437,10 +3482,15 @@ impl<'d> Renderer3d<'d> {
                 };
                 let surface: [[f32; 4]; 2] = [*blend, self.lod];
                 let surface = [bytemuck::cast_slice(&surface), light, look];
-                type Fragment<'a> = (&'a [&'a [u8]], &'a [TextureRef<'a>], &'a [BufferRef<'a>]);
-                let (blend, textures, buffers): Fragment<'_> = match source {
-                    Source::Particles => (&surface[2..], &[], fragment),
-                    _ => (&surface, &shadow_map, &lit),
+                type Fragment<'a> = (
+                    ProgramIndex,
+                    &'a [&'a [u8]],
+                    &'a [TextureRef<'a>],
+                    &'a [BufferRef<'a>],
+                );
+                let (program, blend, textures, buffers): Fragment<'_> = match source {
+                    Source::Particles => (program, &surface[2..], &[], fragment),
+                    _ => (program + self.lamps, &surface, &shadow_map, lit),
                 };
                 pass.bind_program(
                     pipeline(program)?,
@@ -3589,7 +3639,7 @@ impl<'d> Renderer3d<'d> {
             };
             let bind = |pass: &mut RenderPass<'_>, view: &[u8]| {
                 pass.bind_program(
-                    pipeline(program + second)?,
+                    pipeline(program + second + self.lamps)?,
                     &Bindings {
                         vertex: StageBindings {
                             storage_buffers: storage,
@@ -3598,7 +3648,7 @@ impl<'d> Renderer3d<'d> {
                         },
                         fragment: StageBindings {
                             storage_textures: &opaque_maps,
-                            storage_buffers: &lit,
+                            storage_buffers: lit,
                             uniforms: &[bytemuck::bytes_of(&self.lod), light, look],
                             ..Default::default()
                         },
@@ -3750,7 +3800,7 @@ impl<'d> Renderer3d<'d> {
             if let Some(bounce) = &self.bounce {
                 self.record_bounce(cmd, picture, bounce, uniform)?;
             }
-            self.record_relight(cmd, picture, shadow_map, lit, uniform)?;
+            self.record_relight(cmd, picture, shadow_map, all, uniform)?;
         }
         if !self.hair_draws.is_empty() {
             // after ambient occlusion, which would take a thousand hairs for as many creases

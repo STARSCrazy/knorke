@@ -125,10 +125,10 @@ impl<'d> Renderer3d<'d> {
         }
         let program =
             CROWD + 2 * usize::from(mesh.vertex_normals().is_some()) + usize::from(!d.cull);
-        let second = if self.surfaces { CROWD_NORMALS } else { 0 };
+        let program = program + if self.surfaces { CROWD_NORMALS } else { 0 } + self.lamps;
         self.pipelines
-            .get(&mut self.shaders, program + second, self.scene_format)?;
-        self.draws.push(Draw::Crowd(program + second, draw));
+            .get(&mut self.shaders, program, self.scene_format)?;
+        self.draws.push(Draw::Crowd(program, draw));
         Ok(())
     }
 

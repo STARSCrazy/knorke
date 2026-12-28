@@ -73,8 +73,8 @@ impl<'d> Renderer3d<'d> {
         std::mem::swap(&mut self.pipelines, &mut other.pipelines);
     }
 
-    /// What a frame builds only once its scene holds a crowd, a mixed texture, a swarm, a ribbon or
-    /// a bank of fog.
+    /// What a frame builds only once its scene holds a crowd, a mixed texture, a swarm, a ribbon, a bank
+    /// of fog or a light for [`LAMPS`].
     fn prepare_rare(&mut self) -> Result<(), Diagnostic> {
         let (crowd, layered) = if self.surfaces {
             (CROWD + CROWD_NORMALS, LAYERED + LAYERED_NORMALS)
@@ -90,7 +90,15 @@ impl<'d> Renderer3d<'d> {
             (SMOOTH_LAY, self.scene_format),
             (DEPTH_COPY, swarm::COPY_FORMAT),
         ];
-        for (program, format) in scenic.chain(others) {
+        let last = if self.surfaces { LOOK } else { NORMALS };
+        let more = (0..last).map(|p| (p, self.scene_format));
+        let more = more
+            .chain([(MIST, PICTURE_FORMAT)])
+            .chain(scenic.clone())
+            .chain([others[1]]);
+        let more = more.filter(|&(p, _)| with_lamps(PROGRAMS[p].fragment).is_some());
+        let more = more.map(|(p, format)| (LAMPS + p, format));
+        for (program, format) in scenic.chain(others).chain(more) {
             self.pipelines.get(&mut self.shaders, program, format)?;
         }
         Ok(())

@@ -22,6 +22,14 @@
 #define SCENE3D_LIGHT_SLOT b1, space3
 #endif
 
+// Panels, masks before the lights and the lamps beyond the first 16 are in programs of their own (LAMPS of
+// renderer.rs), because code for them slows a program down even where nothing uses it.
+#ifdef SCENE3D_LAMPS
+static const bool kLamps = true;
+#else
+static const bool kLamps = false;
+#endif
+
 // `LightUniform` of knorke-render3d (light.rs).
 cbuffer Light : register(SCENE3D_LIGHT_SLOT)
 {
@@ -91,14 +99,14 @@ Lamp LampAt(uint k)
 }
 
 #ifndef SCENE3D_LIGHT_ONLY
-#if defined(SCENE3D_SUN_SHADOW) && !defined(SCENE3D_MANY)
+#ifdef SCENE3D_LAMPS
+#ifndef SCENE3D_MANY
 #ifdef SCENE3D_MIRROR
 #define SCENE3D_MANY t7
 #else
 #define SCENE3D_MANY t6
 #endif
 #endif
-#ifdef SCENE3D_MANY
 struct ManyRow
 {
     uint4 r;
@@ -508,11 +516,16 @@ float Falloff(float d, float r)
     return f;
 }
 
+bool IsPanel(Lamp lamp)
+{
+    return kLamps && lamp.wide.w != 0.0;
+}
+
 // Falloff of the lamp's light at a distance d. A panel's thins out by itself (PanelShare); its radius only ends it.
 float LampFalloff(Lamp lamp, float d)
 {
     float r = lamp.at.w;
-    return lamp.wide.w != 0.0 ? Falloff(d * d, r * r) : Falloff(d, r);
+    return IsPanel(lamp) ? Falloff(d * d, r * r) : Falloff(d, r);
 }
 
 // knorke_scene3d::light ConeShape::factor: the share of the light that the lamp's cone lets through towards a point `d`
@@ -564,7 +577,7 @@ uint LampsAt(float4 position)
     float3 pos = LightEye.xyz
         + (LightForward.xyz + LightRight.xyz * s.x + LightUp.xyz * s.y) * (LightProj.w / position.z);
     uint2 run = 0u;
-#ifdef SCENE3D_MANY
+#ifdef SCENE3D_LAMPS
     if (ManyRows.z != 0u) {
         run = ManyRun(position.xy, LightProj.w / position.z);
     }
@@ -572,7 +585,7 @@ uint LampsAt(float4 position)
     uint n = 0u;
     for (uint k = 0u; k < Counts.x + run.y; k++) {
         Lamp lamp;
-#ifdef SCENE3D_MANY
+#ifdef SCENE3D_LAMPS
         if (k >= Counts.x) {
             lamp = ManyLamp(run.x + k - Counts.x);
         } else
@@ -582,7 +595,7 @@ uint LampsAt(float4 position)
         }
         float3 to;
         float d;
-        if (LampReach(lamp, pos, to, d) > 0.0 && (lamp.wide.w == 0.0 || PanelShare(lamp, to, d) > 0.0)) {
+        if (LampReach(lamp, pos, to, d) > 0.0 && (!IsPanel(lamp) || PanelShare(lamp, to, d) > 0.0)) {
             n++;
         }
     }
@@ -592,7 +605,7 @@ uint LampsAt(float4 position)
 // The texture id + 1 of a light's mask, 0 = none; `bits` also holds the light channels that it does not light.
 uint MaskOf(float bits)
 {
-    return asuint(bits) & kTexture;
+    return kLamps ? asuint(bits) & kTexture : 0u;
 }
 
 // Whether a draw is lit by the light with `bits`: they share a light channel. `texture` as the draw passed it on.
@@ -1192,7 +1205,7 @@ void AddLamp(Lamp lamp, uint k, float4 position, float3 pos, float3 n, float3 v,
     precise float3 to;
     precise float d;
     float fall = LampReach(lamp, pos, to, d);
-    bool panel = lamp.wide.w != 0.0;
+    bool panel = IsPanel(lamp);
     float share = panel ? PanelShare(lamp, to, d) : 1.0;
     if (fall <= 0.0 || share <= 0.0) {
         return;
@@ -1370,7 +1383,7 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
             AddLamp(LampAt(k), k, position, pos, n, v, normal, axis, f0, rough, l, s);
         }
     }
-#ifdef SCENE3D_MANY
+#ifdef SCENE3D_LAMPS
     if (ManyRows.z != 0u) {
         uint2 run = ManyRun(position.xy, z);
         [loop] for (uint j = run.x; j < run.x + run.y; j++) {
