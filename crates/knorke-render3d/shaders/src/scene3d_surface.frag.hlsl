@@ -158,6 +158,7 @@ OpaqueOut main(SurfaceOut i)
         ground = GroundAt(Finish - kLayered, shares, i.uv, foot - log2(float(whole)), Lod);
         base = ground.base;
         Layered = ground.surface;
+        Finish = 0u;
 #endif
     } else {
         uint texel = Sample(info, i.uv, repeat);
@@ -260,13 +261,14 @@ OpaqueOut main(SurfaceOut i)
     bool bright = Strength(shines) > Strength(lit);
 #ifdef SCENE3D_SMOOTH
     bright = bright || (Finish == kGlow && Band > 0.0);
-#else
-    if (normal.w != 0.0) {
-        o = Board(o);
-    }
 #endif
     if (bright) {
-        o = Shining(o);
+        return Shining(o);
     }
+#ifndef SCENE3D_SMOOTH
+    if (normal.w != 0.0) {
+        return Board(o);
+    }
+#endif
     return o;
 }

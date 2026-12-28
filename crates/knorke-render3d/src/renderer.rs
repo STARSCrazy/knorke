@@ -1738,7 +1738,7 @@ impl<'d> Renderer3d<'d> {
                 || o.over_water()
                 || !self.after.is_empty()
                 || !frame.scene.stains.is_empty()
-                || Self::flies(frame),
+                || self.flies(frame),
         )?;
         if self.pool.refresh(&frame.scene.textures) {
             self.texels
@@ -3611,7 +3611,7 @@ impl<'d> Renderer3d<'d> {
                         },
                         fragment: StageBindings {
                             storage_textures: &opaque_maps,
-                            storage_buffers: &lit,
+                            storage_buffers: lit,
                             uniforms: &[bytemuck::bytes_of(&self.lod), light, look],
                             ..Default::default()
                         },

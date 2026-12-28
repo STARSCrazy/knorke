@@ -79,7 +79,8 @@ Unreal: Lighting Channels.
 - **Test:** drei Bodenstreifen auf verschiedenen Kanälen unter Sonne und zwei Lampen, flach, rund und durchscheinend. Jeder Streifen
   ist bitgleich zu dem Bild, in dem nur seine Lichter an sind. Ein Brett auf einem fremden Kanal wirft weiter Schatten.
 - **Grenzen:** Raster und Sprites haben immer alle Kanäle. Partikel, Dunst und Meer beachten sie nicht. Umgebungslicht und Sonde wirken auf
-  alles.
+  alles. Schatten bei Berührung, Kapselschatten und weitergegebenes Licht ([Paket `shade`](shade.md)) kennen die Kanäle nicht: Sie ziehen
+  einem Netz auch den Schatten eines Lichts ab, das es gar nicht bekommt. Es wird dann zu dunkel.
 
 ## Viele Lampen
 

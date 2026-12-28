@@ -55,7 +55,8 @@ impl Renderer3d<'_> {
             if self.streams.get(mesh).is_some() {
                 continue;
             }
-            let id = params[3].to_bits() as i32;
+            // without its light channels (`unlit`)
+            let id = (params[3].to_bits() & 0x7f_ffff) as i32;
             let textures = &frame.scene.textures;
             if !textures.opaque().get(id as usize).copied().unwrap_or(false)
                 || textures.get(id).is_none_or(|t| t.custom_levels)

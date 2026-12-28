@@ -27,6 +27,7 @@ impl<'d> Renderer3d<'d> {
         self.mist = mist.and_then(|m| mist_uniform(m, &self.view, frame.time));
         if o.lighting
             && o.inspect.is_none()
+            && !self.probing
             && let Some((mist, fogs)) =
                 fog_uniform(&frame.scene.fogs, o.mist.as_ref(), &self.view, frame.time)
         {

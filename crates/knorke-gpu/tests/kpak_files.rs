@@ -137,6 +137,10 @@ fn reflection_counts_match_the_shader_contracts() {
     // draw (texture LOD), light and look uniforms
     check("scene3d_surface.frag", F, rt(0, 3, 4, 3));
     check("scene3d_smooth.frag", F, rt(0, 3, 4, 3));
+    // what is rare: the lamps beyond the first 16 too
+    check("scene3d_surface_rich.frag", F, rt(0, 3, 5, 3));
+    check("scene3d_smooth_rich.frag", F, rt(0, 3, 5, 3));
+    check("scene3d_bend.frag", F, rt(0, 3, 5, 3));
     check("scene3d_backdrop.vert", V, r(0, 0, 0));
     // the pool's three buffers and the layers; right, up, forward, projection, background; look
     check("scene3d_backdrop.frag", F, r(0, 4, 2));
@@ -156,9 +160,10 @@ fn reflection_counts_match_the_shader_contracts() {
     check("scene3d_sea_waves.frag", F, r(0, 0, 2));
     check("scene3d_sea_foam.frag", F, r(0, 0, 0));
     check("scene3d_sea_ground.frag", F, r(2, 0, 1));
-    check("scene3d_sea_under.frag", F, r(2, 0, 3));
+    check("scene3d_sea_under.frag", F, r(2, 0, 4));
     check("scene3d_sea.vert", V, r(1, 0, 2));
-    check("scene3d_sea.frag", F, rt(3, 2, 0, 3));
+    // the sky's table, its uniform and what tells of rare light too
+    check("scene3d_sea.frag", F, rt(4, 2, 2, 4));
     check("scene3d_sky.frag", F, r(1, 0, 3));
     // the camera's motion: picture and depth
     check("scene3d_motion.frag", F, r(2, 0, 1));
