@@ -38,6 +38,7 @@ use std::hash::{Hash, Hasher};
 
 mod air;
 mod ambient;
+mod clouds;
 mod cover;
 mod hair;
 mod lens;
@@ -175,8 +176,13 @@ const AIR: ProgramIndex = 48;
 const HAZE: ProgramIndex = 49;
 /// The sky as a picture.
 const SKY_PICTURE: ProgramIndex = 50;
+/// Clouds with a body: their pattern, and the walk through them.
+const CLOUD_NOISE: ProgramIndex = 51;
+const CLOUDS: ProgramIndex = 52;
+/// `MIST_LAY` for what has edges.
+const SMOOTH_LAY: ProgramIndex = 53;
 /// Programs in all.
-const COUNT: usize = 51;
+const COUNT: usize = 54;
 
 /// Format of the second target of the opaque programs with outlines: face normal and view depth
 /// in full floats, as the CPU's G-buffer compares them.
@@ -402,6 +408,9 @@ const PROGRAMS: [ProgramDesc; COUNT] = {
     all[AIR] = ProgramDesc::new(full, "scene3d_air.frag", Blend::AlphaRgb);
     all[HAZE] = ProgramDesc::new(full, "scene3d_haze.frag", Blend::AlphaRgb);
     all[SKY_PICTURE] = ProgramDesc::new(full, "scene3d_sky_picture.frag", Blend::Opaque);
+    all[CLOUD_NOISE] = ProgramDesc::new(full, "scene3d_cloud_noise.frag", Blend::Opaque);
+    all[SMOOTH_LAY] = ProgramDesc::new(full, "scene3d_smooth_lay.frag", Blend::AlphaRgb);
+    all[CLOUDS] = ProgramDesc::new(full, "scene3d_clouds.frag", Blend::Opaque);
     all[SEA] = ProgramDesc {
         depth: DEPTH,
         ..ProgramDesc::new("scene3d_sea.vert", "scene3d_sea.frag", Blend::Opaque)
@@ -1155,6 +1164,7 @@ pub struct Renderer3d<'d> {
     /// Whether the frame has air, and what it is drawn from, since the first that had.
     air: bool,
     air_maps: Option<Box<air::AirMaps<'d>>>,
+    clouds: clouds::Cloudy<'d>,
     /// The lens of the frame (`None` = off) and its maps.
     lens: Option<LensUniform>,
     lens_maps: Option<lens::LensMaps<'d>>,
@@ -1278,6 +1288,7 @@ impl<'d> Renderer3d<'d> {
             sea_maps: None,
             air: false,
             air_maps: None,
+            clouds: Default::default(),
             lens: None,
             lens_maps: None,
             mirror: None,
@@ -1431,6 +1442,7 @@ impl<'d> Renderer3d<'d> {
         self.look = look_uniform(&o.fog, &o.look, tint, frame.view.near, legacy_sun);
         self.look[6][2] = f32::from_bits(u32::from(o.soft_cutouts));
         self.look[6][3] = f32::from_bits(o.inspect.map_or(0, |i| i as u32 + 1));
+        self.prepare_clouds(frame, w, h)?;
         let bg = frame.options.background.to_linear();
         let background = [bg.r, bg.g, bg.b, 1.0];
         // the clear colour is what the backdrop program gives a pixel without layers or gradient
@@ -3258,8 +3270,12 @@ impl<'d> Renderer3d<'d> {
         if let Some(sea) = &self.sea {
             self.record_sea(cmd, picture, &shadow_map, sea)?;
         }
-        if let Some(maps) = self.aired().filter(|_| !self.under_water()) {
+        let dry = !self.under_water();
+        if let Some(maps) = self.aired().filter(|_| dry) {
             self.record_haze(cmd, picture, maps)?;
+        }
+        if let Some(uniform) = self.clouds.uniform.as_ref().filter(|_| dry) {
+            self.record_clouds(cmd, picture, uniform)?;
         }
         if let Some(uniform) = &self.mist {
             self.record_mist(cmd, picture, &shadow_map, uniform)?;

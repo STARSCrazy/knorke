@@ -8,7 +8,7 @@
 //!
 //! `knorke-render3d` draws it. The numbers here are the same on every platform, so a
 //! simulation may use them.
-use crate::air::Air;
+use crate::air::{Air, Clouds};
 use knorke_math::{Srgba8, Vec2, det};
 use knorke_types::{splitmix64, unit_f32};
 
@@ -113,6 +113,8 @@ pub struct Sky {
     /// A picture all around in place of background, gradient and the air's sky; `None` = none.
     /// The probe takes it up, so it lights the scene.
     pub picture: Option<SkyPicture>,
+    /// Clouds with a body, before the flat ones; `None` = none.
+    pub thick: Option<Clouds>,
 }
 
 /// A picture of a whole sky, twice as wide as high: across all the ways of the compass, down
@@ -137,6 +139,7 @@ impl Default for Sky {
             sun: 1.0,
             air: None,
             picture: None,
+            thick: None,
         }
     }
 }
@@ -148,6 +151,7 @@ impl Sky {
         Some(Self {
             clouds: 0.0,
             sun: 0.0,
+            thick: None,
             ..self
         })
     }

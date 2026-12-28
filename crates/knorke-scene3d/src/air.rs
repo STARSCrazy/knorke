@@ -58,6 +58,35 @@ impl Default for Air {
     }
 }
 
+/// Clouds with a body, which one can fly through: heaps in a layer between two heights, lit by the
+/// sun and the sky. They drift as [`Sky::drift`](crate::Sky::drift) says.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Clouds {
+    /// Height of their flat undersides, in metres.
+    pub from: f32,
+    /// Height the largest reach.
+    pub to: f32,
+    /// Share of the sky under them, about 0 (none) to 1 (all).
+    pub cover: f32,
+    /// How wide a heap is, in metres.
+    pub size: f32,
+    /// Share of the light lost per metre in the thick of one; the more, the harder its rims.
+    pub density: f32,
+}
+
+impl Default for Clouds {
+    /// Heaps on a fair day.
+    fn default() -> Self {
+        Self {
+            from: 1200.0,
+            to: 3000.0,
+            cover: 0.45,
+            size: 1200.0,
+            density: 0.03,
+        }
+    }
+}
+
 /// What a scene under a sky is lit by ([`AirTables::light`]), linear.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct AirLight {
@@ -205,6 +234,12 @@ impl AirTables {
         sample(&self.through, THROUGH, u, v).map(|c| c * risen)
     }
 
+    /// Share of the sunlight that gets to `y` metres above the sea under a sun at the unit vector
+    /// `to_sun`; high up some still does after it has set.
+    pub fn sun(&self, y: f32, to_sun: Vec3) -> [f32; 3] {
+        self.sunlight(det::max(y, 1.0) * 1e-3, to_sun.y)
+    }
+
     /// Light scattered more than once, per unit of what scatters.
     fn often(&self, h: f32, sun: f32) -> [f32; 3] {
         let v = (h / (TOP - GROUND)).clamp(0.0, 1.0).sqrt();
@@ -307,7 +342,7 @@ impl AirTables {
     /// sun, its ambient light or its environment. All go to black in the night.
     pub fn light(&self, y: f32, to_sun: Vec3) -> AirLight {
         let to = to_sun.normalized();
-        let sun = self.sunlight(det::max(y, 1.0) * 1e-3, to.y);
+        let sun = self.sun(y, to);
         // away from a sun straight above its image has no direction
         let level = Vec3::new(to.x + 1e-6, 0.0, to.z).normalized();
         let side = Vec3::new(-level.z, 0.0, level.x);

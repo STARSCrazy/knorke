@@ -65,6 +65,13 @@ impl<'d> AirMaps<'d> {
         &self.light
     }
 
+    /// Towards the sun, and what of its light gets `y` metres high.
+    pub(super) fn sun(&self, y: f32) -> (Vec3, [f32; 3]) {
+        let [x, up, z, _] = self.uniform[0];
+        let to = Vec3::new(x, up, z);
+        (to, self.tables.sun(y, to))
+    }
+
     pub(super) fn uniform(&self) -> &AirUniform {
         &self.uniform
     }

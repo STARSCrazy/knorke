@@ -10,12 +10,13 @@ mod common;
 use knorke_gpu::half_to_f32;
 use knorke_gpu::test_support::{on_each_backend, read_texture};
 use knorke_gpu::{CommandBuffer, Gpu};
-use knorke_math::{Srgba8, det};
+use knorke_math::{Srgba8, Vec2, det};
 use knorke_render::camera::View;
 use knorke_render::texture::Texture;
 use knorke_render::{Camera, DrawItem, DrawList, Mesh, MeshDraw, Scene3d, Vec3, Vertex};
 use knorke_render3d::{
-    Air, AirTables, Environment, Frame3d, Options3d, Probe, Renderer3d, Sea, Sky, SkyPicture,
+    Air, AirTables, Clouds, Environment, Frame3d, Options3d, Probe, Renderer3d, Sea, Sky,
+    SkyPicture,
 };
 use knorke_scene3d::air::bright;
 use knorke_scene3d::light::Sun;
@@ -409,5 +410,107 @@ fn a_picture_is_the_sky_and_lights_the_scene() {
         let painted = Texture::from_rgba(w, h, &painted).unwrap().smoothed();
         let painted = land.scene.textures.add(painted);
         land.look(gpu, &mut r, "picture", with(painted, 0.3, 1.0));
+    });
+}
+
+#[test]
+fn clouds_have_a_body() {
+    on_each_backend(|gpu, packs| {
+        let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+        // a board across the lower half, nearer than any cloud
+        let v = Vec3::new;
+        let board = [
+            v(-900.0, -900.0, -300.0),
+            v(1800.0, 0.0, 0.0),
+            v(0.0, 900.0, 0.0),
+        ];
+        let mut world = World::new(&[(board, Srgba8::rgb(90, 60, 40))]);
+        world.eye = v(0.0, 2.0, 0.0);
+        let environment = world.under(sun_at(50.0));
+        let with = |cover, air| Options3d {
+            sky: Some(Sky {
+                clouds: 0.0,
+                sun: 0.0,
+                drift: Vec2::new(20.0, 0.0),
+                air,
+                thick: Some(Clouds {
+                    cover,
+                    ..Clouds::default()
+                }),
+                ..Sky::default()
+            }),
+            environment: Some(environment),
+            background: Srgba8::rgb(20, 40, 90),
+            lighting: true,
+            ..Options3d::default()
+        };
+        let air = Some(Air::default());
+        let without = |air| {
+            let mut o = with(0.0, air);
+            o.sky.as_mut().unwrap().thick = None;
+            o
+        };
+        let mut land = World::towers();
+        for (name, up, eye, pitch, yaw, cover) in [
+            ("clouds_noon", 50.0, 20.0, 0.25, 0.0, 0.45),
+            ("clouds_side", 35.0, 20.0, 0.35, 1.6, 0.45),
+            ("clouds_away", 40.0, 20.0, 0.3, std::f32::consts::PI, 0.5),
+            ("clouds_dusk", 3.0, 20.0, 0.2, 0.0, 0.4),
+            ("clouds_grey", 40.0, 20.0, 0.25, 0.0, 0.9),
+            ("clouds_above", 40.0, 4500.0, -0.2, 1.0, 0.5),
+            ("clouds_within", 40.0, 2000.0, 0.0, 1.0, 0.5),
+        ] {
+            land.eye.y = eye;
+            land.pitch = pitch;
+            land.yaw = yaw;
+            let mut o = with(cover, air);
+            o.sky.as_mut().unwrap().sun = 1.0;
+            o.environment = Some(land.under(sun_at(up)));
+            land.look(gpu, &mut r, name, o);
+        }
+
+        world.pitch = 0.6;
+        let clear = world.shot(gpu, &mut r, (W, H), without(air));
+        let some = world.shot(gpu, &mut r, (W, H), with(0.5, air));
+        let all = world.shot(gpu, &mut r, (W, H), with(1.0, air));
+        let none = world.shot(gpu, &mut r, (W, H), with(0.0, air));
+        assert!(none == clear, "no cover, no clouds");
+        let again = world.shot(gpu, &mut r, (W, H), without(air));
+        assert!(again == clear, "off is off");
+        // the share of the sky that is another than without them
+        let changed = |picture: &[u8]| {
+            let hit = (0..W * H).filter(|k| {
+                let (a, b) = (at(picture, k % W, k / W), at(&clear, k % W, k / W));
+                (0..3).any(|c| (a[c] - b[c]).abs() > 0.03)
+            });
+            hit.count() as f32 / (W * H) as f32
+        };
+        let (half, full) = (changed(&some), changed(&all));
+        assert!((0.1..0.9).contains(&half) && full > 0.95, "{half} {full}");
+        world.time = 60.0;
+        let later = world.shot(gpu, &mut r, (W, H), with(0.5, air));
+        assert!(later != some, "they drift");
+        world.time = 0.0;
+
+        // nothing of them on what is nearer
+        world.pitch = -0.4;
+        let ground = world.shot(gpu, &mut r, (W, H), without(None));
+        let below = world.shot(gpu, &mut r, (W, H), with(1.0, None));
+        let row = 8 * W * (H - 20);
+        assert!(ground[row..] == below[row..], "a cloud lies over the board");
+
+        // the sun is on their upper side: from above an overcast sky is brighter than from below
+        let mean = |picture: &[u8]| {
+            (0..W * H)
+                .map(|k| at(picture, k % W, k / W)[1])
+                .sum::<f32>()
+                / (W * H) as f32
+        };
+        world.pitch = 1.2;
+        let under = mean(&world.shot(gpu, &mut r, (W, H), with(1.0, air)));
+        world.eye.y = 5000.0;
+        world.pitch = -1.2;
+        let over = mean(&world.shot(gpu, &mut r, (W, H), with(1.0, air)));
+        assert!(over > 1.3 * under && over < 2.0, "{under} {over}");
     });
 }

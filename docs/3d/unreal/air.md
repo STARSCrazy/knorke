@@ -33,3 +33,14 @@ Stand 2026-12-28. Alles gilt nur für den GPU-Renderer und nur mit `lighting`. A
 - **Verfahren:** `scene3d_sky_picture.frag` ist `scene3d_sky.frag` mit dem Bild als Grund, gemischt aus vier Bildpunkten der passenden Verkleinerungsstufe.
 - **Test** (`gpu_scene3d_air.rs`, Vulkan und D3D12): Der Norden zeigt die Bildmitte, nach einer Vierteldrehung das Viertel daneben bei halber Helligkeit. Ein Brett davor verdeckt es. Ein `.hdr` mit vierfachem Weiß kommt vierfach an. Ein Brett nach Süden bekommt über die Probe das Blau des Südens. Der Leser hat eigene Tests in `hdr.rs`.
 - **Grenzen:** Das Meer spiegelt Hintergrund und Verlauf, nicht das Bild. `.hdr` nur mit Zeilen von oben nach unten und ohne die Lauflängen von vor 1991.
+
+## Wolken mit Körper
+
+- **Angabe:** `Sky::thick = Some(Clouds { from, to, cover, size, density })`: Haufen in einer Schicht zwischen zwei Höhen. `cover` ist ungefähr der bedeckte Anteil des Himmels, `size` die Breite eines Haufens, `Sky::drift` der Wind. Das Auge darf darunter, darin und darüber sein.
+- **Verfahren:** Schneider, „The Real-Time Volumetric Cloudscapes of Horizon Zero Dawn“ (SIGGRAPH 2015).
+  - `scene3d_cloud_noise.frag` zeichnet einmal einen Würfel aus 64³ Punkten, der sich nahtlos wiederholt, als 64 Scheiben in einer Textur.
+  - `scene3d_clouds.frag` geht für jeden Punkt des auf ein Viertel verkleinerten Bildes in höchstens 48 Schritten durch die Schicht, mit versetztem Start. Fünf Schritte zur Sonne sagen, wie viel Licht ankommt. Licht geht vor allem nach vorn weiter, deshalb leuchten dünne Ränder vor der Sonne.
+  - `scene3d_smooth_lay.frag` verteilt das auf das Bild und achtet dabei auf die Kanten in der Tiefe. Der Zusatz gegenüber dem Durchgang des Nebels: Das Mittel wandert mit dem Bildpunkt mit, sonst hätten Wolkenränder Stufen von 4 Punkten.
+- **Licht:** Mit `Sky::air` kommt die Sonne so gefärbt an, wie sie in der Höhe der Wolken ist, und ferne Wolken verschwinden in der Luft. Ohne Luft gelten die Sonne der Szene, der Verlauf und der Hintergrund.
+- **Test** (`gpu_scene3d_air.rs`, Vulkan und D3D12): Bei halber Bedeckung ändert sich ein Teil des Himmels, bei voller alles, bei 0 nichts (bitgleich). Die Wolken ziehen. Ein Brett davor bleibt bitgleich. Eine geschlossene Decke ist von oben heller als von unten.
+- **Grenzen:** Die Wolken werfen keinen Schatten auf das Land. Meer, Spiegelungen und die Umgebungsbilder zeigen sie nicht. Durchsichtige Flächen liegen immer davor. Weiter als 30 km wird die Schicht nicht durchlaufen, weiter als 150 km nicht gezeichnet. Von Nahem sind die Ränder weich.

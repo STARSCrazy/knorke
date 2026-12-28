@@ -48,13 +48,13 @@ mod view;
 /// The surface of a texture (3D-3 C7), set with `Textures::set_surface`.
 pub use knorke_scene3d::textures::Surface;
 
-pub use air::AirUniform;
+pub use air::{AirUniform, CloudUniform};
 pub use backdrop::{BackLayer, back_layers};
 pub use grid_chunks::{
     CHUNK, GridChunks, GridQuad, NO_CAST, REPEAT, SOLID, SUN_ONLY, build_shadow, grid_quad,
 };
 pub use inspect::{Inspect, Map};
-pub use knorke_scene3d::air::{Air, AirLight, AirTables};
+pub use knorke_scene3d::air::{Air, AirLight, AirTables, Clouds};
 pub use knorke_scene3d::{Sea, Shore, Sky, SkyPicture};
 pub use light::{Environment, FrameLight, LightUniform, Places, Probe};
 pub use look::{

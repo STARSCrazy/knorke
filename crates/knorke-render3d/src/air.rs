@@ -1,9 +1,10 @@
 //! Uniform and tables of the air (`knorke_scene3d::air`) as `scene3d_air.hlsli` reads them, and
 //! the [`Environment`] under it.
-use knorke_math::{LinearRgba, Vec3};
-use knorke_scene3d::air::{Air, AirLight};
+use knorke_math::{LinearRgba, Vec2, Vec3};
+use knorke_scene3d::air::{Air, AirLight, Clouds};
 
 use crate::light::Environment;
+use crate::view::ViewUniform;
 
 /// Uniform of the programs that know the air, `float4` rows: towards the sun, strength (0 = none);
 /// height of the eye in kilometres, haze, brightness of the sun's disc; the land's colour; the
@@ -19,6 +20,51 @@ pub(crate) fn air_uniform(air: &Air, eye: f32, to_sun: Vec3, disc: f32) -> AirUn
         [eye.max(1.0) * 1e-3, air.haze.max(0.0), disc, 0.0],
         [land.r, land.g, land.b, 0.0],
         [0.0; 4],
+    ]
+}
+
+/// Uniform of the clouds (`scene3d_mist.hlsli`), `float4` rows, lengths in kilometres: projection
+/// as the mist's; three unused and how far a ray looks for things (metres); width and height of the
+/// target; from, to, cover and light lost per kilometre; 1 / size of the cube of noise and how far
+/// it has drifted; towards the light; its colour; light from above; light from around.
+pub type CloudUniform = [[f32; 4]; 9];
+
+/// What lights the clouds: towards the light, its colour, the sky above, the sky around.
+pub(crate) type CloudLight = (Vec3, [f32; 3], [f32; 3], [f32; 3]);
+
+/// The uniform of `clouds` seen as in [`ViewUniform`] after `time` seconds in a wind of `drift`
+/// metres a second.
+pub(crate) fn cloud_uniform(
+    clouds: &Clouds,
+    drift: Vec2,
+    view: &ViewUniform,
+    time: f64,
+    light: CloudLight,
+) -> CloudUniform {
+    // four heaps go into the cube, and five cubes into the pattern of where they are
+    let cube = 4.0e-3 * clouds.size.max(1.0);
+    let gone = |v: f32| (f64::from(v) * 1e-3 * time).rem_euclid(5.0 * f64::from(cube)) as f32;
+    let (to, colour, above, around) = light;
+    let row = |[r, g, b]: [f32; 3]| [r, g, b, 0.0];
+    let from = 1e-3 * clouds.from.max(0.0);
+    // a heap covers the ground with its widest part: the pattern takes less for the share wanted
+    let cover = clouds.cover.clamp(0.0, 1.0);
+    let cover = cover * (1.0 - 0.9 * cover * (1.0 - cover));
+    [
+        view[4],
+        [0.0, 0.0, 0.0, 1.0e7],
+        [view[5][0], view[5][1], 0.0, 0.0],
+        [
+            from,
+            (1e-3 * clouds.to).max(from + 1e-3),
+            cover,
+            1e3 * clouds.density,
+        ],
+        [1.0 / cube, gone(drift.x), gone(drift.y), 0.0],
+        [to.x, to.y, to.z, 0.0],
+        row(colour),
+        row(above),
+        row(around),
     ]
 }
 

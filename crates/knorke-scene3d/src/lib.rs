@@ -37,7 +37,7 @@ pub mod texture;
 pub mod textures;
 pub mod view;
 
-pub use air::{Air, AirLight, AirTables};
+pub use air::{Air, AirLight, AirTables, Clouds};
 pub use anim::{anim_frame, quantize_time};
 pub use backdrop::{Backdrop, Backdrops, Layer};
 pub use camera::{Camera, NearFade};
