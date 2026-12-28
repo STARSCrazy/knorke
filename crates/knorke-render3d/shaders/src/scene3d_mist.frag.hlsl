@@ -94,6 +94,9 @@ float4 main(float4 position : SV_Position) : SV_Target0
             float3 way = lamp.at.xyz - pos;
             float d = length(way);
             float share = Falloff(d, lamp.at.w) * ConeFactor(lamp, way, d);
+            if (lamp.wide.w != 0.0) {
+                share *= PanelShare(lamp, way, d);
+            }
             if (share > 0.0) {
                 share *= lamp.color.w != 0.0 ? CubeTap(pos, pos, lamp.at.xyz, 0.0, 0.0, k) : 1.0;
                 light += lamp.color.rgb * MaskShare(lamp, way) * (0.25 * Glow.y * share * Onward(-way / d, back));

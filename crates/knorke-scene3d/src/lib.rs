@@ -44,9 +44,9 @@ pub use grid_mesh::GridMesh;
 pub use hair::{Comb, HairPoint, HairShow, Hairs};
 pub use ies::IesProfile;
 pub use light::{
-    Cone, ConeShape, LightMask, Lights, MAX_CONE, MAX_LIGHTS, PointLight, Sun, SunBox, SunMask,
-    color_scaled, falloff, flickered_strength, frame_color, light_basis, light_point, noise,
-    pick_lights, point_base, slope_bias, step_light, sun_box,
+    Cone, ConeShape, LightMask, Lights, MAX_CONE, MAX_LIGHTS, Panel, PointLight, Sun, SunBox,
+    SunMask, color_scaled, falloff, flickered_strength, frame_color, light_basis, light_point,
+    noise, pick_lights, point_base, slope_bias, step_light, sun_box,
 };
 pub use mesh::{
     Clung, FaceLight, Hard, JointMotion, Mesh, MeshDraw, PRESSES, Pose, Press, SOAKS, Skin, Soak,

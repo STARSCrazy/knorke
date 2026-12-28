@@ -56,6 +56,8 @@ cbuffer Light : register(b1, space3)
     float4 SunMaskV;      // v; the id of the texture + 1 lies in the bits of SunColor.w, 0 = no mask
     float4 Extras[MAX_LIGHTS]; // per light its mask (MaskShare): texture id + 1 (bits; 0 = none), how much wider its
                                // shadow map is than the slide (0 = a profile)
+    float4 Panels[2 * MAX_LIGHTS]; // per light with a panel: its middle to its right side and w = 1, its middle to its
+                                   // upper side (knorke_scene3d::light::Panel::sides)
 };
 
 // A point light as the table has it.
@@ -67,12 +69,14 @@ struct Lamp
     float4 right;
     float4 up;
     float4 extra; // Extras
+    float4 wide;  // Panels
+    float4 high;
 };
 
 Lamp LampAt(uint k)
 {
     Lamp lamp = { Points[2u * k], Points[2u * k + 1u], Cones[3u * k], Cones[3u * k + 1u], Cones[3u * k + 2u],
-                  Extras[k] };
+                  Extras[k], Panels[2u * k], Panels[2u * k + 1u] };
     return lamp;
 }
 
@@ -480,6 +484,76 @@ float3 MaskShare(Lamp lamp, float3 to)
     float down = atan2(length(p.xy), p.z) / kPi * float(info.z - 1u) + 0.5;
     float around = p.x == 0.0 && p.y == 0.0 ? 0.0 : atan2(p.y, -p.x) / (2.0 * kPi) * float(info.y);
     return SmoothSample(info, float2(around + 0.5, down) / float2(info.yz), true, 0.0).rgb;
+}
+
+// knorke_scene3d::light::Panel::share: the light a panel sends towards a point `d` from its middle, as a factor on that
+// of a surface so bright all around it: how much of the view it fills. 0 behind it. `to` leads to the middle.
+float PanelShare(Lamp lamp, float3 to, float d)
+{
+    float seen = -4.0 * Dot3(Cross3(lamp.wide.xyz, lamp.high.xyz), to) / d;
+    return seen > 0.0 ? seen / (3.14159265 * d * d + 0.5 * seen) : 0.0;
+}
+
+// The next corner `p` of a polygon around a point (Lambert, 1760): adds the arc of the unit sphere from the corner
+// before, its length over 2 pi along the normal of its plane, by the fit of Heitz and Hill ("Real-Time Area Lighting: a
+// Journey from Research to Production", 2016) instead of acos, which is too coarse on GPUs.
+void PanelCorner(float3 p, inout float3 sum, inout float4 last)
+{
+    p = Normalized(p);
+    if (last.w != 0.0) {
+        float x = Dot3(last.xyz, p);
+        float y = abs(x);
+        float a = 0.8543985 + (0.4965155 + 0.0145206 * y) * y;
+        float b = 3.4175940 + (4.1616724 + y) * y;
+        float arc = x > 0.0 ? a / b : 0.5 / sqrt(max(1.0 - x * x, 1e-7)) - a / b;
+        sum += Cross3(last.xyz, p) * arc;
+    }
+    last = float4(p, 1.0);
+}
+
+// The light of the panel on a matte surface facing unit direction n, as a vector: its dot product with n is the share
+// of a surface as bright as the panel all around. Exact, also where the panel dips below the surface's horizon.
+float3 PanelLight(Lamp lamp, float3 to, float3 n)
+{
+    float3 r = lamp.wide.xyz;
+    float3 u = lamp.high.xyz;
+    float3 corners[4] = { to - r - u, to - r + u, to + r + u, to + r - u };
+    float3 sum = 0.0;
+    float4 last = 0.0;
+    float3 first = 0.0;
+    // the last side ends at the first corner above the horizon
+    for (uint k = 0u; k < 4u; k++) {
+        float3 a = corners[k];
+        float3 b = corners[(k + 1u) & 3u];
+        float da = Dot3(a, n);
+        float db = Dot3(b, n);
+        if (da > 0.0) {
+            first = last.w == 0.0 ? a : first;
+            PanelCorner(a, sum, last);
+        }
+        if ((da > 0.0) != (db > 0.0)) {
+            float3 at = a + (b - a) * (da / (da - db));
+            first = last.w == 0.0 ? at : first;
+            PanelCorner(at, sum, last);
+        }
+    }
+    if (last.w != 0.0) {
+        PanelCorner(first, sum, last);
+    }
+    return sum;
+}
+
+// The way from a surface to the point of the panel its highlight comes from (Karis, "Real Shading in Unreal Engine 4",
+// 2013): where the mirrored view direction `r` meets the panel, or the point of the panel next to that.
+float3 PanelPoint(Lamp lamp, float3 to, float3 r)
+{
+    float3 facing = Cross3(lamp.wide.xyz, lamp.high.xyz);
+    // a direction past the plane goes on along it, to the side of the panel it is nearest to
+    float3 off = r * (Dot3(facing, to) / min(Dot3(facing, r), -1e-3 * length(facing))) - to;
+    float2 at = float2(Dot3(off, lamp.wide.xyz) / Dot3(lamp.wide.xyz, lamp.wide.xyz),
+                       Dot3(off, lamp.high.xyz) / Dot3(lamp.high.xyz, lamp.high.xyz));
+    at = clamp(at, -1.0, 1.0);
+    return to + lamp.wide.xyz * at.x + lamp.high.xyz * at.y;
 }
 
 // What the sun's mask (knorke_scene3d::light::SunMask) leaves of each colour at `pos`; it must have one.
@@ -968,6 +1042,88 @@ float4 MirrorAlong(float3 pos, float3 d, float rough, float dither)
 }
 #endif
 
+// Whether a light (Points) can reach `pos`.
+bool Reaches(float4 p, float3 pos)
+{
+    precise float3 to = p.xyz - pos;
+    float r2 = p.w * p.w * 1.001;
+    return !(Dot3(to, to) > r2);
+}
+
+// Adds light k of the frame, or one without a shadow, to the light `l` on a surface and to what it mirrors, `s`.
+void AddLamp(Lamp lamp, uint k, float4 position, float3 pos, float3 n, float3 v, float4 normal, float2 axis, float3 f0,
+             float rough, inout float3 l, inout float3 s)
+{
+    precise float3 to = lamp.at.xyz - pos;
+    precise float d = sqrt(Dot3(to, to));
+    bool panel = lamp.wide.w != 0.0;
+    // a panel's light thins out by itself; its radius only ends it
+    float fall = panel ? Falloff(d * d, lamp.at.w * lamp.at.w) : Falloff(d, lamp.at.w);
+    if (fall <= 0.0 || d <= 0.0) {
+        return;
+    }
+    fall *= ConeFactor(lamp, to, d);
+    float share = panel ? PanelShare(lamp, to, d) : 1.0;
+    if (fall <= 0.0 || share <= 0.0) {
+        return;
+    }
+    float3 color = lamp.color.rgb;
+    if (asuint(lamp.extra.x) != 0u) {
+        color *= MaskShare(lamp, to);
+    }
+    precise float ndl = normal.w != 0.0 ? 1.0 : Dot3(n, to) / d;
+    if (panel) {
+        float3 e = color * fall;
+        float3 sum = normal.w != 0.0 ? n * share : PanelLight(lamp, to, n);
+        float much = length(sum);
+        if (much <= 0.0) {
+            return;
+        }
+        e *= lamp.color.w == 0.0 ? 1.0 : PointShadow(k, position, pos, n, normal, axis, lamp.at.xyz, d, max(ndl, 0.0));
+#ifdef SCENE3D_SMOOTH
+        float3 none = 0.0;
+        AddLight(e * much, 1.0, n, v, sum / much, f0, 0.0, l, none);
+        float3 m = Shine;
+#else
+        l += e * Dot3(sum, n);
+        float3 m = n;
+#endif
+        if (rough > 0.0) {
+            float ndv = Dot3(m, v);
+            float3 way = Normalized(PanelPoint(lamp, to, m * (2.0 * ndv) - v));
+            // Spread over the panel the highlight is as much wider as the panel looks, and as much weaker: a mirror
+            // shows the panel as bright as it is. A lobe covers 4 pi a^2 n.v, less at a glance.
+            float a = rough * rough;
+            float lobe = a * a * max(ndv, 1e-2);
+            e *= share * lobe / (lobe + 0.25 * share);
+#ifdef SCENE3D_SMOOTH
+            AddLight(e, 1.0, n, v, way, f0, rough, none, s);
+#else
+            float glance = Dot3(n, way);
+            if (glance > 0.0) {
+                s += e * glance * Specular(n, v, way, glance, f0, rough);
+            }
+#endif
+        }
+        return;
+    }
+#ifdef SCENE3D_SMOOTH
+    float shadow =
+        lamp.color.w == 0.0 ? 1.0 : PointShadow(k, position, pos, n, normal, axis, lamp.at.xyz, d, max(ndl, 0.0));
+    AddLight(color * fall, shadow, n, v, to / d, f0, rough, l, s);
+#else
+    if (ndl <= 0.0) {
+        return;
+    }
+    float shadow = lamp.color.w == 0.0 ? 1.0 : PointShadow(k, position, pos, n, normal, axis, lamp.at.xyz, d, ndl);
+    precise float3 e = color * ndl * fall * shadow;
+    l += e;
+    if (rough > 0.0) {
+        s += e * Specular(n, v, to / d, ndl, f0, rough);
+    }
+#endif
+}
+
 // The light factor of a lit surface pixel (SV_Position `position`), with its front normal (xyz, w = 1 billboard), a
 // billboard's axis and the draw light. With rough > 0 `spec` takes the mirrored light of a surface with reflectance
 // f0 (stepped and clamped like the factor, to add to the colour); else 0.
@@ -1078,43 +1234,9 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
 #endif
     }
     for (uint k = 0u; k < Counts.x; k++) {
-        float4 p = Points[2u * k];
-        precise float3 to = p.xyz - pos;
-        float r2 = p.w * p.w * 1.001;
-        float dd = Dot3(to, to);
-        if (dd > r2) {
-            continue;
+        if (Reaches(Points[2u * k], pos)) {
+            AddLamp(LampAt(k), k, position, pos, n, v, normal, axis, f0, rough, l, s);
         }
-        precise float d = sqrt(dd);
-        float fall = Falloff(d, p.w);
-        if (fall <= 0.0 || d <= 0.0) {
-            continue;
-        }
-        Lamp lamp = LampAt(k);
-        fall *= ConeFactor(lamp, to, d);
-        if (fall <= 0.0) {
-            continue;
-        }
-        float3 color = lamp.color.rgb;
-        if (asuint(lamp.extra.x) != 0u) {
-            color *= MaskShare(lamp, to);
-        }
-        precise float ndl = normal.w != 0.0 ? 1.0 : Dot3(n, to) / d;
-#ifdef SCENE3D_SMOOTH
-        float shadow =
-            lamp.color.w == 0.0 ? 1.0 : PointShadow(k, position, pos, n, normal, axis, p.xyz, d, max(ndl, 0.0));
-        AddLight(color * fall, shadow, n, v, to / d, f0, rough, l, s);
-#else
-        if (ndl <= 0.0) {
-            continue;
-        }
-        float shadow = lamp.color.w == 0.0 ? 1.0 : PointShadow(k, position, pos, n, normal, axis, p.xyz, d, ndl);
-        precise float3 e = color * ndl * fall * shadow;
-        l += e;
-        if (rough > 0.0) {
-            s += e * Specular(n, v, to / d, ndl, f0, rough);
-        }
-#endif
     }
 #ifdef SCENE3D_SMOOTH
     if (Finish == kSkin) {

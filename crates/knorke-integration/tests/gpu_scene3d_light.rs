@@ -1,5 +1,5 @@
 //! More and better light of the GPU 3D renderer (docs/3d/unreal/light.md): the sun's shadow in several boxes, masks
-//! before sun and lamps.
+//! before sun and lamps, panels.
 //!
 //! Needs a GPU device and the packs of `cargo xtask shaders`; skips without them (a failure with
 //! `KNORKE_REQUIRE_GPU=1`). `KNORKE_LOOK=1` writes pictures into `target/look`.
@@ -9,13 +9,14 @@ mod common;
 
 use knorke_gpu::test_support::{half_to_f32, on_each_backend, read_texture};
 use knorke_gpu::{Gpu, ShaderPacks};
-use knorke_math::Srgba8;
+use knorke_math::{Srgba8, Vec3Ext};
 use knorke_render::camera::View;
 use knorke_render::texture::Texture;
 use knorke_render::{Camera, DrawItem, DrawList, Mesh, MeshDraw, Scene3d, Vec3, Vertex};
 use knorke_render3d::{Frame3d, Mist, Options3d, Renderer3d};
 use knorke_scene3d::IesProfile;
-use knorke_scene3d::light::{Cone, LightMask, PointLight, Sun, SunMask};
+use knorke_scene3d::light::{Cone, LightMask, Panel, PointLight, Sun, SunMask};
+use knorke_scene3d::textures::Surface;
 
 use common::render3d::{draw_hdr, encode, hdr_target};
 
@@ -515,5 +516,118 @@ fn mist_shows_the_bars_of_a_mask() {
             rows[0] * 2.0 < rows[1] && rows[2] * 2.0 < rows[1] && rows[2] * 2.0 < rows[3],
             "{rows:?}"
         );
+    });
+}
+
+/// A panel's matte light against a sum over its area, its picture in a polished floor, and what lies behind it.
+#[test]
+fn a_panel_lights_as_its_area_does_and_shines_to_one_side() {
+    on_each_backend(|gpu, packs| {
+        let camera = Camera {
+            position: v(0.0, 2.5, 6.0),
+            pitch: -0.25,
+            ..Camera::default()
+        };
+        let view = View::new(&camera, W, H, 0.0);
+        let panel = Panel {
+            facing: v(0.6, -0.5, 1.0),
+            half_width: 1.5,
+            half_height: 0.8,
+        };
+        let lamp = PointLight {
+            pos: v(0.0, 1.2, -2.0),
+            strength: 0.9,
+            radius: 30.0,
+            panel: Some(panel),
+            ..PointLight::default()
+        };
+        let [wide, high] = panel.sides().unwrap();
+        let facing = panel.facing.normalized();
+        // share of a surface as bright all around: the integral of cos cos / (pi d^2)
+        let summed = |p: Vec3, n: Vec3| {
+            const N: usize = 24;
+            let area = 4.0 * wide.length() * high.length() / (N * N) as f32;
+            let at = |k: usize| (k as f32 + 0.5) / N as f32 * 2.0 - 1.0;
+            let mut sum = 0.0;
+            for k in 0..N * N {
+                let to = lamp.pos + wide * at(k % N) + high * at(k / N) - p;
+                let d2 = to.dot(to);
+                sum += to.dot(n).max(0.0) * (-to.dot(facing)).max(0.0) / (d2 * d2);
+            }
+            sum * area / core::f32::consts::PI
+        };
+        for round in [false, true] {
+            let mut stage = Stage::new(gpu, &packs);
+            stage.scene.lights.ambient = (Srgba8::WHITE, 0.0);
+            stage.quad(
+                [v(-6.0, 0.0, -6.0), v(12.0, 0.0, 0.0), v(0.0, 0.0, 12.0)],
+                round,
+            );
+            stage.scene.lights.create(lamp);
+            let o = Options3d::default();
+            let picture = stage.shot(&camera, o);
+            let (mut worst, mut lit, mut dark) = (0.0f32, 0, 0);
+            for k in (0..W * H).step_by(7) {
+                let ray = view.ray(k % W, k / W);
+                let p = view.eye + ray * (-view.eye.y / ray.y);
+                if ray.y >= 0.0 || p.x.abs() > 5.9 || p.z.abs() > 5.9 {
+                    continue;
+                }
+                let d2 = (lamp.pos - p).dot(lamp.pos - p);
+                let end = 1.0 - (d2 / 900.0).powi(2);
+                let want = 0.9 * summed(p, v(0.0, 1.0, 0.0)) * end * end;
+                let got = value(&picture, k, 0);
+                // the sum is coarse right below the panel
+                worst = worst.max((got - want).abs() - 0.02 * want);
+                lit += usize::from(want > 0.05);
+                if (p - lamp.pos).dot(facing) < -0.02 {
+                    assert_eq!(got, 0.0, "behind it at {p:?}");
+                    dark += 1;
+                }
+            }
+            println!("round {round}: {worst} at most, {lit} lit, {dark} behind");
+            assert!(
+                worst < 0.003 && lit > 300 && dark > 300,
+                "{worst} {lit} {dark}"
+            );
+            stage.look(&format!("panel_{round}"), &camera, o);
+        }
+
+        // a polished floor shows it where a mirror would, about as bright as it is
+        let mut stage = Stage::new(gpu, &packs);
+        stage.scene.lights.ambient = (Srgba8::WHITE, 0.0);
+        let chrome = Surface {
+            metallic: 1.0,
+            roughness: 0.15,
+            ..Surface::default()
+        };
+        assert!(stage.scene.textures.set_surface(stage.white, Some(chrome)));
+        stage.quad(
+            [v(-6.0, 0.0, -6.0), v(12.0, 0.0, 0.0), v(0.0, 0.0, 12.0)],
+            false,
+        );
+        stage.scene.lights.create(PointLight {
+            panel: Some(Panel {
+                facing: v(0.0, 0.0, 1.0),
+                ..panel
+            }),
+            ..lamp
+        });
+        let picture = stage.shot(&camera, Options3d::default());
+        stage.look("panel_mirror", &camera, Options3d::default());
+        // the floor's point that mirrors `x`, `y` of the panel's plane
+        let seen = |x: f32, y: f32| {
+            let t = view.eye.y / (view.eye.y + y);
+            let p = view.eye + (v(x, -y, -2.0) - view.eye) * t;
+            let to = p - view.eye;
+            let z = to.dot(view.forward);
+            let px = view.cx + to.dot(view.right) / z * view.focal;
+            let py = view.cy - to.dot(view.up) / z * view.focal;
+            value(&picture, py as usize * W + px as usize, 0)
+        };
+        let (inside, beside, above) = (seen(0.0, 1.2), seen(3.0, 1.2), seen(0.0, 3.2));
+        println!("mirrored {inside}, beside {beside}, above {above}");
+        assert!(inside > 0.7 && inside < 1.0 && beside < 0.1 && above < 0.1);
+        assert!(seen(1.2, 1.2) > 0.6 * inside, "as wide as it is");
     });
 }

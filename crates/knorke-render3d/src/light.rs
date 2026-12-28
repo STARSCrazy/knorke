@@ -29,8 +29,10 @@ const PLACES: usize = MIRROR + 5;
 const SUN_MASK: usize = PLACES + 3;
 /// Row of the first point light's extras, one row each.
 const EXTRAS: usize = SUN_MASK + 2;
+/// Row of the first point light's panel, two rows each.
+const PANELS: usize = EXTRAS + MAX_LIGHTS;
 /// Rows of [`LightUniform`].
-const ROWS: usize = EXTRAS + MAX_LIGHTS;
+const ROWS: usize = PANELS + 2 * MAX_LIGHTS;
 /// Row of the environment's zenith; horizon and ground follow.
 const ENVIRONMENT: usize = 14;
 /// Row of the probe's place; the corners of its room follow.
@@ -58,7 +60,8 @@ pub(crate) const NEAR_BOXES: usize = HEAD - NEAR;
 /// projection; then the places of the probe's light (first, its entry in the table), 1 / (their
 /// distance) and (how many each way, how much they count, 0..1); then the sun's mask
 /// (`SunMask::rows`; its texture's id + 1 lies in the bits of the sun colour's w); then per point light its
-/// mask (texture id + 1 as bits, `ConeShape::slide_scale` or 0 = a profile).
+/// mask (texture id + 1 as bits, `ConeShape::slide_scale` or 0 = a profile); then per point light its panel
+/// (`Panel::sides`; w = 1 there is one).
 pub type LightUniform = [[f32; 4]; ROWS];
 
 /// Light from the surroundings in place of the flat ambient light: the sky above, the horizon
@@ -197,6 +200,10 @@ impl FrameLight {
                         uniform[CONES + 3 * k + 1] = row(s.right, s.offset);
                         uniform[CONES + 3 * k + 2] = row(s.up, 0.0);
                     }
+                    if let Some([wide, high]) = l.panel.and_then(|p| p.sides()) {
+                        uniform[PANELS + 2 * k] = [wide.x, wide.y, wide.z, 1.0];
+                        uniform[PANELS + 2 * k + 1] = [high.x, high.y, high.z, 0.0];
+                    }
                 }
             }
         }
@@ -294,7 +301,7 @@ impl FrameLight {
             self.uniform[SUN_MASK..EXTRAS].copy_from_slice(&rows);
             self.uniform[7][3] = id;
         }
-        let extras = self.uniform[EXTRAS..].iter_mut();
+        let extras = self.uniform[EXTRAS..PANELS].iter_mut();
         for (row, (id, _)) in extras.zip(&self.picked[..self.count]) {
             let Some(l) = lights.get(*id) else { continue };
             let (texture, scale) = match (l.mask, l.cone) {
@@ -339,8 +346,9 @@ impl FrameLight {
         let picked = self.picked[..self.count].iter().filter_map(|&(id, c)| {
             let l = lights.get(id)?;
             let to = l.pos - p.position;
-            let share = l.cone.map_or(1.0, |c| c.shape().factor(to, to.length()));
-            Some((l, c.map(|c| c * share)))
+            let cone = l.cone.map_or(1.0, |c| c.shape().factor(to, to.length()));
+            let panel = l.panel.map_or(1.0, |p| p.share(to));
+            Some((l, c.map(|c| c * cone * panel)))
         });
         let l = step_light(light_point(self.base, picked, p.position), self.levels);
         std::array::from_fn(|k| tint[k] * l[k].clamp(0.0, 1.0))

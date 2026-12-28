@@ -41,3 +41,20 @@ Unreal: Light Functions, IES Profiles, Cloud Shadows.
   hat, auf 0,01 genau. Im Dunst wechseln sich helle und dunkle Balken ab. Eine unbekannte Textur oder Größe 0 lässt das Bild bitgleich.
 - **Grenzen:** Flächen, Dunst und Meer zeigen die Masken (das Meer die der Sonne nur in Grau), Partikel nicht. Das Dia liegt quadratisch auf
   dem Kegel. Es gibt keine kleineren Bildstufen, ein sehr feines Bild flimmert also in der Ferne.
+
+## Flächenlicht
+
+Unreal: Rect Light.
+
+- **Problem:** Fenster, Leuchtstoffröhren und Softboxen leuchteten als Punkt: harte Verläufe und ein runder Glanzpunkt statt einer
+  gespiegelten Scheibe.
+- **Angabe:** `PointLight::panel = Some(Panel { facing, half_width, half_height })`. Farbe mal Stärke ist die Helligkeit der Scheibe
+  selbst. Sie leuchtet nur nach einer Seite. Der `radius` beendet das Licht nur, abgefallen ist es schon vorher von selbst.
+- **Verfahren:** Matt: exakter Formfaktor des Rechtecks (Lambert, mit der Näherung von Heitz und Hill für den Winkel), am Horizont der
+  Fläche beschnitten. Glanz: der Punkt der Scheibe, der dem gespiegelten Blick am nächsten liegt (Karis 2013), so abgeschwächt, dass
+  ein Spiegel die Scheibe so hell zeigt, wie sie ist. Der Schatten fällt aus der Mitte über die vorhandenen Würfel- und Kegelkarten.
+- **Test:** Boden vor einer geneigten Scheibe gegen die Summe über 576 Teilflächen, für flache und runde Netze: höchstens 0,003 plus
+  2 % daneben. Hinter der Scheibe ist es schwarz. Ein polierter Metallboden zeigt sie an der
+  gespiegelten Stelle, so breit und mit 0,89 statt 0,90 so hell, wie sie ist.
+- **Grenzen:** Der Schatten hat harte Kanten wie bei einem Punkt. Was die Scheibe selbst darstellt, muss hinter dem Licht liegen, sonst wirft
+  es Schatten. Partikel und Dunst rechnen mit dem Raumwinkel statt der genauen Form. Ein Dia passt nicht davor.

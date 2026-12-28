@@ -103,6 +103,8 @@ pub struct PointLight {
     pub cone: Option<Cone>,
     /// What is held before it; `None` = nothing. Only the GPU renderer knows it, for surfaces and mist.
     pub mask: Option<LightMask>,
+    /// Shines from a rectangle around `pos` instead of from a point; `None` = a point. Only the GPU renderer knows it.
+    pub panel: Option<Panel>,
 }
 
 impl Default for PointLight {
@@ -118,6 +120,7 @@ impl Default for PointLight {
             shadows: false,
             cone: None,
             mask: None,
+            panel: None,
         }
     }
 }
@@ -165,6 +168,46 @@ pub struct ConeShape {
     pub scale: f32,
     /// See `scale`.
     pub offset: f32,
+}
+
+/// The shining rectangle of a [`PointLight`]: a window, a neon tube, a softbox. It shines to one side only, and
+/// colour times strength is how bright the rectangle itself is: a white surface right before it becomes as bright. From
+/// there its light thins out as the rectangle looks smaller; the `radius` only ends it, from half of the way on.
+/// Surfaces with a `Surface` mirror it in its size. Its shadow falls from its middle, so it has hard edges, and what is
+/// drawn as the panel itself must lie behind the light. No [`LightMask::Slide`] fits it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Panel {
+    /// Where it shines (need not be normalized).
+    pub facing: Vec3,
+    /// Half its width, level for a panel that hangs on a wall; a panel without a size gives no light of its own and
+    /// the lamp stays a point.
+    pub half_width: f32,
+    /// Half its height.
+    pub half_height: f32,
+}
+
+impl Panel {
+    /// From its middle to its right side and to its upper one; `None` without a size.
+    pub fn sides(&self) -> Option<[Vec3; 2]> {
+        let (right, up) = light_basis(self.facing);
+        let sized = self.half_width > 0.0 && self.half_height > 0.0;
+        sized.then(|| [right * self.half_width, up * self.half_height])
+    }
+
+    /// Its light at a point, 0..2, as a factor on that of surroundings so bright all around it; `to` leads from the point
+    /// to its middle. 0 behind it, 1 without a size.
+    pub fn share(&self, to: Vec3) -> f32 {
+        let Some([wide, high]) = self.sides() else {
+            return 1.0;
+        };
+        let d2 = to.dot(to);
+        let seen = -4.0 * wide.cross(high).dot(to);
+        if !(seen > 0.0) {
+            return 0.0;
+        }
+        let seen = seen / d2.sqrt();
+        seen / (core::f32::consts::PI * d2 + 0.5 * seen)
+    }
 }
 
 /// How much wider than the light a cone's shadow map is, as a factor and an addition to its tangent: room for soft
