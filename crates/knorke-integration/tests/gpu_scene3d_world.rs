@@ -4,6 +4,10 @@
 //! Needs a Vulkan device and the packs of `cargo xtask shaders`; skips without them (a failure with
 //! `KNORKE_REQUIRE_GPU=1`).
 #![cfg(all(feature = "gpu", feature = "pixel"))]
+#![allow(
+    clippy::disallowed_methods,
+    reason = "pictures and timings of a test, no simulation"
+)]
 
 mod common;
 
@@ -264,7 +268,7 @@ fn a_crowd_is_the_same_as_each_by_itself() {
             let mut scene = Scene3d::new();
             scene.lights.ambient = (Srgba8::WHITE, 0.3);
             scene.lights.sun = Some(SUN);
-            scene.lights.create(PointLight {
+            let lamp = scene.lights.create(PointLight {
                 pos: v(-1.0, 2.0, -5.0),
                 color: Srgba8::rgb(255, 120, 60),
                 strength: 1.0,
@@ -309,8 +313,8 @@ fn a_crowd_is_the_same_as_each_by_itself() {
                 p.scale = 0.7 + 0.1 * (k % 7) as f32;
             }
             let how = MeshDraw::new(green, 1.0, false);
-            let (mut each, mut at_once) = (DrawList::new(), DrawList::new());
-            for l in [&mut each, &mut at_once] {
+            let (mut each_of, mut at_once) = (DrawList::new(), DrawList::new());
+            for l in [&mut each_of, &mut at_once] {
                 l.push(ground);
             }
             for p in &places {
@@ -319,7 +323,7 @@ fn a_crowd_is_the_same_as_each_by_itself() {
                 let verts: Vec<_> = verts.iter().map(stand).collect();
                 let normals = normals.iter().map(|&n| p.turn.rotate(n)).collect();
                 let mesh = scene.meshes.insert(build(&verts, normals));
-                each.push(DrawItem::Mesh(mesh, how));
+                each_of.push(DrawItem::Mesh(mesh, how));
             }
             let one = scene.meshes.insert(build(&verts, normals.clone()));
             let crowd = scene.crowds.insert(Crowd::new(one, places));
@@ -336,7 +340,7 @@ fn a_crowd_is_the_same_as_each_by_itself() {
                 ..Camera::default()
             };
             let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
-            let shots = [&each, &each, &at_once, &at_once].map(|list| {
+            let shots = [&each_of, &each_of, &at_once, &at_once].map(|list| {
                 let start = std::time::Instant::now();
                 let picture = draw(gpu, &mut r, &frame(&scene, list, &camera, options), &target);
                 (picture, r.stats(), start.elapsed())
@@ -353,6 +357,22 @@ fn a_crowd_is_the_same_as_each_by_itself() {
             let off = differ(&each.0, &first.0, 8);
             assert!(off < 0.002, "{off}");
             assert!(first.0 == again.0);
+            // the same in the cube maps of a bare lamp and with outlines, which take normals and depth too
+            let bare = PointLight {
+                cone: None,
+                ..*scene.lights.get(lamp).unwrap()
+            };
+            scene.lights.set(lamp, bare);
+            let options = Options3d {
+                outlines: Some(knorke_render3d::Outlines::default()),
+                point_shadow_res: 256,
+                ..options
+            };
+            let shots = [&each_of, &at_once]
+                .map(|list| draw(gpu, &mut r, &frame(&scene, list, &camera, options), &target));
+            let off = differ(&shots[0], &shots[1], 8);
+            assert!(off < 0.004, "{off}");
+            assert!(differ(&shots[1], &first.0, 8) > 0.05);
             look(
                 if smooth { "crowd_smooth" } else { "crowd_flat" },
                 &first.0,
