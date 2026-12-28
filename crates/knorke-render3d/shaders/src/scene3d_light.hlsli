@@ -48,7 +48,7 @@ cbuffer Light : register(SCENE3D_LIGHT_SLOT)
     float4 ShadowOrigin; // sun shadow box (shadow.rs SunRows): origin xyz, half size
     float4 ShadowRight;  // map x axis, near depth
     float4 ShadowUp;     // map y axis, far depth
-    float4 Shadow;       // 1 = sun shadow on, bias, map size, cube face size (texels); the depth axis is SunDir
+    float4 Shadow;       // 1 = sun shadow on, bias, map size in texels; the depth axis is SunDir
     float4 SunSoft;      // SunDir normalized once more (the soft pattern's axis), sun soft width
     float4 EnvZenith;    // linear rgb times strength; w: 1 = environment on
     float4 EnvHorizon;   // linear rgb times strength
@@ -58,9 +58,10 @@ cbuffer Light : register(SCENE3D_LIGHT_SLOT)
     float4 ProbeMax;     // upper corner (not above the lower one: no box); w: levels
     float4 ShadowNear[3]; // the finer sun shadow boxes, the finest first: origin, half size (0 = none); map k lies
                           // k + 1 maps right of the wide one
-    float4 Points[2 * MAX_LIGHTS]; // per light: position, radius; colour times flickered strength, cube atlas row + 1
+    float4 Points[2 * MAX_LIGHTS]; // per light: position, radius; colour times flickered strength, top of its
+                                   // maps in the cube atlas + 1
     float4 Cones[3 * MAX_LIGHTS];  // per light its cone (ConeShape): axis, scale (0 = none); map x axis, offset; map
-                                   // y axis, atlas column
+                                   // y axis, left edge of its maps in the atlas
     float4 MirrorEye;     // the view of the last frame's picture (Mirrored), in its pixels: eye; w: 1 = there is one
     float4 MirrorRight;   // xyz; w: width
     float4 MirrorUp;      // xyz; w: height
@@ -74,7 +75,7 @@ cbuffer Light : register(SCENE3D_LIGHT_SLOT)
     float4 SunMaskU;      // the sun's mask (SunLight): u of its texture is the sum of x, y and z times these and w
     float4 SunMaskV;      // v
     float4 Extras[MAX_LIGHTS]; // per light its mask and light channels (MaskOf, Lit), how much wider its shadow map is
-                               // than the slide of its mask (0 = a profile)
+                               // than the slide of its mask (0 = a profile), texels a side of a face of it
     float4 Panels[2 * MAX_LIGHTS]; // per light with a panel: its middle to its right side and w = 1, its middle to its
                                    // upper side (knorke_scene3d::light::Panel::sides)
     float4 ManyGrid; // the lamps beyond these (many.rs): cells per pixel across and down, layers per doubling of the
@@ -266,23 +267,22 @@ float SunTap(uint from, float3 pos, float3 centre, float lateral, float bias)
 }
 
 // knorke-lighting shadow.rs lookup_cube_tap: the face by the largest axis of world - light (cube_face, ties to x,
-// then y), the point in its light space with the exact axis swaps of cube_light, then as SunTap on atlas row `row`;
+// then y), the point in its light space with the exact axis swaps of cube_light, then as SunTap on the lamp's part of the atlas;
 // the centre's depth along the tap's face axis (cube_depth).
-// Light `lamp` with a cone has one map instead, along the cone's axis, in a cell of the row.
+// Light `lamp` with a cone has one map instead, along the cone's axis.
 float CubeTap(float3 world, float3 centre, float3 light, float lateral, float bias, uint lamp)
 {
     precise float3 d = world - light;
-    uint row = uint(Points[2u * lamp + 1u].w) - 1u;
+    int2 corner = int2(int(Cones[3u * lamp + 2u].w), int(Points[2u * lamp + 1u].w) - 1);
     float4 axis = Cones[3u * lamp];
     float4 up = Cones[3u * lamp + 2u];
     bool cone = axis.w != 0.0;
     float ax = abs(d.x);
     float ay = abs(d.y);
     float az = abs(d.z);
-    uint face;
+    uint face = 0u;
     float3 l;
     if (cone) {
-        face = uint(up.w);
         l = float3(Dot3(d, Cones[3u * lamp + 1u].xyz), Dot3(d, up.xyz), Dot3(d, axis.xyz));
     } else if (ax >= ay && ax >= az) {
         face = d.x >= 0.0 ? 0u : 1u;
@@ -297,15 +297,15 @@ float CubeTap(float3 world, float3 centre, float3 light, float lateral, float bi
     if (l.z <= 0.0) {
         return 1.0;
     }
-    float n = Shadow.w;
+    float n = Extras[lamp].z;
     precise float iw = 1.0 / l.z;
     precise float x = (l.x * iw * 0.5 + 0.5) * n;
     precise float y = (0.5 - l.y * iw * 0.5) * n;
     if (!(x >= 0.0 && y >= 0.0 && x < n && y < n)) {
         return 1.0;
     }
-    uint size = uint(n);
-    float blocker = CubeShadowMap.Load(int3(int(face * size) + int(x), int(row * size) + int(y), 0));
+    corner.x += int(face * uint(n));
+    float blocker = CubeShadowMap.Load(int3(corner + int2(int(x), int(y)), 0));
     precise float z = l.z;
     if (lateral > 0.0) {
         precise float3 c = centre - light;
@@ -482,6 +482,7 @@ float PointShadow(uint k, float4 position, float3 pos, float3 n, float4 normal, 
 {
     // how wide the light's map is against a cube face
     float wide = 1.0;
+    float face = Extras[k].z;
     if (Cones[3u * k].w != 0.0) {
         float3 right = Cones[3u * k + 1u].xyz;
         wide = 1.0 / max(sqrt(Dot3(right, right)), 1e-6);
@@ -492,14 +493,14 @@ float PointShadow(uint k, float4 position, float3 pos, float3 n, float4 normal, 
         precise float3 h = float3(to.x, 0.0, to.z);
         precise float hl = sqrt(Dot3(h, h));
         precise float3 hn = hl > 1e-6 ? h * (1.0 / hl) : float3(0.0, 0.0, 0.0);
-        precise float texel = 2.0 * sqrt(Dot3(to, to)) / Shadow.w * wide;
+        precise float texel = 2.0 * sqrt(Dot3(to, to)) / face * wide;
         precise float3 p = q + hn * (1.5 * texel);
         return CubeTap(p, p, lp, 0.0, SlopeBias(1.0), k);
     }
     float soft = asfloat(Counts.z);
     if (soft > 0.0) {
         // soft_point: the pattern across the direction from the light, the normal offset on every tap
-        precise float k3 = 3.0 * d / Shadow.w * wide;
+        precise float k3 = 3.0 * d / face * wide;
         precise float3 off = n * k3;
         precise float3 fwd = pos - lp;
         float3 f = Normalized(fwd);
@@ -508,7 +509,7 @@ float PointShadow(uint k, float4 position, float3 pos, float3 n, float4 normal, 
         float3 up = Cross3(f, right);
         return SoftShadow(pos, n, f, right, up, soft, DitherAt(position), true, SlopeBias(ndl), lp, off, k);
     }
-    precise float texel = 2.0 * d / Shadow.w * wide;
+    precise float texel = 2.0 * d / face * wide;
     precise float3 p = pos + n * (1.5 * texel);
     return CubeTap(p, p, lp, 0.0, SlopeBias(ndl), k);
 }

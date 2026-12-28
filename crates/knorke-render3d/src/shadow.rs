@@ -72,10 +72,10 @@ pub fn sun_anchor(b: &SunBox, res: u32) -> [i32; 4] {
     anchor(ox, oy, 0, 0)
 }
 
-/// The stipple anchor of cube face `face` in atlas row `row` (faces of `res` texels): the CPU
+/// The stipple anchor of a cube face whose texel (0, 0) is (`x`, `y`) of the atlas: the CPU
 /// anchors the pattern at each face's texel (0, 0).
-pub fn face_anchor(face: u32, row: u32, res: u32) -> [i32; 4] {
-    anchor(0, 0, face * res, row * res)
+pub fn face_anchor(x: u32, y: u32) -> [i32; 4] {
+    anchor(0, 0, x, y)
 }
 
 /// The caster of billboard sprite `s` for a light in direction `to` from it (against the sun's
@@ -163,9 +163,9 @@ mod tests {
     #[test]
     fn anchors_place_texels_in_the_pattern() {
         // a face's texel (0, 0) is the pattern's (0, 0): column plus x and y minus row, mod 4
-        let [x, y, ..] = face_anchor(1, 1, 6);
+        let [x, y, ..] = face_anchor(6, 6);
         assert_eq!(((6 + x) % 4, (y - 6).rem_euclid(4)), (0, 0));
-        assert_eq!(face_anchor(0, 0, 128), [0; 4]);
+        assert_eq!(face_anchor(0, 0), [0; 4]);
         let sun = Sun {
             dir: Vec3::new(0.5, -0.45, 1.0),
             color: knorke_math::Srgba8::WHITE,

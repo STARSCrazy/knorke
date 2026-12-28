@@ -102,6 +102,9 @@ pub struct PointLight {
     pub seed: u32,
     /// Cast shadows (six cube shadow maps, one map for a cone).
     pub shadows: bool,
+    /// Texels a side of each of these maps in place of the renderer's `point_shadow_res`: more for a
+    /// flashlight close by, fewer for many small lamps. Only the GPU renderer knows it.
+    pub shadow_res: Option<u32>,
     /// Lights only inside this cone (flashlight, spotlight); `None` = all around. Only the GPU
     /// renderer knows it: the CPU light is frozen (ADR 0014) and shines all around.
     pub cone: Option<Cone>,
@@ -124,6 +127,7 @@ impl Default for PointLight {
             flicker: 0.0,
             seed: 0,
             shadows: false,
+            shadow_res: None,
             cone: None,
             mask: None,
             panel: None,

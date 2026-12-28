@@ -55,21 +55,22 @@ pub(crate) const NEAR_BOXES: usize = HEAD - NEAR;
 /// strength; (point light count, light levels as bits, point light soft width, first surface
 /// entry of the texel pool as bits); the sun shadow
 /// map's box (origin, half), (right, near), (up, far) and (1 = shadow on, bias, map size in
-/// texels, cube face size in texels), its depth axis is the sun direction; (the sun direction
+/// texels, 0), its depth axis is the sun direction; (the sun direction
 /// normalized once more, the axis of the soft pattern as the CPU's `soft_shadow` takes it, sun
 /// soft width); the environment's zenith (colour times strength, w = 1 environment on),
 /// horizon and ground; where the probe's pictures were taken (w = its strength, 0 = no probe),
 /// the lower corner of its room (w = texels a side of a picture) and the upper (w = levels of
-/// its table); three finer sun shadow boxes, the finest first (origin, half; 0 = none); per point light (position, radius) and (colour times flickered strength, cube
-/// atlas row + 1 or 0 = no shadow); then per point light its cone (`ConeShape`): (axis, scale,
-/// 0 = no cone), (map x axis, offset) and (map y axis, atlas column); then the view of the last
+/// its table); three finer sun shadow boxes, the finest first (origin, half; 0 = none); per point light (position, radius) and (colour times flickered strength, the top
+/// of its maps in the cube atlas + 1 or 0 = no shadow); then per point light its cone (`ConeShape`): (axis, scale,
+/// 0 = no cone), (map x axis, offset) and (map y axis, their left edge there); then the view of the last
 /// frame's picture in its pixels (eye, 1 = there is one), (right, width), (up, height), forward and
 /// projection; then the places of the probe's light (first, its entry in the table), 1 / (their
 /// distance; how many rooms there are) and (how many each way, how much they count, 0..1); then per
 /// [`Room`] (where its pictures were taken, their first entry in the table), (lower corner, 1 / soft)
 /// and upper corner; then the sun's mask
 /// (`SunMask::rows`; its texture's id + 1 lies in the bits of the sun colour's w, with its light channels,
-/// `unlit`); then per point light its mask (the same, `ConeShape::slide_scale` or 0 = a profile); then per point light its panel
+/// `unlit`); then per point light its mask (the same, `ConeShape::slide_scale` or 0 = a profile, texels a side
+/// of a face of its shadow); then per point light its panel
 /// (`Panel::sides`; w = 1 there is one); then where the lamps beyond these are found (`ManyUniform`).
 pub type LightUniform = [[f32; 4]; ROWS];
 
@@ -439,13 +440,13 @@ impl FrameLight {
         &self.picked[..self.count]
     }
 
-    /// Shadows picked light `k` by the atlas (faces of `res` texels a side, `bias` as for the
-    /// sun): its cube in row `row`, or the one map of its cone in column `column` of it.
-    pub fn set_point_shadow(&mut self, k: usize, (column, row): (u32, u32), res: u32, bias: f32) {
-        self.uniform[CONES + 3 * k + 2][3] = column as f32;
-        self.uniform[HEAD + 2 * k + 1][3] = (row + 1) as f32;
+    /// Shadows picked light `k` by the atlas: its cube of faces of `res` texels a side, or the one
+    /// map of its cone, lies at texel (`x`, `y`). `bias` as for the sun.
+    pub fn set_point_shadow(&mut self, k: usize, (x, y): (u32, u32), res: u32, bias: f32) {
+        self.uniform[CONES + 3 * k + 2][3] = x as f32;
+        self.uniform[HEAD + 2 * k + 1][3] = (y + 1) as f32;
+        self.uniform[EXTRAS + k][2] = res as f32;
         self.uniform[12][1] = bias;
-        self.uniform[12][3] = res as f32;
     }
 
     /// The linear tint of particle `p` with its colour `tint`: lit ones (lighting on, not

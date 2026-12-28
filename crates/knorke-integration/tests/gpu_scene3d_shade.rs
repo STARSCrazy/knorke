@@ -518,7 +518,8 @@ fn occlusion_on_the_light_around_knows_every_light() {
         shadows: false,
         ..PointLight::default()
     };
-    let lights: [(&str, &dyn Fn(&mut Set)); 4] = [
+    type Light<'a> = (&'a str, &'a dyn Fn(&mut Set));
+    let lights: [Light<'_>; 4] = [
         ("a sun behind a mask", &|set| {
             let texture = half(set);
             set.sun(Vec3::new(0.0, -1.0, -0.5), 0.5, false);

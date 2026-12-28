@@ -67,6 +67,18 @@ Unreal: Rect Light.
   es Schatten. Partikel und Billboards sehen eine runde Scheibe gleicher Größe, der Dunst
   nur ihren Raumwinkel. Ein Dia passt nicht davor.
 
+## Schattenkarten je Lampe
+
+Stand 2026-12-28. Unreal: Shadow Resolution Scale.
+
+- **Angabe:** `PointLight::shadow_res`: Kantenlänge einer Karte in Texeln. `None` nimmt wie bisher `Options3d::point_shadow_res`.
+- **Verfahren** (`place_cubes` in `renderer.rs`): Alle Karten liegen in einer gemeinsamen Textur. Jede Lampe bekommt darin ein Rechteck
+  ihrer Größe (sechs Seiten nebeneinander, beim Kegel eine) und behält es, solange sie Schatten wirft. Findet eine neue keinen Platz,
+  werden alle neu gepackt, die großen zuerst. Die Shader lesen Ort und Größe aus der Lichttabelle.
+- **Test** (`a_lamp_has_shadow_maps_of_its_own_size`, Vulkan und D3D12): Das Bild ist bitgleich, ob eine Lampe ihre Größe selbst nennt
+  oder alle sie haben. Eine kleine Karte füllt die Lücke neben einer großen, ohne dass diese neu gezeichnet wird.
+- **Grenzen:** Die Textur wird höchstens 16384 Texel breit, also höchstens 2730 je Seite einer Lampe ohne Kegel.
+
 ## Lichtkanäle
 
 Unreal: Lighting Channels.

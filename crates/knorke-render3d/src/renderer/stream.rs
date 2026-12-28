@@ -1043,7 +1043,7 @@ impl ShadowDemand {
         for &(id, _) in picked.picked() {
             if let Some(l) = lights.get(id).filter(|l| l.shadows) {
                 let tan = l.cone.map_or(1., |c| c.shape().map_tan());
-                let res = o.point_shadow_res.max(1) as f32 / tan;
+                let res = o.lamp_res(l) as f32 / tan;
                 result.points[result.count] = (l.pos, l.radius, res);
                 result.count += 1;
             }

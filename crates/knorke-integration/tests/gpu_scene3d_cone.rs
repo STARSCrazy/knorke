@@ -256,3 +256,88 @@ fn a_cone_cuts_its_share_out_of_the_light_and_takes_one_map() {
     });
     println!("backends: {runs:?}");
 }
+
+#[test]
+fn a_lamp_has_shadow_maps_of_its_own_size() {
+    let runs = on_each_backend(|gpu, packs| {
+        let mut scene = Scene3d::new();
+        let list = build(&mut scene);
+        let sized = |x, cone, shadow_res| PointLight {
+            strength: 0.4,
+            shadow_res,
+            ..lamp(x, cone)
+        };
+        let fine = scene.lights.create(sized(1.0, cone(40.0), Some(2 * RES)));
+        let coarse = scene.lights.create(sized(-1.0, None, Some(RES / 2)));
+        let options = |point_shadow_res| Options3d {
+            lighting: true,
+            point_shadow_res,
+            ..Options3d::default()
+        };
+        let target = hdr_target(gpu, W, H);
+        let new = || Renderer3d::new(gpu, packs.clone()).expect("renderer");
+        let mut r3 = new();
+        let own = draw(gpu, &mut r3, &frame(&scene, &list, options(RES)), &target);
+        let size = |r3: &Renderer3d<'_>| {
+            let map = r3.map(Map::PointShadows).expect("the atlas");
+            (map.width(), map.height())
+        };
+        assert_eq!(size(&r3), (3 * RES, 2 * RES + RES / 2));
+
+        // a small map finds room beside the large one, which stays as it was drawn
+        let small = sized(0.0, cone(20.0), Some(RES / 2));
+        let third = scene.lights.create(small);
+        let three = draw(gpu, &mut r3, &frame(&scene, &list, options(RES)), &target);
+        assert_eq!(size(&r3), (3 * RES, 2 * RES + RES / 2));
+        assert_eq!(r3.stats().shadow_maps_rebuilt, 1);
+        assert!(
+            three
+                == draw(
+                    gpu,
+                    &mut new(),
+                    &frame(&scene, &list, options(RES)),
+                    &target
+                )
+        );
+        scene.lights.set(
+            third,
+            PointLight {
+                shadows: false,
+                strength: 0.0,
+                ..small
+            },
+        );
+
+        // as if the size of all were that of the one
+        scene.lights.set(fine, sized(1.0, cone(40.0), None));
+        assert!(
+            own == draw(
+                gpu,
+                &mut r3,
+                &frame(&scene, &list, options(2 * RES)),
+                &target
+            )
+        );
+        scene.lights.set(coarse, sized(-1.0, None, None));
+        assert!(
+            own != draw(
+                gpu,
+                &mut r3,
+                &frame(&scene, &list, options(2 * RES)),
+                &target
+            )
+        );
+        scene
+            .lights
+            .set(fine, sized(1.0, cone(40.0), Some(2 * RES)));
+        assert!(
+            own == draw(
+                gpu,
+                &mut r3,
+                &frame(&scene, &list, options(RES / 2)),
+                &target
+            )
+        );
+    });
+    println!("backends: {runs:?}");
+}

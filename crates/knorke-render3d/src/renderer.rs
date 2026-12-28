@@ -34,7 +34,9 @@
 //! normal and view depth into a second target, and the transparent draws follow in a pass
 //! without it. The look pass then reads both and writes every pixel of the host's target once.
 
+use std::cmp::Reverse;
 use std::hash::{Hash, Hasher};
+use std::iter::once;
 
 mod after;
 mod air;
@@ -642,7 +644,7 @@ pub struct Options3d {
     /// `shadow_bias`).
     pub shadow_bias: f32,
     /// Point light shadow cube face size in texels (the CPU's `point_shadow_res`); a light with
-    /// a cone has one map of this size.
+    /// a cone has one map of this size. `PointLight::shadow_res` takes its place for one light.
     pub point_shadow_res: u32,
     /// Width of the sun's soft shadow edges in world units, a stepped penumbra; 0 = hard (the
     /// CPU's `shadow_soft`).
@@ -771,6 +773,11 @@ impl Default for Options3d {
 }
 
 impl Options3d {
+    /// Texels a side of a shadow map of `lamp`.
+    fn lamp_res(&self, lamp: &knorke_scene3d::light::PointLight) -> u32 {
+        lamp.shadow_res.unwrap_or(self.point_shadow_res).max(1)
+    }
+
     /// Whether sea or sky are drawn.
     fn over_water(&self) -> bool {
         self.lighting && (self.sea.is_some() || self.sky.is_some())
@@ -1212,15 +1219,44 @@ fn chunk_reach(
     (d.length(), all)
 }
 
-/// A row of the cube atlas: the light drawn there and the key of its content (None: stale).
+/// A place in the cube atlas: the light drawn there and the key of its content (None: stale).
 #[derive(Clone, Copy, Debug)]
 struct CubeRow {
     light: u32,
-    /// One map in this cell instead of the row's six faces.
+    /// One map instead of six faces side by side.
     cone: bool,
-    column: u32,
-    row: u32,
+    /// Upper left corner in texels.
+    at: (u32, u32),
+    /// Texels a side of a face.
+    res: u32,
     key: Option<u64>,
+}
+
+impl CubeRow {
+    fn width(&self) -> u32 {
+        if self.cone { self.res } else { 6 * self.res }
+    }
+
+    fn right(&self) -> u32 {
+        self.at.0 + self.width()
+    }
+
+    fn bottom(&self) -> u32 {
+        self.at.1 + self.res
+    }
+
+    /// Whether `other` is a place for the same maps.
+    fn fits(&self, other: &Self) -> bool {
+        (self.light, self.cone, self.res) == (other.light, other.cone, other.res)
+    }
+
+    /// Whether the two share no texel.
+    fn is_beside(&self, other: &Self) -> bool {
+        self.right() <= other.at.0
+            || other.right() <= self.at.0
+            || self.bottom() <= other.at.1
+            || other.bottom() <= self.at.1
+    }
 }
 
 /// A point light whose cube the frame draws.
@@ -1385,12 +1421,12 @@ pub struct Renderer3d<'d> {
     /// The frame's casting billboard sprites, their alpha the caster alpha: each light gets them
     /// turned towards it.
     billboards: Vec<Sprite>,
-    /// The cube atlas in cells of `point_shadow_res`: a row of six faces per shadowing point
-    /// light, one cell for each with a cone (1 x 1 texel without any light: the surface programs
-    /// bind it), and the depth target of its pass; both grow only.
+    /// The cube atlas: six faces side by side per shadowing point light, one map for each with a
+    /// cone (1 x 1 texel without any light: the surface programs bind it), and the depth target
+    /// of its pass; both grow only.
     cube_map: Option<Texture<'d>>,
     cube_depth: Option<Texture<'d>>,
-    /// Face size, columns and rows of the atlas.
+    /// The `point_shadow_res` the atlas was made for, its width and its height.
     cube_size: (u32, u32, u32),
     cube_rows: [Option<CubeRow>; MAX_LIGHTS],
     cube_jobs: Vec<CubeJob>,
@@ -2220,7 +2256,7 @@ impl<'d> Renderer3d<'d> {
                                     let l = scene.lights.get(id).filter(|l| l.shadows)?;
                                     let tan = l.cone.map_or(1.0, |c| c.shape().map_tan());
                                     let far = (l.pos - at).length();
-                                    HairCast::lamp_texel(far, tan, o.point_shadow_res.max(1))
+                                    HairCast::lamp_texel(far, tan, o.lamp_res(l))
                                 });
                                 lamps.chain(sun).reduce(f32::min)
                             };
@@ -2988,12 +3024,11 @@ impl<'d> Renderer3d<'d> {
     ) -> Result<(), Diagnostic> {
         let scene = frame.scene;
         let o = &frame.options;
-        let res = o.point_shadow_res.max(1);
         if self.shadow_draws.is_empty() && self.billboards.is_empty() {
             return Ok(());
         }
         let shadowing = |id: u32| scene.lights.get(id).filter(|l| l.shadows);
-        self.place_cubes(scene, light, res)?;
+        self.place_cubes(scene, light, o)?;
         let mut ids = [0; MAX_LIGHTS];
         let count = light.picked().len();
         for (i, &(id, _)) in light.picked().iter().enumerate() {
@@ -3012,7 +3047,8 @@ impl<'d> Renderer3d<'d> {
                 .position(|r| r.is_some_and(|r| r.light == id))
                 .ok_or_else(|| not_prepared("a cube atlas cell"))?;
             let place = self.cube_rows[slot].ok_or_else(|| not_prepared("a cube atlas cell"))?;
-            light.set_point_shadow(k, (place.column, place.row), res, o.shadow_bias);
+            let res = place.res;
+            light.set_point_shadow(k, place.at, res, o.shadow_bias);
             let cone = l.cone.map(|c| c.shape());
             let tan = cone.map_or(1.0, |c| c.map_tan());
             // as the CPU: a lookup lies within radius * (1 + 3 / res) of the light with a bias of
@@ -3109,90 +3145,100 @@ impl<'d> Renderer3d<'d> {
         Ok(())
     }
 
-    /// Gives every shadowing light of the frame its place in the atlas: a row for a cube, one
-    /// cell for a cone. Lights keep their place while they cast. A new face size, too little
-    /// room or no free place start the atlas anew.
+    /// Gives every shadowing light of the frame its place in the atlas. Lights keep their place
+    /// while they cast in the same size; where one finds none, all are packed anew. A new
+    /// `point_shadow_res` starts the atlas anew.
     fn place_cubes(
         &mut self,
         scene: &Scene3d,
         light: &FrameLight,
-        res: u32,
+        o: &Options3d,
     ) -> Result<(), Diagnostic> {
-        let mut wanted = [(0, false); MAX_LIGHTS];
-        let mut count = 0;
-        for &(id, _) in light.picked() {
-            if let Some(l) = scene.lights.get(id).filter(|l| l.shadows) {
-                wanted[count] = (id, l.cone.is_some());
-                count += 1;
-            }
+        let mut wanted = [None; MAX_LIGHTS];
+        for (w, &(id, _)) in wanted.iter_mut().zip(light.picked()) {
+            let l = scene.lights.get(id).filter(|l| l.shadows);
+            *w = l.map(|l| CubeRow {
+                light: id,
+                cone: l.cone.is_some(),
+                at: (0, 0),
+                res: o.lamp_res(l),
+                key: None,
+            });
         }
-        let wanted = &wanted[..count];
         for place in &mut self.cube_rows {
-            if place.is_some_and(|p| !wanted.contains(&(p.light, p.cone))) {
+            if place.is_some_and(|p| !wanted.iter().flatten().any(|w| w.fits(&p))) {
                 *place = None;
             }
         }
-        if wanted.is_empty() {
+        if wanted.iter().all(Option::is_none) {
             return Ok(());
         }
-        let cones = wanted.iter().filter(|w| w.1).count() as u32;
-        let cubes = count as u32 - cones;
-        let columns = if cubes > 0 { 6 } else { cones.min(6) };
-        let rows = cubes + cones.div_ceil(columns);
-        let (size, had_columns, had_rows) = self.cube_size;
-        if size != res || had_columns < columns || had_rows < rows {
+        if self.cube_size.0 != o.point_shadow_res {
             self.cube_map = None;
             self.cube_depth = None;
-            let (columns, rows) = (columns.max(had_columns), rows.max(had_rows));
+            self.cube_size = (o.point_shadow_res, 0, 0);
+            self.cube_rows = [None; MAX_LIGHTS];
+        }
+        let (_, had_width, had_height) = self.cube_size;
+        if self.fill_cubes(&wanted, (had_width, had_height)).is_some() {
+            return Ok(());
+        }
+        self.cube_rows = [None; MAX_LIGHTS];
+        // the large ones first: small ones find room beside them
+        wanted.sort_unstable_by_key(|w| w.map(|w| (Reverse(w.res), w.light)));
+        let all = || wanted.iter().flatten();
+        let widest = all().map(CubeRow::width).fold(had_width, u32::max);
+        let cones = all().filter(|w| w.cone).take(6).map(CubeRow::width).sum();
+        let width = widest.max(cones);
+        let height = self
+            .fill_cubes(&wanted, (width, u32::MAX))
+            .ok_or_else(|| not_prepared("a cube atlas cell"))?
+            .max(had_height);
+        if (width, height) != (had_width, had_height) {
+            self.cube_map = None;
+            self.cube_depth = None;
             let usage = SDL_GPUTextureUsageFlags(
                 SDL_GPU_TEXTUREUSAGE_COLOR_TARGET.0 | SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ.0,
             );
-            let (w, h) = (columns * res, rows * res);
             self.cube_map = Some(Texture::new(
                 self.gpu,
-                TextureDesc::new(w, h, SHADOW_FORMAT, usage),
+                TextureDesc::new(width, height, SHADOW_FORMAT, usage),
             )?);
-            self.cube_depth = Some(Texture::depth_target(self.gpu, w, h, DEPTH_FORMAT)?);
-            self.cube_size = (res, columns, rows);
-            self.cube_rows = [None; MAX_LIGHTS];
-        }
-        if !self.fill_cubes(wanted) {
-            // cones left over in several rows can block a cube; packed anew all fit
-            self.cube_rows = [None; MAX_LIGHTS];
-            if !self.fill_cubes(wanted) {
-                return Err(not_prepared("a cube atlas cell"));
-            }
+            self.cube_depth = Some(Texture::depth_target(
+                self.gpu,
+                width,
+                height,
+                DEPTH_FORMAT,
+            )?);
+            self.cube_size = (o.point_shadow_res, width, height);
         }
         Ok(())
     }
 
-    /// Places the `wanted` lights (id, has a cone) that have no place yet, each in the first
-    /// that is free; false if one finds none.
-    fn fill_cubes(&mut self, wanted: &[(u32, bool)]) -> bool {
-        let (_, columns, rows) = self.cube_size;
-        for &(light, cone) in wanted {
-            let used = |f: &dyn Fn(&CubeRow) -> bool| self.cube_rows.iter().flatten().any(f);
-            if used(&|p| p.light == light) {
+    /// Places the `wanted` lights that have no place yet in an atlas of this size, each in the
+    /// topmost corner between the others that has room for it. How far down they reach, or
+    /// `None` if one finds no place.
+    fn fill_cubes(
+        &mut self,
+        wanted: &[Option<CubeRow>],
+        (width, height): (u32, u32),
+    ) -> Option<u32> {
+        for w in wanted.iter().flatten() {
+            let used = || self.cube_rows.iter().flatten();
+            if used().any(|r| r.fits(w)) {
                 continue;
             }
-            // a cube blocks its row for all, a cone its cell for cones and its row for cubes
-            let last = if cone { columns } else { 1 };
-            let cell = (0..rows * last)
-                .map(|i| (i % last, i / last))
-                .find(|&(c, r)| !used(&|p| p.row == r && !(cone && p.cone && p.column != c)));
-            let free = self.cube_rows.iter().position(Option::is_none);
-            let (Some((column, row)), Some(free)) = (cell, free) else {
-                return false;
-            };
-            self.cube_rows[free] = Some(CubeRow {
-                light,
-                cone,
-                column,
-                row,
-                key: None,
-            });
+            let rights = || once(0).chain(used().map(CubeRow::right));
+            let place = once(0)
+                .chain(used().map(CubeRow::bottom))
+                .flat_map(|y| rights().map(move |x| CubeRow { at: (x, y), ..*w }))
+                .filter(|p| p.right() <= width && p.bottom() <= height)
+                .filter(|p| used().all(|r| p.is_beside(r)))
+                .min_by_key(|p| (p.at.1, p.at.0))?;
+            let free = self.cube_rows.iter().position(Option::is_none)?;
+            self.cube_rows[free] = Some(place);
         }
-        true
+        self.cube_rows.iter().flatten().map(CubeRow::bottom).max()
     }
 
     /// The atlas always exists: the surface programs bind it.
@@ -3972,7 +4018,7 @@ impl<'d> Renderer3d<'d> {
         for (x, rows, anchor) in [(0, &self.sun, self.sun_anchor)].into_iter().chain(near) {
             pass.set_viewport(&viewport(x, 0, res, res));
             for d in &self.shadow_draws {
-                self.draw_shadow(&mut pass, d, rows, anchor)?;
+                self.draw_shadow(&mut pass, d, (rows, res), anchor)?;
             }
             let hairs = if x == res { &self.hair_casts[..] } else { &[] };
             for (cast, vertices) in hairs {
@@ -4004,11 +4050,10 @@ impl<'d> Renderer3d<'d> {
             },
         )?;
         let clear = self.pipeline(SHADOW_CLEAR, SHADOW_FORMAT)?;
-        let res = self.cube_size.0;
         for j in &self.cube_jobs {
             let place = self.cube_rows[j.slot].ok_or_else(|| not_prepared("a cube atlas cell"))?;
             let faces = j.faces();
-            let (x, y) = (place.column * res, place.row * res);
+            let (res, (x, y)) = (place.res, place.at);
             pass.set_viewport(&viewport(x, y, faces * res, res));
             pass.bind_program(clear, &Bindings::default())?;
             pass.draw(3, 1, 0, 0)?;
@@ -4024,18 +4069,19 @@ impl<'d> Renderer3d<'d> {
                     Some(cone) => cone_rows(j.pos, cone),
                     None => face_rows(j.pos, face as usize),
                 };
-                let anchor = face_anchor(place.column + face, place.row, res);
+                let map = (&rows, res);
+                let anchor = face_anchor(x + face * res, y);
                 for &i in &self.cube_draws[j.draws.0 as usize..j.draws.1 as usize] {
-                    self.draw_shadow(&mut pass, &self.shadow_draws[i as usize], &rows, anchor)?;
+                    self.draw_shadow(&mut pass, &self.shadow_draws[i as usize], map, anchor)?;
                 }
                 for &(i, vertices) in &self.cube_hairs[j.hairs.0 as usize..j.hairs.1 as usize] {
                     let cast = &self.hair_casts[i as usize].0;
                     if on_face(&rows, cast.centre) {
-                        self.draw_hair_shadow(&mut pass, cast, vertices, (&rows, res), anchor)?;
+                        self.draw_hair_shadow(&mut pass, cast, vertices, map, anchor)?;
                     }
                 }
                 if end > first {
-                    self.draw_shadow(&mut pass, &billboards, &rows, anchor)?;
+                    self.draw_shadow(&mut pass, &billboards, map, anchor)?;
                 }
             }
         }
@@ -4087,9 +4133,12 @@ impl<'d> Renderer3d<'d> {
         &self,
         pass: &mut RenderPass<'_>,
         d: &ShadowDraw,
-        rows: &SunRows,
+        (rows, res): (&SunRows, u32),
         anchor: [i32; 4],
     ) -> Result<(), Diagnostic> {
+        // only streamed meshes pick their detail by it
+        #[cfg(not(feature = "virtual-geometry"))]
+        let _ = res;
         let fragment = [
             self.infos.buffer()?,
             self.texels.buffer()?,
@@ -4142,15 +4191,6 @@ impl<'d> Renderer3d<'d> {
                         .streams
                         .get(mesh)
                         .ok_or_else(|| not_prepared("shadow stream"))?;
-                    let res = if rows[0][3] == 0. {
-                        self.cube_size.0
-                    } else {
-                        self.shadow_map
-                            .as_ref()
-                            .ok_or_else(|| not_prepared("sun map"))?
-                            .desc()
-                            .height
-                    };
                     let limit = s
                         .detail
                         .shadow_texels
