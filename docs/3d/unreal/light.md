@@ -72,3 +72,21 @@ Unreal: Lighting Channels.
   ist bitgleich zu dem Bild, in dem nur seine Lichter an sind. Ein Brett auf einem fremden Kanal wirft weiter Schatten.
 - **Grenzen:** Raster und Sprites haben immer alle Kanäle. Partikel, Dunst und Meer beachten sie nicht. Umgebungslicht und Sonde wirken auf
   alles.
+
+## Viele Lampen
+
+Unreal: Clustered Forward Shading.
+
+- **Problem:** Nur die 16 Lampen, die dem Auge am nächsten sind, leuchteten. In einer Straße mit Laternen gingen sie beim Gehen an und aus.
+- **Angabe:** `Options3d::many_lights`, voreingestellt aus. Die ersten 16 bleiben, wie sie sind, bis zu 1008 weitere leuchten ohne Schatten.
+- **Verfahren:** Die CPU teilt den Blick in 16 x 9 x 24 Zellen (nach hinten immer tiefer) und trägt je Zelle ein, welche Kugeln sie
+  berühren (Olsson 2012). Lampen, Zellen und Nummern liegen in einem Speicherpuffer, ein Pixel fragt nur die Lampen seiner Zelle.
+  Kegel, Masken, Flächenlicht und Kanäle gelten auch für sie. Der Speicher wird wiederverwendet (`no_alloc_render3d`).
+- **Test:** 200 Lampen aller Arten über Boden und Wand gegen die Summe aus 13 Bildern mit je 16: höchstens 0,0002 daneben, für flache,
+  runde und durchscheinende Netze. Mit 16 Lampen ist das Bild bitgleich, und es wird nichts gebaut. Ein CPU-Test prüft an 4000 Punkten,
+  dass keine Zelle eine Lampe vergisst.
+- **Messung:** RX 6700 XT, 2026-12-28, 1920 x 1080, ein Boden, Vulkan, Zeit vom Abschicken bis fertig. Kleinster Wert aus 600 Bildern, weil nebenher
+  andere Programme rechneten: ohne Lampen 0,9 ms, 16 Lampen 1,4 ms (Option an oder aus gleich), 200 Lampen 2,3 ms, 1000 Lampen 3,1 ms. D3D12: 1,1,
+  1,5, 2,3 und 3,0 ms. Das Raster baut die CPU (Release) in 0,6 ms für 184 und 1,2 ms für 984 Lampen mit Radius 2.
+- **Grenzen:** Die weiteren Lampen werfen keinen Schatten und fehlen auf Partikeln und im Dunst. Rückt eine Lampe mit Schatten unter die
+  ersten 16, erscheint ihr Schatten plötzlich. Sind mehr als 1008 weitere zu sehen, zählen die zuerst angelegten.

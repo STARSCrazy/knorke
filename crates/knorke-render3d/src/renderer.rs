@@ -94,6 +94,7 @@ use crate::look::{
     AmbientOcclusion, Exposure, Film, Focus, Fog, LensUniform, LookUniform, Mist, MistUniform,
     OcclusionUniform, Outlines, PixelUniform, look_uniform, palette_table, pixel_uniform,
 };
+use crate::many::ManyLights;
 use crate::material::{Material, materials};
 use crate::pool::TexelPool;
 use crate::shadow::{
@@ -463,6 +464,10 @@ pub struct Options3d {
     /// the distance. Each has a map of its own and draws the casters once more. Single hairs cast
     /// into the finest only.
     pub shadow_cascades: u8,
+    /// Beyond the 16 lamps nearest to the eye up to 1008 more shine, without shadows and only on
+    /// surfaces, not on particles or in mist. A pixel asks only the lamps around it. With 16
+    /// lamps or fewer it costs nothing.
+    pub many_lights: bool,
     /// Shadow bias in world units; the slope term is 2x this scaled by 1 - n.l (the CPU's
     /// `shadow_bias`).
     pub shadow_bias: f32,
@@ -538,6 +543,7 @@ impl Default for Options3d {
             shadow_half: 32.0,
             shadow_near: 0.0,
             shadow_cascades: 1,
+            many_lights: false,
             shadow_bias: 0.02,
             point_shadow_res: 128,
             shadow_soft: 0.0,
@@ -1032,6 +1038,10 @@ pub struct Renderer3d<'d> {
     /// Pool and decode table written by the last prepare and not yet copied.
     pool_pending: bool,
     srgb_pending: bool,
+    /// The lamps beyond the picked ones, made with the first frame that has any.
+    many: ManyLights,
+    many_rows: Option<Buffer<'d>>,
+    many_pending: bool,
     grids: HandleMap<SceneGrid, GpuGrid<'d>>,
     meshes: HandleMap<Mesh, GpuMesh<'d>>,
     /// The posed meshes' bodies and joints, from the first one on.
@@ -1190,6 +1200,9 @@ impl<'d> Renderer3d<'d> {
             materials: Buffer::new(gpu, "material table"),
             pool_pending: false,
             srgb_pending: false,
+            many: ManyLights::default(),
+            many_rows: None,
+            many_pending: false,
             grids: HandleMap::new(),
             meshes: HandleMap::new(),
             skins: None,
@@ -1468,6 +1481,21 @@ impl<'d> Renderer3d<'d> {
         }
         light.set_surfaces(self.pool.surfaces());
         light.set_masks(&scene.lights, &scene.textures, frame.time);
+        if o.many_lights
+            && light.set_many(
+                &mut self.many,
+                &self.view,
+                &scene.lights,
+                &scene.textures,
+                frame.time,
+            )
+        {
+            let buffer = self
+                .many_rows
+                .get_or_insert_with(|| Buffer::new(self.gpu, "many lights"));
+            buffer.write(bytemuck::cast_slice(&self.many.rows))?;
+            self.many_pending = true;
+        }
         if self.srgb.bytes == 0 {
             let table: [f32; 256] =
                 std::array::from_fn(|c| Srgba8::new(c as u8, 0, 0, 255).to_linear().r);
@@ -2775,6 +2803,10 @@ impl<'d> Renderer3d<'d> {
                 self.srgb.upload(&mut copy)?;
                 self.srgb_pending = false;
             }
+            if let Some(many) = self.many_rows.as_ref().filter(|_| self.many_pending) {
+                many.upload(&mut copy)?;
+                self.many_pending = false;
+            }
             if self.palette_pending {
                 self.palette.upload(&mut copy)?;
                 self.palette_pending = false;
@@ -2914,13 +2946,16 @@ impl<'d> Renderer3d<'d> {
         };
         let view = bytemuck::bytes_of(&self.view);
         let srgb = self.srgb.buffer()?;
-        // the lit programs bind the probe's table after the pool; without one any buffer does
+        // the lit programs bind the probe's table and the lamps beyond the first after the pool; without
+        // them any buffer does
         let probe = self.probe.as_ref().and_then(|maps| maps.table());
+        let many = self.many_rows.as_ref().map(|b| b.buffer()).transpose()?;
         let lit = [
             self.infos.buffer()?,
             self.texels.buffer()?,
             srgb,
             probe.unwrap_or(srgb),
+            many.unwrap_or(srgb),
         ];
         let fragment = &lit[..3];
         let materials = self.materials.buffer()?;

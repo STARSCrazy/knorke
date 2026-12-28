@@ -452,7 +452,7 @@ impl Lights {
     }
 
     /// The point lights in id order.
-    pub fn iter(&self) -> impl Iterator<Item = (u32, &PointLight)> {
+    pub fn iter(&self) -> impl Iterator<Item = (u32, &PointLight)> + Clone {
         self.points.iter().map(|(&id, l)| (id, l))
     }
 

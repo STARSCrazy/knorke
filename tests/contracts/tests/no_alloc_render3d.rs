@@ -126,6 +126,14 @@ fn steady_state_render3d_allocates_nothing() {
             }),
             ..Default::default()
         });
+        // farther from the eye than those: they come from the table of the many
+        for k in 0..30 {
+            scene.lights.create(PointLight {
+                pos: Vec3::new(0.4 * k as f32, 0.5, 0.5),
+                radius: 1.0,
+                ..Default::default()
+            });
+        }
         let v = |x, y, z| Vertex {
             x,
             y,
@@ -250,6 +258,9 @@ fn steady_state_render3d_allocates_nothing() {
                         light_levels: 6,
                         shadow_soft: 0.2,
                         point_shadow_soft: 0.2,
+                        many_lights: true,
+                        shadow_near: 2.0,
+                        shadow_cascades: 2,
                         fog: Fog {
                             start: 1.0,
                             end: 6.0,

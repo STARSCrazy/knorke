@@ -8,12 +8,13 @@
 
 use knorke_math::{Srgba8, Vec3, Vec3Ext};
 use knorke_scene3d::light::{
-    ConeShape, LightMask, Lights, MAX_LIGHTS, SunBox, color_scaled, light_point, point_base,
-    soft_width, step_light,
+    ConeShape, LightMask, Lights, MAX_LIGHTS, PointLight, SunBox, color_scaled, frame_color,
+    light_point, point_base, soft_width, step_light,
 };
 use knorke_scene3d::particles::{PARTICLE_EMISSIVE, Particle};
 use knorke_scene3d::textures::Textures;
 
+use crate::many::ManyLights;
 use crate::shadow::sun_rows;
 use crate::view::ViewUniform;
 
@@ -31,8 +32,10 @@ const SUN_MASK: usize = PLACES + 3;
 const EXTRAS: usize = SUN_MASK + 2;
 /// Row of the first point light's panel, two rows each.
 const PANELS: usize = EXTRAS + MAX_LIGHTS;
+/// Row of the grid of the lamps beyond these, two rows.
+const MANY: usize = PANELS + 2 * MAX_LIGHTS;
 /// Rows of [`LightUniform`].
-const ROWS: usize = PANELS + 2 * MAX_LIGHTS;
+const ROWS: usize = MANY + 2;
 /// Row of the environment's zenith; horizon and ground follow.
 const ENVIRONMENT: usize = 14;
 /// Row of the probe's place; the corners of its room follow.
@@ -61,7 +64,7 @@ pub(crate) const NEAR_BOXES: usize = HEAD - NEAR;
 /// distance) and (how many each way, how much they count, 0..1); then the sun's mask
 /// (`SunMask::rows`; its texture's id + 1 lies in the bits of the sun colour's w, with its light channels,
 /// [`unlit`]); then per point light its mask (the same, `ConeShape::slide_scale` or 0 = a profile); then per point light its panel
-/// (`Panel::sides`; w = 1 there is one).
+/// (`Panel::sides`; w = 1 there is one); then where the lamps beyond these are found (`ManyUniform`).
 pub type LightUniform = [[f32; 4]; ROWS];
 
 /// Light from the surroundings in place of the flat ambient light: the sky above, the horizon
@@ -147,6 +150,50 @@ pub(crate) fn unlit(channels: u8, texture: u32) -> f32 {
     f32::from_bits(texture | u32::from(!channels) << 23)
 }
 
+/// Rows of a lamp in the programs (`Lamp` of scene3d_light.hlsli): (place, radius), (colour, 0 = no shadow), its
+/// cone, its mask and its panel, as [`LightUniform`] tells them.
+pub(crate) const LAMP_ROWS: usize = 8;
+
+/// The rows of `l`, whose light has the colour `c` and whose mask the texture `mask` - 1.
+fn lamp_rows(l: &PointLight, c: [f32; 3], mask: u32) -> [[f32; 4]; LAMP_ROWS] {
+    let row = |v: Vec3, w: f32| [v.x, v.y, v.z, w];
+    let mut rows = [[0.0; 4]; LAMP_ROWS];
+    rows[0] = row(l.pos, l.radius);
+    rows[1] = [c[0], c[1], c[2], 0.0];
+    let shape = l.cone.map(|cone| cone.shape());
+    // a profile turns with the cone; without one the lamp hangs, and scale 0 lets all light by
+    let hangs = matches!(l.mask, Some(LightMask::Profile(_)));
+    if let Some(s) = shape.or_else(|| hangs.then(ConeShape::hanging)) {
+        rows[2] = row(s.axis, s.scale);
+        rows[3] = row(s.right, s.offset);
+        rows[4] = row(s.up, 0.0);
+    }
+    let slide = shape.filter(|_| !hangs).map_or(0.0, |s| s.slide_scale());
+    rows[5] = [unlit(l.channels, mask), slide, 0.0, 0.0];
+    if let Some([wide, high]) = l.panel.and_then(|p| p.sides()) {
+        rows[6] = row(wide, 1.0);
+        rows[7] = row(high, 0.0);
+    }
+    rows
+}
+
+/// What a light's mask of `texture` shows at `time`: its texture id + 1.
+fn mask_entry(textures: &Textures, texture: i32, time: f64) -> Option<u32> {
+    let (id, _) = textures.resolve(texture, time);
+    textures.get(id).map(|_| id as u32 + 1)
+}
+
+/// The same of a lamp, 0 = no mask.
+fn lamp_mask(textures: &Textures, l: &PointLight, time: f64) -> u32 {
+    let texture = match (l.mask, l.cone) {
+        (Some(LightMask::Slide(t)), Some(_)) | (Some(LightMask::Profile(t)), _) => Some(t),
+        _ => None,
+    };
+    texture
+        .and_then(|t| mask_entry(textures, t, time))
+        .unwrap_or(0)
+}
+
 /// The table before the first frame.
 pub(crate) const NO_LIGHT: LightUniform = [[0.0; 4]; ROWS];
 
@@ -193,23 +240,11 @@ impl FrameLight {
             }
             for (k, (id, c)) in picked[..count].iter().enumerate() {
                 if let Some(l) = lights.get(*id) {
-                    uniform[HEAD + 2 * k] = [l.pos.x, l.pos.y, l.pos.z, l.radius];
-                    uniform[HEAD + 2 * k + 1] = [c[0], c[1], c[2], 0.0];
-                    // a profile turns with the cone; without one the lamp hangs, and scale 0 lets all light by
-                    let axes = l.cone.map(|cone| cone.shape()).or_else(|| {
-                        matches!(l.mask, Some(LightMask::Profile(_))).then(ConeShape::hanging)
-                    });
-                    if let Some(s) = axes {
-                        let row = |v: Vec3, w: f32| [v.x, v.y, v.z, w];
-                        uniform[CONES + 3 * k] = row(s.axis, s.scale);
-                        uniform[CONES + 3 * k + 1] = row(s.right, s.offset);
-                        uniform[CONES + 3 * k + 2] = row(s.up, 0.0);
-                    }
-                    uniform[EXTRAS + k][0] = unlit(l.channels, 0);
-                    if let Some([wide, high]) = l.panel.and_then(|p| p.sides()) {
-                        uniform[PANELS + 2 * k] = [wide.x, wide.y, wide.z, 1.0];
-                        uniform[PANELS + 2 * k + 1] = [high.x, high.y, high.z, 0.0];
-                    }
+                    let rows = lamp_rows(l, *c, 0);
+                    uniform[HEAD + 2 * k..][..2].copy_from_slice(&rows[..2]);
+                    uniform[CONES + 3 * k..][..3].copy_from_slice(&rows[2..5]);
+                    uniform[EXTRAS + k] = rows[5];
+                    uniform[PANELS + 2 * k..][..2].copy_from_slice(&rows[6..]);
                 }
             }
         }
@@ -296,29 +331,52 @@ impl FrameLight {
     /// Puts the masks of the sun and of the picked point lights before them, as their textures show at
     /// `time`; one without a texture masks nothing.
     pub fn set_masks(&mut self, lights: &Lights, textures: &Textures, time: f64) {
-        let entry = |texture: i32| {
-            let (id, _) = textures.resolve(texture, time);
-            textures.get(id).map(|_| id as u32 + 1)
-        };
         if let Some((sun, mask)) = lights.sun.and_then(|s| Some((s, s.mask?)))
-            && let Some(id) = entry(mask.texture).filter(|_| self.on && mask.size > 0.0)
+            && let Some(id) = mask_entry(textures, mask.texture, time)
+            && self.on
+            && mask.size > 0.0
         {
             let rows = mask.rows(sun.dir.normalized(), time);
             self.uniform[SUN_MASK..EXTRAS].copy_from_slice(&rows);
             self.uniform[7][3] = unlit(sun.channels, id);
         }
-        let extras = self.uniform[EXTRAS..PANELS].iter_mut();
-        for (row, (id, _)) in extras.zip(&self.picked[..self.count]) {
-            let Some(l) = lights.get(*id) else { continue };
-            let (texture, scale) = match (l.mask, l.cone) {
-                (Some(LightMask::Slide(t)), Some(cone)) => (t, cone.shape().slide_scale()),
-                (Some(LightMask::Profile(t)), _) => (t, 0.0),
-                _ => continue,
-            };
-            if let Some(id) = entry(texture) {
-                [row[0], row[1]] = [unlit(l.channels, id), scale];
+        for (k, (id, c)) in self.picked[..self.count].iter().enumerate() {
+            if let Some(l) = lights.get(*id) {
+                self.uniform[EXTRAS + k] = lamp_rows(l, *c, lamp_mask(textures, l, time))[5];
             }
         }
+    }
+
+    /// Lets the surface programs take the lamps beyond the picked ones from the table that `many` fills.
+    pub(crate) fn set_many(
+        &mut self,
+        many: &mut ManyLights,
+        view: &ViewUniform,
+        lights: &Lights,
+        textures: &Textures,
+        time: f64,
+    ) -> bool {
+        let picked = &self.picked[..self.count];
+        // with room among the picked no lamp is left over
+        if self.count < MAX_LIGHTS {
+            return false;
+        }
+        let others = lights
+            .iter()
+            .filter(|(id, _)| picked.iter().all(|p| p.0 != *id));
+        let lamps = others.filter_map(|(_, l)| {
+            let c = frame_color(l, time)?;
+            Some((
+                l.pos,
+                l.radius,
+                lamp_rows(l, c, lamp_mask(textures, l, time)),
+            ))
+        });
+        let Some(rows) = many.build(view, lamps) else {
+            return false;
+        };
+        self.uniform[MANY..].copy_from_slice(&rows);
+        true
     }
 
     /// Lets the surface programs read the textures' surfaces from entry `first` of the texel
@@ -365,7 +423,7 @@ impl FrameLight {
 mod tests {
     use super::*;
     use knorke_math::Srgba8;
-    use knorke_scene3d::light::{Cone, PointLight, Sun};
+    use knorke_scene3d::light::{Cone, Sun};
 
     #[test]
     fn table_holds_ambient_sun_and_flickered_lights() {

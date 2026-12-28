@@ -58,6 +58,9 @@ cbuffer Light : register(b1, space3)
                                // than the slide of its mask (0 = a profile)
     float4 Panels[2 * MAX_LIGHTS]; // per light with a panel: its middle to its right side and w = 1, its middle to its
                                    // upper side (knorke_scene3d::light::Panel::sides)
+    float4 ManyGrid; // the lamps beyond these (many.rs): cells per pixel across and down, layers per doubling of the
+                     // distance, layer at 1
+    uint4 ManyRows;  // rows of ManyRow: the first cell, the first lamp number; how many lamps (0 = none)
 };
 
 // A point light as the table has it.
@@ -79,6 +82,41 @@ Lamp LampAt(uint k)
                   Extras[k], Panels[2u * k], Panels[2u * k + 1u] };
     return lamp;
 }
+
+#ifdef SCENE3D_SUN_SHADOW
+#define SCENE3D_MANY
+struct ManyRow
+{
+    uint4 r;
+};
+#ifdef SCENE3D_MIRROR
+STORAGE_BUFFER(ManyRow, Many, t7, space2);
+#else
+STORAGE_BUFFER(ManyRow, Many, t6, space2);
+#endif
+
+// The lamp whose rows begin at `row`.
+Lamp ManyLamp(uint row)
+{
+    float4 r[8];
+    [unroll] for (uint k = 0u; k < 8u; k++) {
+        r[k] = asfloat(STORAGE_LOAD(ManyRow, Many, row + k).r);
+    }
+    Lamp lamp = { r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7] };
+    return lamp;
+}
+
+// Where the numbers of the lamps stand that reach the cell of a pixel at depth z, and how many there are: many.rs.
+uint2 ManyRun(float2 pixel, float z)
+{
+    static const uint3 kCells = uint3(16u, 9u, 24u);
+    uint2 at = min(uint2(pixel * ManyGrid.xy), kCells.xy - 1u);
+    uint layer = uint(clamp(log2(z) * ManyGrid.z + ManyGrid.w, 0.0, float(kCells.z - 1u)));
+    uint cell = (layer * kCells.y + at.y) * kCells.x + at.x;
+    uint4 two = STORAGE_LOAD(ManyRow, Many, ManyRows.x + (cell >> 1u)).r;
+    return (cell & 1u) != 0u ? two.zw : two.xy;
+}
+#endif
 
 // The sun shadow map (R32F, linear depth along SunDir), read with Load only.
 // A program with samplers of its own says where the maps come after them.
@@ -1246,11 +1284,23 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
         }
 #endif
     }
-    for (uint k = 0u; k < Counts.x; k++) {
+    [loop] for (uint k = 0u; k < Counts.x; k++) {
         if (Reaches(Points[2u * k], pos) && Lit(texture, Extras[k].x)) {
             AddLamp(LampAt(k), k, position, pos, n, v, normal, axis, f0, rough, l, s);
         }
     }
+#ifdef SCENE3D_MANY
+    if (ManyRows.z != 0u) {
+        uint2 run = ManyRun(position.xy, z);
+        [loop] for (uint j = run.x; j < run.x + run.y; j++) {
+            uint row = 8u * STORAGE_LOAD(ManyRow, Many, ManyRows.y + (j >> 2u)).r[j & 3u];
+            Lamp lamp = ManyLamp(row);
+            if (Reaches(lamp.at, pos) && Lit(texture, lamp.extra.x)) {
+                AddLamp(lamp, 0u, position, pos, n, v, normal, axis, f0, rough, l, s);
+            }
+        }
+    }
+#endif
 #ifdef SCENE3D_SMOOTH
     if (Finish == kSkin) {
         // red is full first; cut off by itself it would turn bright skin green

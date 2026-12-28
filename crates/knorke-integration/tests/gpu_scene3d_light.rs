@@ -1,6 +1,6 @@
 //! More and better light of the GPU 3D renderer (docs/3d/unreal/light.md): the sun's shadow in several boxes, masks
 //! before sun and lamps, panels, light
-//! channels.
+//! channels, hundreds of lamps.
 //!
 //! Needs a GPU device and the packs of `cargo xtask shaders`; skips without them (a failure with
 //! `KNORKE_REQUIRE_GPU=1`). `KNORKE_LOOK=1` writes pictures into `target/look`.
@@ -690,7 +690,7 @@ fn lights_reach_only_the_draws_on_their_channels() {
                     });
                 }
                 let picture = stage.shot(&camera, Options3d::default());
-                if strengths == [0.5; 3] {
+                if channels != [255; 3] {
                     stage.look(
                         &format!("channels_{round}_{blend}"),
                         &camera,
@@ -728,6 +728,119 @@ fn lights_reach_only_the_draws_on_their_channels() {
             );
             assert_eq!(wrong, [0; 3]);
             assert!(other > 10_000, "{other}");
+        }
+    });
+}
+
+/// 200 lamps of every kind over a floor and a wall: the picture is the sum of pictures with 16 of them each.
+#[test]
+fn many_lamps_all_leave_their_light() {
+    on_each_backend(|gpu, packs| {
+        for (round, blend) in [
+            (false, BLEND_NONE),
+            (true, BLEND_NONE),
+            (false, BLEND_ALPHA),
+        ] {
+            let mut stage = Stage::new(gpu, &packs);
+            stage.scene.lights.ambient = (Srgba8::WHITE, 0.0);
+            let gloss = Surface {
+                roughness: 0.5,
+                ..Surface::default()
+            };
+            assert!(stage.scene.textures.set_surface(stage.white, Some(gloss)));
+            let half = Texture::from_rgba(1, 1, &[188, 188, 188, 255]).unwrap();
+            let half = stage.scene.textures.add(half);
+            stage.how.blend = blend;
+            stage.quad(
+                [v(-12.0, 0.0, -24.0), v(24.0, 0.0, 0.0), v(0.0, 0.0, 26.0)],
+                round,
+            );
+            stage.quad(
+                [v(-12.0, 0.0, -24.0), v(24.0, 0.0, 0.0), v(0.0, 8.0, 0.0)],
+                round,
+            );
+            let lamps: Vec<_> = (0..200)
+                .map(|k| {
+                    let (x, z) = ((k % 20) as f32 * 1.2 - 11.4, (k / 20) as f32 * -2.4 - 1.0);
+                    let dir = v(0.3, -1.0, 0.2);
+                    let cone = Cone {
+                        dir,
+                        inner: 25.0,
+                        outer: 40.0,
+                    };
+                    let panel = Panel {
+                        facing: dir,
+                        half_width: 0.4,
+                        half_height: 0.2,
+                    };
+                    PointLight {
+                        pos: v(x, 0.5 + 0.1 * (k % 7) as f32, z),
+                        color: [
+                            Srgba8::rgb(255, 60, 30),
+                            Srgba8::rgb(40, 255, 60),
+                            Srgba8::rgb(60, 80, 255),
+                        ][k % 3],
+                        strength: 0.3,
+                        radius: 2.0,
+                        cone: (k % 4 == 1).then_some(cone),
+                        panel: (k % 5 == 2).then_some(panel),
+                        mask: (k % 7 == 3).then_some(LightMask::Profile(half)),
+                        channels: if k % 11 == 5 { 2 } else { 255 },
+                        ..PointLight::default()
+                    }
+                })
+                .collect();
+            let camera = Camera {
+                position: v(0.0, 5.0, 4.0),
+                pitch: -0.45,
+                ..Camera::default()
+            };
+            let many = Options3d {
+                many_lights: true,
+                ..Options3d::default()
+            };
+            let mut shine = |lamps: &[PointLight], o: Options3d| {
+                let ids: Vec<u32> = lamps
+                    .iter()
+                    .map(|l| stage.scene.lights.create(*l))
+                    .collect();
+                let picture = stage.shot(&camera, o);
+                if lamps.len() == 200 && o.many_lights {
+                    stage.look(&format!("many_{round}_{blend}"), &camera, o);
+                }
+                ids.into_iter()
+                    .for_each(|id| assert!(stage.scene.lights.destroy(id)));
+                picture
+            };
+            let picture = shine(&lamps, many);
+            let few = shine(&lamps, Options3d::default());
+            let mut sum = vec![[0.0f32; 3]; W * H];
+            for some in lamps.chunks(16) {
+                let part = shine(some, Options3d::default());
+                assert!(part == shine(some, many), "16 lamps are as without");
+                for (k, sum) in sum.iter_mut().enumerate() {
+                    for (c, sum) in sum.iter_mut().enumerate() {
+                        *sum += value(&part, k, c);
+                    }
+                }
+            }
+            let (mut worst, mut lit, mut more) = (0.0f32, 0, 0);
+            for (k, sum) in sum.iter().enumerate() {
+                for (c, &sum) in sum.iter().enumerate() {
+                    if sum < 0.98 {
+                        worst = worst.max((value(&picture, k, c) - sum).abs());
+                    }
+                    lit += usize::from(sum > 0.02);
+                    more += usize::from(sum > value(&few, k, c) + 0.02);
+                }
+            }
+            println!(
+                "round {round} blend {blend}: {worst} at most, {lit} lit, {more} of them only with all"
+            );
+            assert!(
+                worst < 0.002 && lit > 50_000 && more * 2 > lit,
+                "{worst} {lit} {more}"
+            );
         }
     });
 }
