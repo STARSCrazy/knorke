@@ -15,12 +15,6 @@ SamplerState TilesPoint : register(s3, space2);
 
 static const int kMost = 24;
 
-// The way of what stands in the world at pixel `at` with depth d (0 = the sky).
-float2 Stands(float2 at, float d)
-{
-    return Way(at, Then(float4((at.x - Lens.x) / Lens.z, (Lens.y - at.y) / Lens.z, 1.0, d / Lens.w)));
-}
-
 // The picture at `at`, in pixel q of depth dq.
 float3 Colour(float2 at, int3 q, float dq, int2 last)
 {

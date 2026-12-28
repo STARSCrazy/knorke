@@ -65,6 +65,7 @@ mod stains;
 #[cfg(feature = "virtual-geometry")]
 pub(crate) mod stream;
 mod swarm;
+mod temporal;
 mod upscale;
 mod warm;
 
@@ -235,8 +236,12 @@ const BEND: ProgramIndex = 84;
 const WAYS: ProgramIndex = 86;
 const WAY_TILES: ProgramIndex = 87;
 const MOTION_OWN: ProgramIndex = 88;
+/// Many frames to one picture: the samples gathered, the ways as large as the full picture, and the picture sharpened.
+const TEMPORAL: ProgramIndex = 89;
+const TEMPORAL_WAYS: ProgramIndex = 90;
+const SHARPEN: ProgramIndex = 91;
 /// Programs in all.
-const COUNT: usize = 89;
+const COUNT: usize = 92;
 /// `program + RICH`: a program again that also knows what is rare ([`rich`]): panels, masks, the lamps beyond the first
 /// 16, textures with extras (`pool.rs`) and rooms. Only frames with one of them pay for that.
 const RICH: ProgramIndex = COUNT;
@@ -522,6 +527,12 @@ const PROGRAMS: [ProgramDesc; 2 * COUNT] = {
     all[WAYS] = ProgramDesc::new("scene3d_ways.vert", "scene3d_ways.frag", Blend::Opaque);
     all[WAY_TILES] = ProgramDesc::new(full, "scene3d_way_tiles.frag", Blend::Opaque);
     all[MOTION_OWN] = ProgramDesc::new(full, "scene3d_motion_own.frag", Blend::Opaque);
+    all[TEMPORAL] = ProgramDesc {
+        second: temporal::DEEP_TARGET,
+        ..ProgramDesc::new(full, "scene3d_temporal.frag", Blend::Opaque)
+    };
+    all[TEMPORAL_WAYS] = ProgramDesc::new(full, "scene3d_temporal_ways.frag", Blend::Opaque);
+    all[SHARPEN] = ProgramDesc::new(full, "scene3d_sharpen.frag", Blend::Opaque);
     let mut cull = 0;
     while cull < 2 {
         // only its nearest face, which shows what is behind the whole of it
@@ -721,6 +732,20 @@ pub struct Options3d {
     /// trace of their finest detail. Not with a palette (`quantize`), and the lines of `outlines`
     /// stay hard too.
     pub smooth_edges: bool,
+    /// Gathers the picture from many frames (Unreal: Temporal Super Resolution): smooth edges, calm
+    /// textures, and thin things that do not flicker. The scene is drawn at this share of the
+    /// target's width and height, 0.5 to 1, each frame shifted by a part of a pixel; the picture
+    /// has the target's full size and nearly its detail after some ten frames at 1, forty at 0.5.
+    /// The share may change from frame to frame, [`DynamicResolution`](crate::DynamicResolution)
+    /// picks one. In place of `smooth_edges`; not with a palette (`quantize`) or `outlines`, which are about hard
+    /// pixels.
+    ///
+    /// The picture needs frames to follow each other: draw one per frame shown, with the
+    /// scene's own view. What the camera's motion moves and a [`MeshDraw`] with new vertices or pose
+    /// is found again in the last picture. Crowds, swarms, hairs, sprites, particles and
+    /// see-through things are not: while they move they are as coarse as the share says and may
+    /// leave a faint trail of a few pixels. `None` = every frame for itself.
+    pub temporal: Option<f32>,
     /// With `lighting`: smooth surfaces mirror what the last frame showed around them, so things
     /// that move too, in place of the probe's picture of the place. What was not in that picture
     /// comes from the probe as before; transparent draws and mist are never mirrored.
@@ -772,6 +797,7 @@ impl Default for Options3d {
             flare: None,
             motion_blur: 0.0,
             smooth_edges: false,
+            temporal: None,
             reflections: false,
             inspect: None,
             environment: None,
@@ -827,6 +853,7 @@ impl Options3d {
             flare: None,
             motion_blur: 0.0,
             smooth_edges: false,
+            temporal: None,
             reflections: false,
             inspect: None,
             ..self
@@ -1377,7 +1404,10 @@ pub struct Renderer3d<'d> {
     /// The view of `freeze_selection`.
     #[cfg(feature = "virtual-geometry")]
     frozen: Option<View>,
+    /// The view the scene is drawn with, and the host's for the whole target; they differ with
+    /// `Options3d::temporal`.
     view: ViewUniform,
+    shown: ViewUniform,
     /// Clear colour of the target: the background, tinted and graded.
     clear: [f32; 4],
     /// Fragment uniform of the surface programs: texture LOD on, bias, dither, per face.
@@ -1508,6 +1538,8 @@ pub struct Renderer3d<'d> {
     /// The host's own passes ([`Renderer3d::add_effect`]).
     effects: Vec<effect::Effect<'d>>,
     motion: motion::Motion<'d>,
+    /// While `Options3d::temporal` is on.
+    temporal: Option<temporal::Temporal<'d>>,
     /// The lens, while it is one of them.
     lens: LensUniform,
     meter: Option<Texture<'d>>,
@@ -1593,6 +1625,7 @@ impl<'d> Renderer3d<'d> {
             #[cfg(feature = "virtual-geometry")]
             frozen: None,
             view: [[0.0; 4]; 6],
+            shown: [[0.0; 4]; 6],
             clear: [0.0; 4],
             lod: [0.0; 4],
             light: NO_LIGHT,
@@ -1671,6 +1704,7 @@ impl<'d> Renderer3d<'d> {
             lut_pending: false,
             effects: Vec::new(),
             motion: motion::Motion::default(),
+            temporal: None,
             lens: [[0.0; 4]; 5],
             meter: None,
             near_map: None,
@@ -1756,19 +1790,23 @@ impl<'d> Renderer3d<'d> {
         } else {
             frame
         };
-        let (w, h, format) = (target.width(), target.height(), target.format());
-        if w == 0 || h == 0 {
+        let (full, format) = ((target.width(), target.height()), target.format());
+        if full.0 == 0 || full.1 == 0 {
             return Err(Diagnostic::error(
                 RENDER3D_INVALID_TARGET,
                 "the target has no size",
             ));
         }
+        self.shown = view_uniform(&frame.view, full.0, full.1);
+        let (view, (w, h)) = self.plan_temporal(frame, full)?;
+        let frame = &Frame3d { view, ..*frame };
         let o = &frame.options;
         self.view = view_uniform(&frame.view, w, h);
         self.prepare_bend(frame, w, h)?;
         self.plan_relight(frame)?;
         self.prepare_look(frame, (w, h), format)?;
-        self.prepare_after(frame, w, h)?;
+        self.prepare_after(frame, full)?;
+        self.prepare_temporal()?;
         self.ensure_depth(
             w,
             h,
@@ -1778,7 +1816,7 @@ impl<'d> Renderer3d<'d> {
                 || o.mist.is_some()
                 || !frame.scene.fogs.is_empty()
                 || o.over_water()
-                || !self.after.is_empty()
+                || self.reads_depth_after()
                 || !frame.scene.stains.is_empty()
                 || self.flies(frame),
         )?;
@@ -1814,7 +1852,7 @@ impl<'d> Renderer3d<'d> {
         let flag = |b: bool| if b { 1.0 } else { 0.0 };
         self.lod = [
             flag(o.texture_lod),
-            o.lod_bias,
+            o.lod_bias + self.finer(),
             flag(o.lod_dither),
             flag(o.face_lod),
         ];
@@ -1853,7 +1891,7 @@ impl<'d> Renderer3d<'d> {
             frame.view.near,
             legacy_sun,
         );
-        self.look[6][2] = f32::from_bits(u32::from(o.soft_cutouts));
+        self.look[6][2] = f32::from_bits(u32::from(o.soft_cutouts) | self.dither_turn() << 1);
         self.look[6][3] = f32::from_bits(o.inspect.map_or(0, |i| i as u32 + 1));
         self.prepare_clouds(frame, w, h)?;
         let bg = frame.options.background.to_linear();
@@ -2167,7 +2205,7 @@ impl<'d> Renderer3d<'d> {
                             None => self.write_mesh(handle, mesh)?,
                         }
                     }
-                    if o.motion_blur > 0.0 {
+                    if self.follows() {
                         self.follow(handle);
                     }
                     // a virtual mesh picks its parts on the GPU
@@ -2553,14 +2591,14 @@ impl<'d> Renderer3d<'d> {
                 _ => true,
             });
         }
-        if o.motion_blur > 0.0 {
-            self.prepare_ways(w, h)?;
+        if self.follows() {
+            self.prepare_ways(full, (w, h))?;
         }
         if o.lighting {
             self.stats.lights = light.picked().len() as u32;
         }
         self.count_draws();
-        self.target = Some((format, w, h));
+        self.target = Some((format, full.0, full.1));
         Ok(())
     }
 
@@ -3492,7 +3530,11 @@ impl<'d> Renderer3d<'d> {
             Some(_) => map_ref(&self.picture, "the picture")?,
             None => target,
         };
-        let picture = self.scene_target(finished)?;
+        let shown = self.scene_target(finished)?;
+        let picture = match self.gathers() {
+            Some(t) => t.picture()?,
+            None => shown,
+        };
         // any texture does where the opaque programs write no second target
         let surface = if self.surfaces {
             map_ref(&self.surface, "the surface target")?
@@ -3869,7 +3911,7 @@ impl<'d> Renderer3d<'d> {
                         cmd,
                         &p.select,
                         None,
-                        Some((p.levels.buffer(), [w as f32, h as f32])),
+                        Some((p.levels.buffer(), [self.view[5][0], self.view[5][1]])),
                         camera,
                     )?;
             }
@@ -3901,7 +3943,7 @@ impl<'d> Renderer3d<'d> {
                     clear: (start == 0).then_some(0.0),
                     store: split < self.draws.len()
                         || after
-                        || !self.after.is_empty()
+                        || self.reads_depth_after()
                         || !self.hair_draws.is_empty(),
                 },
             )?;
@@ -3976,13 +4018,14 @@ impl<'d> Renderer3d<'d> {
                 DepthTarget {
                     texture: depth.texture_ref(),
                     clear: None,
-                    store: !self.after.is_empty(),
+                    store: self.reads_depth_after(),
                 },
             )?;
             for d in &self.draws[draws] {
                 draw(&mut pass, d)?;
             }
         }
+        self.record_temporal(cmd, shown)?;
         self.record_after(cmd, finished)?;
         if let Some(pixel) = &self.pixel {
             let surface = map_ref(&self.surface, "the surface target")?;

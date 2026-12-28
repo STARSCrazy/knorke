@@ -21,6 +21,38 @@ pub fn view_uniform(view: &View, width: u32, height: u32) -> ViewUniform {
     ]
 }
 
+/// `view` with its picture moved right by `x` pixels and down by `y`.
+#[cfg(feature = "gpu")]
+pub(crate) fn shifted(view: &View, x: f32, y: f32) -> View {
+    View {
+        cx: view.cx + x,
+        cy: view.cy + y,
+        tan_l: view.tan_l + x / view.focal,
+        tan_r: view.tan_r - x / view.focal,
+        tan_t: view.tan_t + y / view.focal,
+        tan_b: view.tan_b - y / view.focal,
+        ..*view
+    }
+}
+
+/// `view` for a picture of `share` times the size.
+#[cfg(feature = "gpu")]
+pub(crate) fn shrunk(view: &View, share: f32) -> View {
+    let focal = view.focal * share;
+    // one pixel of margin as in `View::new`, another for the part of a pixel the picture is wider
+    let wide = 2.0 / focal;
+    View {
+        focal,
+        cx: view.cx * share,
+        cy: view.cy * share,
+        tan_l: view.tan_l + wide,
+        tan_r: view.tan_r + wide,
+        tan_t: view.tan_t + wide,
+        tan_b: view.tan_b + wide,
+        ..*view
+    }
+}
+
 /// [`View::stand`] of the view of `u`.
 pub(crate) fn stand(u: &ViewUniform) -> Vec3 {
     let at = |k: usize| u[0][k] + u[3][3] * u[3][k];

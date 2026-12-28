@@ -131,6 +131,7 @@ impl Renderer3d<'_> {
         self.mirror.iter().for_each(|m| m.memory(&mut held));
         self.stains.iter().for_each(|m| m.memory(&mut held));
         self.motion.memory(&mut held);
+        self.temporal.iter().for_each(|m| m.memory(&mut held));
         held.0
             .sort_by(|a, b| b.bytes.cmp(&a.bytes).then(a.name.cmp(b.name)));
         held.0

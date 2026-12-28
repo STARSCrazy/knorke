@@ -14,9 +14,15 @@ cbuffer Look : register(SCENE3D_LOOK, space3)
     float4 Sky;       // zenith linear rgb; w: sine of the gradient height, 0 = no gradient
     float4 SkyTint;   // linear rgb
     float4 Luma;      // LUMA_709
-    uint4 LookOn;     // x: grade on, y: sky tint on (lighting), z: soft cutouts, w: the view in place of the picture (kInspect*)
+    uint4 LookOn;     // x: grade on, y: sky tint on (lighting), z: soft cutouts, + 2 x and 8 x how far the dither is turned, w: the view in place of the picture (kInspect*)
     float4 LegacySun; // the CPU's sun_dir (normalized, the way the light travels); w: sun_strength, 0 = off (C6)
 };
+
+// How far this frame turns the dither (`DitherShift` of scene3d.hlsli).
+uint2 DitherTurn()
+{
+    return uint2(LookOn.z >> 1u, LookOn.z >> 3u) & 3u;
+}
 
 // The view depth of a fragment: depth is near / z (reverse-Z).
 float ViewDepth(float4 position)

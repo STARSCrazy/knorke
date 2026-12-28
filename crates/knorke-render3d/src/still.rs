@@ -31,6 +31,7 @@ use knorke_scene3d::view::View;
 use knorke_types::Diagnostic;
 
 use crate::renderer::not_prepared;
+use crate::view::shifted;
 
 /// How the samples of a picture differ. The first is the frame itself.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -70,14 +71,18 @@ fn spread(mut k: u32, base: u32) -> f32 {
     v
 }
 
+/// Part of a pixel by which picture `k` of many is shifted: around the middle, the first on it.
+pub(crate) fn shift(k: u32) -> [f32; 2] {
+    [2, 3].map(|base| {
+        let v = spread(k, base);
+        if v < 0.5 { v } else { v - 1.0 }
+    })
+}
+
 impl Still {
     /// The view of sample `k`: `view` shifted by a part of a pixel and seen from another point of the lens.
     pub fn view(&self, k: u32, view: &View) -> View {
-        // around the middle of the pixel, the first on it
-        let shift = [2, 3].map(|base| {
-            let v = spread(k, base);
-            if v < 0.5 { v } else { v - 1.0 }
-        });
+        let shift = shift(k);
         // a sunflower's seeds fill a disc evenly
         let r = self.aperture * (k as f32 / self.samples.max(1) as f32).sqrt();
         let (sin, cos) = (k as f32 * 2.399_963).sin_cos();
@@ -87,13 +92,7 @@ impl Still {
         let (x, y) = (shift[0] + lens.x * hold, shift[1] - lens.y * hold);
         View {
             eye: view.eye + view.right * lens.x + view.up * lens.y,
-            cx: view.cx + x,
-            cy: view.cy + y,
-            tan_l: view.tan_l + x / view.focal,
-            tan_r: view.tan_r - x / view.focal,
-            tan_t: view.tan_t + y / view.focal,
-            tan_b: view.tan_b - y / view.focal,
-            ..*view
+            ..shifted(view, x, y)
         }
     }
 

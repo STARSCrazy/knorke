@@ -1,4 +1,4 @@
-//! The blur of what moves ([`Options3d::motion_blur`]). `scene3d_motion.frag` finds from a pixel's
+//! The way everything goes from frame to frame, and the blur of what moves ([`Options3d::motion_blur`]). `scene3d_motion.frag` finds from a pixel's
 //! depth where it stood in the last frame's view, and takes the mean along a part of that way.
 //!
 //! What moved by itself has its vertices of the last frame kept beside the new ones. Only frames
@@ -24,11 +24,13 @@ pub(super) struct Motion<'d> {
     /// View and time of that frame.
     last: Option<(ViewUniform, f64)>,
     uniform: MotionUniform,
+    /// Whether anything asks how a mesh moved: a blur or `temporal.rs`.
+    open: bool,
     /// Counts the frames that ask, and whether the newest was recorded.
     frame: u64,
     seen: bool,
     /// Something the frame draws moved by itself.
-    own: bool,
+    pub(super) own: bool,
     /// The ways of what moves by itself, the longest per [`WAY_BLOCK`] and per tile.
     maps: [Option<Texture<'d>>; 3],
 }
@@ -51,6 +53,11 @@ impl Kept<'_> {
 }
 
 impl Motion<'_> {
+    /// The view of the last frame that asked, if it was recorded.
+    pub(super) fn last_view(&self) -> Option<&ViewUniform> {
+        self.last.as_ref().filter(|_| self.seen).map(|(v, _)| v)
+    }
+
     pub(super) fn recorded(&mut self) {
         self.seen = true;
     }
@@ -66,15 +73,25 @@ impl Motion<'_> {
 }
 
 impl<'d> Renderer3d<'d> {
+    /// Whether the frame needs to know what moved.
+    pub(super) fn follows(&self) -> bool {
+        self.after.contains(&after::After::Motion) || self.gathers().is_some()
+    }
+
     /// The motion since the last frame that asked for it.
     pub(super) fn prepare_motion(&mut self, share: f32, time: f64) {
         let m = &mut self.motion;
-        let last = m.last.replace((self.view, time));
+        let last = m.last.replace((self.shown, time)).filter(|_| m.seen);
         // a shutter that is not open copies the picture
         m.uniform = last
-            .filter(|(_, then)| m.seen && (0.0..=PAUSE).contains(&(time - then)))
-            .and_then(|(last, _)| motion_uniform(&last, &self.view, share))
+            .filter(|(_, then)| (0.0..=PAUSE).contains(&(time - then)))
+            .and_then(|(last, _)| motion_uniform(&last, &self.shown, share))
             .unwrap_or_default();
+        m.open = m.uniform[4][3] > 0.0;
+        if let Some(t) = self.temporal.as_mut().filter(|t| t.on) {
+            m.open |= t.uniform[4][3] > 0.0;
+            m.uniform[6] = t.uniform[6];
+        }
         m.frame += 1;
         m.seen = false;
     }
@@ -115,7 +132,7 @@ impl<'d> Renderer3d<'d> {
         if shown.is_some_and(|(_, frame)| frame == now) {
             return;
         }
-        let open = self.motion.uniform[4][3] > 0.0;
+        let open = self.motion.open;
         let other = |(was, frame)| frame + 1 == now && was != m.revision;
         let as_many = |last: &skin::Vertices<'_>| last.bytes() == m.buffer.bytes();
         m.kept.moved =
@@ -134,13 +151,23 @@ impl<'d> Renderer3d<'d> {
     }
 
     /// The maps of the ways, once the frame's draws are known.
-    pub(super) fn prepare_ways(&mut self, w: u32, h: u32) -> Result<(), Diagnostic> {
+    pub(super) fn prepare_ways(
+        &mut self,
+        full: (u32, u32),
+        drawn: (u32, u32),
+    ) -> Result<(), Diagnostic> {
         let own = self.moving().next().is_some();
         self.motion.own = own;
         if !own {
             return Ok(());
         }
-        let mut size = (w, h);
+        if let Some(t) = self.temporal.as_mut().filter(|t| t.on) {
+            t.prepare_ways(self.gpu, drawn)?;
+        }
+        if self.motion.uniform[4][3] == 0.0 {
+            return Ok(());
+        }
+        let mut size = full;
         let blocks = [1, WAY_BLOCK, self.way_blocks()];
         for (map, block) in self.motion.maps.iter_mut().zip(blocks) {
             size = (size.0.div_ceil(block), size.1.div_ceil(block));
@@ -163,8 +190,8 @@ impl<'d> Renderer3d<'d> {
         into: TextureRef<'_>,
     ) -> Result<(), Diagnostic> {
         let uniforms: &[&[u8]] = &[bytemuck::cast_slice(&self.motion.uniform)];
-        let [picture, depth] = [self.linear(picture), self.depth_read()?];
-        if !self.motion.own {
+        let [picture, depth] = [self.linear(picture), self.shown_depth()?];
+        if !self.motion.own || self.motion.uniform[4][3] == 0.0 {
             let fragment = StageBindings {
                 samplers: &[picture, depth],
                 uniforms,
@@ -174,7 +201,17 @@ impl<'d> Renderer3d<'d> {
         }
         let map = |k: usize| map_ref(&self.motion.maps[k], "the ways");
         let [ways, blocks, tiles] = [map(0)?, map(1)?, map(2)?];
-        self.record_ways(cmd, ways)?;
+        match self.gathers() {
+            Some(t) => {
+                let fragment = StageBindings {
+                    samplers: &[self.nearest(t.ways()?)],
+                    uniforms,
+                    ..Default::default()
+                };
+                self.cover(cmd, TEMPORAL_WAYS, ways, Load::DontCare, fragment)?;
+            }
+            None => self.record_ways(cmd, ways, &self.motion.uniform)?,
+        }
         for (from, to, block) in [
             (ways, blocks, WAY_BLOCK),
             (blocks, tiles, self.way_blocks()),
@@ -195,13 +232,15 @@ impl<'d> Renderer3d<'d> {
         self.cover(cmd, MOTION_OWN, into, Load::DontCare, fragment)
     }
 
-    fn record_ways(
+    /// The ways by `uniform` of what moved by itself, drawn as the scene.
+    pub(super) fn record_ways(
         &self,
         cmd: &mut CommandBuffer<'d>,
         ways: TextureRef<'_>,
+        uniform: &MotionUniform,
     ) -> Result<(), Diagnostic> {
         let pipeline = self.pipeline(WAYS, WAYS_FORMAT)?;
-        let motion: &[u8] = bytemuck::cast_slice(&self.motion.uniform);
+        let motion: &[u8] = bytemuck::cast_slice(uniform);
         let clear = Load::Clear([NOBODY, 0.0, 0.0, 0.0]);
         let mut pass = cmd.render_pass(&[ColorTarget::new(ways, clear)])?;
         for (m, vertices) in self.moving() {

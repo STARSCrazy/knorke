@@ -23,14 +23,15 @@ impl<'d> Renderer3d<'d> {
     pub(super) fn prepare_after(
         &mut self,
         frame: &Frame3d<'_>,
-        w: u32,
-        h: u32,
+        (w, h): (u32, u32),
     ) -> Result<(), Diagnostic> {
         let o = &frame.options;
         self.after.clear();
         if o.motion_blur > 0.0 {
-            self.prepare_motion(o.motion_blur, frame.time);
             self.after.push(After::Motion);
+        }
+        if self.follows() {
+            self.prepare_motion(o.motion_blur, frame.time);
         } else if o.inspect.is_none() && !self.probing {
             self.forget_motion();
         }
@@ -99,6 +100,11 @@ impl<'d> Renderer3d<'d> {
             return Ok(finished);
         }
         map_ref(&self.between[0], "the picture")
+    }
+
+    /// Whether something reads the frame's depth once all is drawn.
+    pub(super) fn reads_depth_after(&self) -> bool {
+        !self.after.is_empty() || self.gathers().is_some()
     }
 
     /// Records the chain; the finished picture goes into `finished`.

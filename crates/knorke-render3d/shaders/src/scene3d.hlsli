@@ -40,6 +40,16 @@ struct SurfaceOut
 // palette dither, indexed [y & 3][x & 3].
 static const uint kBayer4[4][4] = { { 0u, 8u, 2u, 10u }, { 12u, 4u, 14u, 6u }, { 3u, 11u, 1u, 9u }, { 15u, 7u, 13u, 5u } };
 
+// By how much the pattern is moved: frames that gather to one picture (`Options3d::temporal`) go through all thresholds.
+static uint2 DitherShift = uint2(0u, 0u);
+
+// The threshold of a pixel, 0..15.
+uint Bayer(float2 pixel)
+{
+    uint2 p = (uint2(pixel) + DitherShift) & 3u;
+    return kBayer4[p.y][p.x];
+}
+
 // Rounds half away from zero, exactly as Rust's f32::round (HLSL's round leaves halves to the implementation).
 float RoundAway(float x)
 {
