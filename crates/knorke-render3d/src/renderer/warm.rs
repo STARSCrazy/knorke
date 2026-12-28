@@ -75,7 +75,7 @@ impl<'d> Renderer3d<'d> {
     }
 
     /// What a frame builds only once its scene holds a crowd, a mixed texture, a swarm, a ribbon, a bank
-    /// of fog, glass that bends or something for [`RICH`].
+    /// of fog, glass that bends or something for [`RICH`] or [`PHOTOS`].
     fn prepare_rare(&mut self) -> Result<(), Diagnostic> {
         let (crowd, layered) = if self.surfaces {
             (CROWD + CROWD_NORMALS, LAYERED + LAYERED_NORMALS)
@@ -102,6 +102,8 @@ impl<'d> Renderer3d<'d> {
             .chain([others[1]]);
         let more = more.filter(|&(p, _)| rich(PROGRAMS[p].fragment).is_some());
         let more = more.map(|(p, format)| (RICH + p, format));
+        let photos = more.clone().filter(|_| self.photos.is_some());
+        let more = more.chain(photos.map(|(p, format)| (PHOTOS - RICH + p, format)));
         for (program, format) in scenic.chain(others).chain(more) {
             self.pipelines.get(&mut self.shaders, program, format)?;
         }

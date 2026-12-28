@@ -39,10 +39,11 @@ use core::ptr::NonNull;
 use knorke_types::{Diagnostic, DiagnosticCode};
 use sdl3_sys::gpu::{
     SDL_CalculateGPUTextureFormatSize, SDL_CreateGPUTexture, SDL_CreateGPUTransferBuffer,
-    SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET,
-    SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, SDL_GPUBuffer, SDL_GPUBufferUsageFlags, SDL_GPUDevice,
-    SDL_GPUSampler, SDL_GPUTexture, SDL_GPUTextureCreateInfo, SDL_GPUTextureFormat,
-    SDL_GPUTextureSupportsFormat, SDL_GPUTextureUsageFlags, SDL_GPUTransferBuffer,
+    SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTURETYPE_2D_ARRAY,
+    SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET, SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, SDL_GPUBuffer,
+    SDL_GPUBufferUsageFlags, SDL_GPUDevice, SDL_GPUSampler, SDL_GPUTexture,
+    SDL_GPUTextureCreateInfo, SDL_GPUTextureFormat, SDL_GPUTextureSupportsFormat,
+    SDL_GPUTextureType, SDL_GPUTextureUsageFlags, SDL_GPUTransferBuffer,
     SDL_GPUTransferBufferCreateInfo, SDL_MapGPUTransferBuffer, SDL_UnmapGPUTransferBuffer,
 };
 
@@ -58,7 +59,7 @@ pub const DOWNLOAD_FAILED: DiagnosticCode = DiagnosticCode::new("knorke.gpu.down
 pub const TEXTURE_UNSUPPORTED: DiagnosticCode =
     DiagnosticCode::new("knorke.gpu.texture.unsupported_format");
 
-/// Size, format and usage of a 2D texture with one layer and one mip level.
+/// Size, format and usage of a 2D texture, with one level and no layers unless it is an [`array`](Self::array).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TextureDesc {
     /// Width in texels.
@@ -69,6 +70,10 @@ pub struct TextureDesc {
     pub format: SDL_GPUTextureFormat,
     /// Usage flags the texture was created with.
     pub usage: SDL_GPUTextureUsageFlags,
+    /// Layers of a 2D array (`Texture2DArray`), 0 = a plain 2D texture.
+    pub layers: u32,
+    /// Mip levels, each half as wide and high as the one before.
+    pub levels: u32,
 }
 
 impl TextureDesc {
@@ -84,15 +89,53 @@ impl TextureDesc {
             height,
             format,
             usage,
+            layers: 0,
+            levels: 1,
         }
+    }
+
+    /// The same as an array of `layers` layers with `levels` levels each.
+    #[must_use]
+    pub const fn array(mut self, layers: u32, levels: u32) -> Self {
+        self.layers = layers;
+        self.levels = levels;
+        self
+    }
+
+    /// Width and height of level `level`.
+    pub fn level_size(&self, level: u32) -> [u32; 2] {
+        [self.width, self.height].map(|n| n.checked_shr(level).unwrap_or(0).max(1))
     }
 
     /// Bytes of the whole texture in its format (tightly packed).
     pub fn bytes(&self) -> u64 {
-        // SAFETY: pure computation on plain values.
-        u64::from(unsafe {
-            SDL_CalculateGPUTextureFormatSize(self.format, self.width, self.height, 1)
-        })
+        let level = |k| {
+            let [w, h] = self.level_size(k);
+            // SAFETY: pure computation on plain values.
+            u64::from(unsafe { SDL_CalculateGPUTextureFormatSize(self.format, w, h, 1) })
+        };
+        u64::from(self.layers.max(1)) * (0..self.levels).map(level).sum::<u64>()
+    }
+
+    /// Whether the device can make such a texture: not every one knows every compressed or depth format.
+    pub fn is_supported(&self, gpu: Gpu<'_>) -> bool {
+        // SAFETY: the device is live for the borrow; the call only queries.
+        unsafe {
+            SDL_GPUTextureSupportsFormat(
+                gpu.device().as_ptr(),
+                self.format,
+                self.kind(),
+                self.usage,
+            )
+        }
+    }
+
+    fn kind(&self) -> SDL_GPUTextureType {
+        if self.layers == 0 {
+            SDL_GPU_TEXTURETYPE_2D
+        } else {
+            SDL_GPU_TEXTURETYPE_2D_ARRAY
+        }
     }
 }
 
@@ -119,8 +162,8 @@ impl<'a> TextureRef<'a> {
     ///
     /// # Safety
     ///
-    /// `raw` must be a live texture of `device`, created with exactly `desc` (2D, one layer,
-    /// one level), and stay alive for `'a`.
+    /// `raw` must be a live texture of `device`, created with exactly `desc`, and stay alive for
+    /// `'a`.
     pub unsafe fn from_raw(
         device: &Device,
         raw: NonNull<SDL_GPUTexture>,
@@ -236,7 +279,7 @@ impl<'a> BufferRef<'a> {
     }
 }
 
-/// An owned 2D texture (one layer, one level), e.g. a host's scene layer or output target.
+/// An owned 2D texture or array, e.g. a host's scene layer or output target.
 #[derive(Debug)]
 pub struct Texture<'d> {
     handle: GpuHandle<'d, SDL_GPUTexture>,
@@ -253,16 +296,8 @@ impl<'d> Texture<'d> {
         format: SDL_GPUTextureFormat,
     ) -> Result<Self, Diagnostic> {
         let usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
-        // SAFETY: the device is live for 'd; the call only queries.
-        let ok = unsafe {
-            SDL_GPUTextureSupportsFormat(
-                gpu.device().as_ptr(),
-                format,
-                SDL_GPU_TEXTURETYPE_2D,
-                usage,
-            )
-        };
-        if !ok {
+        let desc = TextureDesc::new(width, height, format, usage);
+        if !desc.is_supported(gpu) {
             return Err(Diagnostic::error(
                 TEXTURE_UNSUPPORTED,
                 format!(
@@ -271,7 +306,7 @@ impl<'d> Texture<'d> {
                 ),
             ));
         }
-        Self::new(gpu, TextureDesc::new(width, height, format, usage))
+        Self::new(gpu, desc)
     }
 
     /// Creates a texture; fails with [`TEXTURE_CREATE_FAILED`] on zero size or SDL failure.
@@ -286,13 +321,13 @@ impl<'d> Texture<'d> {
             ));
         }
         let info = SDL_GPUTextureCreateInfo {
-            r#type: SDL_GPU_TEXTURETYPE_2D,
+            r#type: desc.kind(),
             format: desc.format,
             usage: desc.usage,
             width: desc.width,
             height: desc.height,
-            layer_count_or_depth: 1,
-            num_levels: 1,
+            layer_count_or_depth: desc.layers.max(1),
+            num_levels: desc.levels,
             ..Default::default()
         };
         // SAFETY: the device is live for 'd; `info` is fully initialised.

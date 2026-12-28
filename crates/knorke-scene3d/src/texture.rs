@@ -1,5 +1,16 @@
 //! Textures: RGBA texels, nearest sampling with wrap-around. Palette images are expanded at load time.
 
+/// What a photo ([`Texture::as_photo`]) holds, which says how it is kept and read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Photo {
+    /// Colours as pictures hold them (sRGB), with alpha: what a texture shows and what glows.
+    Color = 0,
+    /// A normal map; only red and green count, blue follows from them.
+    Normal = 1,
+    /// Numbers, as they are, in all four channels: a normal map with a height in its alpha, roughness.
+    Data = 2,
+}
+
 #[derive(Clone, Debug)]
 /// A texture with its far levels and optional contour mask.
 pub struct Texture {
@@ -30,6 +41,8 @@ pub struct Texture {
     pub coverage: Option<Box<Coverage>>,
     /// A photo or painting, not pixel art ([`smoothed`](Self::smoothed)).
     pub smooth: bool,
+    /// Kept as a hardware texture where the renderer has room for some ([`as_photo`](Self::as_photo)).
+    pub photo: Option<Photo>,
     /// The texels are light of any brightness as Radiance pictures hold it, red, green and blue
     /// with a common exponent, linear ([`read_hdr`](crate::read_hdr)): for a sky, not a surface.
     pub radiance: bool,
@@ -248,17 +261,19 @@ fn shrink_falloff(src: &Texture, fx: usize, fy: usize) -> Texture {
     }
 }
 
-/// One level at half the size, each texel the mean of four; holes lend no colour.
-fn average(src: &Texture) -> Texture {
+/// One level at half the size, each texel the mean of four; with `holes` they lend no colour.
+fn average(src: &Texture, holes: bool) -> Texture {
     let (nw, nh) = (src.width / 2, src.height / 2);
     let mut texels = Vec::with_capacity(nw * nh);
     for (y, x) in (0..nh).flat_map(|y| (0..nw).map(move |x| (y, x))) {
         let at = |dx, dy| src.texels[(2 * y + dy) * src.width + 2 * x + dx];
         let four = [at(0, 0), at(1, 0), at(0, 1), at(1, 1)];
         let alpha: u32 = four.iter().map(|t| u32::from(t[3])).sum();
+        let weight = |t: &[u8; 4]| if holes { u32::from(t[3]) } else { 1 };
+        let all: u32 = four.iter().map(weight).sum();
         let mean = |c: usize| {
-            let sum: u32 = four.iter().map(|t| u32::from(t[c]) * u32::from(t[3])).sum();
-            ((sum + alpha / 2) / alpha.max(1)) as u8
+            let sum: u32 = four.iter().map(|t| u32::from(t[c]) * weight(t)).sum();
+            ((sum + all / 2) / all.max(1)) as u8
         };
         texels.push([mean(0), mean(1), mean(2), ((alpha + 2) / 4) as u8]);
     }
@@ -389,6 +404,7 @@ impl Texture {
             contour_falloff: 0.0,
             coverage: None,
             smooth: false,
+            photo: None,
             radiance: false,
         }
     }
@@ -421,6 +437,17 @@ impl Texture {
         self.with_mips()
     }
 
+    /// This texture [`smoothed`](Self::smoothed) and, on the GPU renderer with `Options3d::photos`, kept as a hardware
+    /// texture: sharp along the view on ground seen at a flat angle, and only as large on the GPU as the picture needs.
+    /// That takes a square of 512, 1024, 2048 or more texels a side (of a larger one than 4096 its level of that
+    /// size); others stay as `smoothed` leaves them. It is so on opaque surfaces and for the maps that belong to
+    /// them; everything else, such as shadows, glass, backdrops and the masks of lamps, then reads its level of 256
+    /// texels.
+    pub fn as_photo(mut self, kind: Photo) -> Texture {
+        self.photo = Some(kind);
+        self.smoothed()
+    }
+
     /// Builds the smaller levels down to 1 texel on the short side (with the mask, if any).
     fn build_mips(&mut self) {
         let mut mips: Vec<Texture> = Vec::new();
@@ -430,7 +457,7 @@ impl Texture {
                 break;
             }
             let next = if self.smooth {
-                average(src)
+                average(src, matches!(self.photo, None | Some(Photo::Color)))
             } else {
                 shrink(src, 2, 2)
             };
@@ -663,6 +690,15 @@ mod tests {
         // the hole lends no colour
         assert_eq!(t.mips[0].texels[0], [170, 170, 170, 191]);
         assert_eq!(t.mips[0].texels[1], [128, 128, 128, 255]);
+    }
+
+    #[test]
+    fn the_levels_of_numbers_are_plain_means() {
+        let texels = [[200, 0, 0, 0], [0, 100, 0, 0], [0; 4], [0, 0, 40, 8]].concat();
+        let t = Texture::from_rgba(2, 2, &texels).unwrap();
+        let level = |kind| t.clone().as_photo(kind).mips[0].texels[0];
+        assert_eq!(level(Photo::Data), [50, 25, 10, 2]);
+        assert_eq!(level(Photo::Color), [0, 0, 40, 2], "holes lend none");
     }
 
     /// 32 x 32 grey noise with a bright (not darker!) one-texel column at x = 5.

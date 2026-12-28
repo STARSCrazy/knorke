@@ -7,7 +7,7 @@
 
 struct TexInfo
 {
-    uint4 info; // first texel, width, height, unused
+    uint4 info; // first texel, width, height, next level
 };
 
 struct Texels
@@ -51,7 +51,7 @@ STORAGE_BUFFER(Decode, Srgb, SCENE3D_SRGB, space2);
 uint4 TextureInfo(uint id)
 {
     uint4 info = STORAGE_LOAD(TexInfo, Infos, id).info;
-    info.z &= 0x7fffffffu;
+    info.z &= 0xffffu;
     return info;
 }
 
@@ -63,6 +63,12 @@ static const uint kTexture = 0x7fffffu;
 bool TextureSmooth(uint id)
 {
     return (STORAGE_LOAD(TexInfo, Infos, id).info.z >> 31) != 0u;
+}
+
+// Where a photo lies among the hardware textures (scene3d_photo.hlsli).
+uint PlaceOf(uint id)
+{
+    return (STORAGE_LOAD(TexInfo, Infos, id).info.z >> 16) & 0x7fffu;
 }
 
 // Texel (x, y) of a texture, both inside it; RGBA8 with r in the low byte.

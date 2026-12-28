@@ -9,6 +9,7 @@
 #define SCENE3D_SUN_SHADOW
 #define SCENE3D_MIRROR
 #include "scene3d.hlsli"
+#include "scene3d_photo.hlsli"
 #include "scene3d_texel.hlsli"
 #define SCENE3D_LOOK b2
 #include "scene3d_look.hlsli"
@@ -104,6 +105,12 @@ OpaqueOut main(SurfaceOut i)
         grain = GrainAt(i.position, i.uv);
     }
 #endif
+    float2 dx = 0.0;
+    float2 dy = 0.0;
+#ifdef SCENE3D_PHOTOS
+    dx = PhotoStep(ddx_fine(i.uv), Lod);
+    dy = PhotoStep(ddy_fine(i.uv), Lod);
+#endif
     info = SurfaceLevel(info, i.uv, i.position, i.near, i.face, repeat, Lod);
     if (i.face.w < 0.0) {
         uint2 pixel = uint2(i.position.xy) & 3u;
@@ -118,7 +125,7 @@ OpaqueOut main(SurfaceOut i)
     bool mixed = TextureSmooth(i.texture & kTexture);
     uint relief = normal.w != 0.0 ? 0u : ReliefOf(i.texture & kTexture);
     uint4 extras = ExtrasOf(i.texture & kTexture);
-    Reading reading = { i.uv, foot, whole, mixed, repeat, i.position, Lod };
+    Reading reading = { i.uv, foot, whole, mixed, repeat, i.position, Lod, dx, dy };
     if (relief != 0u && asfloat(extras.z) > 0.0) {
 #ifdef SCENE3D_SMOOTH
         float3 front = back ? -normal.xyz : normal.xyz;
@@ -138,7 +145,10 @@ OpaqueOut main(SurfaceOut i)
         // the shares do not go around the rim
         repeat = false;
 #endif
-        float4 c = SmoothSample(base_info, i.uv, repeat, Lod.x != 0.0 ? foot + Lod.y : 0.0);
+        float4 c;
+        if (!PhotoAt(PlaceOf(i.texture & kTexture), kPhotoColor, i.uv, repeat, dx, dy, c)) {
+            c = SmoothSample(base_info, i.uv, repeat, Lod.x != 0.0 ? foot + Lod.y : 0.0);
+        }
         // soft: of each 2 x 2 pixels as many as the texel covers, without the haze around the strands
         static const float kCut[4] = { 0.35, 0.55, 0.65, 0.45 };
         uint2 corner = uint2(i.position.xy) & 1u;
@@ -155,7 +165,7 @@ OpaqueOut main(SurfaceOut i)
         base = c.rgb;
 #ifdef SCENE3D_LAYERS
         float3 shares = SmoothBytes(base_info, i.uv, false, 0.0).rgb;
-        ground = GroundAt(Finish - kLayered, shares, i.uv, foot - log2(float(whole)), Lod);
+        ground = GroundAt(Finish - kLayered, shares, i.uv, foot - log2(float(whole)), Lod, dx, dy);
         base = ground.base;
         Layered = ground.surface;
         Finish = 0u;

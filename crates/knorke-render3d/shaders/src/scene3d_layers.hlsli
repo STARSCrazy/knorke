@@ -19,13 +19,15 @@ float LayerLevel(uint width, float foot, float4 lod)
 }
 
 // The layers of entry `entry` with `shares` of the first three at `uv`; a pixel takes
-// 2^foot of that.
-Ground GroundAt(uint entry, float3 shares, float2 uv, float foot, float4 lod)
+// 2^foot of that, a photo's coordinates change by dx and dy.
+Ground GroundAt(uint entry, float3 shares, float2 uv, float foot, float4 lod, float2 dx, float2 dy)
 {
     uint4 rec = STORAGE_LOAD(TexInfo, Infos, entry).info;
     float2 repeat = asfloat(rec.zw);
     float share[4] = { shares.r, shares.g, shares.b, 1.0 - shares.r - shares.g - shares.b };
     uv *= repeat;
+    dx *= repeat;
+    dy *= repeat;
     foot += log2(max(repeat.x, repeat.y));
     uint ids[4] = { rec.x & 0xffffu, rec.x >> 16, rec.y & 0xffffu, rec.y >> 16 };
     float3 colors[4];
@@ -38,7 +40,11 @@ Ground GroundAt(uint entry, float3 shares, float2 uv, float foot, float4 lod)
         // less than the rounding of the shares
         if (share[k] > 0.008) {
             uint4 info = TextureInfo(ids[k]);
-            colors[k] = SmoothSample(info, uv, true, LayerLevel(info.y, foot, lod)).rgb;
+            float4 c;
+            if (!PhotoAt(PlaceOf(ids[k]), kPhotoColor, uv, true, dx, dy, c)) {
+                c = SmoothSample(info, uv, true, LayerLevel(info.y, foot, lod));
+            }
+            colors[k] = c.rgb;
             // how bright the spot is for this texture, or a bright one would bury a dark one everywhere
             float3 mean = SmoothSample(info, 0.5, true, 16.0).rgb;
             const float3 luma = float3(0.2, 0.7, 0.1);
@@ -57,7 +63,7 @@ Ground GroundAt(uint entry, float3 shares, float2 uv, float foot, float4 lod)
             g.surface += much * float3(surface, surface.x > 0.0 ? 1.0 : 0.0);
             uint relief = ReliefOf(ids[k]);
             float3 n = float3(0.0, 0.0, 1.0);
-            if (relief != 0u) {
+            if (relief != 0u && !PhotoRelief(relief, uv, dx, dy, n)) {
                 uint4 map = TextureInfo(relief & 0xffffu);
                 float often = float(relief >> 16);
                 float level = LayerLevel(map.y, foot + log2(often), lod);

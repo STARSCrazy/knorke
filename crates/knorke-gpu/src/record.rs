@@ -1288,6 +1288,23 @@ impl CopyPass<'_> {
         region: TextureRegion,
         cycle: bool,
     ) -> Result<(), Diagnostic> {
+        self.upload_to_level_region(src, offset, dst, [0, 0], region, cycle)
+    }
+
+    /// [`upload_to_texture_region`](Self::upload_to_texture_region) into one layer and level of an array:
+    /// `at` is `[layer, level]`, the region counts in the level's texels. Compressed formats take whole blocks.
+    /// `cycle` drops every other layer and level too.
+    pub fn upload_to_level_region(
+        &mut self,
+        src: &UploadBuffer<'_>,
+        offset: u32,
+        dst: TextureRef<'_>,
+        at: [u32; 2],
+        region: TextureRegion,
+        cycle: bool,
+    ) -> Result<(), Diagnostic> {
+        let [layer, level] = at;
+        let [w, h] = dst.desc().level_size(level);
         self.same_device(src.device_ptr(), "the upload buffer")?;
         self.same_device(dst.device_ptr(), "the destination texture")?;
         let Some(transfer) = src.transfer() else {
@@ -1298,17 +1315,14 @@ impl CopyPass<'_> {
         let fits = |start: u32, size: u32, limit: u32| {
             size > 0 && start.checked_add(size).is_some_and(|end| end <= limit)
         };
-        if !fits(region.x, region.width, dst.width())
-            || !fits(region.y, region.height, dst.height())
+        if !fits(region.x, region.width, w)
+            || !fits(region.y, region.height, h)
+            || layer >= dst.desc().layers.max(1)
+            || level >= dst.desc().levels
         {
             return Err(out_of_range(format!(
-                "the region {}x{} at ({}, {}) leaves the {}x{} texture",
-                region.width,
-                region.height,
-                region.x,
-                region.y,
-                dst.width(),
-                dst.height()
+                "the region {}x{} at ({}, {}) leaves the {w}x{h} texture at layer {layer}, level {level}",
+                region.width, region.height, region.x, region.y,
             )));
         }
         let need =
@@ -1327,6 +1341,8 @@ impl CopyPass<'_> {
         };
         let to = SDL_GPUTextureRegion {
             texture: dst.as_ptr(),
+            mip_level: level,
+            layer,
             x: region.x,
             y: region.y,
             w: region.width,

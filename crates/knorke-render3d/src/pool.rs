@@ -17,11 +17,15 @@ use knorke_types::Revision;
 /// the finish then has the top bit set and the number of that entry from bit 4 on. A texture that mixes
 /// [`Layers`](knorke_scene3d::textures::Layers) has nothing there but, in place of the finish, [`LAYERED`] + the entry
 /// with the four ids, 16 bits each, and the repeats along u and v as float bits. The height of a
-/// [smooth](Texture::smooth) texture has its top bit set.
+/// [smooth](Texture::smooth) texture has its top bit set; of one that lies in a hardware texture as well the bits from
+/// 16 on say where ([`TexelPool::place`]), so no texture may be higher than 65535 texels.
 pub type TexInfo = [u32; 4];
 
 /// Bit of the height in [`TexInfo`]: the surface programs mix neighbouring texels and levels.
 pub(crate) const SMOOTH: u32 = 1 << 31;
+
+/// The bits of the height in [`TexInfo`] that are the height.
+pub(crate) const HEIGHT: u32 = 0xffff;
 
 /// Bit of the finish in [`TexInfo`]: the entry of extras follows from bit 4 on.
 const EXTRAS: u32 = 1 << 31;
@@ -42,6 +46,30 @@ pub struct TexelPool {
     surfaces: u32,
     textures: usize,
     revision: Option<Revision>,
+    /// Whether hardware textures hold the large levels of photos.
+    photos: bool,
+    /// Ids of photos that are kept whole all the same.
+    whole: Vec<usize>,
+}
+
+/// The widest level of a photo that stays in the pool while hardware textures hold the others.
+pub(crate) const TAIL: usize = 256;
+
+/// Whether hardware textures can hold `t`: a photo of a power of two above [`TAIL`] texels a side with all its levels.
+pub(crate) fn is_photo(t: &Texture) -> bool {
+    let halves = |(k, m): (usize, &Texture)| (m.width, m.height) == (t.width >> k, t.height >> k);
+    t.photo.is_some()
+        && t.width == t.height
+        && t.width.is_power_of_two()
+        && t.width > TAIL
+        && 1 << t.mips.len() == t.width
+        && (1..).zip(&t.mips).all(halves)
+}
+
+/// The level of a photo that is `side` texels wide, and all after it.
+pub(crate) fn photo_levels(t: &Texture, side: usize) -> impl Iterator<Item = &Texture> {
+    let skip = (t.width / side).ilog2() as usize;
+    std::iter::once(t).chain(&t.mips).skip(skip)
 }
 
 impl TexelPool {
@@ -59,18 +87,25 @@ impl TexelPool {
         self.infos.clear();
         let list = store.as_slice();
         self.textures = list.len();
-        for t in list {
-            self.push(t);
+        let (photos, whole) = (self.photos, std::mem::take(&mut self.whole));
+        let side = |id: usize, t: &Texture| {
+            let tail = photos && is_photo(t) && !whole.contains(&id);
+            if tail { TAIL } else { t.width }
+        };
+        for (id, t) in list.iter().enumerate() {
+            let first = photo_levels(t, side(id, t)).next();
+            self.push(first.unwrap_or(t), t.smooth);
         }
         for (id, t) in list.iter().enumerate() {
             let mut prev = id;
-            for m in &t.mips {
+            for m in photo_levels(t, side(id, t)).skip(1) {
                 let k = self.infos.len();
                 self.infos[prev][3] = k as u32;
-                self.push(m);
+                self.push(m, false);
                 prev = k;
             }
         }
+        self.whole = whole;
         self.surfaces = 0;
         let (surfaces, reliefs) = (store.surfaces(), store.reliefs());
         let has_extras = (0..list.len()).any(|id| extras(store, id).is_some());
@@ -121,8 +156,42 @@ impl TexelPool {
         self.surfaces
     }
 
-    fn push(&mut self, t: &Texture) {
-        let height = t.height as u32 | if t.smooth { SMOOTH } else { 0 };
+    /// Leaves the large levels of photos to hardware textures, but for those [`keep_whole`](Self::keep_whole) names.
+    /// True if that is new.
+    #[cfg(any(test, feature = "gpu"))]
+    pub(crate) fn leave_photos(&mut self, leave: bool) -> bool {
+        let new = self.photos != leave;
+        if new {
+            self.photos = leave;
+            self.revision = None;
+        }
+        new
+    }
+
+    /// Holds photo `id` whole from the next refresh on.
+    #[cfg(feature = "gpu")]
+    pub(crate) fn keep_whole(&mut self, id: usize) {
+        if !self.whole.contains(&id) {
+            self.whole.push(id);
+            self.revision = None;
+        }
+    }
+
+    /// Whether photo `id` is one [`keep_whole`](Self::keep_whole) named.
+    #[cfg(feature = "gpu")]
+    pub(crate) fn is_whole(&self, id: usize) -> bool {
+        self.whole.contains(&id)
+    }
+
+    /// Notes where texture `id` lies in a hardware texture: 15 bits (renderer/photos.rs), 0 = nowhere.
+    #[cfg(any(test, feature = "gpu"))]
+    pub(crate) fn place(&mut self, id: usize, at: u32) {
+        let height = &mut self.infos[id][2];
+        *height = *height & (SMOOTH | HEIGHT) | at << 16;
+    }
+
+    fn push(&mut self, t: &Texture, smooth: bool) {
+        let height = t.height as u32 | if smooth { SMOOTH } else { 0 };
         self.infos
             .push([self.texels.len() as u32, t.width as u32, height, 0]);
         self.texels.extend_from_slice(&t.texels);
@@ -190,7 +259,7 @@ impl TexelPool {
     /// [`sample`](Self::sample) of one table entry (a texture or a level).
     pub fn sample_info(&self, info: TexInfo, u: f32, v: f32, wrap: bool) -> Option<[u8; 4]> {
         let [offset, w, h, _] = info;
-        let (w, h) = (i64::from(w), i64::from(h & !SMOOTH));
+        let (w, h) = (i64::from(w), i64::from(h & HEIGHT));
         let x = (u * w as f32).floor() as i64;
         let y = (v * h as f32).floor() as i64;
         let (x, y) = if wrap {
@@ -228,6 +297,35 @@ mod tests {
             .map(|i| splitmix64(seed + i as u64) as u8)
             .collect();
         Texture::from_rgba(w, h, &px).unwrap()
+    }
+
+    #[test]
+    fn a_photo_leaves_its_tail() {
+        let photo = |side| texture(side, side, 1).as_photo(knorke_scene3d::Photo::Color);
+        let mut store = Textures::default();
+        // too small, large, and not square
+        store.add(photo(256));
+        store.add(photo(1024));
+        store.add(texture(512, 1024, 5).as_photo(knorke_scene3d::Photo::Color));
+        let mut pool = TexelPool::new();
+        assert!(pool.refresh(&store));
+        let sizes = |pool: &TexelPool| [0, 1, 2].map(|id| pool.infos()[id][1]);
+        assert_eq!(sizes(&pool), [256, 1024, 512]);
+        assert!(pool.leave_photos(true) && !pool.leave_photos(true));
+        assert!(pool.refresh(&store));
+        assert_eq!(sizes(&pool), [256, 256, 512]);
+        pool.place(1, 0x7abc);
+        let info = pool.infos()[1];
+        assert_eq!(info[2], SMOOTH | 0x7abc << 16 | 256);
+        // what does not know of hardware textures goes on from that level
+        let t = &store.as_slice()[1];
+        assert_eq!(
+            pool.sample(1, 0.3, 0.7, true),
+            Some(t.mips[1].sample(0.3, 0.7))
+        );
+        assert_eq!(pool.level(1, 3.0).unwrap()[1..3], [32, 32]);
+        pool.place(1, 0);
+        assert_eq!(pool.infos()[1][2], SMOOTH | 256);
     }
 
     #[test]

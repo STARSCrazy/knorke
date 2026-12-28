@@ -69,6 +69,6 @@ pub use sea::{Sea, Shore, Sky, SkyPicture};
 pub use sprite::{Sprite, Vertex};
 pub use swarm::{Births, Ribbon, RibbonPoint, Swarm};
 pub use terrain::{Heights, Terrain};
-pub use texture::Texture;
+pub use texture::{Photo, Texture};
 pub use textures::{Layers, Textures};
 pub use view::{SUB_PIXEL, View, project_sub};

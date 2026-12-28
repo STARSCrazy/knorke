@@ -108,7 +108,7 @@ pub use resource::{
     TEXTURE_UNSUPPORTED, Texture, TextureDesc, TextureRef, half_to_f32,
 };
 #[cfg(feature = "sdl")]
-pub use samplers::{Filter, SAMPLER_CREATE_FAILED, Samplers};
+pub use samplers::{Filter, SAMPLER_CREATE_FAILED, Sampler, Samplers};
 #[cfg(feature = "sdl")]
 pub use upload::{
     Mapped, UPLOAD_CREATE_FAILED, UPLOAD_LIMIT, UPLOAD_MAP_FAILED, UPLOAD_NOT_RESERVED,
