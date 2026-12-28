@@ -41,6 +41,8 @@ mod renderer;
 #[cfg_attr(not(feature = "gpu"), allow(dead_code, reason = "for the renderer"))]
 mod sea;
 mod shadow;
+#[cfg(feature = "gpu")]
+mod still;
 mod view;
 
 /// The surface of a texture (3D-3 C7), set with `Textures::set_surface`.
@@ -74,4 +76,6 @@ pub use sea::SeaUniform;
 pub use shadow::{
     SunRows, billboard_caster, cone_rows, face_anchor, face_rows, sun_anchor, sun_rows,
 };
+#[cfg(feature = "gpu")]
+pub use still::{Still, Stills};
 pub use view::{ViewUniform, screen_sub, view_uniform};

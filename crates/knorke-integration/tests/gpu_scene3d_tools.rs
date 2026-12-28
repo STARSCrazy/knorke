@@ -1,4 +1,5 @@
-//! Tools of the GPU 3D renderer: its pipelines built ahead of the first picture.
+//! Tools of the GPU 3D renderer: pipelines built ahead of the first picture, the list of its memory
+//! and stills, the mean of many samples of one frame.
 //!
 //! Needs a GPU device and the packs of `cargo xtask shaders`; skips without them (a failure
 //! with `KNORKE_REQUIRE_GPU=1`).
@@ -6,10 +7,12 @@
 
 mod common;
 
+use std::collections::BTreeSet;
+use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 
-use knorke_gpu::test_support::{on_each_backend, read_texture};
+use knorke_gpu::test_support::{half_to_f32, on_each_backend, read_texture};
 use knorke_gpu::{CommandBuffer, Gpu, ShaderPacks, global_live_gpu_objects};
 use knorke_lighting::Sun;
 use knorke_math::Srgba8;
@@ -21,10 +24,12 @@ use knorke_render::{
 };
 use knorke_render3d::{
     AmbientOcclusion, Exposure, Film, Focus, Frame3d, Mist, Options3d, Outlines, Probe, Renderer3d,
+    Still, Stills,
 };
+use knorke_scene3d::look::Look;
 use knorke_scene3d::{Sea, Skin, Sky, Stain};
 
-use common::render3d::{draw_hdr, hdr_target};
+use common::render3d::{draw_hdr, encode, hdr_target};
 
 const W: usize = 320;
 const H: usize = 200;
@@ -97,6 +102,7 @@ fn view() -> View {
     let camera = Camera {
         position: Vec3::new(0.0, 1.4, 4.0),
         pitch: -0.15,
+        yaw: 0.2,
         ..Camera::default()
     };
     View::new(&camera, W, H, 0.0)
@@ -261,4 +267,144 @@ fn listed<'d>(gpu: Gpu<'d>, packs: &ShaderPacks) {
     for m in &memory {
         println!("{:>9} {:>8} {}", m.bytes, m.staging, m.name);
     }
+}
+
+/// The picture for a look, if `KNORKE_LOOK` is set: `target/look/<name>.png` of the workspace.
+fn look(name: &str, w: usize, h: usize, rgba: &[u8]) {
+    if std::env::var_os("KNORKE_LOOK").is_some() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/look");
+        std::fs::create_dir_all(&folder).unwrap();
+        common::save_png(&folder.join(format!("{name}.png")), w, h, rgba, 1);
+    }
+}
+
+fn floats(bytes: &[u8]) -> Vec<f32> {
+    let half = |b: &[u8; 2]| half_to_f32(u16::from_le_bytes(*b));
+    bytes.as_chunks::<2>().0.iter().map(half).collect()
+}
+
+#[test]
+fn a_still_is_the_mean_of_its_samples() {
+    on_both(stilled);
+}
+
+fn stilled<'d>(gpu: Gpu<'d>, packs: &ShaderPacks) {
+    let target = hdr_target(gpu, W, H);
+    let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+    let mut stills = Stills::new(gpu, packs.clone()).expect("stills");
+    let size = (W as u32, H as u32);
+    let (mut scene, list) = yard();
+    let options = Options3d {
+        lighting: true,
+        shadow_half: 6.0,
+        shadow_soft: 0.02,
+        look: Look {
+            sky: Some(([20.0, 60.0, 160.0], 0.9)),
+            grade: None,
+        },
+        ..Options3d::default()
+    };
+    // the posed board flies up: a metre in the time the shutter is open at most
+    let fly = |scene: &mut Scene3d, y: f32| {
+        let DrawItem::Mesh(board, _) = list.items()[2] else {
+            unreachable!()
+        };
+        let pose = [[[0.0, 0.0, 0.0, 1.0], [0.0, y, 0.0, 0.0]]];
+        scene.meshes.get_mut(board).unwrap().set_pose(pose);
+    };
+    let mut take = |still: Still| {
+        stills.begin(size.0, size.1).expect("begin");
+        let mut sum = vec![0.0_f64; W * H * 4];
+        for k in 0..still.samples {
+            fly(&mut scene, still.time(k) as f32);
+            let frame = Frame3d {
+                scene: &scene,
+                list: &list,
+                view: still.view(k, &view()),
+                time: 0.0,
+                options,
+                palette: None,
+            };
+            let picture = stills.picture().expect("picture");
+            r.prepare(&frame, picture).expect("prepare");
+            let mut cmd = CommandBuffer::acquire(gpu.device()).unwrap();
+            r.record(&mut cmd, picture).expect("record");
+            stills.add(&mut cmd).expect("add");
+            cmd.submit_and_wait().unwrap();
+            let sample = floats(&read_texture(gpu, stills.picture().unwrap()));
+            for (s, v) in sum.iter_mut().zip(sample) {
+                *s += f64::from(v);
+            }
+        }
+        let mut cmd = CommandBuffer::acquire(gpu.device()).unwrap();
+        stills.mean(&mut cmd, target.texture_ref()).expect("mean");
+        cmd.submit_and_wait().unwrap();
+        (sum, read_texture(gpu, target.texture_ref()))
+    };
+    let one = Still {
+        samples: 1,
+        ..Still::default()
+    };
+    let (_, single) = take(one);
+    let sharp = Still { samples: 16, ..one };
+    let (sum, smooth) = take(sharp);
+    for (s, v) in sum.iter().zip(floats(&smooth)) {
+        let mean = (s / 16.0) as f32;
+        assert!((v - mean).abs() <= 1e-3 * mean.max(1e-3), "{v} {mean}");
+    }
+    let (_, lens) = take(Still {
+        samples: 32,
+        aperture: 0.08,
+        focus: 4.0,
+        ..one
+    });
+    let (_, blurred) = take(Still {
+        samples: 32,
+        shutter: 0.5,
+        ..one
+    });
+    for (name, picture) in [
+        ("still_1", &single),
+        ("still_16", &smooth),
+        ("still_lens", &lens),
+        ("still_shutter", &blurred),
+    ] {
+        look(name, W, H, &encode(picture));
+    }
+
+    // a sample alone is the frame itself, to the bit
+    let mut plain = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+    let (still_scene, still_list) = yard();
+    let frame = Frame3d {
+        scene: &still_scene,
+        list: &still_list,
+        view: view(),
+        time: 0.0,
+        options,
+        palette: None,
+    };
+    draw_hdr(gpu, &mut plain, &frame, &target);
+    assert!(read_texture(gpu, target.texture_ref()) == single);
+
+    // Along the wall's slanting upper edge a pixel is wall or sky in one sample; the sixteen
+    // give the share of each, in as many steps.
+    let shares = |picture: &[u8]| {
+        let f = floats(picture);
+        let mut shares = BTreeSet::new();
+        for x in W / 4..3 * W / 4 {
+            let red = |y: usize| f[4 * (y * W + x)];
+            let jump = |y: usize| (red(y + 1) - red(y)).abs();
+            let at = (2..H / 2)
+                .max_by(|&a, &b| jump(a).total_cmp(&jump(b)))
+                .unwrap();
+            let (sky, wall) = (red(at - 2), red(at + 3));
+            let share = |y| (16.0 * (red(y) - sky) / (wall - sky)).round() as i32;
+            shares.extend((at - 1..at + 3).map(share).filter(|s| (1..16).contains(s)));
+        }
+        shares.len()
+    };
+    let (one, many) = (shares(&single), shares(&smooth));
+    println!("steps between wall and sky: {one} in one sample, {many} in 16");
+    // the sky's gradient and the wall's pattern make a few by themselves
+    assert!(one <= 5 && many >= 12, "{one} {many}");
 }

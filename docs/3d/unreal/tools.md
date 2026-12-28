@@ -25,3 +25,10 @@ Vorbild ist das, was die Unreal Engine 5.8 dafür mitbringt. Tests: `crates/knor
 - **Verfahren:** Farbe statt Licht im Oberflächen-Shader. Für `Geometry` wird jede Seite einzeln gezeichnet und bekommt ihre Tiefe im Baum mit; für `Overdraw` zeichnen alle durchscheinenden Teile additiv 1/4, 1/16 und 1/64 auf Schwarz.
 - **Test:** `gpu_scene3d_inspect.rs` rechnet Lampen, Oberflächen und Lagen je Pixel auf der CPU nach, `virtual_geometry.rs` prüft die feinste und die gröbste Stufe; das Bild danach ist Bit für Bit das alte.
 - **Grenzen:** `Lamps` zählt Reichweite und Kegel, nicht den Schatten. `Overdraw` zeigt nur durchscheinende Teile und ohne das, was undurchsichtig davor liegt. `Geometry` braucht einen Zeichenaufruf je Seite und ist damit langsam.
+
+## Standbilder in höchster Güte (Unreal: Movie Render Queue)
+
+- **Angabe:** `Still { samples, aperture, focus, shutter }` liefert je Teilbild `view(k, &view)` und `time(k)`; `Stills` sammelt mit `begin`, `picture`, `add` und `mean`. Der Host zeichnet jedes Teilbild mit seinem `Renderer3d` in `picture()` und reicht es einzeln ein.
+- **Verfahren:** Die Teilbilder verschieben die Projektion um Bruchteile eines Pixels (Halton-Folge), die Linse um Punkte einer Sonnenblumen-Spirale und die Zeit um goldene Schnitte des offenen Verschlusses. Sie werden in ein Ziel aus 32-Bit-Zahlen aufaddiert und am Ende durch ihre Anzahl geteilt. Damit entstehen echte Tiefenschärfe und Bewegungsunschärfe: Was hinter einer unscharfen Kante steht, kommt zum Vorschein.
+- **Test:** Ein Teilbild allein ist Bit für Bit das Bild selbst, das Mittel von 16 gleicht dem auf der CPU gerechneten, und eine schräge Kante hat danach alle 15 Zwischenstufen.
+- **Grenzen:** Ein Bild kostet so viele Bilder, wie es Teilbilder hat. Muster, die am Bildschirm haften (die Rasterung der Schatten durchscheinender Teile), bleiben stehen, Filmkorn mittelt sich weg. Belichtung und Spiegelungen lesen das Teilbild davor. Ecken liegen auf Sechzehntel-Pixeln, mehr als 256 Teilbilder glätten Kanten also nicht weiter.

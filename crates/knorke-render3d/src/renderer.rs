@@ -685,7 +685,7 @@ fn map_ref<'a>(t: &'a Option<Texture<'_>>, what: &str) -> Result<TextureRef<'a>,
         .ok_or_else(|| not_prepared(what))
 }
 
-fn not_prepared(what: &str) -> Diagnostic {
+pub(crate) fn not_prepared(what: &str) -> Diagnostic {
     Diagnostic::error(
         RENDER3D_NOT_PREPARED,
         format!("{what} is missing: record needs a successful prepare of the same frame"),
