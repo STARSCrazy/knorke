@@ -119,14 +119,18 @@ fn main() -> Result<(), String> {
         View::with_figure(host.gpu(), host.shader_packs().clone(), figure).map_err(shown)?;
     view.set_stations(playing::signs()?);
     host.capture_mouse(true).map_err(shown)?;
-    let clips = sound::clips().map(|samples| audio::Clip {
-        samples,
-        rate: sound::RATE,
-        stereo: false,
-    });
+    let (mut banks, data) = sound::Banks::configured().map_err(|e| e.to_string())?;
+    let clips = data
+        .into_iter()
+        .map(|samples| audio::Clip {
+            samples,
+            rate: sound::RATE,
+            stereo: false,
+        })
+        .collect();
     // without speakers it is a silent game, not none
     let speakers = host
-        .open_audio(sound::CONFIG, clips.into())
+        .open_audio(sound::CONFIG, clips)
         .map_err(|e| eprintln!("{}", shown(e)))
         .ok();
     let mut sound = Sound::default();
@@ -136,6 +140,7 @@ fn main() -> Result<(), String> {
     let player = yard.world.player;
     let mut sim = Play::new();
     let mut nerves = Nerves::new(Person::relaxed(), &sim.figure);
+    banks.bind(&mut nerves.performance);
     if let Some(tick) = preview {
         nerves.preview_cycle(tick)?;
         steer.face(&sim.figure);
@@ -200,6 +205,12 @@ fn main() -> Result<(), String> {
         for _ in 0..step.advance(frame.elapsed_nanos()) {
             // The mouse and the taps count once, in the first tick of a frame.
             let tapped = |k, b| input.pressed(Button::Key(k)) || input.pressed(Button::Pad(b));
+            if input.pressed(Button::Key(Scancode(67))) {
+                eprintln!("F10 · {:?}", banks.next_style());
+            }
+            if input.pressed(Button::Key(Scancode(66))) {
+                eprintln!("F9 · voice bank {}", banks.cycle());
+            }
             let (dx, dy) = input.motion();
             steer.turn(dx * LOOK[0], -dy * LOOK[0]);
             if tapped(Scancode::T, PadButton::DpadUp) {
@@ -256,6 +267,7 @@ fn main() -> Result<(), String> {
             if tapped(Scancode::R, PadButton::Start) {
                 sim = Play::new();
                 nerves = Nerves::new(Person::relaxed(), &sim.figure);
+                banks.bind(&mut nerves.performance);
                 if let Some(tick) = preview {
                     nerves.preview_cycle(tick)?;
                     steer.face(&sim.figure);
@@ -316,9 +328,12 @@ fn main() -> Result<(), String> {
             if let Some((_, key)) = example {
                 nerves.sample(key);
             }
+            banks.bind(&mut nerves.performance);
             reaction = Some(nerves.step_play(&sim, &view));
             if let (Some(speaker), Some(cue)) = (speakers.as_ref(), nerves.cue) {
-                let _ = speaker.send(sound::vocalize(cue));
+                for command in banks.commands(cue, &nerves.performance) {
+                    let _ = speaker.send(command);
+                }
             }
             if let Some(text) = playing::exclaims([&before, &sim.figure]) {
                 view.say(0, text);
@@ -348,6 +363,9 @@ fn main() -> Result<(), String> {
         let now = next.0 as f32 - 1.0 + step.alpha();
         if let Some((speakers, led)) = speakers.as_ref().zip(view.led) {
             let time = f64::from(now) / TICKS_PER_SECOND as f64;
+            sound::track_actor(at, |c| {
+                let _ = speakers.send(c);
+            });
             sound.hear(view.dread, &led.camera, time, |c| {
                 // a full inbox means the device stalls: a sound lost is better than waiting
                 let _ = speakers.send(c);

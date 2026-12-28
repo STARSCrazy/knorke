@@ -2,9 +2,11 @@
 //! of each lamp as brightly as it burns, a crackle when a loose contact closes, and a heart that
 //! beats faster the worse it gets. And the surf of the beach ([`surf`]).
 //!
-//! No files and no device: [`clips`] makes the sounds, [`Sound::hear`] gives the commands for a
+//! With embedded breath recordings and no device, [`clips`] makes the sounds, [`Sound::hear`] gives the commands for a
 //! [`Mixer`](knorke_audio::Mixer) set up with [`CONFIG`]. Without dread nothing plays.
 
+mod banks;
+pub use banks::Banks;
 use core::f32::consts::TAU;
 
 use knorke_audio::{Command, Config, Listener, Play, Room, SoundId, VoiceId};
@@ -57,8 +59,8 @@ fn clip(seconds: f32, at: impl FnMut(f32) -> f32) -> Vec<f32> {
 }
 
 /// The sounds, in the order of their ids.
-pub fn clips() -> [Vec<f32>; 12] {
-    [
+pub fn clips() -> [Vec<f32>; 28] {
+    let base = [
         wind(),
         hum(),
         crackle(),
@@ -67,14 +69,69 @@ pub fn clips() -> [Vec<f32>; 12] {
         vocal(Cue::Laugh),
         vocal(Cue::Groan),
         vocal(Cue::Gasp),
-        vocal(Cue::Breath),
-        vocal(Cue::Pant),
-        vocal(Cue::Sigh),
-        vocal(Cue::Puff),
-    ]
+        breath(include_bytes!("../../assets/breath/breath.pcm")),
+        breath(include_bytes!("../../assets/breath/pant.pcm")),
+        breath(include_bytes!("../../assets/breath/sigh.pcm")),
+        breath(include_bytes!("../../assets/breath/puff.pcm")),
+    ];
+    // Prepare at load time. Padding places each take on the exhale, even
+    // when the device consumes commands in a different audio block size.
+    let takes = [
+        breath(include_bytes!("../../assets/breath/voice0.pcm")),
+        breath(include_bytes!("../../assets/breath/voice1.pcm")),
+        breath(include_bytes!("../../assets/breath/voice2.pcm")),
+    ];
+    let long = [
+        breath(include_bytes!("../../assets/breath/long0.pcm")),
+        breath(include_bytes!("../../assets/breath/long1.pcm")),
+        breath(include_bytes!("../../assets/breath/long2.pcm")),
+    ];
+    // Reuse complete inhale and exhale segments, preserving their fades.
+    let at = |t: f32| (t * RATE as f32).round() as usize;
+    let (up, down) = Cue::Held.breath_times();
+    let mut held = vec![0.; at(Cue::Held.duration())];
+    let intake = breath(include_bytes!("../../assets/breath/breath-soft.pcm"));
+    held[..at(up)].copy_from_slice(&intake[..at(up)]);
+    held[at(up + Cue::Held.pause())..].copy_from_slice(&base[10][base[10].len() - at(down)..]);
+    let mut base = base.into_iter();
+    core::array::from_fn(|i| {
+        if let Some(samples) = base.next() {
+            return samples;
+        }
+        if i == HELD_AIR {
+            return core::mem::take(&mut held);
+        }
+        let (cue, take) = if i > HELD_AIR {
+            (Cue::Held, &long[i - HELD_AIR - 1])
+        } else {
+            (BREATHS[(i - 12) / 3], &takes[(i - 12) % 3])
+        };
+        padded(cue, take)
+    })
 }
 
-use knorke_integration::performance::Cue;
+fn padded(cue: Cue, take: &[f32]) -> Vec<f32> {
+    let at = |t: f32| (t * RATE as f32).round() as usize;
+    let mut layer = vec![0.; at(cue.duration())];
+    let start = at(cue.breath_times().0 + cue.pause());
+    layer[start..start + take.len()].copy_from_slice(take);
+    layer
+}
+
+use knorke_integration::performance::{Cue, Performance};
+
+const HELD_AIR: usize = 24;
+const BREATHS: [Cue; 4] = [Cue::Breath, Cue::Pant, Cue::Sigh, Cue::Puff];
+
+// CC0 recordings and source time ranges are documented in assets/breath.
+fn breath(pcm: &[u8]) -> Vec<f32> {
+    let (samples, extra) = pcm.as_chunks::<2>();
+    assert!(extra.is_empty(), "incomplete PCM sample");
+    samples
+        .iter()
+        .map(|&pair| f32::from(i16::from_le_bytes(pair)) / 32768.)
+        .collect()
+}
 
 /// A breathy glottal source through three vowel resonances. The amplitude
 /// curve is shared with the actor's mouth and shoulders.
@@ -82,15 +139,10 @@ fn vocal(cue: Cue) -> Vec<f32> {
     let mut phase = 0.;
     let mut state = [[0.; 2]; 3];
     let mut previous = 0.;
-    let breath = matches!(cue, Cue::Breath | Cue::Pant | Cue::Puff | Cue::Sigh);
-    let (up, down) = cue.breath_times();
-    let mut last_source = 0.;
     let mut samples = clip(cue.duration(), |t| {
         let env = cue.envelope(t);
         let x = t / cue.duration();
         let noise = hash01(781, (t * RATE as f32) as i64, 0) * 2. - 1.;
-        let exhale = ((t - up - 0.04) / down).clamp(0., 1.);
-        let outflow = t > up;
         let (pitch, air, formants) = match cue {
             Cue::Laugh => {
                 let local = if t < 0.205 {
@@ -109,37 +161,7 @@ fn vocal(cue: Cue) -> Vec<f32> {
             }
             Cue::Groan => (176. + 43. * env - 66. * x, 0.19, [480., 1090., 2510.]),
             Cue::Gasp => (288. - 60. * x, 0.88, [820., 1630., 2930.]),
-            Cue::Breath | Cue::Pant | Cue::Sigh | Cue::Puff => {
-                // Inward air is brighter. On the way out the jaw releases
-                // and a little irregular voicing fades into unvoiced air.
-                let (base, voiced, open) = match cue {
-                    Cue::Pant => (228., 0.15, 1.08),
-                    Cue::Puff => (211., 0.085, 0.94),
-                    Cue::Sigh => (218., 0.25, 1.),
-                    _ => (182., 0.055, 0.87),
-                };
-                let flow = if outflow { exhale } else { t / up };
-                let pitch = base + 15. * env - 64. * exhale.sqrt() + 5. * (t * 19.).sin();
-                let tone = if outflow {
-                    voiced * (1. - exhale) * (1. - 0.62 * exhale)
-                } else {
-                    0.
-                };
-                let f = if outflow {
-                    [
-                        open * (760. - 305. * flow),
-                        1460. - 235. * flow,
-                        2670. - 190. * flow,
-                    ]
-                } else {
-                    [
-                        open * (520. + 230. * flow),
-                        1690. + 335. * flow,
-                        3120. + 290. * flow,
-                    ]
-                };
-                (pitch, 1. - tone, f)
-            }
+            _ => unreachable!("breaths use recorded PCM"),
         };
         phase += (pitch + 2.6 * (t * 34.).sin() + noise * 4.) / RATE as f32;
         phase -= phase.floor();
@@ -149,57 +171,17 @@ fn vocal(cue: Cue) -> Vec<f32> {
         } else {
             0.
         };
-        let source = if breath {
-            let drift = 0.94 + 0.07 * (t * 41.).sin() + 0.04 * (t * 103.).sin();
-            let voice = (TAU * phase).sin()
-                + 0.24 * (2. * TAU * phase).sin()
-                + 0.09 * (3. * TAU * phase).sin();
-            drift * (voice * (1. - air) + noise * air)
-        } else {
-            ((glottis - previous) * 12. + rasp) * (1. - air) + noise * air
-        };
-        // Feed the breath filters a pressure change. This keeps the lowest
-        // resonance from swamping the softer turbulent part of the breath.
-        let input = if breath {
-            source - 0.97 * last_source
-        } else {
-            source
-        };
-        last_source = source;
+        let input = ((glottis - previous) * 12. + rasp) * (1. - air) + noise * air;
         previous = glottis;
         let mut out = 0.;
         for (i, pair) in state.iter_mut().enumerate() {
-            // Air has broad resonances. Narrow vocal formants made each
-            // breath whistle at the same pitch, particularly on the inhale.
-            let radius = if breath {
-                if outflow {
-                    [0.969, 0.961, 0.938][i]
-                } else {
-                    [0.963, 0.949, 0.934][i]
-                }
-            } else {
-                [0.993, 0.989, 0.982][i]
-            };
+            let radius = [0.993, 0.989, 0.982][i];
             let angle = TAU * formants[i] * (0.94 + 0.06 * env) / RATE as f32;
             let filtered = input + 2. * radius * angle.cos() * pair[0] - radius * radius * pair[1];
             *pair = [filtered, pair[0]];
-            out += filtered
-                * if breath {
-                    if outflow {
-                        [0.89, 0.81, 0.56][i]
-                    } else {
-                        [0.87, 0.78, 0.45][i]
-                    }
-                } else {
-                    [1., 0.75, 0.45][i]
-                };
+            out += filtered * [1., 0.75, 0.45][i];
         }
-        if breath {
-            let amplitude = if outflow { 1. - 0.67 * exhale } else { 0.74 };
-            env.sqrt() * amplitude * out * (0.79 + 0.21 * env)
-        } else {
-            env * out
-        }
+        env * out
     });
     let peak = samples.iter().fold(0.001f32, |a, s| a.max(s.abs()));
     for s in &mut samples {
@@ -210,6 +192,56 @@ fn vocal(cue: Cue) -> Vec<f32> {
 
 /// Start the actor's sound on its own voice. Each cue replaces any earlier one.
 pub fn vocalize(cue: Cue) -> Command {
+    play_cue(cue, (1., 1.))
+}
+
+/// Play the new cue with the same timing used for the actor's current breath.
+pub fn vocalize_at(cue: Cue, actor: &knorke_integration::performance::Performance) -> Command {
+    play_cue(cue, actor.delivery())
+}
+
+/// Synchronized air and voiced exhale. Assign a different pair of mixer
+/// voices to each concurrent actor. A new reaction cancels both old tracks.
+pub fn layers(cue: Cue, actor: &Performance, voices: [VoiceId; 2]) -> [Command; 2] {
+    let (pitch, level) = actor.delivery();
+    let (air, tone, take) = actor.layers();
+    let mut main = vocalize_at(cue, actor);
+    let breath = if cue == Cue::Held {
+        Some(HELD_AIR + 1)
+    } else {
+        BREATHS.iter().position(|&b| b == cue).map(|i| 12 + i * 3)
+    };
+    if let Command::Play { voice, play } = &mut main {
+        *voice = voices[0];
+        if breath.is_some() {
+            play.gain *= air;
+        }
+    }
+    let accent = match breath {
+        Some(i) if tone > 0. => Command::Play {
+            voice: voices[1],
+            play: Play {
+                sound: SoundId((i + take) as u32),
+                gain: 0.24 * tone * level,
+                pitch,
+                priority: 180,
+                ..Play::default()
+            },
+        },
+        _ => Command::Stop {
+            voice: voices[1],
+            fade: RATE / 100,
+        },
+    };
+    [main, accent]
+}
+
+/// The steered figure's two reserved mixer voices.
+pub fn actor_layers(cue: Cue, actor: &Performance) -> [Command; 2] {
+    layers(cue, actor, [VoiceId(103), VoiceId(104)])
+}
+
+fn play_cue(cue: Cue, (pitch, level): (f32, f32)) -> Command {
     let (id, gain) = match cue {
         Cue::Laugh => (5, 0.6),
         Cue::Groan => (6, 0.58),
@@ -218,12 +250,14 @@ pub fn vocalize(cue: Cue) -> Command {
         Cue::Pant => (9, 0.19),
         Cue::Sigh => (10, 0.215),
         Cue::Puff => (11, 0.145),
+        Cue::Held => (HELD_AIR as u32, 0.17),
     };
     Command::Play {
         voice: VoiceId(103),
         play: Play {
             sound: SoundId(id),
-            gain,
+            gain: gain * level,
+            pitch,
             priority: 180,
             ..Play::default()
         },
@@ -344,6 +378,17 @@ fn flat(v: Vec3) -> Vec2 {
     Vec2::new(v.x, v.z)
 }
 
+/// Track both reserved actor voices while a breath or a reflex is playing.
+/// The yard mixer projects world coordinates into the horizontal plane.
+pub fn track_actor(at: Vec3, mut send: impl FnMut(Command)) {
+    for voice in [VoiceId(103), VoiceId(104)] {
+        send(Command::Place {
+            voice,
+            at: At::new(flat(at)),
+        });
+    }
+}
+
 /// The surf, `off` metres from the waterline; once a frame, `first` in the first one.
 pub fn surf(off: f32, first: bool, mut send: impl FnMut(Command)) {
     if first {
@@ -385,6 +430,14 @@ impl Sound {
         self.time = time;
         let dread = dread.clamp(0.0, 1.0);
         let hums = || (0..).map(VoiceId).take(LAMPS.len());
+        // Camera motion also affects the actor in an otherwise quiet yard.
+        let (sin, cos) = camera.yaw.sin_cos();
+        send(Command::Listener(Listener {
+            at: At::new(flat(camera.position)),
+            forward: Vec2::new(sin, -cos),
+            right: Vec2::new(cos, sin),
+            room: if dread > 0. { Room::STONE } else { Room::NONE },
+        }));
         if dread <= 0.0 {
             if self.on {
                 for voice in hums().chain([WIND_VOICE]) {
@@ -400,13 +453,6 @@ impl Sound {
             }
             return;
         }
-        let (sin, cos) = camera.yaw.sin_cos();
-        send(Command::Listener(Listener {
-            at: At::new(flat(camera.position)),
-            forward: Vec2::new(sin, -cos),
-            right: Vec2::new(cos, sin),
-            room: Room::STONE,
-        }));
         let place = |i: usize| -> At<World2, Vec2> { At::new(flat(LAMPS[i].0)) };
         if !self.on {
             self.on = true;

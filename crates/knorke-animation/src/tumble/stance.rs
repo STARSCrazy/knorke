@@ -364,7 +364,7 @@ impl Poser {
         let shift = Vec3::new(
             e.shift,
             -0.115 * e.soften - 0.009 * e.brace + 0.065 * e.shake,
-            -0.048 * e.soften,
+            -0.048 * e.soften - 0.028 * e.recline,
         );
         let mut p = clip.map(|point| point + shift);
         for (i, side) in [1., -1.].into_iter().enumerate() {
@@ -391,6 +391,55 @@ impl Poser {
                 *x = *was;
             }
         }
+    }
+
+    /// Draw one forearm up as the grip tightens. As the knees yield the
+    /// other arm opens for balance. Use only on a standing, free-handed pose.
+    pub fn steady_arms(
+        &mut self,
+        limbs: &Limbs,
+        skeleton: &Skeleton,
+        pose: &mut [Xform],
+        e: crate::Expression,
+    ) {
+        let opening = e.soften.clamp(0., 1.);
+        if det::max(e.brace, opening) < 0.001 {
+            return;
+        }
+        let scale = skeleton.rest(limbs.pelvis).translation.y;
+        if scale <= 0. {
+            return;
+        }
+        let hands = [0, 1].map(|i| {
+            // Grip trails the shoulder. Avoid an instantaneous switch between
+            // wrist targets even when the peak ends during an inhale.
+            let grip = e.curl[i].clamp(0., 1.);
+            let tension = (e.brace * (0.32 + 0.68 * grip)).clamp(0., 1.);
+            let (closed, free, pull, spread) = if i == 0 {
+                (
+                    Vec3::new(0.10, 1.22 + 0.12 * grip, 0.29),
+                    Vec3::new(0.35, 0.87, 0.20),
+                    0.94,
+                    0.36,
+                )
+            } else {
+                (
+                    Vec3::new(-0.21, 1.05 + 0.08 * grip, 0.25),
+                    Vec3::new(-0.48, 0.98, 0.23),
+                    0.63,
+                    0.74,
+                )
+            };
+            let a = pull * tension * (1. - opening);
+            let b = spread * opening;
+            let weight = a + b;
+            let target = (closed * a + free * b) * (scale / det::max(0.001, weight));
+            (
+                super::Goal::Wrist(target + Vec3::new(e.shift, e.lift * 0.55, 0.)),
+                weight,
+            )
+        });
+        self.reach(limbs, skeleton, pose, hands);
     }
 
     /// What a body in the `stance` last taken looks at: its hands or feet if they are before its

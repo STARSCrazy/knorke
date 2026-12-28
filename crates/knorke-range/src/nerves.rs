@@ -33,6 +33,7 @@ impl Nerves {
     pub fn new(person: Person, figure: &Stroller) -> Self {
         let mut performance = knorke_integration::performance::Performance::default();
         performance.profile = knorke_integration::performance::Profile::of(&person);
+        performance.timbre = knorke_integration::performance::VoiceProfile::of(&person);
         Self {
             feeling: Feeling::new(person, Seed(0)),
             contacts: Default::default(),
@@ -52,7 +53,13 @@ impl Nerves {
             return Err("cycle offset exceeds 300 seconds".into());
         }
         self.feeling = knorke_integration::cycle::fixture();
+        let timbre = self.performance.timbre;
+        let contours = self.performance.contours;
+        let style = self.performance.style;
         self.performance = Default::default();
+        self.performance.timbre = timbre;
+        self.performance.contours = contours;
+        self.performance.style = style;
         self.performance.profile =
             knorke_integration::performance::Profile::of(&self.feeling.person);
         self.preview = Some((0, true));

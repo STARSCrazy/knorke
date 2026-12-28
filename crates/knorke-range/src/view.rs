@@ -576,6 +576,8 @@ pub struct View<'d> {
     /// The host moves guard 0 and the camera; the other guards and the marks for the player
     /// are left out.
     pub led: Option<Led>,
+    /// Optional fixed interest for multi-camera capture. Defaults to the viewer.
+    pub gaze_target: Option<Vec3>,
     /// A flashlight in the player's hand: a cone of light that casts shadows.
     pub flashlight: bool,
     /// Keeps the yard's detail as picked for the picture in which this became true.
@@ -734,6 +736,7 @@ impl<'d> View<'d> {
             bra: body::Bra::default(),
             poke: None,
             led: None,
+            gaze_target: None,
             flashlight: false,
             hold_detail: false,
             held: None,
@@ -1026,6 +1029,7 @@ impl<'d> View<'d> {
                 e.brace = 0.;
                 e.soften = 0.;
                 e.shift = 0.;
+                e.recline = 0.;
                 e.shake = 0.;
                 e.curl = [0.; 2];
             }
@@ -1441,7 +1445,7 @@ impl<'d> View<'d> {
             if led.is_some() {
                 self.interests.push(Interest {
                     id: 0,
-                    at: camera.position,
+                    at: self.gaze_target.unwrap_or(camera.position),
                     pull: 1.0,
                 });
             } else {

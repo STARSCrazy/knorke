@@ -19,6 +19,9 @@ pub fn fixture() -> Feeling {
         mental_orgasm_enabled: Some(true),
         orgasm_threshold: Some(0.5),
         orgasm_build_seconds: Some(120.0),
+        // Longer capture fixture only. Leave regular contact defaults alone.
+        orgasm_duration: Some(34.0),
+        recovery_seconds: Some(46.0),
         variability: Some(0.0),
         ..Params::default()
     };

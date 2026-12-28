@@ -349,7 +349,11 @@ impl Face {
         for side in 0..2 {
             let w = &mut self.weights[BLINK + side];
             let old = *w;
-            *w = det::max(old, e.lids.clamp(0., 1.));
+            // A blink only has the remaining opening to travel.
+            let lids = e.lids.clamp(0., 1.);
+            let offset = if side == 0 { 0.11 } else { -0.11 };
+            let stagger = offset * lids * (1. - lids) * (e.brace + e.soften).clamp(0., 1.);
+            *w = old + (1. - old) * (lids + stagger);
             if *w > old {
                 let left = (1. - *w) / (1. - old);
                 for lid in [0, 2] {
@@ -365,7 +369,11 @@ impl Face {
         let mouth = if talking { 0.25 } else { 1. };
         if !talking {
             add("jawOpen", e.jaw);
-            add("mouthFunnel", 0.18 * e.inhale + 0.15 * e.awe);
+            add(
+                "mouthFunnel",
+                (0.18 * e.inhale + 0.15 * e.awe + 0.28 * e.chin) * (1. - e.upper_lip),
+            );
+            add("mouthPucker", 0.20 * e.brace * (1. - e.jaw) * e.inhale);
             for name in ["mouthLowerDownLeft", "mouthLowerDownRight"] {
                 add(name, 0.11 * e.awe);
             }
@@ -390,16 +398,21 @@ impl Face {
             add(name, 0.8 * e.surprise);
         }
         for name in ["browDownLeft", "browDownRight"] {
-            add(name, 0.44 * e.strain);
+            add(name, 0.44 * e.strain + 0.44 * e.focus);
         }
         for name in ["mouthStretchLeft", "mouthStretchRight"] {
-            add(name, 0.48 * e.strain * mouth);
+            add(name, (0.48 * e.strain + 0.28 * e.upper_lip) * mouth);
         }
         for name in ["noseSneerLeft", "noseSneerRight"] {
-            add(name, 0.22 * e.nostrils);
+            add(name, 0.04 * e.nostrils + 0.08 * e.strain);
         }
         if !talking {
-            add("mouthClose", 0.13 * e.swallow);
+            add("mouthClose", 0.13 * e.swallow + e.seal * e.jaw);
+            add("mouthFunnel", 0.33 * e.rounding);
+            add("mouthPucker", 0.19 * e.rounding * (1. - e.jaw));
+            for name in ["mouthUpperUpLeft", "mouthUpperUpRight"] {
+                add(name, (0.17 * e.jaw + 0.68 * e.upper_lip) * (1. - e.seal));
+            }
             for name in ["mouthPressLeft", "mouthPressRight"] {
                 add(name, 0.095 * e.swallow);
             }

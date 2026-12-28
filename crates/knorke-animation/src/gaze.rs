@@ -68,7 +68,7 @@ pub struct Gaze {
     sway: [f32; 3],
     sway_to: [f32; 3],
     next_sway: f32,
-    glance: f32,
+    glance: Turn,
 }
 
 impl Gaze {
@@ -88,13 +88,18 @@ impl Gaze {
             sway: [0.0; 3],
             sway_to: [0.0; 3],
             next_sway: 0.0,
-            glance: 0.0,
+            glance: [0.; 2],
         }
     }
 
     /// Lower the gaze for one step. The eyes move first and the head follows.
     pub fn glance_down(&mut self, radians: f32) {
-        self.glance = radians.clamp(0., EYES[1]);
+        self.glance_at(0., radians.clamp(0., EYES[1]));
+    }
+
+    /// One-step offset in radians, positive to the actor's left and down.
+    pub fn glance_at(&mut self, yaw: f32, pitch: f32) {
+        self.glance = [yaw.clamp(-EYES[0], EYES[0]), pitch.clamp(-EYES[1], EYES[1])];
     }
 
     /// The [`Interest::id`] looked at.
@@ -144,7 +149,10 @@ impl Gaze {
         }
         let [yaw, pitch] = angles(way);
         let glance = core::mem::take(&mut self.glance);
-        let goal = [yaw + self.dart[0], pitch + self.dart[1] + glance];
+        let goal = [
+            yaw + self.dart[0] + glance[0],
+            pitch + self.dart[1] + glance[1],
+        ];
         let ease = 1.0 - det::exp(-1.5 * seconds);
         for (sway, to) in self.sway.iter_mut().zip(self.sway_to) {
             *sway += (to - *sway) * ease;

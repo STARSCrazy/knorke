@@ -327,7 +327,19 @@ fn read(mesh: &Mesh) -> Result<Model, String> {
             };
             let normal = part.normals.as_ref().map(|n| {
                 let [x, y, z] = n[i];
-                Vec3::new(x, y, z)
+                // The low-poly dental arch shares its edge normal with the
+                // underside. Keep front enamel distinct from the dark tongue.
+                if is(&["mouth", "mund"])
+                    && z > 0.3
+                    && y < -0.15
+                    && let Surface::Colors(c) = &part.surface
+                    && c[i][1] > 0.45
+                    && c[i][2] > 0.4
+                {
+                    Vec3::new(x, y * 0.2, z).normalized()
+                } else {
+                    Vec3::new(x, y, z)
+                }
             });
             (
                 normal,

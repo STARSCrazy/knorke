@@ -365,9 +365,53 @@ fn dye(hairs: &Hairs, cards: &Mesh, texture: &Texture) -> Texture {
     texture.smoothed()
 }
 
+const ALAR: &str = "knorkeAlar";
 const SWALLOW: &str = "knorkeSwallow";
 
 impl ModelPart {
+    // Locate the nose wings above the two upper-lip anchors. The authored
+    // sneer also contracts the brows, so breathing needs its own local form.
+    fn alar(&mut self) {
+        let anchor = |name: &str| {
+            let form = self.forms.iter().find(|f| f.name == name)?;
+            let &(i, _) = form
+                .moves
+                .iter()
+                .max_by(|a, b| a.1.length().total_cmp(&b.1.length()))?;
+            self.vertices.get(i as usize).map(corner)
+        };
+        let (Some(a), Some(b)) = (anchor("mouthUpperUpLeft"), anchor("mouthUpperUpRight")) else {
+            return;
+        };
+        let span = (a.x - b.x).abs();
+        if !(0.018..=0.045).contains(&span) || (a.y - b.y).abs() > 0.15 * span {
+            return;
+        }
+        let centre = (a + b) * 0.5;
+        let moves = self
+            .vertices
+            .iter()
+            .enumerate()
+            .filter_map(|(i, v)| {
+                let d = (corner(v) - centre) * (1. / span);
+                let x = (d.x.abs() - 0.54) / 0.38;
+                let y = (d.y - 0.77) / 0.40;
+                let z = (d.z - 0.04) / 0.55;
+                let falloff = 1. - x * x - y * y - z * z;
+                (falloff > 0.).then_some((
+                    i as u32,
+                    Vec3::new(0.033_f32.copysign(d.x), 0.010, 0.008) * (span * falloff * falloff),
+                ))
+            })
+            .collect::<Vec<_>>();
+        if !moves.is_empty() {
+            self.forms.push(Form {
+                name: ALAR.into(),
+                moves,
+            });
+        }
+    }
+
     // Smooth displacement in rest space. The regular morph path recomputes
     // normal changes and transports the result with the moving neck.
     fn throat(&mut self, neck: Vec3, head: Vec3) {
@@ -408,7 +452,7 @@ impl ModelPart {
         let forms = self
             .forms
             .iter()
-            .filter(|f| f.name == SWALLOW || FACE.contains(&&*f.name));
+            .filter(|f| f.name == SWALLOW || f.name == ALAR || FACE.contains(&&*f.name));
         let moved: BTreeSet<_> = forms
             .flat_map(|f| f.moves.iter().map(|m| key(m.0 as usize)))
             .collect();
@@ -483,7 +527,7 @@ impl ModelPart {
         let bindings: Vec<_> = corners.iter().map(|&c| self.bindings[c]).collect();
         let forms: Vec<_> = self.forms.iter().map(form).collect();
         let mut names = FACE.to_vec();
-        names.push(SWALLOW);
+        names.extend([SWALLOW, ALAR]);
         let morph = Morph::new(&points, &normals, &bindings, &forms, &names)?;
         let uv = corners
             .iter()
@@ -603,6 +647,9 @@ impl Figure {
         let mut layers = Layers::default();
         for mut p in model.parts {
             let finish = p.surface.map_or(Finish::Plain, |s| s.finish);
+            if finish == Finish::Skin {
+                p.alar();
+            }
             if finish == Finish::Skin
                 && !p.forms.is_empty()
                 && let Some(l) = model.limbs
@@ -885,6 +932,10 @@ impl Figure {
                     .balance(limbs, &self.skeleton, &mut self.pose, expression);
             }
             expression.apply(limbs, &mut self.pose);
+            if stance.is_none() && reach.is_none() {
+                self.poser
+                    .steady_arms(limbs, &self.skeleton, &mut self.pose, expression);
+            }
         }
         if reach.is_none() && stance.is_none() {
             for (digits, curl) in self.digits.iter().zip(expression.curl) {
@@ -922,7 +973,9 @@ impl Figure {
         if let Some(look) = &self.look {
             let interests = (mood != Mood::Dead && limp.is_none()).then_some(interests);
             let (skeleton, pose) = (&self.skeleton, &mut self.pose);
-            actor.gaze.glance_down(expression.glance);
+            actor
+                .gaze
+                .glance_at(expression.side_look, expression.glance);
             eyes = (actor.gaze).step(look, skeleton, pose, place, interests, seconds);
         }
         if let Some(limbs) = self.limbs.as_ref().filter(|_| leans > 0.0) {
@@ -1023,7 +1076,8 @@ impl Figure {
                 pupil: expression.pupil,
             };
         }
-        let mut weights = [0.; FACE.len() + 1];
+        let mut weights = [0.; FACE.len() + 2];
+        weights[FACE.len() + 1] = expression.nostrils;
         weights[..FACE.len()].copy_from_slice(actor.face.weights());
         if !actor.face.talking() {
             weights[FACE.len()] = expression.swallow;

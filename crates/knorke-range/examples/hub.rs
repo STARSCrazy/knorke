@@ -166,13 +166,17 @@ fn main() -> Result<(), String> {
         View::with_figure(host.gpu(), host.shader_packs().clone(), figure).map_err(shown)?;
     host.capture_mouse(true).map_err(shown)?;
 
-    let clips = sound::clips().map(|samples| audio::Clip {
-        samples,
-        rate: sound::RATE,
-        stereo: false,
-    });
+    let (mut banks, data) = sound::Banks::configured().map_err(|e| e.to_string())?;
+    let clips = data
+        .into_iter()
+        .map(|samples| audio::Clip {
+            samples,
+            rate: sound::RATE,
+            stereo: false,
+        })
+        .collect();
     let speakers = host
-        .open_audio(sound::CONFIG, clips.into())
+        .open_audio(sound::CONFIG, clips)
         .map_err(|e| eprintln!("{}", shown(e)))
         .ok();
     let mut sound = Sound::default();
@@ -244,6 +248,12 @@ fn main() -> Result<(), String> {
 
         for _ in 0..step.advance(frame.elapsed_nanos()) {
             let tapped = |k, b| input.pressed(Button::Key(k)) || input.pressed(Button::Pad(b));
+            if input.pressed(Button::Key(Scancode(67))) {
+                eprintln!("F10 · {:?}", banks.next_style());
+            }
+            if input.pressed(Button::Key(Scancode(66))) {
+                eprintln!("F9 · voice bank {}", banks.cycle());
+            }
             let (dx, dy) = input.motion();
 
             // Quick return to the Hub from any world via Tab (SDL scancode 43).
@@ -409,6 +419,7 @@ fn main() -> Result<(), String> {
                         wind: tapped(Scancode::V, PadButton::North),
                         moon: tapped(Scancode::M, PadButton::LeftStick),
                     };
+                    banks.bind(&mut worlds.nerves.performance);
                     worlds.before_stroller = worlds.play.figure;
                     worlds.play.step(next, &[wish]);
                     if let Some((_, key)) = example {
@@ -416,7 +427,9 @@ fn main() -> Result<(), String> {
                     }
                     worlds.reaction = Some(worlds.nerves.step_play(&worlds.play, &view));
                     if let (Some(speaker), Some(cue)) = (speakers.as_ref(), worlds.nerves.cue) {
-                        let _ = speaker.send(sound::vocalize(cue));
+                        for command in banks.commands(cue, &worlds.nerves.performance) {
+                            let _ = speaker.send(command);
+                        }
                     }
                     if let Some(text) =
                         playing::exclaims([&worlds.before_stroller, &worlds.play.figure])
@@ -496,6 +509,9 @@ fn main() -> Result<(), String> {
                 }
                 if let Some((speakers, led)) = speakers.as_ref().zip(view.led) {
                     let time = f64::from(now) / TICKS_PER_SECOND as f64;
+                    sound::track_actor(at, |c| {
+                        let _ = speakers.send(c);
+                    });
                     sound.hear(view.dread, &led.camera, time, |c| {
                         let _ = speakers.send(c);
                     });

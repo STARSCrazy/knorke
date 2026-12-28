@@ -49,6 +49,45 @@ fn skeleton() -> Skeleton {
 }
 
 #[test]
+fn hands_draw_up_and_open_for_balance_without_dragging_the_feet() {
+    use knorke_animation::{Expression, Poser};
+    let sk = skeleton();
+    let mut poser = Poser::default();
+    let mut pose = Vec::new();
+    let mut hands = |brace, soften| {
+        sk.rest_pose(&mut pose);
+        let e = Expression {
+            brace,
+            soften,
+            curl: [brace * 0.86, brace * 0.82],
+            ..Expression::default()
+        };
+        poser.balance(&LIMBS, &sk, &mut pose, e);
+        e.apply(&LIMBS, &mut pose);
+        let before = pose.clone();
+        poser.steady_arms(&LIMBS, &sk, &mut pose, e);
+        for (i, j) in sk.joints().iter().enumerate() {
+            if !LIMBS.arms.iter().flatten().any(|&a| usize::from(a) == i) {
+                assert_eq!(pose[i], before[i]);
+            }
+            if let Some(parent) = j.parent {
+                pose[i] = pose[usize::from(parent)].then(pose[i]);
+            }
+        }
+        LIMBS.arms.map(|arm| pose[usize::from(arm[2])].translation)
+    };
+    let rest = hands(0., 0.);
+    let tense = hands(0.94, 0.);
+    let free = hands(0., 0.87);
+    assert!(
+        tense[0].y > rest[0].y + 0.12 && tense[0].y > tense[1].y + 0.05,
+        "{tense:?}"
+    );
+    assert!(free[1].x < rest[1].x - 0.09, "{free:?}");
+    assert_eq!(hands(0., 0.), rest);
+}
+
+#[test]
 fn each_elbow_follows_its_own_hand() {
     let sk = skeleton();
     for side in 0..2 {

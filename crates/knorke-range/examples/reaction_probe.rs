@@ -18,16 +18,50 @@ fn main() -> std::io::Result<()> {
     std::fs::create_dir_all(&dir)?;
     let mut trace = BufWriter::new(std::fs::File::create_new(dir.join("face.csv"))?);
     let mut audio = BufWriter::new(std::fs::File::create_new(dir.join("voice.f32"))?);
-    let clips = sound::clips();
-    let pcm = clips.each_ref().map(|samples| Pcm {
-        samples,
-        rate: sound::RATE,
-        stereo: false,
-    });
+    let (banks, clips) = sound::Banks::configured()?;
+    let pcm: Vec<_> = clips
+        .iter()
+        .map(|samples| Pcm {
+            samples,
+            rate: sound::RATE,
+            stereo: false,
+        })
+        .collect();
     let mut mixer = Mixer::new(sound::CONFIG);
     let mut face = Face::new(Seed(41));
     let play = Play::new();
     let mut nerves = Nerves::new(Person::relaxed(), &play.figure);
+    banks.bind(&mut nerves.performance);
+    let profile = std::env::args().nth(3);
+    let stem = match profile.as_deref() {
+        Some("track-air") => Some(0),
+        Some("track-voice") => Some(1),
+        _ => None,
+    };
+    if let Some(name) = profile.filter(|_| stem.is_none()) {
+        use knorke_integration::performance::VoiceProfile;
+        nerves.performance.timbre = match name.as_str() {
+            "air" => VoiceProfile {
+                tone: 0.,
+                ..nerves.performance.timbre
+            },
+            "soft" => VoiceProfile {
+                air: 0.85,
+                tone: 0.45,
+                rate: 0.96,
+            },
+            "clear" => VoiceProfile {
+                air: 0.75,
+                tone: 1.15,
+                rate: 1.04,
+            },
+            _ => {
+                return Err(std::io::Error::other(
+                    "expected air, soft, clear, track-air or track-voice",
+                ));
+            }
+        };
+    }
     // Render the complete mixer history before trimming to a requested
     // window so a breath already playing at the cut is retained.
     let (skip, script) = if let Some(spec) = script.strip_prefix("cycle=") {
@@ -44,7 +78,7 @@ fn main() -> std::io::Result<()> {
     let mut samples = vec![0.; sound::RATE as usize / 60 * 2];
     writeln!(
         trace,
-        "tick,feel,jaw,smile,brow,eyes,wide,cheek,breath,guard,stress,turn,crouch,shake,lift,inhale,brace,knees,lids,phase,swallow,nostrils,left,right,flush,sheen,pupil,fatigue"
+        "tick,feel,jaw,smile,brow,eyes,wide,cheek,breath,guard,stress,turn,crouch,shake,lift,inhale,brace,knees,lids,phase,swallow,nostrils,left,right,flush,sheen,pupil,fatigue,chin,air_gain,tone_gain,take,holding,tilt,grip_shake,drive,muscle,cycle_tension,side_look,seal,rounding,focus,recline,upper_lip,neck_arc,arousal,body_arousal,intensity"
     )?;
     for (tick, key) in script.chars().enumerate() {
         nerves.sample(key);
@@ -58,8 +92,18 @@ fn main() -> std::io::Result<()> {
         face.step(1. / 60., [0.; 2]);
         face.express(e);
         if let Some(cue) = nerves.cue {
-            mixer.apply(sound::vocalize(cue));
+            let commands = banks.commands(cue, &nerves.performance);
+            if let Some(i) = stem {
+                mixer.apply(commands[i]);
+            } else {
+                for command in commands {
+                    mixer.apply(command);
+                }
+            }
         }
+        // Fixed listener 1.5 m from the actor in the film. Use the same
+        // distance law and filtering as the real-time playground.
+        sound::track_actor(knorke_math::Vec3::new(0., 0., 1.5), |c| mixer.apply(c));
         mixer.render(&pcm[..], &mut samples);
         if tick < skip {
             continue;
@@ -78,7 +122,7 @@ fn main() -> std::io::Result<()> {
         }
         writeln!(
             trace,
-            ",{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.6},{:.4},{:.4},{:.4},{:.4},{:?},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4}",
+            ",{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.6},{:.4},{:.4},{:.4},{:.4},{:?},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{},{},{:.4},{:.6},{:.5},{:.5},{:.5},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.5},{:.5},{:.5}",
             r.breath,
             r.guard,
             r.stress,
@@ -98,7 +142,27 @@ fn main() -> std::io::Result<()> {
             e.flush,
             e.sheen,
             e.pupil,
-            e.fatigue
+            e.fatigue,
+            e.chin,
+            nerves.performance.layers().0,
+            nerves.performance.layers().1,
+            nerves.performance.layers().2,
+            u8::from(nerves.performance.holding()),
+            e.tilt,
+            e.shake,
+            r.output.autonomic.breath_drive,
+            r.output.autonomic.muscle_tension,
+            r.output.climax.tension,
+            e.side_look,
+            e.seal,
+            e.rounding,
+            e.focus,
+            e.recline,
+            e.upper_lip,
+            e.neck_arc,
+            r.arousal,
+            r.body_arousal,
+            r.output.climax.intensity
         )?;
         for s in &samples {
             audio.write_all(&s.to_le_bytes())?;

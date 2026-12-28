@@ -29,6 +29,7 @@
 //! clothes, `p` `q` `g` `l` `n` water at it (toy pistol, pumped toy gun, garden hose, fire hose,
 //! water cannon), as capitals out of its own hands, `.` nothing.
 //!
+//! Use 1J for a standing side view to inspect head and shoulder motion.
 //! Prefix the script with `cycle=9000:` to preview one isolated cycle after 9000 ticks.
 //! For touch reactions use `i` for a full shot, `I` for a portrait, `t` to tickle, `r` for pain, `y` for a stroke.
 //! In a folder whose name ends in `quer` or `vorn` the camera of that is at its side or before it.
@@ -600,6 +601,14 @@ fn play_film<'d>(
     let yard = Sim::new();
     let mut play = Play::new();
     let mut nerves = Nerves::new(Person::relaxed(), &play.figure);
+    #[cfg(feature = "sound")]
+    if std::env::var_os("KNORKE_VOICE_BANKS").is_some()
+        || std::env::var_os("KNORKE_REACTION").is_some()
+    {
+        let (banks, _) =
+            knorke_range::view::sound::Banks::configured().map_err(|e| e.to_string())?;
+        banks.bind(&mut nerves.performance);
+    }
     let script = if let Some(spec) = script.strip_prefix("cycle=") {
         let (offset, keys) = spec.split_once(':').ok_or("cycle=<tick>:<keys>")?;
         nerves.preview_cycle(offset.parse().map_err(|_| "invalid cycle tick")?)?;
@@ -628,6 +637,7 @@ fn play_film<'d>(
     let mut spent = [0.0_f32; 2];
     let mut pokes = 0.0_f32;
     let mut touched = 0;
+    let mut side_view = false;
     for t in 0..n * nth {
         let mut w = PlayWish {
             slime,
@@ -650,9 +660,10 @@ fn play_film<'d>(
             Some('b') => w.shot = Thrown::Ball,
             Some('B') => w.shot = Thrown::Bullet,
             Some('u') => steer.yaw += core::f32::consts::PI / 60.0,
-            Some(key @ ('i' | 'I')) => {
+            Some(key @ ('i' | 'I' | 'J')) => {
                 steer.face(&play.figure);
-                steer.near = *key == 'I';
+                side_view = *key == 'J';
+                steer.near = *key == 'I' || side_view;
                 if steer.near {
                     steer.yaw = 0.14 - play.figure.yaw;
                 }
@@ -718,11 +729,23 @@ fn play_film<'d>(
         steer.yaw += round;
         playing::show(&mut view, &mut steer, &play, &before, 1.0, 1.0 / 60.0);
         steer.yaw -= round;
+        view.gaze_target = None;
         if steer.near
             && let Some(led) = &mut view.led
         {
             // Keep the head tracker and perspective of the game, with a portrait lens.
             led.camera.fov_y = 32.0;
+            // Keep the portrait camera as gaze target for both angles. Moving
+            // the observer must not make the actor turn toward the side lens.
+            if side_view {
+                view.gaze_target = Some(led.camera.position);
+                let yaw = 1.90 - play.figure.yaw;
+                let (s, c) = det::sin_cos(yaw);
+                led.camera.yaw = yaw;
+                led.camera.pitch = -0.035;
+                led.camera.fov_y = 37.;
+                led.camera.position = play.figure.pos + Vec3::new(-3.4 * s, 1.01, 3.4 * c);
+            }
         }
         playing::feels(&mut view, Some(&reaction));
         view.express(nerves.performance.expression);

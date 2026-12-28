@@ -7,6 +7,16 @@ use knorke_math::{Quat, Vec3};
 pub struct Expression {
     /// Brief, open expression at the peak of an emotional response.
     pub awe: f32,
+    /// Delayed upward head pitch in radians.
+    pub chin: f32,
+    /// Fraction of cervical extension for a backward head movement.
+    pub neck_arc: f32,
+    /// Backward weight transfer while standing, normalized.
+    pub recline: f32,
+    /// Lift the upper lip independently from the jaw.
+    pub upper_lip: f32,
+    /// Slow lateral head tilt in radians, independent of fine tremor.
+    pub tilt: f32,
     /// Mouth aperture for breathing, vocalization or expression.
     pub jaw: f32,
     /// Lift of the cheeks and corners of the mouth.
@@ -29,7 +39,15 @@ pub struct Expression {
     pub shake: f32,
     /// Partial closure in addition to natural blinking.
     pub lids: f32,
-    /// Downward glance in radians.
+    /// Additional horizontal eye turn, in radians.
+    pub side_look: f32,
+    /// Lip rounding and contact independent of jaw rotation.
+    pub rounding: f32,
+    /// Fraction of current jaw opening compensated by the lips.
+    pub seal: f32,
+    /// Tension between the eyebrows, independent of blinking.
+    pub focus: f32,
+    /// Downward glance in radians (negative to look up).
     pub glance: f32,
     /// Brief lift of the throat.
     pub swallow: f32,
@@ -99,18 +117,28 @@ impl Expression {
         let t = self.tremor;
         turn(
             limbs.chest,
-            self.bend - 0.042 * self.inhale + 0.044 * self.fatigue,
+            self.bend - 0.093 * self.recline - 0.042 * self.inhale + 0.044 * self.fatigue,
             self.twist,
             t + 0.38 * self.twist,
             self.lift,
         );
+        if self.neck_arc > 0. && limbs.neck != limbs.head && limbs.neck != limbs.chest {
+            turn(
+                limbs.neck,
+                -0.29 * self.neck_arc,
+                0.,
+                0.021 * self.neck_arc,
+                0.,
+            );
+        }
         turn(
             limbs.head,
             -0.42 * self.bend + t + 0.08 * self.glance + 0.093 * self.fatigue
                 - 0.047 * self.swallow
-                - 0.065 * self.awe,
+                - 0.065 * self.awe
+                - self.chin,
             -0.6 * self.twist,
-            -t - 1.6 * self.shift,
+            -t - 1.6 * self.shift + self.tilt,
             0.,
         );
         for (arm, side) in limbs.arms.into_iter().zip([1., -1.]) {
