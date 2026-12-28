@@ -8,6 +8,7 @@
 //!
 //! `knorke-render3d` draws it. The numbers here are the same on every platform, so a
 //! simulation may use them.
+use crate::air::Air;
 use knorke_math::{Srgba8, Vec2, det};
 use knorke_types::{splitmix64, unit_f32};
 
@@ -105,6 +106,10 @@ pub struct Sky {
     pub drift: Vec2,
     /// How bright the glow around the sun is; 0 = no sun to see.
     pub sun: f32,
+    /// The sky itself as the air makes it, by the height of the sun, in place of background and
+    /// gradient. Those and the backdrop's layers (stars) show only where it is dark. Distant things
+    /// fade into it. `None` = the background's.
+    pub air: Option<Air>,
 }
 
 impl Default for Sky {
@@ -113,7 +118,20 @@ impl Default for Sky {
             clouds: 0.4,
             drift: Vec2::new(6.0, 2.0),
             sun: 1.0,
+            air: None,
         }
+    }
+}
+
+impl Sky {
+    /// Of the sky what lights a scene on its own: neither sun nor clouds. `None` = nothing.
+    pub fn bare(self) -> Option<Self> {
+        self.air?;
+        Some(Self {
+            clouds: 0.0,
+            sun: 0.0,
+            ..self
+        })
     }
 }
 

@@ -8,6 +8,7 @@
 //! stands in it.
 use super::*;
 
+use crate::air::AirUniform;
 use crate::sea::{SeaUniform, sea_uniform};
 use knorke_math::Vec2;
 use knorke_scene3d::sea::{Moment, Shore, Swell, TILES, Waves};
@@ -25,7 +26,8 @@ pub(super) struct SeaMaps<'d> {
     foam: Texture<'d>,
     /// The foam's pattern is drawn.
     foamed: std::cell::Cell<bool>,
-    ground: Texture<'d>,
+    /// As large as the picture, from the first sea on.
+    ground: Option<Texture<'d>>,
     swell: Swell,
 }
 
@@ -54,30 +56,34 @@ impl<'d> Renderer3d<'d> {
             return Ok(());
         }
         let sea = o.sea.unwrap_or_default();
-        let size = |m: &SeaMaps<'_>| (m.ground.desc().width, m.ground.desc().height);
-        if self.sea_maps.as_deref().map(size) != Some((w, h)) {
+        if self.sea_maps.is_none() {
             let usage = SDL_GPUTextureUsageFlags(
                 SDL_GPU_TEXTUREUSAGE_COLOR_TARGET.0 | SDL_GPU_TEXTUREUSAGE_SAMPLER.0,
             );
             let texture =
                 |w, h| Texture::new(self.gpu, TextureDesc::new(w, h, PICTURE_FORMAT, usage));
-            // the old maps go before the new ones come
-            self.sea_maps = None;
             self.sea_maps = Some(Box::new(SeaMaps {
                 tiles: texture(TILES as u32 * CELL, 2 * CELL)?,
                 foam: texture(FOAM, FOAM)?,
                 foamed: false.into(),
-                ground: texture(w, h)?,
+                ground: None,
                 swell: Swell::new(sea.wind, sea.to),
             }));
         }
         let maps = (self.sea_maps.as_mut()).ok_or_else(|| not_prepared("the sea"))?;
+        if o.sea.is_some() {
+            let read = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+            cover::fit(&mut maps.ground, self.gpu, (w, h), PICTURE_FORMAT, read)?;
+        }
         if !maps.swell.is_of(&sea) {
             maps.swell = Swell::new(sea.wind, sea.to);
         }
         let bg = o.background.to_linear();
         let tint = frame.scene.lights.sky_tint();
         let background = [bg.r * tint[0], bg.g * tint[1], bg.b * tint[2]];
+        // the horizon, which the air makes if there is any
+        let air = self.air_maps.as_ref().filter(|_| self.air);
+        let background = air.map_or(background, |maps| maps.light().horizon);
         // without a sky of its own the sea mirrors a clear one without the sun's glow
         let sky = o.sky.unwrap_or(Sky {
             clouds: 0.0,
@@ -118,6 +124,11 @@ impl<'d> Renderer3d<'d> {
         Ok(())
     }
 
+    /// Whether some of the frame's lens is under water.
+    pub(super) fn under_water(&self) -> bool {
+        self.sea.as_ref().is_some_and(|s| s.under)
+    }
+
     /// Records the passes over `picture`, the target the opaque draws went into; `shadows` are
     /// the sun's map and the lamps'.
     pub(super) fn record_sea(
@@ -141,7 +152,15 @@ impl<'d> Renderer3d<'d> {
             };
             self.cover(cmd, program, into, load, fragment)
         };
-        if draw.sky {
+        let none = AirUniform::default();
+        let air: &[u8] = bytemuck::cast_slice(self.aired().map_or(&none, |a| a.uniform()));
+        // the surface reads the sky's table wherever it is one; without air any texture does
+        let table = self.linear(self.aired().map_or(foam, |maps| maps.sky()));
+        if let Some(maps) = self.aired() {
+            let [through, again] = maps.tables().map(|t| self.linear(t));
+            let read = [self.nearest(depth), table, through, again];
+            fill(AIR, picture, Load::Load, &read, &[sea, light, look, air])?;
+        } else if draw.sky {
             let read = [self.nearest(depth)];
             fill(SKY, picture, Load::Load, &read, &[sea, light, look])?;
         }
@@ -154,7 +173,7 @@ impl<'d> Renderer3d<'d> {
         }
         let uniforms = [sea, bytemuck::cast_slice(&waves[..])];
         fill(SEA_WAVES, tiles, anew, &[], &uniforms)?;
-        let ground = maps.ground.texture_ref();
+        let ground = map_ref(&maps.ground, "the ground under the sea")?;
         let read = [self.nearest(picture), self.nearest(depth)];
         let size = [self.view[5][0], self.view[5][1], self.view[4][3], 0.0];
         fill(
@@ -166,7 +185,13 @@ impl<'d> Renderer3d<'d> {
         )?;
         if draw.under {
             let read = [self.linear(foam), self.nearest(ground)];
-            fill(SEA_UNDER, picture, Load::Load, &read, &[sea, light, look])?;
+            fill(
+                SEA_UNDER,
+                picture,
+                Load::Load,
+                &read,
+                &[sea, light, look, air],
+            )?;
         }
 
         let mut pass = cmd.render_pass_with_depth(
@@ -184,9 +209,14 @@ impl<'d> Renderer3d<'d> {
                 ..Default::default()
             },
             fragment: StageBindings {
-                samplers: &[self.linear(tiles), self.linear(foam), self.nearest(ground)],
+                samplers: &[
+                    self.linear(tiles),
+                    self.linear(foam),
+                    self.nearest(ground),
+                    table,
+                ],
                 storage_textures: shadows,
-                uniforms: &[sea, light, look],
+                uniforms: &[sea, light, look, air],
                 ..Default::default()
             },
         };

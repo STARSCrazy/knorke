@@ -26,6 +26,8 @@
 //! Coordinate space: world space of `knorke-scene3d` (x east, y up, z south); the view uniform
 //! carries the camera basis, the shader maps world to view space itself.
 
+#[cfg_attr(not(feature = "gpu"), allow(dead_code, reason = "for the renderer"))]
+mod air;
 mod backdrop;
 #[cfg(feature = "virtual-geometry")]
 pub mod geometry;
@@ -46,11 +48,13 @@ mod view;
 /// The surface of a texture (3D-3 C7), set with `Textures::set_surface`.
 pub use knorke_scene3d::textures::Surface;
 
+pub use air::AirUniform;
 pub use backdrop::{BackLayer, back_layers};
 pub use grid_chunks::{
     CHUNK, GridChunks, GridQuad, NO_CAST, REPEAT, SOLID, SUN_ONLY, build_shadow, grid_quad,
 };
 pub use inspect::{Inspect, Map};
+pub use knorke_scene3d::air::{Air, AirLight, AirTables};
 pub use knorke_scene3d::{Sea, Shore, Sky};
 pub use light::{Environment, FrameLight, LightUniform, Places, Probe};
 pub use look::{

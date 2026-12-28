@@ -16,6 +16,7 @@
 // `!(x > 0.0)` rejects NaN on purpose (ported pixelraum checks).
 #![allow(clippy::neg_cmp_op_on_partial_ord)]
 
+pub mod air;
 pub mod anim;
 pub mod backdrop;
 pub mod blend;
@@ -35,6 +36,7 @@ pub mod texture;
 pub mod textures;
 pub mod view;
 
+pub use air::{Air, AirLight, AirTables};
 pub use anim::{anim_frame, quantize_time};
 pub use backdrop::{Backdrop, Backdrops, Layer};
 pub use camera::{Camera, NearFade};

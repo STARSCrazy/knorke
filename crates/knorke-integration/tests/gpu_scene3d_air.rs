@@ -1,0 +1,302 @@
+//! The sky of the GPU 3D renderer and what hangs in it: the air by the height of the sun, a picture as sky, clouds
+//! and banks of fog.
+//!
+//! Needs a Vulkan device and the packs of `cargo xtask shaders`; skips without them (a failure with
+//! `KNORKE_REQUIRE_GPU=1`). With `KNORKE_LOOK` set it writes pictures to look at into `target/look`.
+#![cfg(all(feature = "gpu", feature = "pixel"))]
+
+mod common;
+
+use knorke_gpu::Gpu;
+use knorke_gpu::half_to_f32;
+use knorke_gpu::test_support::{on_each_backend, read_texture};
+use knorke_math::{Srgba8, det};
+use knorke_render::camera::View;
+use knorke_render::texture::Texture;
+use knorke_render::{Camera, DrawItem, DrawList, Mesh, MeshDraw, Scene3d, Vec3, Vertex};
+use knorke_render3d::{Air, AirTables, Environment, Frame3d, Options3d, Renderer3d, Sea, Sky};
+use knorke_scene3d::air::bright;
+use knorke_scene3d::light::Sun;
+
+use common::render3d::{draw_hdr, encode, hdr_target};
+
+const W: usize = 320;
+const H: usize = 200;
+
+/// A scene, its list and the eye.
+struct World {
+    scene: Scene3d,
+    list: DrawList,
+    eye: Vec3,
+    yaw: f32,
+    pitch: f32,
+    time: f64,
+}
+
+/// The unit vector to a sun so many degrees up, straight ahead of a camera without yaw.
+fn sun_at(degrees: f32) -> Vec3 {
+    let (s, c) = det::sin_cos(degrees.to_radians());
+    Vec3::new(0.0, s, -c)
+}
+
+impl World {
+    /// Boards of a colour, each a corner and two sides.
+    fn new(boards: &[([Vec3; 3], Srgba8)]) -> Self {
+        let mut world = Self {
+            scene: Scene3d::new(),
+            list: DrawList::new(),
+            eye: Vec3::new(0.0, 2.0, 0.0),
+            yaw: 0.0,
+            pitch: 0.0,
+            time: 0.0,
+        };
+        for &([o, du, dv], c) in boards {
+            let texture = Texture::from_rgba(1, 1, &[c.r, c.g, c.b, 255]).unwrap();
+            let texture = world.scene.textures.add(texture);
+            let [a, b, c, d] = [o, o + du, o + du + dv, o + dv].map(|p| Vertex {
+                x: p.x,
+                y: p.y,
+                z: p.z,
+                u: 0.0,
+                v: 0.0,
+            });
+            let mesh = world.scene.meshes.insert(Mesh::new(&[a, b, c, a, c, d]));
+            let draw = MeshDraw::new(texture, 1.0, false);
+            world.list.push(DrawItem::Mesh(mesh, draw));
+        }
+        world
+    }
+
+    /// Grass to the horizon with grey towers on it, farther and farther off.
+    fn towers() -> Self {
+        let v = Vec3::new;
+        let wide = 60_000.0;
+        let ground = [
+            v(-wide, 0.0, -wide),
+            v(2.0 * wide, 0.0, 0.0),
+            v(0.0, 0.0, 2.0 * wide),
+        ];
+        let mut boards = vec![(ground, Srgba8::rgb(96, 110, 70))];
+        for k in 0..12 {
+            let far = 60.0 * 1.75_f32.powi(k);
+            let (half, high) = (0.05 * far, 0.02 * far + 25.0 + 0.09 * far);
+            let x = far * [0.1, -0.35, 0.5, -0.6][k as usize % 4];
+            let o = v(x - half, 0.0, -far);
+            let grey = Srgba8::rgb(150, 140, 130);
+            boards.push(([o, v(2.0 * half, 0.0, 0.0), v(0.0, high, 0.0)], grey));
+            let side = [
+                o + v(2.0 * half, 0.0, 0.0),
+                v(0.0, 0.0, -2.0 * half),
+                v(0.0, high, 0.0),
+            ];
+            boards.push((side, grey));
+        }
+        Self::new(&boards)
+    }
+
+    /// Lights it by a sun at `to_sun` as the air has it.
+    fn under(&mut self, to_sun: Vec3) -> Environment {
+        let light = AirTables::new(&Air::default()).light(self.eye.y, to_sun);
+        let (color, strength) = bright(light.sun);
+        self.scene.lights.sun = Some(Sun {
+            dir: -to_sun,
+            color,
+            strength,
+            shadows: false,
+        });
+        Environment::under(&light)
+    }
+
+    fn view(&self, w: usize, h: usize) -> View {
+        let camera = Camera {
+            position: self.eye,
+            yaw: self.yaw,
+            pitch: self.pitch,
+            ..Camera::default()
+        };
+        View::new(&camera, w, h, 0.0)
+    }
+
+    /// The linear picture, RGBA16F.
+    fn shot<'d>(
+        &self,
+        gpu: Gpu<'d>,
+        r: &mut Renderer3d<'d>,
+        (w, h): (usize, usize),
+        options: Options3d,
+    ) -> Vec<u8> {
+        let target = hdr_target(gpu, w, h);
+        let frame = Frame3d {
+            scene: &self.scene,
+            list: &self.list,
+            view: self.view(w, h),
+            time: self.time,
+            options: Options3d {
+                lighting: true,
+                ..options
+            },
+            palette: None,
+        };
+        draw_hdr(gpu, r, &frame, &target);
+        read_texture(gpu, target.texture_ref())
+    }
+
+    /// Writes `target/look/<name>.png`, if somebody wants to look.
+    fn look<'d>(&self, gpu: Gpu<'d>, r: &mut Renderer3d<'d>, name: &str, options: Options3d) {
+        if std::env::var_os("KNORKE_LOOK").is_none() {
+            return;
+        }
+        let size = (1280, 720);
+        let picture = encode(&self.shot(gpu, r, size, options));
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/look");
+        std::fs::create_dir_all(&dir).unwrap();
+        common::save_png(
+            &dir.join(format!("{name}.png")),
+            size.0,
+            size.1,
+            &picture,
+            1,
+        );
+    }
+}
+
+/// Linear colour of pixel (x, y) of a `W` x `H` picture.
+fn at(picture: &[u8], x: usize, y: usize) -> [f32; 3] {
+    let px = &picture[8 * (y * W + x)..][..6];
+    [0, 2, 4].map(|i| half_to_f32(u16::from_le_bytes([px[i], px[i + 1]])))
+}
+
+fn sky(air: Air) -> Options3d {
+    Options3d {
+        sky: Some(Sky {
+            clouds: 0.0,
+            sun: 0.0,
+            air: Some(air),
+            ..Sky::default()
+        }),
+        ..Options3d::default()
+    }
+}
+
+#[test]
+fn the_sky_has_the_colours_of_the_air() {
+    on_each_backend(|gpu, packs| {
+        // a renderer knows a mesh by its handle: each world its own
+        let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+        let mut world = World::new(&[]);
+        let plain = Options3d {
+            background: Srgba8::rgb(20, 40, 90),
+            ..Options3d::default()
+        };
+        let before = world.shot(gpu, &mut r, (W, H), plain);
+        for (degrees, pitch) in [(50.0, 0.5), (8.0, 0.2), (0.5, 0.1), (-4.0, 0.2)] {
+            let to_sun = sun_at(degrees);
+            let air = Air {
+                to_sun: Some(to_sun),
+                haze: 2.0,
+                ..Air::default()
+            };
+            world.pitch = pitch;
+            let picture = world.shot(gpu, &mut r, (W, H), sky(air));
+            let (tables, view) = (AirTables::new(&air), world.view(W, H));
+            for (x, y) in [(20, 10), (160, 40), (300, 70), (100, 100), (250, 185)] {
+                let n = view.ray(x, y);
+                // the table's height counts in steps
+                let (gpu, cpu) = (at(&picture, x, y), tables.toward(0.0, n, to_sun));
+                for c in 0..3 {
+                    let off = (gpu[c] - cpu[c]).abs();
+                    assert!(
+                        off < 0.03 * cpu[c] + 1e-3,
+                        "sun {degrees}, {n:?}: {gpu:?} on the GPU, {cpu:?} on the CPU"
+                    );
+                }
+            }
+        }
+        assert!(
+            world.shot(gpu, &mut r, (W, H), plain) == before,
+            "off is off"
+        );
+    });
+}
+
+#[test]
+fn far_things_take_the_colour_of_the_air_and_stars_show_only_at_night() {
+    on_each_backend(|gpu, packs| {
+        let v = Vec3::new;
+        let black = |x: f32, far: f32| {
+            let s = 0.4 * far;
+            let o = v(x * far, -0.5 * s, -far);
+            ([o, v(s, 0.0, 0.0), v(0.0, s, 0.0)], Srgba8::BLACK)
+        };
+        let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+        // black boards 30 metres and 20 kilometres off
+        let mut world = World::new(&[black(-0.5, 30.0), black(0.1, 20_000.0)]);
+        world.eye = Vec3::default();
+        let day = Air {
+            to_sun: Some(sun_at(50.0)),
+            ..Air::default()
+        };
+        let lit = world.shot(gpu, &mut r, (W, H), sky(day));
+        let (near, far) = (at(&lit, 110, 100), at(&lit, 212, 100));
+        assert_eq!(near, [0.0; 3], "near by the air is clear");
+        assert!(
+            far[2] > 0.05 && far[2] > 1.3 * far[0],
+            "far off it is blue: {far:?}"
+        );
+
+        // the background shows through the air of the night and drowns by day
+        let red = |air: Air| Options3d {
+            background: Srgba8::rgb(200, 0, 0),
+            ..sky(air)
+        };
+        let night = Air {
+            to_sun: Some(sun_at(-30.0)),
+            ..Air::default()
+        };
+        world.pitch = 0.6;
+        let red_of = |p: &[u8]| at(p, W / 2, 20)[0];
+        let (dark, clear) = (
+            world.shot(gpu, &mut r, (W, H), red(night)),
+            world.shot(gpu, &mut r, (W, H), sky(day)),
+        );
+        assert!(red_of(&dark) > 0.4, "{}", red_of(&dark));
+        let bright = world.shot(gpu, &mut r, (W, H), red(day));
+        assert!((red_of(&bright) - red_of(&clear)).abs() < 0.03);
+
+        // pictures to look at
+        let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+        let mut land = World::towers();
+        for (name, degrees, yaw, haze) in [
+            ("air_noon", 50.0, 0.0, 1.0),
+            ("air_low", 12.0, 0.0, 1.0),
+            ("air_dusk", 1.0, 0.0, 1.0),
+            ("air_dusk_away", 1.0, std::f32::consts::PI, 1.0),
+            ("air_after", -4.0, 0.0, 1.0),
+            ("air_haze", 35.0, 0.0, 10.0),
+        ] {
+            land.yaw = yaw;
+            land.eye.y = 30.0;
+            let environment = Some(land.under(sun_at(degrees)));
+            let air = Air {
+                to_sun: Some(sun_at(degrees)),
+                haze,
+                ..Air::default()
+            };
+            let mut options = Options3d {
+                environment,
+                ..sky(air)
+            };
+            options.sky.as_mut().unwrap().sun = 1.0;
+            land.look(gpu, &mut r, name, options);
+        }
+        let mut coast = World::new(&[]);
+        coast.eye.y = 6.0;
+        for (name, degrees) in [("air_sea_noon", 40.0), ("air_sea_dusk", 3.0)] {
+            coast.under(sun_at(degrees));
+            let mut options = sky(Air::default());
+            options.sky.as_mut().unwrap().sun = 1.0;
+            options.sea = Some(Sea::default());
+            coast.look(gpu, &mut r, name, options);
+        }
+    });
+}

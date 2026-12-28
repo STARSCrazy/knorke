@@ -36,6 +36,7 @@
 
 use std::hash::{Hash, Hasher};
 
+mod air;
 mod ambient;
 mod cover;
 mod hair;
@@ -168,6 +169,12 @@ const SEA: ProgramIndex = 44;
 const SKY: ProgramIndex = 45;
 /// The water between an eye under it and what stands there.
 const SEA_UNDER: ProgramIndex = 46;
+/// The air: its table of the whole sky, the sky and what lies before distant things.
+const AIR_TABLE: ProgramIndex = 47;
+const AIR: ProgramIndex = 48;
+const HAZE: ProgramIndex = 49;
+/// Programs in all.
+const COUNT: usize = 50;
 
 /// Format of the second target of the opaque programs with outlines: face normal and view depth
 /// in full floats, as the CPU's G-buffer compares them.
@@ -332,8 +339,8 @@ const LOOK_PROGRAM: ProgramDesc =
 
 /// The scene programs, the opaque ones again with the outlines' second target, the look pass
 /// and the passes of ambient occlusion, mist, lens, mirror, stains, sea and sky.
-const PROGRAMS: [ProgramDesc; SEA_UNDER + 1] = {
-    let mut all = [LOOK_PROGRAM; SEA_UNDER + 1];
+const PROGRAMS: [ProgramDesc; COUNT] = {
+    let mut all = [LOOK_PROGRAM; COUNT];
     let mut i = 0;
     while i < LOOK {
         all[i] = if i < NORMALS {
@@ -389,6 +396,9 @@ const PROGRAMS: [ProgramDesc; SEA_UNDER + 1] = {
     all[SEA_GROUND] = ProgramDesc::new(full, "scene3d_sea_ground.frag", Blend::Opaque);
     all[SEA_UNDER] = ProgramDesc::new(full, "scene3d_sea_under.frag", Blend::Opaque);
     all[SKY] = ProgramDesc::new(full, "scene3d_sky.frag", Blend::Opaque);
+    all[AIR_TABLE] = ProgramDesc::new(full, "scene3d_air_table.frag", Blend::Opaque);
+    all[AIR] = ProgramDesc::new(full, "scene3d_air.frag", Blend::AlphaRgb);
+    all[HAZE] = ProgramDesc::new(full, "scene3d_haze.frag", Blend::AlphaRgb);
     all[SEA] = ProgramDesc {
         depth: DEPTH,
         ..ProgramDesc::new("scene3d_sea.vert", "scene3d_sea.frag", Blend::Opaque)
@@ -567,7 +577,7 @@ impl Options3d {
     }
 
     /// The same surfaces and light without anything that is laid over them or that changes the
-    /// finished picture.
+    /// finished picture; of the sky what lights them.
     fn bare(self) -> Self {
         Self {
             quantize: false,
@@ -575,7 +585,7 @@ impl Options3d {
             ambient_occlusion: None,
             mist: None,
             sea: None,
-            sky: None,
+            sky: self.sky.and_then(Sky::bare),
             exposure: None,
             focus: None,
             film: None,
@@ -1139,6 +1149,9 @@ pub struct Renderer3d<'d> {
     /// Sea and sky of the frame (`None` = neither).
     sea: Option<sea::SeaDraw>,
     sea_maps: Option<Box<sea::SeaMaps<'d>>>,
+    /// Whether the frame has air, and what it is drawn from, since the first that had.
+    air: bool,
+    air_maps: Option<Box<air::AirMaps<'d>>>,
     /// The lens of the frame (`None` = off) and its maps.
     lens: Option<LensUniform>,
     lens_maps: Option<lens::LensMaps<'d>>,
@@ -1260,6 +1273,8 @@ impl<'d> Renderer3d<'d> {
             mist_map: None,
             sea: None,
             sea_maps: None,
+            air: false,
+            air_maps: None,
             lens: None,
             lens_maps: None,
             mirror: None,
@@ -1327,6 +1342,7 @@ impl<'d> Renderer3d<'d> {
                     background: Srgba8::BLACK,
                     fog: Fog::default(),
                     look: Look::default(),
+                    sky: None,
                     inspect: frame.options.inspect,
                     ..frame.options.bare()
                 },
@@ -1374,6 +1390,7 @@ impl<'d> Renderer3d<'d> {
         }
         self.prepare_ambient(frame, w, h)?;
         self.prepare_mist(o, frame.time, w, h)?;
+        self.prepare_air(frame)?;
         self.prepare_sea(frame, w, h)?;
         self.prepare_stains(frame)?;
         let flag = |b: bool| if b { 1.0 } else { 0.0 };
@@ -3234,8 +3251,12 @@ impl<'d> Renderer3d<'d> {
         if let Some(mirror) = &self.mirror {
             self.record_mirror(cmd, picture, mirror)?;
         }
+        self.record_air(cmd)?;
         if let Some(sea) = &self.sea {
             self.record_sea(cmd, picture, &shadow_map, sea)?;
+        }
+        if let Some(maps) = self.aired().filter(|_| !self.under_water()) {
+            self.record_haze(cmd, picture, maps)?;
         }
         if let Some(uniform) = &self.mist {
             self.record_mist(cmd, picture, &shadow_map, uniform)?;
