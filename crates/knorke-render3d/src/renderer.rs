@@ -38,6 +38,7 @@ use std::hash::{Hash, Hasher};
 
 mod ambient;
 mod cover;
+mod crowd;
 mod hair;
 mod lens;
 mod mirror;
@@ -50,6 +51,7 @@ mod skin;
 mod stains;
 #[cfg(feature = "virtual-geometry")]
 pub(crate) mod stream;
+mod swarm;
 
 use knorke_gpu::sys::gpu::{
     SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, SDL_GPU_COMPAREOP_ALWAYS, SDL_GPU_COMPAREOP_GREATER,
@@ -67,6 +69,7 @@ use knorke_gpu::{
     UploadBuffer,
 };
 use knorke_math::{Srgba8, Vec3, Vec3Ext, bytemuck};
+use knorke_scene3d::Crowd;
 use knorke_scene3d::backdrop::Layer;
 use knorke_scene3d::blend::{BLEND_ADD, BLEND_ALPHA};
 use knorke_scene3d::grid::GridMap;
@@ -82,9 +85,11 @@ use knorke_scene3d::sprite::{SPRITE_BILLBOARD, SPRITE_NO_SHADOW, Sprite};
 use knorke_scene3d::view::View;
 use knorke_types::{BitSet, Diagnostic, DiagnosticCode, Handle, HandleMap, Revision, StableHasher};
 
+use crowd::{CrowdDraw, GpuCrowd};
 use hair::HairCast;
 pub use hair::RENDER3D_HAIR;
 pub use skin::RENDER3D_POSE;
+use swarm::{Flight, Flights};
 
 use crate::backdrop::{BackLayer, back_layers};
 use crate::grid_chunks::{CHUNK, GridChunks, GridQuad, NO_CAST, build_shadow, grid_quad};
@@ -168,6 +173,16 @@ const SEA: ProgramIndex = 44;
 const SKY: ProgramIndex = 45;
 /// The water between an eye under it and what stands there.
 const SEA_UNDER: ProgramIndex = 46;
+/// A mesh at many places: `+ 1` seen from both sides, `+ 2` with a normal per vertex, and
+/// `+ CROWD_NORMALS` with the outlines' second target.
+const CROWD: ProgramIndex = 47;
+const CROWD_NORMALS: ProgramIndex = 4;
+const SHADOW_CROWD: ProgramIndex = 55;
+/// Particles by the time alone and bands through points, `+ 1` additive.
+const SWARM: ProgramIndex = 56;
+const RIBBON: ProgramIndex = 58;
+/// The depth of the opaque picture for those two.
+const DEPTH_COPY: ProgramIndex = 60;
 
 /// Format of the second target of the opaque programs with outlines: face normal and view depth
 /// in full floats, as the CPU's G-buffer compares them.
@@ -326,24 +341,27 @@ const SCENE_PROGRAMS: [ProgramDesc; NORMALS] = [
     shadow("scene3d_shadow_hair.vert"),
 ];
 
+/// What the outlines read.
+const NORMAL_TARGET: Option<SecondTarget> = Some(SecondTarget {
+    format: SURFACE_FORMAT,
+    blend: Blend::Opaque,
+});
+
 /// The look pass: every pixel once, no depth.
 const LOOK_PROGRAM: ProgramDesc =
     ProgramDesc::new("scene3d_backdrop.vert", "scene3d_look.frag", Blend::Opaque);
 
 /// The scene programs, the opaque ones again with the outlines' second target, the look pass
-/// and the passes of ambient occlusion, mist, lens, mirror, stains, sea and sky.
-const PROGRAMS: [ProgramDesc; SEA_UNDER + 1] = {
-    let mut all = [LOOK_PROGRAM; SEA_UNDER + 1];
+/// the passes of ambient occlusion, mist, lens, mirror, stains, sea and sky, the crowds, swarms and ribbons.
+const PROGRAMS: [ProgramDesc; DEPTH_COPY + 1] = {
+    let mut all = [LOOK_PROGRAM; DEPTH_COPY + 1];
     let mut i = 0;
     while i < LOOK {
         all[i] = if i < NORMALS {
             SCENE_PROGRAMS[i]
         } else {
             ProgramDesc {
-                second: Some(SecondTarget {
-                    format: SURFACE_FORMAT,
-                    blend: Blend::Opaque,
-                }),
+                second: NORMAL_TARGET,
                 ..SCENE_PROGRAMS[i - NORMALS]
             }
         };
@@ -393,6 +411,32 @@ const PROGRAMS: [ProgramDesc; SEA_UNDER + 1] = {
         depth: DEPTH,
         ..ProgramDesc::new("scene3d_sea.vert", "scene3d_sea.frag", Blend::Opaque)
     };
+    let mut i = 0;
+    while i < 2 * CROWD_NORMALS {
+        let (vertex, fragment) = if i & 2 == 0 {
+            ("scene3d_crowd.vert", "scene3d_crowd.frag")
+        } else {
+            ("scene3d_crowd_smooth.vert", "scene3d_crowd_smooth.frag")
+        };
+        all[CROWD + i] = ProgramDesc {
+            cull: if i & 1 == 0 { Cull::Front } else { Cull::None },
+            depth: DEPTH,
+            second: if i < CROWD_NORMALS {
+                None
+            } else {
+                NORMAL_TARGET
+            },
+            ..ProgramDesc::new(vertex, fragment, Blend::Opaque)
+        };
+        i += 1;
+    }
+    all[SHADOW_CROWD] = shadow("scene3d_shadow_crowd.vert");
+    let (swarm, ribbon) = ("scene3d_swarm.vert", "scene3d_ribbon.vert");
+    all[SWARM] = blended(swarm, "scene3d_swarm.frag", false, false);
+    all[SWARM + 1] = blended(swarm, "scene3d_swarm.frag", false, true);
+    all[RIBBON] = blended(ribbon, "scene3d_swarm.frag", false, false);
+    all[RIBBON + 1] = blended(ribbon, "scene3d_swarm.frag", false, true);
+    all[DEPTH_COPY] = ProgramDesc::new(full, "scene3d_depth.frag", Blend::Opaque);
     all
 };
 
@@ -631,6 +675,9 @@ pub struct Stats3d {
     pub vertices: u32,
     /// Point lights that light the frame.
     pub lights: u32,
+    /// Grid chunks and meshes left out of `draws` because they lie outside the view or beyond
+    /// their sight range (`MeshDraw::sight`, `Options3d::draw_distance`).
+    pub culled: u32,
 }
 
 /// A storage buffer and the bytes of its last write.
@@ -703,6 +750,8 @@ struct GpuGrid<'d> {
     shadow_quads: Vec<u32>,
     /// The renderer's opacity generation the shadow-only quads were built for; None: stale.
     shadow_built: Option<u64>,
+    /// Per chunk the box around its quads, the transparent ones too.
+    boxes: Vec<Bounds>,
     /// Per chunk the height range of its quads and of its shadow-only quads (empty: +inf, -inf).
     heights: Vec<(f32, f32)>,
     shadow_heights: Vec<(f32, f32)>,
@@ -715,8 +764,8 @@ struct GpuMesh<'d> {
     buffer: skin::Vertices<'d>,
     /// Mean of the vertices: where a transparent draw of the mesh sorts.
     centre: Vec3,
-    /// Height range of the vertices (the sun box spans its casters).
-    heights: (f32, f32),
+    /// Corners of the box around the vertices.
+    bounds: Bounds,
 }
 
 /// The uniform of `scene3d_grid.vert`: eye x, eye z, farthest column distance, material count
@@ -756,6 +805,8 @@ enum GlassKind {
     },
     /// Alpha and mode inside.
     Particle(GpuParticle),
+    /// And whether it adds.
+    Flight(Flight, bool),
 }
 
 /// Where a transparent draw reads its vertices.
@@ -824,6 +875,8 @@ enum Draw {
         /// A normal per vertex.
         smooth: bool,
     },
+    /// A mesh at many places, and its program.
+    Crowd(ProgramIndex, CrowdDraw),
     /// Single hairs on a posed mesh.
     Hairs {
         mesh: Handle<Mesh>,
@@ -842,6 +895,8 @@ enum Draw {
         /// Fragment uniform of `scene3d_blend.frag`: draw alpha, 1 = additive.
         blend: [f32; 4],
     },
+    /// A swarm or a ribbon among the transparent draws, and whether it adds.
+    Flight(Flight, bool),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -849,6 +904,7 @@ enum Upload {
     Chunk(Handle<SceneGrid>, u32),
     ShadowChunk(Handle<SceneGrid>, u32),
     Mesh(Handle<Mesh>),
+    Crowd(Handle<Crowd>),
 }
 
 /// One draw of the sun shadow pass.
@@ -878,6 +934,7 @@ enum ShadowDraw {
         /// du, dv, texture id (bits) last, the caster alpha in place of the light
         params: [f32; 4],
     },
+    Crowd(CrowdDraw),
 }
 
 /// Widens the height range `h` by `y`.
@@ -900,6 +957,26 @@ fn quad_heights(quads: &[GridQuad], h: &mut (f32, f32)) {
 }
 
 const NO_HEIGHTS: (f32, f32) = (f32::INFINITY, f32::NEG_INFINITY);
+
+/// Lower and upper corner of a box.
+type Bounds = (Vec3, Vec3);
+
+/// The box around `points` (none: +inf, -inf).
+fn bounds(points: impl Iterator<Item = Vec3>) -> Bounds {
+    let none = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
+    points.fold(none, |(lo, hi), p| (lo.min(p), hi.max(p)))
+}
+
+/// The corners of `quads`.
+fn corners<'a>(quads: impl Iterator<Item = &'a GridQuad>) -> impl Iterator<Item = Vec3> {
+    quads.flat_map(|q| [0, 1, 2, 3].map(|i| Vec3::new(q[i][0], q[i][1], q[i][2])))
+}
+
+/// Whether a thing in the box `b` shows in `view`, no farther from the eye than `sight` (0 = any
+/// distance).
+fn shows(view: &View, b: &Bounds, sight: f32) -> bool {
+    view.sees(b.0, b.1) && !(sight > 0.0 && view.distance(b.0, b.1) > sight)
+}
 
 /// Distance from `light` to the box of chunk `chunk` of `map` (its cells widened by one cell, as
 /// far as a swinging door reaches out, and the height range `heights`), and whether the draw
@@ -971,14 +1048,15 @@ impl CubeJob {
     }
 }
 
+/// The longest hair reaches so far from the middle of its hairstyle, in metres.
+const HAIR_REACH: f32 = 0.6;
+
 /// Whether hair around `centre` may show on the map of a lamp.
 fn on_face(rows: &SunRows, centre: Vec3) -> bool {
-    /// The longest hair reaches so far from its middle, in metres.
-    const HAIR: f32 = 0.6;
     let [origin, right, up, ahead] = rows.map(|r| Vec3::new(r[0], r[1], r[2]));
     let d = centre - origin;
-    let deep = d.dot(ahead) + HAIR;
-    let beside = |axis: Vec3| d.dot(axis).abs() <= deep + HAIR * axis.length();
+    let deep = d.dot(ahead) + HAIR_REACH;
+    let beside = |axis: Vec3| d.dot(axis).abs() <= deep + HAIR_REACH * axis.length();
     beside(right) && beside(up)
 }
 
@@ -1015,6 +1093,7 @@ pub struct Renderer3d<'d> {
     srgb_pending: bool,
     grids: HandleMap<SceneGrid, GpuGrid<'d>>,
     meshes: HandleMap<Mesh, GpuMesh<'d>>,
+    crowds: HandleMap<Crowd, GpuCrowd<'d>>,
     /// The posed meshes' bodies and joints, from the first one on.
     skins: Option<skin::Skins<'d>>,
     hair: Option<hair::Hair<'d>>,
@@ -1056,6 +1135,7 @@ pub struct Renderer3d<'d> {
     stale: BitSet,
     quad_scratch: Vec<GridQuad>,
     vertex_scratch: Vec<MeshVertex>,
+    place_scratch: Vec<[[f32; 4]; 3]>,
     /// The frame's sprite faces, written whole every frame.
     sprite_quads: Vec<GridQuad>,
     sprites: Buffer<'d>,
@@ -1149,6 +1229,17 @@ pub struct Renderer3d<'d> {
     mirror: Option<mirror::Mirror<'d>>,
     /// From the first stain on.
     stains: Option<stains::Stains<'d>>,
+    /// From the first swarm or ribbon on.
+    flights: Option<Flights<'d>>,
+}
+
+/// `fog` by the depth from where `view` looks from.
+fn fog_from(fog: &Fog, view: &View) -> Fog {
+    Fog {
+        start: fog.start + view.away,
+        end: fog.end + view.away,
+        ..*fog
+    }
 }
 
 impl<'d> Renderer3d<'d> {
@@ -1173,6 +1264,7 @@ impl<'d> Renderer3d<'d> {
             srgb_pending: false,
             grids: HandleMap::new(),
             meshes: HandleMap::new(),
+            crowds: HandleMap::new(),
             skins: None,
             hair: None,
             #[cfg(feature = "virtual-geometry")]
@@ -1210,6 +1302,7 @@ impl<'d> Renderer3d<'d> {
             stale: BitSet::default(),
             quad_scratch: Vec::new(),
             vertex_scratch: Vec::new(),
+            place_scratch: Vec::new(),
             sprite_quads: Vec::new(),
             sprites: Buffer::new(gpu, "sprites"),
             layers: Vec::new(),
@@ -1264,6 +1357,7 @@ impl<'d> Renderer3d<'d> {
             lens_maps: None,
             mirror: None,
             stains: None,
+            flights: None,
             metered: None,
             meter_fresh: true,
         })
@@ -1353,7 +1447,8 @@ impl<'d> Renderer3d<'d> {
                 || o.mist.is_some()
                 || o.over_water()
                 || lens
-                || !frame.scene.stains.is_empty(),
+                || !frame.scene.stains.is_empty()
+                || Self::flies(frame),
         )?;
         self.prepare_look(frame, (w, h), format)?;
         self.view = view_uniform(&frame.view, w, h);
@@ -1376,6 +1471,7 @@ impl<'d> Renderer3d<'d> {
         self.prepare_mist(o, frame.time, w, h)?;
         self.prepare_sea(frame, w, h)?;
         self.prepare_stains(frame)?;
+        self.prepare_flights(frame, (w, h))?;
         let flag = |b: bool| if b { 1.0 } else { 0.0 };
         self.lod = [
             flag(o.texture_lod),
@@ -1408,7 +1504,13 @@ impl<'d> Renderer3d<'d> {
         // with lighting the sky tint multiplies the background (and backdrops with BACKDROP_TINT)
         let tint = o.lighting.then(|| frame.scene.lights.sky_tint());
         let legacy_sun = (o.sun_dir, if o.lighting { 0.0 } else { o.sun_strength });
-        self.look = look_uniform(&o.fog, &o.look, tint, frame.view.near, legacy_sun);
+        self.look = look_uniform(
+            &fog_from(&o.fog, &frame.view),
+            &o.look,
+            tint,
+            frame.view.near,
+            legacy_sun,
+        );
         self.look[6][2] = f32::from_bits(u32::from(o.soft_cutouts));
         self.look[6][3] = f32::from_bits(o.inspect.map_or(0, |i| i as u32 + 1));
         let bg = frame.options.background.to_linear();
@@ -1479,6 +1581,7 @@ impl<'d> Renderer3d<'d> {
 
         self.grids.retain_live(|h| scene.grids.contains(h));
         self.meshes.retain_live(|h| scene.meshes.contains(h));
+        self.crowds.retain_live(|h| scene.crowds.contains(h));
         if let Some(skins) = &mut self.skins {
             skins.retain(scene);
         }
@@ -1495,7 +1598,7 @@ impl<'d> Renderer3d<'d> {
             self.streams.retain_live(|h| scene.meshes.contains(h));
             self.selection_view = Some(self.frozen.unwrap_or(frame.view));
         }
-        let eye = frame.view.eye;
+        let eye = frame.view.stand();
         let limit = frame.options.draw_distance;
         // the CPU's frame budget counts every particle handed to drawing, drawn or not
         let mut particle_count = 0usize;
@@ -1526,6 +1629,7 @@ impl<'d> Renderer3d<'d> {
                                 shadow_buffers: Vec::new(),
                                 shadow_quads: Vec::new(),
                                 shadow_built: None,
+                                boxes: Vec::new(),
                                 heights: Vec::new(),
                                 shadow_heights: Vec::new(),
                             },
@@ -1552,7 +1656,40 @@ impl<'d> Renderer3d<'d> {
                         .grids
                         .get(handle)
                         .ok_or_else(|| not_prepared("a grid"))?;
+                    // a column counts by its middle, and its quads reach a cell beyond it at most
+                    let sight = if limit > 0.0 {
+                        farthest + 2.0 * grid.map.cell_size
+                    } else {
+                        0.0
+                    };
                     for (chunk, &quads) in g.quads.iter().enumerate() {
+                        let glass = &g.glass[chunk];
+                        if quads == 0 && glass.is_empty() {
+                            continue;
+                        }
+                        if !shows(&frame.view, &g.boxes[chunk], sight) {
+                            self.stats.culled += 1;
+                            continue;
+                        }
+                        for &(quad, alpha) in glass {
+                            // the draw distance as the grid shader (and the CPU grid loop) applies it
+                            let cx = quad[5][2] - eye.x;
+                            let cz = quad[5][3] - eye.z;
+                            if (cx * cx + cz * cz).sqrt() > farthest {
+                                continue;
+                            }
+                            let what = GlassKind::Quad {
+                                quad,
+                                cull: true,
+                                alpha,
+                                add: false,
+                            };
+                            push_glass(
+                                &mut self.glass,
+                                frame.view.to_view(quad_centre(&quad)).z,
+                                what,
+                            );
+                        }
                         if quads > 0 {
                             self.draws.push(Draw::Grid {
                                 grid: handle,
@@ -1608,25 +1745,6 @@ impl<'d> Renderer3d<'d> {
                             self.caster_quads.push(c);
                         }
                     }
-                    for &(quad, alpha) in g.glass.iter().flatten() {
-                        // the draw distance as the grid shader (and the CPU grid loop) applies it
-                        let cx = quad[5][2] - eye.x;
-                        let cz = quad[5][3] - eye.z;
-                        if (cx * cx + cz * cz).sqrt() > farthest {
-                            continue;
-                        }
-                        let what = GlassKind::Quad {
-                            quad,
-                            cull: true,
-                            alpha,
-                            add: false,
-                        };
-                        push_glass(
-                            &mut self.glass,
-                            frame.view.to_view(quad_centre(&quad)).z,
-                            what,
-                        );
-                    }
                 }
                 DrawItem::Mesh(handle, d) => {
                     if d.texture < 0 {
@@ -1679,6 +1797,15 @@ impl<'d> Renderer3d<'d> {
                             None => self.write_mesh(handle, mesh)?,
                         }
                     }
+                    // a virtual mesh picks its parts on the GPU
+                    let hidden = self.meshes.get(handle).is_some_and(|m| {
+                        let reach = Vec3::splat(d.hairs.map_or(0.0, |_| HAIR_REACH));
+                        let b = (m.bounds.0 - reach, m.bounds.1 + reach);
+                        !shows(&frame.view, &b, d.sight)
+                    });
+                    #[cfg(feature = "virtual-geometry")]
+                    let hidden = hidden && self.streams.get(handle).is_none();
+                    self.stats.culled += u32::from(hidden);
                     let [du, dv] = off.unwrap_or([0.0, 0.0]);
                     let vertices = body.vertices().len() as u32;
                     let params = [du, dv, d.light, f32::from_bits(tex as u32)];
@@ -1706,37 +1833,40 @@ impl<'d> Renderer3d<'d> {
                         let lining = lining | bits(u.a, 4) << 15 | bits(l.a, 4) << 19;
                         let under = [under as f32, lining as f32];
                         let [a, b] = d.face.cheeks;
-                        self.draws.push(Draw::Mesh {
-                            mesh: handle,
-                            vertices,
-                            params: [
-                                du,
-                                dv,
-                                d.light,
-                                params[3],
-                                wet.0,
-                                wet.1,
-                                under[0],
-                                under[1],
-                                a.x,
-                                a.y,
-                                a.z,
-                                d.face.flush,
-                                b.x,
-                                b.y,
-                                b.z,
-                                d.face.sheen,
-                                d.face.pupil,
-                                0.,
-                                0.,
-                                0.,
-                            ],
-                            cull: d.cull,
-                            smooth: body.vertex_normals().is_some(),
-                        });
+                        if !hidden {
+                            self.draws.push(Draw::Mesh {
+                                mesh: handle,
+                                vertices,
+                                params: [
+                                    du,
+                                    dv,
+                                    d.light,
+                                    params[3],
+                                    wet.0,
+                                    wet.1,
+                                    under[0],
+                                    under[1],
+                                    a.x,
+                                    a.y,
+                                    a.z,
+                                    d.face.flush,
+                                    b.x,
+                                    b.y,
+                                    b.z,
+                                    d.face.sheen,
+                                    d.face.pupil,
+                                    0.,
+                                    0.,
+                                    0.,
+                                ],
+                                cull: d.cull,
+                                smooth: body.vertex_normals().is_some(),
+                            });
+                        }
                         let of = d.hairs.and_then(|h| Some((h, scene.hairs.get(h.hairs)?)));
                         if let (Some((h, hairs)), Some(_)) = (of, posed)
                             && scene.textures.get(h.texture).is_some()
+                            && (!hidden || h.cast && casting && d.cast)
                         {
                             let cards = (mesh.revision(), body.triangle_count());
                             let texels = o.shadow_res.max(1) as f32;
@@ -1758,20 +1888,22 @@ impl<'d> Renderer3d<'d> {
                             if let Some((vertices, cast)) = planned {
                                 let per = f32::from_bits(hairs.per() as u32);
                                 let texture = f32::from_bits(h.texture as u32);
-                                self.hair_draws.push(Draw::Hairs {
-                                    mesh: handle,
-                                    vertices,
-                                    params: [
-                                        per,
-                                        f32::from(u8::from(sun.is_some())),
-                                        d.light,
-                                        texture,
-                                        wet.0,
-                                        wet.1,
-                                        0.0,
-                                        0.0,
-                                    ],
-                                });
+                                if !hidden {
+                                    self.hair_draws.push(Draw::Hairs {
+                                        mesh: handle,
+                                        vertices,
+                                        params: [
+                                            per,
+                                            f32::from(u8::from(sun.is_some())),
+                                            d.light,
+                                            texture,
+                                            wet.0,
+                                            wet.1,
+                                            0.0,
+                                            0.0,
+                                        ],
+                                    });
+                                }
                                 if casts {
                                     let sun = sun.map_or(0, |texel| cast.enough(texel));
                                     self.hair_casts.push((cast, sun));
@@ -1807,6 +1939,9 @@ impl<'d> Renderer3d<'d> {
                     if let Some(alpha) = stipple(d.alpha).filter(|_| casting && d.cast && !add) {
                         self.cast_mesh(handle, vertices, params, alpha, &mut heights)?;
                     }
+                    if hidden {
+                        continue;
+                    }
                     let centre = self
                         .meshes
                         .get(handle)
@@ -1821,6 +1956,9 @@ impl<'d> Renderer3d<'d> {
                         add,
                     };
                     push_glass(&mut self.glass, frame.view.to_view(centre).z, what);
+                }
+                DrawItem::Crowd(handle, d) => {
+                    self.prepare_crowd(frame, handle, &d, casting, &mut heights)?;
                 }
                 DrawItem::Sprite(s) => {
                     // an unknown texture is culled in the shader; sprites have no draw distance
@@ -1900,6 +2038,16 @@ impl<'d> Renderer3d<'d> {
                         self.push_particle(frame, &light, &e.particle, e.stretch, (w, h));
                     }
                     self.emitted = emitted;
+                }
+                DrawItem::Swarm(handle) => {
+                    if let Some(s) = scene.swarms.get(handle) {
+                        self.push_swarm(frame, s);
+                    }
+                }
+                DrawItem::Ribbon(handle) => {
+                    if let Some(r) = scene.ribbons.get(handle) {
+                        self.push_ribbon(frame, r);
+                    }
                 }
                 DrawItem::Particle(p) => {
                     if particle_count < PARTICLE_BUDGET {
@@ -1992,6 +2140,7 @@ impl<'d> Renderer3d<'d> {
             skins.write()?;
         }
         self.light = light.uniform;
+        self.write_flights()?;
         if !self.particle_list.is_empty() {
             self.particles
                 .write(bytemuck::cast_slice(&self.particle_list))?;
@@ -2040,6 +2189,14 @@ impl<'d> Renderer3d<'d> {
                 Draw::Blend { vertices, .. } => {
                     s.transparent += 1;
                     vertices
+                }
+                Draw::Crowd(_, d) => d.vertices * d.count,
+                Draw::Flight(f, _) => {
+                    s.transparent += 1;
+                    match f {
+                        Flight::Swarm(_, count) => 6 * count,
+                        Flight::Ribbon([_, points, ..], _) => 6 * (points - 1),
+                    }
                 }
                 Draw::Particles { count, .. } => 6 * count,
                 Draw::Sprites { quads, .. } => 6 * quads,
@@ -2213,6 +2370,7 @@ impl<'d> Renderer3d<'d> {
                     params: [du, dv, light, tex, 0.0, 0.0, 0.0, 0.0],
                     blend: [alpha, mode(add), 0.0, 0.0],
                 }),
+                GlassKind::Flight(f, add) => self.draws.push(Draw::Flight(f, add)),
                 GlassKind::Particle(p) => {
                     let program = BLEND_PARTICLES + (p[2][3] != 0.0) as usize;
                     match self.draws.last_mut() {
@@ -2254,6 +2412,7 @@ impl<'d> Renderer3d<'d> {
             .resize_with(g.chunks.len(), || Buffer::new(gpu, "grid chunk"));
         g.quads.resize(g.chunks.len(), 0);
         g.glass.resize_with(g.chunks.len(), Vec::new);
+        g.boxes.resize(g.chunks.len(), Bounds::default());
         g.heights.resize(g.chunks.len(), NO_HEIGHTS);
         // shadow-only quads also read columns two away (`solid_top` of a neighbour): any change
         // rebuilds them all
@@ -2266,6 +2425,8 @@ impl<'d> Renderer3d<'d> {
             g.quads[chunk] = self.quad_scratch.len() as u32;
             g.heights[chunk] = NO_HEIGHTS;
             quad_heights(&self.quad_scratch, &mut g.heights[chunk]);
+            let glass = g.glass[chunk].iter().map(|(quad, _)| quad);
+            g.boxes[chunk] = bounds(corners(self.quad_scratch.iter().chain(glass)));
             if self.quad_scratch.is_empty() {
                 continue;
             }
@@ -2343,7 +2504,7 @@ impl<'d> Renderer3d<'d> {
             [v.x, v.y, v.z].into_iter().for_each(&mut f);
         }
         let o = &frame.options;
-        let eye = frame.view.eye;
+        let eye = frame.view.stand();
         // the eye picks the grid columns that cast
         for v in [b.half, b.near, b.far, eye.x, eye.z, o.draw_distance] {
             f(v);
@@ -2428,6 +2589,14 @@ impl<'d> Renderer3d<'d> {
                     h.write_u32(params[1].to_bits());
                 }
             }
+            ShadowDraw::Crowd(ref d) => {
+                d.crowd.hash(h);
+                if let Some(c) = self.crowds.get(d.crowd) {
+                    c.hash_into(h);
+                }
+                let all = d.uniform.iter().chain([&d.params]).flatten();
+                all.for_each(|v| h.write_u32(v.to_bits()));
+            }
         }
     }
 
@@ -2464,7 +2633,7 @@ impl<'d> Renderer3d<'d> {
         }
         let ids = &ids[..count];
         let textures = self.texture_key(scene);
-        let eye = frame.view.eye;
+        let eye = frame.view.stand();
         for (k, &id) in ids.iter().enumerate() {
             let Some(l) = shadowing(id) else {
                 continue;
@@ -2526,6 +2695,11 @@ impl<'d> Renderer3d<'d> {
                         h.write_u32(eye.x.to_bits());
                         h.write_u32(eye.z.to_bits());
                     }
+                }
+                if let ShadowDraw::Crowd(d) = &d
+                    && !self.crowd_reaches(d, l.pos, skip)
+                {
+                    continue;
                 }
                 self.hash_draw(scene, &d, &mut h);
                 self.cube_draws.push(i as u32);
@@ -2688,7 +2862,7 @@ impl<'d> Renderer3d<'d> {
             .meshes
             .get(mesh)
             .ok_or_else(|| not_prepared("a mesh"))?;
-        merge(heights, m.heights);
+        merge(heights, (m.bounds.0.y, m.bounds.1.y));
         Ok(())
     }
 
@@ -2704,17 +2878,14 @@ impl<'d> Renderer3d<'d> {
             .vertices()
             .iter()
             .fold(Vec3::default(), |s, v| s + Vec3::new(v.x, v.y, v.z));
-        let mut heights = NO_HEIGHTS;
-        mesh.vertices()
-            .iter()
-            .for_each(|v| widen(&mut heights, v.y));
+        let corners = mesh.vertices().iter().map(|v| Vec3::new(v.x, v.y, v.z));
         self.meshes.insert(
             handle,
             GpuMesh {
                 revision: mesh.revision(),
                 buffer: skin::Vertices::Written(buffer),
                 centre: sum * (1.0 / mesh.vertices().len().max(1) as f32),
-                heights,
+                bounds: bounds(corners),
             },
         );
         self.uploads.push(Upload::Mesh(handle));
@@ -2767,6 +2938,9 @@ impl<'d> Renderer3d<'d> {
             if let Some(stains) = self.stained() {
                 stains.upload(&mut copy)?;
             }
+            if let Some(flights) = self.flown() {
+                flights.upload(&mut copy)?;
+            }
             if !self.particle_list.is_empty() {
                 self.particles.upload(&mut copy)?;
             }
@@ -2785,6 +2959,10 @@ impl<'d> Renderer3d<'d> {
                         if let skin::Vertices::Written(b) = &m.buffer {
                             b.upload(&mut copy)?;
                         }
+                    }
+                    Upload::Crowd(c) => {
+                        let c = self.crowds.get(c).ok_or_else(|| not_prepared("a crowd"))?;
+                        c.places.upload(&mut copy)?;
                     }
                 }
             }
@@ -2880,9 +3058,10 @@ impl<'d> Renderer3d<'d> {
             || self.mist.is_some()
             || self.sea.is_some()
             || self.mirror.is_some()
-            || self.stained().is_some();
+            || self.stained().is_some()
+            || self.flown().is_some();
         let split = if self.outlines || after {
-            let blend = |d: &Draw| matches!(d, Draw::Blend { .. });
+            let blend = |d: &Draw| matches!(d, Draw::Blend { .. } | Draw::Flight(..));
             self.draws
                 .iter()
                 .position(blend)
@@ -3003,6 +3182,35 @@ impl<'d> Renderer3d<'d> {
                 pass.draw(count * 6, 1, 0, 0)?;
                 return Ok(());
             }
+            if let Draw::Flight(flight, add) = d {
+                return self.draw_flight(pass, *flight, *add);
+            }
+            if let Draw::Crowd(program, d) = d {
+                // dry and without a face
+                let mut params = [0.0; 20];
+                params[..4].copy_from_slice(&d.params);
+                pass.bind_program(
+                    pipeline(*program)?,
+                    &Bindings {
+                        vertex: StageBindings {
+                            storage_buffers: &self.crowd_buffers(d)?,
+                            uniforms: &[
+                                view,
+                                bytemuck::bytes_of(&params),
+                                bytemuck::bytes_of(&d.uniform),
+                            ],
+                            ..Default::default()
+                        },
+                        fragment: StageBindings {
+                            storage_textures: &opaque_maps,
+                            storage_buffers: &lit,
+                            uniforms: &[bytemuck::bytes_of(&self.lod), light, look],
+                            ..Default::default()
+                        },
+                    },
+                )?;
+                return pass.draw(d.vertices, d.count, 0, 0);
+            }
             #[cfg(feature = "virtual-geometry")]
             let mut indirect = None;
             let (program, buffer, vertices, params) = match *d {
@@ -3027,7 +3235,11 @@ impl<'d> Renderer3d<'d> {
                     let hair = self.hair.as_ref().ok_or_else(|| not_prepared("hair"))?;
                     (HAIR, hair.points(mesh)?, vertices, &params[..])
                 }
-                Draw::Backdrop { .. } | Draw::Particles { .. } | Draw::Blend { .. } => {
+                Draw::Backdrop { .. }
+                | Draw::Particles { .. }
+                | Draw::Blend { .. }
+                | Draw::Crowd(..)
+                | Draw::Flight(..) => {
                     return Ok(());
                 }
                 Draw::Mesh {
@@ -3240,6 +3452,9 @@ impl<'d> Renderer3d<'d> {
         if let Some(uniform) = &self.mist {
             self.record_mist(cmd, picture, &shadow_map, uniform)?;
         }
+        if let Some(flights) = self.flown() {
+            self.record_depth_copy(cmd, flights)?;
+        }
         if split < self.draws.len() {
             let mut pass = cmd.render_pass_with_depth(
                 &[ColorTarget::new(picture, Load::Load)],
@@ -3434,6 +3649,7 @@ impl<'d> Renderer3d<'d> {
         // eye x and z, farthest column, material count; first quad (bits), 1 = caster alpha in
         // the quads (bits)
         let mut params: GridParams = [0.0; 8];
+        let mut crowd = None;
         let (program, storage, vertices): (_, &[BufferRef<'_>], _) = match *d {
             ShadowDraw::Chunk {
                 grid,
@@ -3519,6 +3735,12 @@ impl<'d> Renderer3d<'d> {
                 params[..4].copy_from_slice(&p);
                 (SHADOW_MESH, &one, vertices)
             }
+            ShadowDraw::Crowd(ref d) => {
+                quads = self.crowd_buffers(d)?;
+                params[..4].copy_from_slice(&d.params);
+                crowd = Some(d);
+                (SHADOW_CROWD, &quads, d.vertices)
+            }
         };
         if program == SHADOW_QUADS {
             let eye = &self.view[0];
@@ -3526,13 +3748,17 @@ impl<'d> Renderer3d<'d> {
             params[1] = eye[2];
             params[3] = f32::from_bits(self.material_table.len() as u32);
         }
-        let uniform: &[u8] = bytemuck::cast_slice(&params);
+        let uniforms = [
+            bytemuck::cast_slice(&rows[..]),
+            bytemuck::cast_slice(&params),
+            crowd.map_or(&[], |d| bytemuck::bytes_of(&d.uniform)),
+        ];
         pass.bind_program(
             self.pipeline(program, SHADOW_FORMAT)?,
             &Bindings {
                 vertex: StageBindings {
                     storage_buffers: storage,
-                    uniforms: &[bytemuck::cast_slice(&rows[..]), uniform],
+                    uniforms: &uniforms[..if crowd.is_some() { 3 } else { 2 }],
                     ..Default::default()
                 },
                 fragment: StageBindings {
@@ -3542,6 +3768,6 @@ impl<'d> Renderer3d<'d> {
                 },
             },
         )?;
-        pass.draw(vertices, 1, 0, 0)
+        pass.draw(vertices, crowd.map_or(1, |d| d.count), 0, 0)
     }
 }

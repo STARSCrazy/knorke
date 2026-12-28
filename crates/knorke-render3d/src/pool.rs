@@ -11,12 +11,18 @@ use knorke_types::Revision;
 /// follow, so 0 never names a level. If any texture has a [`Surface`](knorke_scene3d::textures::Surface)
 /// or a normal map, one more entry per texture id follows the levels: roughness and metallic as
 /// float bits (roughness 0 = matte), the finish, and the map's id with its repeats in the upper
-/// half (0 = none), starting at [`TexelPool::surfaces`]. The height of a
+/// half (0 = none), starting at [`TexelPool::surfaces`]. A texture that mixes
+/// [`Layers`](knorke_scene3d::textures::Layers) has the finish [`LAYERED`] there and in place of the map the
+/// entry with the four ids, 16 bits each, and the repeats along u and v as float bits. The height of a
 /// [smooth](Texture::smooth) texture has its top bit set.
 pub type TexInfo = [u32; 4];
 
 /// Bit of the height in [`TexInfo`]: the surface programs mix neighbouring texels and levels.
 pub(crate) const SMOOTH: u32 = 1 << 31;
+
+/// The finish of a texture that mixes four others, beside those of
+/// [`Finish`](knorke_scene3d::textures::Finish).
+const LAYERED: u32 = 255;
 
 /// Below this roughness the highlight of a point-sized light shrinks under a pixel.
 const MIN_ROUGHNESS: f32 = 0.045;
@@ -59,7 +65,11 @@ impl TexelPool {
         }
         self.surfaces = 0;
         let (surfaces, reliefs) = (store.surfaces(), store.reliefs());
-        if surfaces.iter().any(Option::is_some) || reliefs.iter().any(Option::is_some) {
+        let layers = store.layers();
+        if surfaces.iter().any(Option::is_some)
+            || reliefs.iter().any(Option::is_some)
+            || layers.iter().any(Option::is_some)
+        {
             self.surfaces = self.infos.len() as u32;
             self.infos
                 .extend(surfaces.iter().zip(reliefs).map(|(s, relief)| {
@@ -75,6 +85,14 @@ impl TexelPool {
                         ]
                     })
                 }));
+            for (id, l) in layers.iter().enumerate() {
+                let Some(l) = l else { continue };
+                let entry = self.infos.len() as u32;
+                self.infos[self.surfaces as usize + id] = [0, 0, LAYERED, entry];
+                let [a, b, c, d] = l.textures.map(|t| t as u32);
+                let [u, v] = l.repeat.map(f32::to_bits);
+                self.infos.push([a | b << 16, c | d << 16, u, v]);
+            }
         }
         self.revision = Some(store.levels_revision());
         true
@@ -235,6 +253,27 @@ mod tests {
         assert!(store.set_relief(1, Some((3, 26))) && pool.refresh(&store));
         assert_eq!(pool.infos()[n + 1], [0, 0, 0, 26 << 16 | 3]);
         assert!(store.set_relief(1, None));
+        // layers follow the surfaces
+        let l = knorke_scene3d::textures::Layers {
+            textures: [0, 1, 2, 3],
+            repeat: [8.0, 4.0],
+        };
+        assert!(store.set_layers(4, Some(l)) && pool.refresh(&store));
+        let at = n + store.len();
+        assert_eq!(pool.infos()[n + 4], [0, 0, LAYERED, at as u32]);
+        let ids = [1 << 16, 3 << 16 | 2];
+        assert_eq!(
+            pool.infos()[at],
+            [ids[0], ids[1], 8f32.to_bits(), 4f32.to_bits()]
+        );
+        assert!(!store.set_layers(
+            4,
+            Some(knorke_scene3d::textures::Layers {
+                repeat: [0.0; 2],
+                ..l
+            })
+        ));
+        assert!(store.set_layers(4, None));
         assert!(store.set_surface(2, None) && pool.refresh(&store));
         assert_eq!((pool.surfaces(), pool.infos().len()), (0, n));
     }

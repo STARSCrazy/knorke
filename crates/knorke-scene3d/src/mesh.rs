@@ -509,6 +509,9 @@ pub struct MeshDraw {
     pub alpha: f32,
     /// `BLEND_NONE`, `BLEND_ALPHA` or `BLEND_ADD`.
     pub blend: i32,
+    /// Farther from the eye than this (world units) it is not drawn; 0 = no limit. It still
+    /// casts its shadow. The GPU renderer's alone.
+    pub sight: f32,
     /// Darker and shinier where it is wet; the GPU renderer's alone, on opaque meshes with a
     /// normal per vertex.
     pub wet: Wet,
@@ -560,6 +563,7 @@ impl MeshDraw {
             tag: 0,
             alpha: 1.0,
             blend: BLEND_NONE,
+            sight: 0.0,
             wet: Wet::default(),
             face: FaceLight::default(),
             hairs: None,

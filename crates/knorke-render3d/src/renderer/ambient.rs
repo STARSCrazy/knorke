@@ -27,10 +27,9 @@ impl<'d> Renderer3d<'d> {
         h: u32,
     ) -> Result<(), Diagnostic> {
         let o = &frame.options;
-        self.ambient = o
-            .ambient_occlusion
-            .as_ref()
-            .and_then(|a| occlusion_uniform(a, &self.view, &o.fog, &o.look));
+        self.ambient = o.ambient_occlusion.as_ref().and_then(|a| {
+            occlusion_uniform(a, &self.view, &fog_from(&o.fog, &frame.view), &o.look)
+        });
         if self.ambient.is_none() {
             return Ok(());
         }

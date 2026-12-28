@@ -55,6 +55,7 @@ fn face_view(eye: Vec3, near: f32, face: usize, size: u32) -> View {
         tan_r: slope,
         tan_t: slope,
         tan_b: slope,
+        away: 0.0,
     }
 }
 

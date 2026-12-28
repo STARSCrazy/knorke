@@ -11,6 +11,7 @@ use knorke_math::{Srgba8, Vec3};
 use knorke_types::{Handle, Slots};
 
 use crate::backdrop::Backdrops;
+use crate::crowd::{Crowd, Wind};
 use crate::grid::GridMap;
 use crate::grid_mesh::GridMesh;
 use crate::hair::Hairs;
@@ -18,6 +19,7 @@ use crate::light::Lights;
 use crate::mesh::{Mesh, MeshDraw};
 use crate::particles::{Emitters, Particle};
 use crate::sprite::Sprite;
+use crate::swarm::{Ribbon, Swarm};
 use crate::textures::Textures;
 
 /// A grid room with its quad cache, kept current by [`Scene3d::prepare`].
@@ -54,6 +56,14 @@ pub struct Scene3d {
     pub meshes: Slots<Mesh>,
     /// Single hairs for hairstyles near the eye ([`MeshDraw::hairs`]).
     pub hairs: Slots<Hairs>,
+    /// Meshes at many places each; the GPU renderer's alone.
+    pub crowds: Slots<Crowd>,
+    /// Particles by the ten thousand; the GPU renderer's alone.
+    pub swarms: Slots<Swarm>,
+    /// Trails through the air; the GPU renderer's alone.
+    pub ribbons: Slots<Ribbon>,
+    /// What bends the crowds and carries the swarms.
+    pub wind: Wind,
     /// Backdrops and the legacy sky (texture ids checked against `textures`).
     pub backdrops: Backdrops,
     /// Persistent particle emitters, drawn by [`DrawItem::Emitters`].
@@ -129,10 +139,17 @@ pub enum DrawItem {
     Grid(Handle<SceneGrid>),
     /// A mesh with its draw parameters.
     Mesh(Handle<Mesh>, MeshDraw),
+    /// A crowd, all of it with the same draw parameters: always opaque, dry, without face or
+    /// hairs. Near the end of [`MeshDraw::sight`] one after the other goes in a fine pattern.
+    Crowd(Handle<Crowd>, MeshDraw),
     /// A sprite.
     Sprite(Sprite),
     /// The scene's emitters, with the grid that keeps rain and snow outdoors.
     Emitters(Option<Handle<SceneGrid>>),
+    /// A swarm. It is drawn with the transparent things, as a whole at the depth of its source.
+    Swarm(Handle<Swarm>),
+    /// A ribbon, drawn as a whole at the depth of its middle point.
+    Ribbon(Handle<Ribbon>),
     /// One particle of the host's, as a particle list draws it (no stretch).
     Particle(Particle),
 }

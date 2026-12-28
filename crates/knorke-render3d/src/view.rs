@@ -4,7 +4,7 @@ use knorke_math::Vec3;
 use knorke_scene3d::view::{View, project_sub};
 
 /// View uniform, six `float4` (std140/HLSL layout without padding surprises):
-/// eye, right, up, forward (xyz, w = 0), projection (cx, cy, focal, near), target (width,
+/// eye, right, up, forward (xyz, w = 0, with forward `View::away`), projection (cx, cy, focal, near), target (width,
 /// height in pixels, unused).
 pub type ViewUniform = [[f32; 4]; 6];
 
@@ -15,7 +15,7 @@ pub fn view_uniform(view: &View, width: u32, height: u32) -> ViewUniform {
         v(view.eye),
         v(view.right),
         v(view.up),
-        v(view.forward),
+        [view.forward.x, view.forward.y, view.forward.z, view.away],
         [view.cx, view.cy, view.focal, view.near],
         [width as f32, height as f32, 0.0, 0.0],
     ]

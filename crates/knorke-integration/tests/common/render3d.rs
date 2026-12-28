@@ -64,3 +64,15 @@ pub(crate) fn draw<'d>(
     draw_hdr(gpu, r, frame, target);
     encode(&read_texture(gpu, target.texture_ref()))
 }
+
+/// With `KNORKE_LOOK` set, writes `picture` (RGBA8, `w` wide) to `target/look/<name>.png`, to be looked at.
+#[allow(dead_code, reason = "not every test has a picture to show")]
+pub(crate) fn look(name: &str, picture: &[u8], w: usize) {
+    if std::env::var_os("KNORKE_LOOK").is_some() {
+        let dir = knorke_gpu::test_support::workspace_root().join("target/look");
+        std::fs::create_dir_all(&dir).unwrap();
+        let (w, h) = (w as u32, (picture.len() / 4 / w) as u32);
+        let path = dir.join(format!("{name}.png"));
+        knorke_contract_tests::parity::save_png_rgba8(&path, picture, w, h);
+    }
+}

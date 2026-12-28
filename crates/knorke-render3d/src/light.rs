@@ -160,7 +160,9 @@ impl FrameLight {
         let mut picked = [(0, [0.0; 3]); MAX_LIGHTS];
         let mut count = 0;
         if lighting {
-            let eye = Vec3::new(view[0][0], view[0][1], view[0][2]);
+            // `View::stand`
+            let eye = |k: usize| view[0][k] + view[3][3] * view[3][k];
+            let eye = Vec3::new(eye(0), eye(1), eye(2));
             let (lo, hi) = (Vec3::splat(f32::NEG_INFINITY), Vec3::splat(f32::INFINITY));
             count = lights.frame_lights(lo, hi, eye, time, &mut picked);
             let a = color_scaled(lights.ambient.0, lights.ambient.1);

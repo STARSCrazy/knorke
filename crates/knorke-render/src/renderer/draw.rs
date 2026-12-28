@@ -330,6 +330,7 @@ impl RendererCore {
             tag,
             alpha,
             blend,
+            sight: _,
             wet: _,
             face: _,
             hairs: _,
