@@ -10,9 +10,8 @@ const SHARPEN: ProgramIndex = 1;
 /// needs the pack [`SHADER_PACKS`]. [`DynamicResolution`](crate::DynamicResolution) picks the size.
 ///
 /// The picture is linear light and should have smooth edges ([`Options3d::smooth_edges`]): steps
-/// are enlarged with everything else, as are noise and film grain. From about two thirds of the
-/// width and height on up it is hard to tell from the full size, below half it shows. Detail the
-/// small picture does not have it cannot bring back.
+/// are enlarged with everything else, as are noise and film grain. Detail the small
+/// picture does not have it cannot bring back.
 #[derive(Debug)]
 pub struct Upscaler<'d> {
     gpu: Gpu<'d>,

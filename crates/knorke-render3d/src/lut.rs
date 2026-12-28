@@ -16,8 +16,9 @@ pub struct Lut {
 
 impl Lut {
     /// Reads the text of a `.cube` file (Adobe, "Cube LUT Specification 1.0"): `LUT_3D_SIZE` 2 to
-    /// 64, `DOMAIN_MIN`, `DOMAIN_MAX`, `TITLE` and comments. Tables over one channel and
-    /// anything else fail with [`RENDER3D_LUT`], which names the line.
+    /// 64, `DOMAIN_MIN`, `DOMAIN_MAX` or DaVinci Resolve's `LUT_3D_INPUT_RANGE` in their place,
+    /// `TITLE` and comments. Tables over one channel and anything else fail with [`RENDER3D_LUT`],
+    /// which names the line.
     pub fn from_cube(text: &str) -> Result<Self, Diagnostic> {
         let mut side = 0;
         let (mut low, mut high) = ([0.0; 3], [1.0; 3]);
@@ -48,6 +49,11 @@ impl Lut {
                 }
                 "DOMAIN_MIN" => low = three()?,
                 "DOMAIN_MAX" => high = three()?,
+                "LUT_3D_INPUT_RANGE" => {
+                    let [from, to, _] =
+                        colour(&format!("{rest} 0")).ok_or_else(|| bad("two numbers go here"))?;
+                    (low, high) = ([from; 3], [to; 3]);
+                }
                 _ => {
                     let [r, g, b] = colour(line).ok_or_else(|| bad("not known here"))?;
                     rows.push([r, g, b, 0.0]);
@@ -96,12 +102,15 @@ mod tests {
         );
         assert_eq!(lut.rows()[3], [1.0, 0.0, 0.0, 0.0], "red goes first");
         assert_eq!(lut.rows()[9], [1.0, 1.0, 0.5, 0.0]);
+        let resolve = format!("{head}LUT_3D_INPUT_RANGE 0.0 2.0\n{corners}");
+        assert_eq!(Lut::from_cube(&resolve).unwrap(), lut);
         for (text, says) in [
             (corners.to_string(), "no LUT_3D_SIZE"),
             (format!("LUT_3D_SIZE 65\n{corners}"), "line 1"),
             (format!("LUT_1D_SIZE 2\n{corners}"), "line 1"),
             (format!("{head}{corners}0 0 0\n"), "9 colours"),
             (format!("{head}0 0 nan\n{corners}"), "line 5"),
+            (format!("{head}LUT_3D_INPUT_RANGE 1\n"), "two numbers"),
             (format!("{head}DOMAIN_MIN 0 1 0\n{corners}"), "DOMAIN_MIN"),
         ] {
             let error = Lut::from_cube(&text).unwrap_err();
