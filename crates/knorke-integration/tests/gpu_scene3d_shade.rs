@@ -586,6 +586,105 @@ fn capsules_shade_as_the_shape_they_stand_for() {
     });
 }
 
+/// Ambient occlusion over all light, a unit around.
+fn shaded(thickness: f32, half_size: bool) -> Options3d {
+    Options3d {
+        ambient_occlusion: Some(AmbientOcclusion {
+            radius: 1.0,
+            thickness,
+            half_size,
+            ..AmbientOcclusion::default()
+        }),
+        ..lit()
+    }
+}
+
+/// A floor and a wall, and a pole of 4 cm that stands 40 cm before the wall.
+fn pole() -> Set {
+    let mut set = Set::new(0.5);
+    set.quad(Vec3::new(-4.0, 0.0, -1.0), X * 8.0, Z * 6.0, WHITE);
+    set.quad(Vec3::new(-4.0, 0.0, -1.0), X * 8.0, Y * 4.0, WHITE);
+    set.round(
+        Vec3::new(0.0, 0.0, -0.6),
+        Vec3::new(0.0, 3.0, -0.6),
+        0.02,
+        WHITE,
+    );
+    set
+}
+
+#[test]
+fn thin_things_have_no_dark_halo() {
+    let shot = Shot::at(Vec3::new(0.0, 1.5, 1.6), 0.0, -0.3);
+    on_each_backend(|gpu, packs| {
+        let mut d = Drawer::new(gpu, packs, pole());
+        let endless = d.draw(shot, shaded(0.0, false));
+        let thin = d.draw(shot, shaded(0.05, false));
+        let limb = d.draw(shot, shaded(0.4, false));
+        let lost = |picture: &[[f32; 3]], p| 1.0 - picture[shot.pixel(p)][0] / 0.5;
+        let halo = Vec3::new(0.05, 1.4, -1.0);
+        let corner = Vec3::new(1.0, 0.0, -0.96);
+        let all = (lost(&endless, halo), lost(&thin, halo), lost(&limb, halo));
+        let corners = [&endless, &thin, &limb].map(|p| lost(p, corner));
+        // the pole itself takes a twentieth of the wall's light there
+        assert!(all.0 > 0.15 && all.1 < 0.05, "{all:?}");
+        assert!(corners[2] > 0.8 * corners[0], "{corners:?}");
+        // a thing thicker than the reach is as good as endless
+        let thick = d.draw(shot, shaded(100.0, false));
+        near(
+            lost(&thick, corner),
+            corners[0],
+            0.03,
+            "endless and very thick",
+        );
+
+        let mut d = Drawer::new(gpu, packs, table());
+        let on = |thickness| Options3d {
+            ambient_occlusion: shaded(thickness, false).ambient_occlusion,
+            ..off_look()
+        };
+        d.look("thickness_off", LOOK, on(0.0));
+        d.look("thickness_on", LOOK, on(0.15));
+    });
+}
+
+#[test]
+fn occlusion_at_half_the_size_looks_the_same() {
+    let shot = Shot::at(Vec3::new(0.0, 1.5, 1.6), 0.0, -0.3);
+    on_each_backend(|gpu, packs| {
+        for (thickness, name) in [(0.0, "half"), (0.15, "half_thin")] {
+            let mut d = Drawer::new(gpu, packs, pole());
+            let full = d.draw(shot, shaded(thickness, false));
+            let half = d.draw(shot, shaded(thickness, true));
+            let off: Vec<f32> = full
+                .iter()
+                .zip(&half)
+                .map(|(a, b)| (a[0] - b[0]).abs())
+                .collect();
+            let mean = off.iter().sum::<f32>() / off.len() as f32;
+            let far = off.iter().filter(|&&d| d > 0.04).count();
+            assert!(mean < 0.004, "{name}: {mean}");
+            // at the feet of the walls the coarser map has coarser steps
+            assert!(far < off.len() / 40, "{name}: {far} pixels are far off");
+
+            // an odd size, and back to the full one
+            let odd = Shot {
+                size: (321, 201),
+                ..shot
+            };
+            d.draw(odd, shaded(thickness, true));
+            assert!(d.draw(shot, shaded(thickness, false)) == full);
+
+            let mut d = Drawer::new(gpu, packs, table());
+            let on = Options3d {
+                ambient_occlusion: shaded(thickness, true).ambient_occlusion,
+                ..off_look()
+            };
+            d.look(name, LOOK, on);
+        }
+    });
+}
+
 /// What the pictures to look at show: a stool, a man of capsules, pebbles, a red wall.
 const LOOK: Shot = Shot {
     camera: Camera {

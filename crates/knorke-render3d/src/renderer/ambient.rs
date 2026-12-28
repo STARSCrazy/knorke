@@ -15,6 +15,8 @@ use crate::look::occlusion_uniform;
 /// line's say, both in 0..1. The shade is the mean of sixteen of them, eight bits each are
 /// finer than that.
 const FORMAT: SDL_GPUTextureFormat = SDL_GPU_TEXTUREFORMAT_R8G8_UNORM;
+/// The same at half the size, with the view depth.
+const HALF_FORMAT: SDL_GPUTextureFormat = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 
 impl<'d> Renderer3d<'d> {
     /// The ambient occlusion of the frame: its uniform (`None` = off), the map at the target's
@@ -34,14 +36,14 @@ impl<'d> Renderer3d<'d> {
         if self.ambient.is_none() {
             return Ok(());
         }
-        cover::fit(
-            &mut self.ambient_map,
-            self.gpu,
-            (w, h),
-            FORMAT,
-            SDL_GPU_TEXTUREUSAGE_SAMPLER,
-        )?;
-        self.pipelines.get(&mut self.shaders, OCCLUSION, FORMAT)?;
+        let (size, format) = if o.ambient_occlusion.is_some_and(|a| a.half_size) {
+            ((w.div_ceil(2), h.div_ceil(2)), HALF_FORMAT)
+        } else {
+            ((w, h), FORMAT)
+        };
+        let read = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+        cover::fit(&mut self.ambient_map, self.gpu, size, format, read)?;
+        self.pipelines.get(&mut self.shaders, OCCLUSION, format)?;
         if o.around().is_none() {
             self.pipelines
                 .get(&mut self.shaders, SHADE, self.scene_format)?;

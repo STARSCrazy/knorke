@@ -32,3 +32,21 @@ Stand 2026-12-28.
 - **Verfahren:** `scene3d_capsule.hlsli` rechnet je Pixel und Kapsel eine Formel, ohne Zufall und ohne Rauschen. Für das Umgebungslicht ist das eine Kugel oder ein dünner Stab über der Fläche, für die Sonne ein Streifen vor einer unscharfen Scheibe. Was weniger als 0,4 % nimmt, zählt nicht; weiter weg wird die Kapsel übersprungen.
 - **Test:** Eine Kugel mit Radius r in Höhe h nimmt dem Boden r²·h/l³, ein langer Stab r/h, beides auf 0,003 genau. Der Sonnenschatten ist in der Mitte voll, am Umriss halb und jenseits des Saums null. Die eigene Haut bleibt auf 0,01 gleich, das Nachbarglied wird dunkler. Eine Kapsel unter dem Boden, weit weg oder ohne Radius ändert kein Bit.
 - **Grenzen:** Jedes Pixel prüft jede Kapsel. Kapseln derselben Figur multiplizieren sich, wo sie sich überdecken, ist es etwas zu dunkel. Lampen werfen keinen Kapselschatten. Mit Schattenkarte und `soft > 0` zusammen verliert ein Pixel im Halbschatten doppelt. Die Bilder der Sonde entstehen ohne Kapseln.
+
+## Dicke der Dinge in den dunklen Ecken
+
+Stand 2026-12-28.
+
+- **Angabe:** `AmbientOcclusion::thickness` in Welteinheiten, etwa so dick wie ein Arm oder ein Stuhlbein. Standard 0 = endlos wie bisher, bitgleich.
+- **Verfahren:** Jeder Punkt, den ein Pixel in seiner Umgebung findet, sperrt nur den Winkel zwischen seiner Vorderseite und der gedachten Rückseite. Damit sich mehrere davon richtig überdecken, ist die Halbscheibe in 32 Teile mit gleich viel Licht geteilt, ein Bit je Teil.
+- **Test:** Eine Stange von 4 cm steht 40 cm vor einer Wand. Direkt daneben verliert die Wand ohne Dicke 19 % ihres Lichts, mit 5 cm Dicke unter 1 % (nach Formel wären es etwa 5 %). Mit 40 cm bleibt die Ecke zwischen Boden und Wand so dunkel wie bisher.
+- **Grenzen:** Auch Wände gelten als so dick. Mit 5 cm verliert die Ecke 30 % statt 38 %. Sehr dünne Dinge fallen zwischen die vier Schritte und schatten dann etwas zu wenig.
+
+## Dunkle Ecken in halber Größe
+
+Stand 2026-12-28.
+
+- **Angabe:** `AmbientOcclusion::half_size = true`, Standard `false`, bitgleich.
+- **Verfahren:** Der erste Durchgang läuft für jedes zweite Pixel in Breite und Höhe und merkt sich die Tiefe dazu. Beim Auftragen nimmt jedes volle Pixel die 4×4 Werte um sich, die auf seiner Fläche liegen. Liegt keiner darauf, zählt der in der Tiefe nächste.
+- **Test:** Im Mittel weicht das Bild um weniger als 0,004 ab, 97,5 % der Pixel um höchstens 0,04 (linear, Bild 320×200).
+- **Grenzen:** Der Schatten ist am Fuß von Wänden etwas weicher.

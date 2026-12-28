@@ -130,6 +130,14 @@ pub struct AmbientOcclusion {
     /// With `Options3d::lighting`: it takes only the light from all around, so sun and lamps
     /// light a corner as fully as an open floor. `false` = it lies over all light.
     pub ambient_only: bool,
+    /// How thick things are taken to be, in world units: a pole or a leg then shades only the
+    /// part of the light it really stands in, without a dark halo on the wall behind it. Take
+    /// about the thickness of a limb; thinner than that and walls count as boards, so corners
+    /// get lighter. 0 = endless, whatever the picture shows reaches back without end.
+    pub thickness: f32,
+    /// Works out the shade at half the width and height, for large pictures: cheaper, and a
+    /// little softer at edges.
+    pub half_size: bool,
 }
 
 impl Default for AmbientOcclusion {
@@ -139,6 +147,8 @@ impl Default for AmbientOcclusion {
             radius: 2.0,
             strength: 1.0,
             ambient_only: false,
+            thickness: 0.0,
+            half_size: false,
         }
     }
 }
@@ -147,7 +157,9 @@ impl Default for AmbientOcclusion {
 /// (`scene3d_ambient.hlsli`), `float4` rows: projection (cx, cy, focal, near, as
 /// `ViewUniform`); radius, strength, target width and height in pixels; the fog's colour as
 /// the picture shows it (linear, graded; w = 1 fog on); fog start, end and the light left at
-/// the end; how far contact shadows reach, how many capsules, unused, 1 = the second draw under fog.
+/// the end; how far contact shadows reach, how many capsules, how
+/// thick things are in the occlusion (0 = endless), 1 = the second draw under fog. The row
+/// before ends with the pixels per texel of the occlusion map (1 or 2).
 pub type OcclusionUniform = [[f32; 4]; 5];
 
 /// The uniform of `occlusion` for a frame with the view uniform `view` (its projection and
@@ -164,6 +176,8 @@ pub fn occlusion_uniform(
     }
     let mut uniform = shade_uniform(view, fog, look);
     uniform[1][..2].copy_from_slice(&[occlusion.radius, occlusion.strength.clamp(0.0, 1.0)]);
+    uniform[3][3] = if occlusion.half_size { 2.0 } else { 1.0 };
+    uniform[4][2] = occlusion.thickness;
     Some(uniform)
 }
 
@@ -198,7 +212,7 @@ fn shade_uniform(view: &[[f32; 4]; 6], fog: &Fog, look: &Look) -> OcclusionUnifo
         view[4],
         [0.0, 0.0, view[5][0], view[5][1]],
         [shade[0], shade[1], shade[2], if fog_on { 1.0 } else { 0.0 }],
-        [fog.start, fog.end, fog.min.clamp(0.0, 1.0), 0.0],
+        [fog.start, fog.end, fog.min.clamp(0.0, 1.0), 1.0],
         [0.0; 4],
     ]
 }

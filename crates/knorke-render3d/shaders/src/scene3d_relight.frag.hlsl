@@ -1,9 +1,9 @@
 // Takes light away from the opaque picture that the surface programs gave too much of: they do not know the picture's
-// depth, so they miss the contact shadows the ambient occlusion that is to darken the light around alone,
-// and the capsules. The pixel is lit once more as a matte surface, before and after, and the
-// picture is multiplied by what is left of its light. Exact on matte surfaces that take the plain Lambert light, close on
-// the others: what a surface mirrors goes with the light it scatters. Under fog a second draw adds the fog's share
-// of the colour back, which the multiplication took with it.
+// depth, so they miss the contact shadows, the ambient occlusion that is to darken the light around alone, and the
+// capsules. The pixel is lit once more as a matte surface, before and after, and the picture is multiplied by what is
+// left of its light. Exact on matte surfaces that take the plain Lambert light, close on the others: what a surface
+// mirrors goes with the light it scatters. Under fog a second draw adds the fog's share of the colour back, which the
+// multiplication took with it.
 #define SCENE3D_SHUT t2
 #define SCENE3D_SHUT_POINT s2
 #define SCENE3D_SUN_MAP t3
@@ -70,10 +70,10 @@ float4 main(float4 position : SV_Position) : SV_Target0
 {
     int2 p = int2(position.xy);
     bool fog = Spare.w != 0.0; // the second draw
-    float d;
+    float3 face;
     float4 on[4];
     float3 kept = 1.0;
-    if (OnFace(p, d, on)) {
+    if (OnFace(p, face, on)) {
         float2 contact = 1.0;
         if (Spare.x > 0.0) {
             contact = 0.0;
@@ -86,7 +86,7 @@ float4 main(float4 position : SV_Position) : SV_Target0
             }
             contact /= say;
         }
-        kept = Kept(p, d, Reach.y > 0.0 ? 1.0 - ShutOff(p, on) : 1.0, contact);
+        kept = Kept(p, face.x, Reach.y > 0.0 ? 1.0 - ShutOff(p, face, on) : 1.0, contact);
     }
-    return float4(fog ? Shade.rgb * FogShare(d) * (1.0 - kept) : kept, 1.0);
+    return float4(fog ? Shade.rgb * FogShare(face.x) * (1.0 - kept) : kept, 1.0);
 }

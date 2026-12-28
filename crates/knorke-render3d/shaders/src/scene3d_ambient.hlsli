@@ -13,8 +13,9 @@ cbuffer Occlusion : register(b0, space3)
     float4 Proj;  // cx, cy, focal, near (pixels), as ViewUniform
     float4 Reach; // radius (world units), strength, target width and height (pixels)
     float4 Shade; // the fog's colour as the picture shows it (linear, graded); w: 1 = fog on
-    float4 Haze;  // the fog's start, end, the light left at the end
-    float4 Spare; // contact shadows: how far they reach (world units, 0 = off); y: how many capsules; w: 1 = the second draw under fog
+    float4 Haze;  // the fog's start, end, the light left at the end; w: pixels per texel of the occlusion map (1 or 2)
+    float4 Spare; // contact shadows: how far they reach (world units, 0 = off); y: how many capsules
+                  // z: how thick things are taken to be in the occlusion (world units, 0 = endless); w: 1 = the second draw under fog
 };
 
 // The depth buffer's value at pixel q; 0 where nothing is drawn and outside the picture.
@@ -139,9 +140,9 @@ float Slope(float before, float after, float d)
     return abs(after - d) < abs(d - before) ? after - d : d - before;
 }
 
-// Which of the 4 x 4 pixels around p (kBlocks) lie on its face: 1, else 0. d is the depth buffer's value of p itself;
-// false where nothing is drawn.
-bool OnFace(int2 p, out float d, out float4 on[4])
+// Which of the 4 x 4 pixels around p (kBlocks) lie on its face: 1, else 0. face: the depth buffer's value of p itself
+// and how it changes a pixel to the right and down across that face; false where nothing is drawn.
+bool OnFace(int2 p, out float3 face, out float4 on[4])
 {
     float4 depth[4];
     for (int b = 0; b < 4; b++) {
@@ -149,31 +150,53 @@ bool OnFace(int2 p, out float d, out float4 on[4])
         on[b] = 0.0;
     }
     // the pixel itself is the upper left of the last block
-    d = depth[3].w;
+    float d = depth[3].w;
+    face = float3(d, 0.0, 0.0);
     if (d <= 0.0) {
         return false;
     }
     float gx = Slope(depth[2].z, depth[3].z, d);
     float gy = Slope(depth[1].x, depth[3].x, d);
+    face.yz = float2(gx, gy);
     for (int f = 0; f < 4; f++) {
         float2 corner = float2(kBlocks[f]);
         // within 1 % of where the face lies there (the pixel itself always is)
-        float4 face = d + gx * (corner.x + kAcross) + gy * (corner.y + kDown);
-        on[f] = step(abs(depth[f] - face), 0.01 * d) * float4(depth[f] > 0.0);
+        float4 there = d + gx * (corner.x + kAcross) + gy * (corner.y + kDown);
+        on[f] = step(abs(depth[f] - there), 0.01 * d) * float4(depth[f] > 0.0);
     }
     return true;
 }
 
 #ifdef SCENE3D_SHUT
-// r: the share of the light shut off along each pixel's line; g: the say of that line in the mean.
+// r: the share of the light shut off along each pixel's line; g: the say of that line in the mean; b, at half the size:
+// the view depth of the pixel the texel was taken at.
 Texture2D<float4> Shut : register(SCENE3D_SHUT, space2);
 SamplerState ShutPoint : register(SCENE3D_SHUT_POINT, space2);
 
 // The share of the light around that pixel p is shut off from: the mean of the 4 x 4 pixels around it, one of each of
-// the sixteen directions of scene3d_ambient_occlusion.frag and each by its say, leaving out those on another surface.
-float ShutOff(int2 p, float4 on[4])
+// the sixteen directions of scene3d_ambient_occlusion.frag and each by its say, leaving out those on another surface. `face` and `on` as from OnFace. At half the
+// size the same with the 4 x 4 texels around.
+float ShutOff(int2 p, float3 face, float4 on[4])
 {
     float shut = 0.0, say = 0.0;
+    if (Haze.w > 1.0) {
+        int2 t = p >> 1;
+        float2 size = ceil(0.5 * Reach.zw);
+        for (int h = 0; h < 4; h++) {
+            int2 corner = t + 1 + kBlocks[h];
+            float2 at = float2(corner) / size;
+            float4 z = Shut.GatherBlue(ShutPoint, at);
+            float2 way = float2(2 * corner - p);
+            float4 there = face.x + face.y * (way.x + 2.0 * kAcross) + face.z * (way.y + 2.0 * kDown);
+            float4 off = abs(Proj.w / max(z, Proj.w) - there) / (0.01 * face.x);
+            // where every texel missed the pixel's face, as beside a wire, those next to it in depth stand in
+            float4 weight = select(off <= 1.0, 1.0, 1e-4 / (1.0 + off * off));
+            weight *= step(1e-6, z) * Shut.GatherGreen(ShutPoint, at);
+            shut += dot(weight, Shut.GatherRed(ShutPoint, at));
+            say += dot(weight, 1.0);
+        }
+        return say > 0.0 ? Reach.y * shut / say : 0.0;
+    }
     for (int b = 0; b < 4; b++) {
         float2 uv = float2(p + kBlocks[b]) / Reach.zw;
         float4 weight = on[b] * Shut.GatherGreen(ShutPoint, uv);
