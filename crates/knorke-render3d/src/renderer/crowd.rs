@@ -59,7 +59,7 @@ fn uniform(wind: &Wind, bend: f32, sight: f32, time: f64) -> CrowdUniform {
             bend * speed,
             wind.gusts.clamp(0.0, 1.0),
         ],
-        [gusts[0], gusts[1], come(7.0), sight],
+        [gusts[0], gusts[1], come(2.8), sight],
     ]
 }
 

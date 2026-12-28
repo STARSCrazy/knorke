@@ -36,9 +36,10 @@ void Stand(Place place, inout float3 position, inout float3 normal)
     if (bend > 0.0) {
         float along = dot(place.at.xz, Blows.xy);
         float across = dot(place.at.xz, float2(-Blows.y, Blows.x));
-        // two waves that run with the wind, and what each does by itself
+        // two waves that run with the wind, and what each does by itself, in whole multiples of the flutter, which
+        // starts anew after every full turn
         float gust = 0.55 * sin(0.7 * along + 0.23 * across - Gust.x) + 0.3 * sin(1.9 * along - 0.8 * across - Gust.y)
-                     + 0.25 * sin(Gust.z * (0.8 + 0.4 * round(2.0 * place.tint.w)) + 6.2831853 * place.tint.w);
+                     + 0.25 * sin(Gust.z * (2.0 + round(2.0 * place.tint.w)) + 6.2831853 * place.tint.w);
         // an arc as long as the thing is high, flat at most
         float high = max(position.y, 0.0);
         float turn = min(bend * high * max(1.0 + Blows.w * gust, 0.0), 1.45);

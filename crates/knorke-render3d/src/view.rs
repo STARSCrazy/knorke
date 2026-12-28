@@ -22,7 +22,7 @@ pub fn view_uniform(view: &View, width: u32, height: u32) -> ViewUniform {
 }
 
 /// [`View::stand`] of the view of `u`.
-pub fn stand(u: &ViewUniform) -> Vec3 {
+pub(crate) fn stand(u: &ViewUniform) -> Vec3 {
     let at = |k: usize| u[0][k] + u[3][3] * u[3][k];
     Vec3::new(at(0), at(1), at(2))
 }

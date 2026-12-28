@@ -518,6 +518,14 @@ fn reeds_sway_and_the_far_ones_go() {
         let gusts = [0.0, 0.3, 0.6].map(|t| shot(&scene, t));
         assert!(gusts[0] != gusts[1] && gusts[1] != gusts[2]);
         assert!(shot(&scene, 0.3) == gusts[1], "the time alone");
+        // no jump, whenever a wave starts anew
+        let mut last = shot(&scene, 5.0);
+        for k in 1..=240 {
+            let next = shot(&scene, 5.0 + f64::from(k) / 240.0);
+            let moved = differ(&last, &next, 100) * (W * H) as f32;
+            assert!(moved < 200.0, "{moved} pixels at {k}");
+            last = next;
+        }
 
         // a row of posts into the distance
         scene.wind = Wind::default();
