@@ -72,7 +72,7 @@ float3 SunOn(float4 position, Spot s)
         return 0.0;
     }
     Round = s.normal;
-    return SunLight(s.pos) * (ndl * (s.round ? RoundSunShadow(s.pos) : SunShadow(position, s.pos, s.normal, ndl)));
+    return SunLight(s.pos) * (ndl * (s.round ? RoundSunShadow(position, s.pos) : SunShadow(position, s.pos, s.normal, ndl)));
 }
 
 // The light of a lamp on the spot before any shadow; `to` leads from the spot to the lamp, d far, ndl = n.l. The light

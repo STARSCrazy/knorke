@@ -663,6 +663,15 @@ pub struct Options3d {
     pub shadow_soft: f32,
     /// The same for point light shadows (the CPU's `point_shadow_soft`).
     pub point_shadow_soft: f32,
+    /// The edges of shadows are as wide as they are by nature: sharp at the foot of a post, the softer the farther
+    /// away what casts them stands. The number is how wide the sun stands in the sky, in degrees; the real one is
+    /// 0.53 wide. It takes the place of `shadow_soft`, and of `point_shadow_soft` for lamps with a
+    /// `PointLight::bulb`, which is the radius of what glows. `shadow_bias` has no part in these shadows.
+    ///
+    /// No edge gets narrower than about two texels of its map. What stands more than 100 units away counts as that
+    /// far, and in a lamp's light what stands nearer to it than a quarter of the way counts as there. Mist, the sea,
+    /// particles and billboards keep the hard shadow. `None` = the old edges.
+    pub penumbra: Option<f32>,
     /// See-through casters (alpha blended sprites, meshes and grid glass) cast a stippled shadow
     /// by their alpha; false = none (the CPU's `shadow_stipple`).
     pub shadow_stipple: bool,
@@ -756,6 +765,7 @@ impl Default for Options3d {
             point_shadow_res: 128,
             shadow_soft: 0.0,
             point_shadow_soft: 0.0,
+            penumbra: None,
             shadow_stipple: true,
             fog: Fog::default(),
             look: Look::default(),
@@ -1832,6 +1842,9 @@ impl<'d> Renderer3d<'d> {
             o.light_levels,
         );
         light.set_soft(o.shadow_soft, o.point_shadow_soft);
+        if let Some(degrees) = o.penumbra.filter(|_| o.lighting) {
+            light.set_penumbra(degrees);
+        }
         if o.open_light {
             light.set_open();
         }

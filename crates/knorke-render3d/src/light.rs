@@ -38,8 +38,10 @@ const EXTRAS: usize = SUN_MASK + 2;
 const PANELS: usize = EXTRAS + MAX_LIGHTS;
 /// Row of the grid of the lamps beyond these, two rows.
 const MANY: usize = PANELS + 2 * MAX_LIGHTS;
+/// Row of the light's own size, for the edges of its shadows.
+const EDGES: usize = MANY + 2;
 /// Rows of [`LightUniform`].
-const ROWS: usize = MANY + 2;
+const ROWS: usize = EDGES + 1;
 /// Row of the environment's zenith; horizon and ground follow.
 const ENVIRONMENT: usize = 14;
 /// Row of the probe's place; the corners of its room follow.
@@ -71,7 +73,8 @@ pub(crate) const NEAR_BOXES: usize = HEAD - NEAR;
 /// (`SunMask::rows`; its texture's id + 1 lies in the bits of the sun colour's w, with its light channels,
 /// `unlit`); then per point light its mask (the same, `ConeShape::slide_scale` or 0 = a profile, texels a side
 /// of a face of its shadow); then per point light its panel
-/// (`Panel::sides`; first w = 1 there is one, second w = the square of a bulb's size, 0 = none); then where the lamps beyond these are found (`ManyUniform`).
+/// (`Panel::sides`; first w = 1 there is one, second w = the square of a bulb's size, 0 = none); then where the lamps beyond these are found (`ManyUniform`); then half the sun's width one
+/// unit away (w = 1 the edges of shadows are as wide as they are by nature).
 pub type LightUniform = [[f32; 4]; ROWS];
 
 /// Light from the surroundings in place of the flat ambient light: the sky above, the horizon
@@ -323,6 +326,14 @@ impl FrameLight {
         self.uniform[8][2] = soft_width(point);
     }
 
+    /// Softens the shadows of a sun `degrees` wide and of the lamps with a bulb by how far away what casts them
+    /// stands.
+    pub fn set_penumbra(&mut self, degrees: f32) {
+        // half a circle is no sun any more
+        let half = (0.5 * degrees.clamp(0.0, 90.0)).to_radians();
+        self.uniform[EDGES] = [half.tan(), 0.0, 0.0, 1.0];
+    }
+
     /// Lights the surfaces by `environment` in place of the ambient light.
     pub fn set_environment(&mut self, environment: &Environment) {
         let e = environment;
@@ -422,12 +433,12 @@ impl FrameLight {
         let Some(rows) = many.build(view, lamps) else {
             return false;
         };
-        self.uniform[MANY..].copy_from_slice(&rows);
+        self.uniform[MANY..EDGES].copy_from_slice(&rows);
         true
     }
 
     /// Whether anything shines that only the programs from `RICH` of the renderer on know: a mask, a panel, a bulb, a lamp
-    /// beyond the picked ones.
+    /// beyond the picked ones, natural edges of shadows.
     pub(crate) fn needs_lamps(&self) -> bool {
         let u = &self.uniform;
         let masked = |row: &[f32; 4], w: usize| row[w].to_bits() & 0x7f_ffff != 0;
@@ -435,6 +446,7 @@ impl FrameLight {
             || u[EXTRAS..PANELS].iter().any(|r| masked(r, 0))
             || u[PANELS..MANY].iter().any(|r| r[3] != 0.0)
             || u[MANY + 1][2].to_bits() != 0
+            || u[EDGES][3] != 0.0
     }
 
     /// Lets the surface programs read the textures' surfaces from entry `first` of the texel

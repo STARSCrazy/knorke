@@ -81,6 +81,9 @@ cbuffer Light : register(SCENE3D_LIGHT_SLOT)
     float4 ManyGrid; // the lamps beyond these (many.rs): cells per pixel across and down, layers per doubling of the
                      // distance, layer at 1
     uint4 ManyRows;  // rows of ManyRow: the first cell, the first lamp number; how many lamps (0 = none)
+#ifdef SCENE3D_RICH
+    float4 SunEdges; // half the sun's width one unit away; w: 1 = edges as wide as they are by nature
+#endif
 };
 
 // A point light as the table has it.
@@ -384,6 +387,10 @@ float DitherAt(float4 position)
     return (float(kBayer4[p.y][p.x]) + 0.5) / 16.0;
 }
 
+#ifdef SCENE3D_RICH
+#include "scene3d_penumbra.hlsli"
+#endif
+
 // The sun's shadow on a surface point (n.l = ndl) by the maps from box `from` on: hard, or soft over SunSoft.w
 // (soft_sun).
 float SunShadowFrom(uint from, float4 position, float3 pos, float3 n, float ndl)
@@ -402,6 +409,11 @@ float SunShadow(float4 position, float3 pos, float3 n, float ndl)
     if (Shadow.x == 0.0) {
         return 1.0;
     }
+#ifdef SCENE3D_RICH
+    if (SunEdges.w != 0.0) {
+        return SoftSun(position, pos, n);
+    }
+#endif
     float share;
     uint box = SunBoxAt(pos, share);
     float lit = SunShadowFrom(box, position, pos, n, ndl);
@@ -460,13 +472,18 @@ float RoundSunFrom(uint from, float3 pos, float ndl)
 }
 
 // The sun's shadow on a round mesh at `pos`, lifted off along Round, more where the light grazes.
-float RoundSunShadow(float3 pos)
+float RoundSunShadow(float4 position, float3 pos)
 {
     if (Shadow.x == 0.0) {
         return 1.0;
     }
     float ndl = saturate(-Dot3(Round, SunDir.xyz));
     pos += Round * ((0.004 + 0.012 * (1.0 - ndl)) * (1.0 - 0.8 * Fine));
+#ifdef SCENE3D_RICH
+    if (SunEdges.w != 0.0) {
+        return SoftSun(position, pos, any(Face != 0.0) ? Face : Round);
+    }
+#endif
     float share;
     uint box = SunBoxAt(pos, share);
     float lit = RoundSunFrom(box, pos, ndl);
@@ -497,6 +514,15 @@ float PointShadow(uint k, float4 position, float3 pos, float3 n, float4 normal, 
         precise float3 p = q + hn * (1.5 * texel);
         return CubeTap(p, p, lp, 0.0, SlopeBias(1.0), k);
     }
+#ifdef SCENE3D_RICH
+    if (SunEdges.w != 0.0 && Panels[2u * k + 1u].w > 0.0) {
+#ifdef SCENE3D_SMOOTH
+        pos += n * (0.004 + 0.012 * (1.0 - saturate(ndl)));
+        n = any(Face != 0.0) ? Face : n;
+#endif
+        return SoftLamp(k, position, pos, n, lp, sqrt(Panels[2u * k + 1u].w));
+    }
+#endif
     float soft = asfloat(Counts.z);
     if (soft > 0.0) {
         // soft_point: the pattern across the direction from the light, the normal offset on every tap
@@ -1483,6 +1509,9 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
         Shine = Normalized(Shine - r * Dot3(Shine, r));
     }
 #endif
+#if defined(SCENE3D_SMOOTH) && defined(SCENE3D_RICH)
+    Face = FaceNormal(position);
+#endif
     // the normal faces the eye, as the CPU's light samples
     float3 n = normal.xyz;
     float away = Dot3(n, pos - LightEye.xyz);
@@ -1558,7 +1587,7 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
     if (SunDir.w != 0.0 && Lit(texture, SunColor.w)) {
         float3 sun = SunLight(pos);
 #ifdef SCENE3D_SMOOTH
-        float shadow = RoundSunShadow(pos);
+        float shadow = RoundSunShadow(position, pos);
         AddLight(sun, shadow * SunIn, n, v, -SunDir.xyz, f0, rough, l, s);
         AddVarnish(sun * shadow, v, -SunDir.xyz);
 #else
