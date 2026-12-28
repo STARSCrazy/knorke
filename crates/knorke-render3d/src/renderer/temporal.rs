@@ -91,7 +91,8 @@ impl<'d> Renderer3d<'d> {
             }
             return Ok((frame.view, full));
         };
-        let share = share.max(LEAST).min(1.0);
+        // not a number is the smallest as well
+        let share = if share > LEAST { share.min(1.0) } else { LEAST };
         let size = |n: u32| ((n as f32 * share).ceil() as u32).max(1);
         let small = (size(full.0), size(full.1));
         let gpu = self.gpu;

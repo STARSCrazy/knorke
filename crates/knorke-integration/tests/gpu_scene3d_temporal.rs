@@ -229,6 +229,7 @@ fn row(picture: &[u8]) -> Vec<u8> {
 }
 
 #[test]
+#[allow(clippy::disallowed_methods, reason = "a bound on a picture")]
 fn a_standing_picture_comes_near_the_mean_of_many_samples() {
     on_each_backend(|gpu, packs| {
         let yard = fine_things();
@@ -375,6 +376,7 @@ fn a_cut_shows_nothing_of_the_old_picture_and_off_is_off() {
 /// `cargo test … -- --ignored --nocapture the_time`.
 #[test]
 #[ignore = "measures"]
+#[allow(clippy::disallowed_methods, reason = "it reads the clock")]
 fn the_time_at_four_k() {
     on_each_backend(|gpu, packs| {
         let yard = fine_things();
@@ -400,7 +402,7 @@ fn the_time_at_four_k() {
         }
         println!("off, 1.0, 0.67, 0.5: {best:.2?} ms");
         for (r, share) in films.iter().zip(ways) {
-            let bytes: u64 = r.memory().iter().map(|m| m.bytes as u64).sum();
+            let bytes: u64 = r.memory().iter().map(|m| m.bytes).sum();
             println!("{share:?}: {} MB", bytes >> 20);
         }
     });
