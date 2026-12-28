@@ -1365,6 +1365,8 @@ Befund 2026-12-15: Der Autopilot (`SYNDICATE_AUTOPLAY`, `docs/autoplay.md` in Sy
 
 ### 17.20 Grafik-Arbeitsliste aus der Unreal-Liste (2026-12-21)
 
+**Weiter geht es hier:** [Übergabe vom 2026-12-28](3d/unreal/uebergabe.md) – fünf Zweige, was fertig ist, was fehlt, nächste Schritte.
+
 **Zweck (Manuel, 2026-12-21):** Alles aufschreiben, was aus Unreals Grafik-Liste sinnvoll in Knorke gehört, damit nichts vergessen wird und die Punkte der Reihe nach abgearbeitet werden. Quelle und gelesene Seiten stehen in [17.11](#1711-aktuell-diskutierte-und-erforschte-konzepte-recherche-2026-11-23). Einordnung, Reihenfolge und Aufwand sind meine Einschätzung, keine Messung. Die Reihenfolge entscheidet Manuel.
 
 **Regeln:** [17.19](#1719-arbeitsreihenfolge) bleibt der Einstieg bei offenem Auftrag. Nach [ADR 0040](adr/0040-spiele-zuerst.md) bekommt jeder Punkt vor dem Bau Abnehmer, Problem und Abnahmetest. Ist ein Punkt fertig, wandert er nach Abschnitt 16 und bekommt hier den Status „erledigt“ mit Datum.
