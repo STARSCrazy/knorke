@@ -26,6 +26,8 @@ pub mod grid {
 }
 mod math;
 mod palette;
+#[cfg(feature = "path-trace")]
+pub mod path;
 pub mod particles {
     //! Particles and weather emitters; the data lives in `knorke-scene3d` (ADR 0021).
     pub use knorke_scene3d::particles::*;
