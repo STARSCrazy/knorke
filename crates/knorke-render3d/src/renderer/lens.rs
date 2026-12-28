@@ -1,6 +1,7 @@
 //! The lens: [`Exposure`], [`Focus`] and [`Film`] of `look.rs`, a pass of the chain in `after.rs`.
 //! After the transparent draws `scene3d_meter.frag` measures how bright the picture is into one
-//! pixel that keeps what it held before, and `scene3d_lens.frag` draws it blurred and exposed.
+//! pixel that keeps what it held before, `scene3d_near.frag` spreads what is before the thing in
+//! focus in a map of half the size, and `scene3d_lens.frag` draws the picture blurred and exposed.
 //!
 //! [`Exposure`]: crate::Exposure
 //! [`Focus`]: crate::Focus
@@ -32,10 +33,20 @@ impl<'d> Renderer3d<'d> {
         self.lens = lens_uniform(exposure, focus, near, (w, h), since, film);
         self.pipelines
             .get(&mut self.shaders, METER, PICTURE_FORMAT)?;
+        if self.spreads_near() {
+            let half = (w.div_ceil(2), h.div_ceil(2));
+            cover::fit(&mut self.near_map, self.gpu, half, PICTURE_FORMAT, read)?;
+            self.pipelines
+                .get(&mut self.shaders, NEAR, PICTURE_FORMAT)?;
+        }
         Ok(())
     }
 
-    /// Records both passes: `picture` through the lens into `into`.
+    fn spreads_near(&self) -> bool {
+        self.lens[0][2] > 0.0 && self.lens[0][3] > 0.0
+    }
+
+    /// Records the passes: `picture` through the lens into `into`.
     pub(super) fn record_lens(
         &self,
         cmd: &mut CommandBuffer<'d>,
@@ -43,10 +54,17 @@ impl<'d> Renderer3d<'d> {
         into: TextureRef<'_>,
     ) -> Result<(), Diagnostic> {
         let meter = map_ref(&self.meter, "the meter")?;
+        // without a near side any texture does
+        let near = if self.spreads_near() {
+            map_ref(&self.near_map, "the near map")?
+        } else {
+            meter
+        };
         let read = [
             self.nearest(picture),
             self.depth_read()?,
             self.nearest(meter),
+            self.linear(near),
         ];
         let uniforms: [&[u8]; 1] = [bytemuck::cast_slice(&self.lens[..])];
         let fragment = |samplers| StageBindings {
@@ -62,6 +80,9 @@ impl<'d> Renderer3d<'d> {
                 Load::Load
             };
             self.cover(cmd, METER, meter, load, fragment(&read[..1]))?;
+        }
+        if self.spreads_near() {
+            self.cover(cmd, NEAR, near, Load::DontCare, fragment(&read[..2]))?;
         }
         self.cover(cmd, LENS, into, Load::DontCare, fragment(&read))
     }

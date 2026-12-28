@@ -1241,6 +1241,7 @@ impl<'d> View<'d> {
             focus: (self.focus && nearest < 2.0).then(|| Focus {
                 distance: nearest + 0.25,
                 blur: 0.02 * det::min(2.0 - nearest, 1.0),
+                near: 0.0,
             }),
             inspect: self.inspect,
             shadow_res: 2048,

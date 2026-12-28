@@ -171,6 +171,8 @@ const SKY: ProgramIndex = 45;
 const SEA_UNDER: ProgramIndex = 46;
 /// Smooth edges in the finished picture.
 const EDGES: ProgramIndex = 47;
+/// What is before the thing in focus, blurred.
+const NEAR: ProgramIndex = 48;
 
 /// Format of the second target of the opaque programs with outlines: face normal and view depth
 /// in full floats, as the CPU's G-buffer compares them.
@@ -336,8 +338,8 @@ const LOOK_PROGRAM: ProgramDesc =
 /// The scene programs, the opaque ones again with the outlines' second target, the look pass
 /// and the passes of ambient occlusion, mist, lens, mirror, stains, sea and sky, and those over
 /// the finished picture.
-const PROGRAMS: [ProgramDesc; EDGES + 1] = {
-    let mut all = [LOOK_PROGRAM; EDGES + 1];
+const PROGRAMS: [ProgramDesc; NEAR + 1] = {
+    let mut all = [LOOK_PROGRAM; NEAR + 1];
     let mut i = 0;
     while i < LOOK {
         all[i] = if i < NORMALS {
@@ -398,6 +400,7 @@ const PROGRAMS: [ProgramDesc; EDGES + 1] = {
         ..ProgramDesc::new("scene3d_sea.vert", "scene3d_sea.frag", Blend::Opaque)
     };
     all[EDGES] = ProgramDesc::new(full, "scene3d_edges.frag", Blend::Opaque);
+    all[NEAR] = ProgramDesc::new(full, "scene3d_near.frag", Blend::Opaque);
     all
 };
 
@@ -509,7 +512,7 @@ pub struct Options3d {
     pub sky: Option<Sky>,
     /// Brightness that follows the picture; `None` = as it is.
     pub exposure: Option<Exposure>,
-    /// Blur of what is far behind; `None` = all sharp.
+    /// Blur of what is far behind or close before the eye; `None` = all sharp.
     pub focus: Option<Focus>,
     /// Dark corners and grain; `None` = neither.
     pub film: Option<Film>,
@@ -1156,6 +1159,7 @@ pub struct Renderer3d<'d> {
     /// The lens, while it is one of them.
     lens: LensUniform,
     meter: Option<Texture<'d>>,
+    near_map: Option<Texture<'d>>,
     /// Frame time of the last metered picture; whether the frame starts the meter anew.
     metered: Option<f64>,
     meter_fresh: bool,
@@ -1278,6 +1282,7 @@ impl<'d> Renderer3d<'d> {
             between: [None, None],
             lens: [[0.0; 4]; 4],
             meter: None,
+            near_map: None,
             mirror: None,
             stains: None,
             metered: None,

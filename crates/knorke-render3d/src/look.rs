@@ -289,9 +289,8 @@ impl Default for Exposure {
     }
 }
 
-/// Blur of what lies far behind the thing the picture is about. What is nearer than it stays
-/// sharp too, unlike with a real lens. A transparent draw blurs with what it covers. Only the GPU
-/// renderer knows it.
+/// Blur of what lies far behind the thing the picture is about, and of what is close before the
+/// eye. A transparent draw blurs with what it covers. Only the GPU renderer knows it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Focus {
     /// View depth up to which all is sharp.
@@ -299,6 +298,10 @@ pub struct Focus {
     /// How far a point at the horizon spreads, as a share of the picture's height; not above 0 =
     /// no blur.
     pub blur: f32,
+    /// View depth from which on all is sharp, at most `distance`. What is nearer runs over the
+    /// sharp things behind its edge; at half this depth it spreads by `blur`, and nearer no
+    /// more. 0 = what is near stays sharp, unlike with a real lens.
+    pub near: f32,
 }
 
 /// What a film camera adds to the finished picture. Only the GPU renderer knows it.
@@ -311,8 +314,8 @@ pub struct Film {
     pub grain: f32,
 }
 
-/// Fragment uniform of the lens programs (`scene3d_lens.hlsli`), `float4` rows: near plane, sharp
-/// distance, blur in pixels; width and height, share of the way the exposure goes, grain; aim,
+/// Fragment uniform of the lens programs (`scene3d_lens.hlsli`), `float4` rows: near plane, the
+/// distances up to and from which all is sharp with the blur in pixels between them; width and height, share of the way the exposure goes, grain; aim,
 /// factors, 1 = exposure on; how dark the corners are, pixels a side of a grain, its picture.
 pub type LensUniform = [[f32; 4]; 4];
 
@@ -336,7 +339,8 @@ pub fn lens_uniform(
     let picture = (time * 24.0).rem_euclid(4096.0) as f32;
     [
         focus.map_or([near, 0.0, 0.0, 0.0], |f| {
-            [near, f.distance, f.blur.max(0.0) * h, 0.0]
+            let from = f.near.clamp(0.0, f.distance.max(0.0));
+            [near, f.distance, f.blur.max(0.0) * h, from]
         }),
         [w, h, exposure.map_or(0.0, share), film.grain.max(0.0)],
         exposure.map_or([0.0; 4], |e| [e.aim, e.factor.0, e.factor.1, 1.0]),

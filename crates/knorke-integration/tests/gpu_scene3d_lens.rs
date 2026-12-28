@@ -321,6 +321,7 @@ fn what_lies_far_behind_is_blurred_and_what_is_near_is_not() {
                 focus: blur.map(|blur| Focus {
                     distance: 1.2,
                     blur,
+                    near: 0.0,
                 }),
                 outlines,
                 ..Options3d::default()
@@ -422,5 +423,52 @@ fn a_slanted_edge_loses_its_steps_and_nothing_else_changes() {
                 |_, _| (),
             );
         }
+    });
+}
+
+#[test]
+fn what_is_close_before_the_eye_blurs_over_the_sharp_things_behind_its_edge() {
+    on_each_backend(|gpu, packs| {
+        let target = hdr_target(gpu, W, H);
+        // stripes in focus behind a white board close to the eye that covers the right half
+        let stripes: Vec<u8> = (0..64).map(|k| if k % 2 == 0 { 60 } else { 90 }).collect();
+        let yard = scene(&[(&stripes, 3.0, 0.0, 2.0), (&[255], 2.0, 2.0, 0.5)]);
+        let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+        let mut shot = |near: f32| {
+            let options = Options3d {
+                focus: Some(Focus {
+                    distance: 2.5,
+                    blur: 0.06,
+                    near,
+                }),
+                ..Options3d::default()
+            };
+            row(&draw(
+                gpu,
+                &mut r,
+                &frame(&yard.0, &yard.1, 0.0, options),
+                &target,
+            ))
+        };
+        let (sharp, soft) = (shot(0.0), shot(1.5));
+        assert!(shot(0.4) == sharp, "nothing is nearer than that");
+        // it spreads by 0.06 of the height, 12 pixels, to both sides of its edge
+        let middle = W / 2;
+        assert_eq!((sharp[middle - 1] < 100, sharp[middle]), (true, 255));
+        assert!(sharp[..middle - 15] == soft[..middle - 15], "{soft:?}");
+        assert!(soft[middle + 15..].iter().all(|&v| v == 255), "{soft:?}");
+        let over = &soft[middle - 15..middle + 15];
+        let jump = over.windows(2).map(|w| w[0].abs_diff(w[1])).max().unwrap();
+        assert!(jump < 45, "no hard line is left: {jump} {over:?}");
+        assert!((120..220).contains(&soft[middle]), "{over:?}");
+        let options = Options3d {
+            focus: Some(Focus {
+                distance: 4.5,
+                blur: 0.03,
+                near: 3.0,
+            }),
+            ..Options3d::default()
+        };
+        look(gpu, packs, "focus_near", options, |_, _| ());
     });
 }

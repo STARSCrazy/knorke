@@ -13,3 +13,14 @@ Stand 2026-12-28.
 - **Hart bleiben** Palette (`quantize` mit Palette schaltet es ab) und Konturen, denn die zeichnet erst der Look-Pass.
 - **Test** (`a_slanted_edge_loses_its_steps_and_nothing_else_changes`, Vulkan und D3D12): Die aus den Mischpixeln berechnete Lage einer schrägen Kante liegt im Mittel weniger als 0,4-mal so weit daneben wie ohne. Ab zwei Pixeln neben der Kante ist das Bild bitgleich.
 - **Grenzen:** Es kennt nur das fertige Bild. Was kleiner als ein Pixel ist, flimmert in Bewegung weiter, und feine Texturen verlieren eine Spur Schärfe. An Ecken werden gerade Kanten etwas weicher.
+
+## Unschärfe davor
+
+Stand 2026-12-28. Ergänzt [C17](../3d-3-gpu-licht.md#c17-linse-belichtung-und-unschärfe), dessen ferne Seite unverändert bleibt.
+
+- **Angabe:** `Focus::near`: ab dieser Tiefe ist alles scharf, Näheres verschwimmt. Bei der halben Tiefe ist `blur` erreicht, mehr wird es nicht. 0 = Nahes bleibt scharf wie bisher.
+- **Verfahren:**
+  1. `scene3d_near.frag` sammelt in halber Auflösung mit 96 Proben ein, was Nahes auf den Punkt streut. Jede Probe zählt nach der Fläche, über die sie sich verteilt. Heraus kommen Farbe und Deckung.
+  2. `scene3d_lens.frag` legt das über das scharfe Bild. Am Rand des nahen Dings fehlt, was dahinter liegt; dort stehen die nächsten Bildpunkte daneben, die nicht nah sind.
+- **Test** (`what_is_close_before_the_eye_blurs_over_the_sharp_things_behind_its_edge`, Vulkan und D3D12): Ein nahes Brett läuft weich über scharfe Streifen, ohne Sprung an seiner alten Kante. Weiter weg sind die Streifen bitgleich. Liegt nichts nah genug, ist das ganze Bild bitgleich.
+- **Grenzen:** Was hinter dem nahen Ding verdeckt ist, wird aus der Nachbarschaft geraten. Kleine helle Punkte in stark verschwommenen nahen Dingen zerfallen in einzelne Proben.

@@ -258,6 +258,7 @@ fn steady_state_render3d_allocates_nothing() {
                         quantize: true,
                         dither: true,
                         outlines: Some(Outlines::default()),
+                        smooth_edges: true,
                         ambient_occlusion: Some(AmbientOcclusion::default()),
                         mist: Some(knorke_render3d::Mist::default()),
                         sea: Some(knorke_render3d::Sea::default()),
@@ -266,6 +267,7 @@ fn steady_state_render3d_allocates_nothing() {
                         focus: Some(knorke_render3d::Focus {
                             distance: 2.0,
                             blur: 0.02,
+                            near: 1.0,
                         }),
                         probe: Some(Probe {
                             room: None,

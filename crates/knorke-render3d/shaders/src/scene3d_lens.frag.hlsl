@@ -1,12 +1,12 @@
-// The lens (`Exposure` and `Focus` of look.rs), second pass: the finished picture, blurred where it lies behind what
-// is in focus, times the factor scene3d_meter.frag found; then the dark corners and the grain of `Film`.
+// The lens (`Exposure` and `Focus` of look.rs), last pass: the finished picture, blurred where it lies behind what
+// is in focus and covered by the blurred front of scene3d_near.frag, times the factor scene3d_meter.frag found; then
+// the dark corners and the grain of `Film`.
 #include "scene3d_lens.hlsli"
 
-// The frame's depth buffer: near / view depth, 0 = nothing drawn.
-Texture2D<float> Z : register(t1, space2);
-SamplerState ZPoint : register(s1, space2);
 Texture2D<float4> Met : register(t2, space2);
 SamplerState MetPoint : register(s2, space2);
+Texture2D<float4> Front : register(t3, space2);
+SamplerState FrontLinear : register(s3, space2);
 
 static const int kTaps = 48;
 
@@ -15,6 +15,21 @@ static const int kTaps = 48;
 float Spread(int2 p)
 {
     return Sharp.z * saturate(1.0 - Sharp.y * Z.Load(int3(p, 0)) / Sharp.x);
+}
+
+// What probably lies behind the front at pixel p, whose colour there is c: the nearest around it that is not front.
+float3 Behind(int2 p, float3 c)
+{
+    float3 sum = 1e-6 * c;
+    float say = 1e-6;
+    for (int k = 0; k < kTaps; k++) {
+        float2 off = Sharp.z * Spiral(k, kTaps);
+        int2 q = clamp(p + int2(round(off)), 0, int2(Meter.xy) - 1);
+        float w = (1.0 - InFront(SpreadNear(q))) / (1.0 + dot(off, off));
+        sum += w * Picture.Load(int3(q, 0)).rgb;
+        say += w;
+    }
+    return sum / say;
 }
 
 float4 main(float4 position : SV_Position) : SV_Target0
@@ -34,6 +49,16 @@ float4 main(float4 position : SV_Position) : SV_Target0
             say += w;
         }
         c /= say;
+    }
+    if (Sharp.z * Sharp.w > 0.0) {
+        uint w, h;
+        Front.GetDimensions(w, h);
+        float4 front = Front.SampleLevel(FrontLinear, 0.5 * position.xy / float2(w, h), 0);
+        float own = InFront(SpreadNear(p));
+        if (own > 0.0 && front.a < 0.999) {
+            c = lerp(c, Behind(p, c), own);
+        }
+        c = c * (1.0 - front.a) + front.rgb;
     }
     if (Aim.w != 0.0) {
         float e = clamp(Aim.x / exp2(Met.Load(int3(0, 0, 0)).r), Aim.y, Aim.z);
