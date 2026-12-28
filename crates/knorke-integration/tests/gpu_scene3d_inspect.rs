@@ -21,7 +21,7 @@ use knorke_render::{
 use knorke_render3d::{
     AmbientOcclusion, Fog, Frame3d, Inspect, Map, Options3d, Renderer3d, Surface,
 };
-use knorke_scene3d::{Cone, PointLight, falloff};
+use knorke_scene3d::{Cone, Particle, PointLight, falloff};
 
 use common::render3d::{draw, hdr_target};
 
@@ -332,6 +332,29 @@ fn views_count_lamps_and_layers_and_show_surfaces() {
         // on edges, as above
         assert!(wrong.iter().all(|&n| n < 3 * W), "{wrong:?}");
         println!("pixels by lamps {found:?}, wrong {wrong:?}");
+
+        // a particle counts as the panes do: the fourth layer in the middle
+        let (scene, mut list) = yard;
+        list.push(DrawItem::Particle(Particle {
+            position: view.eye + view.forward,
+            size: 0.1,
+            color: Srgba8::WHITE,
+            texture: -1,
+            flags: 0,
+            alpha: 0.5,
+        }));
+        let options = Options3d {
+            inspect: Some(Inspect::Overdraw),
+            ..Options3d::default()
+        };
+        let picture = shot(gpu, &mut r, &target, &(scene, list), options);
+        for (c, want) in [1.0, 1.0 / 4.0, 1.0 / 16.0].into_iter().enumerate() {
+            let is = f32::from(picture[4 * (H / 2 * W + W / 2) + c]);
+            assert!(
+                (is - linear_to_srgb(want) * 255.0).abs() <= 1.5,
+                "{c}: {is}"
+            );
+        }
     });
     println!("backends: {}", runs.len());
 }

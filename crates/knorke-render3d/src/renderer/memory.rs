@@ -10,8 +10,8 @@ pub struct Memory3d {
     pub name: &'static str,
     /// Size and format of a texture, `None` for a buffer.
     pub texture: Option<TextureDesc>,
-    /// Bytes on the GPU, texels tightly packed: the driver rounds up, and SDL keeps up to three
-    /// copies of what the host writes every frame.
+    /// Bytes on the GPU, texels tightly packed: the driver rounds up, and SDL keeps a copy
+    /// per frame in flight of what the host writes every frame.
     pub bytes: u64,
     /// Bytes of the transfer buffer it is filled from, in the computer's memory.
     pub staging: u64,

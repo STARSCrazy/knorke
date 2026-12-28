@@ -1,6 +1,6 @@
-//! The pipelines of a frame before there is one (Unreal: PSO precaching). A driver takes tens of
-//! milliseconds for each and far longer the first time on a machine, so what builds them on first
-//! sight stutters. SDL offers no cache to save; the driver keeps its own on the disk.
+//! The pipelines of a frame before there is one (Unreal: PSO precaching). The first time on a
+//! machine a driver can take a second or more for each, so what builds them on first sight
+//! stutters. SDL offers no cache to save; the driver keeps its own on the disk.
 use super::*;
 use knorke_gpu::{Compute64, PIPELINE_LIMIT};
 use knorke_scene3d::Stain;
