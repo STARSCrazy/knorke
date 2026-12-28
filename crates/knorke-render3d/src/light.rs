@@ -63,7 +63,7 @@ pub(crate) const NEAR_BOXES: usize = HEAD - NEAR;
 /// projection; then the places of the probe's light (first, its entry in the table), 1 / (their
 /// distance) and (how many each way, how much they count, 0..1); then the sun's mask
 /// (`SunMask::rows`; its texture's id + 1 lies in the bits of the sun colour's w, with its light channels,
-/// [`unlit`]); then per point light its mask (the same, `ConeShape::slide_scale` or 0 = a profile); then per point light its panel
+/// `unlit`); then per point light its mask (the same, `ConeShape::slide_scale` or 0 = a profile); then per point light its panel
 /// (`Panel::sides`; w = 1 there is one); then where the lamps beyond these are found (`ManyUniform`).
 pub type LightUniform = [[f32; 4]; ROWS];
 

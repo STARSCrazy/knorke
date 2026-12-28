@@ -39,7 +39,8 @@ Unreal: Light Functions, IES Profiles, Cloud Shadows.
   tragen `knorke.scene3d.ies.format` oder `knorke.scene3d.ies.unsupported`.
 - **Test:** Boden und Wand vor und nach der Maske. Jeder Pixel hat danach das frühere Licht mal den Wert, den die Maske an seinem Ort
   hat, auf 0,01 genau. Im Dunst wechseln sich helle und dunkle Balken ab. Eine unbekannte Textur oder Größe 0 lässt das Bild bitgleich.
-- **Grenzen:** Flächen, Dunst und Meer zeigen die Masken (das Meer die der Sonne nur in Grau), Partikel nicht. Das Dia liegt quadratisch auf
+- **Grenzen:** Flächen, Dunst und Meer zeigen die Masken (das Meer die der Sonne nur in Grau, dafür gibt es keinen Test), Partikel
+  nicht. Das Dia liegt quadratisch auf
   dem Kegel. Es gibt keine kleineren Bildstufen, ein sehr feines Bild flimmert also in der Ferne.
 
 ## Flächenlicht

@@ -5,12 +5,14 @@
 //! Needs a GPU device and the packs of `cargo xtask shaders`; skips without them (a failure with
 //! `KNORKE_REQUIRE_GPU=1`). `KNORKE_LOOK=1` writes pictures into `target/look`.
 #![cfg(all(feature = "gpu", feature = "pixel"))]
+// the reference values are for the eye's picture, not for the simulation
+#![allow(clippy::disallowed_methods)]
 
 mod common;
 
 use knorke_gpu::test_support::{half_to_f32, on_each_backend, read_texture};
 use knorke_gpu::{Gpu, ShaderPacks};
-use knorke_math::{Srgba8, Vec3Ext};
+use knorke_math::{Srgba8, Vec3Ext, srgb_to_linear};
 use knorke_render::camera::View;
 use knorke_render::texture::Texture;
 use knorke_render::{
@@ -150,7 +152,7 @@ fn several_boxes_shade_the_near_and_the_middle_without_a_seam() {
             ..o
         };
         for round in [false, true] {
-            let mut stage = Stage::new(gpu, &packs);
+            let mut stage = Stage::new(gpu, packs);
             stage.scene.lights.ambient = (Srgba8::WHITE, 0.2);
             stage.scene.lights.sun = Some(sun(v(0.0, -1.0, -0.6)));
             stage.quad(
@@ -213,7 +215,7 @@ fn several_boxes_shade_the_near_and_the_middle_without_a_seam() {
 #[test]
 fn a_box_fades_into_the_next_and_its_edges_stand_still() {
     on_each_backend(|gpu, packs| {
-        let mut stage = Stage::new(gpu, &packs);
+        let mut stage = Stage::new(gpu, packs);
         stage.scene.lights.ambient = (Srgba8::WHITE, 0.2);
         stage.scene.lights.sun = Some(sun(v(0.0, -1.0, 0.0)));
         stage.quad(
@@ -277,7 +279,7 @@ fn a_box_fades_into_the_next_and_its_edges_stand_still() {
 #[test]
 fn masks_shape_the_light_of_sun_and_lamps() {
     on_each_backend(|gpu, packs| {
-        let mut stage = Stage::new(gpu, &packs);
+        let mut stage = Stage::new(gpu, packs);
         stage.scene.lights.ambient = (Srgba8::WHITE, 0.0);
         let (wide, deep) = (v(16.0, 0.0, 0.0), v(0.0, 0.0, 16.0));
         // a flat floor, a wall 4 ahead
@@ -304,13 +306,7 @@ fn masks_shape_the_light_of_sun_and_lamps() {
                 };
                 row(y0) * (1.0 - y + y0) + row(y0 + 1.0) * (y - y0)
             });
-            c.map(|c| {
-                if c / 255.0 <= 0.04045 {
-                    c / 255.0 / 12.92
-                } else {
-                    ((c / 255.0 + 0.055) / 1.055).powf(2.4)
-                }
-            })
+            c.map(|c| srgb_to_linear(c / 255.0))
         };
         let camera = Camera {
             position: v(0.0, 2.0, 5.0),
@@ -468,7 +464,7 @@ fn masks_shape_the_light_of_sun_and_lamps() {
 #[test]
 fn mist_shows_the_bars_of_a_mask() {
     on_each_backend(|gpu, packs| {
-        let mut stage = Stage::new(gpu, &packs);
+        let mut stage = Stage::new(gpu, packs);
         stage.scene.lights.ambient = (Srgba8::WHITE, 0.0);
         // bars across the beam, every second one dark
         let bars: Vec<u8> = (0..16)
@@ -562,7 +558,7 @@ fn a_panel_lights_as_its_area_does_and_shines_to_one_side() {
             sum * area / core::f32::consts::PI
         };
         for round in [false, true] {
-            let mut stage = Stage::new(gpu, &packs);
+            let mut stage = Stage::new(gpu, packs);
             stage.scene.lights.ambient = (Srgba8::WHITE, 0.0);
             stage.quad(
                 [v(-6.0, 0.0, -6.0), v(12.0, 0.0, 0.0), v(0.0, 0.0, 12.0)],
@@ -599,7 +595,7 @@ fn a_panel_lights_as_its_area_does_and_shines_to_one_side() {
         }
 
         // a polished floor shows it where a mirror would, about as bright as it is
-        let mut stage = Stage::new(gpu, &packs);
+        let mut stage = Stage::new(gpu, packs);
         stage.scene.lights.ambient = (Srgba8::WHITE, 0.0);
         let chrome = Surface {
             metallic: 1.0,
@@ -649,7 +645,7 @@ fn lights_reach_only_the_draws_on_their_channels() {
             (false, BLEND_ALPHA),
         ] {
             let picture = |channels: [u8; 3], sun_on: u8, lamps: [u8; 2], strengths: [f32; 3]| {
-                let mut stage = Stage::new(gpu, &packs);
+                let mut stage = Stage::new(gpu, packs);
                 stage.scene.lights.ambient = (Srgba8::WHITE, 0.05);
                 for (k, channels) in channels.into_iter().enumerate() {
                     stage.how = MeshDraw {
@@ -741,7 +737,7 @@ fn many_lamps_all_leave_their_light() {
             (true, BLEND_NONE),
             (false, BLEND_ALPHA),
         ] {
-            let mut stage = Stage::new(gpu, &packs);
+            let mut stage = Stage::new(gpu, packs);
             stage.scene.lights.ambient = (Srgba8::WHITE, 0.0);
             let gloss = Surface {
                 roughness: 0.5,

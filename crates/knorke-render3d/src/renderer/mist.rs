@@ -62,7 +62,6 @@ impl<'d> Renderer3d<'d> {
             // the masks of the lights
             storage_buffers: &[self.infos.buffer()?, self.texels.buffer()?],
             uniforms: &uniforms,
-            ..Default::default()
         };
         self.cover(cmd, MIST, map, Load::DontCare, walk)?;
         let lay = StageBindings {

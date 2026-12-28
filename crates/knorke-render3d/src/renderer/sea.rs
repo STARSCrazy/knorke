@@ -189,7 +189,6 @@ impl<'d> Renderer3d<'d> {
                 // the sun's mask
                 storage_buffers: &[self.infos.buffer()?, self.texels.buffer()?],
                 uniforms: &[sea, light, look],
-                ..Default::default()
             },
         };
         pass.bind_program(self.pipeline(SEA, self.scene_format)?, &bindings)?;

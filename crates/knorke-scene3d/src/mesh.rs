@@ -516,9 +516,9 @@ pub struct MeshDraw {
     pub face: FaceLight,
     /// Single hairs over the cards of a [`Mesh::posed`].
     pub hairs: Option<HairShow>,
-    /// Lit only by the sun and the lamps it shares a bit with ([`PointLight::channels`]
-    /// (crate::light::PointLight::channels)); all bits set = by every light. The GPU renderer's alone. Whatever is no
-    /// mesh, grids and sprites, has all of them.
+    /// Lit only by the sun and the lamps it shares a bit with
+    /// ([`channels`](crate::light::PointLight::channels)); all bits set = by every light. The GPU
+    /// renderer's alone. Whatever is no mesh, grids and sprites, has all of them.
     pub channels: u8,
 }
 
