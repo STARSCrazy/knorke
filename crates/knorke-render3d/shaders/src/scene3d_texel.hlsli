@@ -22,7 +22,7 @@ struct Decode
 
 // The lit surface programs read the sun shadow map and the cube atlas as storage textures t0 and t1
 // (scene3d_light.hlsli); SDL binds storage textures before storage buffers, so the pool moves up by two there.
-#ifdef SCENE3D_MIRROR
+#if defined(SCENE3D_MIRROR) || defined(SCENE3D_BEHIND)
 // and the picture of the last frame as t2
 STORAGE_BUFFER(TexInfo, Infos, t3, space2);
 STORAGE_BUFFER(Texels, Pool, t4, space2);

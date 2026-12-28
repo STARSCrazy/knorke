@@ -59,12 +59,28 @@ impl<'d> Renderer3d<'d> {
         picture: TextureRef<'_>,
         mirror: &Mirror<'d>,
     ) -> Result<(), Diagnostic> {
-        let size = [self.view[5][0], self.view[5][1], self.view[4][3], 0.0];
+        self.keep_picture(cmd, picture, mirror.picture(), false)
+    }
+
+    /// `picture` and its view depth into `into`, at half its size or in `full`.
+    pub(super) fn keep_picture(
+        &self,
+        cmd: &mut CommandBuffer<'d>,
+        picture: TextureRef<'_>,
+        into: TextureRef<'_>,
+        full: bool,
+    ) -> Result<(), Diagnostic> {
+        let size = [
+            self.view[5][0],
+            self.view[5][1],
+            self.view[4][3],
+            f32::from(u8::from(full)),
+        ];
         let fragment = StageBindings {
             samplers: &[self.nearest(picture), self.depth_read()?],
             uniforms: &[bytemuck::cast_slice(&size)],
             ..Default::default()
         };
-        self.cover(cmd, MIRROR, mirror.picture(), Load::DontCare, fragment)
+        self.cover(cmd, MIRROR, into, Load::DontCare, fragment)
     }
 }

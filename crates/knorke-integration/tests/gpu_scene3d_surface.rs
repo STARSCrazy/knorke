@@ -17,10 +17,10 @@ use knorke_render::camera::View;
 use knorke_render::grid::{NORTH, WEST};
 use knorke_render::texture::Texture;
 use knorke_render::{
-    BLEND_ALPHA, Camera, Cell, DrawItem, DrawList, GridMap, Mesh, MeshDraw, Scene3d, SceneGrid,
-    Vec3, Vertex, Wall,
+    BLEND_ALPHA, BLEND_NONE, Camera, Cell, DrawItem, DrawList, GridMap, Mesh, MeshDraw, Scene3d,
+    SceneGrid, Vec3, Vertex, Wall,
 };
-use knorke_render3d::{Environment, Fog, Frame3d, Glow, Options3d, Renderer3d, Surface};
+use knorke_render3d::{Environment, Fog, Frame3d, Glow, Options3d, Outlines, Renderer3d, Surface};
 use knorke_scene3d::light::Sun;
 
 use common::render3d::{draw_hdr, encode, hdr_target};
@@ -114,6 +114,38 @@ fn under_lamp_and_sun(scene: &mut Scene3d) {
         strength: 0.2,
         shadows: true,
     });
+}
+
+fn ball(centre: Vec3, radius: f32) -> Mesh {
+    let normal = |k: usize, j: usize| {
+        let (a, b) = (k as f32 * 0.1309, j as f32 * 0.1309);
+        Vec3::new(b.sin() * a.cos(), b.cos(), b.sin() * a.sin())
+    };
+    let mut normals = Vec::new();
+    for (k, j) in (0..48 * 24).map(|n| (n % 48, n / 48)) {
+        for (k, j) in [
+            (k, j),
+            (k + 1, j + 1),
+            (k + 1, j),
+            (k, j),
+            (k, j + 1),
+            (k + 1, j + 1),
+        ] {
+            normals.push(normal(k, j));
+        }
+    }
+    let at = |&n: &Vec3| {
+        let p = centre + n * radius;
+        Vertex {
+            x: p.x,
+            y: p.y,
+            z: p.z,
+            u: 0.0,
+            v: 0.0,
+        }
+    };
+    let vertices: Vec<Vertex> = normals.iter().map(at).collect();
+    Mesh::new(&vertices).with_vertex_normals(normals)
 }
 
 /// Straight at the middle of the wall from three units away.
@@ -730,5 +762,162 @@ fn varnish_mirrors_by_itself() {
                 },
             );
         }
+    });
+}
+
+/// A pane bends what stands behind it as Snell says, in its colour, and blurs it if it is rough; what stands before it
+/// and what is beside it stay as they are.
+#[test]
+fn glass_bends_what_is_behind_it() {
+    on_each_backend(|gpu, packs| {
+        let stripe = 0.25;
+        let camera = before_the_wall();
+        let view = View::new(&camera, W, H, 0.0);
+        let unlit = Options3d {
+            lighting: false,
+            ..lit()
+        };
+        let picture = |pane: Option<(f32, i32, f32)>, options: Options3d| {
+            let (mut scene, mut list) = (Scene3d::new(), DrawList::new());
+            let stripes: Vec<u8> = (0..16)
+                .flat_map(|k| if k % 2 == 0 { [255; 4] } else { [0, 0, 0, 255] })
+                .collect();
+            let stripes = scene
+                .textures
+                .add(Texture::from_rgba(16, 1, &stripes).unwrap());
+            wall(&mut scene, &mut list, Kind::Flat, stripes);
+            // a red post before the pane's left part
+            let red = scene.textures.add(texel([255, 0, 0, 255]));
+            let post = quad([
+                [1.6, 3.0, 1.5],
+                [1.7, 3.0, 1.5],
+                [1.7, 0.0, 1.5],
+                [1.6, 0.0, 1.5],
+            ]);
+            let post = scene.meshes.insert(post);
+            list.push(DrawItem::Mesh(post, MeshDraw::new(red, 1.0, false)));
+            if let Some((bend, blend, roughness)) = pane {
+                let green = scene.textures.add(texel([0, 255, 0, 255]));
+                let surface = Surface {
+                    roughness,
+                    ..Surface::default()
+                };
+                assert!(scene.textures.set_surface(green, Some(surface)));
+                let pane = quad([
+                    [1.0, 2.5, 1.0],
+                    [3.0, 2.5, 1.0],
+                    [3.0, 0.5, 1.0],
+                    [1.0, 0.5, 1.0],
+                ]);
+                let pane = scene.meshes.insert(pane);
+                let draw = MeshDraw {
+                    bend,
+                    blend,
+                    alpha: 0.0,
+                    ..MeshDraw::new(green, 1.0, false)
+                };
+                list.push(DrawItem::Mesh(pane, draw));
+            }
+            raw(gpu, packs, &scene, &list, &camera, options, (W, H))
+        };
+        let plain = picture(None, unlit);
+        let bent = picture(Some((0.5, BLEND_ALPHA, 0.0)), unlit);
+        let rough = picture(Some((0.5, BLEND_ALPHA, 0.9)), unlit);
+        let (mut told, mut moved) = (0, 0);
+        for y in 0..H {
+            for x in 0..W {
+                let ray = view.ray(x, y);
+                let at = |z: f32| view.eye + ray * ((z - view.eye.z) / ray.z);
+                let pane = at(1.0);
+                let place = [(x as f32 + 0.5) / W as f32, (y as f32 + 0.5) / H as f32];
+                let [was, is] = [&plain, &bent].map(|p| linear(p, place[0], place[1]));
+                let inside = (pane.x - 2.0).abs().max((pane.y - 1.5).abs());
+                let post = (at(1.5).x - 1.65).abs() < 0.06;
+                if inside > 1.02 || (at(1.5).x - 1.65).abs() < 0.04 {
+                    assert_eq!(was, is, "beside and before the pane, {x} {y}");
+                    continue;
+                }
+                if inside > 0.98 || post {
+                    continue;
+                }
+                // Snell: the part along the pane is shorter by the index
+                let d = ray.normalized();
+                let (dx, dy) = (d.x / 1.5, d.y / 1.5);
+                let deep = 1.0 / (1.0 - dx * dx - dy * dy).sqrt();
+                let there = pane.x + dx * deep;
+                let share = (there / stripe).rem_euclid(1.0);
+                let white = |x: f32| (x / stripe).rem_euclid(2.0) < 1.0;
+                assert!(is[0] == 0.0 && is[2] == 0.0, "{x} {y}: {is:?}, red smears");
+                // the ray may pass behind the post: what is there nobody has seen
+                let hidden = view.to_view(Vec3::new(there, pane.y + dy * deep, 0.0));
+                let beside = hidden.x / hidden.z - (1.65 - view.eye.x) / (view.eye.z - 1.5);
+                if (0.12..0.88).contains(&share) && beside.abs() > 0.06 {
+                    assert_eq!(is[1] > 0.5, white(there), "{x} {y}: {is:?} at {there}");
+                    told += 1;
+                    moved += usize::from(white(at(0.0).x) != white(there));
+                }
+            }
+        }
+        assert!(told > 8000 && moved > 1000, "{told} {moved}");
+        // a rough one mixes white and black
+        let range = |p: &[u8]| {
+            let row = (0..40).map(|k| linear(p, 0.5 + 0.003 * k as f32, 0.5)[1]);
+            row.fold((1.0f32, 0.0f32), |(lo, hi), g| (lo.min(g), hi.max(g)))
+        };
+        let ((dark, bright), (lo, hi)) = (range(&bent), range(&rough));
+        assert!(
+            dark < 0.01 && bright > 0.99 && lo > 0.25 && hi < 0.75,
+            "{lo} {hi}"
+        );
+        // also where outlines are drawn after it
+        let lined = Options3d {
+            outlines: Some(Outlines::default()),
+            ..unlit
+        };
+        let lined = picture(Some((0.5, BLEND_ALPHA, 0.0)), lined);
+        assert_eq!(range(&lined), range(&bent));
+        // an opaque one does not bend
+        let [some, none] = [0.5, 0.0].map(|bend| picture(Some((bend, BLEND_NONE, 0.0)), lit()));
+        assert!(some == none, "opaque");
+        let glass = |scene: &mut Scene3d, list: &mut DrawList| {
+            brick_room(scene, list, 0.0);
+            let clear = scene.textures.add(texel([225, 245, 240, 255]));
+            let frosted = scene.textures.add(texel([245, 245, 245, 255]));
+            for (id, roughness) in [(clear, 0.08), (frosted, 0.5)] {
+                let surface = Surface {
+                    roughness,
+                    ..Surface::default()
+                };
+                assert!(scene.textures.set_surface(id, Some(surface)));
+            }
+            let draw = |id| MeshDraw {
+                bend: 0.5,
+                blend: BLEND_ALPHA,
+                alpha: 0.05,
+                ..MeshDraw::new(id, 1.0, true)
+            };
+            let ball = scene.meshes.insert(ball(Vec3::new(3.4, 1.2, 2.6), 0.6));
+            list.push(DrawItem::Mesh(ball, draw(clear)));
+            let pane = quad([
+                [1.2, 1.9, 2.2],
+                [2.3, 1.9, 2.2],
+                [2.3, 0.6, 2.2],
+                [1.2, 0.6, 2.2],
+            ]);
+            let pane = scene.meshes.insert(pane);
+            list.push(DrawItem::Mesh(pane, draw(frosted)));
+        };
+        let options = Options3d {
+            shadow_half: 8.0,
+            ..lit()
+        };
+        look(
+            gpu,
+            packs,
+            "surface_glass",
+            &into_the_room(),
+            options,
+            glass,
+        );
     });
 }

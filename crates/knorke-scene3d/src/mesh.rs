@@ -516,6 +516,11 @@ pub struct MeshDraw {
     pub face: FaceLight,
     /// Single hairs over the cards of a [`Mesh::posed`].
     pub hairs: Option<HairShow>,
+    /// With `BLEND_ALPHA` on the GPU renderer: how much it bends what is seen through it, as glass
+    /// and water do: the index of refraction - 1 (water 0.33, glass 0.5); 0 = not. The texture
+    /// tints what shows through, its roughness blurs it, and `alpha` is how much of its own colour
+    /// lies over it, 0 = clear. Of several one behind the other only the nearest shows.
+    pub bend: f32,
 }
 
 /// How wet a mesh is ([`MeshDraw::wet`]); by default dry.
@@ -563,6 +568,7 @@ impl MeshDraw {
             wet: Wet::default(),
             face: FaceLight::default(),
             hairs: None,
+            bend: 0.0,
         }
     }
 }

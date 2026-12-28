@@ -38,6 +38,7 @@ use std::hash::{Hash, Hasher};
 
 mod after;
 mod ambient;
+mod bend;
 mod cover;
 mod effect;
 mod flare;
@@ -77,7 +78,7 @@ use knorke_scene3d::blend::{BLEND_ADD, BLEND_ALPHA};
 use knorke_scene3d::grid::GridMap;
 use knorke_scene3d::light::{ConeShape, MAX_LIGHTS, SunBox, sun_box};
 use knorke_scene3d::look::Look;
-use knorke_scene3d::mesh::Mesh;
+use knorke_scene3d::mesh::{Mesh, MeshDraw};
 use knorke_scene3d::palette::Palette;
 use knorke_scene3d::particles::{
     Emitted, PARTICLE_ADDITIVE, PARTICLE_BUDGET, Particle, particle_rect,
@@ -186,6 +187,8 @@ const FLARE_SPREAD: ProgramIndex = 50;
 const FLARE_GLASS: ProgramIndex = 51;
 /// The camera's motion.
 const MOTION: ProgramIndex = 52;
+/// Glass that bends what is behind it, `+ 1` with back faces culled.
+const BEND: ProgramIndex = 53;
 
 /// Format of the second target of the opaque programs with outlines: face normal and view depth
 /// in full floats, as the CPU's G-buffer compares them.
@@ -351,8 +354,8 @@ const LOOK_PROGRAM: ProgramDesc =
 /// The scene programs, the opaque ones again with the outlines' second target, the look pass
 /// and the passes of ambient occlusion, mist, lens, mirror, stains, sea and sky, and those over
 /// the finished picture.
-const PROGRAMS: [ProgramDesc; MOTION + 1] = {
-    let mut all = [LOOK_PROGRAM; MOTION + 1];
+const PROGRAMS: [ProgramDesc; BEND + 2] = {
+    let mut all = [LOOK_PROGRAM; BEND + 2];
     let mut i = 0;
     while i < LOOK {
         all[i] = if i < NORMALS {
@@ -418,6 +421,15 @@ const PROGRAMS: [ProgramDesc; MOTION + 1] = {
     all[FLARE_SPREAD] = ProgramDesc::new(full, "scene3d_flare_spread.frag", Blend::Opaque);
     all[FLARE_GLASS] = ProgramDesc::new(full, "scene3d_flare_glass.frag", Blend::Opaque);
     all[MOTION] = ProgramDesc::new(full, "scene3d_motion.frag", Blend::Opaque);
+    let mut cull = 0;
+    while cull < 2 {
+        // only its nearest face, which shows what is behind the whole of it
+        all[BEND + cull] = ProgramDesc {
+            depth: DEPTH,
+            ..blended("scene3d_smooth.vert", "scene3d_bend.frag", cull == 1, false)
+        };
+        cull += 1;
+    }
     all
 };
 
@@ -800,6 +812,8 @@ enum GlassKind {
         cull: bool,
         alpha: f32,
         add: bool,
+        /// [`MeshDraw::bend`], 0 = not.
+        bend: f32,
     },
     /// Alpha and mode inside.
     Particle(GpuParticle),
@@ -886,7 +900,7 @@ enum Draw {
         /// Vertex uniform: `GridParams` for quads, the first four of `Draw::Mesh` for meshes, the first
         /// particle (bits) for particles; the rest unused.
         params: GridParams,
-        /// Fragment uniform of `scene3d_blend.frag`: draw alpha, 1 = additive.
+        /// Fragment uniform of `scene3d_blend.frag`: draw alpha, 1 = additive, how much it bends.
         blend: [f32; 4],
     },
 }
@@ -1209,6 +1223,12 @@ pub struct Renderer3d<'d> {
     meter_fresh: bool,
     /// What the next frame mirrors, while the reflections are on.
     mirror: Option<mirror::Mirror<'d>>,
+    /// The picture that bending glass reads, while there is any.
+    behind: Option<Texture<'d>>,
+    /// Whether something in the frame bends what is behind it.
+    bends: bool,
+    /// Whether the frame is one of the probe's pictures.
+    probing: bool,
     /// From the first stain on.
     stains: Option<stains::Stains<'d>>,
 }
@@ -1335,6 +1355,9 @@ impl<'d> Renderer3d<'d> {
             flare: [[0.0; 4]; 2],
             flare_maps: [None, None],
             mirror: None,
+            behind: None,
+            bends: false,
+            probing: false,
             stains: None,
             metered: None,
             meter_fresh: true,
@@ -1419,6 +1442,7 @@ impl<'d> Renderer3d<'d> {
         let o = &frame.options;
         self.prepare_look(frame, (w, h), format)?;
         self.view = view_uniform(&frame.view, w, h);
+        self.prepare_bend(frame, w, h)?;
         self.prepare_after(frame, w, h)?;
         self.ensure_depth(
             w,
@@ -1890,6 +1914,7 @@ impl<'d> Renderer3d<'d> {
                         cull: d.cull,
                         alpha: d.alpha,
                         add,
+                        bend: self.bend_of(&d),
                     };
                     push_glass(&mut self.glass, frame.view.to_view(centre).z, what);
                 }
@@ -2277,12 +2302,17 @@ impl<'d> Renderer3d<'d> {
                     cull,
                     alpha,
                     add,
+                    bend,
                 } => self.draws.push(Draw::Blend {
-                    program: BLEND_MESH + 2 * cull as usize + add as usize,
+                    program: if bend > 0.0 {
+                        BEND + cull as usize
+                    } else {
+                        BLEND_MESH + 2 * cull as usize + add as usize
+                    },
                     source: Source::Mesh(mesh),
                     vertices,
                     params: [du, dv, light, tex, 0.0, 0.0, 0.0, 0.0],
-                    blend: [alpha, mode(add), 0.0, 0.0],
+                    blend: [alpha, mode(add), bend, 0.0],
                 }),
                 GlassKind::Particle(p) => {
                     let program = BLEND_PARTICLES + (p[2][3] != 0.0) as usize;
@@ -2936,6 +2966,10 @@ impl<'d> Renderer3d<'d> {
             shadow_map[1],
             mirror.unwrap_or(shadow_map[0]),
         ];
+        let bend_maps = match &self.behind {
+            Some(behind) => [shadow_map[0], shadow_map[1], behind.texture_ref()],
+            None => opaque_maps,
+        };
         // with the look pass the scene draws into the picture, the opaque surfaces with outlines
         // into a second target; the transparent draws then get a pass without it. Ambient
         // occlusion and mist lie over the opaque picture, so the transparent draws wait for it too.
@@ -2951,7 +2985,8 @@ impl<'d> Renderer3d<'d> {
             || self.mist.is_some()
             || self.sea.is_some()
             || self.mirror.is_some()
-            || self.stained().is_some();
+            || self.stained().is_some()
+            || self.bends;
         let split = if self.outlines || after {
             let blend = |d: &Draw| matches!(d, Draw::Blend { .. });
             self.draws
@@ -3010,6 +3045,7 @@ impl<'d> Renderer3d<'d> {
             {
                 let grid_buffers;
                 let one;
+                let smooth;
                 let (storage, uniform): (&[BufferRef<'_>], &[u8]) = match source {
                     Source::Quads => {
                         grid_buffers = [self.sprites.buffer()?, materials];
@@ -3021,7 +3057,15 @@ impl<'d> Renderer3d<'d> {
                             .get(mesh)
                             .ok_or_else(|| not_prepared("a mesh"))?;
                         one = [m.buffer.buffer()?];
-                        (&one, bytemuck::cast_slice(&params[..4]))
+                        if program >= BEND {
+                            // `Draw::Mesh`'s, dry and without a face
+                            let mut all = [0.0f32; 20];
+                            all[..4].copy_from_slice(&params[..4]);
+                            smooth = all;
+                            (&one, bytemuck::cast_slice(&smooth))
+                        } else {
+                            (&one, bytemuck::cast_slice(&params[..4]))
+                        }
                     }
                     Source::Particles => {
                         one = [self.particles.buffer()?];
@@ -3033,6 +3077,7 @@ impl<'d> Renderer3d<'d> {
                 type Fragment<'a> = (&'a [&'a [u8]], &'a [TextureRef<'a>], &'a [BufferRef<'a>]);
                 let (blend, textures, buffers): Fragment<'_> = match source {
                     Source::Particles => (&surface[2..], &[], fragment),
+                    _ if program >= BEND => (&surface, &bend_maps, &lit),
                     _ => (&surface, &shadow_map, &lit),
                 };
                 pass.bind_program(
@@ -3311,7 +3356,17 @@ impl<'d> Renderer3d<'d> {
         if let Some(uniform) = &self.mist {
             self.record_mist(cmd, picture, &shadow_map, uniform)?;
         }
-        if split < self.draws.len() {
+        // the copy for what bends holds what is drawn before it
+        let bends = |d: &Draw| matches!(d, Draw::Blend { program, .. } if *program >= BEND);
+        let bend = self.draws[split..].iter().position(bends);
+        let bend = bend.map_or(self.draws.len(), |k| split + k);
+        for draws in [split..bend, bend..self.draws.len()] {
+            if draws.is_empty() {
+                continue;
+            }
+            if draws.start == bend {
+                self.record_behind(cmd, picture)?;
+            }
             let mut pass = cmd.render_pass_with_depth(
                 &[ColorTarget::new(picture, Load::Load)],
                 DepthTarget {
@@ -3320,7 +3375,7 @@ impl<'d> Renderer3d<'d> {
                     store: !self.after.is_empty(),
                 },
             )?;
-            for d in &self.draws[split..] {
+            for d in &self.draws[draws] {
                 draw(&mut pass, d)?;
             }
         }

@@ -41,3 +41,18 @@ Stand 2026-12-28.
 - **Verfahren:** Eine zweite, glatte Schicht (Rauheit 0,1, 4 % Spiegelung von vorn) bekommt eigene Glanzlichter von Sonne und Lampen und ein eigenes Spiegelbild aus Umgebung, Aufnahme oder Spiegelung im Bild. Sie folgt der Fläche selbst, nicht der Normal-Map darunter. Was sie spiegelt, fehlt der Schicht darunter, bei flachem Blick mehr.
 - **Test** (`varnish_mirrors_by_itself`, Vulkan und D3D12): Auf rauen Flächen aller Arten sitzt ein Glanzpunkt an der berechneten Stelle, auch über einer Normal-Map, die von Texel zu Texel kippt. Daneben wird es bis zu 10 % dunkler. Trägt eine andere Textur der Szene Lack, ist das Bild bitgleich.
 - **Grenzen:** Der Glanz ist wie jedes Licht der Flächen bei Weiß abgeschnitten. Ohne `Environment` oder Aufnahme spiegelt der Lack nur das gleichmäßige Umgebungslicht. Auf durchsichtigen Flächen verblasst er mit deren Deckkraft.
+
+## Lichtbrechung
+
+Stand 2026-12-28.
+
+- **Angabe:** `MeshDraw { blend: BLEND_ALPHA, bend: 0.5, .. }`: Brechzahl minus 1, also 0,33 für Wasser und 0,5 für Glas. 0 = keine. Die Farbe der Textur tönt, was hindurchscheint, die Rauheit ihrer `Surface` macht es milchig, und `alpha` legt die eigene Farbe darüber (0 = klar). Eine Normal-Map riffelt das Glas.
+- **Verfahren** (`scene3d_bend.frag.hlsl`): Vor dem ersten brechenden Netz kommt das Bild mit seiner Tiefe in voller Größe in eine Kopie. Je Pixel läuft der gebrochene Strahl in 24 Schritten durch diese Kopie, bis er auf etwas trifft, dann folgen sechs Halbierungen. Raues Glas mischt 32 Stellen um den Treffer, umso weiter gestreut, je ferner sie hinter dem Glas liegen.
+- **Vor dem Glas:** Bildpunkte, die näher am Auge sind als das Glas, zählen nirgends mit.
+- **Kosten:** Die Kopie gibt es nur, solange etwas in der Liste bricht. Dann läuft auch der Durchgang der Linse mit, weil das Bild lesbar sein muss.
+- **Test** (`glass_bends_what_is_behind_it`, Vulkan und D3D12): Hinter einer Scheibe liegen Streifen. Jeder Bildpunkt zeigt den, den Snellius dort verlangt. Ein roter Pfosten vor der Scheibe schmiert nicht hinein. Der Pfosten selbst und alles neben der Scheibe bleiben bitgleich, ein deckendes Netz mit `bend` ebenso.
+- **Grenzen:**
+  - Gebrochen wird einmal, an der vorderen Fläche. Eine Kugel dreht das Bild deshalb nicht so um wie eine echte. Für dünne Gläser `bend` klein wählen.
+  - Was nicht im Bild ist, kann das Glas nicht zeigen. Es nimmt dann die letzte Stelle auf dem Weg dorthin.
+  - Von mehreren brechenden Netzen hintereinander zeigt nur das nächste, was dahinter ist, ohne die anderen.
+  - Die Bilder der Aufnahme (`take_probe`) zeigen das Glas ohne Brechung.
