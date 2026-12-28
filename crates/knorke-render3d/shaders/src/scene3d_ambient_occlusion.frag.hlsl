@@ -18,23 +18,8 @@ static const float kQuarterTurn = 1.5707963;
 // half the picture would miss the creases and hit whatever hangs before the eye.
 static const float kNear = 0.25;
 static const float kFlat = 0.1;
-// The share of the radius over which a round thing's normal is taken, so that its triangles do not show.
-static const float kRound = 0.15;
 // nothing shut, full say
 static const float4 kOpen = float4(0.0, 1.0, 0.0, 0.0);
-
-// The point pixel q shows at view depth z, in view space: x right, y up, z into the picture.
-float3 Place(int2 q, float z)
-{
-    return float3((float(q.x) + 0.5 - Proj.x) / Proj.z, (Proj.y - float(q.y) - 0.5) / Proj.z, 1.0) * z;
-}
-
-// Of the neighbours before and after a pixel of depth z, at depths a and b, the one that lies on the pixel's face is
-// the nearer in depth: true for the one before.
-bool Before(float a, float b, float z)
-{
-    return a > 0.0 && (b <= 0.0 || abs(a - z) < abs(b - z));
-}
 
 // How high pixel q's point stands above the face at c with the normal n, as the sine of its angle above the face:
 // 0 = level with the face or below it, 1 = straight above it, up to 2 = folded back over the face. Measured in the
@@ -66,22 +51,6 @@ float Rise(float3 c, float3 n, float3 view, int2 q, float radius)
     return (at.y * up.x < at.x * up.y ? 2.0 - sine : sine) * saturate(2.0 - 2.0 * far / radius);
 }
 
-// The way from c, a point of a face with the normal n, to what pixel q shows, one long; 0 where that is another thing
-// or lies behind an edge or a crease: too far from where q would see the face if it went on flat. A round thing bends
-// away from there only a little.
-float3 Along(int2 q, float3 c, float3 n)
-{
-    float z = Deep(DepthAt(q));
-    float3 ray = Place(q, 1.0);
-    float flat = dot(c, n) / dot(ray, n);
-    if (z <= 0.0 || !(flat > 0.0)) {
-        return 0.0;
-    }
-    float3 way = ray * z - c;
-    float off = length(ray) * abs(z - flat) / length(ray * flat - c);
-    return normalize(way) * saturate(2.0 - 4.0 * off);
-}
-
 // x: the share of the light that is shut off along the pixel's line; y: the say of that line in the mean of a block.
 float4 main(float4 position : SV_Position) : SV_Target0
 {
@@ -99,34 +68,9 @@ float4 main(float4 position : SV_Position) : SV_Target0
         return kOpen;
     }
     float3 c = Place(p, z);
-    int2 ex = int2(1, 0);
-    int2 ey = int2(0, 1);
-    float zl = Deep(before.x), zr = Deep(after.z);
-    float zu = Deep(before.z), zd = Deep(after.x);
-    if ((zl <= 0.0 && zr <= 0.0) || (zu <= 0.0 && zd <= 0.0)) {
+    float3 n;
+    if (!FaceNormal(p, before, after, c, reach, n)) {
         return kOpen;
-    }
-    // to the right and down across the face; their cross product faces the eye
-    float3 dx = Before(zl, zr, z) ? c - Place(p - ex, zl) : Place(p + ex, zr) - c;
-    float3 dy = Before(zu, zd, z) ? c - Place(p - ey, zu) : Place(p + ey, zd) - c;
-    float3 n = cross(dx, dy);
-    float len = length(n);
-    if (len <= 0.0) {
-        return kOpen;
-    }
-    n /= len;
-    // Closer by first: seen from a single triangle's face, what counts as an edge would change from one triangle to the
-    // next, and the shade would get their ragged outline.
-    float own = 0.05;
-    for (int closer = 4; closer >= 0; closer -= 2) {
-        int w = int(kRound * reach) >> closer;
-        if (w > 1) {
-            // each side by itself: beside a strand of hair the other one still tells how the cheek bends
-            dx = own * normalize(dx) + Along(p + ex * w, c, n) - Along(p - ex * w, c, n);
-            dy = own * normalize(dy) + Along(p + ey * w, c, n) - Along(p - ey * w, c, n);
-            n = normalize(cross(dx, dy));
-            own = 0.5;
-        }
     }
     uint k = kBayer4[p.y & 3][p.x & 3];
     float turn = (float(k) + 0.5) * (3.14159265 / 16.0);

@@ -1,0 +1,491 @@
+//! Shade and bounced light the GPU 3D renderer takes from the picture's own depth: contact
+//! shadows, ambient occlusion on the ambient light alone, capsule shadows, thin things, the map at
+//! half the size and light bounced by what the picture shows (`docs/3d/unreal/shade.md`).
+//!
+//! The scenes are matte and lit by numbers a test can work out by hand, so the pictures are
+//! compared in linear light with what the light table says.
+//!
+//! Needs a Vulkan device and the packs of `cargo xtask shaders`; skips without them (a failure with
+//! `KNORKE_REQUIRE_GPU=1`). `KNORKE_LOOK=1` writes larger pictures to `target/look`.
+#![cfg(all(feature = "gpu", feature = "pixel"))]
+
+mod common;
+
+use knorke_gpu::test_support::{half_to_f32, on_each_backend, read_texture};
+use knorke_gpu::{Gpu, ShaderPacks};
+use knorke_math::{Srgba8, Vec3Ext};
+use knorke_render::camera::View;
+use knorke_render::texture::Texture;
+use knorke_render::{Camera, DrawItem, DrawList, Mesh, MeshDraw, Scene3d, Vec3, Vertex};
+use knorke_render3d::{Fog, Frame3d, Options3d, Renderer3d};
+use knorke_scene3d::light::{PointLight, Sun};
+
+use common::render3d::{draw_hdr, encode, hdr_target};
+
+const W: usize = 320;
+const H: usize = 200;
+
+const X: Vec3 = Vec3::new(1.0, 0.0, 0.0);
+const Y: Vec3 = Vec3::new(0.0, 1.0, 0.0);
+const Z: Vec3 = Vec3::new(0.0, 0.0, 1.0);
+
+/// A scene of matte things and what draws them.
+struct Set {
+    scene: Scene3d,
+    list: DrawList,
+}
+
+impl Set {
+    fn new(ambient: f32) -> Self {
+        let mut scene = Scene3d::new();
+        scene.lights.ambient = (Srgba8::WHITE, ambient);
+        Self {
+            scene,
+            list: DrawList::new(),
+        }
+    }
+
+    fn mesh(&mut self, mesh: Mesh, color: [u8; 3]) {
+        let [r, g, b] = color;
+        let texel = Texture::from_rgba(1, 1, &[r, g, b, 255]).unwrap();
+        let texture = self.scene.textures.add(texel);
+        let mesh = self.scene.meshes.insert(mesh);
+        let draw = MeshDraw::new(texture, 1.0, false);
+        self.list.push(DrawItem::Mesh(mesh, draw));
+    }
+
+    /// A flat quad from `at` along `du` and `dv`.
+    fn quad(&mut self, at: Vec3, du: Vec3, dv: Vec3, color: [u8; 3]) {
+        let [a, b, c, d] = [at, at + du, at + du + dv, at + dv].map(vertex);
+        self.mesh(Mesh::new(&[a, b, c, a, c, d]), color);
+    }
+
+    /// A box between two corners.
+    fn cuboid(&mut self, lo: Vec3, hi: Vec3, color: [u8; 3]) {
+        let s = hi - lo;
+        let mut corners = Vec::new();
+        for (at, du, dv) in [
+            (lo, X * s.x, Y * s.y),
+            (lo, Z * s.z, Y * s.y),
+            (lo, X * s.x, Z * s.z),
+            (hi, X * -s.x, Y * -s.y),
+            (hi, Z * -s.z, Y * -s.y),
+            (hi, X * -s.x, Z * -s.z),
+        ] {
+            let [a, b, c, d] = [at, at + du, at + du + dv, at + dv].map(vertex);
+            corners.extend([a, b, c, a, c, d]);
+        }
+        self.mesh(Mesh::new(&corners), color);
+    }
+
+    /// A round pole or ball from `a` to `b`, shaded smoothly.
+    fn round(&mut self, a: Vec3, b: Vec3, radius: f32, color: [u8; 3]) {
+        const AROUND: usize = 24;
+        const CAP: usize = 8;
+        let axis = if a == b { Y } else { (b - a).normalized() };
+        let side = axis
+            .cross(if axis.x.abs() < 0.7 { X } else { Z })
+            .normalized();
+        let other = axis.cross(side);
+        let point = |row: usize, col: usize| {
+            let end = if row <= CAP { a } else { b };
+            let k = if row <= CAP { row } else { row - 1 };
+            let up = (k as f32 / (2 * CAP) as f32 - 0.5) * core::f32::consts::PI;
+            let turn = col as f32 / AROUND as f32 * core::f32::consts::TAU;
+            let out = side * turn.cos() + other * turn.sin();
+            let n = axis * up.sin() + out * up.cos();
+            (vertex(end + n * radius), n)
+        };
+        let (mut corners, mut normals) = (Vec::new(), Vec::new());
+        for row in 0..2 * CAP + 1 {
+            for col in 0..AROUND {
+                let [a, b, c, d] = [
+                    (row, col),
+                    (row, col + 1),
+                    (row + 1, col + 1),
+                    (row + 1, col),
+                ]
+                .map(|(r, c)| point(r, c));
+                for (v, n) in [a, b, c, a, c, d] {
+                    corners.push(v);
+                    normals.push(n);
+                }
+            }
+        }
+        self.mesh(Mesh::new(&corners).with_vertex_normals(normals), color);
+    }
+
+    fn sun(&mut self, dir: Vec3, strength: f32, shadows: bool) {
+        self.scene.lights.sun = Some(Sun {
+            dir,
+            color: Srgba8::WHITE,
+            strength,
+            shadows,
+        });
+    }
+}
+
+fn vertex(p: Vec3) -> Vertex {
+    Vertex {
+        x: p.x,
+        y: p.y,
+        z: p.z,
+        u: 0.5,
+        v: 0.5,
+    }
+}
+
+/// The camera of a test and the size of its picture.
+#[derive(Clone, Copy)]
+struct Shot {
+    camera: Camera,
+    size: (usize, usize),
+}
+
+impl Shot {
+    fn at(position: Vec3, yaw: f32, pitch: f32) -> Self {
+        Self {
+            camera: Camera {
+                position,
+                yaw,
+                pitch,
+                ..Camera::default()
+            },
+            size: (W, H),
+        }
+    }
+
+    fn view(&self) -> View {
+        View::new(&self.camera, self.size.0, self.size.1, 0.0)
+    }
+
+    /// The pixel that shows the point.
+    fn pixel(&self, p: Vec3) -> usize {
+        let v = self.view();
+        let q = v.to_view(p);
+        let x = (v.cx + q.x / q.z * v.focal) as usize;
+        let y = (v.cy - q.y / q.z * v.focal) as usize;
+        assert!(q.z > 0.0 && x < self.size.0 && y < self.size.1, "{p:?}");
+        y * self.size.0 + x
+    }
+}
+
+/// Draws one frame after another of one scene, as a renderer does.
+struct Drawer<'d> {
+    gpu: Gpu<'d>,
+    renderer: Renderer3d<'d>,
+    set: Set,
+}
+
+impl<'d> Drawer<'d> {
+    fn new(gpu: Gpu<'d>, packs: &ShaderPacks, set: Set) -> Self {
+        let renderer = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+        Self { gpu, renderer, set }
+    }
+
+    /// The picture's bytes, RGBA half floats.
+    fn raw(&mut self, shot: Shot, options: Options3d) -> Vec<u8> {
+        let target = hdr_target(self.gpu, shot.size.0, shot.size.1);
+        let frame = Frame3d {
+            scene: &self.set.scene,
+            list: &self.set.list,
+            view: shot.view(),
+            time: 0.0,
+            options: Options3d {
+                lighting: true,
+                ..options
+            },
+            palette: None,
+        };
+        draw_hdr(self.gpu, &mut self.renderer, &frame, &target);
+        read_texture(self.gpu, target.texture_ref())
+    }
+
+    /// The picture in linear light.
+    fn draw(&mut self, shot: Shot, options: Options3d) -> Vec<[f32; 3]> {
+        linear(&self.raw(shot, options))
+    }
+
+    /// Writes a large picture to look at, if asked.
+    fn look(&mut self, name: &str, shot: Shot, options: Options3d) {
+        if std::env::var_os("KNORKE_LOOK").is_none() {
+            return;
+        }
+        let size = (1280, 800);
+        let picture = encode(&self.raw(Shot { size, ..shot }, options));
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/look");
+        std::fs::create_dir_all(&dir).unwrap();
+        common::save_png(
+            &dir.join(format!("{name}.png")),
+            size.0,
+            size.1,
+            &picture,
+            1,
+        );
+    }
+}
+
+fn linear(raw: &[u8]) -> Vec<[f32; 3]> {
+    let half = |px: &[u8; 8], k: usize| half_to_f32(u16::from_le_bytes([px[2 * k], px[2 * k + 1]]));
+    raw.as_chunks::<8>()
+        .0
+        .iter()
+        .map(|px| [half(px, 0), half(px, 1), half(px, 2)])
+        .collect()
+}
+
+#[track_caller]
+fn near(got: f32, want: f32, by: f32, what: &str) {
+    assert!((got - want).abs() <= by, "{what}: {got}, not {want}");
+}
+
+const WHITE: [u8; 3] = [255; 3];
+
+#[test]
+fn small_things_shade_the_light_where_they_touch() {
+    const AMBIENT: f32 = 0.2;
+    const SUN: f32 = 0.6;
+    // the sun comes from the left, as high as it is far
+    let dir = Vec3::new(1.0, -1.0, 0.0);
+    let shot = Shot::at(Vec3::new(0.0, 1.0, 1.2), 0.0, -0.7);
+    let floor = |set: &mut Set| {
+        set.quad(Vec3::new(-6.0, 0.0, -9.0), X * 12.0, Z * 12.0, WHITE);
+    };
+    let on = Options3d {
+        contact_shadows: Some(0.3),
+        ..Options3d::default()
+    };
+    let off = Options3d::default();
+    on_each_backend(|gpu, packs| {
+        // a pebble, and a plate that hangs before the eye far above the floor
+        let mut set = Set::new(AMBIENT);
+        floor(&mut set);
+        set.cuboid(
+            Vec3::new(-0.05, 0.0, -0.05),
+            Vec3::new(0.05, 0.08, 0.05),
+            WHITE,
+        );
+        set.cuboid(Vec3::new(0.24, 0.6, 0.6), Vec3::new(0.3, 0.61, 0.7), WHITE);
+        set.sun(dir, SUN, false);
+        let mut d = Drawer::new(gpu, packs, set);
+        let plain = d.raw(shot, off);
+        let none = Options3d {
+            contact_shadows: Some(0.0),
+            ..off
+        };
+        assert!(d.raw(shot, none) == plain, "no reach is off");
+        let raw = d.raw(shot, on);
+        let (before, after) = (linear(&plain), linear(&raw));
+        let lit = AMBIENT + SUN * 0.5f32.sqrt();
+        let behind = shot.pixel(Vec3::new(0.085, 0.0, 0.0));
+        near(before[behind][0], lit, 0.004, "the floor without them");
+        near(after[behind][0], AMBIENT, 0.01, "right behind the pebble");
+        // the sun side, far off, and all around the plate's image: bit for bit as before
+        let same = |k: usize| before[k] == after[k];
+        for x in [-0.08, -0.2, 0.3, 0.6] {
+            assert!(same(shot.pixel(Vec3::new(x, 0.0, 0.0))), "x = {x}");
+        }
+        let darker = |at: Vec3, half: usize| {
+            let c = shot.pixel(at);
+            let mut n = 0;
+            for y in 0..2 * half {
+                for x in 0..2 * half {
+                    n += usize::from(!same(c + (y * W + x) - half * (W + 1)));
+                }
+            }
+            n
+        };
+        assert_eq!(
+            darker(Vec3::new(0.27, 0.6, 0.65), 24),
+            0,
+            "around the plate"
+        );
+        assert!(
+            darker(Vec3::new(0.08, 0.0, 0.0), 6) > 30,
+            "the shadow is there"
+        );
+
+        // fog lies over the shadow as over the floor
+        let fog = Fog {
+            start: 0.0,
+            end: 3.0,
+            min: 0.0,
+            color: Srgba8::rgb(90, 160, 220),
+        };
+        let misty = d.draw(shot, Options3d { fog, ..on });
+        let c = fog.color.to_linear();
+        let z = shot.view().to_view(Vec3::new(0.085, 0.0, 0.0)).z / 3.0;
+        for (k, c) in [c.r, c.g, c.b].into_iter().enumerate() {
+            let want = after[behind][k] * (1.0 - z) + c * z;
+            near(misty[behind][k], want, 0.01, "in the fog");
+        }
+
+        // where the shadow map says shade nothing more is taken
+        let mut set = Set::new(AMBIENT);
+        floor(&mut set);
+        set.cuboid(Vec3::new(-0.8, 0.0, -0.5), Vec3::new(-0.4, 1.0, 0.5), WHITE);
+        set.cuboid(
+            Vec3::new(-0.05, 0.0, -0.05),
+            Vec3::new(0.05, 0.08, 0.05),
+            WHITE,
+        );
+        set.sun(dir, SUN, true);
+        let mut d = Drawer::new(gpu, packs, set);
+        let shadows = Options3d {
+            shadow_half: 4.0,
+            ..off
+        };
+        let plain = d.draw(shot, shadows);
+        let with = d.draw(
+            shot,
+            Options3d {
+                shadow_half: 4.0,
+                ..on
+            },
+        );
+        near(plain[behind][0], AMBIENT, 0.004, "in the box's shadow");
+        near(with[behind][0], AMBIENT, 0.004, "no second shadow in it");
+
+        // the strongest lamp's light alone goes, not the other's
+        let mut set = Set::new(AMBIENT);
+        floor(&mut set);
+        set.cuboid(
+            Vec3::new(-0.05, 0.0, -0.05),
+            Vec3::new(0.05, 0.08, 0.05),
+            WHITE,
+        );
+        let lamp = |x: f32, strength: f32| PointLight {
+            pos: Vec3::new(x, 1.0, 0.0),
+            color: Srgba8::WHITE,
+            strength,
+            radius: 20.0,
+            flicker: 0.0,
+            seed: 0,
+            shadows: false,
+            cone: None,
+        };
+        set.scene.lights.create(lamp(1.0, 0.2));
+        let mut d = Drawer::new(gpu, packs, set);
+        let weak = d.draw(shot, off)[behind][0];
+        d.set.scene.lights.create(lamp(-1.0, 0.5));
+        let plain = d.draw(shot, off)[behind][0];
+        let with = d.draw(shot, on)[behind][0];
+        assert!(plain > weak + 0.2, "{plain} {weak}");
+        near(with, weak, 0.01, "without the strongest lamp");
+
+        let mut d = Drawer::new(gpu, packs, table());
+        d.look("contact_off", LOOK, off_look());
+        let on = Options3d {
+            contact_shadows: Some(0.3),
+            ..off_look()
+        };
+        d.look("contact_on", LOOK, on);
+    });
+}
+
+/// What the pictures to look at show: a stool, a man of capsules, pebbles, a red wall.
+const LOOK: Shot = Shot {
+    camera: Camera {
+        position: Vec3::new(-0.3, 1.5, 2.3),
+        yaw: 0.0,
+        pitch: -0.42,
+        fov_y: 55.0,
+        near: 0.05,
+        shift_x: 0.0,
+        shift_y: 0.0,
+    },
+    size: (W, H),
+};
+
+fn off_look() -> Options3d {
+    Options3d {
+        background: Srgba8::rgb(120, 150, 190),
+        shadow_res: 1024,
+        shadow_half: 12.0,
+        shadow_soft: 0.06,
+        shadow_bias: 0.05,
+        ..Options3d::default()
+    }
+}
+
+/// The man's limbs: two ends and a radius.
+const LIMBS: [(Vec3, Vec3, f32); 8] = [
+    (
+        Vec3::new(0.95, 0.08, 0.1),
+        Vec3::new(0.95, 0.85, 0.05),
+        0.07,
+    ),
+    (Vec3::new(1.2, 0.08, 0.0), Vec3::new(1.15, 0.85, 0.05), 0.07),
+    (
+        Vec3::new(0.95, 0.05, 0.1),
+        Vec3::new(0.93, 0.05, 0.28),
+        0.05,
+    ),
+    (Vec3::new(1.2, 0.05, 0.0), Vec3::new(1.22, 0.05, 0.18), 0.05),
+    (
+        Vec3::new(1.05, 0.95, 0.05),
+        Vec3::new(1.05, 1.35, 0.05),
+        0.15,
+    ),
+    (Vec3::new(0.85, 1.4, 0.05), Vec3::new(0.76, 0.8, 0.1), 0.045),
+    (Vec3::new(1.25, 1.4, 0.05), Vec3::new(1.36, 0.8, 0.1), 0.045),
+    (
+        Vec3::new(1.05, 1.63, 0.05),
+        Vec3::new(1.05, 1.68, 0.06),
+        0.11,
+    ),
+];
+
+fn table() -> Set {
+    let mut set = Set::new(0.35);
+    set.quad(
+        Vec3::new(-4.0, 0.0, -2.0),
+        X * 8.0,
+        Z * 6.0,
+        [200, 195, 185],
+    );
+    set.quad(
+        Vec3::new(-4.0, 0.0, -2.0),
+        X * 8.0,
+        Y * 3.0,
+        [210, 205, 200],
+    );
+    set.cuboid(
+        Vec3::new(-2.6, 0.0, -2.0),
+        Vec3::new(-2.4, 2.0, 0.6),
+        [220, 40, 30],
+    );
+    // the stool
+    let wood = [170, 120, 70];
+    set.cuboid(
+        Vec3::new(-0.7, 0.45, -0.7),
+        Vec3::new(-0.2, 0.5, -0.2),
+        wood,
+    );
+    for (x, z) in [
+        (-0.68, -0.68),
+        (-0.26, -0.68),
+        (-0.68, -0.26),
+        (-0.26, -0.26),
+    ] {
+        set.cuboid(
+            Vec3::new(x, 0.0, z),
+            Vec3::new(x + 0.04, 0.45, z + 0.04),
+            wood,
+        );
+    }
+    for (x, z, r) in [
+        (0.1, 0.5, 0.04),
+        (0.25, 0.7, 0.025),
+        (-0.3, 0.6, 0.03),
+        (0.4, 0.3, 0.05),
+    ] {
+        let at = Vec3::new(x, r * 0.8, z);
+        set.round(at, at, r, [150, 150, 155]);
+    }
+    for (a, b, r) in LIMBS {
+        set.round(a, b, r, [200, 170, 150]);
+    }
+    set.sun(Vec3::new(0.7, -1.0, -0.35), 0.75, true);
+    set
+}

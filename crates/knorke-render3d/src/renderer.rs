@@ -45,6 +45,7 @@ mod mist;
 #[cfg(feature = "virtual-geometry")]
 mod occlusion;
 mod probe;
+mod relight;
 mod sea;
 mod skin;
 mod stains;
@@ -93,6 +94,7 @@ use crate::light::{FrameLight, LightUniform, NO_LIGHT};
 use crate::look::{
     AmbientOcclusion, Exposure, Film, Focus, Fog, LensUniform, LookUniform, Mist, MistUniform,
     OcclusionUniform, Outlines, PixelUniform, look_uniform, palette_table, pixel_uniform,
+    relight_uniform,
 };
 use crate::material::{Material, materials};
 use crate::pool::TexelPool;
@@ -168,8 +170,13 @@ const SEA: ProgramIndex = 44;
 const SKY: ProgramIndex = 45;
 /// The water between an eye under it and what stands there.
 const SEA_UNDER: ProgramIndex = 46;
+/// Contact shadows, and the opaque picture with less light: what is left of it, then the fog's
+/// share of what went.
+const CONTACT: ProgramIndex = 47;
+const RELIGHT: ProgramIndex = 48;
+const RELIGHT_FOG: ProgramIndex = 49;
 
-/// Format of the second target of the opaque programs with outlines: face normal and view depth
+/// Format of the second target of the opaque programs with outlines or less light: face normal and view depth
 /// in full floats, as the CPU's G-buffer compares them.
 const SURFACE_FORMAT: SDL_GPUTextureFormat = SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
 /// Format of the picture the scene draws into before the look pass: the linear HDR target's.
@@ -330,10 +337,10 @@ const SCENE_PROGRAMS: [ProgramDesc; NORMALS] = [
 const LOOK_PROGRAM: ProgramDesc =
     ProgramDesc::new("scene3d_backdrop.vert", "scene3d_look.frag", Blend::Opaque);
 
-/// The scene programs, the opaque ones again with the outlines' second target, the look pass
-/// and the passes of ambient occlusion, mist, lens, mirror, stains, sea and sky.
-const PROGRAMS: [ProgramDesc; SEA_UNDER + 1] = {
-    let mut all = [LOOK_PROGRAM; SEA_UNDER + 1];
+/// The scene programs, the opaque ones again with a second target, the look pass
+/// and the passes of ambient occlusion, mist, lens, mirror, stains, sea, sky and less light.
+const PROGRAMS: [ProgramDesc; RELIGHT_FOG + 1] = {
+    let mut all = [LOOK_PROGRAM; RELIGHT_FOG + 1];
     let mut i = 0;
     while i < LOOK {
         all[i] = if i < NORMALS {
@@ -388,6 +395,9 @@ const PROGRAMS: [ProgramDesc; SEA_UNDER + 1] = {
     all[SEA_FOAM] = ProgramDesc::new(full, "scene3d_sea_foam.frag", Blend::Opaque);
     all[SEA_GROUND] = ProgramDesc::new(full, "scene3d_sea_ground.frag", Blend::Opaque);
     all[SEA_UNDER] = ProgramDesc::new(full, "scene3d_sea_under.frag", Blend::Opaque);
+    all[CONTACT] = ProgramDesc::new(full, "scene3d_contact.frag", Blend::Opaque);
+    all[RELIGHT] = ProgramDesc::new(full, "scene3d_relight.frag", Blend::MultiplyRgb);
+    all[RELIGHT_FOG] = ProgramDesc::new(full, "scene3d_relight.frag", Blend::AdditiveRgb);
     all[SKY] = ProgramDesc::new(full, "scene3d_sky.frag", Blend::Opaque);
     all[SEA] = ProgramDesc {
         depth: DEPTH,
@@ -495,6 +505,13 @@ pub struct Options3d {
     /// Shade in creases, corners and under things, from the frame's depth (3D-3 C10); `None` =
     /// off. Lit or not, over the opaque draws only.
     pub ambient_occlusion: Option<AmbientOcclusion>,
+    /// With `lighting`: fine shadows right where things touch, which the shadow maps miss, from
+    /// the frame's depth: the foot of a chair, a pebble, the nose. A surface looks this many
+    /// world units (0.3 = a hand) towards the sun and the lamp that is the strongest there; the
+    /// shadow fades out over the last third. They take only the light of those two, and only
+    /// where the shadow maps let it by. What the picture does not show casts none, nor does what
+    /// stands more than half as far before the way to the light. `None` = off.
+    pub contact_shadows: Option<f32>,
     /// With `lighting`: mist that shows the beams of sun and lamps; `None` = clear air.
     pub mist: Option<Mist>,
     /// With `lighting`: water to the horizon; `None` = no sea.
@@ -546,6 +563,7 @@ impl Default for Options3d {
             outlines: None,
             soft_cutouts: false,
             ambient_occlusion: None,
+            contact_shadows: None,
             mist: None,
             sea: None,
             sky: None,
@@ -566,6 +584,12 @@ impl Options3d {
         self.lighting && (self.sea.is_some() || self.sky.is_some())
     }
 
+    /// How far contact shadows reach, if there are any.
+    fn contact(&self) -> Option<f32> {
+        self.contact_shadows
+            .filter(|&far| self.lighting && far > 0.0)
+    }
+
     /// The same surfaces and light without anything that is laid over them or that changes the
     /// finished picture.
     fn bare(self) -> Self {
@@ -573,6 +597,7 @@ impl Options3d {
             quantize: false,
             outlines: None,
             ambient_occlusion: None,
+            contact_shadows: None,
             mist: None,
             sea: None,
             sky: None,
@@ -1115,7 +1140,9 @@ pub struct Renderer3d<'d> {
     /// The look pass uniform of the frame (C6), Some with a palette to quantize to or outlines;
     /// the scene then draws into `picture` (format [`PICTURE_FORMAT`]), else into the target.
     pixel: Option<PixelUniform>,
-    outlines: bool,
+    /// The opaque programs write normal and view depth into the second target, for the outlines
+    /// and for the passes that take light away.
+    surfaces: bool,
     /// Colour format the scene programs draw into this frame.
     scene_format: SDL_GPUTextureFormat,
     /// The picture before the look pass and the opaque surfaces the outlines read (1 x 1
@@ -1133,6 +1160,10 @@ pub struct Renderer3d<'d> {
     /// first frame with it on.
     ambient: Option<OcclusionUniform>,
     ambient_map: Option<Texture<'d>>,
+    /// The uniform of the passes that take light away (`None` = none does) and the map of the
+    /// contact shadows.
+    relight: Option<OcclusionUniform>,
+    contact_map: Option<Texture<'d>>,
     /// The same of the mist.
     mist: Option<MistUniform>,
     mist_map: Option<Texture<'d>>,
@@ -1245,7 +1276,7 @@ impl<'d> Renderer3d<'d> {
             stats: Stats3d::default(),
             target: None,
             pixel: None,
-            outlines: false,
+            surfaces: false,
             scene_format: PICTURE_FORMAT,
             picture: None,
             surface: None,
@@ -1256,6 +1287,8 @@ impl<'d> Renderer3d<'d> {
             probe: None,
             ambient: None,
             ambient_map: None,
+            relight: None,
+            contact_map: None,
             mist: None,
             mist_map: None,
             sea: None,
@@ -1350,16 +1383,18 @@ impl<'d> Renderer3d<'d> {
             w,
             h,
             o.ambient_occlusion.is_some()
+                || o.contact().is_some()
                 || o.mist.is_some()
                 || o.over_water()
                 || lens
                 || !frame.scene.stains.is_empty(),
         )?;
-        self.prepare_look(frame, (w, h), format)?;
         self.view = view_uniform(&frame.view, w, h);
+        self.relight = relight_uniform(o.contact(), &self.view, &o.fog, &o.look);
+        self.prepare_look(frame, (w, h), format)?;
         self.prepare_lens(frame, w, h)?;
         for p in 0..LOOK {
-            if p >= NORMALS && !self.outlines {
+            if p >= NORMALS && !self.surfaces {
                 break;
             }
             let f = if (SHADOW_QUADS..NORMALS).contains(&p) {
@@ -1373,6 +1408,7 @@ impl<'d> Renderer3d<'d> {
             self.pipelines.get(&mut self.shaders, LOOK, format)?;
         }
         self.prepare_ambient(frame, w, h)?;
+        self.prepare_relight(w, h)?;
         self.prepare_mist(o, frame.time, w, h)?;
         self.prepare_sea(frame, w, h)?;
         self.prepare_stains(frame)?;
@@ -2132,21 +2168,29 @@ impl<'d> Renderer3d<'d> {
         let o = &frame.options;
         let palette = frame.palette.filter(|_| o.quantize);
         let outlines = o.outlines.as_ref();
-        self.outlines = outlines.is_some();
+        self.surfaces = outlines.is_some() || self.relight.is_some();
         self.pixel = None;
         self.scene_format = format;
-        if palette.is_none() && outlines.is_none() {
+        let pixel = palette.is_some() || outlines.is_some();
+        let surface = if self.surfaces { size } else { (1, 1) };
+        for (on, map, size, format) in [
+            (pixel, &mut self.picture, size, PICTURE_FORMAT),
+            (
+                pixel || self.surfaces,
+                &mut self.surface,
+                surface,
+                SURFACE_FORMAT,
+            ),
+        ] {
+            if on {
+                let read = SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ;
+                cover::fit(map, self.gpu, size, format, read)?;
+            }
+        }
+        if !pixel {
             return Ok(());
         }
         self.scene_format = PICTURE_FORMAT;
-        let surface = if self.outlines { size } else { (1, 1) };
-        for (map, size, format) in [
-            (&mut self.picture, size, PICTURE_FORMAT),
-            (&mut self.surface, surface, SURFACE_FORMAT),
-        ] {
-            let read = SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ;
-            cover::fit(map, self.gpu, size, format, read)?;
-        }
         let colors = palette.map_or(&[][..], |p| p.colors());
         if self.palette.bytes == 0 || self.palette_colors != colors {
             match palette {
@@ -2864,24 +2908,28 @@ impl<'d> Renderer3d<'d> {
         // with the look pass the scene draws into the picture, the opaque surfaces with outlines
         // into a second target; the transparent draws then get a pass without it. Ambient
         // occlusion and mist lie over the opaque picture, so the transparent draws wait for it too.
-        let (finished, surface) = match self.pixel {
-            Some(_) => (
-                map_ref(&self.picture, "the picture")?,
-                Some(map_ref(&self.surface, "the surface target")?),
-            ),
-            None => (target, None),
+        let finished = match self.pixel {
+            Some(_) => map_ref(&self.picture, "the picture")?,
+            None => target,
         };
         // and with the lens into the lens's own
         let picture = match (&self.lens, &self.lens_maps) {
             (Some(_), Some(maps)) => maps.picture(),
             _ => finished,
         };
+        // any texture does where the opaque programs write no second target
+        let surface = if self.surfaces {
+            map_ref(&self.surface, "the surface target")?
+        } else {
+            picture
+        };
         let after = self.ambient.is_some()
+            || self.relight.is_some()
             || self.mist.is_some()
             || self.sea.is_some()
             || self.mirror.is_some()
             || self.stained().is_some();
-        let split = if self.outlines || after {
+        let split = if self.surfaces || after {
             let blend = |d: &Draw| matches!(d, Draw::Blend { .. });
             self.draws
                 .iter()
@@ -2905,8 +2953,8 @@ impl<'d> Renderer3d<'d> {
         let light: &[u8] = bytemuck::cast_slice(&self.light[..]);
         let look: &[u8] = bytemuck::cast_slice(&self.look[..]);
         let pipeline = |p: ProgramIndex| self.pipeline(p, self.scene_format);
-        // the opaque programs with the outlines' second target
-        let opaque = if self.outlines { NORMALS } else { 0 };
+        // the opaque programs with the second target
+        let opaque = if self.surfaces { NORMALS } else { 0 };
         let draw = |pass: &mut RenderPass<'_>, d: &Draw| -> Result<(), Diagnostic> {
             if let Draw::Backdrop { params } = d {
                 let storage = [
@@ -3143,10 +3191,10 @@ impl<'d> Renderer3d<'d> {
         if let Some(p) = pyramid {
             let targets = [
                 ColorTarget::new(picture, Load::Clear(self.clear)),
-                ColorTarget::new(surface.unwrap_or(picture), Load::Clear([0.; 4])),
+                ColorTarget::new(surface, Load::Clear([0.; 4])),
             ];
             let mut pass = cmd.render_pass_with_depth(
-                &targets[..if self.outlines { 2 } else { 1 }],
+                &targets[..if self.surfaces { 2 } else { 1 }],
                 DepthTarget {
                     texture: depth.texture_ref(),
                     clear: Some(0.),
@@ -3175,7 +3223,7 @@ impl<'d> Renderer3d<'d> {
                     )?;
             }
         }
-        let n = if self.outlines { 2 } else { 1 };
+        let n = if self.surfaces { 2 } else { 1 };
         {
             let targets = [
                 ColorTarget::new(
@@ -3187,7 +3235,7 @@ impl<'d> Renderer3d<'d> {
                     },
                 ),
                 ColorTarget::new(
-                    surface.unwrap_or(picture),
+                    surface,
                     if start == 0 {
                         Load::Clear([0.0; 4])
                     } else {
@@ -3216,9 +3264,12 @@ impl<'d> Renderer3d<'d> {
         if let Some(uniform) = &self.ambient {
             self.record_ambient(cmd, picture, uniform)?;
         }
+        if let Some(uniform) = &self.relight {
+            self.record_relight(cmd, picture, shadow_map, lit[3], uniform)?;
+        }
         if !self.hair_draws.is_empty() {
             // after ambient occlusion, which would take a thousand hairs for as many creases
-            let targets = [picture, surface.unwrap_or(picture)];
+            let targets = [picture, surface];
             let mut pass = cmd.render_pass_with_depth(
                 &targets.map(|t| ColorTarget::new(t, Load::Load))[..n],
                 DepthTarget {
@@ -3256,7 +3307,8 @@ impl<'d> Renderer3d<'d> {
         if let Some(lens) = &self.lens {
             self.record_lens(cmd, finished, lens)?;
         }
-        if let (Some(pixel), Some(surface)) = (&self.pixel, surface) {
+        if let Some(pixel) = &self.pixel {
+            let surface = map_ref(&self.surface, "the surface target")?;
             let fragment = StageBindings {
                 storage_textures: &[finished, surface],
                 storage_buffers: &[self.palette.buffer()?],

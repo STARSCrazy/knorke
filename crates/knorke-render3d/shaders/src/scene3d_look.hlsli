@@ -58,8 +58,8 @@ float3 Grade(float3 c)
     return o;
 }
 
-// The targets of an opaque program (C6): the colour and, for the outlines of the look pass, the face normal and the
-// view depth as the CPU's G-buffer holds them (depth 0 = nothing drawn). Passes without outlines have no second
+// The targets of an opaque program (C6): the colour and, for the outlines of the look pass and what lights the picture
+// once more, the face normal and the view depth as the CPU's G-buffer holds them (depth 0 = nothing drawn). Passes without outlines have no second
 // target, and its write is dropped.
 struct OpaqueOut
 {
@@ -85,6 +85,9 @@ OpaqueOut Opaque(float3 color, float3 normal, float4 position)
         o.color.rgb = lerp(pow((s + 0.055) / 1.055, 2.4), s / 12.92, step(s, 0.04045));
     }
     o.surface = float4(normal, ViewDepth(position));
+#ifdef SCENE3D_SMOOTH
+    o.surface.w = -o.surface.w; // round between its vertices: it took its sun shadow another way (scene3d_relight.hlsli)
+#endif
     return o;
 }
 

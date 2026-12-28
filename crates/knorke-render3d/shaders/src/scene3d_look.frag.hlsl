@@ -88,10 +88,17 @@ uint3 Rounded(float3 s)
     return uint3(clamp(float3(RoundAway(s.r), RoundAway(s.g), RoundAway(s.b)), 0.0, 255.0));
 }
 
+// Normal and view depth of pixel q, 0 = nothing; the sign of the depth is for others (OpaqueOut).
+float4 SurfaceAt(int2 q)
+{
+    float4 s = Surface.Load(int3(q, 0));
+    return float4(s.xyz, abs(s.w));
+}
+
 // apply_outlines' test of one neighbour of a pixel at depth z with normal n.
 bool Rim(int2 q, float z, float3 n, bool later)
 {
-    float4 s = Surface.Load(int3(q, 0));
+    float4 s = SurfaceAt(q);
     precise float far = z * (1.0 + Params.y);
     if (s.w == 0.0 || s.w > far) {
         return true;
@@ -103,7 +110,7 @@ bool Rim(int2 q, float z, float3 n, bool later)
 
 bool Edge(int2 p)
 {
-    float4 s = Surface.Load(int3(p, 0));
+    float4 s = SurfaceAt(p);
     if (s.w == 0.0) {
         return false;
     }

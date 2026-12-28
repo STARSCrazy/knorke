@@ -76,7 +76,10 @@ STORAGE_BUFFER(ProbeTexel, Probe, t6, space2);
 // The last frame's opaque picture and its view depth, 0 = nothing (scene3d_mirror.frag.hlsl).
 Texture2D<float4> Mirrored : register(t2, space2);
 #else
-STORAGE_BUFFER(ProbeTexel, Probe, t5, space2);
+#ifndef SCENE3D_PROBE
+#define SCENE3D_PROBE t5
+#endif
+STORAGE_BUFFER(ProbeTexel, Probe, SCENE3D_PROBE, space2);
 #endif
 
 // Vec3::dot, left to right.
@@ -874,6 +877,37 @@ float4 MirrorAlong(float3 pos, float3 d, float rough, float dither)
 }
 #endif
 
+// The light from all around on a matte surface at pos with the normal n.
+float3 Around(float3 pos, float3 n)
+{
+    if (ProbeAt.w != 0.0) {
+        return ProbeAround(pos, n);
+    }
+    return EnvZenith.w != 0.0 ? EnvAround(n) : Ambient.rgb;
+}
+
+// The share of its light that lamp k sends to pos past its reach and its cone, before any shadow; `to` leads from pos to
+// the lamp, d far.
+float LampShare(uint k, float3 pos, out float3 to, out float d)
+{
+    float4 p = Points[2u * k];
+    precise float3 way = p.xyz - pos;
+    to = way;
+    d = 0.0;
+    float r2 = p.w * p.w * 1.001;
+    float dd = Dot3(way, way);
+    if (dd > r2) {
+        return 0.0;
+    }
+    precise float far = sqrt(dd);
+    d = far;
+    float fall = Falloff(far, p.w);
+    if (fall <= 0.0 || far <= 0.0) {
+        return 0.0;
+    }
+    return fall * ConeFactor(k, way, far);
+}
+
 // The light factor of a lit surface pixel (SV_Position `position`), with its front normal (xyz, w = 1 billboard), a
 // billboard's axis and the draw light. With rough > 0 `spec` takes the mirrored light of a surface with reflectance
 // f0 (stepped and clamped like the factor, to add to the colour); else 0.
@@ -906,12 +940,7 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
     }
     bool env = EnvZenith.w != 0.0;
     bool probe = ProbeAt.w != 0.0;
-    precise float3 l = Ambient.rgb;
-    if (probe) {
-        l = ProbeAround(pos, n);
-    } else if (env) {
-        l = EnvAround(n);
-    }
+    precise float3 l = Around(pos, n);
 #ifdef SCENE3D_SMOOTH
     if (Finish == kSkin) {
         // light from all around comes back out of the skin warmer, or shade makes it grey
@@ -985,18 +1014,9 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
     }
     for (uint k = 0u; k < Counts.x; k++) {
         float4 p = Points[2u * k];
-        precise float3 to = p.xyz - pos;
-        float r2 = p.w * p.w * 1.001;
-        float dd = Dot3(to, to);
-        if (dd > r2) {
-            continue;
-        }
-        precise float d = sqrt(dd);
-        float fall = Falloff(d, p.w);
-        if (fall <= 0.0 || d <= 0.0) {
-            continue;
-        }
-        fall *= ConeFactor(k, to, d);
+        float3 to;
+        float d;
+        float fall = LampShare(k, pos, to, d);
         if (fall <= 0.0) {
             continue;
         }

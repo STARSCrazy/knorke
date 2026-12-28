@@ -140,12 +140,12 @@ impl Default for AmbientOcclusion {
     }
 }
 
-/// Fragment uniform of the ambient occlusion programs (`scene3d_ambient_occlusion.frag`,
-/// `scene3d_ambient_shade.frag`), `float4` rows: projection (cx, cy, focal, near, as
+/// Fragment uniform of the programs that shade the opaque picture by its own depth
+/// (`scene3d_ambient.hlsli`), `float4` rows: projection (cx, cy, focal, near, as
 /// `ViewUniform`); radius, strength, target width and height in pixels; the fog's colour as
 /// the picture shows it (linear, graded; w = 1 fog on); fog start, end and the light left at
-/// the end.
-pub type OcclusionUniform = [[f32; 4]; 4];
+/// the end; how far contact shadows reach, two unused, 1 = the second draw under fog.
+pub type OcclusionUniform = [[f32; 4]; 5];
 
 /// The uniform of `occlusion` for a frame with the view uniform `view` (its projection and
 /// target size), `None` while it is off. `fog` and `look` are the frame's: under fog the shade
@@ -159,22 +159,38 @@ pub fn occlusion_uniform(
     if !(occlusion.radius > 0.0 && occlusion.strength > 0.0) {
         return None;
     }
+    let mut uniform = shade_uniform(view, fog, look);
+    uniform[1][..2].copy_from_slice(&[occlusion.radius, occlusion.strength.clamp(0.0, 1.0)]);
+    Some(uniform)
+}
+
+/// The same for the passes that light the picture once more with less light: contact shadows
+/// that reach `contact` world units; `None` while there are none.
+pub(crate) fn relight_uniform(
+    contact: Option<f32>,
+    view: &[[f32; 4]; 6],
+    fog: &Fog,
+    look: &Look,
+) -> Option<OcclusionUniform> {
+    let mut uniform = shade_uniform(view, fog, look);
+    uniform[4][0] = contact?;
+    Some(uniform)
+}
+
+/// What both have in common: the view and the fog.
+fn shade_uniform(view: &[[f32; 4]; 6], fog: &Fog, look: &Look) -> OcclusionUniform {
     let fog_on = fog.end > fog.start;
     let c = fog.color.to_linear();
     // the opaque programs grade the fogged colour; the grade is linear, so the fog's share is
     // the graded fog colour times its weight
     let shade = look.grade([c.r, c.g, c.b]);
-    Some([
+    [
         view[4],
-        [
-            occlusion.radius,
-            occlusion.strength.clamp(0.0, 1.0),
-            view[5][0],
-            view[5][1],
-        ],
+        [0.0, 0.0, view[5][0], view[5][1]],
         [shade[0], shade[1], shade[2], if fog_on { 1.0 } else { 0.0 }],
         [fog.start, fog.end, fog.min.clamp(0.0, 1.0), 0.0],
-    ])
+        [0.0; 4],
+    ]
 }
 
 /// Mist that shows the light in it: the beam of a flashlight, the sun between pillars. It lies
