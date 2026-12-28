@@ -119,6 +119,7 @@ impl Renderer3d<'_> {
             self.streams.iter().for_each(|(_, s)| s.memory(&mut held));
             self.pyramid.iter().for_each(|p| p.memory(&mut held));
         }
+        self.levels.memory(&mut held);
         self.skins.iter().for_each(|m| m.memory(&mut held));
         self.hair.iter().for_each(|m| m.memory(&mut held));
         self.probe.iter().for_each(|m| m.memory(&mut held));

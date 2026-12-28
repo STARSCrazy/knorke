@@ -49,6 +49,7 @@ mod crowd;
 mod effect;
 mod flare;
 mod hair;
+mod kept;
 mod lens;
 mod memory;
 mod mirror;
@@ -112,7 +113,7 @@ pub use upscale::Upscaler;
 use crate::backdrop::{BackLayer, back_layers};
 use crate::grid_chunks::{CHUNK, GridChunks, GridQuad, NO_CAST, build_shadow, grid_quad};
 use crate::inspect::{Inspect, Map};
-use crate::light::{FrameLight, LightUniform, NEAR_BOXES, NO_LIGHT, unlit};
+use crate::light::{FrameLight, LightUniform, MOST_LEVELS, NEAR_BOXES, NO_LIGHT, unlit};
 use crate::look::{
     AmbientOcclusion, Bounce, Exposure, Film, Flare, FlareUniform, Focus, Fog, FogUniform,
     LensUniform, LookUniform, Mist, MistUniform, OcclusionUniform, Outlines, PixelUniform,
@@ -122,7 +123,8 @@ use crate::many::ManyLights;
 use crate::material::{Material, materials};
 use crate::pool::TexelPool;
 use crate::shadow::{
-    SunRows, billboard_caster, cone_rows, face_anchor, face_rows, sun_anchor, sun_rows,
+    SunRows, billboard_caster, cone_rows, face_anchor, face_rows, sun_anchor, sun_anchor_at,
+    sun_rows,
 };
 use crate::view::{ViewUniform, stand, view_uniform};
 use knorke_scene3d::{Sea, Sky};
@@ -235,8 +237,11 @@ const BEND: ProgramIndex = 84;
 const WAYS: ProgramIndex = 86;
 const WAY_TILES: ProgramIndex = 87;
 const MOTION_OWN: ProgramIndex = 88;
+/// `SHADOW_QUADS`, `SHADOW_MESH`, `SHADOW_HAIR` and `SHADOW_CROWD` into maps that are kept, then what empties a part of one.
+const KEPT: ProgramIndex = 89;
+const KEPT_CLEAR: ProgramIndex = KEPT + 4;
 /// Programs in all.
-const COUNT: usize = 89;
+const COUNT: usize = 94;
 /// `program + RICH`: a program again that also knows what is rare ([`rich`]): panels, masks, the lamps beyond the first
 /// 16, textures with extras (`pool.rs`) and rooms. Only frames with one of them pay for that.
 const RICH: ProgramIndex = COUNT;
@@ -551,6 +556,20 @@ const PROGRAMS: [ProgramDesc; 2 * COUNT] = {
         i += 1;
     }
     all[SHADOW_CROWD] = shadow("scene3d_shadow_crowd.vert");
+    let casters = [SHADOW_QUADS, SHADOW_MESH, SHADOW_HAIR, SHADOW_CROWD];
+    let mut i = 0;
+    while i < casters.len() {
+        all[KEPT + i] = ProgramDesc {
+            depth: None,
+            blend: Blend::Min,
+            ..all[casters[i]]
+        };
+        i += 1;
+    }
+    all[KEPT_CLEAR] = ProgramDesc {
+        depth: None,
+        ..all[SHADOW_CLEAR]
+    };
     let (swarm, ribbon) = ("scene3d_swarm.vert", "scene3d_ribbon.vert");
     all[SWARM] = blended(swarm, "scene3d_swarm.frag", false, false);
     all[SWARM + 1] = blended(swarm, "scene3d_swarm.frag", false, true);
@@ -648,6 +667,15 @@ pub struct Options3d {
     /// the distance. Each has a map of its own and draws the casters once more. Single hairs cast
     /// into the finest only.
     pub shadow_cascades: u8,
+    /// Shadows of the sun as fine near the eye as far away: so many boxes, 2 to 8, around the eye, the widest
+    /// `shadow_half` and each of the others half as wide as the next, in place of those of `shadow_near`. Each has a
+    /// map of `shadow_res`, which is kept: what stands is drawn once, and where the eye goes only the strips that come
+    /// into a box. What moves is drawn into each box it lies in every frame, over a copy of the maps, which takes as
+    /// much memory again from the first thing that moves on. 0 = off.
+    ///
+    /// A thing counts as standing after eight frames in which it looked the same. A mesh in the wind and a posed one
+    /// that moves never do. With 2048 texels a box spans about as many pixels of a full HD picture as it has texels.
+    pub shadow_levels: u8,
     /// Beyond the 16 lamps nearest to the eye up to 1008 more shine, without shadows and only on
     /// surfaces, not on particles or in mist. A pixel asks only the lamps around it. With 16
     /// lamps or fewer it costs nothing.
@@ -760,6 +788,7 @@ impl Default for Options3d {
             shadow_half: 32.0,
             shadow_near: 0.0,
             shadow_cascades: 1,
+            shadow_levels: 0,
             many_lights: false,
             shadow_bias: 0.02,
             point_shadow_res: 128,
@@ -1208,8 +1237,21 @@ fn shows(view: &View, b: &Bounds, sight: f32) -> bool {
     view.sees(b.0, b.1) && !(sight > 0.0 && view.distance(b.0, b.1) > sight)
 }
 
-/// Distance from `light` to the box of chunk `chunk` of `map` (its cells widened by one cell, as
-/// far as a swinging door reaches out, and the height range `heights`), and whether the draw
+/// The box of chunk `chunk` of `map`: its cells widened by one cell, as far as a swinging door
+/// reaches out, and the height range `heights`.
+fn chunk_box(map: &GridMap, chunk: u32, heights: (f32, f32)) -> Bounds {
+    let per_row = map.width.div_ceil(CHUNK);
+    let c = chunk as usize;
+    let (x0, z0) = ((c % per_row) * CHUNK, (c / per_row) * CHUNK);
+    let (x1, z1) = ((x0 + CHUNK).min(map.width), (z0 + CHUNK).min(map.depth));
+    let edge = |i: usize, d: f32| (i as f32 + d) * map.cell_size;
+    (
+        Vec3::new(edge(x0, -1.0), heights.0, edge(z0, -1.0)),
+        Vec3::new(edge(x1, 1.0), heights.1, edge(z1, 1.0)),
+    )
+}
+
+/// Distance from `light` to the `chunk_box`, and whether the draw
 /// distance `farthest` from `eye` keeps every column of the chunk: the grid shadow program's
 /// test at the corner columns, the farthest ones.
 fn chunk_reach(
@@ -1225,12 +1267,12 @@ fn chunk_reach(
     let (x0, z0) = ((c % per_row) * CHUNK, (c / per_row) * CHUNK);
     let (x1, z1) = ((x0 + CHUNK).min(map.width), (z0 + CHUNK).min(map.depth));
     let s = map.cell_size;
-    let edge = |i: usize, d: f32| (i as f32 + d) * s;
+    let (lo, hi) = chunk_box(map, chunk, heights);
     let gap = |v: f32, a: f32, b: f32| (a - v).max(v - b).max(0.0);
     let d = Vec3::new(
-        gap(light.x, edge(x0, -1.0), edge(x1, 1.0)),
-        gap(light.y, heights.0, heights.1),
-        gap(light.z, edge(z0, -1.0), edge(z1, 1.0)),
+        gap(light.x, lo.x, hi.x),
+        gap(light.y, lo.y, hi.y),
+        gap(light.z, lo.z, hi.z),
     );
     // the column centres exactly as GridChunks::build; NaN keeps a column, as in the shader
     #[allow(clippy::neg_cmp_op_on_partial_ord)]
@@ -1443,6 +1485,9 @@ pub struct Renderer3d<'d> {
     /// current or the sun casts no shadow).
     shadow_key: Option<u64>,
     shadow_pending: Option<u64>,
+    /// With kept maps: what stands and what moves, and the sun's boxes.
+    standing: kept::Casters,
+    levels: kept::Levels<'d>,
     /// The frame's casting billboard sprites, their alpha the caster alpha: each light gets them
     /// turned towards it.
     billboards: Vec<Sprite>,
@@ -1641,6 +1686,8 @@ impl<'d> Renderer3d<'d> {
             sun_near: Vec::new(),
             shadow_key: None,
             shadow_pending: None,
+            standing: Default::default(),
+            levels: Default::default(),
             billboards: Vec::new(),
             cube_map: None,
             cube_depth: None,
@@ -1712,10 +1759,10 @@ impl<'d> Renderer3d<'d> {
     /// back (ADR 0002); a host that wants to look at it does, after the frame is done.
     pub fn map(&self, map: Map) -> Option<TextureRef<'_>> {
         let texture = match map {
-            Map::SunShadow => self
+            Map::SunShadow => (self.levels.map()).or(self
                 .shadow_map
                 .as_ref()
-                .filter(|_| self.shadow_key.is_some()),
+                .filter(|_| self.shadow_key.is_some())),
             Map::PointShadows => self.cube_map.as_ref().filter(|_| self.cube_size.1 > 0),
             Map::Occlusion => self.ambient_map.as_ref().filter(|_| self.ambient.is_some()),
         };
@@ -1748,6 +1795,7 @@ impl<'d> Renderer3d<'d> {
         self.shadow_draws.clear();
         self.caster_quads.clear();
         self.shadow_pending = None;
+        self.levels.begin();
         self.billboards.clear();
         self.cube_jobs.clear();
         self.cube_draws.clear();
@@ -1926,7 +1974,10 @@ impl<'d> Renderer3d<'d> {
             self.many_pending = true;
         }
         let rooms = (self.probe.as_ref()).is_some_and(|maps| maps.rooms().next().is_some());
-        let rare = light.needs_lamps() || self.pool.has_extras() || rooms;
+        // the kept boxes are planned only later
+        let sun_casts = o.lighting && scene.lights.sun.is_some_and(|s| s.shadows);
+        let kept = sun_casts && o.levels() > 0;
+        let rare = light.needs_lamps() || self.pool.has_extras() || rooms || kept;
         self.rich = if rare { RICH } else { 0 };
         if self.rich > 0 {
             let last = if self.surfaces { LOOK } else { NORMALS };
@@ -2279,8 +2330,8 @@ impl<'d> Renderer3d<'d> {
                             let cards = (mesh.revision(), body.triangle_count());
                             let texels = o.shadow_res.max(1) as f32;
                             let casts = h.cast && casting && d.cast;
-                            let sun = (casts && shadow_sun.is_some() && o.shadow_near > 0.0)
-                                .then(|| 2.0 * o.shadow_near / texels);
+                            let sun = (o.finest().filter(|_| casts && shadow_sun.is_some()))
+                                .map(|half| 2.0 * half / texels);
                             let finest = |at: Vec3| {
                                 let picked = light.picked().iter().filter(|_| casts);
                                 let lamps = picked.filter_map(|&(id, _)| {
@@ -2486,14 +2537,21 @@ impl<'d> Renderer3d<'d> {
                 sun: true,
             });
         }
+        let levels = o.levels() > 0;
+        if levels {
+            self.sort_casters(frame);
+        }
         // the map always exists: the surface programs bind it
         let res = o.shadow_res.max(1);
-        let size = if shadow_sun.is_some() { res } else { 1 };
-        let near = near_boxes(o).filter(|_| shadow_sun.is_some());
+        let own = shadow_sun.is_some() && !levels;
+        let size = if own { res } else { 1 };
+        let near = near_boxes(o).filter(|_| own);
         let wide = size * (1 + near.clone().count() as u32);
-        if self.shadow_map.as_ref().is_none_or(|t| {
-            shadow_sun.is_some() && (t.desc().width, t.desc().height) != (wide, size)
-        }) {
+        if self
+            .shadow_map
+            .as_ref()
+            .is_none_or(|t| own && (t.desc().width, t.desc().height) != (wide, size))
+        {
             self.shadow_map = None;
             self.shadow_depth = None;
             let usage = SDL_GPUTextureUsageFlags(
@@ -2512,6 +2570,9 @@ impl<'d> Renderer3d<'d> {
             light.set_sun_shadow(&b, res, o.shadow_bias);
             self.sun = sun_rows(&b);
             self.sun_anchor = sun_anchor(&b, res);
+            if levels {
+                self.prepare_levels(frame, &b, &mut light)?;
+            }
             for (k, half) in near.enumerate() {
                 let at = eye + frame.view.forward * (0.7 * half);
                 let small = shadow_sun.and_then(|s| sun_box(&s, at, half, res as usize, 0.0, 0.0));
@@ -2529,7 +2590,7 @@ impl<'d> Renderer3d<'d> {
                 self.sun_near.push((sun_rows(&small), [x, y, 0, 0]));
             }
             let key = self.shadow_key_of(frame, &b, res);
-            if self.shadow_key != Some(key) {
+            if own && self.shadow_key != Some(key) {
                 self.shadow_pending = Some(key);
                 self.stats.shadow_maps_rebuilt = 1;
             }
@@ -2539,7 +2600,10 @@ impl<'d> Renderer3d<'d> {
         }
         self.ensure_cube_atlas()?;
         self.stats.shadow_maps_rebuilt += self.cube_jobs.len() as u32;
-        if (self.shadow_pending.is_some() || !self.cube_jobs.is_empty())
+        let hairs = self.hair_casts.len() as u32;
+        let (kept_maps, kept_draws) = self.levels.count(hairs);
+        self.stats.shadow_maps_rebuilt += kept_maps;
+        if (self.shadow_pending.is_some() || !self.cube_jobs.is_empty() || kept_draws > 0)
             && !self.caster_quads.is_empty()
         {
             self.casters
@@ -2604,6 +2668,7 @@ impl<'d> Renderer3d<'d> {
             let maps = 1 + self.sun_near.len() as u32;
             s.shadow_draws += maps * self.shadow_draws.len() as u32 + self.hair_casts.len() as u32;
         }
+        s.shadow_draws += self.levels.count(self.hair_casts.len() as u32).1;
         for d in self.draws.iter().chain(&self.hair_draws) {
             s.vertices += match *d {
                 #[cfg(feature = "virtual-geometry")]
@@ -3483,6 +3548,10 @@ impl<'d> Renderer3d<'d> {
             self.record_shadow(cmd)?;
             self.shadow_key = Some(key);
         }
+        if let Some(key) = self.levels.pending.take() {
+            self.record_levels(cmd)?;
+            self.levels.of = Some(key);
+        }
         if !self.cube_jobs.is_empty() {
             self.record_cubes(cmd)?;
             for j in &self.cube_jobs {
@@ -3492,10 +3561,11 @@ impl<'d> Renderer3d<'d> {
             }
             self.cube_jobs.clear();
         }
-        let shadow_map = [
-            map_ref(&self.shadow_map, "the shadow map")?,
-            map_ref(&self.cube_map, "the cube atlas")?,
-        ];
+        let sun_map = match self.levels.map() {
+            Some(map) => map.texture_ref(),
+            None => map_ref(&self.shadow_map, "the shadow map")?,
+        };
+        let shadow_map = [sun_map, map_ref(&self.cube_map, "the cube atlas")?];
         // the opaque programs mirror the last picture; without one any texture does
         let mirror = self.mirror.as_ref().map(|m| m.picture());
         let opaque_maps = [
@@ -4055,11 +4125,11 @@ impl<'d> Renderer3d<'d> {
         for (x, rows, anchor) in [(0, &self.sun, self.sun_anchor)].into_iter().chain(near) {
             pass.set_viewport(&viewport(x, 0, res, res));
             for d in &self.shadow_draws {
-                self.draw_shadow(&mut pass, d, (rows, res), anchor)?;
+                self.draw_shadow(&mut pass, d, (rows, res), anchor, false)?;
             }
             let hairs = if x == res { &self.hair_casts[..] } else { &[] };
             for (cast, vertices) in hairs {
-                self.draw_hair_shadow(&mut pass, cast, *vertices, (rows, res), anchor)?;
+                self.draw_hair_shadow(&mut pass, cast, *vertices, (rows, res), anchor, false)?;
             }
         }
         Ok(())
@@ -4109,16 +4179,22 @@ impl<'d> Renderer3d<'d> {
                 let map = (&rows, res);
                 let anchor = face_anchor(x + face * res, y);
                 for &i in &self.cube_draws[j.draws.0 as usize..j.draws.1 as usize] {
-                    self.draw_shadow(&mut pass, &self.shadow_draws[i as usize], map, anchor)?;
+                    self.draw_shadow(
+                        &mut pass,
+                        &self.shadow_draws[i as usize],
+                        map,
+                        anchor,
+                        false,
+                    )?;
                 }
                 for &(i, vertices) in &self.cube_hairs[j.hairs.0 as usize..j.hairs.1 as usize] {
                     let cast = &self.hair_casts[i as usize].0;
                     if on_face(&rows, cast.centre) {
-                        self.draw_hair_shadow(&mut pass, cast, vertices, map, anchor)?;
+                        self.draw_hair_shadow(&mut pass, cast, vertices, map, anchor, false)?;
                     }
                 }
                 if end > first {
-                    self.draw_shadow(&mut pass, &billboards, map, anchor)?;
+                    self.draw_shadow(&mut pass, &billboards, map, anchor, false)?;
                 }
             }
         }
@@ -4133,6 +4209,7 @@ impl<'d> Renderer3d<'d> {
         vertices: u32,
         (rows, res): (&SunRows, u32),
         anchor: [i32; 4],
+        kept: bool,
     ) -> Result<(), Diagnostic> {
         let Some(hair) = self.hair.as_ref().filter(|_| vertices > 0) else {
             return Ok(());
@@ -4140,7 +4217,7 @@ impl<'d> Renderer3d<'d> {
         let [per, texture] = cast.params;
         let params = [per, res as f32, 0.0, texture, 0.0, 0.0, 0.0, 0.0];
         pass.bind_program(
-            self.pipeline(SHADOW_HAIR, SHADOW_FORMAT)?,
+            self.pipeline(if kept { KEPT + 2 } else { SHADOW_HAIR }, SHADOW_FORMAT)?,
             &Bindings {
                 vertex: StageBindings {
                     storage_buffers: &[hair.points(cast.mesh)?],
@@ -4165,13 +4242,14 @@ impl<'d> Renderer3d<'d> {
     }
 
     /// Draws `d` into a shadow map seen through `rows` (the sun's box or a cube face) with the
-    /// stipple `anchor` of that map.
+    /// stipple `anchor` of that map, `kept`: one of those that stay from frame to frame.
     fn draw_shadow(
         &self,
         pass: &mut RenderPass<'_>,
         d: &ShadowDraw,
         (rows, res): (&SunRows, u32),
         anchor: [i32; 4],
+        kept: bool,
     ) -> Result<(), Diagnostic> {
         // only streamed meshes pick their detail by it
         #[cfg(not(feature = "virtual-geometry"))]
@@ -4232,7 +4310,8 @@ impl<'d> Renderer3d<'d> {
                         .detail
                         .shadow_texels
                         .ok_or_else(|| not_prepared("shadow detail"))?;
-                    let pipeline = self.pipeline(SHADOW_MESH, SHADOW_FORMAT)?;
+                    let program = if kept { KEPT + 1 } else { SHADOW_MESH };
+                    let pipeline = self.pipeline(program, SHADOW_FORMAT)?;
                     for (page, count) in s.shadow_pages(rows, res, limit) {
                         pass.bind_program(
                             pipeline,
@@ -4282,6 +4361,11 @@ impl<'d> Renderer3d<'d> {
             bytemuck::cast_slice(&params),
             crowd.map_or(&[], |d| bytemuck::bytes_of(&d.uniform)),
         ];
+        let program = match program {
+            _ if !kept => program,
+            SHADOW_CROWD => KEPT + 3,
+            quads_or_mesh => KEPT + quads_or_mesh - SHADOW_QUADS,
+        };
         pass.bind_program(
             self.pipeline(program, SHADOW_FORMAT)?,
             &Bindings {

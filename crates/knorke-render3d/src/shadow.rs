@@ -68,8 +68,13 @@ fn anchor(ox: i64, oy: i64, vx: u32, vy: u32) -> [i32; 4] {
 
 /// The stipple anchor of the sun map of `b` with `res` texels a side (the CPU's `pattern_origin`).
 pub fn sun_anchor(b: &SunBox, res: u32) -> [i32; 4] {
+    sun_anchor_at(b, res, [0, 0])
+}
+
+/// The same for a map whose texel (0, 0) is `at` of its texture.
+pub(crate) fn sun_anchor_at(b: &SunBox, res: u32, at: [u32; 2]) -> [i32; 4] {
     let (ox, oy) = stipple_origin(b.origin, b.right, b.up, b.half, res as usize);
-    anchor(ox, oy, 0, 0)
+    anchor(ox, oy, at[0], at[1])
 }
 
 /// The stipple anchor of a cube face whose texel (0, 0) is (`x`, `y`) of the atlas: the CPU

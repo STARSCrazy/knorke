@@ -82,7 +82,11 @@ cbuffer Light : register(SCENE3D_LIGHT_SLOT)
                      // distance, layer at 1
     uint4 ManyRows;  // rows of ManyRow: the first cell, the first lamp number; how many lamps (0 = none)
 #ifdef SCENE3D_RICH
-    float4 SunEdges; // half the sun's width one unit away; w: 1 = edges as wide as they are by nature
+    float4 SunEdges; // half the sun's width one unit away, number of kept boxes; w: 1 = edges as wide as they are by
+                     // nature
+    float4 LevelsAt; // the kept boxes: their middle; w: the share of a box around it that its map holds for sure
+    float4 Levels[8];    // each, the finest first: the middle of its map, half its side
+    uint4 LevelTurns[2]; // the texel each map starts at, x | y << 16: it goes around its edges
 #endif
 };
 
@@ -228,12 +232,21 @@ uint SunBoxAt(float3 pos, out float share)
     return kNearBoxes;
 }
 
+#ifdef SCENE3D_RICH
+float LevelTap(float3 pos, float bias);
+#endif
+
 // knorke-lighting shadow.rs lookup_tap for the sun map: 1 lit, 0 in shadow; outside the map's area or depth range
 // lit. A tap `lateral` world units beside the receiver point `centre` counts a blocker only in front of the nearer of
 // both depths by bias plus TAP_CONE * lateral; lateral 0 is the hard lookup. The finest box that holds `pos` counts,
 // but none finer than `from`.
 float SunTap(uint from, float3 pos, float3 centre, float lateral, float bias)
 {
+#ifdef SCENE3D_RICH
+    if (SunEdges.y != 0.0) {
+        return LevelTap(pos, bias);
+    }
+#endif
     precise float3 d = pos - ShadowOrigin.xyz;
     precise float lx = Dot3(d, ShadowRight.xyz);
     precise float ly = Dot3(d, ShadowUp.xyz);
@@ -410,7 +423,7 @@ float SunShadow(float4 position, float3 pos, float3 n, float ndl)
         return 1.0;
     }
 #ifdef SCENE3D_RICH
-    if (SunEdges.w != 0.0) {
+    if (SunEdges.w + SunEdges.y != 0.0) {
         return SoftSun(position, pos, n);
     }
 #endif
@@ -480,7 +493,7 @@ float RoundSunShadow(float4 position, float3 pos)
     float ndl = saturate(-Dot3(Round, SunDir.xyz));
     pos += Round * ((0.004 + 0.012 * (1.0 - ndl)) * (1.0 - 0.8 * Fine));
 #ifdef SCENE3D_RICH
-    if (SunEdges.w != 0.0) {
+    if (SunEdges.w + SunEdges.y != 0.0) {
         return SoftSun(position, pos, any(Face != 0.0) ? Face : Round);
     }
 #endif

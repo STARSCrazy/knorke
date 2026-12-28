@@ -161,10 +161,12 @@ pub(super) struct Levels<'d> {
     kept: Option<Texture<'d>>,
     over: Option<Texture<'d>>,
     /// What the maps were drawn for (`None` = they hold nothing), and what they are after the next `record`.
-    of: Option<u64>,
-    pending: Option<u64>,
+    pub(super) of: Option<u64>,
+    pub(super) pending: Option<u64>,
     /// The finest first.
     levels: Vec<Level>,
+    /// Texels a side of a map.
+    res: u32,
     /// What stands, then what moves.
     jobs: Vec<Job>,
     moving: Vec<Job>,
@@ -212,6 +214,9 @@ impl<'d> Levels<'d> {
         self.moving.clear();
         self.draws.clear();
         self.copies.clear();
+        self.pending = None;
+        // what changed in a frame without them is lost
+        self.of = self.of.filter(|_| self.on);
         self.on = false;
     }
 
@@ -234,8 +239,7 @@ impl<'d> Levels<'d> {
 fn area_of(b: &Bounds, right: Vec3, down: Vec3, texel: f32) -> Area {
     let (centre, reach) = ((b.0 + b.1) * 0.5, (b.1 - b.0) * 0.5);
     let along = |axis: Vec3| {
-        let far =
-            (axis.x * reach.x).abs() + (axis.y * reach.y).abs() + (axis.z * reach.z).abs();
+        let far = (axis.x * reach.x).abs() + (axis.y * reach.y).abs() + (axis.z * reach.z).abs();
         let at = centre.dot(axis);
         if at.is_finite() && far.is_finite() {
             // a texel more for what is rounded, single hairs are as wide as one
@@ -297,6 +301,14 @@ impl<'d> Renderer3d<'d> {
         self.standing = casters;
     }
 
+    /// The programs that draw into kept maps.
+    pub(super) fn prepare_kept(&mut self) -> Result<(), Diagnostic> {
+        for p in KEPT..=KEPT_CLEAR {
+            self.pipelines.get(&mut self.shaders, p, SHADOW_FORMAT)?;
+        }
+        Ok(())
+    }
+
     /// Around what `d` casts. Where the eye picks the columns that cast, its place goes into the key `h`.
     fn caster_bounds(
         &self,
@@ -317,7 +329,11 @@ impl<'d> Renderer3d<'d> {
                 let (Some(sg), Some(g)) = (scene.grids.get(grid), self.grids.get(grid)) else {
                     return everywhere;
                 };
-                let heights = if shadow_only { &g.shadow_heights } else { &g.heights };
+                let heights = if shadow_only {
+                    &g.shadow_heights
+                } else {
+                    &g.heights
+                };
                 let heights = heights[chunk as usize];
                 if !chunk_reach(&sg.map, chunk, heights, eye, eye, farthest).1 {
                     h.write_u32(eye.x.to_bits());
@@ -374,13 +390,16 @@ impl<'d> Renderer3d<'d> {
         let new = cover::fit(&mut sun.kept, self.gpu, size, SHADOW_FORMAT, read)?;
         let mut h = StableHasher::default();
         for v in [wide.right, wide.up, wide.fwd] {
-            [v.x, v.y, v.z].iter().for_each(|v| h.write_u32(v.to_bits()));
+            [v.x, v.y, v.z]
+                .iter()
+                .for_each(|v| h.write_u32(v.to_bits()));
         }
         h.write_u32(wide.half.to_bits());
         h.write_u32(count);
         let key = h.finish();
         let all_anew = sun.of.take() != Some(key) || new;
         sun.pending = Some(key);
+        sun.res = res;
         sun.levels.resize_with(count as usize, Level::default);
 
         let n = i64::from(res);
@@ -429,7 +448,10 @@ impl<'d> Renderer3d<'d> {
             let middle = |v: i64| (v + n / 2) as f32 * texel;
             let origin = right * middle(from[0]) + down * middle(from[1]);
             let turn = from.map(|v| v.rem_euclid(n) as u32);
-            boxes[k] = ([origin.x, origin.y, origin.z, half], turn[0] | turn[1] << 16);
+            boxes[k] = (
+                [origin.x, origin.y, origin.z, half],
+                turn[0] | turn[1] << 16,
+            );
 
             let on_map = |([x, y], a): ([i64; 2], Area)| {
                 let at = |i: usize, c: i64| map[i] + (a.from[i] - c * n) as u32;
@@ -440,7 +462,8 @@ impl<'d> Renderer3d<'d> {
             if !all_anew {
                 let gone = level.moved.iter().filter_map(|a| a.cut(now));
                 let copied = level.anew.iter().copied().chain(gone);
-                sun.copies.extend(copied.flat_map(|a| a.parts(n)).map(on_map));
+                sun.copies
+                    .extend(copied.flat_map(|a| a.parts(n)).map(on_map));
             }
             for (areas, stands) in [(&level.anew, true), (&level.moves, false)] {
                 for (copy, a) in areas.iter().flat_map(|a| a.parts(n)) {
@@ -459,7 +482,11 @@ impl<'d> Renderer3d<'d> {
                         far: 1e6,
                         ..*wide
                     };
-                    let jobs = if stands { &mut sun.jobs } else { &mut sun.moving };
+                    let jobs = if stands {
+                        &mut sun.jobs
+                    } else {
+                        &mut sun.moving
+                    };
                     jobs.push(Job {
                         map,
                         part: on_map((copy, a)),
@@ -471,7 +498,11 @@ impl<'d> Renderer3d<'d> {
                 }
             }
         }
-        light.set_levels(eye, 1.0 - (step + 8) as f32 / res as f32, &boxes[..count as usize]);
+        light.set_levels(
+            eye,
+            1.0 - (step + 8) as f32 / res as f32,
+            &boxes[..count as usize],
+        );
 
         if sun.over.is_some() || !sun.moving.is_empty() {
             let new = cover::fit(&mut sun.over, self.gpu, size, SHADOW_FORMAT, read)?;
@@ -481,20 +512,15 @@ impl<'d> Renderer3d<'d> {
             }
         }
         if !sun.jobs.is_empty() || !sun.moving.is_empty() {
-            for p in KEPT..=KEPT_CLEAR {
-                self.pipelines.get(&mut self.shaders, p, SHADOW_FORMAT)?;
-            }
+            self.prepare_kept()?;
         }
         sun.on = true;
         Ok(())
     }
 
     /// Draws what is new into the sun's kept maps, then what moves over a copy of them.
-    pub(super) fn record_levels(&mut self, cmd: &mut CommandBuffer<'d>) -> Result<(), Diagnostic> {
+    pub(super) fn record_levels(&self, cmd: &mut CommandBuffer<'d>) -> Result<(), Diagnostic> {
         let sun = &self.levels;
-        if !sun.on {
-            return Ok(());
-        }
         let kept = map_ref(&sun.kept, "the kept shadow maps")?;
         if !sun.jobs.is_empty() {
             self.record_jobs(cmd, kept, &sun.jobs, true)?;
@@ -511,7 +537,6 @@ impl<'d> Renderer3d<'d> {
                 self.record_jobs(cmd, over.texture_ref(), &sun.moving, false)?;
             }
         }
-        self.levels.of = self.levels.pending.take();
         Ok(())
     }
 
@@ -523,13 +548,16 @@ impl<'d> Renderer3d<'d> {
         clear: bool,
     ) -> Result<(), Diagnostic> {
         let mut pass = cmd.render_pass(&[ColorTarget::new(into, Load::Load)])?;
-        let res = self.levels_res();
+        let res = self.levels.res;
         for j in jobs {
             pass.set_viewport(&viewport(j.map[0], j.map[1], res, res));
             let [x, y, w, h] = j.part.map(|v| v as i32);
             pass.set_scissor(&SDL_Rect { x, y, w, h });
             if clear {
-                pass.bind_program(self.pipeline(KEPT_CLEAR, SHADOW_FORMAT)?, &Bindings::default())?;
+                pass.bind_program(
+                    self.pipeline(KEPT_CLEAR, SHADOW_FORMAT)?,
+                    &Bindings::default(),
+                )?;
                 pass.draw(3, 1, 0, 0)?;
             }
             for &i in &self.levels.draws[j.draws.0 as usize..j.draws.1 as usize] {
@@ -558,7 +586,15 @@ mod tests {
     #[test]
     fn strips_and_what_stays_are_the_box() {
         let old = area(-64, 128, 256, 256);
-        for (x, y) in [(0, 0), (64, 0), (-64, 0), (0, 32), (32, -64), (-32, 64), (300, 0)] {
+        for (x, y) in [
+            (0, 0),
+            (64, 0),
+            (-64, 0),
+            (0, 32),
+            (32, -64),
+            (-32, 64),
+            (300, 0),
+        ] {
             let new = area(-64 + x, 128 + y, 256, 256);
             let strips = strips(old, new);
             let inside = |a: &Area, p: [i64; 2]| a.cut(area(p[0], p[1], 1, 1)).is_some();

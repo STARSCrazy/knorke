@@ -64,11 +64,15 @@ struct SunMap
     float2 at;   // the point in its texels
     float texel; // the side of one in the world
     float room;  // so far around the point it reaches
-    int left;    // where the map starts in the texture
+    int2 corner; // where the map starts in the texture
+    int2 turn;   // the texel its first column and row are in (kept boxes go around the edges)
 };
 
 uint SunMapCount()
 {
+    if (SunEdges.y != 0.0) {
+        return uint(SunEdges.y);
+    }
     uint k = 0u;
     while (k < kNearBoxes && ShadowNear[k].w > 0.0) {
         k++;
@@ -80,13 +84,23 @@ uint SunMapCount()
 SunMap SunMapAt(uint k, uint count, float3 pos)
 {
     SunMap m;
-    bool wide = k + 1u >= count;
-    float4 box = wide ? ShadowOrigin : ShadowNear[min(k, kNearBoxes - 1u)];
     float n = Shadow.z;
+    float4 box;
+    if (SunEdges.y != 0.0) {
+        k = min(k, count - 1u);
+        box = Levels[k];
+        m.corner = int2(k & 3u, k >> 2u) * int(n);
+        uint turn = LevelTurns[k >> 2u][k & 3u];
+        m.turn = int2(turn & 0xffffu, turn >> 16u);
+    } else {
+        bool wide = k + 1u >= count;
+        box = wide ? ShadowOrigin : ShadowNear[min(k, kNearBoxes - 1u)];
+        m.corner = int2(wide ? 0 : int(n) * int(k + 1u), 0);
+        m.turn = 0;
+    }
     float3 e = pos - box.xyz;
     m.texel = 2.0 * box.w / n;
     m.at = 0.5 * n + float2(Dot3(e, ShadowRight.xyz), -Dot3(e, ShadowUp.xyz)) / m.texel;
-    m.left = wide ? 0 : int(n) * int(k + 1u);
     float2 edge = min(m.at, n - m.at);
     m.room = (min(edge.x, edge.y) - 2.0) * m.texel;
     return m;
@@ -105,7 +119,35 @@ SunMap SunMapFor(inout uint k, uint count, float3 pos, float reach)
 
 float SunStored(SunMap m, int2 t)
 {
-    return SunShadowMap.Load(int3(m.left + t.x, t.y, 0));
+    int n = int(Shadow.z);
+    t += m.turn;
+    return SunShadowMap.Load(int3(m.corner + t - select(t >= n, n, 0), 0));
+}
+
+// SunTap in the kept boxes.
+float LevelTap(float3 pos, float bias)
+{
+    uint k = 0u;
+    SunMap m = SunMapFor(k, SunMapCount(), pos, 0.0);
+    float z = Dot3(pos - ShadowOrigin.xyz, SunDir.xyz);
+    return m.room >= 0.0 && z - bias > SunStored(m, int2(m.at)) ? 0.0 : 1.0;
+}
+
+// SunBoxAt for the kept boxes.
+uint LevelAt(float3 pos, uint count, out float share)
+{
+    float3 e = pos - LevelsAt.xyz;
+    float out_ = max(abs(Dot3(e, ShadowRight.xyz)), abs(Dot3(e, ShadowUp.xyz)));
+    share = 1.0;
+    uint k = 0u;
+    for (; k + 1u < count; k++) {
+        float room = LevelsAt.w - out_ / Levels[k].w;
+        if (room > 0.0) {
+            share = min(10.0 * room, 1.0);
+            break;
+        }
+    }
+    return k;
 }
 
 // What hides the light from a place: how much of the looks (`before`), and of what belongs to it for sure the sum, the
@@ -135,17 +177,45 @@ void LookSun(SunMap m, float2 off, float z, float2 slope, float size, inout Hidd
     }
 }
 
+// The mean over a disc `radius` wide of what map k or a coarser one lets through.
+float SunDisc(SunMap m, uint k, uint count, float3 pos, float z, float2 slope, float size, float radius, float turn)
+{
+    // a coarser map shows a wide disc as well, and there the places leave no gaps between them
+    [loop] for (k++; k < count; k++) {
+        SunMap next = SunMapAt(k, count, pos);
+        if (next.room < radius || next.texel > 0.25 * radius) {
+            break;
+        }
+        m = next;
+    }
+    radius = max(radius, 0.75 * m.texel);
+    float lit = 0.0;
+    [loop] for (int j = 0; j < kDisc; j++) {
+        float2 at = m.at - 0.5 + Spread(j, kDisc, turn, radius) / m.texel;
+        int2 t = int2(floor(at));
+        float2 w = at - float2(t);
+        for (int c = 0; c < 4; c++) {
+            int2 q = int2(c & 1, c >> 1);
+            float2 off = (float2(t + q) + 0.5 - m.at) * m.texel;
+            float behind = z + dot(slope, off) - Clear(size, m.texel, length(slope), length(off));
+            float2 part = select(q == 0, 1.0 - w, w);
+            lit += behind > SunStored(m, t + q) ? 0.0 : part.x * part.y;
+        }
+    }
+    return lit / float(kDisc);
+}
+
 // The lit share of the sun at `pos` on a face with normal n, by the maps from `from` on. `shift`: 0 to 1, the pixel's own.
 float SoftSunFrom(uint from, float3 pos, float3 n, float shift)
 {
     uint count = SunMapCount();
     float z = Dot3(pos - ShadowOrigin.xyz, SunDir.xyz);
-    if (z < ShadowRight.w || z > ShadowUp.w) {
+    if (SunEdges.y == 0.0 && (z < ShadowRight.w || z > ShadowUp.w)) {
         return 1.0;
     }
     float turn = 6.2831853 * shift;
     float size = SunEdges.x;
-    float reach = size * min(z - ShadowRight.w, kFarthest);
+    float reach = size * clamp(z - ShadowRight.w, 0.0, kFarthest);
     // how the depth of the surface grows along the map; a card is lit from behind too
     float to_sun = -Dot3(n, SunDir.xyz);
     float2 slope = float2(Dot3(n, ShadowRight.xyz), -Dot3(n, ShadowUp.xyz)) * sign(to_sun) / max(abs(to_sun), 0.03);
@@ -153,6 +223,12 @@ float SoftSunFrom(uint from, float3 pos, float3 n, float shift)
     SunMap m = SunMapFor(k, count, pos, 0.0);
     if (m.room < 0.0) {
         return 1.0;
+    }
+    if (SunEdges.w == 0.0) {
+        // edges as wide everywhere as Options3d::shadow_soft says
+        float soft = 0.5 * SunSoft.w;
+        m = SunMapFor(k, count, pos, soft);
+        return SunDisc(m, k, count, pos, z, slope, 0.0, min(soft, m.room), turn);
     }
     float texel = m.texel;
     Hidden h = (Hidden)0;
@@ -187,35 +263,14 @@ float SoftSunFrom(uint from, float3 pos, float3 n, float shift)
         return 0.0;
     }
     radius = min(h.found > 0.0 ? size * h.sum / h.found : radius, reach);
-    // a coarser map shows a wide disc as well, and there the places leave no gaps between them
-    [loop] for (k++; k < count; k++) {
-        SunMap next = SunMapAt(k, count, pos);
-        if (next.room < radius || next.texel > 0.25 * radius) {
-            break;
-        }
-        m = next;
-    }
-    radius = max(radius, 0.75 * m.texel);
-    float lit = 0.0;
-    [loop] for (int j = 0; j < kDisc; j++) {
-        float2 at = m.at - 0.5 + Spread(j, kDisc, turn, radius) / m.texel;
-        int2 t = int2(floor(at));
-        float2 w = at - float2(t);
-        for (int c = 0; c < 4; c++) {
-            int2 q = int2(c & 1, c >> 1);
-            float2 off = (float2(t + q) + 0.5 - m.at) * m.texel;
-            float behind = z + dot(slope, off) - Clear(size, m.texel, length(slope), length(off));
-            float2 part = select(q == 0, 1.0 - w, w);
-            lit += behind > SunStored(m, t + q) ? 0.0 : part.x * part.y;
-        }
-    }
-    return lit / float(kDisc);
+    return SunDisc(m, k, count, pos, z, slope, size, radius, turn);
 }
 
 float SoftSun(float4 position, float3 pos, float3 n)
 {
     float share;
-    uint box = min(SunBoxAt(pos, share), SunMapCount() - 1u);
+    uint count = SunMapCount();
+    uint box = SunEdges.y != 0.0 ? LevelAt(pos, count, share) : min(SunBoxAt(pos, share), count - 1u);
     float shift = DitherAt(position);
     // where one box passes into the next each pixel takes one of both: a mix would cost twice as much everywhere
     return SoftSunFrom(share > shift ? box : box + 1u, pos, n, shift);

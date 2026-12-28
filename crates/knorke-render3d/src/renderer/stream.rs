@@ -1073,6 +1073,15 @@ impl ShadowDemand {
 }
 
 impl Stream<'_> {
+    /// Around all copies of the mesh.
+    pub(super) fn bounds(&self) -> Bounds {
+        bounds(self.batches.iter().flat_map(|b| {
+            let root = &self.records[b.first as usize];
+            let (middle, reach) = (xyz(root[0]) + b.offset, xyz(root[1]));
+            [middle - reach, middle + reach]
+        }))
+    }
+
     pub(super) fn shadow_pages(
         &self,
         rows: &SunRows,

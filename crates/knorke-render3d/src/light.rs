@@ -40,8 +40,12 @@ const PANELS: usize = EXTRAS + MAX_LIGHTS;
 const MANY: usize = PANELS + 2 * MAX_LIGHTS;
 /// Row of the light's own size, for the edges of its shadows.
 const EDGES: usize = MANY + 2;
+/// Row of the first of the sun's kept boxes, after the row of their middle; where their maps start follows, four to a row.
+const LEVELS: usize = EDGES + 2;
+/// Most kept boxes of the sun.
+pub(crate) const MOST_LEVELS: usize = 8;
 /// Rows of [`LightUniform`].
-const ROWS: usize = EDGES + 1;
+const ROWS: usize = LEVELS + MOST_LEVELS + 2;
 /// Row of the environment's zenith; horizon and ground follow.
 const ENVIRONMENT: usize = 14;
 /// Row of the probe's place; the corners of its room follow.
@@ -74,7 +78,9 @@ pub(crate) const NEAR_BOXES: usize = HEAD - NEAR;
 /// `unlit`); then per point light its mask (the same, `ConeShape::slide_scale` or 0 = a profile, texels a side
 /// of a face of its shadow); then per point light its panel
 /// (`Panel::sides`; first w = 1 there is one, second w = the square of a bulb's size, 0 = none); then where the lamps beyond these are found (`ManyUniform`); then half the sun's width one
-/// unit away (w = 1 the edges of shadows are as wide as they are by nature).
+/// unit away (how many kept boxes the sun has; w = 1 the edges of shadows are as wide as they are by nature);
+/// then (the middle of the kept boxes, the share of each around it that is sure to be in its map), per box (middle of
+/// its map, half its side) and per box, as bits, the texel its map starts at (x | y << 16).
 pub type LightUniform = [[f32; 4]; ROWS];
 
 /// Light from the surroundings in place of the flat ambient light: the sky above, the horizon
@@ -331,7 +337,20 @@ impl FrameLight {
     pub fn set_penumbra(&mut self, degrees: f32) {
         // half a circle is no sun any more
         let half = (0.5 * degrees.clamp(0.0, 90.0)).to_radians();
-        self.uniform[EDGES] = [half.tan(), 0.0, 0.0, 1.0];
+        self.uniform[EDGES][0] = half.tan();
+        self.uniform[EDGES][3] = 1.0;
+    }
+
+    /// Shadows the sun by the kept `boxes` around `eye`, the finest first: (middle, half its side) and the texel its map
+    /// starts at, x | y << 16. In each the share `sure` of the way from the eye to its edge holds.
+    pub(crate) fn set_levels(&mut self, eye: Vec3, sure: f32, boxes: &[([f32; 4], u32)]) {
+        let u = &mut self.uniform;
+        u[EDGES][1] = boxes.len() as f32;
+        u[EDGES + 1] = [eye.x, eye.y, eye.z, sure];
+        for (k, &(row, turn)) in boxes.iter().enumerate() {
+            u[LEVELS + k] = row;
+            u[LEVELS + MOST_LEVELS + k / 4][k % 4] = f32::from_bits(turn);
+        }
     }
 
     /// Lights the surfaces by `environment` in place of the ambient light.
