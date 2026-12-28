@@ -24,6 +24,10 @@ pub struct Surface {
     pub metallic: f32,
     /// What it is made of, where roughness and metallic do not tell.
     pub finish: Finish,
+    /// How much of a thin clear varnish lies over it, 0 = none to 1: lacquered wood, car paint,
+    /// a wet stone. It mirrors sharply by itself, smooth over any normal map, and takes a little
+    /// light from what is below, more where the eye grazes it.
+    pub coat: f32,
 }
 
 /// Materials that light does not treat like paint or metal. Only meshes with a normal per
@@ -52,6 +56,17 @@ pub enum Finish {
     Cloth = 6,
 }
 
+/// Light a texture gives off by itself, whatever falls on it: windows at night, screens, embers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Glow {
+    /// The texture whose colours shine, black = not at all; once across the coordinates of the one
+    /// they belong to. `None` = that texture itself.
+    pub map: Option<i32>,
+    /// Factor on those colours: at 1 it is as bright as if fully lit, and what goes beyond white
+    /// blooms in `knorke-post`.
+    pub strength: f32,
+}
+
 /// Four grounds in one, such as grass, soil, rock and snow. The texture they are given to
 /// ([`Textures::set_layers`]) is not shown itself: its red, green and blue say how much there is
 /// of the first three, and what is missing to 1 is the fourth.
@@ -78,6 +93,10 @@ pub struct Textures {
     surfaces: Vec<Option<Surface>>,
     /// Per texture id: the texture that says which way it faces, and how often it goes into it.
     reliefs: Vec<Option<(i32, u16)>>,
+    /// Per texture id: how deep its normal map goes.
+    depths: Vec<f32>,
+    /// Per texture id: the light it gives off.
+    glows: Vec<Option<Glow>>,
     /// Per texture id: what it mixes.
     layers: Vec<Option<Layers>>,
     /// Ids of removed textures, for the next ones.
@@ -148,6 +167,8 @@ impl Textures {
         self.scroll.push([0.0, 0.0]);
         self.surfaces.push(None);
         self.reliefs.push(None);
+        self.depths.push(0.0);
+        self.glows.push(None);
         self.layers.push(None);
         self.bump();
         self.list.len() as i32 - 1
@@ -164,6 +185,8 @@ impl Textures {
         self.scroll[i] = [0.0, 0.0];
         self.surfaces[i] = None;
         self.reliefs[i] = None;
+        self.depths[i] = 0.0;
+        self.glows[i] = None;
         self.layers[i] = None;
         self.free.push(id);
         true
@@ -218,7 +241,11 @@ impl Textures {
     /// The renderer looks it up by the texture it samples: an animation takes the surface of
     /// its current frame, not its own. False for an unknown id or values that are not finite.
     pub fn set_surface(&mut self, id: i32, surface: Option<Surface>) -> bool {
-        let finite = surface.is_none_or(|s| s.roughness.is_finite() && s.metallic.is_finite());
+        let finite = surface.is_none_or(|s| {
+            [s.roughness, s.metallic, s.coat]
+                .iter()
+                .all(|v| v.is_finite())
+        });
         if id < 0 || id as usize >= self.list.len() || !finite {
             return false;
         }
@@ -236,9 +263,10 @@ impl Textures {
     }
 
     /// Gives texture `id` a normal map (`None` = none): texture `map`, tangent space, red along
-    /// u and green against v as in glTF, repeated so often within the coordinates of `id`. Like
-    /// [`Finish`] only meshes with a normal per vertex show it, if `id` is
-    /// [smooth](Texture::smooth). False for an unknown id or 0 repeats.
+    /// u and green against v as in glTF, repeated so often within the coordinates of `id`. Meshes
+    /// and grids show it, sprites that turn to the eye do not. It is read as `id` is: mixed between
+    /// its texels if that is [smooth](Texture::smooth), else texel by texel. The GPU renderer's
+    /// alone. False for an unknown id or 0 repeats.
     pub fn set_relief(&mut self, id: i32, relief: Option<(i32, u16)>) -> bool {
         let known = |id: i32| id >= 0 && (id as usize) < self.list.len();
         if !known(id) || relief.is_some_and(|(map, repeat)| !known(map) || repeat == 0) {
@@ -288,6 +316,51 @@ impl Textures {
     /// [`set_relief`](Self::set_relief).
     pub fn reliefs(&self) -> &[Option<(i32, u16)>] {
         &self.reliefs
+    }
+
+    /// Lets the eye see into the [relief](Self::set_relief) of texture `id`: its map's alpha is the
+    /// height, 255 = the surface itself, 0 = `depth` below it, 0 to 1 in widths of the map (0 =
+    /// flat). Then what is high hides what is low behind it and shades it from the sun. Seen from
+    /// behind, and where it would be finer than the pixels, the surface stays flat; its outline
+    /// always does. False for an unknown id or another depth.
+    pub fn set_depth(&mut self, id: i32, depth: f32) -> bool {
+        let known = id >= 0 && (id as usize) < self.list.len();
+        if !known || !(0.0..=1.0).contains(&depth) {
+            return false;
+        }
+        if self.depths[id as usize] != depth {
+            self.depths[id as usize] = depth;
+            self.levels_revision.bump();
+        }
+        true
+    }
+
+    /// Per texture id how deep its relief is, see [`set_depth`](Self::set_depth).
+    pub fn depths(&self) -> &[f32] {
+        &self.depths
+    }
+
+    /// Lets texture `id` shine by itself (`None` = not) on meshes, grids and sprites that are not
+    /// additive. It lights nothing around it: that takes a light of its own. The GPU renderer's
+    /// alone. False for an unknown id or a strength that is not finite or below 0.
+    ///
+    /// [`Finish::Glow`] is another thing: bands on cloth that never get brighter than white.
+    pub fn set_glow(&mut self, id: i32, glow: Option<Glow>) -> bool {
+        let known = |id: i32| id >= 0 && (id as usize) < self.list.len();
+        let good = |g: Glow| g.map.is_none_or(known) && g.strength.is_finite() && g.strength >= 0.0;
+        if !known(id) || !glow.is_none_or(good) {
+            return false;
+        }
+        if self.glows[id as usize] != glow {
+            self.glows[id as usize] = glow;
+            self.levels_revision.bump();
+        }
+        true
+    }
+
+    /// Per texture id its [`Glow`].
+    pub fn glows(&self) -> &[Option<Glow>] {
+        &self.glows
     }
 
     /// Gives texture `id` a far level of its own (see [`Texture::add_level`]).

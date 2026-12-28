@@ -8,7 +8,7 @@
 //! the strip into the table, with every halved size down to one texel a picture, the blur of a
 //! rough surface, and at the end the light of a matte surface facing each side.
 use super::*;
-use crate::light::Places;
+use crate::light::{MAX_ROOMS, Places, Room};
 use knorke_gpu::sys::gpu::SDL_GPU_TEXTUREUSAGE_SAMPLER;
 use knorke_gpu::{Compute64, ComputeInput, Filter, Samplers, Storage};
 
@@ -81,6 +81,19 @@ pub(super) struct ProbeMaps<'d> {
     at: Option<Vec3>,
     /// The places being taken, how many are and the time of the last.
     places: Option<(Places, u32, f64)>,
+    rooms: Option<Rooms<'d>>,
+}
+
+/// The pictures of the [`Room`]s.
+#[derive(Debug)]
+struct Rooms<'d> {
+    /// `strip` and `table` of [`ProbeMaps`] for the room being taken.
+    strip: Texture<'d>,
+    table: Storage<'d>,
+    /// What the surface programs read: the table of the probe, then one of each room.
+    all: Storage<'d>,
+    /// The rooms and where their pictures were taken.
+    taken: [Option<(Room, Vec3)>; MAX_ROOMS],
 }
 
 impl<'d> ProbeMaps<'d> {
@@ -104,6 +117,7 @@ impl<'d> ProbeMaps<'d> {
             )?,
             at: None,
             places: None,
+            rooms: None,
         })
     }
 
@@ -119,22 +133,67 @@ impl<'d> ProbeMaps<'d> {
         (*taken == places.len()).then_some((places, share))
     }
 
+    /// The rooms, where their pictures were taken and their first entry in the table.
+    pub(super) fn rooms(&self) -> impl Iterator<Item = (&Room, Vec3, u32)> {
+        let taken = self.rooms.iter().flat_map(|r| r.taken.iter().enumerate());
+        taken.filter_map(|(slot, t)| {
+            let (room, at) = t.as_ref()?;
+            Some((room, *at, self.first_of(slot)))
+        })
+    }
+
+    /// The first entry of the pictures of room `slot`.
+    fn first_of(&self, slot: usize) -> u32 {
+        self.table.buffer().size() / 4 + slot as u32 * entries(self.size)
+    }
+
+    fn add_rooms(&mut self, gpu: Gpu<'d>) -> Result<(), Diagnostic> {
+        let (w, h) = (6 * self.size, 2 * self.size);
+        let desc = TextureDesc::new(w, h, PICTURE_FORMAT, SDL_GPU_TEXTUREUSAGE_SAMPLER);
+        self.rooms = Some(Rooms {
+            strip: Texture::new(gpu, desc)?,
+            table: Storage::computed(gpu, 4 * entries(self.size))?,
+            all: Storage::graphics(gpu, 4 * self.first_of(MAX_ROOMS))?,
+            taken: [None; MAX_ROOMS],
+        });
+        Ok(())
+    }
+
     /// Where a picture goes in the strip, and whether it starts a new one.
     fn strip_at(&self, at: [u32; 2], anew: bool) -> (TextureRef<'_>, [u32; 2], bool) {
         (self.strip.texture_ref(), at, anew)
     }
 
-    /// Records the pass that makes the table of the strip, with the light of so many places.
+    /// Makes the probe's table of its strip, with the light of so many places.
     fn tabulate(&self, cmd: &mut CommandBuffer<'d>, places: u32) -> Result<(), Diagnostic> {
+        self.tabulate_into(cmd, &self.strip, &self.table, places)?;
+        self.gather(cmd)
+    }
+
+    /// Puts the probe's table before those of the rooms, if there are any.
+    fn gather(&self, cmd: &mut CommandBuffer<'d>) -> Result<(), Diagnostic> {
+        let Some(rooms) = &self.rooms else {
+            return Ok(());
+        };
+        let table = self.table.buffer();
+        cmd.copy_pass()?
+            .copy_buffer(table, 0, rooms.all.buffer(), 0, table.size())
+    }
+
+    /// Records the pass that makes `table` of `strip`.
+    fn tabulate_into(
+        &self,
+        cmd: &mut CommandBuffer<'d>,
+        strip: &Texture<'d>,
+        table: &Storage<'d>,
+        places: u32,
+    ) -> Result<(), Diagnostic> {
         // `Size` of scene3d_probe.comp.hlsl
         let uniform = [[self.size, self.size.trailing_zeros() + 1], [PLACE, places]];
         self.kernel.run(
             cmd,
-            ComputeInput::Sampled(
-                self.strip.texture_ref(),
-                self.samplers.sampler(Filter::Linear),
-            ),
-            self.table.buffer(),
+            ComputeInput::Sampled(strip.texture_ref(), self.samplers.sampler(Filter::Linear)),
+            table.buffer(),
             bytemuck::bytes_of(&uniform),
             (entries(self.size) + 6 * places).div_ceil(64),
         )
@@ -142,7 +201,8 @@ impl<'d> ProbeMaps<'d> {
 
     /// The table, once it holds pictures.
     pub(super) fn table(&self) -> Option<BufferRef<'_>> {
-        self.at.map(|_| self.table.buffer())
+        let table = self.rooms.as_ref().map_or(&self.table, |r| &r.all);
+        self.at.map(|_| table.buffer())
     }
 }
 
@@ -154,6 +214,11 @@ impl ProbeMaps<'_> {
         held.texture("probe depth of a place", &self.small_depth);
         held.texture("probe pictures", &self.strip);
         held.storage("probe table", &self.table);
+        if let Some(rooms) = &self.rooms {
+            held.texture("room pictures", &rooms.strip);
+            held.storage("room table", &rooms.table);
+            held.storage("tables of probe and rooms", &rooms.all);
+        }
     }
 }
 
@@ -175,8 +240,8 @@ impl<'d> Renderer3d<'d> {
     /// lights the surfaces by them, until the next call replaces them.
     ///
     /// The pictures are drawn with the frame's options, but without probe, colour grade and table,
-    /// palette, outlines and ambient occlusion: the frame that mirrors them applies those itself. Leave out of the
-    /// list what moves, a mirror image does not follow it. Billboards and backdrop layers are
+    /// palette, outlines and ambient occlusion: the frame that mirrors them applies those itself. Swarms, ribbons
+    /// and banks of fog are not in them. Leave out of the list what else moves, a mirror image does not follow it. Billboards and backdrop layers are
     /// drawn for each view apart and may break where two pictures meet; a sky gradient does not.
     /// Virtual geometry shows the detail that is loaded at the call, nothing is fetched for the
     /// six views.
@@ -277,6 +342,76 @@ impl<'d> Renderer3d<'d> {
         }
         self.probe = Some(maps);
         taken.map(|()| to == places.len())
+    }
+
+    /// Takes pictures of a room of its own as [`take_probe`](Self::take_probe) takes the probe's, in
+    /// their size: the scene and list of `frame` all around its eye. From then on, with
+    /// `Options3d::probe`, what lies in the box of `room` is lit by them and mirrors them; in two
+    /// rooms at once it takes from both, in none from the probe. `slot`, 0 to 7, is the room's
+    /// number, and its last pictures go. Where the light of [`Places`] is taken, matte surfaces
+    /// keep to that.
+    ///
+    /// The probe's pictures come first; of another size they end all rooms. Fails with
+    /// [`RENDER3D_PROBE_SIZE`] without them or for another slot.
+    pub fn take_room(
+        &mut self,
+        cmd: &mut CommandBuffer<'d>,
+        frame: &Frame3d<'_>,
+        slot: usize,
+        room: Room,
+    ) -> Result<(), Diagnostic> {
+        let known = self.probe.take_if(|m| m.at.is_some() && slot < MAX_ROOMS);
+        let Some(mut maps) = known else {
+            return Err(Diagnostic::error(
+                RENDER3D_PROBE_SIZE,
+                format!("a room is one of {MAX_ROOMS} beside the pictures of the probe"),
+            ));
+        };
+        let taken = self.take_room_into(cmd, frame, slot, &mut maps);
+        self.target = None;
+        if let (Ok(()), Some(rooms)) = (&taken, &mut maps.rooms) {
+            rooms.taken[slot] = Some((room, frame.view.eye));
+        }
+        self.probe = Some(maps);
+        taken
+    }
+
+    fn take_room_into(
+        &mut self,
+        cmd: &mut CommandBuffer<'d>,
+        frame: &Frame3d<'_>,
+        slot: usize,
+        maps: &mut ProbeMaps<'d>,
+    ) -> Result<(), Diagnostic> {
+        if maps.rooms.is_none() {
+            maps.add_rooms(self.gpu)?;
+            maps.gather(cmd)?;
+        }
+        std::mem::swap(&mut self.depth, &mut maps.depth);
+        let size = maps.size;
+        let drawn = match &maps.rooms {
+            Some(rooms) => self
+                .record_faces(cmd, frame, &maps.face, size, |face| {
+                    (rooms.strip.texture_ref(), [face * size, 0], face == 0)
+                })
+                .and_then(|()| {
+                    maps.tabulate_into(cmd, &rooms.strip, &rooms.table, 0)?;
+                    let (from, first) = (rooms.table.buffer(), 4 * maps.first_of(slot));
+                    cmd.copy_pass()?
+                        .copy_buffer(from, 0, rooms.all.buffer(), first, from.size())
+                }),
+            None => Ok(()),
+        };
+        std::mem::swap(&mut self.depth, &mut maps.depth);
+        drawn
+    }
+
+    /// Drops the pictures of all rooms. A frame prepared before is gone: `prepare` again.
+    pub fn clear_rooms(&mut self) {
+        if let Some(maps) = &mut self.probe {
+            maps.rooms = None;
+            self.target = None;
+        }
     }
 
     /// Draws the six pictures around the eye of `frame` into `target`, `size` texels a side, and

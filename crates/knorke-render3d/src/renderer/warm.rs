@@ -11,6 +11,7 @@ const KERNELS: &[&str] = &[
     "scene3d_skin.comp",
     "scene3d_hair.comp",
     "scene3d_probe.comp",
+    "scene3d_picture.comp",
     #[cfg(feature = "virtual-geometry")]
     "scene3d_select.comp",
     #[cfg(feature = "virtual-geometry")]
@@ -37,7 +38,7 @@ impl<'d> Renderer3d<'d> {
     ///
     /// Options that are switched on later need theirs too: warm the renderer for the fullest
     /// picture, then for others only if they draw into another format (`quantize` counts as having a
-    /// palette). Nothing of a frame drawn before is lost.
+    /// palette, and [`MeshDraw::bend`] as having a `flare`). Nothing of a frame drawn before is lost.
     pub fn warm(
         &mut self,
         options: &Options3d,
@@ -74,7 +75,7 @@ impl<'d> Renderer3d<'d> {
     }
 
     /// What a frame builds only once its scene holds a crowd, a mixed texture, a swarm, a ribbon, a bank
-    /// of fog or a light for [`LAMPS`].
+    /// of fog, glass that bends or something for [`RICH`].
     fn prepare_rare(&mut self) -> Result<(), Diagnostic> {
         let (crowd, layered) = if self.surfaces {
             (CROWD + CROWD_NORMALS, LAYERED + LAYERED_NORMALS)
@@ -89,6 +90,9 @@ impl<'d> Renderer3d<'d> {
             (FOGS, PICTURE_FORMAT),
             (SMOOTH_LAY, self.scene_format),
             (DEPTH_COPY, swarm::COPY_FORMAT),
+            (MIRROR, PICTURE_FORMAT),
+            (BEND, PICTURE_FORMAT),
+            (BEND + 1, PICTURE_FORMAT),
         ];
         let last = if self.surfaces { LOOK } else { NORMALS };
         let more = (0..last).map(|p| (p, self.scene_format));
@@ -96,8 +100,8 @@ impl<'d> Renderer3d<'d> {
             .chain([(MIST, PICTURE_FORMAT)])
             .chain(scenic.clone())
             .chain([others[1]]);
-        let more = more.filter(|&(p, _)| with_lamps(PROGRAMS[p].fragment).is_some());
-        let more = more.map(|(p, format)| (LAMPS + p, format));
+        let more = more.filter(|&(p, _)| rich(PROGRAMS[p].fragment).is_some());
+        let more = more.map(|(p, format)| (RICH + p, format));
         for (program, format) in scenic.chain(others).chain(more) {
             self.pipelines.get(&mut self.shaders, program, format)?;
         }

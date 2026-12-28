@@ -52,7 +52,7 @@ Stand 2026-12-28. Alles gilt nur für den GPU-Renderer und nur mit `lighting`. A
 - **Verfahren:** `scene3d_fogs.frag` ist der Durchgang des Nebels (`scene3d_mist.frag`) mit den Bänken darin. Je Strahl zählen nur die Bänke, die er trifft. Ohne allgemeinen Nebel gehen die 32 Schritte nur durch die Strecke von der ersten bis zur letzten Bank, und Strahlen ohne Bank kosten fast nichts. Sonne und Lampen leuchten hinein und werden wie im Nebel von Schatten aufgehalten.
 - **Regler:** Wie viel Licht nach vorn geht, wie stark Lampen zeichnen und wie fleckig der Nebel ist, kommt aus `Options3d::mist`, ohne ihn aus dessen Vorgabe.
 - **Test** (`gpu_scene3d_air.rs`, Vulkan und D3D12): Ein Kasten von 4 Einheiten Dicke und Dichte 0,5 verdeckt und leuchtet auf 0,01 genau nach dem Beerschen Gesetz, das Ellipsoid in der Mitte ebenso. Daneben bleibt das Bild gleich. Ein Brett davor verdeckt sie, der Schatten eines Bretts fällt hinein. Mit allgemeinem Nebel bleibt der Rest des Bildes, wie er war, und der Nebel endet an seiner Reichweite, auch wenn eine Bank dahinter liegt. Eine leere Liste ist bitgleich.
-- **Grenzen:** Durchsichtige Flächen liegen immer davor und bleiben klar. Das eigene Leuchten beleuchtet nichts anderes. Liegen Bänke weit hintereinander, werden die Schritte grob. Die Umgebungsbilder (`take_probe`) sehen die Bänke mit, die Ansichten von `Inspect` nicht. Nur mit `lighting`.
+- **Grenzen:** Durchsichtige Flächen liegen immer davor und bleiben klar. In den Bildern der Sonde fehlen die Bänke. Das eigene Leuchten beleuchtet nichts anderes. Liegen Bänke weit hintereinander, werden die Schritte grob. Die Umgebungsbilder (`take_probe`) sehen die Bänke mit, die Ansichten von `Inspect` nicht. Nur mit `lighting`.
 
 ## Kosten
 

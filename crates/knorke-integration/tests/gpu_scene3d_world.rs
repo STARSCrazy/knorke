@@ -17,7 +17,7 @@ use knorke_math::{Srgba8, Vec2};
 use knorke_render::camera::View;
 use knorke_render::texture::Texture;
 use knorke_render::{Camera, DrawItem, DrawList, Mesh, MeshDraw, Scene3d, Vec3, Vertex};
-use knorke_render3d::{Frame3d, Options3d, Renderer3d};
+use knorke_render3d::{Fog, Frame3d, Options3d, Renderer3d};
 use knorke_scene3d::blend::BLEND_ADD;
 use knorke_scene3d::light::{Cone, PointLight, Sun};
 use knorke_scene3d::textures::Surface;
@@ -390,7 +390,10 @@ fn a_crowd_is_the_same_as_each_by_itself() {
             for (k, p) in places.iter_mut().enumerate() {
                 p.scale = 0.7 + 0.1 * (k % 7) as f32;
             }
-            let how = MeshDraw::new(green, 1.0, false);
+            let how = MeshDraw {
+                channels: 2,
+                ..MeshDraw::new(green, 1.0, false)
+            };
             let (mut each_of, mut at_once) = (DrawList::new(), DrawList::new());
             for l in [&mut each_of, &mut at_once] {
                 l.push(ground);
@@ -435,7 +438,9 @@ fn a_crowd_is_the_same_as_each_by_itself() {
             let off = differ(&each.0, &first.0, 8);
             assert!(off < 0.002, "{off}");
             assert!(first.0 == again.0);
-            // the same in the cube maps of a bare lamp and with outlines, which take normals and depth too
+            // the same in the cube maps of a bare lamp and with outlines, which take normals and depth too, and out of
+            // the sun by its light channels
+            scene.lights.sun = Some(Sun { channels: 1, ..SUN });
             let bare = PointLight {
                 cone: None,
                 ..*scene.lights.get(lamp).unwrap()
@@ -656,7 +661,7 @@ fn terrain_has_no_gaps_and_shows_its_layers() {
         }
         let bumps = scene.textures.add(spotted(9, [128.0, 128.0, 250.0], 0.3));
         let surface = Surface {
-            roughness: 0.4,
+            roughness: 0.15,
             metallic: 0.5,
             ..Surface::default()
         };
@@ -673,8 +678,12 @@ fn terrain_has_no_gaps_and_shows_its_layers() {
         // with the outlines' second target too: the mix has a program of its own for that
         let options = Options3d {
             outlines: Some(knorke_render3d::Outlines::default()),
+            reflections: true,
             ..options
         };
+        // for the floor to mirror
+        let wall = Mesh::new(&board(Vec3::new(0.0, 0.0, -1.5), 12.0, 1.5));
+        let wall = scene.meshes.insert(wall);
         let camera = Camera {
             position: Vec3::new(0.0, 4.0, 5.0),
             pitch: -0.9,
@@ -684,7 +693,11 @@ fn terrain_has_no_gaps_and_shows_its_layers() {
             list.clear();
             let how = MeshDraw::new(texture, 1.0, false);
             plain.draw(&mut list, camera.position, 100.0, how);
-            draw(gpu, &mut r, &frame(scene, &list, &camera, options), &target)
+            list.push(DrawItem::Mesh(wall, MeshDraw::new(layers[0], 1.0, false)));
+            let frame = frame(scene, &list, &camera, options);
+            // the first is what the second mirrors
+            draw(gpu, &mut r, &frame, &target);
+            draw(gpu, &mut r, &frame, &target)
         };
         let (by_itself, mixed) = (shot(&scene, layers[1]), shot(&scene, shares));
         let off = differ(&by_itself, &mixed, 3);
@@ -992,6 +1005,28 @@ fn a_parallel_picture_has_no_vanishing_point() {
         let shade = differ(&with, &without, 20);
         // a post shades a strip 0.8 wide and 1.56 long of its 16 square units, half of it behind the post
         assert!((0.02..0.08).contains(&shade), "{shade}");
+
+        // fog that begins far behind all of it changes nothing, contact shadows neither
+        let mut shot = |fog: Fog| {
+            let options = Options3d {
+                lighting: true,
+                contact_shadows: Some(0.5),
+                fog,
+                ..Options3d::default()
+            };
+            let f = Frame3d {
+                view,
+                ..frame(&scene, &list, &slant, options)
+            };
+            draw(gpu, &mut r, &f, &target)
+        };
+        let far = Fog {
+            start: 500.0,
+            end: 1000.0,
+            color: Srgba8::rgb(255, 0, 0),
+            ..Fog::default()
+        };
+        assert!(shot(far) == shot(Fog::default()), "far fog");
     });
 }
 

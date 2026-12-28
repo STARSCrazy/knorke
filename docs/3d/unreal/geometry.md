@@ -41,7 +41,7 @@ Stand 2026-12-28. Alles hier gibt es nur im GPU-Renderer. Unbenutzt kostet es ni
 - **Verfahren:** Wo ein Teilchen ist, rechnet das Vertexprogramm allein aus Nummer und Bildzeit. Es gibt keinen Zustand und kein Zurücklesen. Für den weichen Rand wird die Tiefe des deckenden Bilds einmal kopiert, nur in Bildern mit Schwarm oder Band. `Emitter` und `Burst` bleiben, wie sie sind; sie laufen auch auf der CPU.
 - **Test:** `a_swarm_follows_the_time_alone` (Flugbahn, Wind, Licht, weicher Rand, Anzahl in Zahlen), `a_ribbon_turns_to_the_eye`.
 - **Messung** (wie bei G2): 1 048 576 kleine Teilchen, 480 × 300 Bildpunkte, vom Vorbereiten bis die GPU fertig ist: 8 bis 10 ms.
-- **Grenzen:** Teilchen prallen nirgends ab. Deckende werden innerhalb eines Schwarms nicht sortiert, und ein Schwarm steht als Ganzes in der Tiefe seines Ursprungs. Licht gilt je Teilchen, ohne Schatten. Teilchen werfen keinen Schatten. Die Wirbel sind eine Näherung: Sie verschieben die Bahn, die Teilchen strömen nicht wirklich mit.
+- **Grenzen:** Teilchen prallen nirgends ab. In den Bildern der Sonde fehlen sie. Deckende werden innerhalb eines Schwarms nicht sortiert, und ein Schwarm steht als Ganzes in der Tiefe seines Ursprungs. Licht gilt je Teilchen, ohne Schatten. Teilchen werfen keinen Schatten. Die Wirbel sind eine Näherung: Sie verschieben die Bahn, die Teilchen strömen nicht wirklich mit.
 
 ## G6 Bild ohne Fluchtpunkt
 

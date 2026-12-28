@@ -6,7 +6,7 @@
 // Neyret and Holzschuch, "Real-time Realistic Ocean Lighting using Seamless Transitions from Geometry to BRDF", 2010).
 #define SCENE3D_FRAGMENT
 #define SCENE3D_SUN_SHADOW
-#define SCENE3D_LAMPS // the sun's mask
+#define SCENE3D_RICH // the sun's mask
 #define SCENE3D_SUN_MAP t4
 #define SCENE3D_CUBE_MAP t5
 #define SCENE3D_INFOS t6

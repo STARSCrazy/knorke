@@ -39,6 +39,7 @@ use std::hash::{Hash, Hasher};
 mod after;
 mod air;
 mod ambient;
+mod bend;
 mod bounce;
 mod clouds;
 mod cover;
@@ -53,6 +54,7 @@ mod mist;
 mod motion;
 #[cfg(feature = "virtual-geometry")]
 mod occlusion;
+mod picture;
 mod probe;
 mod relight;
 mod sea;
@@ -86,7 +88,7 @@ use knorke_scene3d::blend::{BLEND_ADD, BLEND_ALPHA};
 use knorke_scene3d::grid::GridMap;
 use knorke_scene3d::light::{ConeShape, MAX_LIGHTS, SunBox, sun_box};
 use knorke_scene3d::look::Look;
-use knorke_scene3d::mesh::Mesh;
+use knorke_scene3d::mesh::{Mesh, MeshDraw};
 use knorke_scene3d::palette::Palette;
 use knorke_scene3d::particles::{
     Emitted, PARTICLE_ADDITIVE, PARTICLE_BUDGET, Particle, particle_rect,
@@ -135,7 +137,8 @@ pub const RENDER3D_INVALID_TARGET: DiagnosticCode =
 /// `record` without a successful `prepare`, or a resource of the frame is gone.
 pub const RENDER3D_NOT_PREPARED: DiagnosticCode =
     DiagnosticCode::new("knorke.render3d.frame.not_prepared");
-/// `take_probe` got a picture size that is no power of two or too large.
+/// `take_probe` got a picture size that is no power of two or too large, `take_light` more places
+/// or `take_room` another room than there is room for.
 pub const RENDER3D_PROBE_SIZE: DiagnosticCode = DiagnosticCode::new("knorke.render3d.probe.size");
 /// A grid's quad cache is older than its map: `Scene3d::prepare` was not called after a change.
 pub const RENDER3D_STALE_GRID: DiagnosticCode = DiagnosticCode::new("knorke.render3d.grid.stale");
@@ -224,11 +227,13 @@ const SMOOTH_LAY: ProgramIndex = 81;
 const FOGS: ProgramIndex = 82;
 /// `MIST_LAY` for clouds.
 const CLOUD_LAY: ProgramIndex = 83;
+/// Glass that bends what is behind it, `+ 1` with back faces culled; it knows all that [`RICH`] does.
+const BEND: ProgramIndex = 84;
 /// Programs in all.
-const COUNT: usize = 84;
-/// `program + LAMPS`: a program again that also knows panels, masks and the lamps beyond the first 16
-/// ([`with_lamps`]); only frames with one of them pay for that.
-const LAMPS: ProgramIndex = COUNT;
+const COUNT: usize = 86;
+/// `program + RICH`: a program again that also knows what is rare ([`rich`]): panels, masks, the lamps beyond the first
+/// 16, textures with extras (`pool.rs`) and rooms. Only frames with one of them pay for that.
+const RICH: ProgramIndex = COUNT;
 
 /// `SMOOTH_CULL` and `SMOOTH` for a texture that mixes others, and `+ LAYERED_NORMALS` with the outlines' second target.
 const LAYERED: ProgramIndex = 67;
@@ -240,6 +245,10 @@ const RELIGHT: ProgramIndex = 72;
 const RELIGHT_FOG: ProgramIndex = 73;
 /// The light surfaces send on to others.
 const BOUNCE: ProgramIndex = 74;
+
+const fn bends(p: ProgramIndex) -> bool {
+    p == BEND || p == BEND + 1
+}
 
 /// Format of the second target of the opaque programs with outlines or less light: face normal and view depth
 /// in full floats, as the CPU's G-buffer compares them.
@@ -408,17 +417,17 @@ const NORMAL_TARGET: Option<SecondTarget> = Some(SecondTarget {
 const LOOK_PROGRAM: ProgramDesc =
     ProgramDesc::new("scene3d_backdrop.vert", "scene3d_look.frag", Blend::Opaque);
 
-/// The fragment shader for [`LAMPS`] in place of `fragment`, if that is lit.
-const fn with_lamps(fragment: &str) -> Option<&'static str> {
+/// The fragment shader for [`RICH`] in place of `fragment`, if that is lit.
+const fn rich(fragment: &str) -> Option<&'static str> {
     match fragment.as_bytes() {
-        b"scene3d_surface.frag" => Some("scene3d_surface_lamps.frag"),
-        b"scene3d_smooth.frag" => Some("scene3d_smooth_lamps.frag"),
-        b"scene3d_blend.frag" => Some("scene3d_blend_lamps.frag"),
-        b"scene3d_mist.frag" => Some("scene3d_mist_lamps.frag"),
-        b"scene3d_fogs.frag" => Some("scene3d_fogs_lamps.frag"),
-        b"scene3d_crowd.frag" => Some("scene3d_crowd_lamps.frag"),
-        b"scene3d_crowd_smooth.frag" => Some("scene3d_crowd_smooth_lamps.frag"),
-        b"scene3d_layers.frag" => Some("scene3d_layers_lamps.frag"),
+        b"scene3d_surface.frag" => Some("scene3d_surface_rich.frag"),
+        b"scene3d_smooth.frag" => Some("scene3d_smooth_rich.frag"),
+        b"scene3d_blend.frag" => Some("scene3d_blend_rich.frag"),
+        b"scene3d_mist.frag" => Some("scene3d_mist_rich.frag"),
+        b"scene3d_fogs.frag" => Some("scene3d_fogs_rich.frag"),
+        b"scene3d_crowd.frag" => Some("scene3d_crowd_rich.frag"),
+        b"scene3d_crowd_smooth.frag" => Some("scene3d_crowd_smooth_rich.frag"),
+        b"scene3d_layers.frag" => Some("scene3d_layers_rich.frag"),
         _ => None,
     }
 }
@@ -426,7 +435,7 @@ const fn with_lamps(fragment: &str) -> Option<&'static str> {
 /// The scene programs, the opaque ones again with a second target, the look pass
 /// and the passes of ambient occlusion, mist, lens, mirror, stains, sea and sky, those over the
 /// finished picture, the crowds, swarms and ribbons, the mixed textures, less light, air, clouds
-/// and fog; then all of them once more for [`LAMPS`].
+/// and fog; then all of them once more for [`RICH`].
 const PROGRAMS: [ProgramDesc; 2 * COUNT] = {
     let mut all = [LOOK_PROGRAM; 2 * COUNT];
     let mut i = 0;
@@ -504,6 +513,15 @@ const PROGRAMS: [ProgramDesc; 2 * COUNT] = {
     all[FLARE_SPREAD] = ProgramDesc::new(full, "scene3d_flare_spread.frag", Blend::Opaque);
     all[FLARE_GLASS] = ProgramDesc::new(full, "scene3d_flare_glass.frag", Blend::Opaque);
     all[MOTION] = ProgramDesc::new(full, "scene3d_motion.frag", Blend::Opaque);
+    let mut cull = 0;
+    while cull < 2 {
+        // only its nearest face, which shows what is behind the whole of it
+        all[BEND + cull] = ProgramDesc {
+            depth: DEPTH,
+            ..blended("scene3d_smooth.vert", "scene3d_bend.frag", cull == 1, false)
+        };
+        cull += 1;
+    }
     let mut i = 0;
     while i < 2 * CROWD_NORMALS {
         let (vertex, fragment) = if i & 2 == 0 {
@@ -539,10 +557,10 @@ const PROGRAMS: [ProgramDesc; 2 * COUNT] = {
         i += 1;
     }
     let mut i = 0;
-    while i < LAMPS {
-        all[LAMPS + i] = all[i];
-        if let Some(fragment) = with_lamps(all[i].fragment) {
-            all[LAMPS + i].fragment = fragment;
+    while i < RICH {
+        all[RICH + i] = all[i];
+        if let Some(fragment) = rich(all[i].fragment) {
+            all[RICH + i].fragment = fragment;
         }
         i += 1;
     }
@@ -978,6 +996,8 @@ enum GlassKind {
         cull: bool,
         alpha: f32,
         add: bool,
+        /// [`MeshDraw::bend`], 0 = not.
+        bend: f32,
     },
     /// Alpha and mode inside.
     Particle(GpuParticle),
@@ -1070,7 +1090,7 @@ enum Draw {
         /// Vertex uniform: `GridParams` for quads, the first four of `Draw::Mesh` for meshes, the first
         /// particle (bits) for particles; the rest unused.
         params: GridParams,
-        /// Fragment uniform of `scene3d_blend.frag`: draw alpha, 1 = additive.
+        /// Fragment uniform of `scene3d_blend.frag`: draw alpha, 1 = additive, how much it bends.
         blend: [f32; 4],
     },
     /// A swarm or a ribbon among the transparent draws, and whether it adds.
@@ -1285,8 +1305,8 @@ pub struct Renderer3d<'d> {
     many: ManyLights,
     many_rows: Option<Buffer<'d>>,
     many_pending: bool,
-    /// [`LAMPS`] if the frame's light needs those programs, else 0.
-    lamps: ProgramIndex,
+    /// [`RICH`] if the frame needs those programs, else 0.
+    rich: ProgramIndex,
     grids: HandleMap<SceneGrid, GpuGrid<'d>>,
     meshes: HandleMap<Mesh, GpuMesh<'d>>,
     crowds: HandleMap<Crowd, GpuCrowd<'d>>,
@@ -1457,6 +1477,11 @@ pub struct Renderer3d<'d> {
     meter_fresh: bool,
     /// What the next frame mirrors, while the reflections are on.
     mirror: Option<mirror::Mirror<'d>>,
+    pictures: picture::Pictures<'d>,
+    /// The picture that bending glass reads, while there is any.
+    behind: Option<Texture<'d>>,
+    /// Whether something in the frame bends what is behind it.
+    bends: bool,
     /// From the first stain on.
     stains: Option<stains::Stains<'d>>,
     /// From the first swarm or ribbon on.
@@ -1495,7 +1520,7 @@ impl<'d> Renderer3d<'d> {
             many: ManyLights::default(),
             many_rows: None,
             many_pending: false,
-            lamps: 0,
+            rich: 0,
             grids: HandleMap::new(),
             meshes: HandleMap::new(),
             crowds: HandleMap::new(),
@@ -1610,6 +1635,9 @@ impl<'d> Renderer3d<'d> {
             flare: [[0.0; 4]; 2],
             flare_maps: [None, None],
             mirror: None,
+            pictures: picture::Pictures::default(),
+            behind: None,
+            bends: false,
             stains: None,
             flights: None,
             metered: None,
@@ -1695,6 +1723,7 @@ impl<'d> Renderer3d<'d> {
         }
         let o = &frame.options;
         self.view = view_uniform(&frame.view, w, h);
+        self.prepare_bend(frame, w, h)?;
         self.plan_relight(frame)?;
         self.prepare_look(frame, (w, h), format)?;
         self.prepare_after(frame, w, h)?;
@@ -1709,8 +1738,15 @@ impl<'d> Renderer3d<'d> {
                 || o.over_water()
                 || !self.after.is_empty()
                 || !frame.scene.stains.is_empty()
-                || Self::flies(frame),
+                || self.flies(frame),
         )?;
+        if self.pool.refresh(&frame.scene.textures) {
+            self.texels
+                .write(bytemuck::cast_slice(self.pool.texels()))?;
+            self.infos.write(bytemuck::cast_slice(self.pool.infos()))?;
+            self.pool_pending = true;
+            self.pictures.retain(&self.pool);
+        }
         for p in 0..LOOK {
             if p >= NORMALS && !self.surfaces {
                 break;
@@ -1759,6 +1795,9 @@ impl<'d> Renderer3d<'d> {
             if let Some((places, share)) = maps.lit(frame.time) {
                 light.set_places(places, probe::entries(size), share);
             }
+            for (room, at, first) in maps.rooms() {
+                light.add_room(room, at, first);
+            }
         }
         self.prepare_mirror(o, &mut light, w, h)?;
         self.light = light.uniform;
@@ -1805,12 +1844,6 @@ impl<'d> Renderer3d<'d> {
             (o.shadow_stipple && alpha > 0.0).then_some(if alpha < 1.0 { alpha } else { 1.0 })
         };
         let mut heights = NO_HEIGHTS;
-        if self.pool.refresh(&scene.textures) {
-            self.texels
-                .write(bytemuck::cast_slice(self.pool.texels()))?;
-            self.infos.write(bytemuck::cast_slice(self.pool.infos()))?;
-            self.pool_pending = true;
-        }
         light.set_surfaces(self.pool.surfaces());
         light.set_masks(&scene.lights, &scene.textures, frame.time);
         if o.many_lights
@@ -1828,17 +1861,19 @@ impl<'d> Renderer3d<'d> {
             buffer.write(bytemuck::cast_slice(&self.many.rows))?;
             self.many_pending = true;
         }
-        self.lamps = if light.needs_lamps() { LAMPS } else { 0 };
-        if self.lamps > 0 {
+        let rooms = (self.probe.as_ref()).is_some_and(|maps| maps.rooms().next().is_some());
+        let rare = light.needs_lamps() || self.pool.has_extras() || rooms;
+        self.rich = if rare { RICH } else { 0 };
+        if self.rich > 0 {
             let last = if self.surfaces { LOOK } else { NORMALS };
             for (p, program) in PROGRAMS[..last].iter().enumerate() {
-                if with_lamps(program.fragment).is_some() {
+                if rich(program.fragment).is_some() {
                     self.pipelines
-                        .get(&mut self.shaders, LAMPS + p, self.scene_format)?;
+                        .get(&mut self.shaders, RICH + p, self.scene_format)?;
                 }
             }
             if self.mist.is_some() {
-                let walk = LAMPS + self.mist_programs().0;
+                let walk = RICH + self.mist_programs().0;
                 self.pipelines
                     .get(&mut self.shaders, walk, PICTURE_FORMAT)?;
             }
@@ -2132,7 +2167,7 @@ impl<'d> Renderer3d<'d> {
                             let layered = smooth && scene.textures.layers()[tex as usize].is_some();
                             if layered {
                                 let second = if self.surfaces { LAYERED_NORMALS } else { 0 };
-                                let program = LAYERED + usize::from(!d.cull) + second + self.lamps;
+                                let program = LAYERED + usize::from(!d.cull) + second + self.rich;
                                 self.pipelines.get(
                                     &mut self.shaders,
                                     program,
@@ -2260,6 +2295,7 @@ impl<'d> Renderer3d<'d> {
                         cull: d.cull,
                         alpha: d.alpha,
                         add,
+                        bend: self.bend_of(&d),
                     };
                     push_glass(&mut self.glass, frame.view.to_view(centre).z, what);
                 }
@@ -2690,12 +2726,17 @@ impl<'d> Renderer3d<'d> {
                     cull,
                     alpha,
                     add,
+                    bend,
                 } => self.draws.push(Draw::Blend {
-                    program: BLEND_MESH + 2 * cull as usize + add as usize,
+                    program: if bend > 0.0 {
+                        BEND + cull as usize
+                    } else {
+                        BLEND_MESH + 2 * cull as usize + add as usize
+                    },
                     source: Source::Mesh(mesh),
                     vertices,
                     params: [du, dv, light, tex, 0.0, 0.0, 0.0, 0.0],
-                    blend: [alpha, mode(add), 0.0, 0.0],
+                    blend: [alpha, mode(add), bend, 0.0],
                 }),
                 GlassKind::Flight(f, add) => self.draws.push(Draw::Flight(f, add)),
                 GlassKind::Particle(p) => {
@@ -3245,8 +3286,11 @@ impl<'d> Renderer3d<'d> {
             if self.pool_pending {
                 self.texels.upload(&mut copy)?;
                 self.infos.upload(&mut copy)?;
-                self.pool_pending = false;
             }
+            let texels = self.texels.buffer()?;
+            self.pictures
+                .copy(&mut copy, &self.pool, texels, self.pool_pending)?;
+            self.pool_pending = false;
             if self.srgb_pending {
                 self.srgb.upload(&mut copy)?;
                 self.srgb_pending = false;
@@ -3377,6 +3421,10 @@ impl<'d> Renderer3d<'d> {
             shadow_map[1],
             mirror.unwrap_or(shadow_map[0]),
         ];
+        let bend_maps = match &self.behind {
+            Some(behind) => [shadow_map[0], shadow_map[1], behind.texture_ref()],
+            None => opaque_maps,
+        };
         // with the look pass the scene draws into the picture, the opaque surfaces with outlines
         // into a second target; the transparent draws then get a pass without it. Ambient
         // occlusion and mist lie over the opaque picture, so the transparent draws wait for it too.
@@ -3397,7 +3445,8 @@ impl<'d> Renderer3d<'d> {
             || self.sea.is_some()
             || self.mirror.is_some()
             || self.stained().is_some()
-            || self.flown().is_some();
+            || self.flown().is_some()
+            || self.bends;
         let split = if self.surfaces || after {
             let blend = |d: &Draw| matches!(d, Draw::Blend { .. } | Draw::Flight(..));
             self.draws
@@ -3420,7 +3469,7 @@ impl<'d> Renderer3d<'d> {
             probe.unwrap_or(srgb),
             many.unwrap_or(srgb),
         ];
-        let lit = &all[..if self.lamps > 0 { 5 } else { 4 }];
+        let lit = &all[..if self.rich > 0 { 5 } else { 4 }];
         let fragment = &all[..3];
         let materials = self.materials.buffer()?;
         let light: &[u8] = bytemuck::cast_slice(&self.light[..]);
@@ -3462,6 +3511,7 @@ impl<'d> Renderer3d<'d> {
             {
                 let grid_buffers;
                 let one;
+                let smooth;
                 let (storage, uniform): (&[BufferRef<'_>], &[u8]) = match source {
                     Source::Quads => {
                         grid_buffers = [self.sprites.buffer()?, materials];
@@ -3473,7 +3523,15 @@ impl<'d> Renderer3d<'d> {
                             .get(mesh)
                             .ok_or_else(|| not_prepared("a mesh"))?;
                         one = [m.buffer.buffer()?];
-                        (&one, bytemuck::cast_slice(&params[..4]))
+                        if bends(program) {
+                            // `Draw::Mesh`'s, dry and without a face
+                            let mut all = [0.0f32; 20];
+                            all[..4].copy_from_slice(&params[..4]);
+                            smooth = all;
+                            (&one, bytemuck::cast_slice(&smooth))
+                        } else {
+                            (&one, bytemuck::cast_slice(&params[..4]))
+                        }
                     }
                     Source::Particles => {
                         one = [self.particles.buffer()?];
@@ -3490,7 +3548,8 @@ impl<'d> Renderer3d<'d> {
                 );
                 let (program, blend, textures, buffers): Fragment<'_> = match source {
                     Source::Particles => (program, &surface[2..], &[], fragment),
-                    _ => (program + self.lamps, &surface, &shadow_map, lit),
+                    _ if bends(program) => (program, &surface, &bend_maps, &all),
+                    _ => (program + self.rich, &surface, &shadow_map, lit),
                 };
                 pass.bind_program(
                     pipeline(program)?,
@@ -3552,7 +3611,7 @@ impl<'d> Renderer3d<'d> {
                         },
                         fragment: StageBindings {
                             storage_textures: &opaque_maps,
-                            storage_buffers: &lit,
+                            storage_buffers: lit,
                             uniforms: &[bytemuck::bytes_of(&self.lod), light, look],
                             ..Default::default()
                         },
@@ -3639,7 +3698,7 @@ impl<'d> Renderer3d<'d> {
             };
             let bind = |pass: &mut RenderPass<'_>, view: &[u8]| {
                 pass.bind_program(
-                    pipeline(program + second + self.lamps)?,
+                    pipeline(program + second + self.rich)?,
                     &Bindings {
                         vertex: StageBindings {
                             storage_buffers: storage,
@@ -3841,7 +3900,17 @@ impl<'d> Renderer3d<'d> {
         if let Some(flights) = self.flown() {
             self.record_depth_copy(cmd, flights)?;
         }
-        if split < self.draws.len() {
+        // the copy for what bends holds what is drawn before it
+        let bent = |d: &Draw| matches!(d, Draw::Blend { program, .. } if bends(*program));
+        let bend = self.draws[split..].iter().position(bent);
+        let bend = bend.map_or(self.draws.len(), |k| split + k);
+        for draws in [split..bend, bend..self.draws.len()] {
+            if draws.is_empty() {
+                continue;
+            }
+            if draws.start == bend {
+                self.record_behind(cmd, picture)?;
+            }
             let mut pass = cmd.render_pass_with_depth(
                 &[ColorTarget::new(picture, Load::Load)],
                 DepthTarget {
@@ -3850,7 +3919,7 @@ impl<'d> Renderer3d<'d> {
                     store: !self.after.is_empty(),
                 },
             )?;
-            for d in &self.draws[split..] {
+            for d in &self.draws[draws] {
                 draw(&mut pass, d)?;
             }
         }

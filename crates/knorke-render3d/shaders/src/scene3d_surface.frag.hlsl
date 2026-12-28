@@ -13,6 +13,7 @@
 #define SCENE3D_LOOK b2
 #include "scene3d_look.hlsli"
 #include "scene3d_light.hlsli"
+#include "scene3d_relief.hlsli"
 #ifdef SCENE3D_LAYERS
 #include "scene3d_layers.hlsli"
 #endif
@@ -73,13 +74,13 @@ OpaqueOut main(SurfaceOut i)
     uint4 base_info = info;
     float foot = Footprint(info, i.uv, i.position, i.near);
 #ifdef SCENE3D_SMOOTH
-    // from the eye to the pixel, and how it and v change to the next one: which way the strands of hair run
-    float3 at = (LightForward.xyz + LightRight.xyz * ((i.position.x - LightProj.x) / LightProj.z)
-                 + LightUp.xyz * ((LightProj.y - i.position.y) / LightProj.z)) * (LightProj.w / i.position.z);
-    float3 ax = ddx_fine(at);
-    float3 ay = ddy_fine(at);
-    float2 ux = ddx_fine(i.uv);
-    float2 uy = ddy_fine(i.uv);
+    // also which way the strands of hair run
+    Grain grain = GrainAt(i.position, i.uv);
+    float3 at = grain.at;
+    float3 ax = grain.ax;
+    float3 ay = grain.ay;
+    float2 ux = grain.ux;
+    float2 uy = grain.uy;
     float2 folds = float2(ddx_fine(i.under.x), ddy_fine(i.under.x));
     Strand = (ay * ux.x - ax * uy.x) * (ux.x * uy.y - uy.x * ux.y < 0.0 ? -1.0 : 1.0);
     Round = i.normal.xyz;
@@ -97,6 +98,11 @@ OpaqueOut main(SurfaceOut i)
             i.uv -= d * (0.32 * i.axis.y * centre);
         }
     }
+#else
+    Grain grain = (Grain)0;
+    if (Counts.w != 0u) {
+        grain = GrainAt(i.position, i.uv);
+    }
 #endif
     info = SurfaceLevel(info, i.uv, i.position, i.near, i.face, repeat, Lod);
     if (i.face.w < 0.0) {
@@ -105,8 +111,29 @@ OpaqueOut main(SurfaceOut i)
         if (rank < i.face.z || rank >= -i.face.w) discard;
     }
     float4 normal = i.normal;
+#ifdef SCENE3D_SMOOTH
+    normal.w = 0.0; // how flushed a cheek is, no billboard
+#endif
     float3 base;
-    if (TextureSmooth(i.texture & kTexture)) {
+    bool mixed = TextureSmooth(i.texture & kTexture);
+    uint relief = normal.w != 0.0 ? 0u : ReliefOf(i.texture & kTexture);
+    uint4 extras = ExtrasOf(i.texture & kTexture);
+    Reading reading = { i.uv, foot, whole, mixed, repeat, i.position, Lod };
+    if (relief != 0u && asfloat(extras.z) > 0.0) {
+#ifdef SCENE3D_SMOOTH
+        float3 front = back ? -normal.xyz : normal.xyz;
+#else
+        float3 front = normal.xyz;
+#endif
+        reading = Sunk(asfloat(extras.z), relief, front, grain, reading);
+        i.uv = reading.uv;
+        repeat = reading.repeat;
+    }
+#ifdef SCENE3D_LAYERS
+    Ground ground = (Ground)0;
+    ground.relief.z = 1.0;
+#endif
+    if (mixed) {
 #ifdef SCENE3D_LAYERS
         // the shares do not go around the rim
         repeat = false;
@@ -126,35 +153,12 @@ OpaqueOut main(SurfaceOut i)
             discard;
         }
         base = c.rgb;
-#ifdef SCENE3D_SMOOTH
 #ifdef SCENE3D_LAYERS
-        {
-            float3 shares = SmoothBytes(base_info, i.uv, false, 0.0).rgb;
-            Ground ground = GroundAt(Finish - kLayered, shares, i.uv, foot - log2(float(whole)), Lod);
-            base = ground.base;
-            Layered = ground.surface;
-            float3 n = ground.relief;
-#else
-        uint relief = ReliefOf(i.texture & kTexture);
-        if (relief != 0u) {
-            uint4 map = TextureInfo(relief & 0xffffu);
-            float often = float(relief >> 16);
-            float l = foot + log2(often * float(map.y) / float(whole)) + Lod.y;
-            float3 n = SmoothBytes(map, i.uv * often, true, Lod.x != 0.0 ? l : 0.0).rgb * 2.0 - 1.0;
-#endif
-            // along u and against v in the world, square to the normal; seen from behind the relief is pressed in
-            float turn = ux.x * uy.y - uy.x * ux.y < 0.0 ? -1.0 : 1.0;
-            float3 along = (ax * uy.y - ay * ux.y) * turn;
-            float side = back ? -1.0 : 1.0;
-            float3 t = Normalized(along - normal.xyz * Dot3(along, normal.xyz)) * side;
-            float3 b = Normalized(Strand - normal.xyz * Dot3(Strand, normal.xyz)) * -side;
-            normal.xyz = Normalized(t * n.x + b * n.y + normal.xyz * n.z);
-            Shine = normal.xyz;
-            if (Finish == kSkin) {
-                // light spreads inside the skin and washes the pores out; only the gloss shows them all
-                normal.xyz = Normalized(lerp(normal.xyz, Round, 0.5));
-            }
-        }
+        float3 shares = SmoothBytes(base_info, i.uv, false, 0.0).rgb;
+        ground = GroundAt(Finish - kLayered, shares, i.uv, foot - log2(float(whole)), Lod);
+        base = ground.base;
+        Layered = ground.surface;
+        Finish = 0u;
 #endif
     } else {
         uint texel = Sample(info, i.uv, repeat);
@@ -163,11 +167,29 @@ OpaqueOut main(SurfaceOut i)
         }
         base = Decoded(texel);
     }
+    float3 shines = GlowAt(extras, base, reading);
+#ifdef SCENE3D_LAYERS
+    {
+        float3 n = ground.relief;
+#else
+    if (relief != 0u) {
+        float3 n = ReliefAt(relief, reading);
+#endif
+#ifdef SCENE3D_SMOOTH
+        normal.xyz = Leaned(normal.xyz, n, grain, back ? -1.0 : 1.0);
+        Shine = normal.xyz;
+        if (Finish == kSkin) {
+            // light spreads inside the skin and washes the pores out; only the gloss shows them all
+            normal.xyz = Normalized(lerp(normal.xyz, Round, 0.5));
+        }
+#else
+        normal.xyz = LeanedFace(normal.xyz, n, grain);
+#endif
+    }
 #ifdef SCENE3D_SMOOTH
     if (Finish == kSkin) {
         base *= lerp(float3(1.0, 1.0, 1.0), float3(1.24, 0.71, 0.75), saturate(i.normal.w));
     }
-    normal.w = 0.0;
     if (any(i.strand.xyz != 0.0)) {
         Strand = i.strand.xyz;
     }
@@ -232,15 +254,20 @@ OpaqueOut main(SurfaceOut i)
     }
     if (LookOn.w == kInspectLight) {
         base = 1.0;
+        shines = 0.0;
     }
-    OpaqueOut o = Opaque(SurfaceColor(base, i.position, normal, i.axis, i.light, i.texture), i.normal.xyz, i.position);
+    float3 lit = SurfaceColor(base, i.position, normal, i.axis, i.light, i.texture);
+    OpaqueOut o = Opaque(lit + shines, i.normal.xyz, i.position);
+    bool bright = Strength(shines) > Strength(lit);
 #ifdef SCENE3D_SMOOTH
-    if (Finish == kGlow && Band > 0.0) {
-        o = Shining(o);
+    bright = bright || (Finish == kGlow && Band > 0.0);
+#endif
+    if (bright) {
+        return Shining(o);
     }
-#else
+#ifndef SCENE3D_SMOOTH
     if (normal.w != 0.0) {
-        o = Board(o);
+        return Board(o);
     }
 #endif
     return o;

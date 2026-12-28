@@ -14,6 +14,7 @@
 #include "storage.hlsli"
 
 #define MAX_LIGHTS 16
+#define MAX_ROOMS 8
 
 // A vertex program that needs the table alone, with Falloff and ConeFactor, says so with its place, SCENE3D_LIGHT_ONLY.
 #ifdef SCENE3D_LIGHT_ONLY
@@ -22,12 +23,13 @@
 #define SCENE3D_LIGHT_SLOT b1, space3
 #endif
 
-// Panels, masks before the lights and the lamps beyond the first 16 are in programs of their own (LAMPS of
-// renderer.rs), because code for them slows a program down even where nothing uses it.
-#ifdef SCENE3D_LAMPS
-static const bool kLamps = true;
+// Panels, masks before the lights, the lamps beyond the first 16, what textures bring as extras (pool.rs) and rooms
+// with pictures of their own are in programs of their own (RICH of renderer.rs), because code for them slows a program
+// down even where nothing uses it.
+#ifdef SCENE3D_RICH
+static const bool kRich = true;
 #else
-static const bool kLamps = false;
+static const bool kRich = false;
 #endif
 
 // `LightUniform` of knorke-render3d (light.rs).
@@ -65,8 +67,10 @@ cbuffer Light : register(SCENE3D_LIGHT_SLOT)
     float4 MirrorForward; // xyz
     float4 MirrorProj;    // cx, cy, focal, near
     float4 PlaceMin;      // the places the probe's light was taken at (Places of light.rs): the first; w: its entry
-    float4 PlaceStep;     // 1 / distance of two neighbours
+    float4 PlaceStep;     // 1 / distance of two neighbours; w: how many of the Rooms there are
     float4 PlaceCount;    // how many each way; w: how much they count beside the one place
+    float4 Rooms[3 * MAX_ROOMS]; // per room with pictures of its own (Room of light.rs): where they were taken, their
+                                 // first entry in the probe's table; lower corner, 1 / soft width; upper corner
     float4 SunMaskU;      // the sun's mask (SunLight): u of its texture is the sum of x, y and z times these and w
     float4 SunMaskV;      // v
     float4 Extras[MAX_LIGHTS]; // per light its mask and light channels (MaskOf, Lit), how much wider its shadow map is
@@ -99,9 +103,9 @@ Lamp LampAt(uint k)
 }
 
 #ifndef SCENE3D_LIGHT_ONLY
-#ifdef SCENE3D_LAMPS
+#ifdef SCENE3D_RICH
 #ifndef SCENE3D_MANY
-#ifdef SCENE3D_MIRROR
+#if defined(SCENE3D_MIRROR) || defined(SCENE3D_BEHIND)
 #define SCENE3D_MANY t7
 #else
 #define SCENE3D_MANY t6
@@ -155,9 +159,10 @@ struct ProbeTexel
 {
     uint t; // 10 bits per channel of the square root of the linear colour, r lowest
 };
-#ifdef SCENE3D_MIRROR
+#if defined(SCENE3D_MIRROR) || defined(SCENE3D_BEHIND)
 STORAGE_BUFFER(ProbeTexel, Probe, t6, space2);
-// The last frame's opaque picture and its view depth, 0 = nothing (scene3d_mirror.frag.hlsl).
+// The last frame's opaque picture and its view depth, 0 = nothing (scene3d_mirror.frag.hlsl); with SCENE3D_BEHIND this
+// frame's, in full size.
 Texture2D<float4> Mirrored : register(t2, space2);
 #else
 #ifndef SCENE3D_PROBE
@@ -172,6 +177,12 @@ float Dot3(float3 a, float3 b)
 {
     precise float d = a.x * b.x + a.y * b.y + a.z * b.z;
     return d;
+}
+
+// How strong a light is: by its brightest channel, as the light levels count.
+float Strength(float3 light)
+{
+    return max(light.r, max(light.g, light.b));
 }
 
 // Vec3::cross.
@@ -518,7 +529,7 @@ float Falloff(float d, float r)
 
 bool IsPanel(Lamp lamp)
 {
-    return kLamps && lamp.wide.w != 0.0;
+    return kRich && lamp.wide.w != 0.0;
 }
 
 // Falloff of the lamp's light at a distance d. A panel's thins out by itself (PanelShare); its radius only ends it.
@@ -577,7 +588,7 @@ uint LampsAt(float4 position)
     float3 pos = LightEye.xyz
         + (LightForward.xyz + LightRight.xyz * s.x + LightUp.xyz * s.y) * (LightProj.w / position.z);
     uint2 run = 0u;
-#ifdef SCENE3D_LAMPS
+#ifdef SCENE3D_RICH
     if (ManyRows.z != 0u) {
         run = ManyRun(position.xy, LightProj.w / position.z);
     }
@@ -585,7 +596,7 @@ uint LampsAt(float4 position)
     uint n = 0u;
     for (uint k = 0u; k < Counts.x + run.y; k++) {
         Lamp lamp;
-#ifdef SCENE3D_LAMPS
+#ifdef SCENE3D_RICH
         if (k >= Counts.x) {
             lamp = ManyLamp(run.x + k - Counts.x);
         } else
@@ -605,7 +616,7 @@ uint LampsAt(float4 position)
 // The texture id + 1 of a light's mask, 0 = none; `bits` also holds the light channels that it does not light.
 uint MaskOf(float bits)
 {
-    return kLamps ? asuint(bits) & kTexture : 0u;
+    return kRich ? asuint(bits) & kTexture : 0u;
 }
 
 // Whether a draw is lit by the light with `bits`: they share a light channel. `texture` as the draw passed it on.
@@ -737,6 +748,33 @@ float2 SurfaceOf(uint id)
     return asfloat(STORAGE_LOAD(TexInfo, Infos, Counts.w + id).info.xy);
 }
 
+// The normal map of texture `id` (pool.rs): its id, how often it repeats in the upper half; 0 = none.
+uint ReliefOf(uint id)
+{
+    return Counts.w == 0u ? 0u : STORAGE_LOAD(TexInfo, Infos, Counts.w + id).info.w;
+}
+
+// The extras of texture `id` (pool.rs): the map of its glow + 1 (0 = itself), the strength of that, the depth of its
+// relief, how much varnish lies on it; 0 = none.
+uint4 ExtrasOf(uint id)
+{
+    if (!kRich) {
+        return 0u;
+    }
+    uint z = Counts.w == 0u ? 0u : STORAGE_LOAD(TexInfo, Infos, Counts.w + id).info.z;
+    return (z >> 31) != 0u ? STORAGE_LOAD(TexInfo, Infos, (z & 0x7fffffffu) >> 4).info : 0u;
+}
+
+// The share of the sun that the relief of the surface itself lets through; the program sets it before SurfaceColor.
+static float SunIn = 1.0;
+
+#ifndef SCENE3D_SMOOTH
+// Whether a normal map leans the normal of a flat face, and that face's own, towards the eye; the program sets both
+// before SurfaceColor. Shadows fall on the face: its relief is not in the maps.
+static bool Leans = false;
+static float3 Facet = float3(0.0, 1.0, 0.0);
+#endif
+
 #ifdef SCENE3D_SMOOTH
 // `Finish` of knorke-scene3d. The program sets both before SurfaceColor; Strand is the direction in the world in
 // which the texture's v grows (any length).
@@ -763,13 +801,8 @@ static float3 Strand = float3(0.0, 1.0, 0.0);
 
 uint FinishOf(uint id)
 {
-    return Counts.w == 0u ? 0u : STORAGE_LOAD(TexInfo, Infos, Counts.w + id).info.z;
-}
-
-// The normal map of texture `id` (pool.rs): its id, how often it repeats in the upper half; 0 = none.
-uint ReliefOf(uint id)
-{
-    return Counts.w == 0u ? 0u : STORAGE_LOAD(TexInfo, Infos, Counts.w + id).info.w;
+    uint z = Counts.w == 0u ? 0u : STORAGE_LOAD(TexInfo, Infos, Counts.w + id).info.z;
+    return (z >> 31) != 0u ? z & 15u : z;
 }
 
 // An eyeball: its texture shows the iris in the middle, kIris of its width in radius.
@@ -997,6 +1030,9 @@ float3 ProbeColor(uint k)
     return c * c;
 }
 
+// Where the pictures that ProbeLevel reads start in the table: the probe's own, or those of a room.
+static uint ProbeFirst = 0u;
+
 // The probe's picture along d on one level: the four texels around the spot, mixed. A texel beyond an edge of the
 // face is the neighbouring face's, so the pictures join without a seam; beyond a corner there is none (three faces
 // meet there) and the other three share its part.
@@ -1007,7 +1043,7 @@ float3 ProbeLevel(float3 d, uint level)
     int n = int(whole >> level);
     // the levels before this one hold 6 * (whole^2 + (whole/2)^2 + ...) texels; a level goes face after face, row
     // after row
-    uint first = 8u * (whole * whole - uint(n * n));
+    uint first = ProbeFirst + 8u * (whole * whole - uint(n * n));
     float2 t = ProbeSpot(d, face, float(n)) - 0.5;
     float2 f = floor(t);
     float2 w = t - f;
@@ -1066,13 +1102,45 @@ float3 ProbeSides(uint first, float3 n)
     return c * ProbeAt.w;
 }
 
+// How much a surface at `pos` facing n takes from room k: all inside, less and less beside it. From a little before the
+// surface, so that the far side of a wall takes nothing.
+float RoomShare(uint k, float3 pos, float3 n)
+{
+    float4 lo = Rooms[3u * k + 1u];
+    float3 p = pos + n / lo.w;
+    float3 beside = max(max(lo.xyz - p, p - Rooms[3u * k + 2u].xyz), 0.0);
+    return saturate(1.0 - length(beside) * lo.w);
+}
+
+uint RoomCount()
+{
+    return kRich ? uint(PlaceStep.w) : 0u;
+}
+
 // The same at `pos`: mixed from the eight places around it, where the light was taken at places.
 float3 ProbeAround(float3 pos, float3 n)
 {
     float3 one = 0.0;
     if (PlaceCount.w < 1.0) {
         uint whole = uint(ProbeMin.w);
-        one = ProbeSides(8u * whole * whole - 2u, n);
+        uint sides = 8u * whole * whole - 2u;
+        uint rooms = RoomCount();
+        if (rooms == 0u) {
+            one = ProbeSides(sides, n);
+        } else {
+            float total = 0.0;
+            float most = 0.0;
+            [loop] for (uint j = 0u; j <= rooms; j++) {
+                // the probe last, as ProbeMirrored
+                float share = j < rooms ? RoomShare(j, pos, n) : 1.0 - most;
+                if (share > 0.0) {
+                    one += share * ProbeSides(sides + (j < rooms ? uint(Rooms[3u * j].w) : 0u), n);
+                    total += share;
+                    most = max(most, share);
+                }
+            }
+            one /= total;
+        }
         if (PlaceCount.w <= 0.0) {
             return one;
         }
@@ -1094,14 +1162,12 @@ float3 ProbeAround(float3 pos, float3 n)
     return lerp(one, sum, PlaceCount.w);
 }
 
-// Where to look the probe up for a ray from `pos` along unit direction r: towards the point where the ray leaves
-// the probe's box, seen from where the probe was taken. So the mirror image of a wall on the box sits where the
-// wall is, wherever the mirror is. A surface on a wall of the box or beyond it mirrors as the nearest point of the
-// box. Without a box r itself: the scene is far away.
-float3 ProbeDir(float3 pos, float3 r)
+// Where to look up pictures taken at `at` in the box lo, hi for a ray from `pos` along unit direction r: towards the
+// point where the ray leaves the box, seen from where they were taken. So the mirror image of a wall on the box sits
+// where the wall is, wherever the mirror is. A surface on a wall of the box or beyond it mirrors as the nearest point
+// of the box. Without a box r itself: the scene is far away.
+float3 ProbeDir(float3 pos, float3 r, float3 at, float3 lo, float3 hi)
 {
-    float3 lo = ProbeMin.xyz;
-    float3 hi = ProbeMax.xyz;
     if (any(hi <= lo)) {
         return r;
     }
@@ -1111,7 +1177,37 @@ float3 ProbeDir(float3 pos, float3 r)
         abs(r.x) > 1e-6 ? (wall.x - from.x) / r.x : 3.0e38,
         abs(r.y) > 1e-6 ? (wall.y - from.y) / r.y : 3.0e38,
         abs(r.z) > 1e-6 ? (wall.z - from.z) / r.z : 3.0e38);
-    return from + r * min(t.x, min(t.y, t.z)) - ProbeAt.xyz;
+    return from + r * min(t.x, min(t.y, t.z)) - at;
+}
+
+// What a surface at `pos` with the normal m and roughness `rough` mirrors along r of the rooms and, as far as none is
+// near, of the probe. One loop over both: a second place that reads pictures makes the driver compile much longer.
+float3 ProbeMirrored(float3 pos, float3 m, float3 r, float rough)
+{
+    float3 mix = 0.0;
+    float total = 0.0;
+    float most = 0.0;
+    uint rooms = RoomCount();
+    [loop] for (uint k = 0u; k <= rooms; k++) {
+        float share = 1.0 - most;
+        float3 at = ProbeAt.xyz;
+        float3 lo = ProbeMin.xyz;
+        float3 hi = ProbeMax.xyz;
+        ProbeFirst = 0u;
+        if (k < rooms) {
+            share = RoomShare(k, pos, m);
+            most = max(most, share);
+            at = Rooms[3u * k].xyz;
+            lo = Rooms[3u * k + 1u].xyz;
+            hi = Rooms[3u * k + 2u].xyz;
+            ProbeFirst = uint(Rooms[3u * k].w);
+        }
+        if (share > 0.0) {
+            mix += share * ProbeAlong(ProbeDir(pos, r, at, lo, hi), rough);
+            total += share;
+        }
+    }
+    return mix / total;
 }
 
 #ifdef SCENE3D_MIRROR
@@ -1189,6 +1285,46 @@ float4 MirrorAlong(float3 pos, float3 d, float rough, float dither)
 }
 #endif
 
+// What a surface at pos with the normal m mirrors along the way to the eye, unit v with m.v = ndv.
+float3 MirroredLight(float4 position, float3 pos, float3 m, float3 v, float ndv, float rough)
+{
+    float3 r = m * (2.0 * ndv) - v;
+    float3 around = Ambient.rgb;
+    if (ProbeAt.w != 0.0) {
+        around = ProbeMirrored(pos, m, r, rough);
+    } else if (EnvZenith.w != 0.0) {
+        // a rough surface gathers light from all around the mirrored view direction
+        around = lerp(EnvAlong(r), EnvAround(r), rough);
+    }
+#ifdef SCENE3D_MIRROR
+#ifdef SCENE3D_SMOOTH
+    if (Finish == 0u)
+#endif
+    {
+        float4 seen = MirrorAlong(pos, r, rough, DitherAt(position));
+        around = lerp(around, seen.rgb, seen.a);
+    }
+#endif
+    return around;
+}
+
+// How much varnish lies on the surface (Surface::coat), as SurfaceColor sets it, and what SurfaceLight finds that it
+// mirrors, before the share, and takes from the light below. It lies over the relief, facing Film.
+static float Coat = 0.0;
+static float3 Varnish = float3(0.0, 0.0, 0.0);
+static float Veil = 0.0;
+static float3 Film = float3(0.0, 1.0, 0.0);
+static const float kFilm = 0.1; // its roughness
+
+// Light e from unit direction l in the varnish.
+void AddVarnish(float3 e, float3 v, float3 l)
+{
+    float g = Dot3(Film, l);
+    if (Coat > 0.0 && g > 0.0) {
+        Varnish += e * g * Specular(Film, v, l, g, float3(0.04, 0.04, 0.04), kFilm);
+    }
+}
+
 // The light from all around on a matte surface at pos with the normal n.
 float3 Around(float3 pos, float3 n)
 {
@@ -1196,6 +1332,18 @@ float3 Around(float3 pos, float3 n)
         return ProbeAround(pos, n);
     }
     return EnvZenith.w != 0.0 ? EnvAround(n) : Ambient.rgb;
+}
+
+// The way to where the highlight of a panel lies on a surface that faces m, and how much of its light is in it: spread
+// over the panel it is as much wider as the panel looks, and as much weaker, for a mirror shows the panel as bright as
+// it is. A lobe covers 4 pi a^2 n.v, less at a glance.
+float PanelGloss(Lamp lamp, float3 to, float share, float3 m, float3 v, float rough, out float3 way)
+{
+    float ndv = Dot3(m, v);
+    way = Normalized(PanelPoint(lamp, to, m * (2.0 * ndv) - v));
+    float a = rough * rough;
+    float lobe = a * a * max(ndv, 1e-2);
+    return share * lobe / (lobe + 0.25 * share);
 }
 
 // Adds light k of the frame, or one without a shadow, to the light `l` on a surface and to what it mirrors, `s`.
@@ -1227,11 +1375,27 @@ void AddLamp(Lamp lamp, uint k, float4 position, float3 pos, float3 n, float3 v,
     }
 #ifndef SCENE3D_SMOOTH
     else if (ndl <= 0.0) {
-        return;
+        if (Coat <= 0.0) {
+            return;
+        }
+        ndl = 0.0;
+    }
+#endif
+    float3 front = n;
+    float facing = ndl;
+#ifndef SCENE3D_SMOOTH
+    if (Leans) {
+        front = Facet;
+        facing = Dot3(Facet, to) / d;
     }
 #endif
     float shadow =
-        lamp.color.w == 0.0 ? 1.0 : PointShadow(k, position, pos, n, normal, axis, lamp.at.xyz, d, max(ndl, 0.0));
+        lamp.color.w == 0.0 ? 1.0 : PointShadow(k, position, pos, front, normal, axis, lamp.at.xyz, d, max(facing, 0.0));
+#ifndef SCENE3D_SMOOTH
+    if (Leans) {
+        shadow *= saturate(8.0 * facing);
+    }
+#endif
     if (panel) {
         float3 e = color * fall;
 #ifdef SCENE3D_SMOOTH
@@ -1244,13 +1408,8 @@ void AddLamp(Lamp lamp, uint k, float4 position, float3 pos, float3 n, float3 v,
         float3 m = n;
 #endif
         if (rough > 0.0) {
-            float ndv = Dot3(m, v);
-            float3 way = Normalized(PanelPoint(lamp, to, m * (2.0 * ndv) - v));
-            // Spread over the panel the highlight is as much wider as the panel looks, and as much weaker: a mirror
-            // shows the panel as bright as it is. A lobe covers 4 pi a^2 n.v, less at a glance.
-            float a = rough * rough;
-            float lobe = a * a * max(ndv, 1e-2);
-            e *= share * lobe / (lobe + 0.25 * share);
+            float3 way;
+            e *= PanelGloss(lamp, to, share, m, v, rough, way);
 #ifdef SCENE3D_SMOOTH
             AddLight(e, shadow, n, v, way, f0, rough, none, s);
 #else
@@ -1260,8 +1419,14 @@ void AddLamp(Lamp lamp, uint k, float4 position, float3 pos, float3 n, float3 v,
             }
 #endif
         }
+        if (Coat > 0.0) {
+            float3 way;
+            float gloss = PanelGloss(lamp, to, share, Film, v, kFilm, way);
+            AddVarnish(color * (fall * shadow * gloss), v, way);
+        }
         return;
     }
+    AddVarnish(color * (fall * shadow), v, to / d);
 #ifdef SCENE3D_SMOOTH
     AddLight(color * fall, shadow, n, v, to / d, f0, rough, l, s);
 #else
@@ -1315,6 +1480,7 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
 #endif
     float3 v = float3(0.0, 0.0, 0.0);
     float3 s = float3(0.0, 0.0, 0.0);
+    Film = n;
     if (rough > 0.0) {
         v = Normalized(LightEye.xyz - pos);
 #ifdef SCENE3D_SMOOTH
@@ -1323,24 +1489,25 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
         float3 m = n;
 #endif
         float ndv = Dot3(m, v);
-        float3 around = Ambient.rgb;
-        if (probe) {
-            around = ProbeAlong(ProbeDir(pos, m * (2.0 * ndv) - v), rough);
-        } else if (env) {
-            // the mirrored view direction; a rough surface gathers light from all around it
-            float3 r = m * (2.0 * ndv) - v;
-            around = lerp(EnvAlong(r), EnvAround(r), rough);
-        }
-#ifdef SCENE3D_MIRROR
+        float facing = 0.0;
+        if (Coat > 0.0) {
+            // smooth over the relief below
 #ifdef SCENE3D_SMOOTH
-        if (Finish == 0u)
+            Film = Normalized(Round - r * max(Dot3(Round, r), 0.0));
+#else
+            Film = Leans ? Facet : n;
 #endif
-        {
-            float4 seen = MirrorAlong(pos, m * (2.0 * ndv) - v, rough, DitherAt(position));
-            around = lerp(around, seen.rgb, seen.a);
+            facing = saturate(Dot3(Film, v));
+            Veil = 0.04 + 0.96 * pow(1.0 - facing, 5.0);
         }
-#endif
-        s = around * AmbientSpecular(f0, rough, saturate(ndv));
+        // the surface, then its varnish: in a loop for the reason ProbeMirrored has one
+        [loop] for (int k = Coat > 0.0 ? 1 : 0; k >= 0; k--) {
+            float seen = k > 0 ? facing : ndv;
+            float gloss = k > 0 ? kFilm : rough;
+            Varnish = s;
+            s = MirroredLight(position, pos, k > 0 ? Film : m, v, seen, gloss)
+                * AmbientSpecular(k > 0 ? float3(0.04, 0.04, 0.04) : f0, gloss, saturate(seen));
+        }
 #ifdef SCENE3D_SMOOTH
         if (Finish == kEye) {
             s *= 2.0; // the sky in the cornea, a little plainer than it is
@@ -1364,13 +1531,25 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
 #endif
     }
     if (SunDir.w != 0.0 && Lit(texture, SunColor.w)) {
+        float3 sun = SunLight(pos);
 #ifdef SCENE3D_SMOOTH
-        AddLight(SunLight(pos), RoundSunShadow(pos), n, v, -SunDir.xyz, f0, rough, l, s);
+        float shadow = RoundSunShadow(pos);
+        AddLight(sun, shadow * SunIn, n, v, -SunDir.xyz, f0, rough, l, s);
+        AddVarnish(sun * shadow, v, -SunDir.xyz);
 #else
         float ndl = max(-Dot3(n, SunDir.xyz), 0.0);
-        if (ndl > 0.0) {
-            float shadow = SunShadow(position, pos, n, ndl);
-            precise float3 e = SunLight(pos) * ndl * shadow;
+        if (ndl > 0.0 || Coat > 0.0) {
+            float shadow;
+            if (Leans) {
+                float facing = -Dot3(Facet, SunDir.xyz);
+                shadow = SunShadow(position, pos, Facet, facing) * saturate(8.0 * facing);
+                AddVarnish(sun * shadow, v, -SunDir.xyz);
+                shadow *= SunIn;
+            } else {
+                shadow = SunShadow(position, pos, n, ndl);
+                AddVarnish(sun * shadow, v, -SunDir.xyz);
+            }
+            precise float3 e = sun * ndl * shadow;
             l += e;
             if (rough > 0.0) {
                 s += e * Specular(n, v, -SunDir.xyz, ndl, f0, rough);
@@ -1383,7 +1562,7 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
             AddLamp(LampAt(k), k, position, pos, n, v, normal, axis, f0, rough, l, s);
         }
     }
-#ifdef SCENE3D_LAMPS
+#ifdef SCENE3D_RICH
     if (ManyRows.z != 0u) {
         uint2 run = ManyRun(position.xy, z);
         [loop] for (uint j = run.x; j < run.x + run.y; j++) {
@@ -1459,6 +1638,7 @@ float3 SurfaceColor(float3 base, float4 position, float4 normal, float2 axis, fl
     }
     surface.x = lerp(surface.x, 0.16, Slimy);
 #endif
+    Coat = surface.x > 0.0 && normal.w == 0.0 ? asfloat(ExtrasOf(texture & kTexture).w) : 0.0;
     float3 spec;
     float3 l = SurfaceLight(position, normal, axis, light, f0, surface.x, texture, spec);
 #ifdef SCENE3D_LAYERS
@@ -1467,6 +1647,9 @@ float3 SurfaceColor(float3 base, float4 position, float4 normal, float2 axis, fl
     float f = fogOn ? FogBlend(z) : 1.0;
     if (surface.x > 0.0) {
         float3 m = base * (1.0 - surface.y) * l + spec;
+        if (Coat > 0.0) {
+            m = m * (1.0 - Coat * Veil) + Coat * saturate(StepLight(Varnish * light, Counts.y));
+        }
 #ifdef SCENE3D_SMOOTH
         if (Finish == kGlow) {
             m += base * (1.5 * Band);

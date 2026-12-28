@@ -4,7 +4,7 @@
 
 // The light table, for whole particles.
 #define SCENE3D_LIGHT_ONLY b2, space1
-#define SCENE3D_LAMPS
+#define SCENE3D_RICH
 #include "scene3d_light.hlsli"
 
 // `SwarmUniform` of renderer/swarm.rs.

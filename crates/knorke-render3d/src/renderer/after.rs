@@ -8,7 +8,8 @@ use super::*;
 pub(super) enum After {
     /// `motion.rs`.
     Motion,
-    /// `lens.rs`; also with [`Options3d::reflections`] alone, which read the picture.
+    /// `lens.rs`; also with [`Options3d::reflections`] or bending glass alone, which read the
+    /// picture.
     Lens,
     /// The host's, by its place in `effects`.
     Effect(usize),
@@ -31,7 +32,7 @@ impl<'d> Renderer3d<'d> {
             self.prepare_motion(o.motion_blur, frame.time);
             self.after.push(After::Motion);
         }
-        let lens = o.lens() || (self.lut.is_some() && o.inspect.is_none());
+        let lens = o.lens() || self.bends || (self.lut.is_some() && o.inspect.is_none());
         if lens {
             self.after.push(After::Lens);
         }

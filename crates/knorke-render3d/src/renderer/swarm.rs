@@ -79,15 +79,15 @@ fn swarm_uniform(s: &Swarm, texture: u32, wind: Vec3, time: f64) -> SwarmUniform
 
 impl<'d> Renderer3d<'d> {
     /// The views of `Inspect` leave them out, but where layers are counted they are what counts.
-    fn shows_flights(o: &Options3d) -> bool {
-        o.inspect.is_none_or(|i| i == Inspect::Overdraw)
+    /// The probe's pictures are of what never moves.
+    fn shows_flights(&self, o: &Options3d) -> bool {
+        !self.probing && o.inspect.is_none_or(|i| i == Inspect::Overdraw)
     }
 
     /// Whether the frame may draw swarms or ribbons.
-    pub(super) fn flies(frame: &Frame3d<'_>) -> bool {
+    pub(super) fn flies(&self, frame: &Frame3d<'_>) -> bool {
         let scene = frame.scene;
-        Self::shows_flights(&frame.options)
-            && !(scene.swarms.is_empty() && scene.ribbons.is_empty())
+        self.shows_flights(&frame.options) && !(scene.swarms.is_empty() && scene.ribbons.is_empty())
     }
 
     /// Before the draw list: `w` x `h` is the size of the picture.
@@ -100,7 +100,7 @@ impl<'d> Renderer3d<'d> {
             f.uniforms.clear();
             f.points.clear();
         }
-        if !Self::flies(frame) {
+        if !self.flies(frame) {
             return Ok(());
         }
         let gpu = self.gpu;
@@ -131,12 +131,12 @@ impl<'d> Renderer3d<'d> {
 
     pub(super) fn push_swarm(&mut self, frame: &Frame3d<'_>, swarm: &Swarm) {
         let count = swarm.count.min(SWARM_MAX);
+        if count == 0 || swarm.over(frame.time) || !self.shows_flights(&frame.options) {
+            return;
+        }
         let Some(flights) = &mut self.flights else {
             return;
         };
-        if count == 0 || swarm.over(frame.time) || !Self::shows_flights(&frame.options) {
-            return;
-        }
         let k = flights.uniforms.len() as u32;
         let texture = Self::flight_texture(frame, swarm.texture);
         let wind = frame.scene.wind.velocity;
@@ -148,13 +148,13 @@ impl<'d> Renderer3d<'d> {
     }
 
     pub(super) fn push_ribbon(&mut self, frame: &Frame3d<'_>, ribbon: &Ribbon) {
+        let n = ribbon.points.len();
+        if n < 2 || !self.shows_flights(&frame.options) {
+            return;
+        }
         let Some(flights) = &mut self.flights else {
             return;
         };
-        let n = ribbon.points.len();
-        if n < 2 || !Self::shows_flights(&frame.options) {
-            return;
-        }
         let first = flights.points.len() as u32;
         let points = ribbon.points.iter();
         flights

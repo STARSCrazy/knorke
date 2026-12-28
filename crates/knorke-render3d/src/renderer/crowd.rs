@@ -103,13 +103,12 @@ impl<'d> Renderer3d<'d> {
         let written = self.crowds.get(handle);
         let bounds = written.ok_or_else(|| not_prepared("a crowd"))?.bounds;
         let [du, dv] = off.unwrap_or_default();
-        let texture = f32::from_bits(tex as u32);
-        let draw = CrowdDraw {
+        let mut draw = CrowdDraw {
             crowd: handle,
             mesh: of,
             vertices: mesh.vertices().len() as u32,
             count: crowd.places().len() as u32,
-            params: [du, dv, d.light, texture],
+            params: [du, dv, d.light, f32::from_bits(tex as u32)],
             uniform: uniform(&scene.wind, crowd.bend, d.sight, frame.time),
         };
         if casting && d.cast {
@@ -123,9 +122,10 @@ impl<'d> Renderer3d<'d> {
             self.stats.culled += 1;
             return Ok(());
         }
+        draw.params[3] = unlit(d.channels, tex as u32);
         let program =
             CROWD + 2 * usize::from(mesh.vertex_normals().is_some()) + usize::from(!d.cull);
-        let program = program + if self.surfaces { CROWD_NORMALS } else { 0 } + self.lamps;
+        let program = program + if self.surfaces { CROWD_NORMALS } else { 0 } + self.rich;
         self.pipelines
             .get(&mut self.shaders, program, self.scene_format)?;
         self.draws.push(Draw::Crowd(program, draw));

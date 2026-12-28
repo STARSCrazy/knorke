@@ -24,7 +24,7 @@ struct Decode
 // (scene3d_light.hlsli); SDL binds storage textures before storage buffers, so the pool moves up by two there.
 // A program with samplers of its own says where the pool comes after them.
 #ifndef SCENE3D_INFOS
-#ifdef SCENE3D_MIRROR
+#if defined(SCENE3D_MIRROR) || defined(SCENE3D_BEHIND)
 // and the picture of the last frame as t2
 #define SCENE3D_INFOS t3
 #define SCENE3D_POOL t4
@@ -203,13 +203,18 @@ float4 SmoothBytes(uint4 info, float2 uv, bool repeat, float l)
     return c;
 }
 
-// SmoothBytes as linear colour, alpha 0..1.
-float4 SmoothSample(uint4 info, float2 uv, bool repeat, float l)
+// The linear colour of sRGB codes, 0..1; alpha as it is.
+float4 FromCodes(float4 c)
 {
-    float4 c = SmoothBytes(info, uv, repeat, l);
     float3 low = c.rgb / 12.92;
     float3 high = pow((c.rgb + 0.055) / 1.055, 2.4);
     return float4(select(c.rgb <= 0.04045, low, high), c.a);
+}
+
+// SmoothBytes as linear colour, alpha 0..1.
+float4 SmoothSample(uint4 info, float2 uv, bool repeat, float l)
+{
+    return FromCodes(SmoothBytes(info, uv, repeat, l));
 }
 
 // Linear 0..1 colour of a texel (the CPU's decode table, scaled).

@@ -3,8 +3,8 @@
 Stand 2026-12-28. Plan 17.20. Alles hier kann nur der GPU-Renderer; das CPU-Licht ist eingefroren (ADR 0014). Die Tests stehen in
 `gpu_scene3d_light.rs` (Vulkan und D3D12). Mit `KNORKE_LOOK=1` schreiben sie Bilder nach `target/look`.
 
-Flächenlicht, Masken und die Lampen jenseits der ersten 16 stehen in eigenen Shadern (`scene3d_*_lamps.frag`, `LAMPS` in `renderer.rs`).
-Der Renderer nimmt sie nur in Bildern, in denen es eines davon gibt. In denselben Shadern kosteten sie auch ungenutzt Zeit, vor allem das
+Flächenlicht, Masken und die Lampen jenseits der ersten 16 stehen in eigenen Shadern (`scene3d_*_rich.frag`, `RICH` in `renderer.rs`).
+Der Renderer nimmt sie nur in Bildern, in denen es eines davon gibt oder etwas Seltenes aus dem Paket [Oberflächen](surface.md#kosten-wenn-nichts-davon-benutzt-wird). In denselben Shadern kosteten sie auch ungenutzt Zeit, vor allem das
 Flächenlicht. Gemessen auf RX 6700 XT, 2026-12-28, 3840 x 2160, 16 gewöhnliche Lampen, runde Netze, kleinster Wert aus 300 bis 450 Bildern: vor dem Paket
 2,5 ms (Vulkan und D3D12), alles in einem Shader 3,1 und 2,8 ms, getrennt 2,8 und 2,6 ms. Das erste Bild mit einem davon baut die zusätzlichen Pipelines
 und dauert deshalb länger. Lichtkanäle und Schattenkästen sind in allen Shadern.
@@ -79,7 +79,8 @@ Unreal: Lighting Channels.
 - **Test:** drei Bodenstreifen auf verschiedenen Kanälen unter Sonne und zwei Lampen, flach, rund und durchscheinend. Jeder Streifen
   ist bitgleich zu dem Bild, in dem nur seine Lichter an sind. Ein Brett auf einem fremden Kanal wirft weiter Schatten.
 - **Grenzen:** Raster und Sprites haben immer alle Kanäle. Partikel, Dunst und Meer beachten sie nicht. Umgebungslicht und Sonde wirken auf
-  alles.
+  alles. Schatten bei Berührung, Kapselschatten und weitergegebenes Licht ([Paket `shade`](shade.md)) kennen die Kanäle nicht: Sie ziehen
+  einem Netz auch den Schatten eines Lichts ab, das es gar nicht bekommt. Es wird dann zu dunkel.
 
 ## Viele Lampen
 

@@ -6,7 +6,7 @@
 
 #define SCENE3D_FRAGMENT
 #define SCENE3D_SMOOTH // for RoundSunShadow
-#define SCENE3D_LAMPS
+#define SCENE3D_RICH
 #include "scene3d.hlsli"
 #include "scene3d_texel.hlsli"
 #define SCENE3D_LOOK b2
@@ -96,12 +96,6 @@ float3 LampLight(Lamp lamp, Spot s, out float3 to, out float d, out float ndl)
         falls = seen <= 0.0 ? 0.0 : s.board ? seen / (1.0 + 0.5 * seen) : max(dot(PanelLight(lamp, to, s.normal), s.normal), 0.0);
     }
     return lamp.color.rgb * MaskShare(lamp, to) * (share * falls);
-}
-
-// How strong a light is: by its brightest channel, as the light levels count.
-float Strength(float3 light)
-{
-    return max(light.r, max(light.g, light.b));
 }
 
 // A thing is taken to be this deep behind what the picture shows of it, as a share of the reach. What stands farther

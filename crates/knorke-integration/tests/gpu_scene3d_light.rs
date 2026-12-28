@@ -694,15 +694,16 @@ fn a_panel_lights_as_its_area_does_and_shines_to_one_side() {
         let picture = stage.shot(&camera, Options3d::default());
         stage.look("panel_mirror", &camera, Options3d::default());
         // the floor's point that mirrors `x`, `y` of the panel's plane
-        let seen = |x: f32, y: f32| {
+        let seen_in = |picture: &[u8], x: f32, y: f32| {
             let t = view.eye.y / (view.eye.y + y);
             let p = view.eye + (v(x, -y, -2.0) - view.eye) * t;
             let to = p - view.eye;
             let z = to.dot(view.forward);
             let px = view.cx + to.dot(view.right) / z * view.focal;
             let py = view.cy - to.dot(view.up) / z * view.focal;
-            value(&picture, py as usize * W + px as usize, 0)
+            value(picture, py as usize * W + px as usize, 0)
         };
+        let seen = |x, y| seen_in(&picture, x, y);
         let (inside, beside, above) = (seen(0.0, 1.2), seen(3.0, 1.2), seen(0.0, 3.2));
         println!("mirrored {inside}, beside {beside}, above {above}");
         assert!(inside > 0.7 && inside < 1.0 && beside < 0.1 && above < 0.1);
@@ -717,6 +718,22 @@ fn a_panel_lights_as_its_area_does_and_shines_to_one_side() {
         );
         let bright = |p: &[u8]| (0..W * H).filter(|&k| value(p, k, 0) > 0.7).count();
         assert_eq!(bright(&outlined), bright(&picture));
+        // varnish over a rough floor mirrors it as sharply, but less of it
+        let mut coated = |coat| {
+            let rough = Surface {
+                metallic: 1.0,
+                roughness: 0.9,
+                coat,
+                ..Surface::default()
+            };
+            assert!(stage.scene.textures.set_surface(stage.white, Some(rough)));
+            stage.shot(&camera, Options3d::default())
+        };
+        let (dull, varnished) = (coated(0.0), coated(1.0));
+        let more = |x, y| seen_in(&varnished, x, y) - seen_in(&dull, x, y);
+        let more = [more(0.0, 1.2), more(3.0, 1.2), more(0.0, 3.2)];
+        println!("varnish adds {more:?}");
+        assert!(more[0] > 0.03 && more[1] < 0.0 && more[2] < 0.0, "{more:?}");
     });
 }
 

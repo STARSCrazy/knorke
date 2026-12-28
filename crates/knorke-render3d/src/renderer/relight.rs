@@ -43,7 +43,7 @@ impl<'d> Renderer3d<'d> {
             count,
             o.bounced(),
             &self.view,
-            &o.fog,
+            &fog_from(&o.fog, &frame.view),
             &o.look,
         );
         Ok(())

@@ -25,9 +25,10 @@ use knorke_render::{
 };
 use knorke_render3d::{
     Air, AmbientOcclusion, Bounce, Clouds, Exposure, Film, Flare, Focus, Frame3d, Memory3d, Mist,
-    Options3d, Outlines, Probe, Renderer3d, Still, Stills,
+    Options3d, Outlines, Probe, Renderer3d, Room, Still, Stills,
 };
 use knorke_scene3d::look::Look;
+use knorke_scene3d::textures::Glow;
 use knorke_scene3d::{
     Capsule, Crowd, FogBank, Heights, Layers, Placement, Ribbon, RibbonPoint, Sea, Skin, Sky,
     Stain, Swarm, Terrain,
@@ -146,6 +147,18 @@ fn full() -> (Scene3d, DrawList) {
         });
     }
     scene.fogs.push(FogBank::default());
+    let glow = Glow {
+        map: None,
+        strength: 0.5,
+    };
+    assert!(scene.textures.set_glow(0, Some(glow)));
+    let pane = board(at(-0.5, 0.2, 1.), at(0.8, 0., 0.), at(0., 0.8, 0.));
+    let glass = MeshDraw {
+        blend: BLEND_ALPHA,
+        bend: 0.5,
+        ..solid
+    };
+    list.push(DrawItem::Mesh(scene.meshes.insert(pane), glass));
     scene.capsules.push(Capsule {
         a: at(-1., 0.3, 0.),
         b: at(-1., 1., 0.),
@@ -299,7 +312,7 @@ fn the_memory_list_holds_every_texture_and_buffer() {
 
 fn listed<'d>(gpu: Gpu<'d>, packs: &ShaderPacks) {
     let target = hdr_target(gpu, W, H);
-    let (scene, list) = full();
+    let (mut scene, list) = full();
     let palette = palette();
     let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
     assert!(r.memory().is_empty());
@@ -307,20 +320,37 @@ fn listed<'d>(gpu: Gpu<'d>, packs: &ShaderPacks) {
     r.warm(&all(), target.desc().format, usize::MAX)
         .expect("warm");
     let before = global_live_gpu_objects();
-    let frame = Frame3d {
-        scene: &scene,
+    let frame = |scene| Frame3d {
+        scene,
         list: &list,
         view: view(),
         time: 0.0,
         options: all(),
         palette: palette.as_ref(),
     };
-    draw_hdr(gpu, &mut r, &frame, &target);
+    let room = Room {
+        lo: Vec3::new(-1.0, 0.0, -1.0),
+        hi: Vec3::new(1.0, 2.0, 1.0),
+        soft: 0.5,
+    };
+    let screen = Texture::from_rgba(4, 4, &[255; 64]).unwrap();
+    let screen = scene.textures.add(screen);
+    let mut cmd = CommandBuffer::acquire(gpu.device()).unwrap();
+    r.take_probe(&mut cmd, &frame(&scene), 32).expect("probe");
+    r.take_room(&mut cmd, &frame(&scene), 0, room)
+        .expect("room");
+    r.prepare(&frame(&scene), target.texture_ref())
+        .expect("prepare");
+    r.draw_into_texture(&mut cmd, screen, target.texture_ref())
+        .expect("a picture in a texture");
+    cmd.submit_and_wait().unwrap();
+    draw_hdr(gpu, &mut r, &frame(&scene), &target);
     let memory = r.memory();
     // a buffer that the host writes has a transfer buffer besides, the air's tables have only that
     let objects = |m: &Memory3d| u32::from(m.bytes > 0) + u32::from(m.staging > 0);
     let listed: u32 = memory.iter().map(objects).sum();
-    assert_eq!(global_live_gpu_objects() - before, listed);
+    // two samplers of the probe hold no memory
+    assert_eq!(global_live_gpu_objects() - before, listed + 2);
 
     assert!(memory.is_sorted_by(|a, b| a.bytes >= b.bytes));
     let one = |name| {

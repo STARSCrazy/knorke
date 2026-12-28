@@ -27,6 +27,7 @@ impl<'d> Renderer3d<'d> {
         self.mist = mist.and_then(|m| mist_uniform(m, &self.view, frame.time));
         if o.lighting
             && o.inspect.is_none()
+            && !self.probing
             && let Some((mist, fogs)) =
                 fog_uniform(&frame.scene.fogs, o.mist.as_ref(), &self.view, frame.time)
         {
@@ -84,10 +85,10 @@ impl<'d> Renderer3d<'d> {
         let walk = StageBindings {
             samplers: &read[..1],
             storage_textures: shadows,
-            storage_buffers: if self.lamps > 0 { &masks } else { &[] },
+            storage_buffers: if self.rich > 0 { &masks } else { &[] },
             uniforms: &uniforms[..count],
         };
-        self.cover(cmd, program + self.lamps, map, Load::DontCare, walk)?;
+        self.cover(cmd, program + self.rich, map, Load::DontCare, walk)?;
         let lay = StageBindings {
             samplers: &read,
             uniforms: &uniforms[..1],

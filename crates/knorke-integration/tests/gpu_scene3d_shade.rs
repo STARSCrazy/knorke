@@ -24,7 +24,7 @@ use knorke_scene3d::Capsule;
 use knorke_scene3d::light::{Cone, LightMask, Panel, PointLight, Sun, SunMask};
 use knorke_scene3d::look::Look;
 use knorke_scene3d::sprite::{SPRITE_BILLBOARD, SPRITE_NO_SHADOW, Sprite};
-use knorke_scene3d::textures::{Finish, Surface};
+use knorke_scene3d::textures::{Finish, Glow, Surface};
 
 use common::render3d::{draw_hdr, encode, hdr_target};
 
@@ -560,7 +560,7 @@ fn occlusion_on_the_light_around_knows_every_light() {
         }),
     ];
     on_each_backend(|gpu, packs| {
-        let mut pair = |set: Set| {
+        let pair = |set: Set| {
             let mut d = Drawer::new(gpu, packs, set);
             [d.draw(shot, options(false)), d.draw(shot, options(true))]
         };
@@ -732,6 +732,15 @@ fn capsules_shade_as_the_shape_they_stand_for() {
         let shaded = d.draw(shot, lit())[middle][0];
         let want = plain - AMBIENT * (0.25 - FAINT);
         near(shaded, want, 0.004, "a billboard");
+        // one that shines keeps what it shows, as every surface with light of its own
+        let glow = Glow {
+            map: None,
+            strength: 3.0,
+        };
+        assert!(d.set.scene.textures.set_glow(texture, Some(glow)));
+        let shaded = d.draw(shot, lit())[middle];
+        d.set.scene.capsules.clear();
+        assert_eq!(shaded, d.draw(shot, lit())[middle], "a sign that shines");
 
         let mut d = Drawer::new(gpu, packs, table());
         let look = Options3d {

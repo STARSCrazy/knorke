@@ -78,6 +78,7 @@ impl Renderer3d<'_> {
             ("mist", &self.mist_map),
             ("exposure", &self.meter),
             ("before the focus", &self.near_map),
+            ("picture behind glass", &self.behind),
         ] {
             held.texture(name, map);
         }
@@ -123,6 +124,7 @@ impl Renderer3d<'_> {
         self.skins.iter().for_each(|m| m.memory(&mut held));
         self.hair.iter().for_each(|m| m.memory(&mut held));
         self.probe.iter().for_each(|m| m.memory(&mut held));
+        self.pictures.memory(&mut held);
         self.bounce.iter().for_each(|m| m.memory(&mut held));
         self.air_maps.iter().for_each(|m| m.memory(&mut held));
         self.clouds.memory(&mut held);
