@@ -10,8 +10,11 @@
 
 mod common;
 
+use knorke_gpu::sys::gpu::{
+    SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
+};
 use knorke_gpu::test_support::{half_to_f32, on_each_backend, read_texture};
-use knorke_gpu::{Gpu, ShaderPacks};
+use knorke_gpu::{Gpu, ShaderPacks, TextureRef};
 use knorke_lighting::PointLight;
 use knorke_math::det::{cos, sin};
 use knorke_math::{Srgba8, Vec3Ext};
@@ -991,32 +994,44 @@ fn a_texture_shows_a_picture() {
         list.push(DrawItem::Mesh(beside, MeshDraw::new(grey, 1.0, false)));
         let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
         let target = hdr_target(gpu, W, H);
-        let mut picture = |scene: &Scene3d, show: Option<i32>, camera: &Camera| {
-            let frame = Frame3d {
-                scene,
-                list: &list,
-                view: View::new(camera, W, H, 0.0),
-                time: 0.0,
-                options: unlit,
-                palette: None,
+        let mut picture =
+            |scene: &Scene3d, show: Option<(i32, TextureRef<'_>)>, camera: &Camera| {
+                let frame = Frame3d {
+                    scene,
+                    list: &list,
+                    view: View::new(camera, W, H, 0.0),
+                    time: 0.0,
+                    options: unlit,
+                    palette: None,
+                };
+                if let Some((id, source)) = show {
+                    let device = gpu.device();
+                    let mut cmd = knorke_gpu::CommandBuffer::acquire(device).unwrap();
+                    r.draw_into_texture(&mut cmd, id, source)?;
+                    cmd.submit().unwrap();
+                }
+                draw_hdr(gpu, &mut r, &frame, &target);
+                Ok::<_, knorke_types::Diagnostic>(read_texture(gpu, target.texture_ref()))
             };
-            if let Some(id) = show {
-                let device = gpu.device();
-                let mut cmd = knorke_gpu::CommandBuffer::acquire(device).unwrap();
-                r.draw_into_texture(&mut cmd, id, source.texture_ref())?;
-                cmd.submit().unwrap();
-            }
-            draw_hdr(gpu, &mut r, &frame, &target);
-            Ok::<_, knorke_types::Diagnostic>(read_texture(gpu, target.texture_ref()))
-        };
         let camera = before_the_wall();
-        let early = picture(&scene, Some(screen), &camera).unwrap_err();
+        let room = source.texture_ref();
+        let early = picture(&scene, Some((screen, room)), &camera).unwrap_err();
         assert_eq!(early.code, knorke_render3d::RENDER3D_NOT_PREPARED);
         let before = picture(&scene, None, &camera).unwrap();
         for wrong in [-1, 3] {
-            assert!(picture(&scene, Some(wrong), &camera).is_err());
+            assert!(picture(&scene, Some((wrong, room)), &camera).is_err());
         }
-        let after = picture(&scene, Some(screen), &camera).unwrap();
+        // what cannot be sampled leaves nothing behind, also when the textures go up again
+        let format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+        let usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+        let unread = knorke_gpu::test_support::texture(gpu, (8, 8), format, usage, None);
+        assert!(picture(&scene, Some((screen, unread.texture_ref())), &camera).is_err());
+        scene.textures.add(texel([1, 2, 3, 255]));
+        assert!(
+            picture(&scene, None, &camera).unwrap() == before,
+            "no picture"
+        );
+        let after = picture(&scene, Some((screen, room)), &camera).unwrap();
         let view = View::new(&camera, W, H, 0.0);
         let mut seen = 0;
         for k in 0..W * H {
@@ -1315,7 +1330,14 @@ fn every_room_has_its_own_pictures() {
                 let step = step.flatten().fold(0.0, f32::max);
                 assert!(step < 0.06, "{step}");
             }
+            // a frame that still counts on the rooms does not read past the probe's table
+            let target = hdr_target(gpu, W, H);
+            r.prepare(&above(None), target.texture_ref()).unwrap();
             r.clear_rooms();
+            let mut cmd = knorke_gpu::CommandBuffer::acquire(gpu.device()).unwrap();
+            let late = r.record(&mut cmd, target.texture_ref()).unwrap_err();
+            assert_eq!(late.code, knorke_render3d::RENDER3D_NOT_PREPARED);
+            drop(cmd);
             assert!(
                 picture(gpu, &mut r, &above(None)) == outside,
                 "{roughness}: without rooms again"

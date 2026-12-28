@@ -389,10 +389,11 @@ impl<'d> Renderer3d<'d> {
         drawn
     }
 
-    /// Drops the pictures of all rooms.
+    /// Drops the pictures of all rooms. A frame prepared before is gone: `prepare` again.
     pub fn clear_rooms(&mut self) {
         if let Some(maps) = &mut self.probe {
             maps.rooms = None;
+            self.target = None;
         }
     }
 

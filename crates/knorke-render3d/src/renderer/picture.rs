@@ -86,29 +86,31 @@ impl<'d> Renderer3d<'d> {
             pictures.kernel = Some(Compute64::new(&self.shaders, "scene3d_picture.comp")?);
         }
         let kernel = (pictures.kernel.as_ref()).ok_or_else(|| not_prepared("the picture"))?;
-        let known = pictures.list.iter().position(|p| p.texture == texture);
-        let k = match known {
-            Some(k) => k,
-            None => {
-                let bytes = texels.saturating_mul(4).next_multiple_of(16);
-                pictures.list.push(Picture {
-                    texture,
-                    levels,
-                    texels: Storage::computed(self.gpu, bytes)?,
-                    new: false,
-                });
-                pictures.list.len() - 1
-            }
+        let sampler = self.samplers.sampler(Filter::Linear);
+        let run = |cmd: &mut CommandBuffer<'d>, into: &Storage<'d>| {
+            kernel.run(
+                cmd,
+                ComputeInput::Sampled(source, sampler),
+                into.buffer(),
+                bytemuck::cast_slice(&levels),
+                texels.div_ceil(64),
+            )
         };
-        let p = &mut pictures.list[k];
-        kernel.run(
-            cmd,
-            ComputeInput::Sampled(source, self.samplers.sampler(Filter::Linear)),
-            p.texels.buffer(),
-            bytemuck::cast_slice(&levels),
-            texels.div_ceil(64),
-        )?;
-        p.new = true;
+        if let Some(p) = pictures.list.iter_mut().find(|p| p.texture == texture) {
+            run(cmd, &p.texels)?;
+            p.new = true;
+            return Ok(());
+        }
+        let bytes = texels.saturating_mul(4).next_multiple_of(16);
+        let storage = Storage::computed(self.gpu, bytes)?;
+        run(cmd, &storage)?;
+        // only now: `copy` takes every one in the list for a picture
+        pictures.list.push(Picture {
+            texture,
+            levels,
+            texels: storage,
+            new: true,
+        });
         Ok(())
     }
 }
