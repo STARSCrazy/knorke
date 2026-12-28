@@ -264,6 +264,17 @@ fn the_eye_gets_used_to_the_light() {
             "{opening:?}"
         );
         assert!(opening[5] > 40, "after a while: {opening:?}");
+        // another pass over the picture from now on is no reason to start anew
+        let mut lit = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+        let smooth = Options3d {
+            smooth_edges: true,
+            ..options
+        };
+        for (list, options) in [(&bright, options), (&dark, smooth)] {
+            let frame = frame(&walls, list, 0.0, options);
+            opening.push(middle(&draw(gpu, &mut lit, &frame, &target)));
+        }
+        assert_eq!(opening[7], opening[0], "{opening:?}");
 
         // white stays white however far the eye is open
         let sign = scene(&[(&[20], 9.0, 0.0, 2.0), (&[255], 0.05, 0.0, 1.0)]);

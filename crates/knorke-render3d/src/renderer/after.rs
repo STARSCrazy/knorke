@@ -48,13 +48,13 @@ impl<'d> Renderer3d<'d> {
             return Ok(());
         }
         let format = std::mem::replace(&mut self.scene_format, PICTURE_FORMAT);
-        let mut new = false;
-        for map in self.between.iter_mut().take(self.after.len()) {
+        for (k, map) in self.between.iter_mut().take(self.after.len()).enumerate() {
             let read = SDL_GPU_TEXTUREUSAGE_SAMPLER;
-            new |= cover::fit(map, self.gpu, (w, h), PICTURE_FORMAT, read)?;
-        }
-        if new {
-            self.metered = None;
+            let new = cover::fit(map, self.gpu, (w, h), PICTURE_FORMAT, read)?;
+            // the second one also comes when a pass is switched on, and the eye stays used to the light
+            if new && k == 0 {
+                self.metered = None;
+            }
         }
         for (k, what) in self.after.iter().enumerate() {
             let last = k + 1 == self.after.len();
