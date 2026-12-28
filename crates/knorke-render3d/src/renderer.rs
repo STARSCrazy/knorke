@@ -104,7 +104,7 @@ use crate::pool::TexelPool;
 use crate::shadow::{
     SunRows, billboard_caster, cone_rows, face_anchor, face_rows, sun_anchor, sun_rows,
 };
-use crate::view::{ViewUniform, view_uniform};
+use crate::view::{ViewUniform, stand, view_uniform};
 use knorke_scene3d::{Sea, Sky};
 
 /// The shader packs [`Renderer3d::new`] needs, by file stem (`<stem>.<format>.kpak`, ADR 0014 §3).
@@ -1656,18 +1656,18 @@ impl<'d> Renderer3d<'d> {
                         .grids
                         .get(handle)
                         .ok_or_else(|| not_prepared("a grid"))?;
-                    // a column counts by its middle, and its quads reach a cell beyond it at most
-                    let sight = if limit > 0.0 {
-                        farthest + 2.0 * grid.map.cell_size
-                    } else {
-                        0.0
-                    };
+                    // a column counts by the way to its middle along the ground, and its quads reach a cell beyond it at most
+                    let sight = farthest + 2.0 * grid.map.cell_size;
+                    let level = |p: Vec3| Vec3::new(p.x, eye.y, p.z);
                     for (chunk, &quads) in g.quads.iter().enumerate() {
                         let glass = &g.glass[chunk];
                         if quads == 0 && glass.is_empty() {
                             continue;
                         }
-                        if !shows(&frame.view, &g.boxes[chunk], sight) {
+                        let (low, high) = g.boxes[chunk];
+                        if !frame.view.sees(low, high)
+                            || frame.view.distance(level(low), level(high)) > sight
+                        {
                             self.stats.culled += 1;
                             continue;
                         }
@@ -3743,9 +3743,9 @@ impl<'d> Renderer3d<'d> {
             }
         };
         if program == SHADOW_QUADS {
-            let eye = &self.view[0];
-            params[0] = eye[0];
-            params[1] = eye[2];
+            let eye = stand(&self.view);
+            params[0] = eye.x;
+            params[1] = eye.z;
             params[3] = f32::from_bits(self.material_table.len() as u32);
         }
         let uniforms = [

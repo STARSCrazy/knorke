@@ -21,6 +21,12 @@ pub fn view_uniform(view: &View, width: u32, height: u32) -> ViewUniform {
     ]
 }
 
+/// [`View::stand`] of the view of `u`.
+pub fn stand(u: &ViewUniform) -> Vec3 {
+    let at = |k: usize| u[0][k] + u[3][3] * u[3][k];
+    Vec3::new(at(0), at(1), at(2))
+}
+
 /// What the vertex shader computes for a world point: view space, then the shared projection
 /// in 1/16 pixels (`None` behind the near plane, where the CPU clips). Reference for the shader
 /// and for the tests.

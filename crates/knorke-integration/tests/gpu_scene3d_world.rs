@@ -232,6 +232,81 @@ fn chunks_that_do_not_show_are_not_drawn() {
         assert!(picture.chunks(4).all(|p| p[..3] == [0, 0, 0]));
         let (_, near) = shot(0.0, 0.0, 6.0);
         assert!(near.draws < all.draws && near.draws > 0, "{near:?}");
+        // the draw distance goes along the ground: how high the eye is does not matter
+        let mut above = |draw_distance| {
+            let camera = Camera {
+                position: Vec3::new(32.0, 30.0, 32.0),
+                pitch: -1.57,
+                ..Camera::default()
+            };
+            let options = Options3d {
+                draw_distance,
+                ..Options3d::default()
+            };
+            let f = frame(&scene, &list, &camera, options);
+            let picture = draw(gpu, &mut r, &f, &target);
+            picture.chunks(4).filter(|p| p[0] > 0).count()
+        };
+        let (some, whole) = (above(6.0), above(0.0));
+        assert!(some > 1000 && some < whole / 2, "{some} of {whole}");
+    });
+}
+
+/// A grid casts the same shadows in a parallel picture as in one from far off, those of its unseen roofs too.
+#[test]
+fn a_grid_casts_in_a_parallel_picture() {
+    on_each_backend(|gpu, packs| {
+        let target = hdr_target(gpu, W, H);
+        let mut scene = Scene3d::new();
+        scene.lights.ambient = (Srgba8::WHITE, 0.3);
+        scene.lights.sun = Some(SUN);
+        let floor = grey(&mut scene, 150);
+        let mut map = GridMap::new(16, 16, 1.0);
+        for z in 0..16 {
+            for x in 0..16 {
+                let cell = map.cell_mut(x, z).unwrap();
+                cell.floor_texture = floor;
+                cell.ceiling_height = if (x, z) == (8, 8) { 0.0 } else { 2.0 };
+            }
+        }
+        let grid = scene.grids.insert(SceneGrid::new(map));
+        scene.prepare();
+        let mut list = DrawList::new();
+        list.push(DrawItem::Grid(grid));
+        let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+        let middle = Vec3::new(8.0, 0.0, 8.0);
+        let down = Camera {
+            position: middle + Vec3::new(0.0, 60.0, 0.0),
+            pitch: -1.57,
+            fov_y: 2.0 * (5.0_f32 / 60.0).atan().to_degrees(),
+            ..Camera::default()
+        };
+        let far_off = View::new(&down, W, H, 0.0);
+        let parallel = View::parallel(&down, middle, 10.0, 20.0, (W, H));
+        let mut shade = |view, draw_distance| {
+            let [with, without] = [4096, 0].map(|shadow_res| {
+                let options = Options3d {
+                    lighting: true,
+                    shadow_res,
+                    // the box lies around the eye
+                    shadow_half: 45.0,
+                    draw_distance,
+                    ..Options3d::default()
+                };
+                let f = Frame3d {
+                    view,
+                    ..frame(&scene, &list, &down, options)
+                };
+                draw(gpu, &mut r, &f, &target)
+            });
+            differ(&with, &without, 20)
+        };
+        let want = shade(far_off, 0.0);
+        assert!(want > 0.01, "{want}");
+        for draw_distance in [0.0, 12.0] {
+            let got = shade(parallel, draw_distance);
+            assert!((got / want - 1.0).abs() < 0.1, "{got}, not {want}");
+        }
     });
 }
 
