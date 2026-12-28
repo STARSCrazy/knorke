@@ -490,6 +490,13 @@ float Falloff(float d, float r)
     return f;
 }
 
+// Falloff of the lamp's light at a distance d. A panel's thins out by itself (PanelShare); its radius only ends it.
+float LampFalloff(Lamp lamp, float d)
+{
+    float r = lamp.at.w;
+    return lamp.wide.w != 0.0 ? Falloff(d * d, r * r) : Falloff(d, r);
+}
+
 // knorke_scene3d::light ConeShape::factor: the share of the light that the lamp's cone lets through towards a point `d`
 // away; `to` leads from the point to the light. 1 without a cone.
 float ConeFactor(Lamp lamp, float3 to, float d)
@@ -538,8 +545,8 @@ float3 MaskShare(Lamp lamp, float3 to)
     return SmoothSample(info, float2(around + 0.5, down) / float2(info.yz), true, 0.0).rgb;
 }
 
-// knorke_scene3d::light::Panel::share: the light a panel sends towards a point `d` from its middle, as a factor on that
-// of a surface so bright all around it: how much of the view it fills. 0 behind it. `to` leads to the middle.
+// How much of the view a panel fills from a point `d` from its middle, its solid angle over pi: a small one far away
+// lights a surface that faces it by that much of its own brightness. 0 behind it. `to` leads to the middle.
 float PanelShare(Lamp lamp, float3 to, float d)
 {
     float seen = -4.0 * Dot3(Cross3(lamp.wide.xyz, lamp.high.xyz), to) / d;
@@ -1108,13 +1115,12 @@ void AddLamp(Lamp lamp, uint k, float4 position, float3 pos, float3 n, float3 v,
 {
     precise float3 to = lamp.at.xyz - pos;
     precise float d = sqrt(Dot3(to, to));
-    bool panel = lamp.wide.w != 0.0;
-    // a panel's light thins out by itself; its radius only ends it
-    float fall = panel ? Falloff(d * d, lamp.at.w * lamp.at.w) : Falloff(d, lamp.at.w);
+    float fall = LampFalloff(lamp, d);
     if (fall <= 0.0 || d <= 0.0) {
         return;
     }
     fall *= ConeFactor(lamp, to, d);
+    bool panel = lamp.wide.w != 0.0;
     float share = panel ? PanelShare(lamp, to, d) : 1.0;
     if (fall <= 0.0 || share <= 0.0) {
         return;
@@ -1124,19 +1130,31 @@ void AddLamp(Lamp lamp, uint k, float4 position, float3 pos, float3 n, float3 v,
         color *= MaskShare(lamp, to);
     }
     precise float ndl = normal.w != 0.0 ? 1.0 : Dot3(n, to) / d;
+    float3 sum = 0.0;
+    float much = 0.0;
     if (panel) {
-        float3 e = color * fall;
-        float3 sum = normal.w != 0.0 ? n * share : PanelLight(lamp, to, n);
-        float much = length(sum);
+        // a billboard faces it: Panel::share
+        sum = normal.w != 0.0 ? n * (share / (1.0 + 0.5 * share)) : PanelLight(lamp, to, n);
+        much = length(sum);
         if (much <= 0.0) {
             return;
         }
-        e *= lamp.color.w == 0.0 ? 1.0 : PointShadow(k, position, pos, n, normal, axis, lamp.at.xyz, d, max(ndl, 0.0));
+    }
+#ifndef SCENE3D_SMOOTH
+    else if (ndl <= 0.0) {
+        return;
+    }
+#endif
+    float shadow =
+        lamp.color.w == 0.0 ? 1.0 : PointShadow(k, position, pos, n, normal, axis, lamp.at.xyz, d, max(ndl, 0.0));
+    if (panel) {
+        float3 e = color * fall;
 #ifdef SCENE3D_SMOOTH
         float3 none = 0.0;
-        AddLight(e * much, 1.0, n, v, sum / much, f0, 0.0, l, none);
+        AddLight(e * much, shadow, n, v, sum / much, f0, 0.0, l, none);
         float3 m = Shine;
 #else
+        e *= shadow;
         l += e * Dot3(sum, n);
         float3 m = n;
 #endif
@@ -1149,7 +1167,7 @@ void AddLamp(Lamp lamp, uint k, float4 position, float3 pos, float3 n, float3 v,
             float lobe = a * a * max(ndv, 1e-2);
             e *= share * lobe / (lobe + 0.25 * share);
 #ifdef SCENE3D_SMOOTH
-            AddLight(e, 1.0, n, v, way, f0, rough, none, s);
+            AddLight(e, shadow, n, v, way, f0, rough, none, s);
 #else
             float glance = Dot3(n, way);
             if (glance > 0.0) {
@@ -1160,14 +1178,8 @@ void AddLamp(Lamp lamp, uint k, float4 position, float3 pos, float3 n, float3 v,
         return;
     }
 #ifdef SCENE3D_SMOOTH
-    float shadow =
-        lamp.color.w == 0.0 ? 1.0 : PointShadow(k, position, pos, n, normal, axis, lamp.at.xyz, d, max(ndl, 0.0));
     AddLight(color * fall, shadow, n, v, to / d, f0, rough, l, s);
 #else
-    if (ndl <= 0.0) {
-        return;
-    }
-    float shadow = lamp.color.w == 0.0 ? 1.0 : PointShadow(k, position, pos, n, normal, axis, lamp.at.xyz, d, ndl);
     precise float3 e = color * ndl * fall * shadow;
     l += e;
     if (rough > 0.0) {

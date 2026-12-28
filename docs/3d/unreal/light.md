@@ -38,7 +38,7 @@ Unreal: Light Functions, IES Profiles, Cloud Shadows.
   im selben Texelvorrat wie alle anderen Texturen. IES: LM-63 von 1986, 1991, 1995 und 2002, `TILT=NONE`, Photometrie Typ C, alle Symmetrien. Fehler
   tragen `knorke.scene3d.ies.format` oder `knorke.scene3d.ies.unsupported`.
 - **Test:** Boden und Wand vor und nach der Maske. Jeder Pixel hat danach das frühere Licht mal den Wert, den die Maske an seinem Ort
-  hat, auf 0,01 genau. Im Dunst wechseln sich helle und dunkle Balken ab. Eine unbekannte Textur oder Größe 0 lässt das Bild bitgleich.
+  hat, auf 0,01 genau, das Profil auch vor einer Lampe mit schrägem Kegel. Im Dunst wechseln sich helle und dunkle Balken ab. Eine unbekannte Textur oder Größe 0 lässt das Bild bitgleich.
 - **Grenzen:** Flächen, Dunst und Meer zeigen die Masken (das Meer die der Sonne nur in Grau, dafür gibt es keinen Test), Partikel
   nicht. Das Dia liegt quadratisch auf
   dem Kegel. Es gibt keine kleineren Bildstufen, ein sehr feines Bild flimmert also in der Ferne.
@@ -56,9 +56,10 @@ Unreal: Rect Light.
   ein Spiegel die Scheibe so hell zeigt, wie sie ist. Der Schatten fällt aus der Mitte über die vorhandenen Würfel- und Kegelkarten.
 - **Test:** Boden vor einer geneigten Scheibe gegen die Summe über 576 Teilflächen, für flache und runde Netze: höchstens 0,003 plus
   2 % daneben. Hinter der Scheibe ist es schwarz. Ein polierter Metallboden zeigt sie an der
-  gespiegelten Stelle, so breit und mit 0,89 statt 0,90 so hell, wie sie ist.
+  gespiegelten Stelle, so breit und mit 0,89 statt 0,90 so hell, wie sie ist. Ein Brett unter ihr wirft den Schatten ihrer Mitte.
 - **Grenzen:** Der Schatten hat harte Kanten wie bei einem Punkt. Was die Scheibe selbst darstellt, muss hinter dem Licht liegen, sonst wirft
-  es Schatten. Partikel und Dunst rechnen mit dem Raumwinkel statt der genauen Form. Ein Dia passt nicht davor.
+  es Schatten. Partikel und Billboards sehen eine runde Scheibe gleicher Größe, der Dunst
+  nur ihren Raumwinkel. Ein Dia passt nicht davor.
 
 ## Lichtkanäle
 

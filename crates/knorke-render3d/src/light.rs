@@ -411,7 +411,10 @@ impl FrameLight {
             let l = lights.get(id)?;
             let to = l.pos - p.position;
             let cone = l.cone.map_or(1.0, |c| c.shape().factor(to, to.length()));
-            let panel = l.panel.map_or(1.0, |p| p.share(to));
+            // `light_point` takes the falloff of a point, which this turns into that of a panel (`LampFalloff`)
+            let panel = l.panel.filter(|p| p.sides().is_some()).map_or(1.0, |p| {
+                p.share(to) * (1.0 + to.dot(to) / (l.radius * l.radius)).powi(2)
+            });
             Some((l, c.map(|c| c * cone * panel)))
         });
         let l = step_light(light_point(self.base, picked, p.position), self.levels);
@@ -531,6 +534,31 @@ mod tests {
         };
         let down = below(Vec3::new(0.0, -1.0, 0.0));
         assert!(down > below(Vec3::new(0.0, 1.0, 0.0)) + 0.05, "{down}");
+        // a panel lights one before it as a wall that faces it, by its own falloff
+        lights.ambient.1 = 0.0;
+        lights.sun = None;
+        let panel = knorke_scene3d::light::Panel {
+            facing: Vec3::new(0.0, -1.0, 0.0),
+            half_width: 0.5,
+            half_height: 0.5,
+        };
+        let lamp = PointLight {
+            panel: Some(panel),
+            flicker: 0.0,
+            ..torch
+        };
+        assert!(lights.set(0, lamp));
+        let frame = FrameLight::new(&lights, &view, 0.7, true, 0);
+        let mut at = |y: f32| {
+            let position = torch.pos - Vec3::new(0.0, y, 0.0);
+            frame.particle(&lights, &Particle { position, ..p }, [1.0; 3])[0]
+        };
+        let end = |q: f32| (1.0 - q.powi(4)).powi(2);
+        for y in [0.5f32, 1.5, 2.0] {
+            let want = end(y / 3.0) / (1.0 + std::f32::consts::PI * y * y);
+            assert!((at(y) - want).abs() < 1e-5, "{y}: {} {want}", at(y));
+        }
+        assert_eq!(at(-0.5), 0.0, "behind it");
         let glow = Particle {
             flags: PARTICLE_EMISSIVE,
             ..p

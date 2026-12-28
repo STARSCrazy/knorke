@@ -201,8 +201,8 @@ impl Panel {
         sized.then(|| [right * self.half_width, up * self.half_height])
     }
 
-    /// Its light at a point, 0..2, as a factor on that of surroundings so bright all around it; `to` leads from the point
-    /// to its middle. 0 behind it, 1 without a size.
+    /// Its light on a surface that faces it, as a share of its own brightness: 1 right before it, exact for a round one
+    /// seen straight on. `to` leads from the surface to its middle. 0 behind it, 1 without a size.
     pub fn share(&self, to: Vec3) -> f32 {
         let Some([wide, high]) = self.sides() else {
             return 1.0;
@@ -213,7 +213,7 @@ impl Panel {
             return 0.0;
         }
         let seen = seen / d2.sqrt();
-        seen / (core::f32::consts::PI * d2 + 0.5 * seen)
+        seen / (core::f32::consts::PI * d2 + seen)
     }
 }
 
