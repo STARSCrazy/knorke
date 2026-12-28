@@ -24,6 +24,8 @@ struct Kept
 
 // Samples the mean remembers: about one round of the shifts, whatever the size.
 static const float kMost = 16.0;
+// The same where the picture moves: each time it is read between its pixels it gets a little softer.
+static const float kMoving = 6.0;
 // What the blurred guess from the samples all around counts in a pixel that has none of its own.
 static const float kGuess = 0.1;
 // Half the box a kept colour has to lie in, in standard deviations of the 3 x 3 samples.
@@ -68,7 +70,16 @@ float3 Before(float2 at, float2 size)
     c += float4(Light.SampleLevel(LightLinear, float2(low.x, near.y), 0).rgb, 1.0) * (w0.x * w.y);
     c += float4(Light.SampleLevel(LightLinear, float2(high.x, near.y), 0).rgb, 1.0) * (w3.x * w.y);
     c += float4(Light.SampleLevel(LightLinear, float2(near.x, high.y), 0).rgb, 1.0) * (w.x * w3.y);
-    return max(c.rgb / c.a, 0.0);
+    // the weights below zero keep it sharp, but beside a window many times brighter than the wall they would draw a
+    // black seam
+    float3 least = 1e9, most = 0.0;
+    [unroll] for (int k = 0; k < 4; k++) {
+        int2 t = clamp(int2(mid) + int2(k & 1, k >> 1), 0, int2(size) - 1);
+        float3 v = Light.Load(int3(t, 0)).rgb;
+        least = min(least, v);
+        most = max(most, v);
+    }
+    return clamp(c.rgb / c.a, 0.8 * least, 1.25 * most);
 }
 
 Kept main(float4 position : SV_Position)
@@ -152,6 +163,7 @@ Kept main(float4 position : SV_Position)
     if (known) {
         kept = Before(from, size);
         count = Light.SampleLevel(LightLinear, from / size, 0).a;
+        count = min(count, lerp(kMost, kMoving, saturate(2.0 * length(way))));
         float3 box = kBox * max(spread, kWide * late * float3(1.0, 0.5, 0.5)) + 0.002;
         float3 seen = Seen(kept) - mean;
         float3 over = abs(seen) / box;
