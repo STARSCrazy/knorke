@@ -68,6 +68,7 @@ OpaqueOut main(SurfaceOut i, bool back : SV_IsFrontFace) // the CPU's front face
 OpaqueOut main(SurfaceOut i)
 {
 #endif
+    DitherShift = DitherTurn();
     bool repeat = (i.texture & 0x80000000u) != 0u;
     uint4 info = TextureInfo(i.texture & kTexture);
     uint whole = info.y;
@@ -106,8 +107,7 @@ OpaqueOut main(SurfaceOut i)
 #endif
     info = SurfaceLevel(info, i.uv, i.position, i.near, i.face, repeat, Lod);
     if (i.face.w < 0.0) {
-        uint2 pixel = uint2(i.position.xy) & 3u;
-        uint rank = kBayer4[pixel.y][pixel.x];
+        uint rank = Bayer(i.position.xy);
         if (rank < i.face.z || rank >= -i.face.w) discard;
     }
     float4 normal = i.normal;
@@ -149,7 +149,7 @@ OpaqueOut main(SurfaceOut i)
             c.a = c.a < 0.45 ? 0.0 : 1.0;
         }
 #endif
-        if (c.a < (LookOn.z != 0u ? kCut[corner.y * 2u + corner.x] : 0.5)) {
+        if (c.a < ((LookOn.z & 1u) != 0u ? kCut[corner.y * 2u + corner.x] : 0.5)) {
             discard;
         }
         base = c.rgb;

@@ -380,8 +380,7 @@ float SoftShadow(float3 pos, float3 n, float3 f, float3 right, float3 up, float 
 // The ordered dither threshold (0..1) of screen pixel `position` (scene.rs dither_at, the colour dither's matrix).
 float DitherAt(float4 position)
 {
-    uint2 p = uint2(position.xy) & 3u;
-    return (float(kBayer4[p.y][p.x]) + 0.5) / 16.0;
+    return (float(Bayer(position.xy)) + 0.5) / 16.0;
 }
 
 // The sun's shadow on a surface point (n.l = ndl) by the maps from box `from` on: hard, or soft over SunSoft.w

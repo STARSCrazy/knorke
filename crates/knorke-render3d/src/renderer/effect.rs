@@ -103,7 +103,7 @@ impl<'d> Renderer3d<'d> {
         into: TextureRef<'_>,
     ) -> Result<(), Diagnostic> {
         let fragment = StageBindings {
-            samplers: &[self.linear(picture), self.depth_read()?],
+            samplers: &[self.linear(picture), self.shown_depth()?],
             uniforms: &[&effect.uniform[..effect.bytes]],
             ..Default::default()
         };

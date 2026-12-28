@@ -120,8 +120,7 @@ uint4 PickLevel(uint4 info, float l, float2 pixel, bool dither)
     precise float frac = l - fl;
     float thr = 0.5;
     if (dither) {
-        uint2 p = uint2(pixel) & 3u;
-        thr = (float(kBayer4[p.y][p.x]) + 0.5) / 16.0;
+        thr = (float(Bayer(pixel)) + 0.5) / 16.0;
     }
     return Level(info, frac > thr ? fl + 1.0 : fl);
 }

@@ -92,7 +92,7 @@ impl<'d> Renderer3d<'d> {
         };
         let read = [
             self.linear(picture),
-            self.depth_read()?,
+            self.shown_depth()?,
             self.nearest(meter),
             self.linear(near),
             self.linear(flare),

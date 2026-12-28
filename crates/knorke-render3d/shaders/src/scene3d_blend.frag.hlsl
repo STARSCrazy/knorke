@@ -23,6 +23,7 @@ float4 main(SurfaceOut i) : SV_Target0
     if (LookOn.w == kInspectOverdraw) {
         return kLayer;
     }
+    DitherShift = DitherTurn();
     bool repeat = (i.texture & 0x80000000u) != 0u;
     uint4 info = TextureInfo(i.texture & kTexture);
     uint whole = info.y;

@@ -12,5 +12,5 @@ float2 main(float3 then : TEXCOORD0, float4 position : SV_Position) : SV_Target0
         discard;
     }
     // near / depth is the view depth
-    return Way(position.xy, then * (position.z / Lens.w));
+    return Way((position.xy - Raster.xy) / Raster.z, then * (position.z / Lens.w));
 }

@@ -96,6 +96,7 @@ float3 Beyond(float4 position, float3 d, float rough)
 
 float4 main(SurfaceOut i, bool back : SV_IsFrontFace) : SV_Target0 // the CPU's front faces turn the other way
 {
+    DitherShift = DitherTurn();
     uint id = i.texture & kTexture;
     uint4 info = TextureInfo(id);
     uint whole = info.y;

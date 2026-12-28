@@ -12,7 +12,8 @@
 //! picture in two passes; a particle of the host's rides in the list. A probe taken once before
 //! (C9), and one of a room, lights every frame, and the ambient occlusion (C10) shades it, with contact shadows, a
 //! capsule and bounced light (`docs/3d/unreal/shade.md`). A crowd sways in the wind among a swarm and a ribbon.
-//! A mesh bends what is behind it, and a texture shows each picture in the next.
+//! A mesh bends what is behind it, and a texture shows each picture in the next. Then the same with many frames
+//! gathered to one picture, in place of the look pass (`docs/3d/unreal/temporal.md`).
 //! Command buffer acquire and submit are the host's and stay outside.
 //!
 //! Needs the feature `gpu` of this crate, a Vulkan device and the shader pack of
@@ -267,7 +268,7 @@ fn steady_state_render3d_allocates_nothing() {
         r.take_room(&mut cmd, &around, 0, room).unwrap();
         cmd.submit_and_wait().unwrap();
         let mut time = 0.0;
-        let mut frames = |n: u32| -> u64 {
+        let mut frames = |n: u32, gathers: bool| -> u64 {
             let mut counted = 0;
             for _ in 0..n {
                 time += 0.13;
@@ -318,9 +319,11 @@ fn steady_state_render3d_allocates_nothing() {
                             color: Srgba8::rgb(0x40, 0x50, 0x60),
                         },
                         look,
-                        quantize: true,
+                        // hard pixels, or many frames to one picture
+                        quantize: !gathers,
                         dither: true,
-                        outlines: Some(Outlines::default()),
+                        outlines: (!gathers).then(Outlines::default),
+                        temporal: gathers.then_some(0.67),
                         motion_blur: 0.5,
                         flare: Some(knorke_render3d::Flare::default()),
                         ambient_occlusion: Some(AmbientOcclusion {
@@ -361,9 +364,15 @@ fn steady_state_render3d_allocates_nothing() {
             }
             counted
         };
-        frames(3); // warm: pipelines, depth target, buffers, the renderer's tables
-        let live = gpu.counter().live();
-        assert_eq!(frames(5), 0, "steady-state render3d frame allocated");
-        assert_eq!(gpu.counter().live(), live, "no GPU object per frame");
+        for gathers in [false, true] {
+            frames(3, gathers); // warm: pipelines, depth target, buffers, the renderer's tables
+            let live = gpu.counter().live();
+            assert_eq!(
+                frames(5, gathers),
+                0,
+                "steady-state render3d frame allocated"
+            );
+            assert_eq!(gpu.counter().live(), live, "no GPU object per frame");
+        }
     });
 }

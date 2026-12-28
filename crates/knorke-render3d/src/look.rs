@@ -536,8 +536,9 @@ pub fn lens_uniform(
 /// view's right, up and forward are to a direction of this one, w = how far the eye has moved
 /// along each; projection (cx, cy, focal, near) of this view; cx, cy and focal of the last one
 /// and the share of the way the shutter is open for; the longest streak and the side of a tile of
-/// `scene3d_way_tiles.frag` in pixels, unused.
-pub type MotionUniform = [[f32; 4]; 6];
+/// `scene3d_way_tiles.frag` in pixels, unused; how the scene is drawn: shifted by so many of its
+/// pixels right and down, at which share of the size, 1 = something moved by itself.
+pub type MotionUniform = [[f32; 4]; 7];
 
 /// Longest streak as a share of the picture's height.
 const LONGEST_STREAK: f32 = 0.09;
@@ -577,6 +578,7 @@ pub fn motion_uniform(last: &ViewUniform, view: &ViewUniform, share: f32) -> Opt
         view[4],
         [cx, cy, focal, share],
         [longest, tile, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
     ])
 }
 
