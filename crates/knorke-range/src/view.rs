@@ -1232,6 +1232,8 @@ impl<'d> View<'d> {
                 strength: 1.0,
             }),
             soft_cutouts: shrunk,
+            // where the picture is not drawn large first
+            smooth_edges: self.smooth_edges && !shrunk,
             ambient_occlusion: self.ambient_occlusion,
             // by day it is no more than a haze over the far wall
             mist: self.mist.map(|m| Mist {
