@@ -18,7 +18,9 @@ pub(super) struct GpuCrowd<'d> {
     mesh: Revision,
     pub(super) places: Buffer<'d>,
     /// Around all of them, however the wind bends them.
-    bounds: Bounds,
+    pub(super) bounds: Bounds,
+    /// Of the largest of them.
+    pub(super) scale: f32,
 }
 
 /// One draw of a crowd into the picture or a shadow map.
@@ -158,6 +160,7 @@ impl<'d> Renderer3d<'d> {
             mesh: mesh.revision(),
             places,
             bounds: bounds(ends),
+            scale: crowd.places().iter().fold(0.0, |s, p| s.max(p.scale.abs())),
         };
         self.crowds.insert(handle, written);
         self.uploads.push(Upload::Crowd(handle));

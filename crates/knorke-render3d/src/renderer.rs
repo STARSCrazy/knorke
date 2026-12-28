@@ -54,6 +54,7 @@ mod memory;
 mod mirror;
 mod mist;
 mod motion;
+mod need;
 #[cfg(feature = "virtual-geometry")]
 mod occlusion;
 mod photos;
@@ -921,8 +922,11 @@ pub struct Stats3d {
     pub vertices: u32,
     /// Point lights that light the frame.
     pub lights: u32,
-    /// Photos ([`Options3d::photos`]) that still show less than their full size, because they are on their way.
+    /// Photos ([`Options3d::photos`]) that show less than the picture needs, because they are on their way or the
+    /// budget has no room.
     pub photos_waiting: u32,
+    /// Bytes of photos the frame brings to the GPU.
+    pub photo_bytes: u32,
     /// Grid chunks and meshes left out of `draws` because they lie outside the view or beyond
     /// their sight range (`MeshDraw::sight`, `Options3d::draw_distance`).
     pub culled: u32,

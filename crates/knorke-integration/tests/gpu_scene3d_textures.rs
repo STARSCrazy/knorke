@@ -11,7 +11,7 @@ mod common;
 
 use knorke_contract_tests::counting_alloc::{Counting, thread_allocations};
 use knorke_gpu::test_support::on_each_backend;
-use knorke_gpu::{CommandBuffer, Gpu};
+use knorke_gpu::{CommandBuffer, Gpu, TextureRef};
 use knorke_lighting::PointLight;
 use knorke_math::{Srgba8, linear_to_srgb, srgb_to_linear};
 use knorke_render::camera::View;
@@ -290,14 +290,35 @@ fn layers_and_levels_keep_their_colours() {
     });
 }
 
+/// Specks of all colours, four texels wide.
+fn noise(side: usize, seed: u64) -> Texture {
+    painted(side, |x, y| {
+        let n = splitmix64(seed ^ (x / 4 + side * (y / 4)) as u64).to_le_bytes();
+        [n[0], n[1], n[2], 255]
+    })
+}
+
+/// Prepares and records a frame; the allocations of both.
+fn allocations<'d>(
+    gpu: Gpu<'d>,
+    r: &mut Renderer3d<'d>,
+    f: &Frame3d<'_>,
+    target: TextureRef<'_>,
+) -> u64 {
+    let before = thread_allocations();
+    r.prepare(f, target).unwrap();
+    let prepared = thread_allocations() - before;
+    // record holds the command buffer of the host, whose own is outside
+    let mut cmd = CommandBuffer::acquire(gpu.device()).unwrap();
+    let before = thread_allocations();
+    r.record(&mut cmd, target).unwrap();
+    let recorded = thread_allocations() - before;
+    cmd.submit_and_wait().unwrap();
+    prepared + recorded
+}
+
 #[test]
 fn photos_come_in_steps_and_then_cost_nothing() {
-    let noise = |side: usize, seed: u64| {
-        painted(side, |x, y| {
-            let n = splitmix64(seed ^ (x / 4 + side * (y / 4)) as u64).to_le_bytes();
-            [n[0], n[1], n[2], 255]
-        })
-    };
     let textures = (0..4).map(|k| noise([512, 1024, 512, 512][k], k as u64));
     let textures: Vec<_> = textures.map(|t| t.as_photo(Photo::Color)).collect();
     let another = noise(1024, 9).as_photo(Photo::Color);
@@ -329,19 +350,8 @@ fn photos_come_in_steps_and_then_cost_nothing() {
         // 2.5 MB in steps of a half
         assert!((5..=6).contains(&frames), "{frames} frames");
 
-        // record holds the command buffer of the host, whose own is outside
-        let mut steady = 0;
-        for _ in 0..4 {
-            let before = thread_allocations();
-            r.prepare(&f, target.texture_ref()).unwrap();
-            steady = thread_allocations() - before;
-            let mut cmd = CommandBuffer::acquire(gpu.device()).unwrap();
-            let before = thread_allocations();
-            r.record(&mut cmd, target.texture_ref()).unwrap();
-            steady += thread_allocations() - before;
-            cmd.submit_and_wait().unwrap();
-        }
-        assert_eq!(steady, 0, "allocations in the steady state");
+        let steady = (0..4).map(|_| allocations(gpu, &mut r, &f, target.texture_ref()));
+        assert_eq!(steady.last(), Some(0), "allocations in the steady state");
 
         // another texture instead of one: the others stay
         scene.textures.replace(1, another.clone());
@@ -448,5 +458,65 @@ fn a_normal_map_stands_for_the_same_relief() {
         let off = error(&old, &of(Photo::Color, 0.0, on), 0..H);
         println!("colour off by {off:.2}");
         assert!(off < 1.5, "{off}");
+    });
+}
+
+#[test]
+fn a_budget_holds_what_the_picture_needs() {
+    // walls of eight metres in a row, each its own photo of 1024 texels; there is room for one like that (1.3 MiB)
+    // beside all of them at 512 (0.3)
+    let photos: Vec<_> = (0..6)
+        .map(|k| noise(1024, k).as_photo(Photo::Color))
+        .collect();
+    let (mut scene, mut list) = (Scene3d::default(), DrawList::default());
+    for (k, photo) in photos.into_iter().enumerate() {
+        let texture = scene.textures.add(photo);
+        let (x0, x1) = (8.0 * k as f32 - 4.0, 8.0 * k as f32 + 4.0);
+        let corners = [[x0, 4.0], [x1, 4.0], [x1, -4.0], [x0, -4.0]];
+        let mesh = quad(corners.map(|[x, y]| [x, y, 0.0]), 1.0);
+        let mesh = scene.meshes.insert(mesh);
+        list.push(DrawItem::Mesh(mesh, MeshDraw::new(texture, 1.0, false)));
+    }
+    let before_wall = |k: usize| Camera {
+        position: Vec3::new(8.0 * k as f32, 0.0, 2.0),
+        ..before_squares(0.0)
+    };
+    let tight = Photos {
+        budget: 4 << 20,
+        upload: 256 << 10,
+        ..Photos::default()
+    };
+    on_each_backend(|gpu, packs| {
+        let target = hdr_target(gpu, W, H);
+        let [mut all, mut some] = [0; 2].map(|_| Renderer3d::new(gpu, packs.clone()).unwrap());
+        for wall in [0, 3, 1] {
+            let camera = before_wall(wall);
+            let whole = options(Some(Photos::default()));
+            let want = settled(gpu, &mut all, &frame(&scene, &list, &camera, whole));
+            let f = frame(&scene, &list, &camera, options(Some(tight)));
+            let first = error(&draw(gpu, &mut some, &f, &target), &want, 0..H);
+            let (mut frames, mut brought) = (1, some.stats().photo_bytes);
+            while some.stats().photo_bytes > 0 {
+                let new = allocations(gpu, &mut some, &f, target.texture_ref());
+                assert!(new == 0 || wall == 0, "{new} allocations on the way");
+                assert!(some.stats().photo_bytes <= tight.upload);
+                assert!(held(&some) <= tight.budget + 1024);
+                (frames, brought) = (frames + 1, brought + some.stats().photo_bytes);
+            }
+            let picture = draw(gpu, &mut some, &f, &target);
+            look(
+                &format!("photo_budget_{wall}"),
+                &[&want[..], &picture].concat(),
+                W,
+            );
+            let off = error(&picture, &want, 0..H);
+            println!(
+                "wall {wall}: off by {first:.2}, after {frames} frames and {brought} bytes by {off:.2}; {} of {} bytes",
+                held(&some),
+                held(&all)
+            );
+            assert_eq!(some.stats().photos_waiting, 0);
+            assert!(off < 1.0 && first > 2.0 * off, "{first} {off}");
+        }
     });
 }

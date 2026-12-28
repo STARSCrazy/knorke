@@ -45,3 +45,40 @@ Stand 2026-12-28.
   - Bunte Kanten in einem Block verlieren am meisten, weil Art 6 nur eine Linie kennt.
   - Fertige Blöcke aus einer Datei (DDS, KTX) nimmt `as_photo` nicht an.
   - Wer `Texture::texels` danach ändert, muss `as_photo` noch einmal rufen.
+
+## Nur so fein wie nötig
+
+Stand 2026-12-28.
+
+- **Angabe:** `Photos { budget: 512 << 20, upload: 16 << 20, .. }`. `budget` ist der Platz auf der Grafikkarte in Byte, `upload` das Meiste, was ein Frame dorthin bringt.
+- **Verfahren** (`renderer/photos.rs`, `renderer/need.rs`):
+  - Passen alle Fotos in voller Größe ins Budget, liegen sie so da und nichts wird gerechnet.
+  - Sonst bekommt jedes Foto Platz bei 512 Texeln, und die feineren Größen teilen sich den Rest. Die Arrays entstehen mit der Szene und bleiben.
+  - Wie fein ein Foto sein muss, rechnet die CPU in jedem Frame: Texel je Meter auf dem Netz, Abstand und Brennweite, für je 128 Dreiecke eines Netzes einzeln. Was außerhalb des Bilds liegt, zählt ein Viertel. Relief-, Leucht- und Schichtkarten zählen mit ihrer Fläche. Von der Grafikkarte wird nichts zurückgelesen.
+  - Jedes Foto zeigt erst seine Stufe mit 256 Texeln, dann die mit 512, dann die nötige. Ist nichts frei, gibt das Foto seinen Platz her, das ihn am wenigsten braucht. Es muss deutlich weniger brauchen (Faktor 1,25), sonst würden zwei sich abwechseln.
+- **Zahlen:** `Stats3d::photos_waiting` zählt Fotos, die gröber sind als nötig, `photo_bytes` die Bytes dieses Frames.
+- **Test:** `a_budget_holds_what_the_picture_needs` geht auf Vulkan und D3D12 an sechs Wänden mit je einem Foto von 1024 Texeln entlang. Das Budget lässt eine davon in voller Größe zu. Nach 8 Frames mit höchstens 256 KiB ist die Wand vor dem Auge gleich der ohne Grenze (0,00 Stufen, im ersten Frame 24,4). Belegt sind 3,5 von 8,4 MB, und unterwegs legt kein Frame Speicher an. Unit-Tests prüfen die Verteilung des Budgets, die Verdrängung und den Bedarf.
+- **Grenzen:**
+  - Verdeckte Flächen zählen wie sichtbare.
+  - Was nur Raster oder Sprites zeigen, sagt keinen Bedarf an. Es will seine volle Größe, aber mit dem niedrigsten Rang.
+  - Die Größen sind Zweierstufen ab 512. Ein Foto von 4096 Texeln braucht als Schritt nach 2048 dessen Platz zusätzlich.
+  - Die Texel selbst bleiben im Hauptspeicher. Nachladen von der Platte gibt es nicht.
+
+## Gemessen am Sun Temple
+
+RX 6700 XT, Vulkan, 1200 x 643, Release, 2026-12-28. 96 Texturen mit 1024 Texeln, vier Kameraplätze, 120 Frames je Art im Wechsel. Der Rechner war nebenher mit anderen Builds belegt, darum zählt nur das schnellste Zehntel. Die Zeit läuft bis `submit_and_wait` zurückkommt.
+
+| | ohne Fotos | alle in voller Größe | Budget 64 MiB |
+|---|---|---|---|
+| Fotos auf der Grafikkarte | – | 128 MiB | 64 MiB |
+| Pool-Puffer | 1024 MiB | 128 MiB | 128 MiB |
+| Frame, Platz 1 | 10,9 ms | 11,5 ms | 12,8 ms |
+| Frame, Platz 2 | 9,9 ms | 10,0 ms | 10,6 ms |
+| Frame, Platz 3 | 20,3 ms | 20,2 ms | 21,5 ms |
+| Frame, Platz 4 | 21,3 ms | 21,5 ms | 21,1 ms |
+| `prepare` (CPU) | 0,06 ms | 0,07 ms | 0,19–0,23 ms |
+
+- Der Pool-Puffer wächst in Zweierpotenzen. Darin liegt auch das Himmelsbild.
+- Schneller wird das Bild durch Fotos hier nicht. Der Gewinn sind Speicher und Schärfe: Die Fugen der schräg gesehenen Wände bleiben Linien.
+- Mit 64 MiB sind je nach Platz 12 bis 36 Fotos gröber als nötig. An Platz 1 und 2 liegt das Bild höchstens 0,4 Stufen neben dem mit allen.
+- `as_photo` für alle 96 Texturen nacheinander gehört zu den 87 s, die der Aufbau der Szene auf dem belegten Rechner brauchte. Ein Spiel sollte das auf mehrere Threads verteilen.
