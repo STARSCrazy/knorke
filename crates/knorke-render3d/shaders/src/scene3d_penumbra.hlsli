@@ -8,6 +8,7 @@
 #ifndef KNORKE_SCENE3D_PENUMBRA_HLSLI
 #define KNORKE_SCENE3D_PENUMBRA_HLSLI
 
+static const int kSeek = 32;
 static const int kLooks = 16;
 static const int kDisc = 24;
 // What casts farther away than this counts as this far.
@@ -37,18 +38,17 @@ float2 OnDisc(int i, float turn, float far)
     return way * far;
 }
 
-// Look i of the first ones: the middle, then all over the disc, or much denser towards the middle, where alone what stands
-// near casts.
-float2 LookAt(int i, float turn, float reach, bool all_over)
+// How far from the middle look i of the first ones is: as many of them between 1 and 2 texels as between a half of the
+// reach and all of it, since what is found may stand anywhere. `shift`: 0 to 1, another one for the pixel beside.
+float SeekAt(int i, float shift, float texel, float reach)
 {
-    float share = (float(max(i, 1)) - 0.5) / float(kLooks);
-    return i == 0 ? 0.0 : OnDisc(i, turn, reach * (all_over ? sqrt(share) : share * share));
+    return i == 0 ? 0.0 : texel * pow(max(reach / texel, 1.0), (float(i) - 1.0 + shift) / float(kSeek));
 }
 
-// Place j of the disc.
-float2 Spread(int j, float turn, float radius)
+// Place j of `count` all over a disc.
+float2 Spread(int j, int count, float turn, float radius)
 {
-    return OnDisc(j, turn, radius * sqrt((float(j) + 0.5) / float(kDisc)));
+    return OnDisc(j, turn, radius * sqrt((float(j) + 0.5) / float(count)));
 }
 
 // How far before the surface something `off` beside the point must stand to shade it, so that what curves towards the
@@ -63,6 +63,7 @@ struct SunMap
 {
     float2 at;   // the point in its texels
     float texel; // the side of one in the world
+    float room;  // so far around the point it reaches
     int left;    // where the map starts in the texture
 };
 
@@ -75,9 +76,10 @@ uint SunMapCount()
     return k + 1u;
 }
 
-// Map k of `count`, the finest first; false where what lies `reach` around the point leaves it.
-bool SunMapAt(uint k, uint count, float3 pos, float reach, out SunMap m)
+// Map k of `count`, the finest first.
+SunMap SunMapAt(uint k, uint count, float3 pos)
 {
+    SunMap m;
     bool wide = k + 1u >= count;
     float4 box = wide ? ShadowOrigin : ShadowNear[min(k, kNearBoxes - 1u)];
     float n = Shadow.z;
@@ -85,8 +87,20 @@ bool SunMapAt(uint k, uint count, float3 pos, float reach, out SunMap m)
     m.texel = 2.0 * box.w / n;
     m.at = 0.5 * n + float2(Dot3(e, ShadowRight.xyz), -Dot3(e, ShadowUp.xyz)) / m.texel;
     m.left = wide ? 0 : int(n) * int(k + 1u);
-    float edge = reach / m.texel + 2.0;
-    return all(m.at >= edge) && all(m.at < n - edge);
+    float2 edge = min(m.at, n - m.at);
+    m.room = (min(edge.x, edge.y) - 2.0) * m.texel;
+    return m;
+}
+
+// The finest map from k on that holds what lies `reach` around the point, or the widest.
+SunMap SunMapFor(inout uint k, uint count, float3 pos, float reach)
+{
+    SunMap m = SunMapAt(k, count, pos);
+    while (m.room < reach && k + 1u < count) {
+        k++;
+        m = SunMapAt(k, count, pos);
+    }
+    return m;
 }
 
 float SunStored(SunMap m, int2 t)
@@ -94,75 +108,89 @@ float SunStored(SunMap m, int2 t)
     return SunShadowMap.Load(int3(m.left + t.x, t.y, 0));
 }
 
-// The lit share of the sun at `pos` on a face with normal n, by map `from` or the next that holds all that counts.
-float SoftSunFrom(uint from, float3 pos, float3 n, float turn)
+// What hides the light from a place: how much of the looks (`before`), and of what belongs to it for sure the sum, the
+// number and the most of what tells how wide its edge is.
+struct Hidden
+{
+    int before;
+    float sum;
+    float found;
+    float most;
+};
+
+// Look `off` beside the point into a map of the sun. z: how deep the point lies, slope: how the depth of its surface grows.
+void LookSun(SunMap m, float2 off, float z, float2 slope, float size, inout Hidden h)
+{
+    int2 t = int2(floor(m.at + off / m.texel));
+    off = (float2(t) + 0.5 - m.at) * m.texel;
+    float beside = length(off);
+    float ahead = z - SunStored(m, t);
+    if (ahead + dot(slope, off) > Clear(size, m.texel, length(slope), beside)) {
+        h.before++;
+        if (beside <= ahead * size + m.texel) {
+            h.sum += ahead;
+            h.found += 1.0;
+            h.most = max(h.most, ahead);
+        }
+    }
+}
+
+// The lit share of the sun at `pos` on a face with normal n, by the maps from `from` on. `shift`: 0 to 1, the pixel's own.
+float SoftSunFrom(uint from, float3 pos, float3 n, float shift)
 {
     uint count = SunMapCount();
     float z = Dot3(pos - ShadowOrigin.xyz, SunDir.xyz);
     if (z < ShadowRight.w || z > ShadowUp.w) {
         return 1.0;
     }
+    float turn = 6.2831853 * shift;
     float size = SunEdges.x;
     float reach = size * min(z - ShadowRight.w, kFarthest);
-    SunMap m = (SunMap)0;
-    bool holds = false;
-    for (; from < count && !holds; from++) {
-        holds = SunMapAt(from, count, pos, reach, m);
-    }
-    if (!holds) {
-        return 1.0;
-    }
     // how the depth of the surface grows along the map; a card is lit from behind too
     float to_sun = -Dot3(n, SunDir.xyz);
     float2 slope = float2(Dot3(n, ShadowRight.xyz), -Dot3(n, ShadowUp.xyz)) * sign(to_sun) / max(abs(to_sun), 0.03);
-    float lean = length(slope);
-    float far = 0.0;
-    // over all that could stand in the way, if there is nothing once more closer, then over what the found needs
-    bool known = false;
-    [loop] for (int pass_ = 0; pass_ < 3; pass_++) {
-        float sum = 0.0;
-        float found = 0.0;
-        float most = 0.0;
-        int before = 0;
-        [loop] for (int i = 0; i <= kLooks; i++) {
-            int2 t = int2(floor(m.at + LookAt(i, turn, reach, known) / m.texel));
-            float2 off = (float2(t) + 0.5 - m.at) * m.texel;
-            float beside = length(off);
-            float ahead = z - SunStored(m, t);
-            if (ahead + dot(slope, off) > Clear(size, m.texel, lean, beside)) {
-                before++;
-                if (beside <= ahead * size + m.texel) {
-                    sum += ahead;
-                    found += 1.0;
-                    most = max(most, ahead);
-                }
-            }
-        }
-        if (found == 0.0) {
-            if (known) {
+    uint k = from;
+    SunMap m = SunMapFor(k, count, pos, 0.0);
+    if (m.room < 0.0) {
+        return 1.0;
+    }
+    float texel = m.texel;
+    Hidden h = (Hidden)0;
+    // over all that could stand in the way, each look by the finest map that holds it
+    [loop] for (int i = 0; i <= kSeek; i++) {
+        float far = SeekAt(i, shift, texel, reach);
+        if (far > m.room) {
+            m = SunMapFor(k, count, pos, far);
+            if (far > m.room) {
                 break;
             }
-            if (pass_ > 0) {
-                return 1.0;
-            }
-            reach *= 0.125;
-            continue;
         }
-        if (before > kLooks) {
-            return 0.0;
-        }
-        far = min(sum / found, kFarthest);
-        if (known) {
-            break;
-        }
-        known = true;
-        reach = 1.15 * min(most, kFarthest) * size;
+        LookSun(m, OnDisc(i, turn, far), z, slope, size, h);
     }
-    float radius = far * size;
+    if (h.found == 0.0) {
+        return 1.0;
+    }
+    if (h.before > kSeek) {
+        return 0.0;
+    }
+    // over what the found needs: how far away it is on the mean
+    k = from;
+    reach = 1.15 * size * min(h.most, kFarthest);
+    m = SunMapFor(k, count, pos, reach);
+    reach = min(reach, m.room);
+    float radius = size * h.sum / h.found;
+    h = (Hidden)0;
+    [loop] for (int l = 0; l < kLooks; l++) {
+        LookSun(m, Spread(l, kLooks, turn, reach), z, slope, size, h);
+    }
+    if (h.before == kLooks) {
+        return 0.0;
+    }
+    radius = min(h.found > 0.0 ? size * h.sum / h.found : radius, reach);
     // a coarser map shows a wide disc as well, and there the places leave no gaps between them
-    [loop] for (uint k = from; k < count; k++) {
-        SunMap next;
-        if (!SunMapAt(k, count, pos, radius, next) || next.texel > 0.25 * radius) {
+    [loop] for (k++; k < count; k++) {
+        SunMap next = SunMapAt(k, count, pos);
+        if (next.room < radius || next.texel > 0.25 * radius) {
             break;
         }
         m = next;
@@ -170,13 +198,13 @@ float SoftSunFrom(uint from, float3 pos, float3 n, float turn)
     radius = max(radius, 0.75 * m.texel);
     float lit = 0.0;
     [loop] for (int j = 0; j < kDisc; j++) {
-        float2 at = m.at - 0.5 + Spread(j, turn, radius) / m.texel;
+        float2 at = m.at - 0.5 + Spread(j, kDisc, turn, radius) / m.texel;
         int2 t = int2(floor(at));
         float2 w = at - float2(t);
         for (int c = 0; c < 4; c++) {
             int2 q = int2(c & 1, c >> 1);
             float2 off = (float2(t + q) + 0.5 - m.at) * m.texel;
-            float behind = z + dot(slope, off) - Clear(size, m.texel, lean, length(off));
+            float behind = z + dot(slope, off) - Clear(size, m.texel, length(slope), length(off));
             float2 part = select(q == 0, 1.0 - w, w);
             lit += behind > SunStored(m, t + q) ? 0.0 : part.x * part.y;
         }
@@ -188,9 +216,9 @@ float SoftSun(float4 position, float3 pos, float3 n)
 {
     float share;
     uint box = min(SunBoxAt(pos, share), SunMapCount() - 1u);
-    float turn = 6.2831853 * DitherAt(position);
-    float lit = SoftSunFrom(box, pos, n, turn);
-    return share < 1.0 ? lerp(SoftSunFrom(box + 1u, pos, n, turn), lit, share) : lit;
+    float shift = DitherAt(position);
+    // where one box passes into the next each pixel takes one of both: a mix would cost twice as much everywhere
+    return SoftSunFrom(share > shift ? box : box + 1u, pos, n, shift);
 }
 
 bool HasCone(uint lamp)
@@ -253,89 +281,103 @@ float Ahead(uint lamp, uint face, int2 t, float3 n, float c)
     return max(1.0 - CubeShadowMap.Load(int3(corner + t, 0)) / deep, 0.0);
 }
 
+// A lamp's light at a point: its map, the way there and the length of it, n: the normal of the face along the axes of the
+// world, c: n times the way, the axes across the way, the side of a texel at the point, how slanting the light falls.
+struct LampSight
+{
+    uint lamp;
+    float3 to;
+    float d;
+    float3 n;
+    float c;
+    float3 right;
+    float3 up;
+    float texel;
+    float lean;
+};
+
+// LookSun for a lamp of radius `size`: what is summed is how wide the light spreads past the found.
+void LookLamp(LampSight s, float2 off, float size, inout Hidden h)
+{
+    uint face;
+    float2 t;
+    if (!LampTexel(s.lamp, s.to + s.right * off.x + s.up * off.y, face, t)) {
+        return;
+    }
+    float ahead = Ahead(s.lamp, face, int2(t), LampAxes(s.lamp, face, s.n), s.c);
+    float beside = length(off);
+    if (ahead * s.d > Clear(size / s.d, s.texel, s.lean, beside)) {
+        h.before++;
+        float over = size * ahead / max(1.0 - ahead, 1e-3);
+        if (beside <= over + s.texel) {
+            h.sum += over;
+            h.found += 1.0;
+            h.most = max(h.most, over);
+        }
+    }
+}
+
 // The lit share of lamp `lamp`, a ball of radius `size` at `at`, at `pos` on a face with normal n.
 float SoftLamp(uint lamp, float4 position, float3 pos, float3 n, float3 at, float size)
 {
-    float3 to = pos - at;
-    float d = max(length(to), 1e-4);
+    LampSight s;
+    s.lamp = lamp;
+    s.to = pos - at;
+    s.d = max(length(s.to), 1e-4);
     // a card is lit from behind too
-    n = dot(n, to) > 0.0 ? -n : n;
-    float c = min(dot(n, to), -0.03 * d);
-    float3 f = to / d;
-    float3 right = normalize(cross(abs(f.y) > 0.99 ? float3(0.0, 0.0, 1.0) : float3(0.0, 1.0, 0.0), f));
-    float3 up = cross(f, right);
-    float texel = 2.0 * d / Extras[lamp].z;
+    s.n = dot(n, s.to) > 0.0 ? -n : n;
+    s.c = min(dot(s.n, s.to), -0.03 * s.d);
+    float3 f = s.to / s.d;
+    s.right = normalize(cross(abs(f.y) > 0.99 ? float3(0.0, 0.0, 1.0) : float3(0.0, 1.0, 0.0), f));
+    s.up = cross(f, s.right);
+    s.texel = 2.0 * s.d / Extras[lamp].z;
     if (HasCone(lamp)) {
-        texel /= max(length(Cones[3u * lamp + 1u].xyz), 1e-6);
+        s.texel /= max(length(Cones[3u * lamp + 1u].xyz), 1e-6);
     }
-    float lean = d / -c;
-    float turn = 6.2831853 * DitherAt(position);
+    s.lean = s.d / -s.c;
+    float shift = DitherAt(position);
+    float turn = 6.2831853 * shift;
     // what stands nearer to the lamp than a quarter of the way casts no wider edge than from there
-    float widest = min(3.0 * size, 0.25 * d);
-    float reach = widest;
-    float radius = 0.0;
-    uint face;
-    float2 t;
-    bool known = false;
-    [loop] for (int pass_ = 0; pass_ < 3; pass_++) {
-        float sum = 0.0;
-        float found = 0.0;
-        float most = 0.0;
-        int before = 0;
-        [loop] for (int i = 0; i <= kLooks; i++) {
-            float2 off = LookAt(i, turn, reach, known);
-            if (!LampTexel(lamp, to + right * off.x + up * off.y, face, t)) {
-                continue;
-            }
-            float ahead = Ahead(lamp, face, int2(t), LampAxes(lamp, face, n), c);
-            float beside = length(off);
-            if (ahead * d > Clear(size / d, texel, lean, beside)) {
-                before++;
-                float over = size * ahead / max(1.0 - ahead, 1e-3);
-                if (beside <= over + texel) {
-                    sum += over;
-                    found += 1.0;
-                    most = max(most, over);
-                }
-            }
-        }
-        if (found == 0.0) {
-            if (known) {
-                break;
-            }
-            if (pass_ > 0) {
-                return 1.0;
-            }
-            reach *= 0.125;
-            continue;
-        }
-        if (before > kLooks) {
-            return 0.0;
-        }
-        radius = sum / found;
-        if (known) {
-            break;
-        }
-        known = true;
-        reach = 1.15 * min(most, widest);
+    float widest = min(3.0 * size, 0.25 * s.d);
+    Hidden h = (Hidden)0;
+    [loop] for (int i = 0; i <= kSeek; i++) {
+        LookLamp(s, OnDisc(i, turn, SeekAt(i, shift, s.texel, widest)), size, h);
     }
-    radius = clamp(radius, 0.75 * texel, max(widest, 0.75 * texel));
+    if (h.found == 0.0) {
+        return 1.0;
+    }
+    if (h.before > kSeek) {
+        return 0.0;
+    }
+    float radius = h.sum / h.found;
+    float reach = 1.15 * min(h.most, widest);
+    h = (Hidden)0;
+    [loop] for (int l = 0; l < kLooks; l++) {
+        LookLamp(s, Spread(l, kLooks, turn, reach), size, h);
+    }
+    if (h.before == kLooks) {
+        return 0.0;
+    }
+    radius = h.found > 0.0 ? h.sum / h.found : radius;
+    radius = clamp(radius, 0.75 * s.texel, max(widest, 0.75 * s.texel));
     float lit = 0.0;
     [loop] for (int j = 0; j < kDisc; j++) {
-        float2 off = Spread(j, turn, radius);
-        if (!LampTexel(lamp, to + right * off.x + up * off.y, face, t)) {
+        float2 off = Spread(j, kDisc, turn, radius);
+        uint face;
+        float2 t;
+        if (!LampTexel(lamp, s.to + s.right * off.x + s.up * off.y, face, t)) {
             lit += 1.0;
             continue;
         }
         t -= 0.5;
         int2 q = int2(floor(t));
         float2 w = t - float2(q);
-        float3 m = LampAxes(lamp, face, n);
-        float behind = Clear(size / d, texel, lean, length(off));
+        float3 m = LampAxes(lamp, face, s.n);
+        float behind = Clear(size / s.d, s.texel, s.lean, length(off));
         for (int k = 0; k < 4; k++) {
-            int2 s = int2(k & 1, k >> 1);
-            float2 part = select(s == 0, 1.0 - w, w);
-            lit += Ahead(lamp, face, q + s, m, c) * d > behind ? 0.0 : part.x * part.y;
+            int2 c = int2(k & 1, k >> 1);
+            float2 part = select(c == 0, 1.0 - w, w);
+            lit += Ahead(lamp, face, q + c, m, s.c) * s.d > behind ? 0.0 : part.x * part.y;
         }
     }
     return lit / float(kDisc);
