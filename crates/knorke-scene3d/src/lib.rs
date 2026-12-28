@@ -24,6 +24,7 @@ pub mod camera;
 pub mod grid;
 pub mod grid_mesh;
 pub mod hair;
+pub mod hdr;
 pub mod light;
 pub mod look;
 pub mod mesh;
@@ -43,6 +44,7 @@ pub use camera::{Camera, NearFade};
 pub use grid::{Cell, DoorMode, GridHit, GridMap, Part, Quad, Span, Wall};
 pub use grid_mesh::GridMesh;
 pub use hair::{Comb, HairPoint, HairShow, Hairs};
+pub use hdr::{SCENE3D_HDR, read_hdr};
 pub use light::{
     Cone, ConeShape, Lights, MAX_CONE, MAX_LIGHTS, PointLight, Sun, SunBox, color_scaled, falloff,
     flickered_strength, frame_color, light_basis, light_point, noise, pick_lights, point_base,
@@ -55,7 +57,7 @@ pub use mesh::{
 pub use palette::Palette;
 pub use particles::{Bubbles, Burst, Emitter, Particle, emit_one};
 pub use scene::{DrawItem, DrawList, Scene3d, SceneGrid, Stain};
-pub use sea::{Sea, Shore, Sky};
+pub use sea::{Sea, Shore, Sky, SkyPicture};
 pub use sprite::{Sprite, Vertex};
 pub use texture::Texture;
 pub use textures::Textures;

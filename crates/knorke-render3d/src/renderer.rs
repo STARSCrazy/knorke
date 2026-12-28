@@ -173,8 +173,10 @@ const SEA_UNDER: ProgramIndex = 46;
 const AIR_TABLE: ProgramIndex = 47;
 const AIR: ProgramIndex = 48;
 const HAZE: ProgramIndex = 49;
+/// The sky as a picture.
+const SKY_PICTURE: ProgramIndex = 50;
 /// Programs in all.
-const COUNT: usize = 50;
+const COUNT: usize = 51;
 
 /// Format of the second target of the opaque programs with outlines: face normal and view depth
 /// in full floats, as the CPU's G-buffer compares them.
@@ -399,6 +401,7 @@ const PROGRAMS: [ProgramDesc; COUNT] = {
     all[AIR_TABLE] = ProgramDesc::new(full, "scene3d_air_table.frag", Blend::Opaque);
     all[AIR] = ProgramDesc::new(full, "scene3d_air.frag", Blend::AlphaRgb);
     all[HAZE] = ProgramDesc::new(full, "scene3d_haze.frag", Blend::AlphaRgb);
+    all[SKY_PICTURE] = ProgramDesc::new(full, "scene3d_sky_picture.frag", Blend::Opaque);
     all[SEA] = ProgramDesc {
         depth: DEPTH,
         ..ProgramDesc::new("scene3d_sea.vert", "scene3d_sea.frag", Blend::Opaque)

@@ -7,16 +7,19 @@
 
 mod common;
 
-use knorke_gpu::Gpu;
 use knorke_gpu::half_to_f32;
 use knorke_gpu::test_support::{on_each_backend, read_texture};
+use knorke_gpu::{CommandBuffer, Gpu};
 use knorke_math::{Srgba8, det};
 use knorke_render::camera::View;
 use knorke_render::texture::Texture;
 use knorke_render::{Camera, DrawItem, DrawList, Mesh, MeshDraw, Scene3d, Vec3, Vertex};
-use knorke_render3d::{Air, AirTables, Environment, Frame3d, Options3d, Renderer3d, Sea, Sky};
+use knorke_render3d::{
+    Air, AirTables, Environment, Frame3d, Options3d, Probe, Renderer3d, Sea, Sky, SkyPicture,
+};
 use knorke_scene3d::air::bright;
 use knorke_scene3d::light::Sun;
+use knorke_scene3d::read_hdr;
 
 use common::render3d::{draw_hdr, encode, hdr_target};
 
@@ -78,7 +81,7 @@ impl World {
         ];
         let mut boards = vec![(ground, Srgba8::rgb(96, 110, 70))];
         for k in 0..12 {
-            let far = 60.0 * 1.75_f32.powi(k);
+            let far = 60.0 * det::powi(1.75, k);
             let (half, high) = (0.05 * far, 0.02 * far + 25.0 + 0.09 * far);
             let x = far * [0.1, -0.35, 0.5, -0.6][k as usize % 4];
             let o = v(x - half, 0.0, -far);
@@ -298,5 +301,113 @@ fn far_things_take_the_colour_of_the_air_and_stars_show_only_at_night() {
             options.sea = Some(Sea::default());
             coast.look(gpu, &mut r, name, options);
         }
+    });
+}
+
+#[test]
+fn a_picture_is_the_sky_and_lights_the_scene() {
+    on_each_backend(|gpu, packs| {
+        let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+        // a white board before the lower half of the picture
+        let v = Vec3::new;
+        let board = [v(-9.0, -9.0, -3.0), v(18.0, 0.0, 0.0), v(0.0, 9.0, 0.0)];
+        let mut world = World::new(&[(board, Srgba8::WHITE)]);
+        world.eye = Vec3::default();
+        world.pitch = 0.0;
+        world.scene.lights.ambient = (Srgba8::WHITE, 0.0);
+        // west green, north red, east white, south blue; its middle is the north
+        let sides = [[0, 0, 200], [0, 200, 0], [200, 0, 0], [200, 200, 200]];
+        let texels: Vec<u8> = (0..64 * 32)
+            .flat_map(|k| {
+                let [r, g, b] = sides[(k % 64 + 8) / 16 % 4];
+                [r, g, b, 255]
+            })
+            .collect();
+        let photo = Texture::from_rgba(64, 32, &texels).unwrap().smoothed();
+        let photo = world.scene.textures.add(photo);
+        let with = |texture, turn, brightness| Options3d {
+            sky: Some(Sky {
+                clouds: 0.0,
+                sun: 0.0,
+                picture: Some(SkyPicture {
+                    texture,
+                    turn,
+                    brightness,
+                }),
+                ..Sky::default()
+            }),
+            ..Options3d::default()
+        };
+        let mut above = |world: &World, options| {
+            let picture = world.shot(gpu, &mut r, (W, H), options);
+            (at(&picture, W / 2, H / 4), at(&picture, W / 2, 3 * H / 4))
+        };
+        let full = knorke_math::srgb_to_linear(200.0 / 255.0);
+        let near = |c: [f32; 3], want: [f32; 3]| (0..3).all(|i| (c[i] - want[i]).abs() < 0.01);
+        let (north, down) = above(&world, with(photo, 0.0, 1.0));
+        assert!(near(north, [full, 0.0, 0.0]), "{north:?}");
+        assert_eq!(down, [0.0; 3], "the board hides it and has no light");
+        // turned to the east its middle leaves the north to what is left of it
+        let quarter = std::f32::consts::FRAC_PI_2;
+        let (turned, _) = above(&world, with(photo, quarter, 0.5));
+        assert!(near(turned, [0.0, 0.5 * full, 0.0]), "{turned:?}");
+        let gone = above(&world, with(99, 0.0, 1.0)).0;
+        assert_eq!(gone, [0.0; 3], "no such texture, no picture");
+
+        // a photo with its light: four times as bright as white
+        let light = [
+            b"#?RADIANCE\n\n-Y 1 +X 2\n".as_slice(),
+            &[128, 64, 0, 131].repeat(2),
+        ]
+        .concat();
+        let light = world.scene.textures.add(read_hdr(&light).unwrap());
+        let bright = above(&world, with(light, 0.0, 1.0)).0;
+        assert!(
+            (bright[0] - 4.0).abs() < 0.05 && (bright[1] - 2.0).abs() < 0.05,
+            "{bright:?}"
+        );
+
+        // the board faces south: with the sky in the probe its light is the blue of that side
+        let mut lit = with(photo, 0.0, 1.0);
+        lit.lighting = true;
+        let frame = Frame3d {
+            scene: &world.scene,
+            list: &world.list,
+            view: world.view(W, H),
+            time: 0.0,
+            options: lit,
+            palette: None,
+        };
+        let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+        let mut cmd = CommandBuffer::acquire(gpu.device()).unwrap();
+        r.take_probe(&mut cmd, &frame, 64).expect("probe");
+        cmd.submit_and_wait().unwrap();
+        lit.probe = Some(Probe {
+            room: None,
+            strength: 1.0,
+        });
+        let picture = world.shot(gpu, &mut r, (W, H), lit);
+        let board = at(&picture, W / 2, 3 * H / 4);
+        assert!(board[2] > 0.25 && board[2] > 3.0 * board[0], "{board:?}");
+
+        // a painted sky to look at
+        let (w, h) = (1024, 512);
+        let painted: Vec<u8> = (0..w * h)
+            .flat_map(|k| {
+                let (x, y) = ((k % w) as f32 / w as f32, (k / w) as f32 / h as f32);
+                let hill = 0.5 - 0.03 * det::sin(40.0 * x) * det::sin(9.0 * x);
+                let t = (y / 0.5).clamp(0.0, 1.0);
+                let (r, g, b) = if y > hill {
+                    (60.0, 80.0, 50.0)
+                } else {
+                    (70.0 + 170.0 * t, 110.0 + 110.0 * t, 200.0 + 20.0 * t)
+                };
+                [r as u8, g as u8, b as u8, 255]
+            })
+            .collect();
+        let mut land = World::new(&[]);
+        let painted = Texture::from_rgba(w, h, &painted).unwrap().smoothed();
+        let painted = land.scene.textures.add(painted);
+        land.look(gpu, &mut r, "picture", with(painted, 0.3, 1.0));
     });
 }

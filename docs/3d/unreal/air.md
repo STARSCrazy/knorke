@@ -23,3 +23,13 @@ Stand 2026-12-28. Alles gilt nur für den GPU-Renderer und nur mit `lighting`. A
 - **Verfahren:** Meeus, „Astronomical Algorithms“ (1998), Kapitel 7, 12, 13 und 25, die Fassung mit geringer Genauigkeit.
 - **Test** (`daylight.rs`): das Beispiel des Solar Position Algorithm von NREL (17.10.2003, Golden, Colorado: 39,872° hoch, 194,340° im Azimut) auf 0,02°, Beispiel 25.a von Meeus und das Äquinoktium vom 20.3.2000 auf 0,01°, dazu Sydney im Juni: Mittagssonne im Norden.
 - **Grenzen:** Die Brechung der Luft fehlt; am Horizont steht die Sonne deshalb ein halbes Grad zu tief. Der Mond ist kein echter: Er steht nachts der Sonne gegenüber, als wäre immer Vollmond.
+
+## Bild als Himmel
+
+- **Angabe:** `Sky::picture = Some(SkyPicture { texture, turn, brightness })`: ein Rundumbild (doppelt so breit wie hoch) anstelle von Hintergrund, Verlauf und gerechnetem Himmel. `turn` dreht es, `brightness` hellt es auf. Sonnenscheibe und flache Wolken von `Sky` liegen darüber.
+- **Helligkeit über Weiß:** `read_hdr` liest Radiance-Bilder (`.hdr`). Der Texturspeicher kennt nur vier Bytes je Bildpunkt, und genau so viel braucht das Format (Rot, Grün, Blau, gemeinsamer Exponent, `Texture::radiance`). Es geht also nichts verloren.
+- **Licht der Szene:** `take_probe` nimmt das Bild mit auf. Die Tabelle der Probe endet aber bei Weiß: Was heller ist, zählt dort als Weiß. Eine sehr helle Sonne im Bild gehört deshalb zusätzlich als `Sun` in die Szene.
+- **Neben den Kulissen:** Ein Band von `Backdrops` kann auch rundum gehen, liest aber den nächsten Bildpunkt, kennt keine Helligkeit über Weiß und liegt in Schichten. Es bleibt der Weg für Pixelgrafik und Teile des Himmels.
+- **Verfahren:** `scene3d_sky_picture.frag` ist `scene3d_sky.frag` mit dem Bild als Grund, gemischt aus vier Bildpunkten der passenden Verkleinerungsstufe.
+- **Test** (`gpu_scene3d_air.rs`, Vulkan und D3D12): Der Norden zeigt die Bildmitte, nach einer Vierteldrehung das Viertel daneben bei halber Helligkeit. Ein Brett davor verdeckt es. Ein `.hdr` mit vierfachem Weiß kommt vierfach an. Ein Brett nach Süden bekommt über die Probe das Blau des Südens. Der Leser hat eigene Tests in `hdr.rs`.
+- **Grenzen:** Das Meer spiegelt Hintergrund und Verlauf, nicht das Bild. `.hdr` nur mit Zeilen von oben nach unten und ohne die Lauflängen von vor 1991.

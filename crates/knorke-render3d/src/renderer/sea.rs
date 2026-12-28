@@ -36,6 +36,9 @@ pub(super) struct SeaDraw {
     uniform: SeaUniform,
     waves: Option<Box<Waves>>,
     sky: bool,
+    /// Of `scene3d_sky_picture.frag`: texture id and 1 = with a common exponent (bits), then turn
+    /// and brightness.
+    picture: Option<[[f32; 4]; 2]>,
     /// Some of the lens is under water.
     under: bool,
 }
@@ -108,16 +111,27 @@ impl<'d> Renderer3d<'d> {
             }
             None => Box::new(now),
         });
+        let bits = f32::from_bits;
+        // a texture that is gone is no picture
+        let picture = sky.picture.and_then(|p| {
+            let radiance = frame.scene.textures.get(p.texture)?.radiance;
+            let turn = p.turn / std::f32::consts::TAU;
+            Some([
+                [bits(p.texture as u32), bits(radiance.into()), 0.0, 0.0],
+                [turn, p.brightness, 0.0, 0.0],
+            ])
+        });
         self.sea = Some(SeaDraw {
             uniform,
             waves,
             sky: o.sky.is_some(),
+            picture,
             under: under.is_some(),
         });
         for p in [SEA_WAVES, SEA_FOAM, SEA_GROUND] {
             self.pipelines.get(&mut self.shaders, p, PICTURE_FORMAT)?;
         }
-        for p in [SEA, SKY, SEA_UNDER] {
+        for p in [SEA, SKY, SEA_UNDER, SKY_PICTURE] {
             self.pipelines
                 .get(&mut self.shaders, p, self.scene_format)?;
         }
@@ -144,6 +158,19 @@ impl<'d> Renderer3d<'d> {
         let sea: &[u8] = bytemuck::cast_slice(&draw.uniform[..]);
         let light: &[u8] = bytemuck::cast_slice(&self.light[..]);
         let look: &[u8] = bytemuck::cast_slice(&self.look[..]);
+        if let Some(at) = &draw.picture {
+            let fragment = StageBindings {
+                samplers: &[self.nearest(depth)],
+                storage_buffers: &[
+                    self.infos.buffer()?,
+                    self.texels.buffer()?,
+                    self.srgb.buffer()?,
+                ],
+                uniforms: &[sea, light, look, bytemuck::cast_slice(&at[..])],
+                ..Default::default()
+            };
+            self.cover(cmd, SKY_PICTURE, picture, Load::Load, fragment)?;
+        }
         let mut fill = |program, into, load, samplers: &[_], uniforms: &[&[u8]]| {
             let fragment = StageBindings {
                 samplers,
@@ -156,7 +183,9 @@ impl<'d> Renderer3d<'d> {
         let air: &[u8] = bytemuck::cast_slice(self.aired().map_or(&none, |a| a.uniform()));
         // the surface reads the sky's table wherever it is one; without air any texture does
         let table = self.linear(self.aired().map_or(foam, |maps| maps.sky()));
-        if let Some(maps) = self.aired() {
+        if draw.picture.is_some() {
+            // drawn above
+        } else if let Some(maps) = self.aired() {
             let [through, again] = maps.tables().map(|t| self.linear(t));
             let read = [self.nearest(depth), table, through, again];
             fill(AIR, picture, Load::Load, &read, &[sea, light, look, air])?;

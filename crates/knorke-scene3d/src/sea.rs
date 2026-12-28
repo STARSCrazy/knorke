@@ -110,6 +110,23 @@ pub struct Sky {
     /// gradient. Those and the backdrop's layers (stars) show only where it is dark. Distant things
     /// fade into it. `None` = the background's.
     pub air: Option<Air>,
+    /// A picture all around in place of background, gradient and the air's sky; `None` = none.
+    /// The probe takes it up, so it lights the scene.
+    pub picture: Option<SkyPicture>,
+}
+
+/// A picture of a whole sky, twice as wide as high: across all the ways of the compass, down
+/// from straight up to straight down. A [`Backdrop`](crate::Backdrop) is the choice for pixel art,
+/// for a part of the sky and for more than one layer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SkyPicture {
+    /// The texture, a photo ([`Texture::smoothed`](crate::Texture::smoothed)) or one of
+    /// [`read_hdr`](crate::read_hdr).
+    pub texture: i32,
+    /// Where the middle of the picture lies: 0 = north (-z), radians clockwise seen from above.
+    pub turn: f32,
+    /// Factor on its light.
+    pub brightness: f32,
 }
 
 impl Default for Sky {
@@ -119,6 +136,7 @@ impl Default for Sky {
             drift: Vec2::new(6.0, 2.0),
             sun: 1.0,
             air: None,
+            picture: None,
         }
     }
 }
@@ -126,7 +144,7 @@ impl Default for Sky {
 impl Sky {
     /// Of the sky what lights a scene on its own: neither sun nor clouds. `None` = nothing.
     pub fn bare(self) -> Option<Self> {
-        self.air?;
+        self.picture.map(|_| ()).or(self.air.map(|_| ()))?;
         Some(Self {
             clouds: 0.0,
             sun: 0.0,

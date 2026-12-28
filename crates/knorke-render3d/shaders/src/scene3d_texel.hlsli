@@ -27,6 +27,11 @@ struct Decode
 STORAGE_BUFFER(TexInfo, Infos, t3, space2);
 STORAGE_BUFFER(Texels, Pool, t4, space2);
 STORAGE_BUFFER(Decode, Srgb, t5, space2);
+#elif defined(SCENE3D_SKY_PICTURE)
+// after the depth buffer
+STORAGE_BUFFER(TexInfo, Infos, t1, space2);
+STORAGE_BUFFER(Texels, Pool, t2, space2);
+STORAGE_BUFFER(Decode, Srgb, t3, space2);
 #elif defined(SCENE3D_SUN_SHADOW)
 STORAGE_BUFFER(TexInfo, Infos, t2, space2);
 STORAGE_BUFFER(Texels, Pool, t3, space2);

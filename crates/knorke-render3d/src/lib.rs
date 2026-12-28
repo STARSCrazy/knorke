@@ -55,7 +55,7 @@ pub use grid_chunks::{
 };
 pub use inspect::{Inspect, Map};
 pub use knorke_scene3d::air::{Air, AirLight, AirTables};
-pub use knorke_scene3d::{Sea, Shore, Sky};
+pub use knorke_scene3d::{Sea, Shore, Sky, SkyPicture};
 pub use light::{Environment, FrameLight, LightUniform, Places, Probe};
 pub use look::{
     AmbientOcclusion, Exposure, Film, Focus, Fog, LensUniform, LookUniform, Mist, MistUniform,

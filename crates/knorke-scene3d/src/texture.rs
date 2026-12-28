@@ -30,6 +30,42 @@ pub struct Texture {
     pub coverage: Option<Box<Coverage>>,
     /// A photo or painting, not pixel art ([`smoothed`](Self::smoothed)).
     pub smooth: bool,
+    /// The texels are light of any brightness as Radiance pictures hold it, red, green and blue
+    /// with a common exponent, linear ([`read_hdr`](crate::read_hdr)): for a sky, not a surface.
+    pub radiance: bool,
+}
+
+/// The light of a texel with a common exponent, 1 = white.
+fn light_of([r, g, b, e]: [u8; 4]) -> [f32; 3] {
+    let k = knorke_math::det::powi(2.0, i32::from(e) - 136);
+    [r, g, b].map(|c| (f32::from(c) + 0.5) * if e == 0 { 0.0 } else { k })
+}
+
+/// The way back of [`light_of`].
+fn with_exponent(light: [f32; 3]) -> [u8; 4] {
+    let most = light.iter().fold(0.0, |m, &c| knorke_math::det::max(m, c));
+    if !(most > 1e-30) {
+        return [0; 4];
+    }
+    // the exponent of the power of two above it
+    let e = (most.to_bits() >> 23) as i32 - 126;
+    let k = knorke_math::det::powi(2.0, 8 - e);
+    let [r, g, b] = light.map(|c| (c * k) as u8);
+    [r, g, b, (e + 128) as u8]
+}
+
+/// Half the size: the mean light of each four texels.
+fn halved(t: &Texture) -> Texture {
+    let (w, h) = (t.width / 2, t.height / 2);
+    let mut texels = Vec::with_capacity(w * h);
+    for k in 0..w * h {
+        let at = k / w * 2 * t.width + k % w * 2;
+        let four = [at, at + 1, at + t.width, at + t.width + 1].map(|i| light_of(t.texels[i]));
+        texels.push(with_exponent(std::array::from_fn(|c| {
+            four.iter().map(|l| 0.25 * l[c]).sum()
+        })));
+    }
+    Texture::plain(w, h, texels)
 }
 
 /// Max-reduces a mask to another size (each target texel takes the max of the source texels it covers).
@@ -353,6 +389,21 @@ impl Texture {
             contour_falloff: 0.0,
             coverage: None,
             smooth: false,
+            radiance: false,
+        }
+    }
+
+    /// A picture of light, see [`radiance`](Self::radiance), with its smaller levels.
+    pub(crate) fn of_radiance(width: usize, height: usize, texels: Vec<[u8; 4]>) -> Texture {
+        let mut t = Texture::plain(width, height, texels);
+        t.radiance = true;
+        loop {
+            let last = t.mips.last().unwrap_or(&t);
+            if last.width < 2 || last.height < 2 {
+                return t;
+            }
+            let next = halved(last);
+            t.mips.push(next);
         }
     }
 
