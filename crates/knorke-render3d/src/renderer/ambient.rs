@@ -42,13 +42,16 @@ impl<'d> Renderer3d<'d> {
             SDL_GPU_TEXTUREUSAGE_SAMPLER,
         )?;
         self.pipelines.get(&mut self.shaders, OCCLUSION, FORMAT)?;
-        self.pipelines
-            .get(&mut self.shaders, SHADE, self.scene_format)?;
+        if o.around().is_none() {
+            self.pipelines
+                .get(&mut self.shaders, SHADE, self.scene_format)?;
+        }
         Ok(())
     }
 
     /// Records the two passes after the opaque draws: what each pixel is shut off from into the
-    /// map, then the shade over `picture`, the target those draws went into.
+    /// map, then the shade over `picture`, the target those draws went into, unless the frame's
+    /// relighting takes it from the light around alone.
     pub(super) fn record_ambient(
         &self,
         cmd: &mut CommandBuffer<'d>,
@@ -64,6 +67,9 @@ impl<'d> Renderer3d<'d> {
             ..Default::default()
         };
         self.cover(cmd, OCCLUSION, shut, Load::DontCare, fragment(&read[..1]))?;
+        if self.relight.is_some_and(|u| u[1][1] > 0.0) {
+            return Ok(());
+        }
         self.cover(cmd, SHADE, picture, Load::Load, fragment(&read))
     }
 }

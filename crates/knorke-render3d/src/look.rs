@@ -116,8 +116,7 @@ impl Default for Outlines {
 /// `radius`, and loses the share of the light a matte face would take from behind them: a
 /// floor right at a high wall keeps half its light.
 ///
-/// Only the GPU renderer knows it. The shade lies over the finished opaque picture, over the
-/// light of sun and lamps too; fog covers it as it covers the surface, and transparent draws
+/// Only the GPU renderer knows it. The shade lies over the finished opaque picture; fog covers it as it covers the surface, and transparent draws
 /// come after it. What the picture does not show casts none: the far side of a thing, and
 /// what lies beyond the picture's edge.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -128,14 +127,18 @@ pub struct AmbientOcclusion {
     pub radius: f32,
     /// Share of the shade that is laid on (clamped to 1); not above 0 = off.
     pub strength: f32,
+    /// With `Options3d::lighting`: it takes only the light from all around, so sun and lamps
+    /// light a corner as fully as an open floor. `false` = it lies over all light.
+    pub ambient_only: bool,
 }
 
 impl Default for AmbientOcclusion {
-    /// Two units around, the full shade.
+    /// Two units around, the full shade, over all light.
     fn default() -> Self {
         Self {
             radius: 2.0,
             strength: 1.0,
+            ambient_only: false,
         }
     }
 }
@@ -165,15 +168,21 @@ pub fn occlusion_uniform(
 }
 
 /// The same for the passes that light the picture once more with less light: contact shadows
-/// that reach `contact` world units; `None` while there are none.
+/// that reach `contact` world units and the ambient occlusion that is on the light around
+/// alone; `None` while there is neither.
 pub(crate) fn relight_uniform(
     contact: Option<f32>,
+    around: Option<&AmbientOcclusion>,
     view: &[[f32; 4]; 6],
     fog: &Fog,
     look: &Look,
 ) -> Option<OcclusionUniform> {
-    let mut uniform = shade_uniform(view, fog, look);
-    uniform[4][0] = contact?;
+    let around = around.and_then(|a| occlusion_uniform(a, view, fog, look));
+    if contact.is_none() && around.is_none() {
+        return None;
+    }
+    let mut uniform = around.unwrap_or_else(|| shade_uniform(view, fog, look));
+    uniform[4][0] = contact.unwrap_or(0.0);
     Some(uniform)
 }
 
@@ -466,7 +475,16 @@ mod tests {
         ];
         let (fog, look) = (Fog::default(), Look::default());
         let ao = |radius, strength| {
-            occlusion_uniform(&AmbientOcclusion { radius, strength }, &view, &fog, &look)
+            occlusion_uniform(
+                &AmbientOcclusion {
+                    radius,
+                    strength,
+                    ..Default::default()
+                },
+                &view,
+                &fog,
+                &look,
+            )
         };
         for (radius, strength) in [(0.0, 1.0), (1.0, 0.0), (-1.0, 1.0), (f32::NAN, 1.0)] {
             assert_eq!(ao(radius, strength), None, "{radius} {strength}");

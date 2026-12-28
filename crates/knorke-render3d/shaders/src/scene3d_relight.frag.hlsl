@@ -1,29 +1,31 @@
 // Takes light away from the opaque picture that the surface programs gave too much of: they do not know the picture's
-// depth, so they miss the contact shadows. The pixel is lit once more as a matte surface, before and after, and the
+// depth, so they miss the contact shadows and the ambient occlusion that is to darken the light around alone. The pixel is lit once more as a matte surface, before and after, and the
 // picture is multiplied by what is left of its light. Exact on matte surfaces that take the plain Lambert light, close on
 // the others: what a surface mirrors goes with the light it scatters. Under fog a second draw adds the fog's share
 // of the colour back, which the multiplication took with it.
-#define SCENE3D_SUN_MAP t2
-#define SCENE3D_CUBE_MAP t3
-#define SCENE3D_SURFACE t4
-#define SCENE3D_PROBE t5
+#define SCENE3D_SHUT t2
+#define SCENE3D_SHUT_POINT s2
+#define SCENE3D_SUN_MAP t3
+#define SCENE3D_CUBE_MAP t4
+#define SCENE3D_SURFACE t5
+#define SCENE3D_PROBE t6
 #include "scene3d_relight.hlsli"
 
 // The map of scene3d_contact.frag.hlsl.
 Texture2D<float4> Contact : register(t1, space2);
 SamplerState ContactPoint : register(s1, space2);
 
-// What pixel p keeps of its light.
-float3 Kept(int2 p, float d, float2 contact)
+// What pixel p keeps of its light, if so much of the light around and of sun and strongest lamp is left.
+float3 Kept(int2 p, float d, float around, float2 contact)
 {
     Spot s;
     // the mean of ones is not always one
-    if (all(contact > 0.9999) || !SpotAt(p, s)) {
+    if ((around >= 1.0 && all(contact > 0.9999)) || !SpotAt(p, s)) {
         return 1.0;
     }
     float4 position = float4(float2(p) + 0.5, d, 1.0);
     float3 before = Around(s.pos, s.normal);
-    float3 after = before;
+    float3 after = before * around;
     float3 sun = SunLight(position, s);
     before += sun;
     after += sun * contact.x;
@@ -59,15 +61,19 @@ float4 main(float4 position : SV_Position) : SV_Target0
     float4 on[4];
     float3 kept = 1.0;
     if (OnFace(p, d, on)) {
-        float2 contact = 0.0;
-        float say = 0.0;
-        for (int b = 0; b < 4; b++) {
-            float2 uv = float2(p + kBlocks[b]) / Reach.zw;
-            contact += float2(dot(on[b], Contact.GatherRed(ContactPoint, uv)),
-                              dot(on[b], Contact.GatherGreen(ContactPoint, uv)));
-            say += dot(on[b], 1.0);
+        float2 contact = 1.0;
+        if (Spare.x > 0.0) {
+            contact = 0.0;
+            float say = 0.0;
+            for (int b = 0; b < 4; b++) {
+                float2 uv = float2(p + kBlocks[b]) / Reach.zw;
+                contact += float2(dot(on[b], Contact.GatherRed(ContactPoint, uv)),
+                                  dot(on[b], Contact.GatherGreen(ContactPoint, uv)));
+                say += dot(on[b], 1.0);
+            }
+            contact /= say;
         }
-        kept = Kept(p, d, contact / say);
+        kept = Kept(p, d, Reach.y > 0.0 ? 1.0 - ShutOff(p, on) : 1.0, contact);
     }
     return float4(fog ? Shade.rgb * FogShare(d) * (1.0 - kept) : kept, 1.0);
 }

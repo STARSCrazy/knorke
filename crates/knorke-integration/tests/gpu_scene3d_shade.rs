@@ -17,7 +17,7 @@ use knorke_math::{Srgba8, Vec3Ext};
 use knorke_render::camera::View;
 use knorke_render::texture::Texture;
 use knorke_render::{Camera, DrawItem, DrawList, Mesh, MeshDraw, Scene3d, Vec3, Vertex};
-use knorke_render3d::{Fog, Frame3d, Options3d, Renderer3d};
+use knorke_render3d::{AmbientOcclusion, Fog, Frame3d, Options3d, Renderer3d};
 use knorke_scene3d::light::{PointLight, Sun};
 
 use common::render3d::{draw_hdr, encode, hdr_target};
@@ -135,6 +135,14 @@ fn vertex(p: Vec3) -> Vertex {
     }
 }
 
+/// The scene's light and nothing else.
+fn lit() -> Options3d {
+    Options3d {
+        lighting: true,
+        ..Options3d::default()
+    }
+}
+
 /// The camera of a test and the size of its picture.
 #[derive(Clone, Copy)]
 struct Shot {
@@ -191,10 +199,7 @@ impl<'d> Drawer<'d> {
             list: &self.set.list,
             view: shot.view(),
             time: 0.0,
-            options: Options3d {
-                lighting: true,
-                ..options
-            },
+            options,
             palette: None,
         };
         draw_hdr(self.gpu, &mut self.renderer, &frame, &target);
@@ -253,9 +258,9 @@ fn small_things_shade_the_light_where_they_touch() {
     };
     let on = Options3d {
         contact_shadows: Some(0.3),
-        ..Options3d::default()
+        ..lit()
     };
-    let off = Options3d::default();
+    let off = lit();
     on_each_backend(|gpu, packs| {
         // a pebble, and a plate that hangs before the eye far above the floor
         let mut set = Set::new(AMBIENT);
@@ -383,6 +388,75 @@ fn small_things_shade_the_light_where_they_touch() {
     });
 }
 
+#[test]
+fn occlusion_can_leave_sun_and_lamps_alone() {
+    const AMBIENT: f32 = 0.4;
+    const SUN: f32 = 0.5;
+    let shot = Shot::at(Vec3::new(0.0, 1.5, 2.0), 0.0, -0.6);
+    let with = |ambient_only| Options3d {
+        ambient_occlusion: Some(AmbientOcclusion {
+            radius: 1.0,
+            ambient_only,
+            ..AmbientOcclusion::default()
+        }),
+        ..lit()
+    };
+    let room = |ambient: f32, sun: f32| {
+        let mut set = Set::new(ambient);
+        set.quad(Vec3::new(-4.0, 0.0, -1.0), X * 8.0, Z * 6.0, WHITE);
+        set.quad(Vec3::new(-4.0, 0.0, -1.0), X * 8.0, Y * 4.0, WHITE);
+        // straight down: it lights the floor in full and the wall not at all
+        set.sun(Vec3::new(0.0, -1.0, 0.0), sun, false);
+        set
+    };
+    on_each_backend(|gpu, packs| {
+        let mut d = Drawer::new(gpu, packs, room(AMBIENT, SUN));
+        let plain = d.draw(shot, lit());
+        let all = d.draw(shot, with(false));
+        let around = d.draw(shot, with(true));
+        let at = |y: f32, z: f32| shot.pixel(Vec3::new(0.3, y, z));
+        let (floor, wall, open) = (at(0.0, -0.96), at(0.04, -1.0), at(0.0, 0.9));
+        // the share the old way takes from all light, the new one takes from the light around
+        let shut = 1.0 - all[floor][0] / plain[floor][0];
+        assert!(shut > 0.25, "the corner is shaded: {shut}");
+        let want = AMBIENT * (1.0 - shut) + SUN;
+        near(
+            around[floor][0],
+            want,
+            0.004,
+            "the sunlit floor in the corner",
+        );
+        near(
+            around[wall][0],
+            all[wall][0],
+            0.002,
+            "the wall has no other light",
+        );
+        assert_eq!(around[open], plain[open], "the open floor");
+        // without any lamp both ways are one
+        d.set.scene.lights.sun = None;
+        let (all, around) = (d.draw(shot, with(false)), d.draw(shot, with(true)));
+        for (k, (a, b)) in all.iter().zip(&around).enumerate() {
+            near(b[0], a[0], 0.002, &format!("pixel {k}"));
+        }
+        // an unlit picture knows no light around: the shade lies over all
+        let unlit = |ambient_only| Options3d {
+            lighting: false,
+            ..with(ambient_only)
+        };
+        assert!(d.raw(shot, unlit(true)) == d.raw(shot, unlit(false)));
+
+        let mut d = Drawer::new(gpu, packs, table());
+        let on = |ambient_only| Options3d {
+            ambient_occlusion: with(ambient_only).ambient_occlusion,
+            contact_shadows: Some(0.3),
+            ..off_look()
+        };
+        d.look("around_off", LOOK, on(false));
+        d.look("around_on", LOOK, on(true));
+    });
+}
+
 /// What the pictures to look at show: a stool, a man of capsules, pebbles, a red wall.
 const LOOK: Shot = Shot {
     camera: Camera {
@@ -404,7 +478,7 @@ fn off_look() -> Options3d {
         shadow_half: 12.0,
         shadow_soft: 0.06,
         shadow_bias: 0.05,
-        ..Options3d::default()
+        ..lit()
     }
 }
 

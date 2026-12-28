@@ -590,6 +590,12 @@ impl Options3d {
             .filter(|&far| self.lighting && far > 0.0)
     }
 
+    /// The ambient occlusion, if it is on the light around alone.
+    fn around(&self) -> Option<&AmbientOcclusion> {
+        let all = self.ambient_occlusion.as_ref();
+        all.filter(|a| self.lighting && a.ambient_only)
+    }
+
     /// The same surfaces and light without anything that is laid over them or that changes the
     /// finished picture.
     fn bare(self) -> Self {
@@ -1390,7 +1396,7 @@ impl<'d> Renderer3d<'d> {
                 || !frame.scene.stains.is_empty(),
         )?;
         self.view = view_uniform(&frame.view, w, h);
-        self.relight = relight_uniform(o.contact(), &self.view, &o.fog, &o.look);
+        self.relight = relight_uniform(o.contact(), o.around(), &self.view, &o.fog, &o.look);
         self.prepare_look(frame, (w, h), format)?;
         self.prepare_lens(frame, w, h)?;
         for p in 0..LOOK {

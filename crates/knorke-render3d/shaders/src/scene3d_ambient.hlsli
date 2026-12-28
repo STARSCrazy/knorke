@@ -164,6 +164,26 @@ bool OnFace(int2 p, out float d, out float4 on[4])
     return true;
 }
 
+#ifdef SCENE3D_SHUT
+// r: the share of the light shut off along each pixel's line; g: the say of that line in the mean.
+Texture2D<float4> Shut : register(SCENE3D_SHUT, space2);
+SamplerState ShutPoint : register(SCENE3D_SHUT_POINT, space2);
+
+// The share of the light around that pixel p is shut off from: the mean of the 4 x 4 pixels around it, one of each of
+// the sixteen directions of scene3d_ambient_occlusion.frag and each by its say, leaving out those on another surface.
+float ShutOff(int2 p, float4 on[4])
+{
+    float shut = 0.0, say = 0.0;
+    for (int b = 0; b < 4; b++) {
+        float2 uv = float2(p + kBlocks[b]) / Reach.zw;
+        float4 weight = on[b] * Shut.GatherGreen(ShutPoint, uv);
+        shut += dot(weight, Shut.GatherRed(ShutPoint, uv));
+        say += dot(weight, 1.0);
+    }
+    return say > 0.0 ? Reach.y * shut / say : 0.0;
+}
+#endif
+
 // The fog's share of the picture's colour at a depth buffer value d.
 float FogShare(float d)
 {
