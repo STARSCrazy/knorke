@@ -21,6 +21,9 @@ struct ParticleIn
 
 float4 main(ParticleIn i) : SV_Target0
 {
+    if (LookOn.w == kInspectOverdraw) {
+        return kLayer;
+    }
     float3 c = i.tint;
     uint texelAlpha = 255u;
     if (i.id != 0xffffffffu) {

@@ -4,7 +4,9 @@
 #[path = "../geometry_scene.rs"]
 mod scene;
 use knorke_contract_tests::counting_alloc::{Counting, allocations};
-use knorke_gpu::test_support::read_texture;
+use knorke_gpu::CommandBuffer;
+use knorke_gpu::test_support::{half_to_f32, read_texture};
+use knorke_render3d::{Frame3d, Inspect, Options3d};
 use scene::*;
 use std::io::Cursor;
 
@@ -67,6 +69,40 @@ fn gpu_selection_streaming_and_baseline() {
             .count();
         assert_eq!(diff, 0, "original triangles changed");
         assert_eq!(r.residency(id).unwrap().pending, 0);
+        // `Inspect::Geometry`: the finest pages are red, the coarsest is blue
+        for (pixels, full, none) in [(0., 0, 2), (1e6, 2, 0)] {
+            let shown = r
+                .insert_geometry(&mut scene, open(), GeometryBudget { pixels, ..budget })
+                .unwrap();
+            let draws = list(shown, tex);
+            r.prefetch_geometry(shown, &near).unwrap();
+            let frame = Frame3d {
+                scene: &scene,
+                list: &draws,
+                view: near,
+                time: 0.,
+                options: Options3d {
+                    inspect: Some(Inspect::Geometry),
+                    ..Default::default()
+                },
+                palette: None,
+            };
+            r.prepare(&frame, target.texture_ref()).unwrap();
+            let mut cmd = CommandBuffer::acquire(gpu.device()).unwrap();
+            r.record(&mut cmd, target.texture_ref()).unwrap();
+            cmd.submit_and_wait().unwrap();
+            let levels = read_texture(gpu, target.texture_ref());
+            let (mut seen, mut right) = (0, 0);
+            for px in levels.as_chunks::<8>().0.iter().filter(|p| occupied(p)) {
+                let c = |i: usize| half_to_f32(u16::from_le_bytes([px[2 * i], px[2 * i + 1]]));
+                seen += 1;
+                right += usize::from(c(full) >= 0.59 && c(none) == 0.);
+            }
+            assert!(
+                seen > 30000 && right == seen,
+                "{right} of {seen} at {pixels}"
+            );
+        }
         let away = view(384, 216, -2., 0.);
         draw(gpu, &mut r, &target, &scene, &exact, away);
         assert_eq!(count(gpu, &r, id), 0);

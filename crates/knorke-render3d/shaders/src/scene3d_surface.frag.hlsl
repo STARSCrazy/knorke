@@ -19,12 +19,33 @@ cbuffer SurfaceDraw : register(b0, space3)
     float4 Lod; // texture LOD: on, bias, dither, per face (SurfaceLevel)
 };
 
-// The colour of `Inspect::TextureLevels` for a level `width` texels wide of a texture `whole` wide.
-float3 LevelColor(uint whole, uint width)
+// The colour of step n in the views that count.
+float3 StepColor(uint n)
 {
     static const float3 kColors[6] = { float3(0.5, 0.5, 0.5), float3(0.0, 1.0, 0.0), float3(1.0, 1.0, 0.0),
                                        float3(1.0, 0.25, 0.0), float3(1.0, 0.0, 0.0), float3(1.0, 0.0, 1.0) };
-    return kColors[min(uint(round(log2(float(whole) / float(width)))), 5u)];
+    return kColors[min(n, 5u)];
+}
+
+// The pixel in a view that shows no light: texture `id`, `whole` texels wide, read at a level `width` wide.
+float3 Inspected(SurfaceOut i, uint id, uint whole, uint width)
+{
+    if (LookOn.w == kInspectLevels) {
+        return StepColor(uint(round(log2(float(whole) / float(width)))));
+    }
+    if (LookOn.w == kInspectLamps) {
+        return StepColor(LampsAt(i.position));
+    }
+    if (LookOn.w == kInspectSurfaces) {
+        float2 surface = SurfaceOf(id);
+        return surface.x > 0.0 ? float3(0.0, surface) : float3(0.25, 0.0, 0.0);
+    }
+    // Geometry: how fine the page is and its brightness, which no other mesh has
+    if (i.face.y > 0.0 || i.face.w <= 0.0) {
+        return 0.5;
+    }
+    float t = 4.0 * i.face.z - 2.0;
+    return saturate(float3(t, 2.0 - abs(t), -t)) * i.face.w;
 }
 
 #ifdef SCENE3D_SMOOTH
@@ -187,8 +208,8 @@ OpaqueOut main(SurfaceOut i)
         Shine = eye.wet;
     }
 #endif
-    if (LookOn.w == kInspectLevels) {
-        return Opaque(LevelColor(whole, info.y), i.normal.xyz, i.position);
+    if (LookOn.w >= kInspectLevels) {
+        return Opaque(Inspected(i, i.texture & 0x7fffffffu, whole, info.y), i.normal.xyz, i.position);
     }
     if (LookOn.w == kInspectLight) {
         base = 1.0;

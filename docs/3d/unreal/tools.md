@@ -18,3 +18,10 @@ Vorbild ist das, was die Unreal Engine 5.8 dafür mitbringt. Tests: `crates/knor
 - **Verfahren:** Der Aufruf geht die Felder des Renderers und seiner Module ab, eine zweite Buchhaltung gibt es nicht. Wer einem Modul eine Karte gibt, trägt sie in dessen `memory` ein.
 - **Test:** Die Zahl der Einträge ist genau das, um was der Zähler lebender GPU-Objekte beim Zeichnen wächst; Tiefe, HDR-Bild und Schattenkarte haben die erwarteten Bytes.
 - **Grenzen:** Bytes sind dicht gepackte Texel. Was der Treiber aufrundet, seine Pipelines, SDLs bis zu drei Kopien wechselnder Puffer und die Ziele des Spiels stehen nicht darin.
+
+## Weitere Prüfansichten (Unreal: Buffer Visualization, Nanite-, Light-Complexity- und Quad-Overdraw-Ansicht)
+
+- **Angabe:** `Options3d::inspect` kennt neu `Lamps` (wie viele Punktlichter einen Pixel erreichen), `Surfaces` (Rauheit grün, Metall blau, dunkelrot ohne `Surface`), `Geometry` (Detailstufe virtueller Geometrie von Blau, grob, bis Rot, fein) und `Overdraw` (wie oft durchscheinende Teile einen Pixel schattieren). Im Schießstand schaltet F1 durch, das Beispiel `yard_pictures` schreibt alle als Dateien.
+- **Verfahren:** Farbe statt Licht im Oberflächen-Shader. Für `Geometry` wird jede Seite einzeln gezeichnet und bekommt ihre Tiefe im Baum mit; für `Overdraw` zeichnen alle durchscheinenden Teile additiv 1/4, 1/16 und 1/64 auf Schwarz.
+- **Test:** `gpu_scene3d_inspect.rs` rechnet Lampen, Oberflächen und Lagen je Pixel auf der CPU nach, `virtual_geometry.rs` prüft die feinste und die gröbste Stufe; das Bild danach ist Bit für Bit das alte.
+- **Grenzen:** `Lamps` zählt Reichweite und Kegel, nicht den Schatten. `Overdraw` zeigt nur durchscheinende Teile und ohne das, was undurchsichtig davor liegt. `Geometry` braucht einen Zeichenaufruf je Seite und ist damit langsam.

@@ -49,9 +49,9 @@ mod probe;
 mod sea;
 mod skin;
 mod stains;
-mod warm;
 #[cfg(feature = "virtual-geometry")]
 pub(crate) mod stream;
+mod warm;
 
 use knorke_gpu::sys::gpu::{
     SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, SDL_GPU_COMPAREOP_ALWAYS, SDL_GPU_COMPAREOP_GREATER,
@@ -515,8 +515,8 @@ pub struct Options3d {
     /// that move too, in place of the probe's picture of the place. What was not in that picture
     /// comes from the probe as before; transparent draws and mist are never mirrored.
     pub reflections: bool,
-    /// Shows depth, normals, light or texture levels in place of the picture (3D-3 C11);
-    /// `None` = the picture.
+    /// Shows one part of the frame, as depth, light or overdraw, in place of the picture (3D-3
+    /// C11); `None` = the picture.
     pub inspect: Option<Inspect>,
 }
 
@@ -2003,9 +2003,17 @@ impl<'d> Renderer3d<'d> {
             self.sprites
                 .write(bytemuck::cast_slice(&self.sprite_quads))?;
         }
-        if o.inspect.is_some() {
-            self.draws
-                .retain(|d| !matches!(d, Draw::Blend { .. } | Draw::Backdrop { .. }));
+        if let Some(inspect) = o.inspect {
+            let blends = inspect == Inspect::Overdraw;
+            self.draws.retain_mut(|d| match d {
+                Draw::Blend { program, .. } => {
+                    // the additive twin counts, whatever the draw does
+                    *program = BLEND_QUADS + ((*program - BLEND_QUADS) | 1);
+                    blends
+                }
+                Draw::Backdrop { .. } => false,
+                _ => true,
+            });
         }
         if o.lighting {
             self.stats.lights = light.picked().len() as u32;
@@ -2910,6 +2918,8 @@ impl<'d> Renderer3d<'d> {
         let pipeline = |p: ProgramIndex| self.pipeline(p, self.scene_format);
         // the opaque programs with the outlines' second target
         let opaque = if self.outlines { NORMALS } else { 0 };
+        #[cfg(feature = "virtual-geometry")]
+        let shows_geometry = self.look[6][3].to_bits() == Inspect::Geometry as u32 + 1;
         let draw = |pass: &mut RenderPass<'_>, d: &Draw| -> Result<(), Diagnostic> {
             if let Draw::Backdrop { params } = d {
                 let storage = [
@@ -3103,9 +3113,14 @@ impl<'d> Renderer3d<'d> {
                     local[0][2] -= batch.offset.z;
                     let mut first = batch.first;
                     let end = first + batch.count;
+                    let fine = shows_geometry.then(|| stream.fineness(batch));
                     while first < end {
                         let mut next = end;
-                        if stream.fade {
+                        if let Some(fine) = &fine {
+                            next = first + 1;
+                            local[5][2] = fine(first);
+                            local[5][3] = if first % 2 == 0 { -1.0 } else { -0.6 };
+                        } else if stream.fade {
                             let mask = |i: u32| stream::ranks(stream.records[i as usize][1][3]);
                             let (lo, hi) = mask(first);
                             if lo == hi {

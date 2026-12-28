@@ -703,6 +703,22 @@ impl<'d> Stream<'d> {
         kernel.dispatch(cmd, nodes, self.indirect.buffer(), bytes, count)
     }
 
+    /// How fine a page of `batch` is by its record: 0 the root, 1 the deepest that is loaded.
+    pub(super) fn fineness(&self, batch: &Batch) -> impl Fn(u32) -> f32 {
+        let depth = |mut i: u32| {
+            let mut n = 0;
+            while let parent = self.records[i as usize][2][2].to_bits()
+                && parent != u32::MAX
+            {
+                (i, n) = (parent, n + 1);
+            }
+            n as f32
+        };
+        let all = batch.first..batch.first + batch.count;
+        let deepest = all.map(depth).fold(1.0, f32::max);
+        move |i| depth(i) / deepest
+    }
+
     pub(super) fn memory(&self, held: &mut memory::Held) {
         held.storage("geometry pool", &self.pool);
         held.storage("geometry draws", &self.indirect);
