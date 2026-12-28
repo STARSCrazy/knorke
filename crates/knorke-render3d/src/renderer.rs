@@ -54,8 +54,10 @@ mod memory;
 mod mirror;
 mod mist;
 mod motion;
+mod need;
 #[cfg(feature = "virtual-geometry")]
 mod occlusion;
+mod photos;
 mod picture;
 mod probe;
 mod relight;
@@ -106,6 +108,7 @@ pub use effect::{EffectId, RENDER3D_EFFECT};
 use hair::HairCast;
 pub use hair::RENDER3D_HAIR;
 pub use memory::Memory3d;
+pub use photos::Photos;
 pub use skin::RENDER3D_POSE;
 use swarm::{Flight, Flights};
 pub use upscale::Upscaler;
@@ -246,6 +249,8 @@ const COUNT: usize = 92;
 /// `program + RICH`: a program again that also knows what is rare ([`rich`]): panels, masks, the lamps beyond the first
 /// 16, textures with extras (`pool.rs`) and rooms. Only frames with one of them pay for that.
 const RICH: ProgramIndex = COUNT;
+/// `program + PHOTOS`: once more, and it also reads photos from hardware textures ([`photo`]), for frames with some.
+const PHOTOS: ProgramIndex = 2 * COUNT;
 
 /// `SMOOTH_CULL` and `SMOOTH` for a texture that mixes others, and `+ LAYERED_NORMALS` with the outlines' second target.
 const LAYERED: ProgramIndex = 67;
@@ -444,12 +449,37 @@ const fn rich(fragment: &str) -> Option<&'static str> {
     }
 }
 
+/// The fragment shader for [`PHOTOS`] in place of the one for [`RICH`]. See-through surfaces, whose order by depth
+/// would change the program too often for so many samplers, have none ([`photos::by_program`]).
+const fn photo(rich: &str) -> Option<&'static str> {
+    match rich.as_bytes() {
+        b"scene3d_surface_rich.frag" => Some("scene3d_surface_photo.frag"),
+        b"scene3d_smooth_rich.frag" => Some("scene3d_smooth_photo.frag"),
+        b"scene3d_crowd_rich.frag" => Some("scene3d_crowd_photo.frag"),
+        b"scene3d_crowd_smooth_rich.frag" => Some("scene3d_crowd_smooth_photo.frag"),
+        b"scene3d_layers_rich.frag" => Some("scene3d_layers_photo.frag"),
+        _ => None,
+    }
+}
+
+/// The program of an opaque mesh.
+const fn mesh_program(layered: bool, smooth: bool, cull: bool) -> ProgramIndex {
+    match (layered, smooth, cull) {
+        (true, _, true) => LAYERED,
+        (true, _, false) => LAYERED + 1,
+        (false, false, true) => MESH_CULL,
+        (false, false, false) => MESH,
+        (false, true, true) => SMOOTH_CULL,
+        (false, true, false) => SMOOTH,
+    }
+}
+
 /// The scene programs, the opaque ones again with a second target, the look pass
 /// and the passes of ambient occlusion, mist, lens, mirror, stains, sea and sky, those over the
 /// finished picture, the crowds, swarms and ribbons, the mixed textures, less light, air, clouds
-/// and fog; then all of them once more for [`RICH`].
-const PROGRAMS: [ProgramDesc; 2 * COUNT] = {
-    let mut all = [LOOK_PROGRAM; 2 * COUNT];
+/// and fog; then all of them once more for [`RICH`] and for [`PHOTOS`].
+static PROGRAMS: [ProgramDesc; 3 * COUNT] = {
+    let mut all = [LOOK_PROGRAM; 3 * COUNT];
     let mut i = 0;
     while i < LOOK {
         all[i] = if i < NORMALS {
@@ -582,6 +612,10 @@ const PROGRAMS: [ProgramDesc; 2 * COUNT] = {
         all[RICH + i] = all[i];
         if let Some(fragment) = rich(all[i].fragment) {
             all[RICH + i].fragment = fragment;
+        }
+        all[PHOTOS + i] = all[RICH + i];
+        if let Some(fragment) = photo(all[RICH + i].fragment) {
+            all[PHOTOS + i].fragment = fragment;
         }
         i += 1;
     }
@@ -756,6 +790,9 @@ pub struct Options3d {
     /// that move too, in place of the probe's picture of the place. What was not in that picture
     /// comes from the probe as before; transparent draws and mist are never mirrored.
     pub reflections: bool,
+    /// Keeps the scene's photos ([`Texture::as_photo`](knorke_scene3d::Texture::as_photo)) as
+    /// hardware textures; `None` = they are smooth textures like any other.
+    pub photos: Option<Photos>,
     /// Shows one part of the frame, as depth, light or overdraw, in place of the picture (3D-3
     /// C11); `None` = the picture.
     pub inspect: Option<Inspect>,
@@ -806,6 +843,7 @@ impl Default for Options3d {
             smooth_edges: false,
             temporal: None,
             reflections: false,
+            photos: None,
             inspect: None,
             environment: None,
             probe: None,
@@ -918,6 +956,11 @@ pub struct Stats3d {
     pub vertices: u32,
     /// Point lights that light the frame.
     pub lights: u32,
+    /// Photos ([`Options3d::photos`]) that show less than the picture needs, because they are on their way or the
+    /// budget has no room.
+    pub photos_waiting: u32,
+    /// Bytes of photos the frame brings to the GPU.
+    pub photo_bytes: u32,
     /// Grid chunks and meshes left out of `draws` because they lie outside the view or beyond
     /// their sight range (`MeshDraw::sight`, `Options3d::draw_distance`).
     pub culled: u32,
@@ -1379,12 +1422,14 @@ pub struct Renderer3d<'d> {
     materials: Buffer<'d>,
     /// Pool and decode table written by the last prepare and not yet copied.
     pool_pending: bool,
+    infos_pending: bool,
     srgb_pending: bool,
+    photos: Option<Box<photos::PhotoMaps<'d>>>,
     /// The lamps beyond the picked ones, made with the first frame that has any.
     many: ManyLights,
     many_rows: Option<Buffer<'d>>,
     many_pending: bool,
-    /// [`RICH`] if the frame needs those programs, else 0.
+    /// [`PHOTOS`] or [`RICH`] if the frame needs those programs, else 0.
     rich: ProgramIndex,
     grids: HandleMap<SceneGrid, GpuGrid<'d>>,
     meshes: HandleMap<Mesh, GpuMesh<'d>>,
@@ -1598,7 +1643,9 @@ impl<'d> Renderer3d<'d> {
             material_table: Vec::new(),
             materials: Buffer::new(gpu, "material table"),
             pool_pending: false,
+            infos_pending: false,
             srgb_pending: false,
+            photos: None,
             many: ManyLights::default(),
             many_rows: None,
             many_pending: false,
@@ -1827,13 +1874,7 @@ impl<'d> Renderer3d<'d> {
                 || !frame.scene.stains.is_empty()
                 || self.flies(frame),
         )?;
-        if self.pool.refresh(&frame.scene.textures) {
-            self.texels
-                .write(bytemuck::cast_slice(self.pool.texels()))?;
-            self.infos.write(bytemuck::cast_slice(self.pool.infos()))?;
-            self.pool_pending = true;
-            self.pictures.retain(&self.pool);
-        }
+        self.prepare_textures(frame)?;
         for p in 0..LOOK {
             if p >= NORMALS && !self.surfaces {
                 break;
@@ -1953,17 +1994,21 @@ impl<'d> Renderer3d<'d> {
         }
         let rooms = (self.probe.as_ref()).is_some_and(|maps| maps.rooms().next().is_some());
         let rare = light.needs_lamps() || self.pool.has_extras() || rooms;
-        self.rich = if rare { RICH } else { 0 };
+        self.rich = match &self.photos {
+            Some(photos) if photos.any() => PHOTOS,
+            _ if rare => RICH,
+            _ => 0,
+        };
         if self.rich > 0 {
             let last = if self.surfaces { LOOK } else { NORMALS };
             for (p, program) in PROGRAMS[..last].iter().enumerate() {
                 if rich(program.fragment).is_some() {
                     self.pipelines
-                        .get(&mut self.shaders, RICH + p, self.scene_format)?;
+                        .get(&mut self.shaders, self.rich + p, self.scene_format)?;
                 }
             }
             if self.mist.is_some() {
-                let walk = RICH + self.mist_programs().0;
+                let walk = self.rich + self.mist_programs().0;
                 self.pipelines
                     .get(&mut self.shaders, walk, PICTURE_FORMAT)?;
             }
@@ -3393,7 +3438,13 @@ impl<'d> Renderer3d<'d> {
             let mut copy = cmd.copy_pass()?;
             if self.pool_pending {
                 self.texels.upload(&mut copy)?;
+            }
+            if self.infos_pending {
                 self.infos.upload(&mut copy)?;
+                self.infos_pending = false;
+            }
+            if let Some(photos) = &mut self.photos {
+                photos.upload(&mut copy)?;
             }
             let texels = self.texels.buffer()?;
             self.pictures
@@ -3583,6 +3634,9 @@ impl<'d> Renderer3d<'d> {
         ];
         let lit = &all[..if self.rich > 0 { 5 } else { 4 }];
         let fragment = &all[..3];
+        let photos = self.photos.as_ref().filter(|p| p.any());
+        let photos = photos.map(|p| p.bindings());
+        let samplers = photos.as_ref().map_or(&[][..], |p| &p[..]);
         let materials = self.materials.buffer()?;
         let light: &[u8] = bytemuck::cast_slice(&self.light[..]);
         let look: &[u8] = bytemuck::cast_slice(&self.look[..]);
@@ -3722,10 +3776,10 @@ impl<'d> Renderer3d<'d> {
                             ..Default::default()
                         },
                         fragment: StageBindings {
+                            samplers,
                             storage_textures: &opaque_maps,
                             storage_buffers: lit,
                             uniforms: &[bytemuck::bytes_of(&self.lod), light, look],
-                            ..Default::default()
                         },
                     },
                 )?;
@@ -3770,14 +3824,7 @@ impl<'d> Renderer3d<'d> {
                     smooth,
                     layered,
                 } => {
-                    let p = match (layered, smooth, cull) {
-                        (true, _, true) => LAYERED,
-                        (true, _, false) => LAYERED + 1,
-                        (false, false, true) => MESH_CULL,
-                        (false, false, false) => MESH,
-                        (false, true, true) => SMOOTH_CULL,
-                        (false, true, false) => SMOOTH,
-                    };
+                    let p = mesh_program(layered, smooth, cull);
                     let proxy = || {
                         self.meshes
                             .get(mesh)
@@ -3808,6 +3855,7 @@ impl<'d> Renderer3d<'d> {
             } else {
                 opaque.min(LAYERED_NORMALS)
             };
+            let samplers = if program == HAIR { &[] } else { samplers };
             let bind = |pass: &mut RenderPass<'_>, view: &[u8]| {
                 pass.bind_program(
                     pipeline(program + second + self.rich)?,
@@ -3818,10 +3866,10 @@ impl<'d> Renderer3d<'d> {
                             ..Default::default()
                         },
                         fragment: StageBindings {
+                            samplers,
                             storage_textures: &opaque_maps,
                             storage_buffers: lit,
                             uniforms: &[bytemuck::bytes_of(&self.lod), light, look],
-                            ..Default::default()
                         },
                     },
                 )
@@ -3886,6 +3934,10 @@ impl<'d> Renderer3d<'d> {
             bind(pass, view)?;
             pass.draw(vertices, 1, 0, 0)
         };
+        let opaques = |pass: &mut RenderPass<'_>, draws: &[Draw]| match photos {
+            Some(_) => photos::by_program(draws).try_for_each(|d| draw(pass, d)),
+            None => draws.iter().try_for_each(|d| draw(pass, d)),
+        };
         #[cfg(feature = "virtual-geometry")]
         let start = pyramid.map_or(0, |p| p.split);
         #[cfg(not(feature = "virtual-geometry"))]
@@ -3904,9 +3956,7 @@ impl<'d> Renderer3d<'d> {
                     store: true,
                 },
             )?;
-            for d in &self.draws[..start] {
-                draw(&mut pass, d)?;
-            }
+            opaques(&mut pass, &self.draws[..start])?;
             drop(pass);
             let camera = self
                 .selection_view
@@ -3957,9 +4007,7 @@ impl<'d> Renderer3d<'d> {
                         || !self.hair_draws.is_empty(),
                 },
             )?;
-            for d in &self.draws[start..split] {
-                draw(&mut pass, d)?;
-            }
+            opaques(&mut pass, &self.draws[start..split])?;
         }
         if let Some(stains) = self.stained() {
             self.record_stains(cmd, picture, stains)?;

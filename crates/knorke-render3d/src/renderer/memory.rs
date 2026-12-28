@@ -123,6 +123,7 @@ impl Renderer3d<'_> {
         self.hair.iter().for_each(|m| m.memory(&mut held));
         self.probe.iter().for_each(|m| m.memory(&mut held));
         self.pictures.memory(&mut held);
+        self.photos.iter().for_each(|m| m.memory(&mut held));
         self.bounce.iter().for_each(|m| m.memory(&mut held));
         self.air_maps.iter().for_each(|m| m.memory(&mut held));
         self.clouds.memory(&mut held);

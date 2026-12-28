@@ -6,6 +6,7 @@
 #define SCENE3D_FRAGMENT
 #define SCENE3D_SUN_SHADOW
 #include "scene3d.hlsli"
+#include "scene3d_photo.hlsli"
 #include "scene3d_texel.hlsli"
 #define SCENE3D_LOOK b2
 #include "scene3d_look.hlsli"
@@ -34,7 +35,7 @@ float4 main(SurfaceOut i) : SV_Target0
     }
     info = SurfaceLevel(info, i.uv, i.position, i.near, i.face, repeat, Lod);
     // these programs read every texture texel by texel
-    Reading reading = { i.uv, foot, whole, false, repeat, i.position, Lod };
+    Reading reading = { i.uv, foot, whole, false, repeat, i.position, Lod, (float2)0, (float2)0 };
     uint relief = i.normal.w != 0.0 ? 0u : ReliefOf(i.texture & kTexture);
     uint4 extras = ExtrasOf(i.texture & kTexture);
     if (relief != 0u && asfloat(extras.z) > 0.0) {

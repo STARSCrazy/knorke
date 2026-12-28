@@ -1,5 +1,6 @@
 // What a texture brings beside its colour, for the surface programs: its normal map (Textures::set_relief, set_depth)
-// and the light it gives off (Textures::set_glow). Needs scene3d_texel.hlsli, scene3d_look.hlsli and scene3d_light.hlsli.
+// and the light it gives off (Textures::set_glow). Needs scene3d_photo.hlsli, scene3d_texel.hlsli, scene3d_look.hlsli
+// and scene3d_light.hlsli.
 #ifndef KNORKE_SCENE3D_RELIEF_HLSLI
 #define KNORKE_SCENE3D_RELIEF_HLSLI
 
@@ -36,9 +37,17 @@ struct Reading
     bool repeat;
     float4 position; // of the pixel
     float4 lod;
+    float2 dx; // how a photo's coordinates change to the next pixels (PhotoStep)
+    float2 dy;
 };
 
-// The bytes, 0..1, of texture `id` that goes `often` into the one that is read.
+// The step `d` of the coordinates to the next pixel as photos take it for their level.
+float2 PhotoStep(float2 d, float4 lod)
+{
+    return lod.x != 0.0 ? d * exp2(lod.y) : 0.0;
+}
+
+// The bytes, 0..1, of texture `id` that goes `often` into the one that is read, from the pool.
 float4 MapAt(uint id, float often, Reading r)
 {
     uint4 map = TextureInfo(id);
@@ -53,16 +62,49 @@ float4 MapAt(uint id, float often, Reading r)
     return float4(t & 255u, (t >> 8) & 255u, (t >> 16) & 255u, t >> 24) / 255.0;
 }
 
+// The normal of the map `relief` (ReliefOf), if that is a photo.
+bool PhotoRelief(uint relief, float2 uv, float2 dx, float2 dy, out float3 n)
+{
+    uint place = PlaceOf(relief & 0xffffu);
+    float often = float(relief >> 16);
+    float4 c;
+    bool is = PhotoAt(place, kPhotoNormal, uv * often, true, dx * often, dy * often, c);
+    if (!is && PhotoAt(place, kPhotoData, uv * often, true, dx * often, dy * often, c)) {
+        is = true;
+        c = c * 2.0 - 1.0;
+    }
+    n = c.rgb;
+    return is;
+}
+
 // The normal of the map `relief` (ReliefOf).
 float3 ReliefAt(uint relief, Reading r)
 {
+    float3 n;
+    if (PhotoRelief(relief, r.uv, r.dx, r.dy, n)) {
+        return n;
+    }
     return MapAt(relief & 0xffffu, float(relief >> 16), r).rgb * 2.0 - 1.0;
 }
 
-// The height, 0..1, of the relief `map`, already of the level to read, that goes `often` into the texture.
-float HeightAt(uint4 map, float often, float2 uv, bool mixed)
+// A relief map as its heights are read: of a photo the place (else 0) and level, else the entry of the level.
+struct Heights
 {
-    return mixed ? Mixed(map, uv * often, true).a : float(Sample(map, uv * often, true) >> 24) / 255.0;
+    uint4 info;
+    uint place;
+    float level;
+};
+
+// The height, 0..1, of a relief that goes `often` into the texture.
+float HeightAt(Heights h, float often, float2 uv, bool mixed)
+{
+#ifdef SCENE3D_PHOTOS
+    if (h.place != 0u) {
+        float layer = float(2u * (h.place & 0x3ffu) + 1u);
+        return PhotoDataLevel(h.place, float3(uv * often, layer), h.level).g;
+    }
+#endif
+    return mixed ? Mixed(h.info, uv * often, true).a : float(Sample(h.info, uv * often, true) >> 24) / 255.0;
 }
 
 // Where the eye, at the pixel of `g`, sees the relief (ReliefOf) of a texture that is `depth` map widths deep: its
@@ -83,7 +125,7 @@ Reading Sunk(float depth, uint relief, float3 normal, Grain g, Reading r)
     float3 dv = cross(normal, pu);
     du /= dot(pu, du);
     dv /= dot(pv, dv);
-    uint4 map = TextureInfo(relief & 0xffffu);
+    Heights map = { TextureInfo(relief & 0xffffu), 0u, 0.0 };
     float often = float(relief >> 16);
     // in the world; gone where it would be a pixel deep, and flatter where the eye grazes it, for the way through it
     // would have no end
@@ -93,12 +135,22 @@ Reading Sunk(float depth, uint relief, float3 normal, Grain g, Reading r)
         return r;
     }
     if (r.lod.x != 0.0) {
-        float l = r.foot + log2(often * float(map.y) / float(r.whole)) + r.lod.y;
-        map = PickLevel(map, l, r.position.xy, !r.mixed && r.lod.z != 0.0);
+        float l = r.foot + log2(often * float(map.info.y) / float(r.whole)) + r.lod.y;
+        map.info = PickLevel(map.info, l, r.position.xy, !r.mixed && r.lod.z != 0.0);
     }
+    float2 size = float2(map.info.yz);
+#ifdef SCENE3D_PHOTOS
+    uint place = PlaceOf(relief & 0xffffu);
+    if (IsPhoto(place, kPhotoData)) {
+        float side = float(512u << ((place >> 10) & 3u));
+        map.place = place;
+        map.level = max(log2(max(length(r.dx), length(r.dy)) * often * side + 1e-6), 0.0);
+        size = side / exp2(map.level);
+    }
+#endif
     float3 way = (eye + normal * down) * (deep / down);
     float2 span = float2(dot(way, du), dot(way, dv));
-    float texels = length(span * often * float2(map.yz));
+    float texels = length(span * often * size);
     int n = int(clamp(1.5 * texels, 4.0, 40.0));
     // the shares of the way down between which the eye meets the relief, and how far above it the eye is there
     float lo = 0.0;
@@ -129,7 +181,7 @@ Reading Sunk(float depth, uint relief, float3 normal, Grain g, Reading r)
     if (SunDir.w != 0.0 && Shadow.x != 0.0 && up > 0.0 && s > 0.0) {
         way = (-SunDir.xyz - normal * up) * (deep / max(up, 0.1));
         span = float2(dot(way, du), dot(way, dv)) * s;
-        texels = length(span * often * float2(map.yz));
+        texels = length(span * often * size);
         n = int(clamp(1.5 * texels, 4.0, 24.0));
         float above = 0.0;
         for (int i = 1; i <= n; i++) {
@@ -151,7 +203,11 @@ float3 GlowAt(uint4 extras, float3 base, Reading r)
         return 0.0;
     }
     if (extras.x != 0u) {
-        base = FromCodes(MapAt(extras.x - 1u, 1.0, r)).rgb;
+        float4 c;
+        if (!PhotoAt(PlaceOf(extras.x - 1u), kPhotoColor, r.uv, r.repeat, r.dx, r.dy, c)) {
+            c = FromCodes(MapAt(extras.x - 1u, 1.0, r));
+        }
+        base = c.rgb;
     }
     return base * (strength * FogFactor(ViewDepth(r.position)));
 }

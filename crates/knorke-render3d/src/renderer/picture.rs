@@ -2,7 +2,7 @@
 //! texels of a picture and of the texture's levels in storage of its own, and `record` copies them
 //! over the texture's in the pool, again after each upload of it.
 use super::*;
-use crate::pool::SMOOTH;
+use crate::pool::HEIGHT;
 use knorke_gpu::{Compute64, ComputeInput, Filter, Storage};
 
 /// `Levels` of scene3d_picture.comp.hlsl: first texel, width, height; more than any halved size
@@ -24,13 +24,25 @@ struct Picture<'d> {
     new: bool,
 }
 
+/// The same of a photo `width` texels a side.
+fn photo_levels(width: usize) -> (Levels, u32) {
+    let mut levels = Levels::default();
+    let mut texels = 0;
+    for (k, level) in (0..=width.ilog2()).zip(&mut levels) {
+        let side = width as u32 >> k;
+        *level = [texels, side, side, 0];
+        texels += side * side;
+    }
+    (levels, texels)
+}
+
 /// The sizes of texture `id` and its levels in the pool, their texels back to back.
 fn levels(pool: &TexelPool, id: usize) -> Option<(Levels, u32)> {
     let mut levels = Levels::default();
     let mut texels = 0;
     pool.infos().get(id).filter(|_| id < pool.textures())?;
     for (level, info) in levels.iter_mut().zip(pool.chain(id)) {
-        *level = [texels, info[1], info[2] & !SMOOTH, 0];
+        *level = [texels, info[1], info[2] & HEIGHT, 0];
         texels += level[1] * level[2];
     }
     Some((levels, texels))
@@ -57,6 +69,10 @@ impl Pictures<'_> {
         all: bool,
     ) -> Result<(), Diagnostic> {
         for p in self.list.iter_mut().filter(|p| p.new || all) {
+            // the pool holds the texture whole from the next prepare on
+            if levels(pool, p.texture).is_none_or(|(l, _)| l != p.levels) {
+                continue;
+            }
             for (level, info) in p.levels.iter().zip(pool.chain(p.texture)) {
                 let bytes = 4 * level[1] * level[2];
                 copy.copy_buffer(p.texels.buffer(), 4 * level[0], into, 4 * info[0], bytes)?;
@@ -76,7 +92,8 @@ impl<'d> Renderer3d<'d> {
     ///
     /// It stays until the next picture, whatever becomes of the scene's own texels, which the
     /// CPU renderer goes on to show; a texture that gets another size shows its own again. With
-    /// all levels there is room for 4 million texels.
+    /// all levels there is room for 4 million texels. A [photo](knorke_scene3d::Texture::as_photo)
+    /// is an ordinary smooth texture from the first picture on, which it shows after the next `prepare`.
     pub fn draw_into_texture(
         &mut self,
         cmd: &mut CommandBuffer<'d>,
@@ -84,8 +101,14 @@ impl<'d> Renderer3d<'d> {
         source: TextureRef<'_>,
     ) -> Result<(), Diagnostic> {
         let texture = id as usize; // a negative one is past the end
-        let (levels, texels) =
-            levels(&self.pool, texture).ok_or_else(|| not_prepared("the texture"))?;
+        let photo = self.photos.as_ref().and_then(|p| p.width(texture));
+        let (levels, texels) = match photo {
+            Some(width) => {
+                self.pool.keep_whole(texture);
+                photo_levels(width)
+            }
+            None => levels(&self.pool, texture).ok_or_else(|| not_prepared("the texture"))?,
+        };
         let pictures = &mut self.pictures;
         if pictures.kernel.is_none() {
             pictures.kernel = Some(Compute64::new(&self.shaders, "scene3d_picture.comp")?);

@@ -161,10 +161,14 @@ struct ProbeTexel
     uint t; // 10 bits per channel of the square root of the linear colour, r lowest
 };
 #if defined(SCENE3D_MIRROR) || defined(SCENE3D_BEHIND)
-STORAGE_BUFFER(ProbeTexel, Probe, t6, space2);
+#ifndef SCENE3D_PROBE
+#define SCENE3D_PROBE t6
+#define SCENE3D_LAST t2
+#endif
+STORAGE_BUFFER(ProbeTexel, Probe, SCENE3D_PROBE, space2);
 // The last frame's opaque picture and its view depth, 0 = nothing (scene3d_mirror.frag.hlsl); with SCENE3D_BEHIND this
 // frame's, in full size.
-Texture2D<float4> Mirrored : register(t2, space2);
+Texture2D<float4> Mirrored : register(SCENE3D_LAST, space2);
 #else
 #ifndef SCENE3D_PROBE
 #define SCENE3D_PROBE t5

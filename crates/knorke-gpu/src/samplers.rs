@@ -23,12 +23,13 @@
 // Altered: rewritten in Rust for the Knorke Engine; `Init` became a constructor that
 // returns a `Diagnostic` on failure, `CHI_Filter` became `Filter`.
 
-//! The fixed sampler set: nearest and linear, clamp to edge.
+//! The fixed sampler set: nearest and linear, clamp to edge; and [`Sampler`] for textures with levels.
 
 use knorke_types::{Diagnostic, DiagnosticCode};
 use sdl3_sys::gpu::{
     SDL_CreateGPUSampler, SDL_GPU_FILTER_LINEAR, SDL_GPU_FILTER_NEAREST,
-    SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE, SDL_GPU_SAMPLERMIPMAPMODE_NEAREST, SDL_GPUFilter,
+    SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE, SDL_GPU_SAMPLERADDRESSMODE_REPEAT,
+    SDL_GPU_SAMPLERMIPMAPMODE_LINEAR, SDL_GPU_SAMPLERMIPMAPMODE_NEAREST, SDL_GPUFilter,
     SDL_GPUSampler, SDL_GPUSamplerCreateInfo,
 };
 
@@ -56,11 +57,40 @@ pub struct Samplers<'d> {
     linear: GpuHandle<'d, SDL_GPUSampler>,
 }
 
-fn create(
-    gpu: Gpu<'_>,
-    filter: SDL_GPUFilter,
-) -> Result<GpuHandle<'_, SDL_GPUSampler>, Diagnostic> {
-    let info = SDL_GPUSamplerCreateInfo {
+/// A sampler that mixes neighbouring texels and levels, also along the longer side of what a pixel covers.
+#[derive(Debug)]
+pub struct Sampler<'d>(GpuHandle<'d, SDL_GPUSampler>);
+
+impl<'d> Sampler<'d> {
+    /// `repeat`: beyond its edge the texture starts again, else the edge goes on. `anisotropy`: how many times
+    /// longer than wide a pixel's share of the texture may be before it blurs, 1 to 16 (devices may take less).
+    pub fn trilinear(gpu: Gpu<'d>, repeat: bool, anisotropy: f32) -> Result<Self, Diagnostic> {
+        let edge = if repeat {
+            SDL_GPU_SAMPLERADDRESSMODE_REPEAT
+        } else {
+            SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE
+        };
+        let info = SDL_GPUSamplerCreateInfo {
+            mipmap_mode: SDL_GPU_SAMPLERMIPMAPMODE_LINEAR,
+            address_mode_u: edge,
+            address_mode_v: edge,
+            max_anisotropy: anisotropy.clamp(1.0, 16.0),
+            enable_anisotropy: anisotropy > 1.0,
+            max_lod: 1000.0,
+            ..plain(SDL_GPU_FILTER_LINEAR)
+        };
+        create(gpu, &info).map(Self)
+    }
+
+    /// The sampler as a view for binding.
+    pub fn sampler_ref(&self) -> SamplerRef<'_> {
+        SamplerRef::of_handle(&self.0)
+    }
+}
+
+/// One level only, clamped to the edge.
+fn plain(filter: SDL_GPUFilter) -> SDL_GPUSamplerCreateInfo {
+    SDL_GPUSamplerCreateInfo {
         min_filter: filter,
         mag_filter: filter,
         mipmap_mode: SDL_GPU_SAMPLERMIPMAPMODE_NEAREST,
@@ -68,9 +98,15 @@ fn create(
         address_mode_v: SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE,
         address_mode_w: SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE,
         ..Default::default()
-    };
+    }
+}
+
+fn create<'d>(
+    gpu: Gpu<'d>,
+    info: &SDL_GPUSamplerCreateInfo,
+) -> Result<GpuHandle<'d, SDL_GPUSampler>, Diagnostic> {
     // SAFETY: the device is live for 'd; `info` is fully initialised.
-    let raw = unsafe { SDL_CreateGPUSampler(gpu.device().as_ptr(), &info) };
+    let raw = unsafe { SDL_CreateGPUSampler(gpu.device().as_ptr(), info) };
     // SAFETY: `raw` was just created on this device and is owned by nobody else.
     unsafe { GpuHandle::from_raw(gpu, raw) }.ok_or_else(|| {
         Diagnostic::error(
@@ -84,8 +120,8 @@ impl<'d> Samplers<'d> {
     /// Creates both samplers. On failure nothing stays allocated.
     pub fn new(gpu: Gpu<'d>) -> Result<Self, Diagnostic> {
         Ok(Self {
-            nearest: create(gpu, SDL_GPU_FILTER_NEAREST)?,
-            linear: create(gpu, SDL_GPU_FILTER_LINEAR)?,
+            nearest: create(gpu, &plain(SDL_GPU_FILTER_NEAREST))?,
+            linear: create(gpu, &plain(SDL_GPU_FILTER_LINEAR))?,
         })
     }
 

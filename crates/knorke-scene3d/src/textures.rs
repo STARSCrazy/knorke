@@ -101,6 +101,8 @@ pub struct Textures {
     glows: Vec<Option<Glow>>,
     /// Per texture id: what it mixes.
     layers: Vec<Option<Layers>>,
+    /// Per texture id: the `revision` its texels are from.
+    changed: Vec<Revision>,
     /// Ids of removed textures, for the next ones.
     free: Vec<i32>,
     /// Bumped on add, replace and new level; part of the light pass's shadow cache keys.
@@ -152,6 +154,11 @@ impl Textures {
         self.levels_revision
     }
 
+    /// Per texture id the [`revision`](Self::revision) its texels are from: the key for a copy of one texture.
+    pub fn changed(&self) -> &[Revision] {
+        &self.changed
+    }
+
     /// Texture `id`, if any.
     pub fn get(&self, id: i32) -> Option<&Texture> {
         self.list.get(id.max(0) as usize).filter(|_| id >= 0)
@@ -174,6 +181,7 @@ impl Textures {
         self.glows.push(None);
         self.layers.push(None);
         self.bump();
+        self.changed.push(self.revision);
         self.list.len() as i32 - 1
     }
 
@@ -204,6 +212,7 @@ impl Textures {
                 self.anims[id as usize] = None;
                 *slot = t;
                 self.bump();
+                self.changed[id as usize] = self.revision;
                 true
             }
             _ => false,
@@ -395,6 +404,7 @@ impl Textures {
             Some(t) if id >= 0 => {
                 t.add_level(level);
                 self.bump();
+                self.changed[id as usize] = self.revision;
                 true
             }
             _ => false,

@@ -7,6 +7,7 @@
 #define SCENE3D_BEHIND
 #define SCENE3D_RICH
 #include "scene3d.hlsli"
+#include "scene3d_photo.hlsli"
 #include "scene3d_texel.hlsli"
 #define SCENE3D_LOOK b2
 #include "scene3d_look.hlsli"
@@ -105,7 +106,7 @@ float4 main(SurfaceOut i, bool back : SV_IsFrontFace) : SV_Target0 // the CPU's 
     float side = back ? -1.0 : 1.0;
     float3 n = Normalized(i.normal.xyz) * side;
     bool mixed = TextureSmooth(id);
-    Reading reading = { i.uv, foot, whole, mixed, true, i.position, Lod };
+    Reading reading = { i.uv, foot, whole, mixed, true, i.position, Lod, (float2)0, (float2)0 };
     float4 paint = FromCodes(MapAt(id, 1.0, reading));
     uint relief = ReliefOf(id);
     if (relief != 0u) {
