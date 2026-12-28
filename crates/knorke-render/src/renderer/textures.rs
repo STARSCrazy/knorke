@@ -284,6 +284,7 @@ impl RendererCore {
                     self.draw_mesh(store, m, &d);
                 }
             }
+            DrawItem::Crowd(..) | DrawItem::Swarm(_) | DrawItem::Ribbon(_) => {}
             DrawItem::Sprite(s) => self.draw_sprite(store, &s),
             DrawItem::Emitters(grid) => {
                 let grid = grid.and_then(|h| scene.grids.get(h)).map(|g| &g.map);

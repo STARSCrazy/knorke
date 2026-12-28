@@ -10,7 +10,7 @@
 //! shadows (C4). Fog, a sky gradient, sky tint and a colour grade are on (C5). The look pass
 //! (C6) quantizes to a palette with dither and draws outlines, so the scene draws into its own
 //! picture in two passes; a particle of the host's rides in the list. A probe taken once before
-//! (C9) lights every frame, and the ambient occlusion (C10) shades it.
+//! (C9) lights every frame, and the ambient occlusion (C10) shades it. A crowd sways in the wind among a swarm and a ribbon.
 //! Command buffer acquire and submit are the host's and stay outside.
 //!
 //! Needs the feature `gpu` of this crate, a Vulkan device and the shader pack of
@@ -35,7 +35,7 @@ use knorke_render::{
     Palette, SPRITE_BILLBOARD, Scene3d, SceneGrid, Sprite, Texture, Vec3, Vertex,
 };
 use knorke_render3d::{AmbientOcclusion, Fog, Frame3d, Options3d, Outlines, Probe, Renderer3d};
-use knorke_scene3d::Cone;
+use knorke_scene3d::{Cone, Crowd, Placement, Ribbon, RibbonPoint, Swarm, Wind};
 
 #[global_allocator]
 static GLOBAL: Counting = Counting;
@@ -153,6 +153,30 @@ fn steady_state_render3d_allocates_nothing() {
                 ..MeshDraw::new(a, 1.0, false)
             },
         ));
+        let places = [4.0, 5.0, 6.0].map(|x| Placement::new(Vec3::new(x, 0.0, 1.0)));
+        let mut crowd = Crowd::new(mesh, places);
+        crowd.bend = 0.1;
+        let crowd = scene.crowds.insert(crowd);
+        list.push(DrawItem::Crowd(crowd, MeshDraw::new(b, 1.0, false)));
+        scene.wind = Wind {
+            velocity: Vec3::new(1.0, 0.0, 0.0),
+            gusts: 0.5,
+        };
+        let swarm = scene.swarms.insert(Swarm {
+            at: Vec3::new(6.0, 0.5, 6.0),
+            ..Swarm::default()
+        });
+        list.push(DrawItem::Swarm(swarm));
+        let points = [5.0, 6.0, 7.0].map(|x| RibbonPoint {
+            at: Vec3::new(x, 0.5, 5.0),
+            width: 0.1,
+            color: Srgba8::WHITE,
+        });
+        let ribbon = scene.ribbons.insert(Ribbon {
+            points: points.to_vec(),
+            ..Ribbon::default()
+        });
+        list.push(DrawItem::Ribbon(ribbon));
         list.push(DrawItem::Emitters(Some(grid)));
         list.push(DrawItem::Particle(Particle {
             position: Vec3::new(6.5, 0.6, 6.0),

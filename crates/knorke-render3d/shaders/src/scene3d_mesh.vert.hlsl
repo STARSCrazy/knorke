@@ -3,6 +3,9 @@
 #include "scene3d.hlsli"
 #include "storage.hlsli"
 #include "scene3d_strand.hlsli"
+#ifdef SCENE3D_CROWD
+#include "scene3d_crowd.hlsli"
+#endif
 
 // `MeshVertex` of knorke-render3d (renderer.rs).
 struct MeshVertex
@@ -25,10 +28,19 @@ cbuffer MeshDraw : register(b1, space1)
 #endif
 };
 
+#ifdef SCENE3D_CROWD
+SurfaceOut main(uint vertexId : SV_VertexID, uint instance : SV_InstanceID)
+#else
 SurfaceOut main(uint vertexId : SV_VertexID)
+#endif
 {
     MeshVertex v = STORAGE_LOAD(MeshVertex, Vertices, vertexId);
     SurfaceOut o;
+#ifdef SCENE3D_CROWD
+    Place place = STORAGE_LOAD(Place, Places, instance);
+    Stand(place, v.a.xyz, v.b.yzw);
+    o.tint = place.tint.rgb;
+#endif
     precise float2 uv = float2(v.a.w, v.b.x) + Draw.xy;
     o.uv = uv;
     o.texture = asuint(Draw.w) | 0x80000000u;
@@ -73,5 +85,12 @@ SurfaceOut main(uint vertexId : SV_VertexID)
     o.near = Proj.w;
     o.face = float4(0.0, 0.0, Target.z, -Target.w); // meshes pick per pixel, as the CPU's draw_tris
     o.position = ClipPosition(p);
+#ifdef SCENE3D_CROWD
+    float shown = Shown(place, Eye.xyz + Forward.xyz * Forward.w);
+    if (shown < 16.0) {
+        o.face.zw = float2(0.0, -shown);
+        o.position = shown > 0.0 ? o.position : kCulled;
+    }
+#endif
     return o;
 }

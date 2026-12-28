@@ -160,7 +160,7 @@ impl<'d> Renderer3d<'d> {
                 revision,
                 buffer: Vertices::Posed(buffer),
                 centre: (low + high) * 0.5,
-                heights: (low.y, high.y),
+                bounds: (low, high),
             },
         );
         skins.jobs.push(Job {

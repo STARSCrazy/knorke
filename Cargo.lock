@@ -362,6 +362,7 @@ dependencies = [
  "knorke-render",
  "knorke-render3d",
  "knorke-scene3d",
+ "knorke-text",
  "knorke-touch",
  "knorke-types",
  "png",

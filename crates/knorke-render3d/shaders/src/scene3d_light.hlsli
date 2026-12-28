@@ -15,8 +15,15 @@
 
 #define MAX_LIGHTS 16
 
+// A vertex program that needs the table alone, with Falloff and ConeFactor, says so with its place, SCENE3D_LIGHT_ONLY.
+#ifdef SCENE3D_LIGHT_ONLY
+#define SCENE3D_LIGHT_SLOT SCENE3D_LIGHT_ONLY
+#else
+#define SCENE3D_LIGHT_SLOT b1, space3
+#endif
+
 // `LightUniform` of knorke-render3d (light.rs).
-cbuffer Light : register(b1, space3)
+cbuffer Light : register(SCENE3D_LIGHT_SLOT)
 {
     float4 LightEye;     // view as ViewUniform: eye xyz
     float4 LightRight;   // xyz
@@ -53,6 +60,7 @@ cbuffer Light : register(b1, space3)
     float4 PlaceCount;    // how many each way; w: how much they count beside the one place
 };
 
+#ifndef SCENE3D_LIGHT_ONLY
 // The sun shadow map (R32F, linear depth along SunDir), read with Load only.
 // A program with samplers of its own says where the maps come after them.
 #ifndef SCENE3D_SUN_MAP
@@ -78,6 +86,7 @@ Texture2D<float4> Mirrored : register(t2, space2);
 #else
 STORAGE_BUFFER(ProbeTexel, Probe, t5, space2);
 #endif
+#endif // SCENE3D_LIGHT_ONLY
 
 // Vec3::dot, left to right.
 float Dot3(float3 a, float3 b)
@@ -86,6 +95,7 @@ float Dot3(float3 a, float3 b)
     return d;
 }
 
+#ifndef SCENE3D_LIGHT_ONLY
 // knorke_scene3d::light::slope_bias of the frame's bias for n.l = ndl.
 float SlopeBias(float ndl)
 {
@@ -375,6 +385,8 @@ float PointShadow(uint k, float4 position, float3 pos, float3 n, float4 normal, 
     return CubeTap(p, p, lp, 0.0, SlopeBias(ndl), k);
 }
 
+#endif // SCENE3D_LIGHT_ONLY
+
 // knorke_scene3d::light::falloff: (1 - (d/r)^2)^2 inside the radius, 0 outside.
 float Falloff(float d, float r)
 {
@@ -401,6 +413,7 @@ float ConeFactor(uint k, float3 to, float d)
     return f;
 }
 
+#ifndef SCENE3D_LIGHT_ONLY
 // knorke_scene3d::light::step_light: levels steps by the strongest channel, keeping the hue.
 float3 StepLight(float3 l, uint levels)
 {
@@ -436,6 +449,10 @@ static const uint kReflector = 4u;
 static const uint kGlow = 5u;
 static const uint kCloth = 6u;
 static uint Finish = 0u;
+#ifdef SCENE3D_LAYERS
+// Roughness and metallic of the mix (scene3d_layers.hlsli) in place of the texture's own, and how much of it mirrors.
+static float3 Layered = float3(0.0, 0.0, 0.0);
+#endif
 // How much of a texel with one of the last two is band.
 static float Band = 0.0;
 // How wet it is, 0..1.
@@ -1058,7 +1075,11 @@ float3 SurfaceColor(float3 base, float4 position, float4 normal, float2 axis, fl
         precise float3 c = base * lf + FogColor.rgb * fade;
         return c;
     }
+#ifdef SCENE3D_LAYERS
+    float2 surface = Layered.xy;
+#else
     float2 surface = normal.w != 0.0 ? float2(0.0, 0.0) : SurfaceOf(id);
+#endif
     float3 f0 = lerp(float3(0.04, 0.04, 0.04), base, surface.y);
 #ifdef SCENE3D_SMOOTH
     if (Finish == kCloth) {
@@ -1079,6 +1100,9 @@ float3 SurfaceColor(float3 base, float4 position, float4 normal, float2 axis, fl
 #endif
     float3 spec;
     float3 l = SurfaceLight(position, normal, axis, light, f0, surface.x, spec);
+#ifdef SCENE3D_LAYERS
+    spec *= Layered.z;
+#endif
     float f = fogOn ? FogBlend(z) : 1.0;
     if (surface.x > 0.0) {
         float3 m = base * (1.0 - surface.y) * l + spec;
@@ -1097,5 +1121,7 @@ float3 SurfaceColor(float3 base, float4 position, float4 normal, float2 axis, fl
     precise float3 c = base * l * f + FogColor.rgb * (1.0 - f);
     return c;
 }
+
+#endif // SCENE3D_LIGHT_ONLY
 
 #endif

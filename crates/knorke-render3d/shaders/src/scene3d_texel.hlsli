@@ -31,6 +31,10 @@ STORAGE_BUFFER(Decode, Srgb, t5, space2);
 STORAGE_BUFFER(TexInfo, Infos, t2, space2);
 STORAGE_BUFFER(Texels, Pool, t3, space2);
 STORAGE_BUFFER(Decode, Srgb, t4, space2);
+#elif defined(SCENE3D_AFTER_SAMPLER)
+STORAGE_BUFFER(TexInfo, Infos, t1, space2);
+STORAGE_BUFFER(Texels, Pool, t2, space2);
+STORAGE_BUFFER(Decode, Srgb, t3, space2);
 #else
 STORAGE_BUFFER(TexInfo, Infos, t0, space2);
 STORAGE_BUFFER(Texels, Pool, t1, space2);
