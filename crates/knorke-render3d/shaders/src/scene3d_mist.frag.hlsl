@@ -94,7 +94,7 @@ float4 main(float4 position : SV_Position) : SV_Target0
             float3 way = lamp.at.xyz - pos;
             float d = length(way);
             float share = LampFalloff(lamp, d) * ConeFactor(lamp, way, d);
-            if (lamp.wide.w != 0.0) {
+            if (IsPanel(lamp)) {
                 share *= PanelShare(lamp, way, d);
             }
             if (share > 0.0) {

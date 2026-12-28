@@ -379,6 +379,17 @@ impl FrameLight {
         true
     }
 
+    /// Whether anything shines that only the programs from `LAMPS` of the renderer on know: a mask, a panel, a lamp
+    /// beyond the picked ones.
+    pub(crate) fn needs_lamps(&self) -> bool {
+        let u = &self.uniform;
+        let masked = |row: &[f32; 4], w: usize| row[w].to_bits() & 0x7f_ffff != 0;
+        masked(&u[7], 3)
+            || u[EXTRAS..PANELS].iter().any(|r| masked(r, 0))
+            || u[PANELS..MANY].iter().step_by(2).any(|r| r[3] != 0.0)
+            || u[MANY + 1][2].to_bits() != 0
+    }
+
     /// Lets the surface programs read the textures' surfaces from entry `first` of the texel
     /// pool's table (`TexelPool::surfaces`; 0 = every texture is matte).
     pub fn set_surfaces(&mut self, first: u32) {

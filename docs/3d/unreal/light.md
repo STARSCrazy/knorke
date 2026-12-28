@@ -3,6 +3,12 @@
 Stand 2026-12-28. Plan 17.20. Alles hier kann nur der GPU-Renderer; das CPU-Licht ist eingefroren (ADR 0014). Die Tests stehen in
 `gpu_scene3d_light.rs` (Vulkan und D3D12). Mit `KNORKE_LOOK=1` schreiben sie Bilder nach `target/look`.
 
+Flächenlicht, Masken und die Lampen jenseits der ersten 16 stehen in eigenen Shadern (`scene3d_*_lamps.frag`, `LAMPS` in `renderer.rs`).
+Der Renderer nimmt sie nur in Bildern, in denen es eines davon gibt. In denselben Shadern kosteten sie auch ungenutzt Zeit, vor allem das
+Flächenlicht. Gemessen auf RX 6700 XT, 2026-12-28, 3840 x 2160, 16 gewöhnliche Lampen, runde Netze, kleinster Wert aus 450 Bildern: vor dem Paket
+2,5 ms (Vulkan und D3D12), alles in einem Shader 3,1 und 3,0 ms, getrennt 2,8 und 2,6 ms. Das erste Bild mit einem davon baut die zusätzlichen Pipelines
+und dauert deshalb länger. Lichtkanäle und Schattenkästen sind in allen Shadern.
+
 ## Sonnenschatten in mehreren Kästen
 
 Unreal: Cascaded Shadow Maps.

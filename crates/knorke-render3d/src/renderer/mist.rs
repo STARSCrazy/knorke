@@ -56,14 +56,14 @@ impl<'d> Renderer3d<'d> {
             bytemuck::cast_slice(&self.light[..]),
             bytemuck::cast_slice(&self.look[..]),
         ];
+        let masks = [self.infos.buffer()?, self.texels.buffer()?];
         let walk = StageBindings {
             samplers: &read[..1],
             storage_textures: shadows,
-            // the masks of the lights
-            storage_buffers: &[self.infos.buffer()?, self.texels.buffer()?],
+            storage_buffers: if self.lamps > 0 { &masks } else { &[] },
             uniforms: &uniforms,
         };
-        self.cover(cmd, MIST, map, Load::DontCare, walk)?;
+        self.cover(cmd, MIST + self.lamps, map, Load::DontCare, walk)?;
         let lay = StageBindings {
             samplers: &read,
             uniforms: &uniforms[..1],

@@ -15,6 +15,14 @@
 
 #define MAX_LIGHTS 16
 
+// Panels, masks before the lights and the lamps beyond the first 16 are in programs of their own (LAMPS of
+// renderer.rs), because code for them slows a program down even where nothing uses it.
+#ifdef SCENE3D_LAMPS
+static const bool kLamps = true;
+#else
+static const bool kLamps = false;
+#endif
+
 // `LightUniform` of knorke-render3d (light.rs).
 cbuffer Light : register(b1, space3)
 {
@@ -83,8 +91,7 @@ Lamp LampAt(uint k)
     return lamp;
 }
 
-#ifdef SCENE3D_SUN_SHADOW
-#define SCENE3D_MANY
+#ifdef SCENE3D_LAMPS
 struct ManyRow
 {
     uint4 r;
@@ -490,11 +497,16 @@ float Falloff(float d, float r)
     return f;
 }
 
+bool IsPanel(Lamp lamp)
+{
+    return kLamps && lamp.wide.w != 0.0;
+}
+
 // Falloff of the lamp's light at a distance d. A panel's thins out by itself (PanelShare); its radius only ends it.
 float LampFalloff(Lamp lamp, float d)
 {
     float r = lamp.at.w;
-    return lamp.wide.w != 0.0 ? Falloff(d * d, r * r) : Falloff(d, r);
+    return IsPanel(lamp) ? Falloff(d * d, r * r) : Falloff(d, r);
 }
 
 // knorke_scene3d::light ConeShape::factor: the share of the light that the lamp's cone lets through towards a point `d`
@@ -513,7 +525,7 @@ float ConeFactor(Lamp lamp, float3 to, float d)
 // The texture id + 1 of a light's mask, 0 = none; `bits` also holds the light channels that it does not light.
 uint MaskOf(float bits)
 {
-    return asuint(bits) & kTexture;
+    return kLamps ? asuint(bits) & kTexture : 0u;
 }
 
 // Whether a draw is lit by the light with `bits`: they share a light channel. `texture` as the draw passed it on.
@@ -1120,7 +1132,7 @@ void AddLamp(Lamp lamp, uint k, float4 position, float3 pos, float3 n, float3 v,
         return;
     }
     fall *= ConeFactor(lamp, to, d);
-    bool panel = lamp.wide.w != 0.0;
+    bool panel = IsPanel(lamp);
     float share = panel ? PanelShare(lamp, to, d) : 1.0;
     if (fall <= 0.0 || share <= 0.0) {
         return;
@@ -1303,7 +1315,7 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
             AddLamp(LampAt(k), k, position, pos, n, v, normal, axis, f0, rough, l, s);
         }
     }
-#ifdef SCENE3D_MANY
+#ifdef SCENE3D_LAMPS
     if (ManyRows.z != 0u) {
         uint2 run = ManyRun(position.xy, z);
         [loop] for (uint j = run.x; j < run.x + run.y; j++) {
