@@ -80,7 +80,12 @@ float4 main(float4 position : SV_Position) : SV_Target0
             // only the side the eye sees is known; the ray meets another one: a thing in the way, dark
             float3 n = FromWorld(Surface.Load(int3(q, 0)).xyz);
             n *= dot(n, Place(q, 1.0)) > 0.0 ? -1.0 : 1.0;
-            light += dot(n, l) < 0.0 ? Picture.Load(int3(q, 0)).rgb * met : 0.0;
+            if (dot(n, l) < 0.0) {
+                // without the fog before it, which is no light of the surface
+                float fog = FogShare(DepthAt(q));
+                float3 c = Picture.Load(int3(q, 0)).rgb - Shade.rgb * fog;
+                light += max(c, 0.0) / max(1.0 - fog, 0.01) * met;
+            }
         }
     }
     light /= float(kRays);
