@@ -8,6 +8,9 @@
 //! The scene: Unreal Engine Sun Temple, Open Research Content Archive (ORCA), Epic Games 2017,
 //! CC BY-NC-SA 4.0. It is not part of this repository.
 
+// a tool: it says how long a frame took
+#![allow(clippy::disallowed_methods)]
+
 use std::path::Path;
 
 use knorke_assets::{AssetId, Mesh as Model, MeshPart};
@@ -54,7 +57,7 @@ const EMBERS: f32 = 3.0;
 const PLACES: [(Vec3, [f32; 3]); 4] = [
     (Vec3::new(-3.10, 8.55, -8.19), [2.771, -0.061, 54.0]),
     (Vec3::new(-0.07, 1.89, 36.84), [0.002, 0.189, 57.1]),
-    (Vec3::new(0.03, 4.21, 52.29), [3.142, -0.216, 61.2]),
+    (Vec3::new(0.03, 4.21, 52.29), [std::f32::consts::PI, -0.216, 61.2]),
     (Vec3::new(-0.01, 4.16, 8.59), [0.002, 0.302, 63.2]),
 ];
 

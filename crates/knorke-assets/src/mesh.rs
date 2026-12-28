@@ -827,7 +827,9 @@ impl<'a> Doc<'a> {
             roughness: factor("roughnessFactor"),
             metallic: factor("metallicFactor"),
             glow: own(Some(mat), "emissiveTexture", images)?,
-            glow_strength: light.into_iter().fold(0.0, f32::max)
+            glow_strength: light
+                .into_iter()
+                .fold(0.0, |a: f32, b| if b > a { b } else { a })
                 * num(more.and_then(|m| m.get("emissiveStrength")), 1.0) as f32,
         })
     }

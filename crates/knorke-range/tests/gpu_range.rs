@@ -245,7 +245,6 @@ fn post() -> Model {
             wet: (Vec::new(), 0.0),
             long: false,
             relief: None,
-            maps: knorke_assets::Maps::default(),
             surface: None,
             loose: None,
             forms: Vec::new(),
@@ -418,7 +417,6 @@ fn a_flag_on_the_post_blows_in_the_wind() {
             wet: (Vec::new(), 0.0),
             long: false,
             relief: None,
-            maps: knorke_assets::Maps::default(),
             surface: None,
             loose: Some(Loose {
                 freedom,
