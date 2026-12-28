@@ -593,6 +593,7 @@ Details in den ADRs unter `docs/adr/`, Inventuren unter `docs/inventory/`. **Aus
 | Schatten und Licht aus der Tiefe (2026-12-28): Kontaktschatten, Kapselschatten, Licht, das Flächen weitergeben, dunkle Ecken in halber Größe, mit Dicke oder nur auf dem Umgebungslicht; nur GPU | [Stand, Test und Messung](3d/unreal/shade.md) | 0021 |
 | Mehr Licht (2026-12-28): Sonnenschatten in bis zu drei feinen Kästen, Dias, IES-Profile, Wolkenschatten, Flächenlicht, Lichtkanäle, bis 1024 Lampen; nur GPU | [Stand, Test und Messung](3d/unreal/light.md) | 0021 |
 | Reichere Oberflächen (2026-12-28): Normal-Maps überall, eigenes Leuchten, Tiefe in flachen Texturen, Klarlack, Lichtbrechung, Bilder in Texturen, bis zu acht Räume mit eigenem Spiegelbild; nur GPU | [Stand, Test und Messung](3d/unreal/surface.md) | 0021 |
+| Vergleich mit Epics Sun Temple (2026-12-28): Rauheit, Metall und Falten aus einem Bild, Lampen mit echtem Abfall, Licht über Weiß; `knorke-mesh/4` liest Glanz- und Leuchtbilder | [Vergleich und Lücken](3d/unreal/vergleich.md) | 0021, 0028 |
 | Himmel (2026-12-28): Himmel aus Luft nach Sonnenstand, Sonne nach Ort und Zeit, HDR-Bild als Himmel, Wolken mit Körper, Nebelbänke; nur GPU; am Strand des Schießstands | [Stand, Test und Messung](3d/unreal/air.md) | 0021 |
 | Werkzeuge (2026-12-28): Pipelines vorab, Liste des GPU-Speichers, vier weitere Ansichten, Standbilder aus vielen Teilbildern, Path Tracer als Referenz (`knorke_render::path`) | [Stand, Test und Messung](3d/unreal/tools.md) | 0021 |
 | Spuren auf Flächen (3D-3 C21, 2026-12-24): `Scene3d::stains` färbt alles Deckende in Reichweite, auch über Kanten; Einschüsse und Ruß; nur GPU | [Stand, Test und Messung](3d/3d-3-gpu-licht.md#c21-spuren-auf-flächen) | 0021 |
@@ -1104,10 +1105,10 @@ Web-Recherche durch einen Subagenten, Quellen 2025–2026. **Nicht von mir einze
 | Skelett-Animation | erledigt 2026-12-21 – Plan 17.4 |
 | Shader-Cache gegen den langsamen ersten Aufbau (Wizardry: erstes Bild 1,4 bis 1,8 s) | offen |
 | Diagnose-Ansichten (Tiefe, Normalen, Detailstufen) | erledigt 2026-12-22 ([3D-3 C11](3d/3d-3-gpu-licht.md#c11-diagnose-ansichten)) |
-| Textur-Streaming, volumetrische Wolken | offen – erst bei einem Spiel, das es braucht |
+| Textur-Streaming, volumetrische Wolken | Wolken erledigt 2026-12-28, Textur-Streaming in Arbeit (17.20) |
 | Spiegelungen, einfaches indirektes Licht | erledigt 2026-12-21 für feste Szenen: Umgebungslicht aus drei Farben (3D-3 C8) und eine Sonde mit Bildern der Szene ([3D-3 C9](3d/3d-3-gpu-licht.md#c9-sonde)). Offen: Spiegelbild für Bewegtes (Spiegelung aus dem fertigen Bild, in Unreal und Unity „Screen Space Reflections“, oder ebene Spiegel) – erst wenn ein Spiel es braucht |
 | Dunkle Ecken (SSAO) | erledigt 2026-12-22 ([3D-3 C10](3d/3d-3-gpu-licht.md#c10-dunkle-ecken)). Verfahren GTAO nach Jimenez, Wu, Pesce, Jarabo: „Practical Real-Time Strategies for Accurate Indirect Occlusion“, SIGGRAPH 2016. Reifegrad: weit verbreitet (Einschätzung). Aus dem Gedächtnis umgesetzt und selbst nachgerechnet, Quelle nicht neu gelesen, also **nicht belegt** |
-| Lumen, Raytracing, Path Tracer, TSR, Substrate, Film-Rendering, Mobil-Renderer | verworfen – zu groß für den Nutzen im Pixel-Look |
+| Lumen, Raytracing, Path Tracer, TSR, Substrate, Film-Rendering, Mobil-Renderer | Path Tracer als Referenz erledigt, Strahlen in Software (wie Lumen) und TSR in Arbeit (17.20, Auftrag Manuel 2026-12-28); der Rest verworfen – zu groß für den Nutzen |
 
 **Nachtrag 2026-12-21 (Primärquelle, 19 Unterseiten von Unreal 5.9 gelesen):** Die Übersichtsseite nennt fast nur Überschriften. Deshalb per Subagent gelesen und in eigenen Worten zusammengefasst: `features-and-properties-of-lights`, `shadowing`, `reflections-environment`, `global-illumination`, `environmental-light-with-fog-clouds-sky-and-atmosphere`, `light-types-and-their-mobility`, `post-process-effects`, `anti-aliasing-and-upscaling`, `rendering-components`, `physically-based-materials`, `unreal-engine-materials`, `forward-shading-renderer`, `optimizing-and-debugging-projects-for-realtime-rendering`, `visibility-and-occlusion-culling`, `creating-and-using-lods`, `fshadercache`, `mesh-distance-fields`, `virtual-texturing` und `texture-streaming` (jeweils `https://dev.epicgames.com/documentation/unreal-engine/<name>-in-unreal-engine`, die Material-Seite ohne den Zusatz). Die vollständige Arbeitsliste daraus steht in [17.20](#1720-grafik-arbeitsliste-aus-der-unreal-liste-2026-12-21). Befund für Knorke, weil auch Knorke vorwärts zeichnet: Unreals Forward-Renderer kann laut seiner Seite MSAA, mehrere gemischte Reflexionssonden mit Parallaxe-Korrektur, ebene Spiegel, Decals, Licht-Masken und Kapsel-Schatten, und er sortiert Lichter und Sonden in ein Raster. Er kann keine Verfahren aus dem fertigen Bild (SSR, SSAO, Kontaktschatten). Nicht gelesen sind die Unterseiten der einzelnen Effekte und die Karten zu Lumen, Nanite, Substrate, Path Tracer, Texturen, Skelett-Meshes, Niagara, Gelände, Lightmaps, Mobil, den Werkzeugen und der Grafik-Programmierung.
 
@@ -1128,7 +1129,7 @@ Web-Recherche durch einen Subagenten, Quellen 2025–2026. **Nicht von mir einze
 | Hochskalieren (STP, FSR) und TAA | offen – erst bei einem Spiel, das die Bildrate nicht hält |
 | Gelände mit Bäumen und Details | offen – erst bei einem Spiel im Freien |
 | Rendering Debugger, GPU-Profiler | Ansichten und Zähler erledigt 2026-12-22 ([3D-3 C11](3d/3d-3-gpu-licht.md#c11-diagnose-ansichten)); GPU-Zeit je Pass gibt SDL-GPU nicht her (17.20 B) |
-| Shader Graph, Raytracing, Wasser-Simulation, DLSS | verworfen – zu groß für den Nutzen, Shader schreibt bei Knorke der Agent als Text. Wolken mit Körper und ein Path Tracer zum Prüfen gibt es seit 2026-12-28 (17.20). Meer und Wolken als reines Bild gibt es seit 2026-12-24 (3D-3 C23) |
+| Shader Graph, Hardware-Raytracing, Wasser-Simulation, DLSS | verworfen – zu groß für den Nutzen, Shader schreibt bei Knorke der Agent als Text. Wolken mit Körper und ein Path Tracer zum Prüfen gibt es seit 2026-12-28 (17.20). Meer und Wolken als reines Bild gibt es seit 2026-12-24 (3D-3 C23) |
 
 ### 17.12 Chiaro-Port nach Rust und Integration (vorgesehen 2026-11-23)
 
@@ -1424,7 +1425,7 @@ Befund 2026-12-15: Der Autopilot (`SYNDICATE_AUTOPLAY`, `docs/autoplay.md` in Sy
 | Kapsel-Schatten (Capsule Shadows) | Sehr weicher Schatten unter Figuren ohne Schattenkarte | klein bis mittel | erledigt 2026-12-28: [`Scene3d::capsules`](3d/unreal/shade.md#kapselschatten) |
 | Skinning auf der GPU (Skeletal Mesh Rendering Paths) | Viele animierte Figuren gleichzeitig | mittel | erledigt 2026-12-22 ([3D-3 C13](3d/3d-3-gpu-licht.md#c13-figuren)). Unterseite nicht gelesen |
 | Gelände (Landscape Materials) | Große Außenflächen mit gemischten Böden | groß | erledigt 2026-12-28: [`Terrain`](3d/unreal/geometry.md#g3-gelände) mit vier gemischten Böden |
-| Textur-Streaming, Virtual Texturing | Große Texturen nur dort laden, wo sie gebraucht werden | groß | offen – Knorkes Texturen sind klein |
+| Textur-Streaming, Virtual Texturing | Große Texturen nur dort laden, wo sie gebraucht werden | groß | in Arbeit seit 2026-12-28 (Auftrag Manuel: „baue noch die fehlenden Features ein“), zusammen mit Kompression und scharfem flachem Blick |
 | Himmel aus Physik, HDR-Himmelsbild (Sky Atmosphere, HDRI Backdrop) | Himmel und Dunst nach Sonnenstand berechnet; Himmelsbild als Lichtquelle | mittel | erledigt 2026-12-28: [`Sky::air`](3d/unreal/air.md#luft), Sonnenstand nach Ort und Zeit, HDR-Bild als Himmel; am Strand benutzt |
 | Lichtbrechung (Refraction) | Glas und Wasser verzerren, was dahinter liegt | mittel | erledigt 2026-12-28: [`MeshDraw::bend`](3d/unreal/surface.md#lichtbrechung); die Wasserfläche bricht nicht |
 | Orthografische Kamera im 3D-Renderer (Orthographic Camera) | Ansicht ohne Fluchtpunkt für Karten und Iso-Spiele | klein bis mittel | erledigt 2026-12-28: [G6](3d/unreal/geometry.md#g6-bild-ohne-fluchtpunkt) |
@@ -1438,10 +1439,10 @@ Befund 2026-12-15: Der Autopilot (`SYNDICATE_AUTOPLAY`, `docs/autoplay.md` in Sy
 
 | Funktion bei Unreal | Grund |
 |---|---|
-| Lumen, Hardware-Raytracing (Schatten, Spiegelung, AO, Durchsichtiges, GI) | SDL-GPU gibt keine Raytracing-Befehle her. Indirektes Licht kommt aus Sonden, Licht je Ort und `bounce` |
-| Virtual Shadow Maps, Mesh Distance Fields (Distance Field Shadows und AO, Global Distance Field) | Zu groß; Kaskaden- und Kontaktschatten und dunkle Ecken (A 1) decken den Bedarf |
+| Hardware-Raytracing | SDL-GPU gibt keine Raytracing-Befehle her. Indirektes Licht und Spiegelbilder aus Strahlen, die ein Shader selbst verfolgt (wie Lumen in Software): in Arbeit seit 2026-12-28 (Auftrag Manuel: „baue noch die fehlenden Features ein“) |
+| Mesh Distance Fields (Distance Field Shadows und AO, Global Distance Field) | Der Baum aus Dreiecken für die Strahlen deckt den Bedarf. Feine, behaltene Schattenkarten mit Rändern, die in der Ferne weicher werden (statt Virtual Shadow Maps): in Arbeit seit 2026-12-28 (Auftrag Manuel: „baue noch die fehlenden Features ein“) |
 | Substrate, Material-Editor (Instances, Functions, Layered Materials, Expressions, Analyzer) | Shader schreibt bei Knorke der Agent als Text; mehr Flächen-Modelle erst bei einem Spiel, das sie zeigt |
-| Temporal Super Resolution, Thin Geometry Detection | Braucht Bewegungsbilder und passt nicht zum Pixel-Look |
+| Thin Geometry Detection | Kein Abnehmer. Glättung über die Zeit mit Hochskalieren (Temporal Super Resolution): in Arbeit seit 2026-12-28 (Auftrag Manuel: „baue noch die fehlenden Features ein“) |
 | Heterogeneous Volumes, Sparse Volume Textures | Kein Abnehmer für Rauch aus Simulationsdaten; Nebelbänke und Schwärme decken den Bedarf |
 | Detailstufen von Hand je Mesh (LODs), Hardware Occlusion Queries | Ersetzt durch virtualisierte Geometrie und Tiefenpyramide |
 | Physical Lighting Units, Large World Coordinates | Kein Spiel braucht echte Einheiten oder Welten über die Genauigkeit von `f32` hinaus |
