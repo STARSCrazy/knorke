@@ -24,3 +24,26 @@ Stand 2026-12-28. Ergänzt [C17](../3d-3-gpu-licht.md#c17-linse-belichtung-und-u
   2. `scene3d_lens.frag` legt das über das scharfe Bild. Am Rand des nahen Dings fehlt, was dahinter liegt; dort stehen die nächsten Bildpunkte daneben, die nicht nah sind.
 - **Test** (`what_is_close_before_the_eye_blurs_over_the_sharp_things_behind_its_edge`, Vulkan und D3D12): Ein nahes Brett läuft weich über scharfe Streifen, ohne Sprung an seiner alten Kante. Weiter weg sind die Streifen bitgleich. Liegt nichts nah genug, ist das ganze Bild bitgleich.
 - **Grenzen:** Was hinter dem nahen Ding verdeckt ist, wird aus der Nachbarschaft geraten. Kleine helle Punkte in stark verschwommenen nahen Dingen zerfallen in einzelne Proben.
+
+## Farbsäume
+
+Stand 2026-12-28.
+
+- **Angabe:** `Film::fringe`: wie weit Rot und Blau in den Ecken von Grün abstehen, als Anteil der Bildhöhe. 0,002 ist eine Spur.
+- **Verfahren:** `scene3d_lens.frag` liest Rot weiter außen und Blau weiter innen. Der Abstand wächst mit dem Quadrat der Entfernung zur Bildmitte. Unscharfe Teile bekommen ihn mit.
+- **Test** (`a_cheap_lens_parts_the_colours_towards_the_corners`, Vulkan und D3D12): In der Bildmitte liegen die drei Farben einer Kante aufeinander, weiter außen so weit auseinander, wie die Formel sagt (Abweichung unter 1,1 Pixel).
+- **Grenzen:** drei Farben statt eines Regenbogens; bei großen Werten sieht man drei einzelne Kanten.
+
+## Lichtflecken in der Linse
+
+Stand 2026-12-28.
+
+- **Angabe:** `Options3d::flare = Some(Flare { threshold, glow, ghosts, halo, dirt })`. Der Vorschlag `Flare::default()` ist um Lampen im Dunkeln deutlich zu sehen.
+- **Verfahren** (`renderer/flare.rs`), vier Durchgänge in einem Viertel der Breite und Höhe, zwei Karten:
+  1. `scene3d_flare_bright.frag` nimmt das Licht über der Schwelle, jedes Pixel für sich geprüft, und mittelt es weich über 8×8 Pixel. Sehr helle Pixel zählen weniger.
+  2. `scene3d_flare_spread.frag` verteilt es, erst je Zeile, dann je Spalte.
+  3. `scene3d_flare_glass.frag` macht daraus den Schein, fünf Abbilder auf der Linie durch die Bildmitte, einen Ring mit Farbsaum und Schmutz auf dem Glas. Der Schmutz ist gerechnet und nur so hell wie der Schein auf ihm.
+
+  Die Linse legt das Ergebnis vor der Belichtung über das Bild.
+- **Test** (`bright_light_flares_in_the_lens_and_dull_light_does_not`, Vulkan und D3D12): Unter der Schwelle und mit allen Stärken auf 0 ist das Bild bitgleich. Schein, Abbild und Ring stehen, wo sie hingehören. Schmutz zeigt sich nur im Schein. Eine Lampe von 2×2 Pixeln gibt an acht Stellen gleich viel Licht (Abweichung unter 10 %), sie flackert also nicht.
+- **Grenzen:** Es zählt nur, was im Bild steht. Am Bildrand blenden Abbilder und Ring aus, bevor die Lampe das Bild verlässt. Helle Wände über der Schwelle scheinen auch. Der Ring reißt nahe der Bildmitte auf, wenn die Lampe genau um seinen Radius daneben steht.

@@ -160,10 +160,14 @@ fn reflection_counts_match_the_shader_contracts() {
     check("scene3d_sea.vert", V, r(1, 0, 2));
     check("scene3d_sea.frag", F, rt(3, 2, 0, 3));
     check("scene3d_sky.frag", F, r(1, 0, 3));
-    // the lens: the picture; then depth, the metered brightness and the blurred front too
+    // what flares in the lens: the picture, then maps
+    check("scene3d_flare_bright.frag", F, r(1, 0, 1));
+    check("scene3d_flare_spread.frag", F, r(1, 0, 1));
+    check("scene3d_flare_glass.frag", F, r(1, 0, 1));
+    // the lens: the picture; then depth, the metered brightness, the blurred front and the flare too
     check("scene3d_meter.frag", F, r(1, 0, 1));
     check("scene3d_near.frag", F, r(2, 0, 1));
-    check("scene3d_lens.frag", F, r(4, 0, 1));
+    check("scene3d_lens.frag", F, r(5, 0, 1));
     // smooth edges: the picture
     check("scene3d_edges.frag", F, r(1, 0, 0));
     // stains: their buffer and the view; the depth buffer too

@@ -312,12 +312,67 @@ pub struct Film {
     /// How strong its grain is, 24 pictures a second: 0 = none, 0.1 = plain to see. A grain is as
     /// large as a pixel of a picture 1080 high.
     pub grain: f32,
+    /// How far red and blue stand apart from green in the corners, as a share of the picture's
+    /// height, as through a cheap lens: 0 = not at all, 0.002 = a trace. None of it in the middle.
+    pub fringe: f32,
+}
+
+/// What bright light does inside the lens: a soft glow around it, blurred images of it on the line
+/// through the middle of the picture, a ring around the middle, and dirt on the glass where the
+/// glow falls on it. Only what the picture shows counts, so it fades before a light leaves the
+/// picture or something covers it. Only the GPU renderer knows it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Flare {
+    /// Brightness (linear; white is 1) from which on light flares; it does so fully a quarter
+    /// above.
+    pub threshold: f32,
+    /// Strength of the glow around the light; 0 = none, as with the other three.
+    pub glow: f32,
+    /// Strength of its images.
+    pub ghosts: f32,
+    /// Strength of the ring.
+    pub halo: f32,
+    /// How much brighter the glow is on smears and dust.
+    pub dirt: f32,
+}
+
+impl Default for Flare {
+    /// Plain to see around lamps in the dark, a haze towards the sun.
+    fn default() -> Self {
+        Self {
+            threshold: 0.8,
+            glow: 0.5,
+            ghosts: 0.25,
+            halo: 0.15,
+            dirt: 1.0,
+        }
+    }
+}
+
+/// Fragment uniform of the flare programs (`scene3d_flare.hlsli`), `float4` rows: threshold,
+/// glow, ghosts, halo; dirt, width of the picture over its height.
+pub type FlareUniform = [[f32; 4]; 2];
+
+/// The uniform of `flare` for a picture of `size` pixels.
+pub fn flare_uniform(flare: &Flare, size: (u32, u32)) -> FlareUniform {
+    let f = flare;
+    let some = |v: f32| v.max(0.0);
+    [
+        [
+            f.threshold.max(1e-3),
+            some(f.glow),
+            some(f.ghosts),
+            some(f.halo),
+        ],
+        [some(f.dirt), size.0 as f32 / size.1 as f32, 0.0, 0.0],
+    ]
 }
 
 /// Fragment uniform of the lens programs (`scene3d_lens.hlsli`), `float4` rows: near plane, the
 /// distances up to and from which all is sharp with the blur in pixels between them; width and height, share of the way the exposure goes, grain; aim,
-/// factors, 1 = exposure on; how dark the corners are, pixels a side of a grain, its picture.
-pub type LensUniform = [[f32; 4]; 4];
+/// factors, 1 = exposure on; how dark the corners are, pixels a side of a grain, its picture, how
+/// far the colours part in the corners in pixels; 1 = flare on (the renderer sets it).
+pub type LensUniform = [[f32; 4]; 5];
 
 /// The uniform of a frame of `size` pixels, `since` seconds after the last one (`None` = there
 /// was none), with what the film adds at a time in seconds.
@@ -348,8 +403,9 @@ pub fn lens_uniform(
             film.rim.clamp(0.0, 1.0),
             (h / 1080.0).round().max(1.0),
             picture.floor(),
-            0.0,
+            film.fringe.max(0.0) * h,
         ],
+        [0.0; 4],
     ]
 }
 

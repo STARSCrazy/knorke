@@ -4,7 +4,7 @@
 
 // The finished picture.
 Texture2D<float4> Picture : register(t0, space2);
-SamplerState PicturePoint : register(s0, space2);
+SamplerState PictureLinear : register(s0, space2);
 
 // The frame's depth buffer: near / view depth, 0 = nothing drawn.
 Texture2D<float> Z : register(t1, space2);
@@ -17,7 +17,9 @@ cbuffer Lens : register(b0, space3)
                   // distance from which on all is sharp (0 = what is near is sharp too)
     float4 Meter; // width and height of the picture (pixels), share of the way the exposure goes this frame, grain (0 = none)
     float4 Aim;   // brightness aimed at, smallest and largest factor; w: 1 = exposure on
-    float4 Rim;   // how dark the corners are (0 = as they are), pixels a side of a grain, number of the grain's picture
+    float4 Rim;   // how dark the corners are (0 = as they are), pixels a side of a grain, number of the grain's picture,
+                  // pixels red and blue are off green in the corners (0 = none)
+    float4 On;    // 1 = flare
 };
 
 static const float3 kLuma = float3(0.2126, 0.7152, 0.0722);

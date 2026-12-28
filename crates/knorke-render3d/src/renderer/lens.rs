@@ -39,6 +39,10 @@ impl<'d> Renderer3d<'d> {
             self.pipelines
                 .get(&mut self.shaders, NEAR, PICTURE_FORMAT)?;
         }
+        if let Some(flare) = &o.flare {
+            self.prepare_flare(flare, w, h)?;
+            self.lens[4][0] = 1.0;
+        }
         Ok(())
     }
 
@@ -54,17 +58,23 @@ impl<'d> Renderer3d<'d> {
         into: TextureRef<'_>,
     ) -> Result<(), Diagnostic> {
         let meter = map_ref(&self.meter, "the meter")?;
-        // without a near side any texture does
+        // without a near side any texture does, and without a flare
         let near = if self.spreads_near() {
             map_ref(&self.near_map, "the near map")?
         } else {
             meter
         };
+        let flare = if self.lens[4][0] != 0.0 {
+            self.record_flare(cmd, picture)?
+        } else {
+            meter
+        };
         let read = [
-            self.nearest(picture),
+            self.linear(picture),
             self.depth_read()?,
             self.nearest(meter),
             self.linear(near),
+            self.linear(flare),
         ];
         let uniforms: [&[u8]; 1] = [bytemuck::cast_slice(&self.lens[..])];
         let fragment = |samplers| StageBindings {

@@ -39,6 +39,7 @@ use std::hash::{Hash, Hasher};
 mod after;
 mod ambient;
 mod cover;
+mod flare;
 mod hair;
 mod lens;
 mod mirror;
@@ -92,8 +93,9 @@ use crate::grid_chunks::{CHUNK, GridChunks, GridQuad, NO_CAST, build_shadow, gri
 use crate::inspect::{Inspect, Map};
 use crate::light::{FrameLight, LightUniform, NO_LIGHT};
 use crate::look::{
-    AmbientOcclusion, Exposure, Film, Focus, Fog, LensUniform, LookUniform, Mist, MistUniform,
-    OcclusionUniform, Outlines, PixelUniform, look_uniform, palette_table, pixel_uniform,
+    AmbientOcclusion, Exposure, Film, Flare, FlareUniform, Focus, Fog, LensUniform, LookUniform,
+    Mist, MistUniform, OcclusionUniform, Outlines, PixelUniform, look_uniform, palette_table,
+    pixel_uniform,
 };
 use crate::material::{Material, materials};
 use crate::pool::TexelPool;
@@ -173,6 +175,10 @@ const SEA_UNDER: ProgramIndex = 46;
 const EDGES: ProgramIndex = 47;
 /// What is before the thing in focus, blurred.
 const NEAR: ProgramIndex = 48;
+/// What flares in the lens: the bright light, spread, then what the glass makes of it.
+const FLARE_BRIGHT: ProgramIndex = 49;
+const FLARE_SPREAD: ProgramIndex = 50;
+const FLARE_GLASS: ProgramIndex = 51;
 
 /// Format of the second target of the opaque programs with outlines: face normal and view depth
 /// in full floats, as the CPU's G-buffer compares them.
@@ -338,8 +344,8 @@ const LOOK_PROGRAM: ProgramDesc =
 /// The scene programs, the opaque ones again with the outlines' second target, the look pass
 /// and the passes of ambient occlusion, mist, lens, mirror, stains, sea and sky, and those over
 /// the finished picture.
-const PROGRAMS: [ProgramDesc; NEAR + 1] = {
-    let mut all = [LOOK_PROGRAM; NEAR + 1];
+const PROGRAMS: [ProgramDesc; FLARE_GLASS + 1] = {
+    let mut all = [LOOK_PROGRAM; FLARE_GLASS + 1];
     let mut i = 0;
     while i < LOOK {
         all[i] = if i < NORMALS {
@@ -401,6 +407,9 @@ const PROGRAMS: [ProgramDesc; NEAR + 1] = {
     };
     all[EDGES] = ProgramDesc::new(full, "scene3d_edges.frag", Blend::Opaque);
     all[NEAR] = ProgramDesc::new(full, "scene3d_near.frag", Blend::Opaque);
+    all[FLARE_BRIGHT] = ProgramDesc::new(full, "scene3d_flare_bright.frag", Blend::Opaque);
+    all[FLARE_SPREAD] = ProgramDesc::new(full, "scene3d_flare_spread.frag", Blend::Opaque);
+    all[FLARE_GLASS] = ProgramDesc::new(full, "scene3d_flare_glass.frag", Blend::Opaque);
     all
 };
 
@@ -514,8 +523,10 @@ pub struct Options3d {
     pub exposure: Option<Exposure>,
     /// Blur of what is far behind or close before the eye; `None` = all sharp.
     pub focus: Option<Focus>,
-    /// Dark corners and grain; `None` = neither.
+    /// Dark corners, grain and coloured edges; `None` = none of them.
     pub film: Option<Film>,
+    /// Glow, ghosts and ring that bright light leaves in the lens; `None` = clean glass.
+    pub flare: Option<Flare>,
     /// Edges of the finished picture without steps, found by their brightness; textures lose a
     /// trace of their finest detail. Not with a palette (`quantize`), and the lines of `outlines`
     /// stay hard too.
@@ -564,6 +575,7 @@ impl Default for Options3d {
             exposure: None,
             focus: None,
             film: None,
+            flare: None,
             smooth_edges: false,
             reflections: false,
             inspect: None,
@@ -592,6 +604,7 @@ impl Options3d {
             exposure: None,
             focus: None,
             film: None,
+            flare: None,
             smooth_edges: false,
             reflections: false,
             inspect: None,
@@ -601,7 +614,11 @@ impl Options3d {
 
     /// Whether the picture goes through the lens passes.
     fn lens(&self) -> bool {
-        self.exposure.is_some() || self.focus.is_some() || self.film.is_some() || self.reflections
+        self.exposure.is_some()
+            || self.focus.is_some()
+            || self.film.is_some()
+            || self.flare.is_some()
+            || self.reflections
     }
 }
 
@@ -1160,6 +1177,9 @@ pub struct Renderer3d<'d> {
     lens: LensUniform,
     meter: Option<Texture<'d>>,
     near_map: Option<Texture<'d>>,
+    flare: FlareUniform,
+    /// The flare, and a map on the way there.
+    flare_maps: [Option<Texture<'d>>; 2],
     /// Frame time of the last metered picture; whether the frame starts the meter anew.
     metered: Option<f64>,
     meter_fresh: bool,
@@ -1280,9 +1300,11 @@ impl<'d> Renderer3d<'d> {
             sea_maps: None,
             after: Vec::new(),
             between: [None, None],
-            lens: [[0.0; 4]; 4],
+            lens: [[0.0; 4]; 5],
             meter: None,
             near_map: None,
+            flare: [[0.0; 4]; 2],
+            flare_maps: [None, None],
             mirror: None,
             stains: None,
             metered: None,

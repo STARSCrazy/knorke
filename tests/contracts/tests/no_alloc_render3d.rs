@@ -259,6 +259,7 @@ fn steady_state_render3d_allocates_nothing() {
                         dither: true,
                         outlines: Some(Outlines::default()),
                         smooth_edges: true,
+                        flare: Some(knorke_render3d::Flare::default()),
                         ambient_occlusion: Some(AmbientOcclusion::default()),
                         mist: Some(knorke_render3d::Mist::default()),
                         sea: Some(knorke_render3d::Sea::default()),

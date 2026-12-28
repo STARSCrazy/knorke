@@ -212,6 +212,7 @@ pub(super) fn darken(dread: f32, options: &mut Options3d, scene: &mut Scene3d) {
     options.film = Some(Film {
         rim: 0.75 * dread,
         grain: 0.07 * dread,
+        ..Film::default()
     });
 }
 

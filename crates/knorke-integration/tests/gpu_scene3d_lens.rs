@@ -14,7 +14,7 @@ use knorke_math::srgb_to_linear;
 use knorke_render::camera::View;
 use knorke_render::texture::Texture;
 use knorke_render::{Camera, DrawItem, DrawList, Mesh, MeshDraw, Palette, Scene3d, Vec3, Vertex};
-use knorke_render3d::{Exposure, Film, Focus, Frame3d, Options3d, Outlines, Renderer3d};
+use knorke_render3d::{Exposure, Film, Flare, Focus, Frame3d, Options3d, Outlines, Renderer3d};
 
 use common::render3d::{draw, hdr_target};
 
@@ -173,6 +173,13 @@ fn look<'d>(
     common::save_png(&dir.join(format!("{name}.png")), w, h, &picture, 1);
 }
 
+/// The `k`th of the squares alone. A renderer draws one scene, so what is to differ lies in one.
+fn one(squares: &DrawList, k: usize) -> DrawList {
+    let mut list = DrawList::new();
+    list.push(squares.items()[k]);
+    list
+}
+
 /// The red channel in the middle row.
 fn row(picture: &[u8]) -> Vec<u8> {
     let row = &picture[4 * W * (H / 2)..][..4 * W];
@@ -194,11 +201,7 @@ fn the_eye_gets_used_to_the_light() {
         let middle = |p: &[u8]| row(p)[W / 2];
         // a dark wall and a bright one, one at a time
         let (walls, both) = scene(&[(&[30], 9.0, 0.0, 2.0), (&[230], 9.0, 0.0, 2.0)]);
-        let [dark, bright] = [0, 1].map(|k| {
-            let mut list = DrawList::new();
-            list.push(both.items()[k]);
-            list
-        });
+        let [dark, bright] = [0, 1].map(|k| one(&both, k));
         let mut plain = Renderer3d::new(gpu, packs.clone()).expect("renderer");
         let before = draw(
             gpu,
@@ -280,7 +283,11 @@ fn a_film_has_dark_corners_and_grain() {
         let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
         let mut shot = |rim, grain, time| {
             let options = Options3d {
-                film: Some(Film { rim, grain }),
+                film: Some(Film {
+                    rim,
+                    grain,
+                    ..Film::default()
+                }),
                 ..Options3d::default()
             };
             draw(
@@ -470,5 +477,153 @@ fn what_is_close_before_the_eye_blurs_over_the_sharp_things_behind_its_edge() {
             ..Options3d::default()
         };
         look(gpu, packs, "focus_near", options, |_, _| ());
+    });
+}
+
+#[test]
+fn a_cheap_lens_parts_the_colours_towards_the_corners() {
+    on_each_backend(|gpu, packs| {
+        let target = hdr_target(gpu, W, H);
+        let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+        // where red, green and blue of a white board begin, in the middle and 0.8 left of it at depth 1
+        let (yard, boards) = scene(&[(&[255], 2.0, 2.0, 1.0), (&[255], 2.0, 1.2, 1.0)]);
+        let mut edges = |board: usize| {
+            let list = one(&boards, board);
+            let options = Options3d {
+                film: Some(Film {
+                    fringe: 0.03,
+                    ..Film::default()
+                }),
+                ..Options3d::default()
+            };
+            let picture = draw(gpu, &mut r, &frame(&yard, &list, 0.0, options), &target);
+            let middle = &picture[4 * W * (H / 2)..][..4 * W];
+            [0, 1, 2].map(|c| {
+                let mut row = middle.iter().skip(c).step_by(4);
+                row.position(|&v| v > 188).unwrap()
+            })
+        };
+        let [red, green, blue] = edges(0);
+        assert!(red.abs_diff(green) <= 1 && blue.abs_diff(green) <= 1);
+        // 6 pixels in the corners, with the square of the way from the middle
+        let [red, green, blue] = edges(1);
+        let far = (W as f32 / 2.0 - green as f32) / 188.7;
+        let want = 6.0 * far * far;
+        for off in [red as f32 - green as f32, green as f32 - blue as f32] {
+            assert!((off - want).abs() < 1.1, "{red} {green} {blue}, not {want}");
+        }
+        assert!(want > 2.0, "{want}");
+    });
+}
+
+#[test]
+fn bright_light_flares_in_the_lens_and_dull_light_does_not() {
+    on_each_backend(|gpu, packs| {
+        let target = hdr_target(gpu, W, H);
+        let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+        // a wall, a lamp 80 pixels left of the middle, and one of 2 x 2 pixels in eight places
+        let pixel = 1.0 / 173.2;
+        let mut things: Vec<(&[u8], f32, f32, f32)> = vec![(&[90, 200], 9.0, 0.0, 2.0)];
+        things.push((&[255], 0.03, -0.462, 1.0));
+        things.extend((0..8).map(|k| (&[255][..], pixel, (k as f32 - 60.0) * pixel, 1.0)));
+        let (yard, things) = scene(&things);
+        let (wall, lamp) = (0, 1);
+        let mut shot = |thing: usize, flare: Option<Flare>| {
+            let list = one(&things, thing);
+            let options = Options3d {
+                flare,
+                ..Options3d::default()
+            };
+            draw(gpu, &mut r, &frame(&yard, &list, 0.0, options), &target)
+        };
+        let clean = Flare {
+            glow: 0.0,
+            ghosts: 0.0,
+            halo: 0.0,
+            dirt: 0.0,
+            ..Flare::default()
+        };
+        assert!(
+            shot(wall, Some(Flare::default())) == shot(wall, None),
+            "what is duller than the threshold does not flare"
+        );
+        let dark = shot(lamp, None);
+        assert!(shot(lamp, Some(clean)) == dark, "nothing of it asked for");
+        let glow = row(&shot(lamp, Some(Flare { glow: 1.0, ..clean })));
+        let at = W / 2 - 80;
+        assert!(
+            glow[at + 8] > glow[at + 12] && glow[at + 12] > 10,
+            "{glow:?}"
+        );
+        assert!(
+            glow[W / 2..].iter().all(|&v| v == 0),
+            "it stays around the lamp"
+        );
+        // the first ghost, on the other side and nearer to the middle
+        let ghost = row(&shot(
+            lamp,
+            Some(Flare {
+                ghosts: 1.0,
+                ..clean
+            }),
+        ));
+        assert!(
+            ghost[W / 2 + 35] > 30 && ghost[..70].iter().all(|&v| v == 0),
+            "{ghost:?}"
+        );
+        // the ring stands 0.42 of the height, 84 pixels, off the lamp on the way through the middle
+        let halo = row(&shot(lamp, Some(Flare { halo: 1.0, ..clean })));
+        assert!(halo[W / 2 + 14] > 10 && halo[W / 2 + 60] == 0, "{halo:?}");
+        // dirt shows where the glow is and nowhere else
+        let [clean_glass, dirty] = [0.0, 4.0].map(|dirt| {
+            let flare = Flare {
+                glow: 1.0,
+                dirt,
+                ..clean
+            };
+            shot(lamp, Some(flare))
+        });
+        let brighter = clean_glass
+            .iter()
+            .zip(&dirty)
+            .filter(|(a, b)| a < b)
+            .count();
+        assert!(brighter > 300, "{brighter}");
+        for (i, (a, b)) in clean_glass.chunks(4).zip(dirty.chunks(4)).enumerate() {
+            assert!(a[0] > 0 || b[0] < 8, "dirt in the dark at {i}");
+        }
+        // a lamp of 2 x 2 pixels gives as much light wherever it stands
+        let light: Vec<f32> = (2..10)
+            .map(|lamp| {
+                let flare = Flare { glow: 8.0, ..clean };
+                let lit = shot(lamp, Some(flare));
+                let red = lit.iter().step_by(4).filter(|v| **v < 250);
+                red.map(|&v| srgb_to_linear(f32::from(v) / 255.0)).sum()
+            })
+            .collect();
+        let (low, high) = light.iter().fold((f32::MAX, 0.0), |(l, h), &v| {
+            (if v < l { v } else { l }, if v > h { v } else { h })
+        });
+        assert!(low > 0.9 * high && low > 1.0, "{light:?}");
+        let options = Options3d {
+            flare: Some(Flare::default()),
+            film: Some(Film {
+                fringe: 0.004,
+                ..Film::default()
+            }),
+            ..Options3d::default()
+        };
+        look(gpu, packs, "flare", options, |_, _| ());
+        let strong = Flare {
+            glow: 4.0,
+            ghosts: 2.0,
+            halo: 1.0,
+            ..Flare::default()
+        };
+        let options = Options3d {
+            flare: Some(strong),
+            ..options
+        };
+        look(gpu, packs, "flare_strong", options, |_, _| ());
     });
 }

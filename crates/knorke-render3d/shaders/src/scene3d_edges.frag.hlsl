@@ -53,14 +53,14 @@ float4 main(float4 position : SV_Position) : SV_Target0
     // between the two rows a tap mixes both; it changes where the edge steps aside
     float2 px = 1.0 / float2(w, h);
     float2 seam = position.xy + 0.5 * across;
-    float mixed = Bright(Picture.SampleLevel(PicturePoint, seam * px, 0).rgb);
+    float mixed = Bright(Picture.SampleLevel(PictureLinear, seam * px, 0).rgb);
     float2 far = 0.0;   // pixels to the end, back and ahead
     float2 change = 0.0;
     [unroll] for (int side = 0; side < 2; side++) {
         float2 way = side == 0 ? -along : along;
         for (int i = 0; i < kSteps; i++) {
             far[side] += kStride[i];
-            change[side] = Bright(Picture.SampleLevel(PicturePoint, (seam + far[side] * way) * px, 0).rgb) - mixed;
+            change[side] = Bright(Picture.SampleLevel(PictureLinear, (seam + far[side] * way) * px, 0).rgb) - mixed;
             if (abs(change[side]) >= 0.25 * gradient) {
                 break;
             }
@@ -77,5 +77,5 @@ float4 main(float4 position : SV_Position) : SV_Target0
     float lone = saturate(abs((2.0 * (n + s + west + e) + corners) / 12.0 - m) / contrast);
     lone = lone * lone * (3.0 - 2.0 * lone);
     by = max(by, lone * lone * kLone);
-    return float4(Picture.SampleLevel(PicturePoint, (position.xy + by * across) * px, 0).rgb, 1.0);
+    return float4(Picture.SampleLevel(PictureLinear, (position.xy + by * across) * px, 0).rgb, 1.0);
 }

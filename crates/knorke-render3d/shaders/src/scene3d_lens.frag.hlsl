@@ -1,12 +1,15 @@
 // The lens (`Exposure` and `Focus` of look.rs), last pass: the finished picture, blurred where it lies behind what
-// is in focus and covered by the blurred front of scene3d_near.frag, times the factor scene3d_meter.frag found; then
-// the dark corners and the grain of `Film`.
+// is in focus and covered by the blurred front of scene3d_near.frag, its colours apart towards the corners (`Film`), and
+// the flare of scene3d_flare_glass.frag over it; times the factor scene3d_meter.frag found; then the dark corners and
+// the grain of `Film`.
 #include "scene3d_lens.hlsli"
 
 Texture2D<float4> Met : register(t2, space2);
 SamplerState MetPoint : register(s2, space2);
 Texture2D<float4> Front : register(t3, space2);
 SamplerState FrontLinear : register(s3, space2);
+Texture2D<float4> Glare : register(t4, space2);
+SamplerState GlareLinear : register(s4, space2);
 
 static const int kTaps = 48;
 
@@ -17,8 +20,28 @@ float Spread(int2 p)
     return Sharp.z * saturate(1.0 - Sharp.y * Z.Load(int3(p, 0)) / Sharp.x);
 }
 
+// The picture at pixel q, red from `apart` pixels farther on and blue from as many before.
+float3 Seen(int2 q, float2 apart)
+{
+    float3 c = Picture.Load(int3(q, 0)).rgb;
+    if (Rim.w > 0.0) {
+        float2 at = float2(q) + 0.5;
+        c.r = Picture.SampleLevel(PictureLinear, (at + apart) / Meter.xy, 0).r;
+        c.b = Picture.SampleLevel(PictureLinear, (at - apart) / Meter.xy, 0).b;
+    }
+    return c;
+}
+
+// The blurred front at a place of the picture in pixels.
+float4 FrontAt(float2 at)
+{
+    uint w, h;
+    Front.GetDimensions(w, h);
+    return Front.SampleLevel(FrontLinear, 0.5 * at / float2(w, h), 0);
+}
+
 // What probably lies behind the front at pixel p, whose colour there is c: the nearest around it that is not front.
-float3 Behind(int2 p, float3 c)
+float3 Behind(int2 p, float3 c, float2 apart)
 {
     float3 sum = 1e-6 * c;
     float say = 1e-6;
@@ -26,7 +49,7 @@ float3 Behind(int2 p, float3 c)
         float2 off = Sharp.z * Spiral(k, kTaps);
         int2 q = clamp(p + int2(round(off)), 0, int2(Meter.xy) - 1);
         float w = (1.0 - InFront(SpreadNear(q))) / (1.0 + dot(off, off));
-        sum += w * Picture.Load(int3(q, 0)).rgb;
+        sum += w * Seen(q, apart);
         say += w;
     }
     return sum / say;
@@ -35,7 +58,10 @@ float3 Behind(int2 p, float3 c)
 float4 main(float4 position : SV_Position) : SV_Target0
 {
     int2 p = int2(position.xy);
-    float3 c = Picture.Load(int3(p, 0)).rgb;
+    // with the square of the way from the middle
+    float2 outward = position.xy - 0.5 * Meter.xy;
+    float2 apart = Rim.w * length(outward) * outward / dot(0.5 * Meter.xy, 0.5 * Meter.xy);
+    float3 c = Seen(p, apart);
     float wide = Sharp.z > 0.0 ? Spread(p) : 0.0;
     if (wide > 0.5) {
         // taps in a sunflower's pattern; what is sharp does not run into the blur behind it
@@ -45,20 +71,29 @@ float4 main(float4 position : SV_Position) : SV_Target0
             float a = 2.3999632 * float(k);
             int2 q = clamp(p + int2(round(r * float2(cos(a), sin(a)))), 0, int2(Meter.xy) - 1);
             float w = saturate(Spread(q) - r + 1.0);
-            c += w * Picture.Load(int3(q, 0)).rgb;
+            c += w * Seen(q, apart);
             say += w;
         }
         c /= say;
     }
     if (Sharp.z * Sharp.w > 0.0) {
-        uint w, h;
-        Front.GetDimensions(w, h);
-        float4 front = Front.SampleLevel(FrontLinear, 0.5 * position.xy / float2(w, h), 0);
+        float4 front = FrontAt(position.xy);
         float own = InFront(SpreadNear(p));
         if (own > 0.0 && front.a < 0.999) {
-            c = lerp(c, Behind(p, c), own);
+            c = lerp(c, Behind(p, c, apart), own);
         }
-        c = c * (1.0 - front.a) + front.rgb;
+        float3 covered = front.a;
+        if (Rim.w > 0.0) {
+            float4 red = FrontAt(position.xy + apart), blue = FrontAt(position.xy - apart);
+            covered.rb = float2(red.a, blue.a);
+            front.rb = float2(red.r, blue.b);
+        }
+        c = c * (1.0 - covered) + front.rgb;
+    }
+    if (On.x != 0.0) {
+        uint w, h;
+        Glare.GetDimensions(w, h);
+        c += Glare.SampleLevel(GlareLinear, 0.25 * position.xy / float2(w, h), 0).rgb;
     }
     if (Aim.w != 0.0) {
         float e = clamp(Aim.x / exp2(Met.Load(int3(0, 0, 0)).r), Aim.y, Aim.z);
