@@ -73,7 +73,7 @@ Stand 2026-12-28. Bei Unreal heißt das „Inverse Squared Falloff“ und ist de
 
 - **Angabe:** `PointLight { bulb: Some(0.25), .. }`: Größe dessen, was glüht. `strength` ist dann das Licht in einem Meter Abstand. Es nimmt mit dem Quadrat des Abstands ab, innerhalb der Größe wächst es nicht weiter. `radius` beendet es nur. `None` = der sanfte Verlauf wie bisher.
 - **Verfahren:** `PointLight::reach`, im Shader `LampFalloff`. Gilt für Flächen, Dunst, Schwärme, Partikel und den Path Tracer. Das eingefrorene CPU-Licht kennt es nicht.
-- **Test** (`a_bulb_thins_out_with_the_square`, Vulkan und D3D12): Der Boden darunter stimmt auf 2 % mit der Formel überein.
+- **Test** (`a_bulb_thins_out_with_the_square`, Vulkan und D3D12): Der Boden darunter weicht höchstens 0,6 % von der Formel ab.
 - **Grenzen:** Die Größe macht weder Schatten weicher noch Glanzpunkte größer.
 
 ## Licht über Weiß
