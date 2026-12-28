@@ -39,6 +39,7 @@ mod material;
 mod pool;
 #[cfg(feature = "gpu")]
 mod renderer;
+mod resolution;
 #[cfg_attr(not(feature = "gpu"), allow(dead_code, reason = "for the renderer"))]
 mod sea;
 mod shadow;
@@ -71,8 +72,9 @@ pub use renderer::stream::{
 pub use renderer::{
     DEPTH_FORMAT, EffectId, Frame3d, Options3d, RENDER3D_EFFECT, RENDER3D_HAIR,
     RENDER3D_INVALID_TARGET, RENDER3D_NOT_PREPARED, RENDER3D_POSE, RENDER3D_PROBE_SIZE,
-    RENDER3D_STALE_GRID, Renderer3d, SHADER_PACKS, SHADOW_FORMAT, Stats3d,
+    RENDER3D_STALE_GRID, Renderer3d, SHADER_PACKS, SHADOW_FORMAT, Stats3d, Upscaler,
 };
+pub use resolution::DynamicResolution;
 pub use sea::SeaUniform;
 pub use shadow::{
     SunRows, billboard_caster, cone_rows, face_anchor, face_rows, sun_anchor, sun_rows,

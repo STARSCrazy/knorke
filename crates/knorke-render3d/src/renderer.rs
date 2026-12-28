@@ -54,6 +54,7 @@ mod skin;
 mod stains;
 #[cfg(feature = "virtual-geometry")]
 pub(crate) mod stream;
+mod upscale;
 
 use knorke_gpu::sys::gpu::{
     SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, SDL_GPU_COMPAREOP_ALWAYS, SDL_GPU_COMPAREOP_GREATER,
@@ -90,6 +91,7 @@ pub use effect::{EffectId, RENDER3D_EFFECT};
 use hair::HairCast;
 pub use hair::RENDER3D_HAIR;
 pub use skin::RENDER3D_POSE;
+pub use upscale::Upscaler;
 
 use crate::backdrop::{BackLayer, back_layers};
 use crate::grid_chunks::{CHUNK, GridChunks, GridQuad, NO_CAST, build_shadow, grid_quad};

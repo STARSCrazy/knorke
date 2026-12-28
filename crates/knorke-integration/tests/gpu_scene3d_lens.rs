@@ -9,6 +9,7 @@
 
 mod common;
 
+use knorke_gpu::CommandBuffer;
 use knorke_gpu::test_support::{half_to_f32, on_each_backend, read_texture};
 use knorke_math::srgb_to_linear;
 use knorke_render::camera::View;
@@ -16,7 +17,7 @@ use knorke_render::texture::Texture;
 use knorke_render::{Camera, DrawItem, DrawList, Mesh, MeshDraw, Palette, Scene3d, Vec3, Vertex};
 use knorke_render3d::{
     Exposure, Film, Flare, Focus, Frame3d, Inspect, Lut, Options3d, Outlines, RENDER3D_EFFECT,
-    Renderer3d,
+    Renderer3d, Upscaler,
 };
 
 use common::render3d::{draw, draw_hdr, hdr_target};
@@ -60,7 +61,7 @@ fn frame<'a>(scene: &'a Scene3d, list: &'a DrawList, time: f64, options: Options
 /// A yard to look at: a chequered floor to the horizon, a row of coloured blocks from near to far and, high
 /// above, small lamps as bright as white gets.
 #[allow(clippy::disallowed_methods, reason = "a picture to look at")]
-fn yard() -> (Scene3d, DrawList) {
+fn yard_to_look_at() -> (Scene3d, DrawList) {
     let mut scene = Scene3d::new();
     let mut list = DrawList::new();
     let paint = |scene: &mut Scene3d, texels: &[[u8; 3]]| {
@@ -153,7 +154,7 @@ fn look<'d>(
     }
     let (w, h) = (960, 540);
     let target = hdr_target(gpu, w, h);
-    let (scene, list) = yard();
+    let (scene, list) = yard_to_look_at();
     let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
     let shot = |r: &mut Renderer3d<'d>, yaw: f32| {
         let camera = Camera {
@@ -171,9 +172,13 @@ fn look<'d>(
         shot(r, yaw);
     });
     let picture = shot(&mut r, 0.0);
+    save_look(name, w, h, &picture);
+}
+
+fn save_look(name: &str, w: usize, h: usize, picture: &[u8]) {
     let dir = knorke_gpu::test_support::workspace_root().join("target/look");
     std::fs::create_dir_all(&dir).unwrap();
-    common::save_png(&dir.join(format!("{name}.png")), w, h, &picture, 1);
+    common::save_png(&dir.join(format!("{name}.png")), w, h, picture, 1);
 }
 
 /// The `k`th of the squares alone. A renderer draws one scene, so what is to differ lies in one.
@@ -823,5 +828,126 @@ fn a_game_draws_its_own_effect_over_the_picture() {
         };
         let last = shot(size, smooth);
         assert!(last != after && light(&last, 40, 50, 3) == 1.0);
+    });
+}
+
+#[test]
+fn a_smaller_picture_is_enlarged_with_sharp_edges_and_without_seams() {
+    on_each_backend(|gpu, packs| {
+        // a light board that leans, before a wall of two greys; drawn with smooth edges at a size of the target
+        let (mut yard, mut list) = scene(&[(&[60, 90], 9.0, 0.3, 4.0)]);
+        let grey = Texture::from_rgba(1, 1, &[200, 200, 200, 255]).unwrap();
+        let grey = yard.textures.add(grey);
+        let v = |x, y| Vertex {
+            x,
+            y,
+            z: -2.0,
+            u: 0.0,
+            v: 0.0,
+        };
+        let [a, b, c, d] =
+            [(-0.9, 0.7), (0.5, 0.9), (0.8, -0.5), (-0.6, -0.8)].map(|(x, y)| v(x, y));
+        let board = yard.meshes.insert(Mesh::new(&[a, b, c, a, c, d]));
+        list.push(DrawItem::Mesh(board, MeshDraw::new(grey, 1.0, false)));
+        let options = Options3d {
+            smooth_edges: true,
+            ..Options3d::default()
+        };
+        let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+        let mut at = |w: usize, h: usize| {
+            let target = hdr_target(gpu, w, h);
+            let frame = Frame3d {
+                view: View::new(&Camera::default(), w, h, 0.0),
+                ..frame(&yard, &list, 0.0, options)
+            };
+            draw_hdr(gpu, &mut r, &frame, &target);
+            target
+        };
+        let light = |t: &knorke_gpu::Texture<'_>| -> Vec<f32> {
+            let bytes = read_texture(gpu, t.texture_ref());
+            let red = bytes.chunks(8).map(|p| [p[0], p[1]]);
+            red.map(|b| half_to_f32(u16::from_le_bytes(b))).collect()
+        };
+        let whole = light(&at(W, H));
+        let (w, h) = (W / 2, H / 2);
+        let small = at(w, h);
+        let target = hdr_target(gpu, W, H);
+        let mut up = Upscaler::new(gpu, packs.clone()).unwrap();
+        up.prepare(target.texture_ref()).unwrap();
+        let enlarged = |sharpen: f32| {
+            let mut cmd = CommandBuffer::acquire(gpu.device()).unwrap();
+            up.record(&mut cmd, small.texture_ref(), target.texture_ref(), sharpen)
+                .unwrap();
+            cmd.submit_and_wait().unwrap();
+            light(&target)
+        };
+        let (smooth, sharp) = (enlarged(0.0), enlarged(1.0));
+        let small = light(&small);
+        let texel = |x: i32, y: i32| {
+            small[y.clamp(0, h as i32 - 1) as usize * w + x.clamp(0, w as i32 - 1) as usize]
+        };
+        let mut plain = Vec::new();
+        for i in 0..W * H {
+            let [x, y] = [i % W, i / W].map(|v| (v as f32 + 0.5) / 2.0 - 0.5);
+            let (i, j) = (x.floor() as i32, y.floor() as i32);
+            let (fx, fy) = (x - i as f32, y - j as f32);
+            let row = |j| texel(i, j) * (1.0 - fx) + texel(i + 1, j) * fx;
+            plain.push(row(j) * (1.0 - fy) + row(j + 1) * fy);
+            // no brighter and no darker than what is around in the small picture
+            let near = (0..16).map(|k| texel(i - 1 + k % 4, j - 1 + k / 4));
+            let (low, high) = near.fold((9.0, 0.0), |(l, h): (f32, f32), v| {
+                (if v < l { v } else { l }, if v > h { v } else { h })
+            });
+            for picture in [&smooth, &sharp] {
+                let v = picture[plain.len() - 1];
+                assert!(
+                    v > low - 2e-3 && v < high + 2e-3,
+                    "{v} at {x} {y}: {low} {high}"
+                );
+            }
+        }
+        // how far each is from the picture drawn at full size
+        let off = |p: &[f32]| {
+            let square = |(a, b): (&f32, &f32)| (a - b) * (a - b);
+            (p.iter().zip(&whole).map(square).sum::<f32>() / p.len() as f32).sqrt()
+        };
+        let (bilinear, smooth, sharp) = (off(&plain), off(&smooth), off(&sharp));
+        println!("off the full size: bilinear {bilinear}, enlarged {smooth}, sharpened {sharp}");
+        assert!(
+            smooth < 0.9 * bilinear && sharp < smooth,
+            "{bilinear} {smooth} {sharp}"
+        );
+
+        if std::env::var_os("KNORKE_LOOK").is_some() {
+            let (scene, list) = yard_to_look_at();
+            let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+            let camera = Camera {
+                position: Vec3::new(0.0, 1.3, 1.0),
+                ..Camera::default()
+            };
+            let mut shot = |w: usize, h: usize| {
+                let target = hdr_target(gpu, w, h);
+                let frame = Frame3d {
+                    view: View::new(&camera, w, h, 0.0),
+                    ..frame(&scene, &list, 0.0, options)
+                };
+                draw_hdr(gpu, &mut r, &frame, &target);
+                target
+            };
+            let small = shot(640, 360);
+            let target = hdr_target(gpu, 960, 540);
+            up.prepare(target.texture_ref()).unwrap();
+            let mut cmd = CommandBuffer::acquire(gpu.device()).unwrap();
+            up.record(&mut cmd, small.texture_ref(), target.texture_ref(), 0.8)
+                .unwrap();
+            cmd.submit_and_wait().unwrap();
+            for (name, w, h, t) in [
+                ("upscaled", 960, 540, &target),
+                ("upscale_from", 640, 360, &small),
+            ] {
+                let picture = common::render3d::encode(&read_texture(gpu, t.texture_ref()));
+                save_look(name, w, h, &picture);
+            }
+        }
     });
 }

@@ -171,6 +171,9 @@ fn reflection_counts_match_the_shader_contracts() {
     check("scene3d_meter.frag", F, r(1, 0, 1));
     check("scene3d_near.frag", F, r(2, 0, 1));
     check("scene3d_lens.frag", F, r(5, 1, 1));
+    // a smaller picture into a larger target: the picture
+    check("scene3d_upscale.frag", F, r(1, 0, 1));
+    check("scene3d_sharpen.frag", F, r(1, 0, 1));
     // smooth edges: the picture
     check("scene3d_edges.frag", F, r(1, 0, 0));
     // stains: their buffer and the view; the depth buffer too

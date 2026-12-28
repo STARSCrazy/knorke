@@ -12,7 +12,7 @@ Stand 2026-12-28.
 - **Verfahren** (`scene3d_edges.frag`, nach der Idee von FXAA 3.11): Ein Pixel mit Helligkeitssprung sucht entlang der Kante bis zu 32 Pixel weit in beide Richtungen nach der nächsten Stufe. Daraus folgt, wie viel von der anderen Seite in ihn gehört. Einzelne helle Pixel und dünne Linien werden zusätzlich etwas gemildert.
 - **Hart bleiben** Palette (`quantize` mit Palette schaltet es ab) und Konturen, denn die zeichnet erst der Look-Pass.
 - **Test** (`a_slanted_edge_loses_its_steps_and_nothing_else_changes`, Vulkan und D3D12): Die aus den Mischpixeln berechnete Lage einer schrägen Kante liegt im Mittel weniger als 0,4-mal so weit daneben wie ohne. Ab zwei Pixeln neben der Kante ist das Bild bitgleich.
-- **Grenzen:** Es kennt nur das fertige Bild. Was kleiner als ein Pixel ist, flimmert in Bewegung weiter, und feine Texturen verlieren eine Spur Schärfe. An Ecken werden gerade Kanten etwas weicher.
+- **Grenzen:** Es kennt nur das fertige Bild. Was kleiner als ein Pixel ist, flimmert in Bewegung weiter, und feine Texturen verlieren eine Spur Schärfe. An Ecken, und wo der Hintergrund einer geraden Kante wechselt, wird sie auf wenigen Pixeln etwas weicher.
 
 ## Unschärfe davor
 
@@ -76,3 +76,15 @@ Stand 2026-12-28. Unreal: Post Process Materials.
 - **Reihenfolge:** nach der Linse, untereinander wie hinzugefügt, vor glatten Kanten, Palette und Konturen. Sonde und `Inspect` zeichnen ohne.
 - **Test** (`a_game_draws_its_own_effect_over_the_picture`, Vulkan und D3D12): `scene3d_mirror.frag` steht für das Programm des Spiels. Bild, Tiefe und Uniform kommen an, ausgeschaltet ist das Bild bitgleich, falsche Programme und Größen werden abgelehnt.
 - **Grenzen:** nur Bild und Tiefe des laufenden Bildes, keine Normalen, kein voriges Bild. Ein Effekt lässt sich abschalten, aber nicht entfernen.
+
+## Hochrechnen und mitlaufende Auflösung
+
+Stand 2026-12-28.
+
+- **Angabe:** Der Host zeichnet die Szene in ein kleineres Bild und bringt es mit `Upscaler` auf die Größe des Ziels (`prepare(ziel)`, `record(cmd, bild, ziel, schärfe)`). Schrift und Menüs zeichnet er danach in voller Größe. `Upscaler` hängt nicht am `Renderer3d` und nimmt jedes lineare Bild.
+- **Verfahren** (`renderer/upscale.rs`), nach AMD FSR 1 (MIT, Hinweis in `scene3d_upscale.hlsli`), auf der Wurzel des Lichts:
+  1. `scene3d_upscale.frag` rechnet jedes Pixel aus den zwölf Texeln darum. Der Filter streckt sich entlang der Kante, die dort läuft, und bleibt im Bereich der vier nächsten.
+  2. `scene3d_sharpen.frag` schärft. Anders als bei AMD bleibt jedes Pixel im Bereich seiner Nachbarn, Kanten bekommen also keine hellen oder dunklen Säume.
+- **`DynamicResolution`** wählt den Anteil von Breite und Höhe. Man nennt Zielzeit, kleinsten Anteil und Zahl der Stufen und sagt ihm nach jedem Bild, wie lange die Arbeit gedauert hat; eine eigene Uhr hat es nicht. Es geht nach wenigen zu langsamen Bildern herunter und erst nach 60 Bildern mit Luft eine Stufe hinauf. War die Stufe zu groß, verdoppelt sich die Wartezeit (höchstens 960 Bilder).
+- **Test:** `a_smaller_picture_is_enlarged_with_sharp_edges_and_without_seams` (Vulkan und D3D12): Aus 160×100 auf 320×200 gerechnet, liegt das Bild näher an dem in voller Größe gezeichneten als mit bilinearem Mischen (mittlerer quadratischer Fehler 0,0102, geschärft 0,0087, bilinear 0,0164). Kein Pixel verlässt den Bereich der 4×4 Texel um ihn. `it_finds_a_size_that_fits_and_stays_there` prüft den Regler mit schwankenden Zeiten.
+- **Grenzen:** Einzelheiten, die das kleine Bild nicht hat, kommen nicht zurück. Treppen, Rauschen und Filmkorn werden mit vergrößert, deshalb vorher `smooth_edges` einschalten. Jede andere Größe legt die Karten des Renderers neu an, daher wenige Stufen. Mit Bildschirmtakt muss der Host die Zeit der Arbeit messen, nicht die des Bildes. Kein Host im Repo benutzt beides bisher.
