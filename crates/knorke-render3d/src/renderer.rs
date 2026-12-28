@@ -36,6 +36,7 @@
 
 use std::hash::{Hash, Hasher};
 
+mod after;
 mod ambient;
 mod cover;
 mod hair;
@@ -168,6 +169,8 @@ const SEA: ProgramIndex = 44;
 const SKY: ProgramIndex = 45;
 /// The water between an eye under it and what stands there.
 const SEA_UNDER: ProgramIndex = 46;
+/// Smooth edges in the finished picture.
+const EDGES: ProgramIndex = 47;
 
 /// Format of the second target of the opaque programs with outlines: face normal and view depth
 /// in full floats, as the CPU's G-buffer compares them.
@@ -331,9 +334,10 @@ const LOOK_PROGRAM: ProgramDesc =
     ProgramDesc::new("scene3d_backdrop.vert", "scene3d_look.frag", Blend::Opaque);
 
 /// The scene programs, the opaque ones again with the outlines' second target, the look pass
-/// and the passes of ambient occlusion, mist, lens, mirror, stains, sea and sky.
-const PROGRAMS: [ProgramDesc; SEA_UNDER + 1] = {
-    let mut all = [LOOK_PROGRAM; SEA_UNDER + 1];
+/// and the passes of ambient occlusion, mist, lens, mirror, stains, sea and sky, and those over
+/// the finished picture.
+const PROGRAMS: [ProgramDesc; EDGES + 1] = {
+    let mut all = [LOOK_PROGRAM; EDGES + 1];
     let mut i = 0;
     while i < LOOK {
         all[i] = if i < NORMALS {
@@ -393,6 +397,7 @@ const PROGRAMS: [ProgramDesc; SEA_UNDER + 1] = {
         depth: DEPTH,
         ..ProgramDesc::new("scene3d_sea.vert", "scene3d_sea.frag", Blend::Opaque)
     };
+    all[EDGES] = ProgramDesc::new(full, "scene3d_edges.frag", Blend::Opaque);
     all
 };
 
@@ -508,6 +513,10 @@ pub struct Options3d {
     pub focus: Option<Focus>,
     /// Dark corners and grain; `None` = neither.
     pub film: Option<Film>,
+    /// Edges of the finished picture without steps, found by their brightness; textures lose a
+    /// trace of their finest detail. Not with a palette (`quantize`), and the lines of `outlines`
+    /// stay hard too.
+    pub smooth_edges: bool,
     /// With `lighting`: smooth surfaces mirror what the last frame showed around them, so things
     /// that move too, in place of the probe's picture of the place. What was not in that picture
     /// comes from the probe as before; transparent draws and mist are never mirrored.
@@ -552,6 +561,7 @@ impl Default for Options3d {
             exposure: None,
             focus: None,
             film: None,
+            smooth_edges: false,
             reflections: false,
             inspect: None,
             environment: None,
@@ -579,6 +589,7 @@ impl Options3d {
             exposure: None,
             focus: None,
             film: None,
+            smooth_edges: false,
             reflections: false,
             inspect: None,
             ..self
@@ -1139,9 +1150,12 @@ pub struct Renderer3d<'d> {
     /// Sea and sky of the frame (`None` = neither).
     sea: Option<sea::SeaDraw>,
     sea_maps: Option<Box<sea::SeaMaps<'d>>>,
-    /// The lens of the frame (`None` = off) and its maps.
-    lens: Option<LensUniform>,
-    lens_maps: Option<lens::LensMaps<'d>>,
+    /// The passes over the frame's finished picture, and the pictures between them.
+    after: Vec<after::After>,
+    between: [Option<Texture<'d>>; 2],
+    /// The lens, while it is one of them.
+    lens: LensUniform,
+    meter: Option<Texture<'d>>,
     /// Frame time of the last metered picture; whether the frame starts the meter anew.
     metered: Option<f64>,
     meter_fresh: bool,
@@ -1260,8 +1274,10 @@ impl<'d> Renderer3d<'d> {
             mist_map: None,
             sea: None,
             sea_maps: None,
-            lens: None,
-            lens_maps: None,
+            after: Vec::new(),
+            between: [None, None],
+            lens: [[0.0; 4]; 4],
+            meter: None,
             mirror: None,
             stains: None,
             metered: None,
@@ -1345,19 +1361,18 @@ impl<'d> Renderer3d<'d> {
             ));
         }
         let o = &frame.options;
-        let lens = o.lens();
+        self.prepare_look(frame, (w, h), format)?;
+        self.view = view_uniform(&frame.view, w, h);
+        self.prepare_after(frame, w, h)?;
         self.ensure_depth(
             w,
             h,
             o.ambient_occlusion.is_some()
                 || o.mist.is_some()
                 || o.over_water()
-                || lens
+                || !self.after.is_empty()
                 || !frame.scene.stains.is_empty(),
         )?;
-        self.prepare_look(frame, (w, h), format)?;
-        self.view = view_uniform(&frame.view, w, h);
-        self.prepare_lens(frame, w, h)?;
         for p in 0..LOOK {
             if p >= NORMALS && !self.outlines {
                 break;
@@ -2871,11 +2886,7 @@ impl<'d> Renderer3d<'d> {
             ),
             None => (target, None),
         };
-        // and with the lens into the lens's own
-        let picture = match (&self.lens, &self.lens_maps) {
-            (Some(_), Some(maps)) => maps.picture(),
-            _ => finished,
-        };
+        let picture = self.scene_target(finished)?;
         let after = self.ambient.is_some()
             || self.mist.is_some()
             || self.sea.is_some()
@@ -3202,7 +3213,7 @@ impl<'d> Renderer3d<'d> {
                     clear: (start == 0).then_some(0.0),
                     store: split < self.draws.len()
                         || after
-                        || self.lens.is_some()
+                        || !self.after.is_empty()
                         || !self.hair_draws.is_empty(),
                 },
             )?;
@@ -3246,16 +3257,14 @@ impl<'d> Renderer3d<'d> {
                 DepthTarget {
                     texture: depth.texture_ref(),
                     clear: None,
-                    store: self.lens.is_some(),
+                    store: !self.after.is_empty(),
                 },
             )?;
             for d in &self.draws[split..] {
                 draw(&mut pass, d)?;
             }
         }
-        if let Some(lens) = &self.lens {
-            self.record_lens(cmd, finished, lens)?;
-        }
+        self.record_after(cmd, finished)?;
         if let (Some(pixel), Some(surface)) = (&self.pixel, surface) {
             let fragment = StageBindings {
                 storage_textures: &[finished, surface],

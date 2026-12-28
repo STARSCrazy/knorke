@@ -163,6 +163,8 @@ fn reflection_counts_match_the_shader_contracts() {
     // the lens: the picture; then depth and the metered brightness too
     check("scene3d_meter.frag", F, r(1, 0, 1));
     check("scene3d_lens.frag", F, r(3, 0, 1));
+    // smooth edges: the picture
+    check("scene3d_edges.frag", F, r(1, 0, 0));
     // stains: their buffer and the view; the depth buffer too
     check("scene3d_stain.vert", V, r(0, 1, 1));
     check("scene3d_stain.frag", F, r(1, 1, 1));

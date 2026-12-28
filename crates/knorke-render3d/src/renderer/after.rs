@@ -1,0 +1,97 @@
+//! What happens to the finished picture on its way into the target, or into the picture of the look
+//! pass: a chain of passes, each reads what the one before it wrote. With any the scene draws into
+//! a picture of the renderer's own.
+use super::*;
+
+/// One pass of the chain, in this order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum After {
+    /// `lens.rs`; also with [`Options3d::reflections`] alone, which read the picture.
+    Lens,
+    /// [`Options3d::smooth_edges`]: `scene3d_edges.frag`.
+    Edges,
+}
+
+impl<'d> Renderer3d<'d> {
+    /// The chain of a frame of `w` x `h`, its pictures and pipelines. After the look pass has set
+    /// the scene's format, which the last pass takes over as its own target's.
+    pub(super) fn prepare_after(
+        &mut self,
+        frame: &Frame3d<'_>,
+        w: u32,
+        h: u32,
+    ) -> Result<(), Diagnostic> {
+        let o = &frame.options;
+        self.after.clear();
+        if o.lens() {
+            self.after.push(After::Lens);
+        }
+        // a palette is about hard pixels
+        if o.smooth_edges && !(o.quantize && frame.palette.is_some()) {
+            self.after.push(After::Edges);
+        }
+        if self.after.is_empty() {
+            return Ok(());
+        }
+        let format = std::mem::replace(&mut self.scene_format, PICTURE_FORMAT);
+        let mut new = false;
+        for map in self.between.iter_mut().take(self.after.len()) {
+            let read = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+            new |= cover::fit(map, self.gpu, (w, h), PICTURE_FORMAT, read)?;
+        }
+        if new {
+            self.metered = None;
+        }
+        for (k, what) in self.after.iter().enumerate() {
+            let program = match what {
+                After::Lens => LENS,
+                After::Edges => EDGES,
+            };
+            let last = k + 1 == self.after.len();
+            let into = if last { format } else { PICTURE_FORMAT };
+            self.pipelines.get(&mut self.shaders, program, into)?;
+        }
+        if o.lens() {
+            self.prepare_lens(frame, w, h)?;
+        }
+        Ok(())
+    }
+
+    /// Where the scene draws if the chain ends in `finished`.
+    pub(super) fn scene_target<'a>(
+        &'a self,
+        finished: TextureRef<'a>,
+    ) -> Result<TextureRef<'a>, Diagnostic> {
+        if self.after.is_empty() {
+            return Ok(finished);
+        }
+        map_ref(&self.between[0], "the picture")
+    }
+
+    /// Records the chain; the finished picture goes into `finished`.
+    pub(super) fn record_after(
+        &self,
+        cmd: &mut CommandBuffer<'d>,
+        finished: TextureRef<'_>,
+    ) -> Result<(), Diagnostic> {
+        for (k, what) in self.after.iter().enumerate() {
+            let from = map_ref(&self.between[k % 2], "the picture")?;
+            let into = if k + 1 == self.after.len() {
+                finished
+            } else {
+                map_ref(&self.between[(k + 1) % 2], "the picture")?
+            };
+            match what {
+                After::Lens => self.record_lens(cmd, from, into)?,
+                After::Edges => {
+                    let fragment = StageBindings {
+                        samplers: &[self.linear(from)],
+                        ..Default::default()
+                    };
+                    self.cover(cmd, EDGES, into, Load::DontCare, fragment)?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
