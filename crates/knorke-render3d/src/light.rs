@@ -560,7 +560,7 @@ mod tests {
         };
         assert!(lights.set(0, lamp));
         let frame = FrameLight::new(&lights, &view, 0.7, true, 0);
-        let mut at = |y: f32| {
+        let at = |y: f32| {
             let position = torch.pos - Vec3::new(0.0, y, 0.0);
             frame.particle(&lights, &Particle { position, ..p }, [1.0; 3])[0]
         };
