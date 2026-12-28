@@ -37,8 +37,10 @@
 use std::hash::{Hash, Hasher};
 
 mod after;
+mod air;
 mod ambient;
 mod bounce;
+mod clouds;
 mod cover;
 mod crowd;
 mod effect;
@@ -105,9 +107,9 @@ use crate::grid_chunks::{CHUNK, GridChunks, GridQuad, NO_CAST, build_shadow, gri
 use crate::inspect::{Inspect, Map};
 use crate::light::{FrameLight, LightUniform, NO_LIGHT};
 use crate::look::{
-    AmbientOcclusion, Bounce, Exposure, Film, Flare, FlareUniform, Focus, Fog, LensUniform,
-    LookUniform, Mist, MistUniform, MotionUniform, OcclusionUniform, Outlines, PixelUniform,
-    look_uniform, palette_table, pixel_uniform,
+    AmbientOcclusion, Bounce, Exposure, Film, Flare, FlareUniform, Focus, Fog, FogUniform,
+    LensUniform, LookUniform, Mist, MistUniform, MotionUniform, OcclusionUniform, Outlines,
+    PixelUniform, look_uniform, palette_table, pixel_uniform,
 };
 use crate::material::{Material, materials};
 use crate::pool::TexelPool;
@@ -203,6 +205,21 @@ const SWARM: ProgramIndex = 62;
 const RIBBON: ProgramIndex = 64;
 /// The depth of the opaque picture for those two.
 const DEPTH_COPY: ProgramIndex = 66;
+/// The air: its table of the whole sky, the sky and what lies before distant things.
+const AIR_TABLE: ProgramIndex = 75;
+const AIR: ProgramIndex = 76;
+const HAZE: ProgramIndex = 77;
+/// The sky as a picture.
+const SKY_PICTURE: ProgramIndex = 78;
+/// Clouds with a body: their pattern, and the walk through them.
+const CLOUD_NOISE: ProgramIndex = 79;
+const CLOUDS: ProgramIndex = 80;
+/// `MIST_LAY` for what has edges.
+const SMOOTH_LAY: ProgramIndex = 81;
+/// `MIST` with banks of fog in it.
+const FOGS: ProgramIndex = 82;
+/// Programs in all.
+const COUNT: usize = 83;
 
 /// `SMOOTH_CULL` and `SMOOTH` for a texture that mixes others, and `+ LAYERED_NORMALS` with the outlines' second target.
 const LAYERED: ProgramIndex = 67;
@@ -384,9 +401,10 @@ const LOOK_PROGRAM: ProgramDesc =
 
 /// The scene programs, the opaque ones again with a second target, the look pass
 /// and the passes of ambient occlusion, mist, lens, mirror, stains, sea and sky, those over the
-/// finished picture, the crowds, swarms and ribbons, the mixed textures and less light.
-const PROGRAMS: [ProgramDesc; BOUNCE + 1] = {
-    let mut all = [LOOK_PROGRAM; BOUNCE + 1];
+/// finished picture, the crowds, swarms and ribbons, the mixed textures, less light, air, clouds
+/// and fog.
+const PROGRAMS: [ProgramDesc; COUNT] = {
+    let mut all = [LOOK_PROGRAM; COUNT];
     let mut i = 0;
     while i < LOOK {
         all[i] = if i < NORMALS {
@@ -443,6 +461,14 @@ const PROGRAMS: [ProgramDesc; BOUNCE + 1] = {
     all[RELIGHT_FOG] = ProgramDesc::new(full, "scene3d_relight.frag", Blend::AdditiveRgb);
     all[BOUNCE] = ProgramDesc::new(full, "scene3d_bounce.frag", Blend::Opaque);
     all[SKY] = ProgramDesc::new(full, "scene3d_sky.frag", Blend::Opaque);
+    all[AIR_TABLE] = ProgramDesc::new(full, "scene3d_air_table.frag", Blend::Opaque);
+    all[AIR] = ProgramDesc::new(full, "scene3d_air.frag", Blend::AlphaRgb);
+    all[HAZE] = ProgramDesc::new(full, "scene3d_haze.frag", Blend::AlphaRgb);
+    all[SKY_PICTURE] = ProgramDesc::new(full, "scene3d_sky_picture.frag", Blend::Opaque);
+    all[CLOUD_NOISE] = ProgramDesc::new(full, "scene3d_cloud_noise.frag", Blend::Opaque);
+    all[SMOOTH_LAY] = ProgramDesc::new(full, "scene3d_smooth_lay.frag", Blend::AlphaRgb);
+    all[CLOUDS] = ProgramDesc::new(full, "scene3d_clouds.frag", Blend::Opaque);
+    all[FOGS] = ProgramDesc::new(full, "scene3d_fogs.frag", Blend::Opaque);
     all[SEA] = ProgramDesc {
         depth: DEPTH,
         ..ProgramDesc::new("scene3d_sea.vert", "scene3d_sea.frag", Blend::Opaque)
@@ -706,7 +732,7 @@ impl Options3d {
     }
 
     /// The same surfaces and light without anything that is laid over them or that changes the
-    /// finished picture.
+    /// finished picture; of the sky what lights them.
     fn bare(self) -> Self {
         Self {
             quantize: false,
@@ -716,7 +742,7 @@ impl Options3d {
             bounce: None,
             mist: None,
             sea: None,
-            sky: None,
+            sky: self.sky.and_then(Sky::bare),
             exposure: None,
             focus: None,
             film: None,
@@ -1335,10 +1361,16 @@ pub struct Renderer3d<'d> {
     probing: bool,
     /// The same of the mist.
     mist: Option<MistUniform>,
+    /// The banks of fog in it, if there are any.
+    fogs: Option<FogUniform>,
     mist_map: Option<Texture<'d>>,
     /// Sea and sky of the frame (`None` = neither).
     sea: Option<sea::SeaDraw>,
     sea_maps: Option<Box<sea::SeaMaps<'d>>>,
+    /// Whether the frame has air, and what it is drawn from, since the first that had.
+    air: bool,
+    air_maps: Option<Box<air::AirMaps<'d>>>,
+    clouds: clouds::Cloudy<'d>,
     /// The passes over the frame's finished picture, and the pictures between them.
     after: Vec<after::After>,
     between: [Option<Texture<'d>>; 2],
@@ -1491,9 +1523,13 @@ impl<'d> Renderer3d<'d> {
             capsules: Buffer::new(gpu, "capsules"),
             probing: false,
             mist: None,
+            fogs: None,
             mist_map: None,
             sea: None,
             sea_maps: None,
+            air: false,
+            air_maps: None,
+            clouds: Default::default(),
             after: Vec::new(),
             between: [None, None],
             lut: None,
@@ -1572,6 +1608,7 @@ impl<'d> Renderer3d<'d> {
                     background: Srgba8::BLACK,
                     fog: Fog::default(),
                     look: Look::default(),
+                    sky: None,
                     inspect: frame.options.inspect,
                     ..frame.options.bare()
                 },
@@ -1601,6 +1638,7 @@ impl<'d> Renderer3d<'d> {
                 || o.contact().is_some()
                 || !frame.scene.capsules.is_empty()
                 || o.mist.is_some()
+                || !frame.scene.fogs.is_empty()
                 || o.over_water()
                 || !self.after.is_empty()
                 || !frame.scene.stains.is_empty()
@@ -1623,7 +1661,8 @@ impl<'d> Renderer3d<'d> {
         self.prepare_ambient(frame, w, h)?;
         self.prepare_relight(w, h)?;
         self.prepare_bounce(o, w, h)?;
-        self.prepare_mist(o, frame.time, w, h)?;
+        self.prepare_mist(frame, w, h)?;
+        self.prepare_air(frame)?;
         self.prepare_sea(frame, w, h)?;
         self.prepare_stains(frame)?;
         self.prepare_flights(frame, (w, h))?;
@@ -1668,6 +1707,7 @@ impl<'d> Renderer3d<'d> {
         );
         self.look[6][2] = f32::from_bits(u32::from(o.soft_cutouts));
         self.look[6][3] = f32::from_bits(o.inspect.map_or(0, |i| i as u32 + 1));
+        self.prepare_clouds(frame, w, h)?;
         let bg = frame.options.background.to_linear();
         let background = [bg.r, bg.g, bg.b, 1.0];
         // the clear colour is what the backdrop program gives a pixel without layers or gradient
@@ -3642,8 +3682,20 @@ impl<'d> Renderer3d<'d> {
         if let Some(mirror) = &self.mirror {
             self.record_mirror(cmd, picture, mirror)?;
         }
+        self.record_air(cmd)?;
+        if let Some(sea) = &self.sea {
+            self.record_sky(cmd, picture, sea)?;
+        }
+        let (under, dry) = self.lens_in_water();
+        // water before the lens hides them; else they lie over the far sea
+        if under && dry {
+            self.record_far(cmd, picture)?;
+        }
         if let Some(sea) = &self.sea {
             self.record_sea(cmd, picture, &shadow_map, sea)?;
+        }
+        if !under {
+            self.record_far(cmd, picture)?;
         }
         if let Some(uniform) = &self.mist {
             self.record_mist(cmd, picture, &shadow_map, uniform)?;

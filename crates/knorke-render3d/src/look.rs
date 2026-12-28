@@ -7,8 +7,10 @@
 //! CPU has none.
 
 use knorke_math::{LUMA_709, Srgba8, Vec3, Vec3Ext};
+use knorke_scene3d::light::color_scaled;
 use knorke_scene3d::look::Look;
 use knorke_scene3d::palette::Palette;
+use knorke_scene3d::scene::{FogBank, MAX_FOGS};
 
 use crate::view::ViewUniform;
 
@@ -330,6 +332,57 @@ pub fn mist_uniform(mist: &Mist, view: &[[f32; 4]; 6], time: f64) -> Option<Mist
             [1.0 / size, 0.0, 0.0, 0.0],
         ]
     })
+}
+
+/// Uniform of the mist program for the banks of a scene (`Fogs` of `scene3d_mist.frag`): how many,
+/// then per bank its middle (1 = round), 1 / half its size and how soft its edge is, colour and
+/// density, own light.
+pub type FogUniform = [[f32; 4]; 1 + 4 * MAX_FOGS];
+
+/// The uniform of `banks` and that of `mist` with them, seen as in [`mist_uniform`]; `None`
+/// without any bank.
+pub fn fog_uniform(
+    banks: &[FogBank],
+    mist: Option<&Mist>,
+    view: &[[f32; 4]; 6],
+    time: f64,
+) -> Option<(MistUniform, FogUniform)> {
+    let mut rows = [[0.0; 4]; 1 + 4 * MAX_FOGS];
+    let eye = Vec3::new(view[0][0], view[0][1], view[0][2]);
+    let (mut count, mut far) = (0, 0.0_f32);
+    let all = banks.iter().filter(|b| b.density > 0.0).take(MAX_FOGS);
+    for (bank, to) in all.zip(rows[1..].as_chunks_mut::<4>().0) {
+        let half = [bank.half.x, bank.half.y, bank.half.z].map(|v| v.max(1e-3));
+        let c = bank.color.to_linear();
+        let [r, g, b] = color_scaled(bank.glow.0, bank.glow.1);
+        let round = f32::from(u8::from(bank.round));
+        *to = [
+            [bank.at.x, bank.at.y, bank.at.z, round],
+            [
+                1.0 / half[0],
+                1.0 / half[1],
+                1.0 / half[2],
+                bank.soft.clamp(1e-3, 1.0),
+            ],
+            [c.r, c.g, c.b, bank.density],
+            [r, g, b, 0.0],
+        ];
+        count += 1;
+        far = far.max((bank.at - eye).length() + bank.half.length());
+    }
+    rows[0][0] = f32::from_bits(count);
+    let plain = Mist::default();
+    let mut uniform = mist.and_then(|m| mist_uniform(m, view, time));
+    let reach = uniform.map_or(0.0, |u| u[1][3]);
+    let air = uniform.get_or_insert_with(|| {
+        let mut air = mist_uniform(&plain, view, time).unwrap_or_default();
+        air[1][0] = 0.0;
+        air[3][0] = 1.0;
+        air
+    });
+    air[1][3] = far.max(reach);
+    air[2][3] = reach;
+    uniform.filter(|_| count > 0).map(|u| (u, rows))
 }
 
 /// Exposure that follows the picture as an eye or a camera does: in the dark it opens up, in a

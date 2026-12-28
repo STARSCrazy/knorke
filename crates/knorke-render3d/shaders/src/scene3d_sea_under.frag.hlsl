@@ -7,6 +7,7 @@
 #include "scene3d_look.hlsli"
 #include "scene3d_light.hlsli"
 #define SCENE3D_SEA b0, space3
+#define SCENE3D_AIR b3, space3
 #include "scene3d_sea.hlsli"
 
 Texture2D<float4> Foam : register(t0, space2);

@@ -74,6 +74,9 @@ pub struct Scene3d {
     pub stains: Vec<Stain>,
     /// Round limbs that shade what is near them; the GPU renderer's alone, with lighting on.
     pub capsules: Vec<Capsule>,
+    /// Banks of fog, lit by sun and lamps past what stands in their light; the GPU renderer's
+    /// alone, and only with lighting. The first [`MAX_FOGS`] count.
+    pub fogs: Vec<FogBank>,
 }
 
 /// A limb of a figure, or any round thing, as what shades the ground under it and the wall beside
@@ -94,6 +97,45 @@ pub struct Capsule {
     /// to both sides for each unit of way (0.3 = a hazy day). 0 = not at all, for a limb whose
     /// mesh casts into the shadow map already.
     pub soft: f32,
+}
+
+/// Most [`FogBank`]s of a picture.
+pub const MAX_FOGS: usize = 32;
+
+/// A bank of fog or a cloud of smoke or dust in one place. It lies over what is opaque;
+/// see-through draws come after it and stay clear.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FogBank {
+    /// Its middle.
+    pub at: Vec3,
+    /// Half its size along x, y and z.
+    pub half: Vec3,
+    /// An ellipsoid, or else a box.
+    pub round: bool,
+    /// Share of that half size (0..1) over which it thins out towards its edge.
+    pub soft: f32,
+    /// Share of the light lost per world unit within (0.3 = thick fog).
+    pub density: f32,
+    /// What it makes of the light: white is fog, dark grey is smoke. Alpha is ignored.
+    pub color: Srgba8,
+    /// Light it gives itself, colour and strength: what one sees where it is too thick to look
+    /// through. It lights nothing else.
+    pub glow: (Srgba8, f32),
+}
+
+impl Default for FogBank {
+    /// White fog, two units high, that thins out from its middle.
+    fn default() -> Self {
+        Self {
+            at: Vec3::default(),
+            half: Vec3::new(4.0, 1.0, 4.0),
+            round: true,
+            soft: 1.0,
+            density: 0.3,
+            color: Srgba8::WHITE,
+            glow: (Srgba8::BLACK, 0.0),
+        }
+    }
 }
 
 /// A trace on a surface, such as a bullet hole, soot or blood. It has no surface of its own: all

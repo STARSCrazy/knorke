@@ -178,9 +178,18 @@ float Afloat(int tile, float d)
     return d * d / (d * d + a * a);
 }
 
-// The clear sky towards unit vector n: Look::sky as the backdrop draws it, brighter around the sun.
+#ifdef SCENE3D_AIR
+#include "scene3d_air.hlsli"
+#endif
+
+// The clear sky towards unit vector n: Look::sky as the backdrop draws it, brighter around the sun; with air its own.
 float3 ClearSky(float3 n, float3 zenith, float top, float3 sunDir, float3 sun)
 {
+#ifdef SCENE3D_AIR_SKY
+    if (ToSun.w > 0.0) {
+        return AirSky(n).rgb;
+    }
+#endif
     float t = top > 0.0 ? saturate(n.y / top) : 0.0;
     float3 c = lerp(Back.rgb, zenith, t * t * (3.0 - 2.0 * t));
     float a = saturate(-dot(n, sunDir));
@@ -189,10 +198,21 @@ float3 ClearSky(float3 n, float3 zenith, float top, float3 sunDir, float3 sun)
 }
 
 #ifdef SCENE3D_FRAGMENT
+// The sky straight up.
+float3 Zenith()
+{
+#ifdef SCENE3D_AIR
+    if (ToSun.w > 0.0) {
+        return AirZenith.rgb;
+    }
+#endif
+    return Sky.rgb * SkyTint.rgb;
+}
+
 // The light that gets into the water: of the sun `sun` from unit direction l, and of the sky.
 float3 WaterLight(float3 sun, float3 l)
 {
-    return sun * saturate(l.y) + lerp(Back.rgb, Sky.rgb * SkyTint.rgb, 0.45) * 0.9;
+    return sun * saturate(l.y) + lerp(Back.rgb, Zenith(), 0.45) * 0.9;
 }
 
 // `c` seen through `far` metres of water from an eye at height `eye` that looks along `way`: up it is brighter.
