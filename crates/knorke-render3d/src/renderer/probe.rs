@@ -286,8 +286,9 @@ impl<'d> Renderer3d<'d> {
             ..o.bare()
         };
         let target = target.texture_ref();
-        // what the frames mirror outlasts the pictures, and their colour table is not for them
+        // what the frames mirror outlasts the pictures; colour table and effects are not for them
         let (mirror, lut) = (self.mirror.take(), self.lut.take());
+        let effects = std::mem::take(&mut self.effects);
         let drawn = (0..FACES.len()).try_for_each(|face| {
             let shot = Frame3d {
                 view: face_view(frame.view.eye, frame.view.near, face, size),
@@ -300,7 +301,7 @@ impl<'d> Renderer3d<'d> {
             cmd.copy_pass()?
                 .copy_texture_region(target, [0, 0], strip, at, [size, size], anew)
         });
-        (self.mirror, self.lut) = (mirror, lut);
+        (self.mirror, self.lut, self.effects) = (mirror, lut, effects);
         drawn
     }
 }

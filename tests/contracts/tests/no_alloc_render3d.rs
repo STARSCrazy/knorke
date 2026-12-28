@@ -201,6 +201,8 @@ fn steady_state_render3d_allocates_nothing() {
             position: Vec3::new(6.0, 0.5, 9.0),
             ..Camera::default()
         };
+        let effect = r.add_effect("scene3d_mirror.frag").unwrap();
+        r.set_effect(effect, Some(&[0; 16])).unwrap();
         // the probe's pictures are the host's to take, once; the frames only read them
         let mut cmd = CommandBuffer::acquire(gpu.device()).unwrap();
         let around = Frame3d {

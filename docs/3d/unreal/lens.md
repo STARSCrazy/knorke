@@ -66,3 +66,13 @@ Stand 2026-12-28.
 - **Verfahren** (`scene3d_lut.hlsli`): am Ende der Linse, in sRGB-Werten, zwischen den Stufen aus vier Ecken gemischt (Tetraeder). Grau wird so nur aus Grau gemischt. Licht über dem Bereich der Tabelle behält seinen Überschuss.
 - **Test** (`a_colour_table_changes_what_it_says_and_nothing_else`, Vulkan und D3D12): Tabellen mit 2, 17 und 33 Stufen, die nichts ändern, lassen eine Wand aus 40 960 Farben mit fast allen Rotwerten bitgleich. Vertauscht eine Tabelle Rot und Blau, stimmt jedes Pixel genau. Die Tiefenansicht bleibt unberührt. Das Lesen prüft `a_cube_file_is_read_and_a_broken_one_names_its_line`.
 - **Grenzen:** Das Setzen schreibt die ganze Tabelle neu (64 Stufen: 4 MB), ein weicher Übergang zwischen zwei Tabellen ist also Sache des Hosts. Bilder der Sonde nehmen die Tabelle nicht an.
+
+## Eigene Bildeffekte eines Spiels
+
+Stand 2026-12-28. Unreal: Post Process Materials.
+
+- **Angabe:** `Renderer3d::add_effect("nachtsicht.frag")` nimmt den Namen eines Fragment-Programms aus einem Shader-Paket, das der Host dem Renderer mitgegeben hat. `Renderer3d::set_effect(id, Some(bytes))` schaltet es mit einem Uniform von 1 bis 256 Bytes ein, `None` wieder aus.
+- **Was das Programm liest** (`space2`/`space3`): Bild `t0`/`s0` (lineares Licht), Tiefe `t1`/`s1` (Nahebene / Sichttiefe, 0 = nichts gezeichnet), sein Uniform `b0`. Es schreibt lineares Licht mit Alpha 1. Verlangt es etwas anderes, meldet `add_effect` den Fehler `knorke.render3d.effect.invalid`.
+- **Reihenfolge:** nach der Linse, untereinander wie hinzugefügt, vor glatten Kanten, Palette und Konturen. Sonde und `Inspect` zeichnen ohne.
+- **Test** (`a_game_draws_its_own_effect_over_the_picture`, Vulkan und D3D12): `scene3d_mirror.frag` steht für das Programm des Spiels. Bild, Tiefe und Uniform kommen an, ausgeschaltet ist das Bild bitgleich, falsche Programme und Größen werden abgelehnt.
+- **Grenzen:** nur Bild und Tiefe des laufenden Bildes, keine Normalen, kein voriges Bild. Ein Effekt lässt sich abschalten, aber nicht entfernen.

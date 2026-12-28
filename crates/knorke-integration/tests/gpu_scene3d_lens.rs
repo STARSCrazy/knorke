@@ -9,16 +9,17 @@
 
 mod common;
 
-use knorke_gpu::test_support::on_each_backend;
+use knorke_gpu::test_support::{half_to_f32, on_each_backend, read_texture};
 use knorke_math::srgb_to_linear;
 use knorke_render::camera::View;
 use knorke_render::texture::Texture;
 use knorke_render::{Camera, DrawItem, DrawList, Mesh, MeshDraw, Palette, Scene3d, Vec3, Vertex};
 use knorke_render3d::{
-    Exposure, Film, Flare, Focus, Frame3d, Inspect, Lut, Options3d, Outlines, Renderer3d,
+    Exposure, Film, Flare, Focus, Frame3d, Inspect, Lut, Options3d, Outlines, RENDER3D_EFFECT,
+    Renderer3d,
 };
 
-use common::render3d::{draw, hdr_target};
+use common::render3d::{draw, draw_hdr, hdr_target};
 
 const W: usize = 320;
 const H: usize = 200;
@@ -767,5 +768,60 @@ fn a_colour_table_changes_what_it_says_and_nothing_else() {
         look(gpu, packs, "lut", Options3d::default(), |r, _| {
             r.set_lut(Some(&Lut::from_cube(&dusk).unwrap())).unwrap();
         });
+    });
+}
+
+#[test]
+fn a_game_draws_its_own_effect_over_the_picture() {
+    on_each_backend(|gpu, packs| {
+        let target = hdr_target(gpu, W, H);
+        let stripes: Vec<u8> = (0..64).map(|k| if k % 2 == 0 { 40 } else { 200 }).collect();
+        let yard = scene(&[(&stripes, 5.0, 0.0, 3.0), (&[255], 0.3, 0.0, 1.5)]);
+        let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+        // as if they were the game's: this one shows the left upper quarter twice as large, and in alpha the depth
+        // its uniform (width, height, near plane) lets it find
+        let zoom = r.add_effect("scene3d_mirror.frag").unwrap();
+        let wrong = r.add_effect("scene3d_lens.frag").unwrap_err();
+        assert_eq!(wrong.code, RENDER3D_EFFECT);
+        assert!(r.add_effect("no_such.frag").is_err());
+        assert!(r.set_effect(zoom, Some(&[0; 257])).is_err());
+        let mut shot = |uniform: Option<[f32; 4]>, options| {
+            let bytes = uniform.map(|u| u.map(f32::to_le_bytes).concat());
+            r.set_effect(zoom, bytes.as_deref()).unwrap();
+            draw_hdr(gpu, &mut r, &frame(&yard.0, &yard.1, 0.0, options), &target);
+            read_texture(gpu, target.texture_ref())
+        };
+        let plain = Options3d::default();
+        let before = shot(None, plain);
+        let size = Some([W as f32, H as f32, 0.05, 0.0]);
+        let after = shot(size, plain);
+        assert!(shot(None, plain) == before, "off again");
+        let light = |p: &[u8], x: usize, y: usize, c: usize| {
+            let at = 8 * (y * W + x) + 2 * c;
+            half_to_f32(u16::from_le_bytes([p[at], p[at + 1]]))
+        };
+        for (x, y) in (0..W / 2).step_by(3).zip((0..H / 2).cycle()) {
+            let four = [(0, 0), (1, 0), (0, 1), (1, 1)]
+                .map(|(i, j)| light(&before, 2 * x + i, 2 * y + j, 0));
+            let mean = four.iter().sum::<f32>() / 4.0;
+            assert!((light(&after, x, y, 0) - mean).abs() < 2e-3, "{x} {y}");
+        }
+        // the middle of the wall's board and of the wall beside it
+        for (x, deep) in [(W / 2 - 5, 1.5), (W / 4, 3.0)] {
+            let depth = light(&after, x / 2, H / 4, 3);
+            assert!((depth - deep).abs() < 0.01, "{depth} at {x}");
+        }
+        // a view of the frame's parts is not for effects, and smooth edges come after them
+        let view = Options3d {
+            inspect: Some(Inspect::Depth),
+            ..plain
+        };
+        assert!(shot(size, view) == shot(None, view));
+        let smooth = Options3d {
+            smooth_edges: true,
+            ..plain
+        };
+        let last = shot(size, smooth);
+        assert!(last != after && light(&last, 40, 50, 3) == 1.0);
     });
 }

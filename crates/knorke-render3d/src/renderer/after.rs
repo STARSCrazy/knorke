@@ -10,6 +10,8 @@ pub(super) enum After {
     Motion,
     /// `lens.rs`; also with [`Options3d::reflections`] alone, which read the picture.
     Lens,
+    /// The host's, by its place in `effects`.
+    Effect(usize),
     /// [`Options3d::smooth_edges`]: `scene3d_edges.frag`.
     Edges,
 }
@@ -33,6 +35,11 @@ impl<'d> Renderer3d<'d> {
         if lens {
             self.after.push(After::Lens);
         }
+        if o.inspect.is_none() {
+            let on = |(k, e): (usize, &effect::Effect<'_>)| e.is_on().then_some(After::Effect(k));
+            self.after
+                .extend(self.effects.iter().enumerate().filter_map(on));
+        }
         // a palette is about hard pixels
         if o.smooth_edges && !(o.quantize && frame.palette.is_some()) {
             self.after.push(After::Edges);
@@ -50,13 +57,17 @@ impl<'d> Renderer3d<'d> {
             self.metered = None;
         }
         for (k, what) in self.after.iter().enumerate() {
+            let last = k + 1 == self.after.len();
+            let into = if last { format } else { PICTURE_FORMAT };
             let program = match what {
                 After::Motion => MOTION,
                 After::Lens => LENS,
+                After::Effect(k) => {
+                    self.effects[*k].prepare(&mut self.shaders, into)?;
+                    continue;
+                }
                 After::Edges => EDGES,
             };
-            let last = k + 1 == self.after.len();
-            let into = if last { format } else { PICTURE_FORMAT };
             self.pipelines.get(&mut self.shaders, program, into)?;
         }
         if lens {
@@ -92,6 +103,7 @@ impl<'d> Renderer3d<'d> {
             match what {
                 After::Motion => self.record_motion(cmd, from, into)?,
                 After::Lens => self.record_lens(cmd, from, into)?,
+                After::Effect(k) => self.record_effect(cmd, &self.effects[*k], from, into)?,
                 After::Edges => {
                     let fragment = StageBindings {
                         samplers: &[self.linear(from)],

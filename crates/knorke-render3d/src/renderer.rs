@@ -39,6 +39,7 @@ use std::hash::{Hash, Hasher};
 mod after;
 mod ambient;
 mod cover;
+mod effect;
 mod flare;
 mod hair;
 mod lens;
@@ -85,6 +86,7 @@ use knorke_scene3d::sprite::{SPRITE_BILLBOARD, SPRITE_NO_SHADOW, Sprite};
 use knorke_scene3d::view::View;
 use knorke_types::{BitSet, Diagnostic, DiagnosticCode, Handle, HandleMap, Revision, StableHasher};
 
+pub use effect::{EffectId, RENDER3D_EFFECT};
 use hair::HairCast;
 pub use hair::RENDER3D_HAIR;
 pub use skin::RENDER3D_POSE;
@@ -1188,6 +1190,8 @@ pub struct Renderer3d<'d> {
     /// The colour table ([`Renderer3d::set_lut`]), and whether it still has to go to the GPU.
     lut: Option<Buffer<'d>>,
     lut_pending: bool,
+    /// The host's own passes ([`Renderer3d::add_effect`]).
+    effects: Vec<effect::Effect<'d>>,
     /// View and time of the last frame with motion blur, and the motion since.
     last_view: Option<(ViewUniform, f64)>,
     motion: MotionUniform,
@@ -1320,6 +1324,7 @@ impl<'d> Renderer3d<'d> {
             between: [None, None],
             lut: None,
             lut_pending: false,
+            effects: Vec::new(),
             last_view: None,
             motion: [[0.0; 4]; 5],
             lens: [[0.0; 4]; 5],

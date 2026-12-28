@@ -37,14 +37,26 @@ impl<'d> Renderer3d<'d> {
         load: Load,
         fragment: StageBindings<'_>,
     ) -> Result<(), Diagnostic> {
-        let bindings = Bindings {
-            fragment,
-            ..Default::default()
-        };
-        let mut pass = cmd.render_pass(&[ColorTarget::new(into, load)])?;
-        pass.bind_program(self.pipeline(program, into.format())?, &bindings)?;
-        pass.draw(3, 1, 0, 0)
+        let pipeline = self.pipeline(program, into.format())?;
+        cover_with(cmd, pipeline, into, load, fragment)
     }
+}
+
+/// [`Renderer3d::cover`] with a pipeline of another cache.
+pub(super) fn cover_with(
+    cmd: &mut CommandBuffer<'_>,
+    pipeline: PipelineRef<'_>,
+    into: TextureRef<'_>,
+    load: Load,
+    fragment: StageBindings<'_>,
+) -> Result<(), Diagnostic> {
+    let bindings = Bindings {
+        fragment,
+        ..Default::default()
+    };
+    let mut pass = cmd.render_pass(&[ColorTarget::new(into, load)])?;
+    pass.bind_program(pipeline, &bindings)?;
+    pass.draw(3, 1, 0, 0)
 }
 
 /// Makes `map` anew if it has another size than `w` x `h`: a target programs also read, sampled
