@@ -172,7 +172,7 @@ float4 main(SeaOut i) : SV_Target0
 
     float3 l = -SunDir.xyz;
     float3 sun = SunColor.rgb * SunDir.w;
-    float shadow = SunDir.w != 0.0 && Shadow.x != 0.0 ? SunTap(i.pos, i.pos, 0.0, 0.02) : 1.0;
+    float shadow = SunDir.w != 0.0 && Shadow.x != 0.0 ? SunTap(0u, i.pos, i.pos, 0.0, 0.02) : 1.0;
     float3 zenith = Sky.rgb * SkyTint.rgb;
     float3 around = lerp(Back.rgb, zenith, 0.45);
 

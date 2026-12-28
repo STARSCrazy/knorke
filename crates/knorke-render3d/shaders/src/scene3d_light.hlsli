@@ -39,7 +39,8 @@ cbuffer Light : register(b1, space3)
     float4 ProbeAt;      // where the probe was taken; w: its strength, 0 = no probe
     float4 ProbeMin;     // lower corner of the box its pictures lie on; w: texels a side of a face on level 0
     float4 ProbeMax;     // upper corner (not above the lower one: no box); w: levels
-    float4 ShadowNear;   // the finer sun shadow box: origin, half size (0 = none); its map lies right of the other
+    float4 ShadowNear[3]; // the finer sun shadow boxes, the finest first: origin, half size (0 = none); map k lies
+                          // k + 1 maps right of the wide one
     float4 Points[2 * MAX_LIGHTS]; // per light: position, radius; colour times flickered strength, cube atlas row + 1
     float4 Cones[3 * MAX_LIGHTS];  // per light its cone (ConeShape): axis, scale (0 = none); map x axis, offset; map
                                    // y axis, atlas column
@@ -97,10 +98,31 @@ float SlopeBias(float ndl)
 // (knorke-lighting shadow.rs TAP_CONE).
 #define TAP_CONE 2.0
 
+static const uint kNearBoxes = 3u;
+
+// The finest sun box that holds `pos` (kNearBoxes = the wide one), and in `share` how much of the light its map
+// decides: over its outer tenth ever less, the next coarser box the rest, so that no line shows between two boxes.
+uint SunBoxAt(float3 pos, out float share)
+{
+    share = 1.0;
+    for (uint k = 0u; k < kNearBoxes && ShadowNear[k].w > 0.0; k++) {
+        float3 e = pos - ShadowNear[k].xyz;
+        float out_ = max(abs(Dot3(e, ShadowRight.xyz)), abs(Dot3(e, ShadowUp.xyz))) / ShadowNear[k].w;
+        // four texels less than the map: room for soft edges
+        float room = 1.0 - 8.0 / Shadow.z - out_;
+        if (room > 0.0) {
+            share = min(10.0 * room, 1.0);
+            return k;
+        }
+    }
+    return kNearBoxes;
+}
+
 // knorke-lighting shadow.rs lookup_tap for the sun map: 1 lit, 0 in shadow; outside the map's area or depth range
 // lit. A tap `lateral` world units beside the receiver point `centre` counts a blocker only in front of the nearer of
-// both depths by bias plus TAP_CONE * lateral; lateral 0 is the hard lookup.
-float SunTap(float3 pos, float3 centre, float lateral, float bias)
+// both depths by bias plus TAP_CONE * lateral; lateral 0 is the hard lookup. The finest box that holds `pos` counts,
+// but none finer than `from`.
+float SunTap(uint from, float3 pos, float3 centre, float lateral, float bias)
 {
     precise float3 d = pos - ShadowOrigin.xyz;
     precise float lx = Dot3(d, ShadowRight.xyz);
@@ -116,14 +138,15 @@ float SunTap(float3 pos, float3 centre, float lateral, float bias)
     if (!(x >= 0.0 && y >= 0.0 && x < n && y < n)) {
         return 1.0;
     }
-    if (ShadowNear.w > 0.0) {
-        // both origins lie in the plane through 0 across the sun's direction, so the depth is the same
-        float3 e = pos - ShadowNear.xyz;
-        float2 at = float2(0.5 + 0.5 * Dot3(e, ShadowRight.xyz) / ShadowNear.w,
-                           0.5 - 0.5 * Dot3(e, ShadowUp.xyz) / ShadowNear.w) * n;
+    for (uint k = from; k < kNearBoxes && ShadowNear[k].w > 0.0; k++) {
+        // all origins lie in the plane through 0 across the sun's direction, so the depth is the same
+        float3 e = pos - ShadowNear[k].xyz;
+        float2 at = float2(0.5 + 0.5 * Dot3(e, ShadowRight.xyz) / ShadowNear[k].w,
+                           0.5 - 0.5 * Dot3(e, ShadowUp.xyz) / ShadowNear[k].w) * n;
         if (all(at >= 0.0) && all(at < n)) {
-            x = n + at.x;
+            x = n * float(k + 1u) + at.x;
             y = at.y;
+            break;
         }
     }
     float blocker = SunShadowMap.Load(int3(int(x), int(y), 0));
@@ -203,8 +226,8 @@ float3 Normalized(float3 v)
     return n;
 }
 
-// One tap of the soft pattern: the sun map (cube false) or the maps of point light `lamp` at `light`,
-// with the normal offset `off` on tap and centre (soft_point).
+// One tap of the soft pattern: the sun map from box `lamp` on (cube false) or the maps of point light `lamp` at
+// `light`, with the normal offset `off` on tap and centre (soft_point).
 float Tap(bool cube, float3 p, float3 centre, float lateral, float bias, float3 light, float3 off, uint lamp)
 {
     if (cube) {
@@ -212,7 +235,7 @@ float Tap(bool cube, float3 p, float3 centre, float lateral, float bias, float3 
         precise float3 c = centre + off;
         return CubeTap(q, c, light, lateral, bias, lamp);
     }
-    return SunTap(p, centre, lateral, bias);
+    return SunTap(lamp, p, centre, lateral, bias);
 }
 
 // knorke-lighting shadow.rs soft_shadow: 0, 1/3, 2/3 or 1 at `pos` (normal n) for light along `f` (unit, with the
@@ -262,19 +285,28 @@ float DitherAt(float4 position)
     return (float(kBayer4[p.y][p.x]) + 0.5) / 16.0;
 }
 
-// The sun's shadow on a surface point (n.l = ndl): hard, or soft over SunSoft.w (soft_sun).
+// The sun's shadow on a surface point (n.l = ndl) by the maps from box `from` on: hard, or soft over SunSoft.w
+// (soft_sun).
+float SunShadowFrom(uint from, float4 position, float3 pos, float3 n, float ndl)
+{
+    float bias = SlopeBias(ndl);
+    if (SunSoft.w > 0.0) {
+        float3 none = float3(0.0, 0.0, 0.0);
+        return SoftShadow(pos, n, SunSoft.xyz, ShadowRight.xyz, ShadowUp.xyz, SunSoft.w, DitherAt(position), false,
+                          bias, none, none, from);
+    }
+    return SunTap(from, pos, pos, 0.0, bias);
+}
+
 float SunShadow(float4 position, float3 pos, float3 n, float ndl)
 {
     if (Shadow.x == 0.0) {
         return 1.0;
     }
-    float bias = SlopeBias(ndl);
-    if (SunSoft.w > 0.0) {
-        float3 none = float3(0.0, 0.0, 0.0);
-        return SoftShadow(pos, n, SunSoft.xyz, ShadowRight.xyz, ShadowUp.xyz, SunSoft.w, DitherAt(position), false,
-                          bias, none, none, 0u);
-    }
-    return SunTap(pos, pos, 0.0, bias);
+    float share;
+    uint box = SunBoxAt(pos, share);
+    float lit = SunShadowFrom(box, position, pos, n, ndl);
+    return share < 1.0 ? lerp(SunShadowFrom(box + 1u, position, pos, n, ndl), lit, share) : lit;
 }
 
 #ifdef SCENE3D_SMOOTH
@@ -286,28 +318,24 @@ static float Fine = 0.0;
 
 // The sun's shadow on a round mesh: the lit share of a square SunSoft.w wide, each texel by how much of it lies in the
 // square, so no texel shows. The mesh is flat between its vertices and would shade itself triangle by triangle where
-// Round is not: the point is lifted off along Round, more where the light grazes.
-float RoundSunShadow(float3 pos)
+// Round is not: `pos` is lifted off (RoundSunShadow). By the maps from box `from` on.
+float RoundSunFrom(uint from, float3 pos, float ndl)
 {
-    if (Shadow.x == 0.0) {
-        return 1.0;
-    }
-    float ndl = saturate(-Dot3(Round, SunDir.xyz));
-    pos += Round * ((0.004 + 0.012 * (1.0 - ndl)) * (1.0 - 0.8 * Fine));
     float n = Shadow.z;
     float3 d = pos - ShadowOrigin.xyz;
     float z = Dot3(d, SunDir.xyz);
     float size = 2.0 * ShadowOrigin.w / n;
     float2 at = float2(0.5 * n + Dot3(d, ShadowRight.xyz) / size, 0.5 * n - Dot3(d, ShadowUp.xyz) / size);
     float left = 0.0;
-    if (ShadowNear.w > 0.0) {
-        float3 e = pos - ShadowNear.xyz;
-        float fine = 2.0 * ShadowNear.w / n;
+    for (uint k = from; k < kNearBoxes && ShadowNear[k].w > 0.0; k++) {
+        float3 e = pos - ShadowNear[k].xyz;
+        float fine = 2.0 * ShadowNear[k].w / n;
         float2 by = float2(0.5 * n + Dot3(e, ShadowRight.xyz) / fine, 0.5 * n - Dot3(e, ShadowUp.xyz) / fine);
         if (all(by >= 4.0) && all(by < n - 4.0)) {
             at = by;
             size = fine;
-            left = n;
+            left = n * float(k + 1u);
+            break;
         }
     }
     if (z < ShadowRight.w || z > ShadowUp.w || any(at < 4.0) || any(at >= n - 4.0)) {
@@ -330,6 +358,20 @@ float RoundSunShadow(float3 pos)
         }
     }
     return lit / (4.0 * h * h);
+}
+
+// The sun's shadow on a round mesh at `pos`, lifted off along Round, more where the light grazes.
+float RoundSunShadow(float3 pos)
+{
+    if (Shadow.x == 0.0) {
+        return 1.0;
+    }
+    float ndl = saturate(-Dot3(Round, SunDir.xyz));
+    pos += Round * ((0.004 + 0.012 * (1.0 - ndl)) * (1.0 - 0.8 * Fine));
+    float share;
+    uint box = SunBoxAt(pos, share);
+    float lit = RoundSunFrom(box, pos, ndl);
+    return share < 1.0 ? lerp(RoundSunFrom(box + 1u, pos, ndl), lit, share) : lit;
 }
 #endif
 

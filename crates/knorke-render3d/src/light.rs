@@ -16,7 +16,7 @@ use crate::shadow::sun_rows;
 use crate::view::ViewUniform;
 
 /// Rows of [`LightUniform`] before the point lights.
-const HEAD: usize = 21;
+const HEAD: usize = 23;
 /// Row of the first point light's cone, three rows each.
 const CONES: usize = HEAD + 2 * MAX_LIGHTS;
 /// Row of the eye of the picture smooth surfaces mirror; its axes, size and projection follow.
@@ -29,8 +29,10 @@ const ROWS: usize = PLACES + 3;
 const ENVIRONMENT: usize = 14;
 /// Row of the probe's place; the corners of its room follow.
 const PROBE: usize = 17;
-/// Row of the finer sun shadow box.
+/// Row of the first of the finer sun shadow boxes.
 const NEAR: usize = 20;
+/// Most finer sun shadow boxes beside the wide one.
+pub(crate) const NEAR_BOXES: usize = HEAD - NEAR;
 
 /// Fragment uniform of the lit surface programs (`scene3d_light.hlsli`), `float4` rows: eye,
 /// right, up, forward, projection (as [`ViewUniform`], for the world position of a pixel);
@@ -43,7 +45,7 @@ const NEAR: usize = 20;
 /// soft width); the environment's zenith (colour times strength, w = 1 environment on),
 /// horizon and ground; where the probe's pictures were taken (w = its strength, 0 = no probe),
 /// the lower corner of its room (w = texels a side of a picture) and the upper (w = levels of
-/// its table); the finer sun shadow box (origin, half; 0 = none); per point light (position, radius) and (colour times flickered strength, cube
+/// its table); three finer sun shadow boxes, the finest first (origin, half; 0 = none); per point light (position, radius) and (colour times flickered strength, cube
 /// atlas row + 1 or 0 = no shadow); then per point light its cone (`ConeShape`): (axis, scale,
 /// 0 = no cone), (map x axis, offset) and (map y axis, atlas column); then the view of the last
 /// frame's picture in its pixels (eye, 1 = there is one), (right, width), (up, height), forward and
@@ -207,10 +209,10 @@ impl FrameLight {
         self.uniform[12][..3].copy_from_slice(&[1.0, bias, res as f32]);
     }
 
-    /// Shadows the sun by the finer map of `near` where it reaches, right of the other one in
-    /// the same texture.
-    pub fn set_near_sun_shadow(&mut self, near: &SunBox) {
-        self.uniform[NEAR] = sun_rows(near)[0];
+    /// Shadows the sun by the finer map `k` (0 the finest, up to 2) of `near` where it reaches,
+    /// `k + 1` maps right of the wide one in the same texture.
+    pub fn set_near_sun_shadow(&mut self, k: usize, near: &SunBox) {
+        self.uniform[NEAR..HEAD][k] = sun_rows(near)[0];
     }
 
     /// Smooth surfaces mirror the picture of `width` x `height` pixels taken with `view`, whose

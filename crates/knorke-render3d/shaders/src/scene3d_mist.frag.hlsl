@@ -84,7 +84,7 @@ float4 main(float4 position : SV_Position) : SV_Target0
         from = to;
         float3 light = around;
         if (SunDir.w != 0.0) {
-            light += sun * (Shadow.x != 0.0 ? SunTap(pos, pos, 0.0, 0.0) : 1.0);
+            light += sun * (Shadow.x != 0.0 ? SunTap(0u, pos, pos, 0.0, 0.0) : 1.0);
         }
         for (uint k = 0u; k < Counts.x; k++) {
             float4 p = Points[2u * k];
