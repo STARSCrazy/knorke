@@ -110,10 +110,8 @@ impl Renderer3d<'_> {
             chunks.for_each(|b| held.buffer(b));
         }
         for (_, m) in self.meshes.iter() {
-            match &m.buffer {
-                skin::Vertices::Written(b) => held.buffer(b),
-                skin::Vertices::Posed(s) => held.storage("posed mesh", s),
-            }
+            m.buffer.memory(&mut held);
+            m.kept.memory(&mut held);
         }
         #[cfg(feature = "virtual-geometry")]
         {
@@ -132,6 +130,7 @@ impl Renderer3d<'_> {
         self.sea_maps.iter().for_each(|m| m.memory(&mut held));
         self.mirror.iter().for_each(|m| m.memory(&mut held));
         self.stains.iter().for_each(|m| m.memory(&mut held));
+        self.motion.memory(&mut held);
         held.0
             .sort_by(|a, b| b.bytes.cmp(&a.bytes).then(a.name.cmp(b.name)));
         held.0

@@ -320,14 +320,21 @@ fn listed<'d>(gpu: Gpu<'d>, packs: &ShaderPacks) {
     r.warm(&all(), target.desc().format, usize::MAX)
         .expect("warm");
     let before = global_live_gpu_objects();
-    let frame = |scene| Frame3d {
-        scene,
-        list: &list,
-        view: view(),
-        time: 0.0,
-        options: all(),
-        palette: palette.as_ref(),
-    };
+    // a closure would borrow every scene for as long
+    fn framed<'a>(
+        scene: &'a Scene3d,
+        (list, palette): (&'a DrawList, Option<&'a Palette>),
+    ) -> Frame3d<'a> {
+        Frame3d {
+            scene,
+            list,
+            view: view(),
+            time: 0.0,
+            options: all(),
+            palette,
+        }
+    }
+    let with = (&list, palette.as_ref());
     let room = Room {
         lo: Vec3::new(-1.0, 0.0, -1.0),
         hi: Vec3::new(1.0, 2.0, 1.0),
@@ -336,15 +343,27 @@ fn listed<'d>(gpu: Gpu<'d>, packs: &ShaderPacks) {
     let screen = Texture::from_rgba(4, 4, &[255; 64]).unwrap();
     let screen = scene.textures.add(screen);
     let mut cmd = CommandBuffer::acquire(gpu.device()).unwrap();
-    r.take_probe(&mut cmd, &frame(&scene), 32).expect("probe");
-    r.take_room(&mut cmd, &frame(&scene), 0, room)
+    r.take_probe(&mut cmd, &framed(&scene, with), 32)
+        .expect("probe");
+    r.take_room(&mut cmd, &framed(&scene, with), 0, room)
         .expect("room");
-    r.prepare(&frame(&scene), target.texture_ref())
+    r.prepare(&framed(&scene, with), target.texture_ref())
         .expect("prepare");
     r.draw_into_texture(&mut cmd, screen, target.texture_ref())
         .expect("a picture in a texture");
     cmd.submit_and_wait().unwrap();
-    draw_hdr(gpu, &mut r, &frame(&scene), &target);
+    draw_hdr(gpu, &mut r, &framed(&scene, with), &target);
+    // the wall and the posed board move, so their last vertices are kept
+    let [wall, board] = [1, 2].map(|k| match list.items()[k] {
+        DrawItem::Mesh(mesh, _) => mesh,
+        _ => unreachable!(),
+    });
+    let wall = scene.meshes.get_mut(wall).unwrap();
+    let again = wall.vertices().to_vec();
+    wall.set_vertices(&again);
+    let pose = [[[0.0, 0.0, 0.0, 1.0], [0.1, 0.0, 0.0, 0.0]]];
+    scene.meshes.get_mut(board).unwrap().set_pose(pose);
+    draw_hdr(gpu, &mut r, &framed(&scene, with), &target);
     let memory = r.memory();
     // a buffer that the host writes has a transfer buffer besides, the air's tables have only that
     let objects = |m: &Memory3d| u32::from(m.bytes > 0) + u32::from(m.staging > 0);
@@ -361,6 +380,8 @@ fn listed<'d>(gpu: Gpu<'d>, packs: &ShaderPacks) {
     };
     assert_eq!(one("depth").bytes, 320 * 200 * 4);
     assert_eq!(one("picture before the look pass").bytes, 320 * 200 * 8);
+    assert_eq!(one("ways").bytes, 320 * 200 * 4);
+    assert_eq!(memory.iter().filter(|m| m.name == "posed mesh").count(), 2);
     let texture = one("sun shadow map").texture.expect("a texture");
     assert_eq!(
         (texture.width, one("sun shadow map").bytes),

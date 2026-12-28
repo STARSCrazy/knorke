@@ -26,6 +26,20 @@ impl Vertices<'_> {
             Self::Posed(s) => Ok(s.buffer()),
         }
     }
+
+    pub(super) fn bytes(&self) -> u32 {
+        match self {
+            Self::Written(b) => b.bytes,
+            Self::Posed(s) => s.buffer().size(),
+        }
+    }
+
+    pub(super) fn memory(&self, held: &mut memory::Held) {
+        match self {
+            Self::Written(b) => held.buffer(b),
+            Self::Posed(s) => held.storage("posed mesh", s),
+        }
+    }
 }
 
 /// One vertex of a rest pose as `scene3d_skin.comp` reads it: a `MeshVertex`, then four joints
@@ -128,6 +142,7 @@ impl<'d> Renderer3d<'d> {
                 table: Buffer::with_usage(gpu, SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, "joints"),
             });
         }
+        let (buffer, kept) = self.take_vertices(handle);
         let skins = self.skins.as_mut().expect("just made");
         let of = pose.body();
         if skins
@@ -146,11 +161,8 @@ impl<'d> Renderer3d<'d> {
         }
         let vertices = body.vertices().len() as u32;
         let bytes = vertices * size_of::<MeshVertex>() as u32;
-        let buffer = match self.meshes.remove(handle) {
-            Some(GpuMesh {
-                buffer: Vertices::Posed(s),
-                ..
-            }) if s.buffer().size() == bytes => s,
+        let buffer = match buffer {
+            Some(Vertices::Posed(s)) if s.buffer().size() == bytes => s,
             _ => Storage::computed(gpu, bytes)?,
         };
         let (low, high) = skin.bounds(pose.joints());
@@ -161,6 +173,7 @@ impl<'d> Renderer3d<'d> {
                 buffer: Vertices::Posed(buffer),
                 centre: (low + high) * 0.5,
                 bounds: (low, high),
+                kept,
             },
         );
         skins.jobs.push(Job {

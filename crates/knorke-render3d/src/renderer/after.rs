@@ -31,6 +31,8 @@ impl<'d> Renderer3d<'d> {
         if o.motion_blur > 0.0 {
             self.prepare_motion(o.motion_blur, frame.time);
             self.after.push(After::Motion);
+        } else if o.inspect.is_none() && !self.probing {
+            self.forget_motion();
         }
         let lens = o.lens() || self.bends || (self.lut.is_some() && o.inspect.is_none());
         if lens {
@@ -61,7 +63,18 @@ impl<'d> Renderer3d<'d> {
             let last = k + 1 == self.after.len();
             let into = if last { format } else { PICTURE_FORMAT };
             let program = match what {
-                After::Motion => MOTION,
+                After::Motion => {
+                    // those too that only frames need in which something moves by itself: it would
+                    // stutter just as it starts to
+                    for (program, into) in [
+                        (WAYS, motion::WAYS_FORMAT),
+                        (WAY_TILES, motion::WAYS_FORMAT),
+                        (MOTION_OWN, into),
+                    ] {
+                        self.pipelines.get(&mut self.shaders, program, into)?;
+                    }
+                    MOTION
+                }
                 After::Lens => LENS,
                 After::Effect(k) => {
                     self.effects[*k].prepare(&mut self.shaders, into)?;
