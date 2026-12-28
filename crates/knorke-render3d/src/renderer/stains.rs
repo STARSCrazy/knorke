@@ -1,7 +1,6 @@
 //! The scene's stains (`Scene3d::stains`), multiplied onto the opaque picture before anything
 //! else is laid over it. `scene3d_stain.frag` finds the surface in the depth buffer.
 use super::*;
-use knorke_gpu::{Filter, SamplerBinding, Samplers};
 use knorke_scene3d::Stain;
 
 /// `GpuStain` of `scene3d_stain.hlsli`.
@@ -10,7 +9,6 @@ type GpuStain = [[f32; 4]; 5];
 #[derive(Debug)]
 pub(super) struct Stains<'d> {
     buffer: Buffer<'d>,
-    samplers: Samplers<'d>,
     list: Vec<GpuStain>,
 }
 
@@ -49,7 +47,6 @@ impl<'d> Renderer3d<'d> {
             Some(stains) => stains,
             none => none.insert(Stains {
                 buffer: Buffer::new(self.gpu, "stains"),
-                samplers: Samplers::new(self.gpu)?,
                 list: Vec::new(),
             }),
         };
@@ -75,17 +72,11 @@ impl<'d> Renderer3d<'d> {
         picture: TextureRef<'_>,
         stains: &Stains<'d>,
     ) -> Result<(), Diagnostic> {
-        let pipeline = self
-            .pipelines
-            .pipeline(STAIN, self.scene_format)
-            .ok_or_else(|| not_prepared("a pipeline"))?;
         let buffers = [stains.buffer.buffer()?];
         let uniforms = [bytemuck::bytes_of(&self.view)];
-        let nearest = stains.samplers.sampler(Filter::Nearest);
-        let depth = map_ref(&self.depth, "the depth target")?;
         let mut pass = cmd.render_pass(&[ColorTarget::new(picture, Load::Load)])?;
         pass.bind_program(
-            pipeline,
+            self.pipeline(STAIN, self.scene_format)?,
             &Bindings {
                 vertex: StageBindings {
                     storage_buffers: &buffers,
@@ -93,7 +84,7 @@ impl<'d> Renderer3d<'d> {
                     ..Default::default()
                 },
                 fragment: StageBindings {
-                    samplers: &[SamplerBinding::new(depth, nearest)],
+                    samplers: &[self.depth_read()?],
                     storage_buffers: &buffers,
                     uniforms: &uniforms,
                     ..Default::default()

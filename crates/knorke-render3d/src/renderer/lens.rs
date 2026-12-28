@@ -7,7 +7,6 @@
 //! [`Focus`]: crate::Focus
 //! [`Film`]: crate::Film
 use super::*;
-use knorke_gpu::{Filter, SamplerBinding, Samplers};
 
 use crate::look::{LensUniform, lens_uniform};
 
@@ -16,7 +15,6 @@ pub(super) struct LensMaps<'d> {
     picture: Texture<'d>,
     /// One pixel: the logarithm of the brightness the eye has got used to.
     meter: Texture<'d>,
-    samplers: Samplers<'d>,
 }
 
 impl LensMaps<'_> {
@@ -53,7 +51,6 @@ impl<'d> Renderer3d<'d> {
             self.lens_maps = Some(LensMaps {
                 picture: texture(w, h)?,
                 meter: texture(1, 1)?,
-                samplers: Samplers::new(self.gpu)?,
             });
         }
         let since = self.metered.map(|t| (frame.time - t) as f32);
@@ -65,7 +62,7 @@ impl<'d> Renderer3d<'d> {
         let film = o.film.map(|f| (f, frame.time));
         let (exposure, focus) = (o.exposure.as_ref(), o.focus.as_ref());
         let uniform = lens_uniform(exposure, focus, near, (w, h), since, film);
-        self.lens = Some((uniform, format));
+        self.lens = Some(uniform);
         self.pipelines
             .get(&mut self.shaders, METER, PICTURE_FORMAT)?;
         self.pipelines.get(&mut self.shaders, LENS, format)?;
@@ -77,47 +74,33 @@ impl<'d> Renderer3d<'d> {
         &self,
         cmd: &mut CommandBuffer<'d>,
         target: TextureRef<'_>,
-        (uniform, format): &(LensUniform, SDL_GPUTextureFormat),
+        uniform: &LensUniform,
     ) -> Result<(), Diagnostic> {
         let maps = self
             .lens_maps
             .as_ref()
             .ok_or_else(|| not_prepared("the lens"))?;
-        let nearest = maps.samplers.sampler(Filter::Nearest);
         let meter = maps.meter.texture_ref();
         let read = [
-            SamplerBinding::new(maps.picture(), nearest),
-            SamplerBinding::new(map_ref(&self.depth, "the depth target")?, nearest),
-            SamplerBinding::new(meter, nearest),
+            self.nearest(maps.picture()),
+            self.depth_read()?,
+            self.nearest(meter),
         ];
-        let load = if self.meter_fresh {
-            Load::Clear([0.0; 4])
-        } else {
-            Load::Load
+        let uniforms: [&[u8]; 1] = [bytemuck::cast_slice(&uniform[..])];
+        let fragment = |samplers| StageBindings {
+            samplers,
+            uniforms: &uniforms,
+            ..Default::default()
         };
-        let passes = [
-            (METER, meter, load, PICTURE_FORMAT, &read[..1]),
-            (LENS, target, Load::DontCare, *format, &read[..]),
-        ];
         // the meter only where the exposure asks
-        for (program, into, load, format, samplers) in &passes[usize::from(uniform[2][3] == 0.0)..]
-        {
-            let pipeline = self
-                .pipelines
-                .pipeline(*program, *format)
-                .ok_or_else(|| not_prepared("a pipeline"))?;
-            let bindings = Bindings {
-                fragment: StageBindings {
-                    samplers,
-                    uniforms: &[bytemuck::cast_slice(&uniform[..])],
-                    ..Default::default()
-                },
-                ..Default::default()
+        if uniform[2][3] != 0.0 {
+            let load = if self.meter_fresh {
+                Load::Clear([0.0; 4])
+            } else {
+                Load::Load
             };
-            let mut pass = cmd.render_pass(&[ColorTarget::new(*into, *load)])?;
-            pass.bind_program(pipeline, &bindings)?;
-            pass.draw(3, 1, 0, 0)?;
+            self.cover(cmd, METER, meter, load, fragment(&read[..1]))?;
         }
-        Ok(())
+        self.cover(cmd, LENS, target, Load::DontCare, fragment(&read))
     }
 }

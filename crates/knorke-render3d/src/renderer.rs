@@ -37,6 +37,7 @@
 use std::hash::{Hash, Hasher};
 
 mod ambient;
+mod cover;
 mod hair;
 mod lens;
 mod mirror;
@@ -61,8 +62,9 @@ use knorke_gpu::sys::gpu::{
 };
 use knorke_gpu::{
     Bindings, Blend, BufferRef, ColorTarget, CommandBuffer, Cull, DepthState, DepthTarget, Gpu,
-    Load, PipelineCache, ProgramDesc, ProgramIndex, RenderPass, SecondTarget, ShaderLibrary,
-    ShaderPacks, StageBindings, Texture, TextureDesc, TextureRef, UploadBuffer,
+    Load, PipelineCache, PipelineRef, ProgramDesc, ProgramIndex, RenderPass, Samplers,
+    SecondTarget, ShaderLibrary, ShaderPacks, StageBindings, Texture, TextureDesc, TextureRef,
+    UploadBuffer,
 };
 use knorke_math::{Srgba8, Vec3, Vec3Ext, bytemuck};
 use knorke_scene3d::backdrop::Layer;
@@ -564,6 +566,25 @@ impl Options3d {
         self.lighting && (self.sea.is_some() || self.sky.is_some())
     }
 
+    /// The same surfaces and light without anything that is laid over them or that changes the
+    /// finished picture.
+    fn bare(self) -> Self {
+        Self {
+            quantize: false,
+            outlines: None,
+            ambient_occlusion: None,
+            mist: None,
+            sea: None,
+            sky: None,
+            exposure: None,
+            focus: None,
+            film: None,
+            reflections: false,
+            inspect: None,
+            ..self
+        }
+    }
+
     /// Whether the picture goes through the lens passes.
     fn lens(&self) -> bool {
         self.exposure.is_some() || self.focus.is_some() || self.film.is_some() || self.reflections
@@ -981,6 +1002,7 @@ pub struct Renderer3d<'d> {
     gpu: Gpu<'d>,
     shaders: ShaderLibrary<'d>,
     pipelines: PipelineCache<'d>,
+    samplers: Samplers<'d>,
     depth: Option<Texture<'d>>,
     pool: TexelPool,
     texels: Buffer<'d>,
@@ -1110,15 +1132,15 @@ pub struct Renderer3d<'d> {
     /// The ambient occlusion uniform of the frame (C10), `None` = off, and its map, from the
     /// first frame with it on.
     ambient: Option<OcclusionUniform>,
-    ambient_maps: Option<ambient::AmbientMaps<'d>>,
+    ambient_map: Option<Texture<'d>>,
     /// The same of the mist.
     mist: Option<MistUniform>,
-    mist_map: Option<mist::MistMap<'d>>,
+    mist_map: Option<Texture<'d>>,
     /// Sea and sky of the frame (`None` = neither).
     sea: Option<sea::SeaDraw>,
     sea_maps: Option<Box<sea::SeaMaps<'d>>>,
-    /// The lens of the frame (`None` = off) with its target's format, and its maps.
-    lens: Option<(LensUniform, SDL_GPUTextureFormat)>,
+    /// The lens of the frame (`None` = off) and its maps.
+    lens: Option<LensUniform>,
     lens_maps: Option<lens::LensMaps<'d>>,
     /// Frame time of the last metered picture; whether the frame starts the meter anew.
     metered: Option<f64>,
@@ -1139,6 +1161,7 @@ impl<'d> Renderer3d<'d> {
             gpu,
             shaders,
             pipelines,
+            samplers: Samplers::new(gpu)?,
             depth: None,
             pool: TexelPool::new(),
             texels: Buffer::new(gpu, "texel pool"),
@@ -1232,7 +1255,7 @@ impl<'d> Renderer3d<'d> {
             palette_pending: false,
             probe: None,
             ambient: None,
-            ambient_maps: None,
+            ambient_map: None,
             mist: None,
             mist_map: None,
             sea: None,
@@ -1260,11 +1283,7 @@ impl<'d> Renderer3d<'d> {
                 .as_ref()
                 .filter(|_| self.shadow_key.is_some()),
             Map::PointShadows => self.cube_map.as_ref().filter(|_| self.cube_size.1 > 0),
-            Map::Occlusion => self
-                .ambient_maps
-                .as_ref()
-                .filter(|_| self.ambient.is_some())
-                .map(|m| m.shut()),
+            Map::Occlusion => self.ambient_map.as_ref().filter(|_| self.ambient.is_some()),
         };
         texture.map(|t| t.texture_ref())
     }
@@ -1308,16 +1327,8 @@ impl<'d> Renderer3d<'d> {
                     background: Srgba8::BLACK,
                     fog: Fog::default(),
                     look: Look::default(),
-                    outlines: None,
-                    ambient_occlusion: None,
-                    mist: None,
-                    sea: None,
-                    sky: None,
-                    exposure: None,
-                    focus: None,
-                    film: None,
-                    reflections: false,
-                    ..frame.options
+                    inspect: frame.options.inspect,
+                    ..frame.options.bare()
                 },
                 palette: None,
                 ..*frame
@@ -2128,20 +2139,13 @@ impl<'d> Renderer3d<'d> {
             return Ok(());
         }
         self.scene_format = PICTURE_FORMAT;
-        let usage = SDL_GPUTextureUsageFlags(
-            SDL_GPU_TEXTUREUSAGE_COLOR_TARGET.0 | SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ.0,
-        );
         let surface = if self.outlines { size } else { (1, 1) };
-        for (t, (w, h), f) in [
+        for (map, size, format) in [
             (&mut self.picture, size, PICTURE_FORMAT),
             (&mut self.surface, surface, SURFACE_FORMAT),
         ] {
-            if t.as_ref()
-                .is_none_or(|t| (t.desc().width, t.desc().height) != (w, h))
-            {
-                *t = None;
-                *t = Some(Texture::new(self.gpu, TextureDesc::new(w, h, f, usage))?);
-            }
+            let read = SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ;
+            cover::fit(map, self.gpu, size, format, read)?;
         }
         let colors = palette.map_or(&[][..], |p| p.colors());
         if self.palette.bytes == 0 || self.palette_colors != colors {
@@ -2900,11 +2904,7 @@ impl<'d> Renderer3d<'d> {
         let materials = self.materials.buffer()?;
         let light: &[u8] = bytemuck::cast_slice(&self.light[..]);
         let look: &[u8] = bytemuck::cast_slice(&self.look[..]);
-        let pipeline = |p: ProgramIndex| {
-            self.pipelines
-                .pipeline(p, self.scene_format)
-                .ok_or_else(|| not_prepared("a pipeline"))
-        };
+        let pipeline = |p: ProgramIndex| self.pipeline(p, self.scene_format);
         // the opaque programs with the outlines' second target
         let opaque = if self.outlines { NORMALS } else { 0 };
         let draw = |pass: &mut RenderPass<'_>, d: &Draw| -> Result<(), Diagnostic> {
@@ -3257,24 +3257,13 @@ impl<'d> Renderer3d<'d> {
             self.record_lens(cmd, finished, lens)?;
         }
         if let (Some(pixel), Some(surface)) = (&self.pixel, surface) {
-            let look = self
-                .pipelines
-                .pipeline(LOOK, format)
-                .ok_or_else(|| not_prepared("a pipeline"))?;
-            let mut pass = cmd.render_pass(&[ColorTarget::new(target, Load::DontCare)])?;
-            pass.bind_program(
-                look,
-                &Bindings {
-                    fragment: StageBindings {
-                        storage_textures: &[finished, surface],
-                        storage_buffers: &[self.palette.buffer()?],
-                        uniforms: &[bytemuck::cast_slice(&pixel[..])],
-                        ..Default::default()
-                    },
-                    ..Default::default()
-                },
-            )?;
-            pass.draw(3, 1, 0, 0)?;
+            let fragment = StageBindings {
+                storage_textures: &[finished, surface],
+                storage_buffers: &[self.palette.buffer()?],
+                uniforms: &[bytemuck::cast_slice(&pixel[..])],
+                ..Default::default()
+            };
+            self.cover(cmd, LOOK, target, Load::DontCare, fragment)?;
         }
         #[cfg(feature = "virtual-geometry")]
         for &mesh in &self.active_streams {
@@ -3347,10 +3336,7 @@ impl<'d> Renderer3d<'d> {
                 store: false,
             },
         )?;
-        let clear = self
-            .pipelines
-            .pipeline(SHADOW_CLEAR, SHADOW_FORMAT)
-            .ok_or_else(|| not_prepared("a pipeline"))?;
+        let clear = self.pipeline(SHADOW_CLEAR, SHADOW_FORMAT)?;
         let res = self.cube_size.0;
         for j in &self.cube_jobs {
             let place = self.cube_rows[j.slot].ok_or_else(|| not_prepared("a cube atlas cell"))?;
@@ -3403,9 +3389,8 @@ impl<'d> Renderer3d<'d> {
         };
         let [per, texture] = cast.params;
         let params = [per, res as f32, 0.0, texture, 0.0, 0.0, 0.0, 0.0];
-        let pipeline = self.pipelines.pipeline(SHADOW_HAIR, SHADOW_FORMAT);
         pass.bind_program(
-            pipeline.ok_or_else(|| not_prepared("a pipeline"))?,
+            self.pipeline(SHADOW_HAIR, SHADOW_FORMAT)?,
             &Bindings {
                 vertex: StageBindings {
                     storage_buffers: &[hair.points(cast.mesh)?],
@@ -3502,10 +3487,7 @@ impl<'d> Renderer3d<'d> {
                         .detail
                         .shadow_texels
                         .ok_or_else(|| not_prepared("shadow detail"))?;
-                    let pipeline = self
-                        .pipelines
-                        .pipeline(SHADOW_MESH, SHADOW_FORMAT)
-                        .ok_or_else(|| not_prepared("shadow mesh"))?;
+                    let pipeline = self.pipeline(SHADOW_MESH, SHADOW_FORMAT)?;
                     for (page, count) in s.shadow_pages(rows, res, limit) {
                         pass.bind_program(
                             pipeline,
@@ -3545,12 +3527,8 @@ impl<'d> Renderer3d<'d> {
             params[3] = f32::from_bits(self.material_table.len() as u32);
         }
         let uniform: &[u8] = bytemuck::cast_slice(&params);
-        let pipeline = self
-            .pipelines
-            .pipeline(program, SHADOW_FORMAT)
-            .ok_or_else(|| not_prepared("a pipeline"))?;
         pass.bind_program(
-            pipeline,
+            self.pipeline(program, SHADOW_FORMAT)?,
             &Bindings {
                 vertex: StageBindings {
                     storage_buffers: storage,

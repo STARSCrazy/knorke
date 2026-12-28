@@ -7,7 +7,6 @@
 //! vertex buffer. For an eye under water `scene3d_sea_under.frag` first lays the water before what
 //! stands in it.
 use super::*;
-use knorke_gpu::{Filter, SamplerBinding, Samplers};
 
 use crate::sea::{SeaUniform, sea_uniform};
 use knorke_math::Vec2;
@@ -27,7 +26,6 @@ pub(super) struct SeaMaps<'d> {
     /// The foam's pattern is drawn.
     foamed: std::cell::Cell<bool>,
     ground: Texture<'d>,
-    samplers: Samplers<'d>,
     swell: Swell,
 }
 
@@ -70,7 +68,6 @@ impl<'d> Renderer3d<'d> {
                 foam: texture(FOAM, FOAM)?,
                 foamed: false.into(),
                 ground: texture(w, h)?,
-                samplers: Samplers::new(self.gpu)?,
                 swell: Swell::new(sea.wind, sea.to),
             }));
         }
@@ -131,69 +128,45 @@ impl<'d> Renderer3d<'d> {
         draw: &SeaDraw,
     ) -> Result<(), Diagnostic> {
         let maps = (self.sea_maps.as_ref()).ok_or_else(|| not_prepared("the sea"))?;
-        let pipeline = |p: ProgramIndex, format| {
-            self.pipelines
-                .pipeline(p, format)
-                .ok_or_else(|| not_prepared("a pipeline"))
-        };
         let depth = map_ref(&self.depth, "the depth target")?;
-        let nearest = maps.samplers.sampler(Filter::Nearest);
-        let linear = maps.samplers.sampler(Filter::Linear);
         let (tiles, foam) = (maps.tiles.texture_ref(), maps.foam.texture_ref());
         let sea: &[u8] = bytemuck::cast_slice(&draw.uniform[..]);
         let light: &[u8] = bytemuck::cast_slice(&self.light[..]);
         let look: &[u8] = bytemuck::cast_slice(&self.look[..]);
-        let mut fill = |program, format, into, load, samplers: &[_], uniforms: &[&[u8]]| {
-            let mut pass = cmd.render_pass(&[ColorTarget::new(into, load)])?;
-            let bindings = Bindings {
-                fragment: StageBindings {
-                    samplers,
-                    uniforms,
-                    ..Default::default()
-                },
+        let mut fill = |program, into, load, samplers: &[_], uniforms: &[&[u8]]| {
+            let fragment = StageBindings {
+                samplers,
+                uniforms,
                 ..Default::default()
             };
-            pass.bind_program(pipeline(program, format)?, &bindings)?;
-            pass.draw(3, 1, 0, 0)
+            self.cover(cmd, program, into, load, fragment)
         };
         if draw.sky {
-            let read = [SamplerBinding::new(depth, nearest)];
-            let uniforms = [sea, light, look];
-            let format = self.scene_format;
-            fill(SKY, format, picture, Load::Load, &read, &uniforms)?;
+            let read = [self.nearest(depth)];
+            fill(SKY, picture, Load::Load, &read, &[sea, light, look])?;
         }
         let Some(waves) = &draw.waves else {
             return Ok(());
         };
+        let anew = Load::DontCare;
         if !maps.foamed.replace(true) {
-            fill(SEA_FOAM, PICTURE_FORMAT, foam, Load::DontCare, &[], &[])?;
+            fill(SEA_FOAM, foam, anew, &[], &[])?;
         }
         let uniforms = [sea, bytemuck::cast_slice(&waves[..])];
-        let anew = Load::DontCare;
-        fill(SEA_WAVES, PICTURE_FORMAT, tiles, anew, &[], &uniforms)?;
+        fill(SEA_WAVES, tiles, anew, &[], &uniforms)?;
         let ground = maps.ground.texture_ref();
-        let read = [
-            SamplerBinding::new(picture, nearest),
-            SamplerBinding::new(depth, nearest),
-        ];
+        let read = [self.nearest(picture), self.nearest(depth)];
         let size = [self.view[5][0], self.view[5][1], self.view[4][3], 0.0];
-        let uniforms: [&[u8]; 1] = [bytemuck::cast_slice(&size)];
-        fill(SEA_GROUND, PICTURE_FORMAT, ground, anew, &read, &uniforms)?;
-
+        fill(
+            SEA_GROUND,
+            ground,
+            anew,
+            &read,
+            &[bytemuck::cast_slice(&size)],
+        )?;
         if draw.under {
-            let read = [
-                SamplerBinding::new(foam, linear),
-                SamplerBinding::new(ground, nearest),
-            ];
-            let format = self.scene_format;
-            fill(
-                SEA_UNDER,
-                format,
-                picture,
-                Load::Load,
-                &read,
-                &[sea, light, look],
-            )?;
+            let read = [self.linear(foam), self.nearest(ground)];
+            fill(SEA_UNDER, picture, Load::Load, &read, &[sea, light, look])?;
         }
 
         let mut pass = cmd.render_pass_with_depth(
@@ -206,22 +179,18 @@ impl<'d> Renderer3d<'d> {
         )?;
         let bindings = Bindings {
             vertex: StageBindings {
-                samplers: &[SamplerBinding::new(tiles, linear)],
+                samplers: &[self.linear(tiles)],
                 uniforms: &[bytemuck::bytes_of(&self.view), sea],
                 ..Default::default()
             },
             fragment: StageBindings {
-                samplers: &[
-                    SamplerBinding::new(tiles, linear),
-                    SamplerBinding::new(foam, linear),
-                    SamplerBinding::new(ground, nearest),
-                ],
+                samplers: &[self.linear(tiles), self.linear(foam), self.nearest(ground)],
                 storage_textures: shadows,
                 uniforms: &[sea, light, look],
                 ..Default::default()
             },
         };
-        pass.bind_program(pipeline(SEA, self.scene_format)?, &bindings)?;
+        pass.bind_program(self.pipeline(SEA, self.scene_format)?, &bindings)?;
         pass.draw(6 * RINGS * SPOKES, 1, 0, 0)
     }
 }

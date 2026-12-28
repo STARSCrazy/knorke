@@ -279,21 +279,11 @@ impl<'d> Renderer3d<'d> {
     ) -> Result<(), Diagnostic> {
         let o = frame.options;
         let options = Options3d {
-            quantize: false,
-            outlines: None,
-            ambient_occlusion: None,
-            mist: None,
-            sea: None,
-            sky: None,
-            exposure: None,
-            focus: None,
-            reflections: false,
-            inspect: None,
             look: Look {
                 grade: None,
                 ..o.look
             },
-            ..o
+            ..o.bare()
         };
         let target = target.texture_ref();
         // what the frames mirror outlasts the pictures
