@@ -54,7 +54,7 @@ pub use grid_chunks::{
 };
 pub use inspect::{Inspect, Map};
 pub use knorke_scene3d::{Sea, Shore, Sky};
-pub use light::{Environment, FrameLight, LightUniform, Places, Probe};
+pub use light::{Environment, FrameLight, LightUniform, Places, Probe, Room};
 pub use look::{
     AmbientOcclusion, Exposure, Film, Flare, FlareUniform, Focus, Fog, LensUniform, LookUniform,
     Mist, MistUniform, MotionUniform, OcclusionUniform, Outlines, PixelUniform, flare_uniform,

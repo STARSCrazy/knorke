@@ -71,3 +71,16 @@ Stand 2026-12-28.
   - Das Bild bleibt, auch wenn das Spiel die Texel der Textur in gleicher Größe ersetzt.
   - Schatten halbdurchsichtiger Netze und der CPU-Renderer kennen nur die Texel der Szene.
   - Mit allen Stufen passen etwa 4 Millionen Texel.
+
+## Mehrere Spiegelbilder
+
+Stand 2026-12-28.
+
+- **Angabe:** `Renderer3d::take_room(cmd, frame, platz, Room { lo, hi, soft })` nimmt die Bilder eines Raums auf, bis zu acht neben der ersten Aufnahme. `take_probe` kommt wie bisher zuerst, gibt die Bildgröße vor und gilt für alles, was in keinem Raum liegt. `clear_rooms` nimmt alle Räume weg.
+- **Verfahren:** Die Tabellen der Räume stehen im selben Puffer hinter der ersten. Im Kasten zählt ein Raum voll, außerhalb über die Breite `soft` immer weniger. An der Grenze zweier Räume zählen also beide halb. Gemessen wird ein Stück vor der Fläche, damit die Rückseite einer Wand nichts vom Raum dahinter bekommt.
+- **Test** (`every_room_has_its_own_pictures`, Vulkan und D3D12, matt, glatt und rau): Der Boden eines Raums ist bitgleich mit dem Bild, das dessen Aufnahme als einzige ergäbe. In der Tür liegt er in der Mitte zwischen beiden, ohne Sprung. Außerhalb, vor dem ersten Raum und nach `clear_rooms` ist das Bild bitgleich mit der ersten Aufnahme allein.
+- **Grenzen:**
+  - Alle Räume haben die Bildgröße der ersten Aufnahme. Eine neue Größe löscht sie.
+  - Mit dem ersten Raum entsteht gleich Platz für alle acht: bei 256 Punkten Kantenlänge rund 25 MB samt Arbeitsbild, bei 512 rund 100 MB.
+  - Wo `take_light` Licht an Orten aufgenommen hat, bleiben matte Flächen dabei.
+  - Kästen sollten aneinanderstoßen. In einer Lücke scheint die erste Aufnahme durch.

@@ -23,8 +23,12 @@ const CONES: usize = HEAD + 2 * MAX_LIGHTS;
 const MIRROR: usize = CONES + 3 * MAX_LIGHTS;
 /// Row of the first of the [`Places`]; what lies between them and how many there are follow.
 const PLACES: usize = MIRROR + 5;
+/// Row of the first [`Room`], three rows each.
+const ROOMS: usize = PLACES + 3;
+/// Most rooms with pictures of their own.
+pub(crate) const MAX_ROOMS: usize = 8;
 /// Rows of [`LightUniform`].
-const ROWS: usize = PLACES + 3;
+const ROWS: usize = ROOMS + 3 * MAX_ROOMS;
 /// Row of the environment's zenith; horizon and ground follow.
 const ENVIRONMENT: usize = 14;
 /// Row of the probe's place; the corners of its room follow.
@@ -48,7 +52,9 @@ const NEAR: usize = 20;
 /// 0 = no cone), (map x axis, offset) and (map y axis, atlas column); then the view of the last
 /// frame's picture in its pixels (eye, 1 = there is one), (right, width), (up, height), forward and
 /// projection; then the places of the probe's light (first, its entry in the table), 1 / (their
-/// distance) and (how many each way, how much they count, 0..1).
+/// distance; how many rooms there are) and (how many each way, how much they count, 0..1); then per
+/// [`Room`] (where its pictures were taken, their first entry in the table), (lower corner, 1 / soft)
+/// and upper corner.
 pub type LightUniform = [[f32; 4]; ROWS];
 
 /// Light from the surroundings in place of the flat ambient light: the sky above, the horizon
@@ -87,6 +93,19 @@ pub struct Probe {
     pub room: Option<(Vec3, Vec3)>,
     /// Factor on the probe's light; not above 0 = no probe.
     pub strength: f32,
+}
+
+/// A box of the scene with pictures of its own (`Renderer3d::take_room`): surfaces in it are lit by
+/// them and mirror them, in place of those of the [`Probe`], which stay for all that is in no room.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Room {
+    /// Lower corner, on the room's walls and floor as in [`Probe::room`].
+    pub lo: Vec3,
+    /// Upper corner.
+    pub hi: Vec3,
+    /// How far beyond the box its pictures still count, less and less: the width of the soft
+    /// change in a doorway to the next room. Thinner than the room is high.
+    pub soft: f32,
 }
 
 /// A grid of places in the world whose light `Renderer3d::take_light` takes one by one: matte
@@ -263,8 +282,26 @@ impl FrameLight {
         let [x, y, z] = places.count.map(f32::from);
         let per = |n: f32, size: f32| if size > 0.0 { (n - 1.0) / size } else { 0.0 };
         self.uniform[PLACES] = [lo.x, lo.y, lo.z, first as f32];
-        self.uniform[PLACES + 1] = [per(x, size.x), per(y, size.y), per(z, size.z), 0.0];
+        self.uniform[PLACES + 1] = [
+            per(x, size.x),
+            per(y, size.y),
+            per(z, size.z),
+            self.uniform[PLACES + 1][3],
+        ];
         self.uniform[PLACES + 2] = [x, y, z, share];
+    }
+
+    /// Adds a room whose pictures were taken at `at` and start at entry `first` of the probe's
+    /// table; at most [`MAX_ROOMS`].
+    pub(crate) fn add_room(&mut self, room: &Room, at: Vec3, first: u32) {
+        let row = ROOMS + 3 * self.uniform[PLACES + 1][3] as usize;
+        let (lo, hi) = (room.lo, room.hi);
+        // a hard edge is one of a tenth of a millimetre
+        let soft = room.soft.max(1e-4);
+        self.uniform[row] = [at.x, at.y, at.z, first as f32];
+        self.uniform[row + 1] = [lo.x, lo.y, lo.z, 1.0 / soft];
+        self.uniform[row + 2] = [hi.x, hi.y, hi.z, 0.0];
+        self.uniform[PLACES + 1][3] += 1.0;
     }
 
     /// Lets the surface programs read the textures' surfaces from entry `first` of the texel

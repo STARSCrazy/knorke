@@ -14,6 +14,7 @@
 #include "storage.hlsli"
 
 #define MAX_LIGHTS 16
+#define MAX_ROOMS 8
 
 // `LightUniform` of knorke-render3d (light.rs).
 cbuffer Light : register(b1, space3)
@@ -49,8 +50,10 @@ cbuffer Light : register(b1, space3)
     float4 MirrorForward; // xyz
     float4 MirrorProj;    // cx, cy, focal, near
     float4 PlaceMin;      // the places the probe's light was taken at (Places of light.rs): the first; w: its entry
-    float4 PlaceStep;     // 1 / distance of two neighbours
+    float4 PlaceStep;     // 1 / distance of two neighbours; w: how many of the Rooms there are
     float4 PlaceCount;    // how many each way; w: how much they count beside the one place
+    float4 Rooms[3 * MAX_ROOMS]; // per room with pictures of its own (Room of light.rs): where they were taken, their
+                                 // first entry in the probe's table; lower corner, 1 / soft width; upper corner
 };
 
 // The sun shadow map (R32F, linear depth along SunDir), read with Load only.
@@ -702,6 +705,9 @@ float3 ProbeColor(uint k)
     return c * c;
 }
 
+// Where the pictures that ProbeLevel reads start in the table: the probe's own, or those of a room.
+static uint ProbeFirst = 0u;
+
 // The probe's picture along d on one level: the four texels around the spot, mixed. A texel beyond an edge of the
 // face is the neighbouring face's, so the pictures join without a seam; beyond a corner there is none (three faces
 // meet there) and the other three share its part.
@@ -712,7 +718,7 @@ float3 ProbeLevel(float3 d, uint level)
     int n = int(whole >> level);
     // the levels before this one hold 6 * (whole^2 + (whole/2)^2 + ...) texels; a level goes face after face, row
     // after row
-    uint first = 8u * (whole * whole - uint(n * n));
+    uint first = ProbeFirst + 8u * (whole * whole - uint(n * n));
     float2 t = ProbeSpot(d, face, float(n)) - 0.5;
     float2 f = floor(t);
     float2 w = t - f;
@@ -771,13 +777,40 @@ float3 ProbeSides(uint first, float3 n)
     return c * ProbeAt.w;
 }
 
+// How much a surface at `pos` facing n takes from room k: all inside, less and less beside it. From a little before the
+// surface, so that the far side of a wall takes nothing.
+float RoomShare(uint k, float3 pos, float3 n)
+{
+    float4 lo = Rooms[3u * k + 1u];
+    float3 p = pos + n / lo.w;
+    float3 beside = max(max(lo.xyz - p, p - Rooms[3u * k + 2u].xyz), 0.0);
+    return saturate(1.0 - length(beside) * lo.w);
+}
+
 // The same at `pos`: mixed from the eight places around it, where the light was taken at places.
 float3 ProbeAround(float3 pos, float3 n)
 {
     float3 one = 0.0;
     if (PlaceCount.w < 1.0) {
         uint whole = uint(ProbeMin.w);
-        one = ProbeSides(8u * whole * whole - 2u, n);
+        uint sides = 8u * whole * whole - 2u;
+        one = ProbeSides(sides, n);
+        uint rooms = uint(PlaceStep.w);
+        if (rooms != 0u) {
+            float3 mix = 0.0;
+            float total = 0.0;
+            float most = 0.0;
+            for (uint j = 0u; j < rooms; j++) {
+                float share = RoomShare(j, pos, n);
+                if (share > 0.0) {
+                    mix += share * ProbeSides(uint(Rooms[3u * j].w) + sides, n);
+                    total += share;
+                    most = max(most, share);
+                }
+            }
+            // the probe's own only as far as no room is near
+            one = (mix + (1.0 - most) * one) / (total + 1.0 - most);
+        }
         if (PlaceCount.w <= 0.0) {
             return one;
         }
@@ -799,14 +832,12 @@ float3 ProbeAround(float3 pos, float3 n)
     return lerp(one, sum, PlaceCount.w);
 }
 
-// Where to look the probe up for a ray from `pos` along unit direction r: towards the point where the ray leaves
-// the probe's box, seen from where the probe was taken. So the mirror image of a wall on the box sits where the
+// Where to look up pictures taken at `at` in the box lo, hi for a ray from `pos` along unit direction r: towards the point where the ray leaves
+// the box, seen from where they were taken. So the mirror image of a wall on the box sits where the
 // wall is, wherever the mirror is. A surface on a wall of the box or beyond it mirrors as the nearest point of the
 // box. Without a box r itself: the scene is far away.
-float3 ProbeDir(float3 pos, float3 r)
+float3 ProbeDir(float3 pos, float3 r, float3 at, float3 lo, float3 hi)
 {
-    float3 lo = ProbeMin.xyz;
-    float3 hi = ProbeMax.xyz;
     if (any(hi <= lo)) {
         return r;
     }
@@ -816,7 +847,32 @@ float3 ProbeDir(float3 pos, float3 r)
         abs(r.x) > 1e-6 ? (wall.x - from.x) / r.x : 3.0e38,
         abs(r.y) > 1e-6 ? (wall.y - from.y) / r.y : 3.0e38,
         abs(r.z) > 1e-6 ? (wall.z - from.z) / r.z : 3.0e38);
-    return from + r * min(t.x, min(t.y, t.z)) - ProbeAt.xyz;
+    return from + r * min(t.x, min(t.y, t.z)) - at;
+}
+
+// What a surface at `pos` with the normal m and roughness `rough` mirrors along r of the probe and the rooms.
+float3 ProbeMirrored(float3 pos, float3 m, float3 r, float rough)
+{
+    float3 mix = 0.0;
+    float total = 0.0;
+    float most = 0.0;
+    uint rooms = uint(PlaceStep.w);
+    for (uint k = 0u; k < rooms; k++) {
+        float share = RoomShare(k, pos, m);
+        if (share > 0.0) {
+            float4 at = Rooms[3u * k];
+            ProbeFirst = uint(at.w);
+            mix += share * ProbeAlong(ProbeDir(pos, r, at.xyz, Rooms[3u * k + 1u].xyz, Rooms[3u * k + 2u].xyz), rough);
+            total += share;
+            most = max(most, share);
+        }
+    }
+    if (most == 1.0) {
+        return mix / total;
+    }
+    ProbeFirst = 0u;
+    float3 one = ProbeAlong(ProbeDir(pos, r, ProbeAt.xyz, ProbeMin.xyz, ProbeMax.xyz), rough);
+    return total == 0.0 ? one : (mix + (1.0 - most) * one) / (total + 1.0 - most);
 }
 
 #ifdef SCENE3D_MIRROR
@@ -900,7 +956,7 @@ float3 MirroredLight(float4 position, float3 pos, float3 m, float3 v, float ndv,
     float3 r = m * (2.0 * ndv) - v;
     float3 around = Ambient.rgb;
     if (ProbeAt.w != 0.0) {
-        around = ProbeAlong(ProbeDir(pos, r), rough);
+        around = ProbeMirrored(pos, m, r, rough);
     } else if (EnvZenith.w != 0.0) {
         // a rough surface gathers light from all around the mirrored view direction
         around = lerp(EnvAlong(r), EnvAround(r), rough);

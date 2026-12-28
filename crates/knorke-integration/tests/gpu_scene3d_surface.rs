@@ -20,7 +20,9 @@ use knorke_render::{
     BLEND_ALPHA, BLEND_NONE, Camera, Cell, DrawItem, DrawList, GridMap, Mesh, MeshDraw, Scene3d,
     SceneGrid, Vec3, Vertex, Wall,
 };
-use knorke_render3d::{Environment, Fog, Frame3d, Glow, Options3d, Outlines, Renderer3d, Surface};
+use knorke_render3d::{
+    Environment, Fog, Frame3d, Glow, Options3d, Outlines, Probe, Renderer3d, Room, Surface,
+};
 use knorke_scene3d::light::Sun;
 
 use common::render3d::{draw_hdr, encode, hdr_target};
@@ -1100,6 +1102,338 @@ fn a_texture_shows_a_picture() {
                 cmd.submit().unwrap();
             }
             save_look("surface_screen", w, h, || {
+                encode(&read_texture(gpu, target.texture_ref()))
+            });
+        }
+    });
+}
+
+/// Six walls around a box, each in four shades of `rgb`.
+fn chamber(scene: &mut Scene3d, [lo, hi]: [[f32; 3]; 2], rgb: [u8; 3]) -> DrawList {
+    let shades: Vec<u8> = [255u16, 140, 200, 90]
+        .iter()
+        .flat_map(|s| {
+            let [r, g, b] = rgb.map(|c| (u16::from(c) * s / 255) as u8);
+            [r, g, b, 255]
+        })
+        .collect();
+    let paint = scene
+        .textures
+        .add(Texture::from_rgba(2, 2, &shades).unwrap());
+    let mut list = DrawList::new();
+    for axis in 0..3 {
+        let (a, b) = ((axis + 1) % 3, (axis + 2) % 3);
+        for end in [lo, hi] {
+            let corner = |i: bool, j: bool| {
+                let mut p = end;
+                p[a] = if i { hi[a] } else { lo[a] };
+                p[b] = if j { hi[b] } else { lo[b] };
+                p
+            };
+            let side = quad([
+                corner(false, false),
+                corner(true, false),
+                corner(true, true),
+                corner(false, true),
+            ]);
+            let side = scene.meshes.insert(side);
+            list.push(DrawItem::Mesh(side, MeshDraw::new(paint, 1.0, false)));
+        }
+    }
+    list
+}
+
+/// The pictures around the eye of `frame`: the probe's, or those of a room.
+fn take<'d>(
+    gpu: Gpu<'d>,
+    r: &mut Renderer3d<'d>,
+    frame: &Frame3d<'_>,
+    room: Option<(usize, Room)>,
+) -> Result<(), knorke_types::Diagnostic> {
+    let mut cmd = knorke_gpu::CommandBuffer::acquire(gpu.device()).unwrap();
+    let taken = match room {
+        None => r.take_probe(&mut cmd, frame, 64),
+        Some((slot, room)) => r.take_room(&mut cmd, frame, slot, room),
+    };
+    cmd.submit_and_wait().unwrap();
+    taken
+}
+
+/// `frame` by `r`, as [`raw`].
+fn picture<'d>(gpu: Gpu<'d>, r: &mut Renderer3d<'d>, frame: &Frame3d<'_>) -> Vec<u8> {
+    let target = hdr_target(gpu, W, H);
+    draw_hdr(gpu, r, frame, &target);
+    read_texture(gpu, target.texture_ref())
+}
+
+/// A floor through two rooms and out: in each it is lit by that room's pictures and mirrors them as if they were the
+/// probe's own, between them it goes over without a step, and elsewhere it keeps the probe's.
+#[test]
+fn every_room_has_its_own_pictures() {
+    on_each_backend(|gpu, packs| {
+        const RED: [[f32; 3]; 2] = [[-4.0, 0.0, -4.0], [0.0, 3.0, 4.0]];
+        const BLUE: [[f32; 3]; 2] = [[0.0, 0.0, -4.0], [4.0, 3.0, 4.0]];
+        const SOFT: f32 = 0.5;
+        let corner = |[x, y, z]: [f32; 3]| Vec3::new(x, y, z);
+        let camera = Camera {
+            position: Vec3::new(0.0, 5.0, 7.0),
+            pitch: -0.75,
+            ..Camera::default()
+        };
+        let view = View::new(&camera, W, H, 0.0);
+        for roughness in [0.0, 0.1, 0.6] {
+            let mut scene = Scene3d::new();
+            scene.lights.ambient = (Srgba8::WHITE, 1.0);
+            let floor = scene.textures.add(texel([255; 4]));
+            let metal = Surface {
+                roughness,
+                metallic: 1.0,
+                ..Surface::default()
+            };
+            if roughness > 0.0 {
+                assert!(scene.textures.set_surface(floor, Some(metal)));
+            }
+            let red = chamber(&mut scene, RED, [255, 20, 20]);
+            let blue = chamber(&mut scene, BLUE, [20, 20, 255]);
+            let far = chamber(&mut scene, [[-30.0; 3], [30.0; 3]], [20, 255, 20]);
+            let mesh = quad([
+                [-8.0, 0.0, -5.0],
+                [8.0, 0.0, -5.0],
+                [8.0, 0.0, 5.0],
+                [-8.0, 0.0, 5.0],
+            ]);
+            let mesh = scene.meshes.insert(mesh);
+            let mut list = DrawList::new();
+            list.push(DrawItem::Mesh(mesh, MeshDraw::new(floor, 1.0, false)));
+            let frame = |list, at: Vec3, room| Frame3d {
+                scene: &scene,
+                list,
+                view: View::new(
+                    &Camera {
+                        position: at,
+                        ..camera
+                    },
+                    W,
+                    H,
+                    0.0,
+                ),
+                time: 0.0,
+                options: Options3d {
+                    probe: Some(Probe {
+                        room,
+                        strength: 1.0,
+                    }),
+                    ..lit()
+                },
+                palette: None,
+            };
+            let (mid_red, mid_blue) = (Vec3::new(-2.0, 1.4, 0.0), Vec3::new(2.0, 1.4, 0.0));
+            let boxed = |[lo, hi]: [[f32; 3]; 2]| Room {
+                lo: corner(lo),
+                hi: corner(hi),
+                soft: SOFT,
+            };
+            let above = |own: Option<[[f32; 3]; 2]>| {
+                let own = own.map(|[lo, hi]| (corner(lo), corner(hi)));
+                frame(&list, camera.position, own)
+            };
+            let from = |list, at| frame(list, at, None);
+            let alone = |list, at, own| {
+                let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+                take(gpu, &mut r, &from(list, at), None).unwrap();
+                picture(gpu, &mut r, &above(own))
+            };
+            let outside = alone(&far, Vec3::new(0.0, 5.0, 0.0), None);
+            let in_red = alone(&red, mid_red, Some(RED));
+            let in_blue = alone(&blue, mid_blue, Some(BLUE));
+
+            let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+            let early = take(gpu, &mut r, &from(&red, mid_red), Some((0, boxed(RED)))).unwrap_err();
+            assert_eq!(early.code, knorke_render3d::RENDER3D_PROBE_SIZE);
+            take(gpu, &mut r, &from(&far, Vec3::new(0.0, 5.0, 0.0)), None).unwrap();
+            assert!(
+                picture(gpu, &mut r, &above(None)) == outside,
+                "no rooms yet"
+            );
+            // the last slot, and one that is taken twice
+            take(gpu, &mut r, &from(&red, mid_red), Some((7, boxed(RED)))).unwrap();
+            take(gpu, &mut r, &from(&red, mid_red), Some((2, boxed(BLUE)))).unwrap();
+            take(gpu, &mut r, &from(&blue, mid_blue), Some((2, boxed(BLUE)))).unwrap();
+            assert!(take(gpu, &mut r, &from(&blue, mid_blue), Some((8, boxed(BLUE)))).is_err());
+            let all = picture(gpu, &mut r, &above(None));
+            // the probe's pictures again: the rooms keep theirs
+            take(gpu, &mut r, &from(&far, Vec3::new(0.0, 5.0, 0.0)), None).unwrap();
+            assert!(
+                picture(gpu, &mut r, &above(None)) == all,
+                "{roughness}: the probe anew"
+            );
+
+            let mut seen = [0; 4];
+            let mut middle = Vec::new();
+            for k in 0..W * H {
+                let (x, y) = (k % W, k / W);
+                let ray = view.ray(x, y);
+                let at = view.eye - ray * (view.eye.y / ray.y);
+                if ray.y >= 0.0 || at.x.abs() > 7.9 || at.z.abs() > 4.9 {
+                    continue;
+                }
+                let pixel = |p: &[u8]| {
+                    let place = [(x as f32 + 0.5) / W as f32, (y as f32 + 0.5) / H as f32];
+                    linear(p, place[0], place[1])
+                };
+                let is = pixel(&all);
+                let deep = at.z.abs() < 3.98;
+                let beside = (at.x.abs() - 4.0).max(at.z.abs() - 4.0);
+                if deep && at.x > -3.98 && at.x < -SOFT - 0.02 {
+                    assert_eq!(is, pixel(&in_red), "{roughness}: red room at {at:?}");
+                    seen[0] += 1;
+                } else if deep && at.x < 3.98 && at.x > SOFT + 0.02 {
+                    assert_eq!(is, pixel(&in_blue), "{roughness}: blue room at {at:?}");
+                    seen[1] += 1;
+                } else if beside > SOFT + 0.02 {
+                    assert_eq!(is, pixel(&outside), "{roughness}: outside at {at:?}");
+                    seen[2] += 1;
+                } else if deep && at.x.abs() < 0.02 {
+                    let (a, b) = (pixel(&in_red), pixel(&in_blue));
+                    let half: [f32; 3] = std::array::from_fn(|c| 0.5 * (a[c] + b[c]));
+                    let off = is.iter().zip(half).any(|(g, w)| (g - w).abs() > 0.05);
+                    assert!(!off, "{roughness}: {is:?} for {half:?} in the doorway");
+                    seen[3] += 1;
+                }
+                if y == H / 2 {
+                    middle.push(is);
+                }
+            }
+            assert!(seen.iter().all(|&n| n > 20), "{seen:?}");
+            if roughness == 0.0 {
+                // no step anywhere along the floor, though its colour changes three times
+                let step = middle
+                    .windows(2)
+                    .map(|w| (0..3).map(|c| (w[0][c] - w[1][c]).abs()));
+                let step = step.flatten().fold(0.0, f32::max);
+                assert!(step < 0.06, "{step}");
+            }
+            r.clear_rooms();
+            assert!(
+                picture(gpu, &mut r, &above(None)) == outside,
+                "{roughness}: without rooms again"
+            );
+        }
+        if packs.format() != Some(knorke_gpu::kpak::ShaderFormat::Spirv) {
+            return;
+        }
+        // two rooms with a doorway, their front walls away, and in each a ball
+        for (name, rooms) in [("surface_rooms_none", false), ("surface_rooms", true)] {
+            save_look(name, 960, 540, || {
+                let mut scene = Scene3d::new();
+                scene.lights.ambient = (Srgba8::WHITE, 0.8);
+                let mut list = DrawList::new();
+                for (room, rgb) in [(RED, [230, 90, 60]), (BLUE, [70, 110, 230])] {
+                    let walls = chamber(&mut scene, room, rgb);
+                    // without floor, front and the wall between
+                    let between = if room == RED { 1 } else { 0 };
+                    let keep = |k: usize| k != between && k != 2 && k != 5;
+                    let walls = walls.items().iter().enumerate();
+                    walls
+                        .filter(|(k, _)| keep(*k))
+                        .for_each(|(_, i)| list.push(*i));
+                }
+                let metal = scene.textures.add(texel([230, 230, 230, 255]));
+                let floor = scene.textures.add(texel([190, 190, 190, 255]));
+                for (id, roughness) in [(metal, 0.05), (floor, 0.25)] {
+                    let surface = Surface {
+                        roughness,
+                        metallic: 1.0,
+                        ..Surface::default()
+                    };
+                    assert!(scene.textures.set_surface(id, Some(surface)));
+                }
+                let plaster = scene.textures.add(texel([200, 200, 190, 255]));
+                let quads = [
+                    (
+                        plaster,
+                        [
+                            [0.0, 3.0, -4.0],
+                            [0.0, 3.0, -1.0],
+                            [0.0, 0.0, -1.0],
+                            [0.0, 0.0, -4.0],
+                        ],
+                    ),
+                    (
+                        plaster,
+                        [
+                            [0.0, 3.0, -1.0],
+                            [0.0, 3.0, 1.0],
+                            [0.0, 2.2, 1.0],
+                            [0.0, 2.2, -1.0],
+                        ],
+                    ),
+                    (
+                        plaster,
+                        [
+                            [0.0, 3.0, 1.0],
+                            [0.0, 3.0, 4.0],
+                            [0.0, 0.0, 4.0],
+                            [0.0, 0.0, 1.0],
+                        ],
+                    ),
+                    (
+                        floor,
+                        [
+                            [-4.0, 0.0, -4.0],
+                            [4.0, 0.0, -4.0],
+                            [4.0, 0.0, 4.0],
+                            [-4.0, 0.0, 4.0],
+                        ],
+                    ),
+                ];
+                for (paint, corners) in quads {
+                    let mesh = scene.meshes.insert(quad(corners));
+                    list.push(DrawItem::Mesh(mesh, MeshDraw::new(paint, 1.0, false)));
+                }
+                let still = list.clone();
+                for x in [-2.0, 2.0] {
+                    let ball = scene.meshes.insert(ball(Vec3::new(x, 0.9, 0.5), 0.8));
+                    list.push(DrawItem::Mesh(ball, MeshDraw::new(metal, 1.0, true)));
+                }
+                let shot = |list, at: Vec3| Frame3d {
+                    scene: &scene,
+                    list,
+                    view: View::new(
+                        &Camera {
+                            position: at,
+                            pitch: -0.25,
+                            ..camera
+                        },
+                        960,
+                        540,
+                        0.0,
+                    ),
+                    time: 0.0,
+                    options: Options3d {
+                        probe: Some(Probe {
+                            room: Some((corner(RED[0]), corner(BLUE[1]))),
+                            strength: 1.0,
+                        }),
+                        ..lit()
+                    },
+                    palette: None,
+                };
+                let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+                take(gpu, &mut r, &shot(&still, Vec3::new(-2.0, 1.4, 0.0)), None).unwrap();
+                for (slot, (x, [lo, hi])) in [(-2.0, RED), (2.0, BLUE)].into_iter().enumerate() {
+                    let room = Room {
+                        lo: corner(lo),
+                        hi: corner(hi),
+                        soft: 0.5,
+                    };
+                    if rooms {
+                        let at = Vec3::new(x, 1.4, 0.0);
+                        take(gpu, &mut r, &shot(&still, at), Some((slot, room))).unwrap();
+                    }
+                }
+                let target = hdr_target(gpu, 960, 540);
+                draw_hdr(gpu, &mut r, &shot(&list, Vec3::new(0.0, 2.2, 7.5)), &target);
                 encode(&read_texture(gpu, target.texture_ref()))
             });
         }

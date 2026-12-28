@@ -124,7 +124,8 @@ pub const RENDER3D_INVALID_TARGET: DiagnosticCode =
 /// `record` without a successful `prepare`, or a resource of the frame is gone.
 pub const RENDER3D_NOT_PREPARED: DiagnosticCode =
     DiagnosticCode::new("knorke.render3d.frame.not_prepared");
-/// `take_probe` got a picture size that is no power of two or too large.
+/// `take_probe` got a picture size that is no power of two or too large, `take_light` more places
+/// or `take_room` another room than there is room for.
 pub const RENDER3D_PROBE_SIZE: DiagnosticCode = DiagnosticCode::new("knorke.render3d.probe.size");
 /// A grid's quad cache is older than its map: `Scene3d::prepare` was not called after a change.
 pub const RENDER3D_STALE_GRID: DiagnosticCode = DiagnosticCode::new("knorke.render3d.grid.stale");
@@ -1499,6 +1500,9 @@ impl<'d> Renderer3d<'d> {
             light.set_probe(&p, at, size);
             if let Some((places, share)) = maps.lit(frame.time) {
                 light.set_places(places, probe::entries(size), share);
+            }
+            for (room, at, first) in maps.rooms() {
+                light.add_room(room, at, first);
             }
         }
         self.prepare_mirror(o, &mut light, w, h)?;
