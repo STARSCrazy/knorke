@@ -147,8 +147,7 @@ impl Default for Sky {
 impl Sky {
     /// Of the sky what lights a scene on its own: neither sun nor clouds. `None` = nothing.
     pub fn bare(self) -> Option<Self> {
-        self.picture.map(|_| ()).or(self.air.map(|_| ()))?;
-        Some(Self {
+        (self.picture.is_some() || self.air.is_some()).then_some(Self {
             clouds: 0.0,
             sun: 0.0,
             thick: None,
