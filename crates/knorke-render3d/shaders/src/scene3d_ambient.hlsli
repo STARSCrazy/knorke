@@ -13,7 +13,7 @@ cbuffer Occlusion : register(b0, space3)
     float4 Proj;  // cx, cy, focal, near (pixels), as ViewUniform
     float4 Reach; // radius (world units), strength, target width and height (pixels)
     float4 Shade; // the fog's colour as the picture shows it (linear, graded); w: 1 = fog on
-    float4 Haze;  // the fog's start, end, the light left at the end; w: pixels per texel of the occlusion map (1 or 2)
+    float4 Haze;  // the fog's start, end, the light left at the end; w: 1 = the occlusion map has half the size
     float4 Spare; // contact shadows: how far they reach (world units, 0 = off); y: how many capsules
                   // z: how thick things are taken to be in the occlusion (world units, 0 = endless); w: 1 = the second draw under fog
     float4 Bounce; // x: strength of the bounced light, 0 = off
@@ -189,7 +189,7 @@ SamplerState ShutPoint : register(SCENE3D_SHUT_POINT, space2);
 float ShutOff(int2 p, float3 face, float4 on[4])
 {
     float shut = 0.0, say = 0.0;
-    if (Haze.w > 1.0) {
+    if (Haze.w != 0.0) {
         int2 t = p >> 1;
         float2 size = ceil(0.5 * Reach.zw);
         for (int h = 0; h < 4; h++) {

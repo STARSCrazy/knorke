@@ -182,8 +182,8 @@ impl Default for Bounce {
 /// the picture shows it (linear, graded; w = 1 fog on); fog start, end and the light left at
 /// the end; how far contact shadows reach, how many capsules, how
 /// thick things are in the occlusion (0 = endless), 1 = the second draw under fog. The row
-/// before ends with the pixels per texel of the occlusion map (1 or 2), the last one is the strength of the
-/// bounced light and three unused.
+/// before ends with 1 = the occlusion map has half the size, the last one is the strength of
+/// the bounced light and three unused.
 pub type OcclusionUniform = [[f32; 4]; 6];
 
 /// The uniform of `occlusion` for a frame with the view uniform `view` (its projection and
@@ -200,7 +200,7 @@ pub fn occlusion_uniform(
     }
     let mut uniform = shade_uniform(view, fog, look);
     uniform[1][..2].copy_from_slice(&[occlusion.radius, occlusion.strength.clamp(0.0, 1.0)]);
-    uniform[3][3] = if occlusion.half_size { 2.0 } else { 1.0 };
+    uniform[3][3] = if occlusion.half_size { 1.0 } else { 0.0 };
     uniform[4][2] = occlusion.thickness;
     Some(uniform)
 }
@@ -238,7 +238,7 @@ fn shade_uniform(view: &[[f32; 4]; 6], fog: &Fog, look: &Look) -> OcclusionUnifo
         view[4],
         [0.0, 0.0, view[5][0], view[5][1]],
         [shade[0], shade[1], shade[2], if fog_on { 1.0 } else { 0.0 }],
-        [fog.start, fog.end, fog.min.clamp(0.0, 1.0), 1.0],
+        [fog.start, fog.end, fog.min.clamp(0.0, 1.0), 0.0],
         [0.0; 4],
         [0.0; 4],
     ]

@@ -8,6 +8,8 @@
 //! Needs a Vulkan device and the packs of `cargo xtask shaders`; skips without them (a failure with
 //! `KNORKE_REQUIRE_GPU=1`). `KNORKE_LOOK=1` writes larger pictures to `target/look`.
 #![cfg(all(feature = "gpu", feature = "pixel"))]
+// shapes and closed forms of a picture test, and the clock of a measurement; no simulation
+#![allow(clippy::disallowed_methods)]
 
 mod common;
 
@@ -959,4 +961,80 @@ fn table() -> Set {
     }
     set.sun(Vec3::new(0.7, -1.0, -0.35), 0.75, true);
     set
+}
+
+/// Milliseconds of a frame with each feature, for a release build:
+/// `cargo test --release -p knorke-integration --features gpu,pixel --test gpu_scene3d_shade -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement"]
+fn cost_of_large_pictures() {
+    const FRAMES: usize = 200;
+    let ao = |half_size, ambient_only, thickness| Options3d {
+        ambient_occlusion: Some(AmbientOcclusion {
+            half_size,
+            ambient_only,
+            thickness,
+            ..AmbientOcclusion::default()
+        }),
+        ..off_look()
+    };
+    let contact = Options3d {
+        contact_shadows: Some(0.3),
+        ..off_look()
+    };
+    let bounce = Options3d {
+        bounce: Some(Bounce::default()),
+        ..off_look()
+    };
+    let cases = [
+        ("nothing", off_look(), false),
+        ("ambient occlusion", ao(false, false, 0.0), false),
+        ("the same at half the size", ao(true, false, 0.0), false),
+        ("with a thickness", ao(false, false, 0.15), false),
+        ("the same at half the size", ao(true, false, 0.15), false),
+        ("on the light around alone", ao(false, true, 0.0), false),
+        ("contact shadows", contact, false),
+        ("ten capsules", off_look(), true),
+        ("bounced light", bounce, false),
+    ];
+    on_each_backend(|gpu, packs| {
+        let mut d = Drawer::new(gpu, packs, table());
+        let all: Vec<Capsule> = (0..10)
+            .map(|k| LIMBS[k % LIMBS.len()])
+            .map(|(a, b, radius)| Capsule {
+                a,
+                b,
+                radius,
+                soft: 0.15,
+            })
+            .collect();
+        for size in [(1920, 1080), (3840, 2160)] {
+            let shot = Shot { size, ..LOOK };
+            let target = hdr_target(gpu, size.0, size.1);
+            for (name, options, capsules) in cases {
+                d.set.scene.capsules.clear();
+                if capsules {
+                    d.set.scene.capsules.extend(&all);
+                }
+                let mut ms: Vec<f64> = (0..FRAMES)
+                    .map(|_| {
+                        let frame = Frame3d {
+                            scene: &d.set.scene,
+                            list: &d.set.list,
+                            view: shot.view(),
+                            time: 0.0,
+                            options,
+                            palette: None,
+                        };
+                        let start = std::time::Instant::now();
+                        draw_hdr(gpu, &mut d.renderer, &frame, &target);
+                        start.elapsed().as_secs_f64() * 1000.0
+                    })
+                    .collect();
+                ms.sort_by(f64::total_cmp);
+                let (least, middle) = (ms[FRAMES / 10], ms[FRAMES / 2]);
+                println!("{size:?} {name}: {least:.2} ms, median {middle:.2} ms");
+            }
+        }
+    });
 }

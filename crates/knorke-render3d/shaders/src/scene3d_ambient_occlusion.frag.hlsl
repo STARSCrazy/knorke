@@ -85,7 +85,7 @@ uint Sectors(float from, float to, float chance)
 float4 main(float4 position : SV_Position) : SV_Target0
 {
     int2 texel = int2(position.xy);
-    int2 p = texel * int(Haze.w);
+    int2 p = Haze.w != 0.0 ? texel * 2 : texel;
     // the pixel with its neighbours to the left and above, and with those to the right and below
     float4 before = DepthsAt(p), after = DepthsAt(p + 1);
     float z = Deep(before.y);
