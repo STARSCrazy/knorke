@@ -13,6 +13,7 @@
 #define SCENE3D_LOOK b2
 #include "scene3d_look.hlsli"
 #include "scene3d_light.hlsli"
+#include "scene3d_relief.hlsli"
 
 cbuffer SurfaceDraw : register(b0, space3)
 {
@@ -49,13 +50,13 @@ OpaqueOut main(SurfaceOut i)
     uint4 base_info = info;
     float foot = Footprint(info, i.uv, i.position, i.near);
 #ifdef SCENE3D_SMOOTH
-    // from the eye to the pixel, and how it and v change to the next one: which way the strands of hair run
-    float3 at = (LightForward.xyz + LightRight.xyz * ((i.position.x - LightProj.x) / LightProj.z)
-                 + LightUp.xyz * ((LightProj.y - i.position.y) / LightProj.z)) * (LightProj.w / i.position.z);
-    float3 ax = ddx_fine(at);
-    float3 ay = ddy_fine(at);
-    float2 ux = ddx_fine(i.uv);
-    float2 uy = ddy_fine(i.uv);
+    // also which way the strands of hair run
+    Grain grain = GrainAt(i.position, i.uv);
+    float3 at = grain.at;
+    float3 ax = grain.ax;
+    float3 ay = grain.ay;
+    float2 ux = grain.ux;
+    float2 uy = grain.uy;
     float2 folds = float2(ddx_fine(i.under.x), ddy_fine(i.under.x));
     Strand = (ay * ux.x - ax * uy.x) * (ux.x * uy.y - uy.x * ux.y < 0.0 ? -1.0 : 1.0);
     Round = i.normal.xyz;
@@ -73,6 +74,11 @@ OpaqueOut main(SurfaceOut i)
             i.uv -= d * (0.32 * i.axis.y * centre);
         }
     }
+#else
+    Grain grain = (Grain)0;
+    if (Counts.w != 0u) {
+        grain = GrainAt(i.position, i.uv);
+    }
 #endif
     info = SurfaceLevel(info, i.uv, i.position, i.near, i.face, repeat, Lod);
     if (i.face.w < 0.0) {
@@ -82,7 +88,8 @@ OpaqueOut main(SurfaceOut i)
     }
     float4 normal = i.normal;
     float3 base;
-    if (TextureSmooth(i.texture & 0x7fffffffu)) {
+    bool mixed = TextureSmooth(i.texture & 0x7fffffffu);
+    if (mixed) {
         float4 c = SmoothSample(base_info, i.uv, repeat, Lod.x != 0.0 ? foot + Lod.y : 0.0);
         // soft: of each 2 x 2 pixels as many as the texel covers, without the haze around the strands
         static const float kCut[4] = { 0.35, 0.55, 0.65, 0.45 };
@@ -98,33 +105,26 @@ OpaqueOut main(SurfaceOut i)
             discard;
         }
         base = c.rgb;
-#ifdef SCENE3D_SMOOTH
-        uint relief = ReliefOf(i.texture & 0x7fffffffu);
-        if (relief != 0u) {
-            uint4 map = TextureInfo(relief & 0xffffu);
-            float often = float(relief >> 16);
-            float l = foot + log2(often * float(map.y) / float(whole)) + Lod.y;
-            float3 n = SmoothBytes(map, i.uv * often, true, Lod.x != 0.0 ? l : 0.0).rgb * 2.0 - 1.0;
-            // along u and against v in the world, square to the normal; seen from behind the relief is pressed in
-            float turn = ux.x * uy.y - uy.x * ux.y < 0.0 ? -1.0 : 1.0;
-            float3 along = (ax * uy.y - ay * ux.y) * turn;
-            float side = back ? -1.0 : 1.0;
-            float3 t = Normalized(along - normal.xyz * Dot3(along, normal.xyz)) * side;
-            float3 b = Normalized(Strand - normal.xyz * Dot3(Strand, normal.xyz)) * -side;
-            normal.xyz = Normalized(t * n.x + b * n.y + normal.xyz * n.z);
-            Shine = normal.xyz;
-            if (Finish == kSkin) {
-                // light spreads inside the skin and washes the pores out; only the gloss shows them all
-                normal.xyz = Normalized(lerp(normal.xyz, Round, 0.5));
-            }
-        }
-#endif
     } else {
         uint texel = Sample(info, i.uv, repeat);
         if ((texel >> 24) < 128u) {
             discard;
         }
         base = Decoded(texel);
+    }
+    uint relief = normal.w != 0.0 ? 0u : ReliefOf(i.texture & 0x7fffffffu);
+    if (relief != 0u) {
+        float3 n = ReliefAt(relief, i.uv, foot, whole, mixed, repeat, i.position.xy, Lod);
+#ifdef SCENE3D_SMOOTH
+        normal.xyz = Leaned(normal.xyz, n, grain, back ? -1.0 : 1.0);
+        Shine = normal.xyz;
+        if (Finish == kSkin) {
+            // light spreads inside the skin and washes the pores out; only the gloss shows them all
+            normal.xyz = Normalized(lerp(normal.xyz, Round, 0.5));
+        }
+#else
+        normal.xyz = LeanedFace(normal.xyz, n, grain);
+#endif
     }
 #ifdef SCENE3D_SMOOTH
     if (Finish == kSkin) {

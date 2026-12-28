@@ -426,6 +426,19 @@ float2 SurfaceOf(uint id)
     return asfloat(STORAGE_LOAD(TexInfo, Infos, Counts.w + id).info.xy);
 }
 
+// The normal map of texture `id` (pool.rs): its id, how often it repeats in the upper half; 0 = none.
+uint ReliefOf(uint id)
+{
+    return Counts.w == 0u ? 0u : STORAGE_LOAD(TexInfo, Infos, Counts.w + id).info.w;
+}
+
+#ifndef SCENE3D_SMOOTH
+// Whether a normal map leans the normal of a flat face, and that face's own, towards the eye; the program sets both
+// before SurfaceColor. Shadows fall on the face: its relief is not in the maps.
+static bool Leans = false;
+static float3 Facet = float3(0.0, 1.0, 0.0);
+#endif
+
 #ifdef SCENE3D_SMOOTH
 // `Finish` of knorke-scene3d. The program sets both before SurfaceColor; Strand is the direction in the world in
 // which the texture's v grows (any length).
@@ -449,12 +462,6 @@ static float3 Strand = float3(0.0, 1.0, 0.0);
 uint FinishOf(uint id)
 {
     return Counts.w == 0u ? 0u : STORAGE_LOAD(TexInfo, Infos, Counts.w + id).info.z;
-}
-
-// The normal map of texture `id` (pool.rs): its id, how often it repeats in the upper half; 0 = none.
-uint ReliefOf(uint id)
-{
-    return Counts.w == 0u ? 0u : STORAGE_LOAD(TexInfo, Infos, Counts.w + id).info.w;
 }
 
 // An eyeball: its texture shows the iris in the middle, kIris of its width in radius.
@@ -974,7 +981,13 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
 #else
         float ndl = max(-Dot3(n, SunDir.xyz), 0.0);
         if (ndl > 0.0) {
-            float shadow = SunShadow(position, pos, n, ndl);
+            float shadow;
+            if (Leans) {
+                float facing = -Dot3(Facet, SunDir.xyz);
+                shadow = SunShadow(position, pos, Facet, facing) * saturate(8.0 * facing);
+            } else {
+                shadow = SunShadow(position, pos, n, ndl);
+            }
             precise float3 e = SunColor.rgb * ndl * shadow;
             l += e;
             if (rough > 0.0) {
@@ -1008,7 +1021,13 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
         if (ndl <= 0.0) {
             continue;
         }
-        float shadow = PointShadow(k, position, pos, n, normal, axis, p.xyz, d, ndl);
+        float shadow;
+        if (Leans) {
+            float facing = Dot3(Facet, to) / d;
+            shadow = PointShadow(k, position, pos, Facet, normal, axis, p.xyz, d, facing) * saturate(8.0 * facing);
+        } else {
+            shadow = PointShadow(k, position, pos, n, normal, axis, p.xyz, d, ndl);
+        }
         precise float3 e = Points[2u * k + 1u].rgb * ndl * fall * shadow;
         l += e;
         if (rough > 0.0) {

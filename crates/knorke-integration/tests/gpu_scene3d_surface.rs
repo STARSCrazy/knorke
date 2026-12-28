@@ -1,0 +1,346 @@
+//! What a texture brings beside its colour to the surfaces of the GPU 3D renderer (docs/3d/unreal/surface.md): the CPU
+//! renderer has nothing of it, so the tests check what each must do and where it must do nothing.
+//!
+//! With `KNORKE_LOOK` set each feature writes a picture to look at into `target/look`.
+//!
+//! Needs a Vulkan device and the packs of `cargo xtask shaders`; skips without them (a failure with
+//! `KNORKE_REQUIRE_GPU=1`).
+#![cfg(all(feature = "gpu", feature = "pixel"))]
+
+mod common;
+
+use knorke_gpu::test_support::on_each_backend;
+use knorke_gpu::{Gpu, ShaderPacks};
+use knorke_lighting::PointLight;
+use knorke_math::{Srgba8, Vec3Ext};
+use knorke_render::camera::View;
+use knorke_render::grid::{NORTH, WEST};
+use knorke_render::texture::Texture;
+use knorke_render::{
+    BLEND_ALPHA, Camera, Cell, DrawItem, DrawList, GridMap, Mesh, MeshDraw, Scene3d, SceneGrid,
+    Vec3, Vertex, Wall,
+};
+use knorke_render3d::{Frame3d, Options3d, Renderer3d};
+use knorke_scene3d::light::Sun;
+
+use common::render3d::{draw, hdr_target};
+
+const W: usize = 320;
+const H: usize = 200;
+
+/// What the surface under test belongs to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind {
+    Flat,
+    Round,
+    Glass,
+    Grid,
+}
+const KINDS: [Kind; 4] = [Kind::Flat, Kind::Round, Kind::Glass, Kind::Grid];
+
+fn texel(rgba: [u8; 4]) -> Texture {
+    Texture::from_rgba(1, 1, &rgba).unwrap()
+}
+
+/// A quad with its texture once across it, clockwise from its top left corner.
+fn quad(corners: [[f32; 3]; 4]) -> Mesh {
+    let uv = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
+    let mut k = 0;
+    let [a, b, c, d] = corners.map(|[x, y, z]| {
+        let (u, v) = uv[k];
+        k += 1;
+        Vertex { x, y, z, u, v }
+    });
+    Mesh::new(&[a, b, c, a, c, d])
+}
+
+/// A wall four units wide and three high at z = 0, x from 0, that shows `texture` to the south.
+fn wall(scene: &mut Scene3d, list: &mut DrawList, kind: Kind, texture: i32) {
+    if kind == Kind::Grid {
+        let mut map = GridMap::new(4, 6, 1.0);
+        for x in 0..4 {
+            let cell = map.cell_mut(x, 0).unwrap();
+            (cell.floor_height, cell.ceiling_height) = (0.0, 3.0);
+            cell.walls[NORTH].texture = texture;
+        }
+        list.push(DrawItem::Grid(scene.grids.insert(SceneGrid::new(map))));
+        scene.prepare();
+        return;
+    }
+    let mut mesh = quad([
+        [0.0, 3.0, 0.0],
+        [4.0, 3.0, 0.0],
+        [4.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0],
+    ]);
+    if kind == Kind::Round {
+        mesh = mesh.with_vertex_normals(vec![Vec3::new(0.0, 0.0, 1.0); 6]);
+    }
+    let mut draw = MeshDraw::new(texture, 1.0, false);
+    if kind == Kind::Glass {
+        (draw.blend, draw.cast) = (BLEND_ALPHA, false);
+    }
+    list.push(DrawItem::Mesh(scene.meshes.insert(mesh), draw));
+}
+
+fn lamp(pos: [f32; 3], strength: f32, radius: f32) -> PointLight {
+    PointLight {
+        pos: Vec3::new(pos[0], pos[1], pos[2]),
+        color: Srgba8::WHITE,
+        strength,
+        radius,
+        flicker: 0.0,
+        seed: 0,
+        shadows: false,
+        cone: None,
+    }
+}
+
+fn lit() -> Options3d {
+    Options3d {
+        lighting: true,
+        texture_lod: true,
+        ..Options3d::default()
+    }
+}
+
+/// Light from the upper right.
+fn under_lamp_and_sun(scene: &mut Scene3d) {
+    scene.lights.ambient = (Srgba8::WHITE, 0.05);
+    scene.lights.create(lamp([6.0, 5.5, 3.0], 1.5, 20.0));
+    scene.lights.sun = Some(Sun {
+        dir: Vec3::new(-1.0, -1.0, -1.0),
+        color: Srgba8::WHITE,
+        strength: 0.2,
+        shadows: true,
+    });
+}
+
+/// Straight at the middle of the wall from three units away.
+fn before_the_wall() -> Camera {
+    Camera {
+        position: Vec3::new(2.0, 1.5, 3.0),
+        ..Camera::default()
+    }
+}
+
+/// One picture by a renderer of its own, which knows the textures of one scene.
+fn shot(
+    gpu: Gpu<'_>,
+    packs: &ShaderPacks,
+    scene: &Scene3d,
+    list: &DrawList,
+    camera: &Camera,
+    options: Options3d,
+    (w, h): (usize, usize),
+) -> Vec<u8> {
+    let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+    let frame = Frame3d {
+        scene,
+        list,
+        view: View::new(camera, w, h, 0.0),
+        time: 0.0,
+        options,
+        palette: None,
+    };
+    draw(gpu, &mut r, &frame, &hdr_target(gpu, w, h))
+}
+
+/// The green of the pixel `x`, `y` of the picture's width and height (0..1).
+fn green(picture: &[u8], x: f32, y: f32) -> i32 {
+    let (x, y) = ((x * W as f32) as usize, (y * H as f32) as usize);
+    i32::from(picture[4 * (y * W + x) + 1])
+}
+
+/// Draws a scene for `target/look/<name>.png` on Vulkan, if `KNORKE_LOOK` is set.
+fn look(
+    gpu: Gpu<'_>,
+    packs: &ShaderPacks,
+    name: &str,
+    camera: &Camera,
+    options: Options3d,
+    fill: impl FnOnce(&mut Scene3d, &mut DrawList),
+) {
+    if std::env::var_os("KNORKE_LOOK").is_none()
+        || packs.format() != Some(knorke_gpu::kpak::ShaderFormat::Spirv)
+    {
+        return;
+    }
+    let size = (960, 540);
+    let (mut scene, mut list) = (Scene3d::new(), DrawList::new());
+    fill(&mut scene, &mut list);
+    let picture = shot(gpu, packs, &scene, &list, camera, options, size);
+    let dir = knorke_gpu::test_support::workspace_root().join("target/look");
+    std::fs::create_dir_all(&dir).unwrap();
+    common::save_png(
+        &dir.join(format!("{name}.png")),
+        size.0,
+        size.1,
+        &picture,
+        1,
+    );
+}
+
+/// Bricks, `n` texels a side: their colour, and their normal map with the height in alpha.
+fn bricks(n: usize) -> [Texture; 2] {
+    let height = |x: i64, y: i64| {
+        let at = |k: i64| (k.rem_euclid(n as i64) as f32 + 0.5) / n as f32;
+        let row = (at(y) * 4.0).floor();
+        let u = (at(x) * 2.0 + 0.5 * (row % 2.0)).fract();
+        let v = (at(y) * 4.0).fract();
+        // to the nearest joint, in brick heights
+        let edge = (2.0 * u.min(1.0 - u)).min(v.min(1.0 - v));
+        ((edge - 0.06) / 0.1).clamp(0.0, 1.0)
+    };
+    let (mut color, mut relief) = (Vec::new(), Vec::new());
+    for k in 0..(n * n) as i64 {
+        let (x, y) = (k % n as i64, k / n as i64);
+        let h = height(x, y);
+        let rough = 0.8 + 0.2 * knorke_types::unit_f32(knorke_types::splitmix64(k as u64));
+        for (joint, brick) in [(120.0, 165.0), (115.0, 80.0), (105.0, 60.0)] {
+            color.push((rough * (joint + (brick - joint) * h)) as u8);
+        }
+        color.push(255);
+        let slope = n as f32 / 32.0 * 0.5;
+        let lean = Vec3::new(
+            slope * (height(x - 1, y) - height(x + 1, y)),
+            slope * (height(x, y + 1) - height(x, y - 1)),
+            1.0,
+        )
+        .normalized();
+        relief.extend([lean.x, lean.y, lean.z].map(|c| (127.5 * c + 128.0) as u8));
+        relief.push((255.0 * h) as u8);
+    }
+    [color, relief].map(|t| Texture::from_rgba(n, n, &t).unwrap())
+}
+
+/// A room of brick by lamp light: a grid in pixel art on the left, a smooth board before it on the right.
+fn brick_room(scene: &mut Scene3d, list: &mut DrawList, depth: f32) {
+    let mut ids = Vec::new();
+    for smooth in [false, true] {
+        let [color, relief] = bricks(if smooth { 256 } else { 32 });
+        let of = |t: Texture| if smooth { t.smoothed() } else { t };
+        let color = scene.textures.add(of(color));
+        let relief = scene.textures.add(of(relief));
+        assert!(scene.textures.set_relief(color, Some((relief, 1))));
+        ids.push(color);
+    }
+    let _ = depth;
+    let mut map = GridMap::new(7, 6, 1.0);
+    for (x, z) in (0..42).map(|k| (k % 7, k / 7)) {
+        let wall = |there: bool| Wall {
+            texture: if there { ids[0] } else { -1 },
+            ..Wall::default()
+        };
+        let mut walls = [Wall::default(); 4];
+        walls[NORTH] = wall(z == 0);
+        walls[WEST] = wall(x == 0);
+        *map.cell_mut(x, z).unwrap() = Cell {
+            floor_height: 0.0,
+            ceiling_height: 3.0,
+            floor_texture: ids[0],
+            walls,
+            ..Cell::default()
+        };
+    }
+    list.push(DrawItem::Grid(scene.grids.insert(SceneGrid::new(map))));
+    scene.prepare();
+    let board = quad([
+        [4.2, 2.2, 1.0],
+        [6.6, 2.2, 2.4],
+        [6.6, 0.0, 2.4],
+        [4.2, 0.0, 1.0],
+    ]);
+    let board = scene.meshes.insert(board);
+    list.push(DrawItem::Mesh(board, MeshDraw::new(ids[1], 1.0, false)));
+    scene.lights.ambient = (Srgba8::WHITE, 0.12);
+    scene.lights.create(PointLight {
+        color: Srgba8::from_rgb_u32(0xffe0b0),
+        shadows: true,
+        ..lamp([2.6, 1.6, 2.2], 1.3, 9.0)
+    });
+    scene.lights.sun = Some(Sun {
+        dir: Vec3::new(0.7, -0.8, -0.45),
+        color: Srgba8::from_rgb_u32(0xc0d0ff),
+        strength: 0.35,
+        shadows: true,
+    });
+}
+
+fn into_the_room() -> Camera {
+    Camera {
+        position: Vec3::new(3.6, 1.5, 5.4),
+        pitch: -0.2,
+        ..Camera::default()
+    }
+}
+
+/// Lit from the upper right, a normal map that leans right or up makes a surface brighter, whatever it belongs to and
+/// however its texture is read; the others in its scene keep their picture.
+#[test]
+fn a_normal_map_leans_every_surface() {
+    on_each_backend(|gpu, packs| {
+        for (kind, smooth) in KINDS.iter().flat_map(|&k| [(k, false), (k, true)]) {
+            let of = |t: Texture| if smooth { t.smoothed() } else { t };
+            // the map's left and right texel, or another texture has it
+            let wall_with = |leans: [[u8; 2]; 2], own: bool| {
+                let (mut scene, mut list) = (Scene3d::new(), DrawList::new());
+                let gray = scene.textures.add(of(texel([128, 128, 128, 255])));
+                let other = scene.textures.add(texel([128, 128, 128, 255]));
+                let texels = leans.map(|[r, g]| [r, g, 230, 255]);
+                let map = Texture::from_rgba(2, 1, texels.as_flattened()).unwrap();
+                let map = scene.textures.add(of(map));
+                let to = if own { gray } else { other };
+                assert!(scene.textures.set_relief(to, Some((map, 1))));
+                wall(&mut scene, &mut list, kind, gray);
+                under_lamp_and_sun(&mut scene);
+                shot(gpu, packs, &scene, &list, &before_the_wall(), lit(), (W, H))
+            };
+            let level = [128, 128];
+            let flat = wall_with([level; 2], true);
+            // the wall of a grid shows the texture once a unit, the mesh once in all
+            let [left, right] = if kind == Kind::Grid {
+                [0.56, 0.63]
+            } else {
+                [0.4, 0.6]
+            };
+            let at = |p: &[u8], x: f32| green(p, x, 0.45);
+            assert!(at(&flat, left) > 30, "{kind:?}: the lamp reaches the wall");
+            let sides = wall_with([[200, 128], [56, 128]], true);
+            let ups = wall_with([[128, 200], [128, 56]], true);
+            for (name, p) in [("right", &sides), ("up", &ups)] {
+                let [more, less] = [left, right].map(|x| at(p, x) - at(&flat, x));
+                assert!(
+                    more > 4 && less < -4,
+                    "{kind:?}, smooth {smooth}: leaned {name} {more}, or not {less}"
+                );
+            }
+            // one texel of the map is as good as another within, and the next begins at once
+            if !smooth && kind != Kind::Grid {
+                let [a, b] = [0.49, 0.51].map(|x| at(&sides, x) - at(&flat, x));
+                assert!(a > 4 && b < -4, "{kind:?}: a hard step, {a} {b}");
+            }
+            let plain = {
+                let (mut scene, mut list) = (Scene3d::new(), DrawList::new());
+                let gray = scene.textures.add(of(texel([128, 128, 128, 255])));
+                wall(&mut scene, &mut list, kind, gray);
+                under_lamp_and_sun(&mut scene);
+                shot(gpu, packs, &scene, &list, &before_the_wall(), lit(), (W, H))
+            };
+            let none = wall_with([[200, 200]; 2], false);
+            assert!(none == plain, "{kind:?}: without a map bit for bit");
+        }
+        look(
+            gpu,
+            packs,
+            "surface_relief",
+            &into_the_room(),
+            Options3d {
+                shadow_half: 8.0,
+                shadow_soft: 0.05,
+                ..lit()
+            },
+            |scene, list| brick_room(scene, list, 0.0),
+        );
+    });
+}

@@ -10,6 +10,7 @@
 #define SCENE3D_LOOK b2
 #include "scene3d_look.hlsli"
 #include "scene3d_light.hlsli"
+#include "scene3d_relief.hlsli"
 
 cbuffer BlendDraw : register(b0, space3)
 {
@@ -21,6 +22,12 @@ float4 main(SurfaceOut i) : SV_Target0
 {
     bool repeat = (i.texture & 0x80000000u) != 0u;
     uint4 info = TextureInfo(i.texture & 0x7fffffffu);
+    uint whole = info.y;
+    float foot = Footprint(info, i.uv, i.position, i.near);
+    Grain grain = (Grain)0;
+    if (Counts.w != 0u) {
+        grain = GrainAt(i.position, i.uv);
+    }
     info = SurfaceLevel(info, i.uv, i.position, i.near, i.face, repeat, Lod);
     uint texel = Sample(info, i.uv, repeat);
     float a = StepAlpha(Blend.x, texel >> 24);
@@ -30,6 +37,11 @@ float4 main(SurfaceOut i) : SV_Target0
     if (Blend.y != 0.0) {
         precise float fade = a * FogFactor(ViewDepth(i.position));
         return float4(Grade(Decoded(texel) * fade), 1.0);
+    }
+    uint relief = i.normal.w != 0.0 ? 0u : ReliefOf(i.texture & 0x7fffffffu);
+    if (relief != 0u) {
+        // these programs read every texture texel by texel
+        i.normal.xyz = LeanedFace(i.normal.xyz, ReliefAt(relief, i.uv, foot, whole, false, repeat, i.position.xy, Lod), grain);
     }
     return float4(Grade(SurfaceColor(Decoded(texel), i.position, i.normal, i.axis, i.light, i.texture & 0x7fffffffu)), a);
 }

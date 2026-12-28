@@ -220,9 +220,10 @@ impl Textures {
     }
 
     /// Gives texture `id` a normal map (`None` = none): texture `map`, tangent space, red along
-    /// u and green against v as in glTF, repeated so often within the coordinates of `id`. Like
-    /// [`Finish`] only meshes with a normal per vertex show it, if `id` is
-    /// [smooth](Texture::smooth). False for an unknown id or 0 repeats.
+    /// u and green against v as in glTF, repeated so often within the coordinates of `id`. Meshes
+    /// and grids show it, sprites that turn to the eye do not. It is read as `id` is: mixed between
+    /// its texels if that is [smooth](Texture::smooth), else texel by texel. The GPU renderer's
+    /// alone. False for an unknown id or 0 repeats.
     pub fn set_relief(&mut self, id: i32, relief: Option<(i32, u16)>) -> bool {
         let known = |id: i32| id >= 0 && (id as usize) < self.list.len();
         if !known(id) || relief.is_some_and(|(map, repeat)| !known(map) || repeat == 0) {
