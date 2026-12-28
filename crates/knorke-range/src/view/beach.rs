@@ -2,7 +2,7 @@
 
 use knorke_figure::trace::Floor;
 use knorke_math::{Quat, Srgba8, Vec2, Vec3, Vec3Ext};
-use knorke_render3d::{AmbientOcclusion, Environment, Exposure, Options3d, Sky};
+use knorke_render3d::{Air, AmbientOcclusion, Clouds, Environment, Exposure, Options3d, Sky};
 use knorke_scene3d::particles::hash01;
 use knorke_scene3d::sea::{Moment, Swell};
 use knorke_scene3d::{DrawItem, DrawList, Mesh, MeshDraw, Scene3d, Sun, Texture};
@@ -465,13 +465,21 @@ impl Beach {
             ..super::View::EXPOSURE
         });
         options.sea = Some(SEA);
-        options.sky = Some(Sky::default());
+        options.sky = Some(Sky {
+            air: Some(Air::default()),
+            thick: Some(Clouds {
+                cover: 0.35,
+                ..Clouds::default()
+            }),
+            ..Sky::default()
+        });
         scene.lights.sun = Some(Sun {
             // over the sea to the right: its glitter lies on the water
             dir: Vec3::new(-0.52, -0.62, 0.58),
             color: Srgba8::from_rgb_u32(0xff_f0_d6),
             strength: 1.2,
             shadows: true,
+            ..Default::default()
         });
         scene.lights.ambient = (Srgba8::WHITE, 0.4);
     }

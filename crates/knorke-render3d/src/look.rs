@@ -7,8 +7,10 @@
 //! CPU has none.
 
 use knorke_math::{LUMA_709, Srgba8, Vec3, Vec3Ext};
+use knorke_scene3d::light::color_scaled;
 use knorke_scene3d::look::Look;
 use knorke_scene3d::palette::Palette;
+use knorke_scene3d::scene::{FogBank, MAX_FOGS};
 
 use crate::view::ViewUniform;
 
@@ -118,10 +120,9 @@ impl Default for Outlines {
 /// `radius`, and loses the share of the light a matte face would take from behind them: a
 /// floor right at a high wall keeps half its light.
 ///
-/// Only the GPU renderer knows it. The shade lies over the finished opaque picture, over the
-/// light of sun and lamps too; fog covers it as it covers the surface, and transparent draws
-/// come after it. What the picture does not show casts none: the far side of a thing, and
-/// what lies beyond the picture's edge.
+/// Only the GPU renderer knows it. The shade lies over the finished opaque picture; fog covers
+/// it as it covers the surface, and transparent draws come after it. What the picture does not
+/// show casts none: the far side of a thing, and what lies beyond the picture's edge.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AmbientOcclusion {
     /// How far a surface looks for what stands in its light, in world units. What stands
@@ -130,24 +131,63 @@ pub struct AmbientOcclusion {
     pub radius: f32,
     /// Share of the shade that is laid on (clamped to 1); not above 0 = off.
     pub strength: f32,
+    /// With `Options3d::lighting`: it takes only the light from all around, so sun and lamps
+    /// light a corner as fully as an open floor. `false` = it lies over all light.
+    pub ambient_only: bool,
+    /// How thick things are taken to be, in world units: a pole or a leg then shades only the
+    /// part of the light it really stands in, without a dark halo on the wall behind it. Take
+    /// about the thickness of a limb; thinner than that and walls count as boards, so corners
+    /// get lighter. 0 = endless, whatever the picture shows reaches back without end.
+    pub thickness: f32,
+    /// Works out the shade at half the width and height, for large pictures: cheaper, and a
+    /// little softer at edges.
+    pub half_size: bool,
 }
 
 impl Default for AmbientOcclusion {
-    /// Two units around, the full shade.
+    /// Two units around, the full shade, over all light.
     fn default() -> Self {
         Self {
             radius: 2.0,
+            strength: 1.0,
+            ambient_only: false,
+            thickness: 0.0,
+            half_size: false,
+        }
+    }
+}
+
+/// Light that surfaces send on to others near them, as far as the picture shows both: a red wall
+/// in the sun tints the floor before it, cloth that glows lights the hands. It comes from the
+/// opaque picture, once and not on and on, and lies over the light around. A few frames smooth it,
+/// so a change of light takes about ten to arrive. A surface without any light stays black.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bounce {
+    /// Light from farther away than this does not count (world units); it fades out over the last
+    /// third. Not above 0 = off.
+    pub reach: f32,
+    /// How much of that light arrives, 1 = as much as in a matte world; not above 0 = off.
+    pub strength: f32,
+}
+
+impl Default for Bounce {
+    /// Two units around, as in a matte world.
+    fn default() -> Self {
+        Self {
+            reach: 2.0,
             strength: 1.0,
         }
     }
 }
 
-/// Fragment uniform of the ambient occlusion programs (`scene3d_ambient_occlusion.frag`,
-/// `scene3d_ambient_shade.frag`), `float4` rows: projection (cx, cy, focal, near, as
+/// Fragment uniform of the programs that shade the opaque picture by its own depth
+/// (`scene3d_ambient.hlsli`), `float4` rows: projection (cx, cy, focal, near, as
 /// `ViewUniform`); radius, strength, target width and height in pixels; the fog's colour as
 /// the picture shows it (linear, graded; w = 1 fog on); fog start, end and the light left at
-/// the end.
-pub type OcclusionUniform = [[f32; 4]; 4];
+/// the end, 1 = the occlusion map has half the size; how far contact shadows reach, how many
+/// capsules, how thick things are in the occlusion (0 = endless), 1 = the second draw under fog;
+/// the strength of the bounced light and three unused.
+pub type OcclusionUniform = [[f32; 4]; 6];
 
 /// The uniform of `occlusion` for a frame with the view uniform `view` (its projection and
 /// target size), `None` while it is off. `fog` and `look` are the frame's: under fog the shade
@@ -161,22 +201,50 @@ pub fn occlusion_uniform(
     if !(occlusion.radius > 0.0 && occlusion.strength > 0.0) {
         return None;
     }
+    let mut uniform = shade_uniform(view, fog, look);
+    uniform[1][..2].copy_from_slice(&[occlusion.radius, occlusion.strength.clamp(0.0, 1.0)]);
+    uniform[3][3] = if occlusion.half_size { 1.0 } else { 0.0 };
+    uniform[4][2] = occlusion.thickness;
+    Some(uniform)
+}
+
+/// The same for the passes that light the picture once more: contact shadows that reach `contact`
+/// world units, the ambient occlusion that is on the light around alone, so many `capsules` and
+/// bounced light; `None` while there is none of them.
+pub(crate) fn relight_uniform(
+    contact: Option<f32>,
+    around: Option<&AmbientOcclusion>,
+    capsules: usize,
+    bounce: Option<&Bounce>,
+    view: &[[f32; 4]; 6],
+    fog: &Fog,
+    look: &Look,
+) -> Option<OcclusionUniform> {
+    let around = around.and_then(|a| occlusion_uniform(a, view, fog, look));
+    if contact.is_none() && around.is_none() && capsules == 0 && bounce.is_none() {
+        return None;
+    }
+    let mut uniform = around.unwrap_or_else(|| shade_uniform(view, fog, look));
+    uniform[4][..2].copy_from_slice(&[contact.unwrap_or(0.0), capsules as f32]);
+    uniform[5][0] = bounce.map_or(0.0, |b| b.strength);
+    Some(uniform)
+}
+
+/// What both have in common: the view and the fog.
+fn shade_uniform(view: &[[f32; 4]; 6], fog: &Fog, look: &Look) -> OcclusionUniform {
     let fog_on = fog.end > fog.start;
     let c = fog.color.to_linear();
     // the opaque programs grade the fogged colour; the grade is linear, so the fog's share is
     // the graded fog colour times its weight
     let shade = look.grade([c.r, c.g, c.b]);
-    Some([
+    [
         view[4],
-        [
-            occlusion.radius,
-            occlusion.strength.clamp(0.0, 1.0),
-            view[5][0],
-            view[5][1],
-        ],
+        [0.0, 0.0, view[5][0], view[5][1]],
         [shade[0], shade[1], shade[2], if fog_on { 1.0 } else { 0.0 }],
         [fog.start, fog.end, fog.min.clamp(0.0, 1.0), 0.0],
-    ])
+        [0.0; 4],
+        [0.0; 4],
+    ]
 }
 
 /// Mist that shows the light in it: the beam of a flashlight, the sun between pillars. It lies
@@ -264,6 +332,57 @@ pub fn mist_uniform(mist: &Mist, view: &[[f32; 4]; 6], time: f64) -> Option<Mist
             [1.0 / size, 0.0, 0.0, 0.0],
         ]
     })
+}
+
+/// Uniform of the mist program for the banks of a scene (`Fogs` of `scene3d_mist.frag`): how many,
+/// then per bank its middle (1 = round), 1 / half its size and how soft its edge is, colour and
+/// density, own light.
+pub type FogUniform = [[f32; 4]; 1 + 4 * MAX_FOGS];
+
+/// The uniform of `banks` and that of `mist` with them, seen as in [`mist_uniform`]; `None`
+/// without any bank.
+pub fn fog_uniform(
+    banks: &[FogBank],
+    mist: Option<&Mist>,
+    view: &[[f32; 4]; 6],
+    time: f64,
+) -> Option<(MistUniform, FogUniform)> {
+    let mut rows = [[0.0; 4]; 1 + 4 * MAX_FOGS];
+    let eye = Vec3::new(view[0][0], view[0][1], view[0][2]);
+    let (mut count, mut far) = (0, 0.0_f32);
+    let all = banks.iter().filter(|b| b.density > 0.0).take(MAX_FOGS);
+    for (bank, to) in all.zip(rows[1..].as_chunks_mut::<4>().0) {
+        let half = [bank.half.x, bank.half.y, bank.half.z].map(|v| v.max(1e-3));
+        let c = bank.color.to_linear();
+        let [r, g, b] = color_scaled(bank.glow.0, bank.glow.1);
+        let round = f32::from(u8::from(bank.round));
+        *to = [
+            [bank.at.x, bank.at.y, bank.at.z, round],
+            [
+                1.0 / half[0],
+                1.0 / half[1],
+                1.0 / half[2],
+                bank.soft.clamp(1e-3, 1.0),
+            ],
+            [c.r, c.g, c.b, bank.density],
+            [r, g, b, 0.0],
+        ];
+        count += 1;
+        far = far.max((bank.at - eye).length() + bank.half.length());
+    }
+    rows[0][0] = f32::from_bits(count);
+    let plain = Mist::default();
+    let mut uniform = mist.and_then(|m| mist_uniform(m, view, time));
+    let reach = uniform.map_or(0.0, |u| u[1][3]);
+    let air = uniform.get_or_insert_with(|| {
+        let mut air = mist_uniform(&plain, view, time).unwrap_or_default();
+        air[1][0] = 0.0;
+        air[3][0] = 1.0;
+        air
+    });
+    air[1][3] = far.max(reach);
+    air[2][3] = reach;
+    uniform.filter(|_| count > 0).map(|u| (u, rows))
 }
 
 /// Exposure that follows the picture as an eye or a camera does: in the dark it opens up, in a
@@ -544,7 +663,16 @@ mod tests {
         ];
         let (fog, look) = (Fog::default(), Look::default());
         let ao = |radius, strength| {
-            occlusion_uniform(&AmbientOcclusion { radius, strength }, &view, &fog, &look)
+            occlusion_uniform(
+                &AmbientOcclusion {
+                    radius,
+                    strength,
+                    ..Default::default()
+                },
+                &view,
+                &fog,
+                &look,
+            )
         };
         for (radius, strength) in [(0.0, 1.0), (1.0, 0.0), (-1.0, 1.0), (f32::NAN, 1.0)] {
             assert_eq!(ao(radius, strength), None, "{radius} {strength}");

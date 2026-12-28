@@ -417,6 +417,7 @@ impl<'d> CommandBuffer<'d> {
             targets: targets.len(),
             depth: depth.map_or(SDL_GPU_TEXTUREFORMAT_INVALID, |d| d.texture.format()),
             pipeline: None,
+            last: core::ptr::null_mut(),
             bound: [StageMask::default(); 2],
             _cmd: PhantomData,
         })
@@ -626,6 +627,8 @@ pub struct RenderPass<'p> {
     /// Depth target format, `SDL_GPU_TEXTUREFORMAT_INVALID` without depth.
     depth: SDL_GPUTextureFormat,
     pipeline: Option<(Reflection, Reflection)>,
+    /// The pipeline bound last, to compare with only.
+    last: *mut SDL_GPUGraphicsPipeline,
     bound: [StageMask; 2],
     _cmd: PhantomData<&'p mut SDL_GPUCommandBuffer>,
 }
@@ -656,9 +659,15 @@ impl RenderPass<'_> {
                 ),
             ));
         }
-        // SAFETY: the pass is open (we hold it); the pipeline is live for the call and of
-        // this device.
-        unsafe { SDL_BindGPUGraphicsPipeline(self.raw.as_ptr(), pipeline.raw.as_ptr()) };
+        // Binding it again would make SDL write all descriptors of the draw anew. On D3D12 a frame
+        // has 65536 before it must change the heap, and SDL 3.4 writes past the end if the
+        // descriptors of one draw lie across it.
+        if self.last != pipeline.raw.as_ptr() {
+            // SAFETY: the pass is open (we hold it); the pipeline is live for the call and of
+            // this device.
+            unsafe { SDL_BindGPUGraphicsPipeline(self.raw.as_ptr(), pipeline.raw.as_ptr()) };
+            self.last = pipeline.raw.as_ptr();
+        }
         self.pipeline = Some(pipeline.reflection);
         Ok(())
     }

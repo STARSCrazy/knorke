@@ -330,10 +330,12 @@ impl RendererCore {
             tag,
             alpha,
             blend,
+            sight: _,
             wet: _,
             face: _,
             hairs: _,
             bend: _,
+            channels: _,
         } = *d;
         if !self.frame_open {
             return;

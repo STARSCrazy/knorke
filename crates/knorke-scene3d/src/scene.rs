@@ -11,6 +11,7 @@ use knorke_math::{Srgba8, Vec3};
 use knorke_types::{Handle, Slots};
 
 use crate::backdrop::Backdrops;
+use crate::crowd::{Crowd, Wind};
 use crate::grid::GridMap;
 use crate::grid_mesh::GridMesh;
 use crate::hair::Hairs;
@@ -18,6 +19,7 @@ use crate::light::Lights;
 use crate::mesh::{Mesh, MeshDraw};
 use crate::particles::{Emitters, Particle};
 use crate::sprite::Sprite;
+use crate::swarm::{Ribbon, Swarm};
 use crate::textures::Textures;
 
 /// A grid room with its quad cache, kept current by [`Scene3d::prepare`].
@@ -54,6 +56,14 @@ pub struct Scene3d {
     pub meshes: Slots<Mesh>,
     /// Single hairs for hairstyles near the eye ([`MeshDraw::hairs`]).
     pub hairs: Slots<Hairs>,
+    /// Meshes at many places each; the GPU renderer's alone.
+    pub crowds: Slots<Crowd>,
+    /// Particles by the ten thousand; the GPU renderer's alone.
+    pub swarms: Slots<Swarm>,
+    /// Trails through the air; the GPU renderer's alone.
+    pub ribbons: Slots<Ribbon>,
+    /// What bends the crowds and carries the swarms.
+    pub wind: Wind,
     /// Backdrops and the legacy sky (texture ids checked against `textures`).
     pub backdrops: Backdrops,
     /// Persistent particle emitters, drawn by [`DrawItem::Emitters`].
@@ -62,6 +72,70 @@ pub struct Scene3d {
     pub lights: Lights,
     /// Traces on what is solid, over everything opaque; the GPU renderer's alone.
     pub stains: Vec<Stain>,
+    /// Round limbs that shade what is near them; the GPU renderer's alone, with lighting on.
+    pub capsules: Vec<Capsule>,
+    /// Banks of fog, lit by sun and lamps past what stands in their light; the GPU renderer's
+    /// alone, and only with lighting. The first [`MAX_FOGS`] count.
+    pub fogs: Vec<FogBank>,
+}
+
+/// A limb of a figure, or any round thing, as what shades the ground under it and the wall beside
+/// it very softly: a rod with round ends, itself not drawn. It takes from the light around what a
+/// real one of this shape would, which grounds a figure in the shade too, where nothing casts a
+/// shadow. A figure takes about ten: head, chest, hips, two for each arm and leg. The skin a
+/// capsule lies in stays as it is, other limbs are shaded. The light of lamps is not touched, and
+/// the probe's pictures are taken without capsules.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Capsule {
+    /// One end of the axis.
+    pub a: Vec3,
+    /// The other end; the same as `a` makes it a ball.
+    pub b: Vec3,
+    /// How far it reaches around the axis; not above 0 = none.
+    pub radius: f32,
+    /// It shades the sun too, without a shadow map: the edge of that shadow widens by this much
+    /// to both sides for each unit of way (0.3 = a hazy day). 0 = not at all, for a limb whose
+    /// mesh casts into the shadow map already.
+    pub soft: f32,
+}
+
+/// Most [`FogBank`]s of a picture.
+pub const MAX_FOGS: usize = 32;
+
+/// A bank of fog or a cloud of smoke or dust in one place. It lies over what is opaque;
+/// see-through draws come after it and stay clear.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FogBank {
+    /// Its middle.
+    pub at: Vec3,
+    /// Half its size along x, y and z.
+    pub half: Vec3,
+    /// An ellipsoid, or else a box.
+    pub round: bool,
+    /// Share of that half size (0..1) over which it thins out towards its edge.
+    pub soft: f32,
+    /// Share of the light lost per world unit within (0.3 = thick fog).
+    pub density: f32,
+    /// What it makes of the light: white is fog, dark grey is smoke. Alpha is ignored.
+    pub color: Srgba8,
+    /// Light it gives itself, colour and strength: what one sees where it is too thick to look
+    /// through. It lights nothing else.
+    pub glow: (Srgba8, f32),
+}
+
+impl Default for FogBank {
+    /// White fog, two units high, that thins out from its middle.
+    fn default() -> Self {
+        Self {
+            at: Vec3::default(),
+            half: Vec3::new(4.0, 1.0, 4.0),
+            round: true,
+            soft: 1.0,
+            density: 0.3,
+            color: Srgba8::WHITE,
+            glow: (Srgba8::BLACK, 0.0),
+        }
+    }
 }
 
 /// A trace on a surface, such as a bullet hole, soot or blood. It has no surface of its own: all
@@ -129,10 +203,17 @@ pub enum DrawItem {
     Grid(Handle<SceneGrid>),
     /// A mesh with its draw parameters.
     Mesh(Handle<Mesh>, MeshDraw),
+    /// A crowd, all of it with the same draw parameters: always opaque, dry, without face or
+    /// hairs. Near the end of [`MeshDraw::sight`] one after the other goes in a fine pattern.
+    Crowd(Handle<Crowd>, MeshDraw),
     /// A sprite.
     Sprite(Sprite),
     /// The scene's emitters, with the grid that keeps rain and snow outdoors.
     Emitters(Option<Handle<SceneGrid>>),
+    /// A swarm. It is drawn with the transparent things, as a whole at the depth of its source.
+    Swarm(Handle<Swarm>),
+    /// A ribbon, drawn as a whole at the depth of its middle point.
+    Ribbon(Handle<Ribbon>),
     /// One particle of the host's, as a particle list draws it (no stretch).
     Particle(Particle),
 }

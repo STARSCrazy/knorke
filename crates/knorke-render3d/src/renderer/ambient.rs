@@ -15,6 +15,8 @@ use crate::look::occlusion_uniform;
 /// line's say, both in 0..1. The shade is the mean of sixteen of them, eight bits each are
 /// finer than that.
 const FORMAT: SDL_GPUTextureFormat = SDL_GPU_TEXTUREFORMAT_R8G8_UNORM;
+/// The same at half the size, with the view depth.
+const HALF_FORMAT: SDL_GPUTextureFormat = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 
 impl<'d> Renderer3d<'d> {
     /// The ambient occlusion of the frame: its uniform (`None` = off), the map at the target's
@@ -27,28 +29,30 @@ impl<'d> Renderer3d<'d> {
         h: u32,
     ) -> Result<(), Diagnostic> {
         let o = &frame.options;
-        self.ambient = o
-            .ambient_occlusion
-            .as_ref()
-            .and_then(|a| occlusion_uniform(a, &self.view, &o.fog, &o.look));
+        self.ambient = o.ambient_occlusion.as_ref().and_then(|a| {
+            occlusion_uniform(a, &self.view, &fog_from(&o.fog, &frame.view), &o.look)
+        });
         if self.ambient.is_none() {
             return Ok(());
         }
-        cover::fit(
-            &mut self.ambient_map,
-            self.gpu,
-            (w, h),
-            FORMAT,
-            SDL_GPU_TEXTUREUSAGE_SAMPLER,
-        )?;
-        self.pipelines.get(&mut self.shaders, OCCLUSION, FORMAT)?;
-        self.pipelines
-            .get(&mut self.shaders, SHADE, self.scene_format)?;
+        let (size, format) = if o.ambient_occlusion.is_some_and(|a| a.half_size) {
+            ((w.div_ceil(2), h.div_ceil(2)), HALF_FORMAT)
+        } else {
+            ((w, h), FORMAT)
+        };
+        let read = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+        cover::fit(&mut self.ambient_map, self.gpu, size, format, read)?;
+        self.pipelines.get(&mut self.shaders, OCCLUSION, format)?;
+        if o.around().is_none() {
+            self.pipelines
+                .get(&mut self.shaders, SHADE, self.scene_format)?;
+        }
         Ok(())
     }
 
     /// Records the two passes after the opaque draws: what each pixel is shut off from into the
-    /// map, then the shade over `picture`, the target those draws went into.
+    /// map, then the shade over `picture`, the target those draws went into, unless the frame's
+    /// relighting takes it from the light around alone.
     pub(super) fn record_ambient(
         &self,
         cmd: &mut CommandBuffer<'d>,
@@ -64,6 +68,9 @@ impl<'d> Renderer3d<'d> {
             ..Default::default()
         };
         self.cover(cmd, OCCLUSION, shut, Load::DontCare, fragment(&read[..1]))?;
+        if self.relight.is_some_and(|u| u[1][1] > 0.0) {
+            return Ok(());
+        }
         self.cover(cmd, SHADE, picture, Load::Load, fragment(&read))
     }
 }

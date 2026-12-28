@@ -223,6 +223,11 @@ impl<'d> UploadBuffer<'d> {
         self.capacity = 0;
     }
 
+    /// The name it was made with.
+    pub fn name(&self) -> &'static str {
+        self.name
+    }
+
     /// Current capacity in bytes (0 before `reserve`).
     pub fn capacity(&self) -> u32 {
         self.capacity

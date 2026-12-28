@@ -14,6 +14,10 @@ impl Mirror<'_> {
     pub(super) fn picture(&self) -> TextureRef<'_> {
         self.picture.texture_ref()
     }
+
+    pub(super) fn memory(&self, held: &mut memory::Held) {
+        held.texture("mirrored picture", &self.picture);
+    }
 }
 
 impl<'d> Renderer3d<'d> {

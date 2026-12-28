@@ -59,7 +59,7 @@ pub(super) fn cover_with(
     pass.draw(3, 1, 0, 0)
 }
 
-/// Makes `map` anew if it has another size than `w` x `h`: a target programs also read, sampled
+/// Makes `map` anew if it has another size than `w` x `h` or another format: a target programs also read, sampled
 /// or texel by texel. True if it is new and so holds nothing.
 pub(super) fn fit<'d>(
     map: &mut Option<Texture<'d>>,
@@ -70,7 +70,7 @@ pub(super) fn fit<'d>(
 ) -> Result<bool, Diagnostic> {
     if map
         .as_ref()
-        .is_some_and(|m| (m.desc().width, m.desc().height) == (w, h))
+        .is_some_and(|m| (m.desc().width, m.desc().height, m.desc().format) == (w, h, format))
     {
         return Ok(false);
     }

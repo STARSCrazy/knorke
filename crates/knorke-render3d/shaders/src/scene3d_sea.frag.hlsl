@@ -6,14 +6,21 @@
 // Neyret and Holzschuch, "Real-time Realistic Ocean Lighting using Seamless Transitions from Geometry to BRDF", 2010).
 #define SCENE3D_FRAGMENT
 #define SCENE3D_SUN_SHADOW
-#define SCENE3D_SUN_MAP t3
-#define SCENE3D_CUBE_MAP t4
+#define SCENE3D_RICH // the sun's mask
+#define SCENE3D_SUN_MAP t4
+#define SCENE3D_CUBE_MAP t5
+#define SCENE3D_INFOS t6
+#define SCENE3D_POOL t7
+#define SCENE3D_SRGB t8
 #include "scene3d.hlsli"
 #include "scene3d_texel.hlsli"
 #define SCENE3D_LOOK b2
 #include "scene3d_look.hlsli"
 #include "scene3d_light.hlsli"
 #define SCENE3D_SEA b0, space3
+#define SCENE3D_AIR b3, space3
+#define SCENE3D_AIR_SKY t3
+#define SCENE3D_AIR_SKY_S s3
 #include "scene3d_sea.hlsli"
 
 Texture2D<float4> Tiles : register(t0, space2);
@@ -147,7 +154,7 @@ float4 main(SeaOut i) : SV_Target0
         float back = 1.0;
         if (dot(out_, out_) > 0.0) {
             back = 0.02 + 0.98 * pow(1.0 - saturate(dot(out_, -m)), 5.0);
-            float3 top = Sky.rgb * SkyTint.rgb;
+            float3 top = Zenith();
             above = ClearSky(out_, top, Sky.w, SunDir.xyz, sunny);
             float4 cloud = CloudsTo(out_, SunDir.xyz, sunny, lerp(Back.rgb, top, 0.4), 3);
             above = lerp(above, cloud.rgb, cloud.a);
@@ -172,8 +179,11 @@ float4 main(SeaOut i) : SV_Target0
 
     float3 l = -SunDir.xyz;
     float3 sun = SunColor.rgb * SunDir.w;
-    float shadow = SunDir.w != 0.0 && Shadow.x != 0.0 ? SunTap(i.pos, i.pos, 0.0, 0.02) : 1.0;
-    float3 zenith = Sky.rgb * SkyTint.rgb;
+    float shadow = SunDir.w != 0.0 && Shadow.x != 0.0 ? SunTap(0u, i.pos, i.pos, 0.0, 0.02) : 1.0;
+    if (MaskOf(SunColor.w) != 0u) {
+        shadow *= SunShare(i.pos).g; // clouds are grey
+    }
+    float3 zenith = Zenith();
     float3 around = lerp(Back.rgb, zenith, 0.45);
 
     // the mirror image, less of it the rougher
@@ -278,7 +288,9 @@ float4 main(SeaOut i) : SV_Target0
         white *= 0.93 + 0.14 * (lerp(small.g, 0.5, blur) - 0.5);
         c = lerp(c, white, share * lerp(0.75, 0.97, w.foam));
     }
-    // the air between: far water takes on the light of the horizon
-    c = lerp(Back.rgb, c, 0.35 + 0.65 * exp(-far / 3500.0));
+    // the air between: far water takes on the light of the horizon; real air comes after it (scene3d_haze.frag)
+    if (ToSun.w <= 0.0) {
+        c = lerp(Back.rgb, c, 0.35 + 0.65 * exp(-far / 3500.0));
+    }
     return float4(Grade(Fogged(c, z)), 1.0);
 }

@@ -37,6 +37,11 @@ fn levels(pool: &TexelPool, id: usize) -> Option<(Levels, u32)> {
 }
 
 impl Pictures<'_> {
+    pub(super) fn memory(&self, held: &mut memory::Held) {
+        let all = self.list.iter();
+        all.for_each(|p| held.storage("picture in a texture", &p.texels));
+    }
+
     /// Drops the pictures whose texture has got another size.
     pub(super) fn retain(&mut self, pool: &TexelPool) {
         self.list

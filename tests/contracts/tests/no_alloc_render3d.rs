@@ -10,7 +10,8 @@
 //! shadows (C4). Fog, a sky gradient, sky tint and a colour grade are on (C5). The look pass
 //! (C6) quantizes to a palette with dither and draws outlines, so the scene draws into its own
 //! picture in two passes; a particle of the host's rides in the list. A probe taken once before
-//! (C9), and one of a room, lights every frame, and the ambient occlusion (C10) shades it.
+//! (C9), and one of a room, lights every frame, and the ambient occlusion (C10) shades it, with contact shadows, a
+//! capsule and bounced light (`docs/3d/unreal/shade.md`). A crowd sways in the wind among a swarm and a ribbon.
 //! A mesh bends what is behind it, and a texture shows each picture in the next.
 //! Command buffer acquire and submit are the host's and stay outside.
 //!
@@ -39,7 +40,7 @@ use knorke_render::{
 use knorke_render3d::{
     AmbientOcclusion, Fog, Frame3d, Options3d, Outlines, Probe, Renderer3d, Room,
 };
-use knorke_scene3d::Cone;
+use knorke_scene3d::{Cone, Crowd, Placement, Ribbon, RibbonPoint, Swarm, Wind};
 
 #[global_allocator]
 static GLOBAL: Counting = Counting;
@@ -100,6 +101,7 @@ fn steady_state_render3d_allocates_nothing() {
             color: Srgba8::WHITE,
             strength: 0.7,
             shadows: true,
+            ..Default::default()
         });
         for k in 0..3 {
             scene.lights.create(PointLight {
@@ -110,7 +112,7 @@ fn steady_state_render3d_allocates_nothing() {
                 flicker: 0.5,
                 seed: k,
                 shadows: k == 0,
-                cone: None,
+                ..Default::default()
             });
         }
         // a lamp with a cone that turns: its one map is drawn anew every frame
@@ -127,7 +129,16 @@ fn steady_state_render3d_allocates_nothing() {
                 inner: 15.0,
                 outer: 30.0,
             }),
+            ..Default::default()
         });
+        // farther from the eye than those: they come from the table of the many
+        for k in 0..30 {
+            scene.lights.create(PointLight {
+                pos: Vec3::new(0.4 * k as f32, 0.5, 0.5),
+                radius: 1.0,
+                ..Default::default()
+            });
+        }
         let v = |x, y, z| Vertex {
             x,
             y,
@@ -158,6 +169,30 @@ fn steady_state_render3d_allocates_nothing() {
                 ..MeshDraw::new(a, 1.0, false)
             },
         ));
+        let places = [4.0, 5.0, 6.0].map(|x| Placement::new(Vec3::new(x, 0.0, 1.0)));
+        let mut crowd = Crowd::new(mesh, places);
+        crowd.bend = 0.1;
+        let crowd = scene.crowds.insert(crowd);
+        list.push(DrawItem::Crowd(crowd, MeshDraw::new(b, 1.0, false)));
+        scene.wind = Wind {
+            velocity: Vec3::new(1.0, 0.0, 0.0),
+            gusts: 0.5,
+        };
+        let swarm = scene.swarms.insert(Swarm {
+            at: Vec3::new(6.0, 0.5, 6.0),
+            ..Swarm::default()
+        });
+        list.push(DrawItem::Swarm(swarm));
+        let points = [5.0, 6.0, 7.0].map(|x| RibbonPoint {
+            at: Vec3::new(x, 0.5, 5.0),
+            width: 0.1,
+            color: Srgba8::WHITE,
+        });
+        let ribbon = scene.ribbons.insert(Ribbon {
+            points: points.to_vec(),
+            ..Ribbon::default()
+        });
+        list.push(DrawItem::Ribbon(ribbon));
         list.push(DrawItem::Emitters(Some(grid)));
         list.push(DrawItem::Particle(Particle {
             position: Vec3::new(6.5, 0.6, 6.0),
@@ -236,6 +271,13 @@ fn steady_state_render3d_allocates_nothing() {
             let mut counted = 0;
             for _ in 0..n {
                 time += 0.13;
+                scene.capsules.clear();
+                scene.capsules.push(knorke_scene3d::Capsule {
+                    a: cam.position,
+                    b: cam.position,
+                    radius: 0.1,
+                    soft: 0.2,
+                });
                 // the eye picks the casting columns: a new sun map every frame; the shadowing
                 // light moves: a new cube
                 cam.position.x += 0.01;
@@ -263,6 +305,9 @@ fn steady_state_render3d_allocates_nothing() {
                         light_levels: 6,
                         shadow_soft: 0.2,
                         point_shadow_soft: 0.2,
+                        many_lights: true,
+                        shadow_near: 2.0,
+                        shadow_cascades: 2,
                         fog: Fog {
                             start: 1.0,
                             end: 6.0,
@@ -275,7 +320,13 @@ fn steady_state_render3d_allocates_nothing() {
                         outlines: Some(Outlines::default()),
                         motion_blur: 0.5,
                         flare: Some(knorke_render3d::Flare::default()),
-                        ambient_occlusion: Some(AmbientOcclusion::default()),
+                        ambient_occlusion: Some(AmbientOcclusion {
+                            ambient_only: true,
+                            half_size: true,
+                            ..AmbientOcclusion::default()
+                        }),
+                        contact_shadows: Some(0.3),
+                        bounce: Some(knorke_render3d::Bounce::default()),
                         mist: Some(knorke_render3d::Mist::default()),
                         sea: Some(knorke_render3d::Sea::default()),
                         sky: Some(knorke_render3d::Sky::default()),

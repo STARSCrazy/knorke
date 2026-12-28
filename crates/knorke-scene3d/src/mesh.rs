@@ -509,6 +509,9 @@ pub struct MeshDraw {
     pub alpha: f32,
     /// `BLEND_NONE`, `BLEND_ALPHA` or `BLEND_ADD`.
     pub blend: i32,
+    /// Farther from the eye than this (world units) it is not drawn; 0 = no limit. It still
+    /// casts its shadow. The GPU renderer's alone.
+    pub sight: f32,
     /// Darker and shinier where it is wet; the GPU renderer's alone, on opaque meshes with a
     /// normal per vertex.
     pub wet: Wet,
@@ -521,6 +524,10 @@ pub struct MeshDraw {
     /// tints what shows through, its roughness blurs it, and `alpha` is how much of its own colour
     /// lies over it, 0 = clear. Of several one behind the other only the nearest shows.
     pub bend: f32,
+    /// Lit only by the sun and the lamps it shares a bit with
+    /// ([`channels`](crate::light::PointLight::channels)); all bits set = by every light. The GPU
+    /// renderer's alone. Whatever is no mesh, grids and sprites, has all of them.
+    pub channels: u8,
 }
 
 /// How wet a mesh is ([`MeshDraw::wet`]); by default dry.
@@ -565,10 +572,12 @@ impl MeshDraw {
             tag: 0,
             alpha: 1.0,
             blend: BLEND_NONE,
+            sight: 0.0,
             wet: Wet::default(),
             face: FaceLight::default(),
             hairs: None,
             bend: 0.0,
+            channels: u8::MAX,
         }
     }
 }

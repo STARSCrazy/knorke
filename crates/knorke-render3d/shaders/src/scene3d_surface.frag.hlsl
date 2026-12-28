@@ -14,18 +14,42 @@
 #include "scene3d_look.hlsli"
 #include "scene3d_light.hlsli"
 #include "scene3d_relief.hlsli"
+#ifdef SCENE3D_LAYERS
+#include "scene3d_layers.hlsli"
+#endif
 
 cbuffer SurfaceDraw : register(b0, space3)
 {
     float4 Lod; // texture LOD: on, bias, dither, per face (SurfaceLevel)
 };
 
-// The colour of `Inspect::TextureLevels` for a level `width` texels wide of a texture `whole` wide.
-float3 LevelColor(uint whole, uint width)
+// The colour of step n in the views that count.
+float3 StepColor(uint n)
 {
     static const float3 kColors[6] = { float3(0.5, 0.5, 0.5), float3(0.0, 1.0, 0.0), float3(1.0, 1.0, 0.0),
                                        float3(1.0, 0.25, 0.0), float3(1.0, 0.0, 0.0), float3(1.0, 0.0, 1.0) };
-    return kColors[min(uint(round(log2(float(whole) / float(width)))), 5u)];
+    return kColors[min(n, 5u)];
+}
+
+// The pixel in a view that shows no light: texture `id`, `whole` texels wide, read at a level `width` wide.
+float3 Inspected(SurfaceOut i, uint id, uint whole, uint width)
+{
+    if (LookOn.w == kInspectLevels) {
+        return StepColor(uint(round(log2(float(whole) / float(width)))));
+    }
+    if (LookOn.w == kInspectLamps) {
+        return StepColor(LampsAt(i.position));
+    }
+    if (LookOn.w == kInspectSurfaces) {
+        float2 surface = SurfaceOf(id);
+        return surface.x > 0.0 ? float3(0.0, surface) : float3(0.25, 0.0, 0.0);
+    }
+    // Geometry: how fine the page is and its brightness, which no other mesh has
+    if (i.face.y > 0.0 || i.face.w <= 0.0) {
+        return 0.5;
+    }
+    float t = 4.0 * i.face.z - 2.0;
+    return saturate(float3(t, 2.0 - abs(t), -t)) * i.face.w;
 }
 
 #ifdef SCENE3D_SMOOTH
@@ -45,7 +69,7 @@ OpaqueOut main(SurfaceOut i)
 {
 #endif
     bool repeat = (i.texture & 0x80000000u) != 0u;
-    uint4 info = TextureInfo(i.texture & 0x7fffffffu);
+    uint4 info = TextureInfo(i.texture & kTexture);
     uint whole = info.y;
     uint4 base_info = info;
     float foot = Footprint(info, i.uv, i.position, i.near);
@@ -61,7 +85,7 @@ OpaqueOut main(SurfaceOut i)
     Strand = (ay * ux.x - ax * uy.x) * (ux.x * uy.y - uy.x * ux.y < 0.0 ? -1.0 : 1.0);
     Round = i.normal.xyz;
     Fine = i.axis.x;
-    Finish = FinishOf(i.texture & 0x7fffffffu);
+    Finish = FinishOf(i.texture & kTexture);
     Shine = Round;
     Eye eye = (Eye)0;
     if (Finish == kEye) {
@@ -91,9 +115,9 @@ OpaqueOut main(SurfaceOut i)
     normal.w = 0.0; // how flushed a cheek is, no billboard
 #endif
     float3 base;
-    bool mixed = TextureSmooth(i.texture & 0x7fffffffu);
-    uint relief = normal.w != 0.0 ? 0u : ReliefOf(i.texture & 0x7fffffffu);
-    uint4 extras = ExtrasOf(i.texture & 0x7fffffffu);
+    bool mixed = TextureSmooth(i.texture & kTexture);
+    uint relief = normal.w != 0.0 ? 0u : ReliefOf(i.texture & kTexture);
+    uint4 extras = ExtrasOf(i.texture & kTexture);
     Reading reading = { i.uv, foot, whole, mixed, repeat, i.position, Lod };
     if (relief != 0u && asfloat(extras.z) > 0.0) {
 #ifdef SCENE3D_SMOOTH
@@ -105,7 +129,15 @@ OpaqueOut main(SurfaceOut i)
         i.uv = reading.uv;
         repeat = reading.repeat;
     }
+#ifdef SCENE3D_LAYERS
+    Ground ground = (Ground)0;
+    ground.relief.z = 1.0;
+#endif
     if (mixed) {
+#ifdef SCENE3D_LAYERS
+        // the shares do not go around the rim
+        repeat = false;
+#endif
         float4 c = SmoothSample(base_info, i.uv, repeat, Lod.x != 0.0 ? foot + Lod.y : 0.0);
         // soft: of each 2 x 2 pixels as many as the texel covers, without the haze around the strands
         static const float kCut[4] = { 0.35, 0.55, 0.65, 0.45 };
@@ -121,6 +153,12 @@ OpaqueOut main(SurfaceOut i)
             discard;
         }
         base = c.rgb;
+#ifdef SCENE3D_LAYERS
+        float3 shares = SmoothBytes(base_info, i.uv, false, 0.0).rgb;
+        ground = GroundAt(Finish - kLayered, shares, i.uv, foot - log2(float(whole)), Lod);
+        base = ground.base;
+        Layered = ground.surface;
+#endif
     } else {
         uint texel = Sample(info, i.uv, repeat);
         if ((texel >> 24) < 128u) {
@@ -129,8 +167,13 @@ OpaqueOut main(SurfaceOut i)
         base = Decoded(texel);
     }
     float3 shines = GlowAt(extras, base, reading);
+#ifdef SCENE3D_LAYERS
+    {
+        float3 n = ground.relief;
+#else
     if (relief != 0u) {
         float3 n = ReliefAt(relief, reading);
+#endif
 #ifdef SCENE3D_SMOOTH
         normal.xyz = Leaned(normal.xyz, n, grain, back ? -1.0 : 1.0);
         Shine = normal.xyz;
@@ -202,13 +245,28 @@ OpaqueOut main(SurfaceOut i)
         Shine = eye.wet;
     }
 #endif
-    if (LookOn.w == kInspectLevels) {
-        return Opaque(LevelColor(whole, info.y), i.normal.xyz, i.position);
+#ifdef SCENE3D_CROWD
+    base *= i.tint;
+#endif
+    if (LookOn.w >= kInspectLevels) {
+        return Opaque(Inspected(i, i.texture & kTexture, whole, info.y), i.normal.xyz, i.position);
     }
     if (LookOn.w == kInspectLight) {
         base = 1.0;
         shines = 0.0;
     }
-    float3 c = SurfaceColor(base, i.position, normal, i.axis, i.light, i.texture & 0x7fffffffu) + shines;
-    return Opaque(c, i.normal.xyz, i.position);
+    float3 lit = SurfaceColor(base, i.position, normal, i.axis, i.light, i.texture);
+    OpaqueOut o = Opaque(lit + shines, i.normal.xyz, i.position);
+    bool bright = Strength(shines) > Strength(lit);
+#ifdef SCENE3D_SMOOTH
+    bright = bright || (Finish == kGlow && Band > 0.0);
+#else
+    if (normal.w != 0.0) {
+        o = Board(o);
+    }
+#endif
+    if (bright) {
+        o = Shining(o);
+    }
+    return o;
 }

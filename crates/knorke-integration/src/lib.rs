@@ -47,6 +47,8 @@ pub mod medium;
 pub mod physics;
 #[cfg(feature = "pixel")]
 pub mod pixel;
+#[cfg(feature = "pixel")]
+pub mod sign;
 #[cfg(feature = "gpu")]
 pub mod sprites;
 #[cfg(feature = "gpu")]

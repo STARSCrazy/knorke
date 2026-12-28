@@ -27,12 +27,13 @@ knorke-post = { workspace = true, optional = true }
 knorke-render3d = { workspace = true, optional = true }
 knorke-collision = { workspace = true, optional = true }
 knorke-physics = { workspace = true, optional = true }
+knorke-text = { workspace = true, optional = true }
 
 [features]
 touch = ["dep:knorke-types", "dep:knorke-touch", "dep:knorke-animation", "dep:knorke-scene3d", "dep:knorke-physics", "dep:knorke-math"]
 default = ["ai", "pixel", "physics"]
 ai = ["dep:knorke-ai", "dep:knorke-grid", "dep:knorke-navigation", "dep:knorke-observe", "dep:knorke-perception", "dep:knorke-types"]
-pixel = ["dep:knorke-math", "dep:knorke-render", "dep:knorke-lighting", "dep:knorke-exec", "dep:knorke-types"]
+pixel = ["dep:knorke-scene3d", "dep:knorke-text", "dep:knorke-math", "dep:knorke-render", "dep:knorke-lighting", "dep:knorke-exec", "dep:knorke-types"]
 # GPU 2D light: the pass plan of knorke-light2d and the post pass of knorke-post (not in default);
 # the GPU 3D renderer with the settings of the pixel renderer (`LitRenderer::options3d`).
 gpu = ["dep:knorke-gpu", "dep:knorke-math", "dep:knorke-light2d", "dep:knorke-post", "dep:knorke-types", "knorke-light2d/gpu", "knorke-post/gpu", "dep:knorke-render3d", "knorke-render3d/gpu"]
@@ -101,6 +102,10 @@ knorke-contract-tests = { path = "../../tests/contracts" }
 # GPU 3D parity test (feature `gpu` switches its passes on).
 knorke-render3d = { workspace = true }
 knorke-scene3d = { workspace = true }
+# A readable font for the sign in the world.
+knorke-text = { workspace = true, features = ["ttf"] }
+# The reference picture beside the GPU renderer's (`gpu_scene3d_path`).
+knorke-render = { workspace = true, features = ["path-trace"] }
 
 [lints]
 workspace = true

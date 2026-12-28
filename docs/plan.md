@@ -588,6 +588,13 @@ Details in den ADRs unter `docs/adr/`, Inventuren unter `docs/inventory/`. **Aus
 | Diagnose-Ansichten im 3D-Renderer (3D-3 C11, 2026-12-22): `Options3d::inspect` zeigt Tiefe, Flächenrichtung, Licht oder Textur-Stufen statt des Bildes, `Renderer3d::map` leiht Schattenkarten zum Zurücklesen, mehr Zähler in `Stats3d`, `freeze_selection`; Beispiel `yard_pictures` schreibt alles als PNG | [Stand und Test](3d/3d-3-gpu-licht.md#c11-diagnose-ansichten) | 0021 |
 | Dunst mit Lichtstrahlen im 3D-Renderer (3D-3 C16, 2026-12-24): `Options3d::mist` zeigt das Licht von Sonne und Lampen in der Luft, von Schatten geschnitten, nach oben dünner; nur GPU, rund 1 ms in 3840×2160 | [Stand, Test und Messung](3d/3d-3-gpu-licht.md#c16-dunst-mit-lichtstrahlen) | 0021 |
 | Linse im 3D-Renderer (3D-3 C17, 2026-12-24): `Options3d::exposure` passt die Helligkeit an wie ein Auge, `Options3d::focus` macht den fernen Hintergrund unscharf; nur GPU | [Stand, Test und Messung](3d/3d-3-gpu-licht.md#c17-linse-belichtung-und-unschärfe) | 0021 |
+| Linse und fertiges Bild (2026-12-28): glatte Kanten, Unschärfe vorn, Farbsäume, Linsenreflexe, Bewegungsunschärfe der Kamera, Farbtabelle, eigene Effekte des Spiels, Hochrechnen nach FSR 1 mit mitlaufender Auflösung; nur GPU | [Stand, Test und Messung](3d/unreal/lens.md) | 0021 |
+| Mehr Geometrie (2026-12-28): Sichtkegel-Test, Mengen im Wind, Gelände mit vier Böden, Netz entlang einer Kurve, Schwärme und Bänder, Bild ohne Fluchtpunkt, Schrift in der Welt; nur GPU | [Stand, Test und Messung](3d/unreal/geometry.md) | 0021 |
+| Schatten und Licht aus der Tiefe (2026-12-28): Kontaktschatten, Kapselschatten, Licht, das Flächen weitergeben, dunkle Ecken in halber Größe, mit Dicke oder nur auf dem Umgebungslicht; nur GPU | [Stand, Test und Messung](3d/unreal/shade.md) | 0021 |
+| Mehr Licht (2026-12-28): Sonnenschatten in bis zu drei feinen Kästen, Dias, IES-Profile, Wolkenschatten, Flächenlicht, Lichtkanäle, bis 1024 Lampen; nur GPU | [Stand, Test und Messung](3d/unreal/light.md) | 0021 |
+| Reichere Oberflächen (2026-12-28): Normal-Maps überall, eigenes Leuchten, Tiefe in flachen Texturen, Klarlack, Lichtbrechung, Bilder in Texturen, bis zu acht Räume mit eigenem Spiegelbild; nur GPU | [Stand, Test und Messung](3d/unreal/surface.md) | 0021 |
+| Himmel (2026-12-28): Himmel aus Luft nach Sonnenstand, Sonne nach Ort und Zeit, HDR-Bild als Himmel, Wolken mit Körper, Nebelbänke; nur GPU; am Strand des Schießstands | [Stand, Test und Messung](3d/unreal/air.md) | 0021 |
+| Werkzeuge (2026-12-28): Pipelines vorab, Liste des GPU-Speichers, vier weitere Ansichten, Standbilder aus vielen Teilbildern, Path Tracer als Referenz (`knorke_render::path`) | [Stand, Test und Messung](3d/unreal/tools.md) | 0021 |
 | Spuren auf Flächen (3D-3 C21, 2026-12-24): `Scene3d::stains` färbt alles Deckende in Reichweite, auch über Kanten; Einschüsse und Ruß; nur GPU | [Stand, Test und Messung](3d/3d-3-gpu-licht.md#c21-spuren-auf-flächen) | 0021 |
 | Licht je Ort (3D-3 C20, 2026-12-24): `Places` und `Renderer3d::take_light`, matte Flächen nehmen das Licht der Orte um sich an; nur GPU | [Stand, Test und Messung](3d/3d-3-gpu-licht.md#c20-licht-je-ort) | 0021 |
 | Spiegelungen von Bewegtem (3D-3 C19, 2026-12-24): `Options3d::reflections`, glatte Flächen spiegeln das vorige Bild, sonst die Probe; nur GPU | [Stand, Test und Messung](3d/3d-3-gpu-licht.md#c19-spiegelungen-von-bewegtem) | 0021 |
@@ -1116,12 +1123,12 @@ Web-Recherche durch einen Subagenten, Quellen 2025–2026. **Nicht von mir einze
 | Decal-Projektor | vorbereitet – wie in der Unreal-Tabelle |
 | VFX Graph (Partikel auf der GPU) | vorbereitet – Partikel über `DrawItem::Particle`, auf der CPU erzeugt |
 | GPU Resident Drawer, GPU-Verdeckung, SRP Batcher | vorhanden in anderer Form (virtualisierte Geometrie, Tiefenpyramide) |
-| Kaskaden-Schatten, weiche Schatten | vorhanden mit einer Karte für die Sonne, dazu eine feine nahe am Auge (3D-3 C14); weitere Stufen offen |
+| Kaskaden-Schatten, weiche Schatten | vorhanden mit einer Karte für die Sonne, dazu eine feine nahe am Auge (3D-3 C14); bis zu drei Stufen erledigt 2026-12-28 (17.20 A13) |
 | Nachbearbeitung: Bloom, Grading, Tonemapping | vorhanden (`knorke-post`); SSAO (dunkle Ecken) erledigt 2026-12-22 ([3D-3 C10](3d/3d-3-gpu-licht.md#c10-dunkle-ecken)); Tiefenunschärfe erledigt 2026-12-24 ([3D-3 C17](3d/3d-3-gpu-licht.md#c17-linse-belichtung-und-unschärfe)); Bewegungsunschärfe offen |
 | Hochskalieren (STP, FSR) und TAA | offen – erst bei einem Spiel, das die Bildrate nicht hält |
 | Gelände mit Bäumen und Details | offen – erst bei einem Spiel im Freien |
-| Rendering Debugger, GPU-Profiler | Ansichten und Zähler erledigt 2026-12-22 ([3D-3 C11](3d/3d-3-gpu-licht.md#c11-diagnose-ansichten)); GPU-Zeit je Pass offen |
-| Shader Graph, Raytracing, Path Tracing, Wasser-Simulation, volumetrische Wolken, DLSS | verworfen – zu groß für den Nutzen, Shader schreibt bei Knorke der Agent als Text. Meer und Wolken als reines Bild gibt es seit 2026-12-24 (3D-3 C23) |
+| Rendering Debugger, GPU-Profiler | Ansichten und Zähler erledigt 2026-12-22 ([3D-3 C11](3d/3d-3-gpu-licht.md#c11-diagnose-ansichten)); GPU-Zeit je Pass gibt SDL-GPU nicht her (17.20 B) |
+| Shader Graph, Raytracing, Wasser-Simulation, DLSS | verworfen – zu groß für den Nutzen, Shader schreibt bei Knorke der Agent als Text. Wolken mit Körper und ein Path Tracer zum Prüfen gibt es seit 2026-12-28 (17.20). Meer und Wolken als reines Bild gibt es seit 2026-12-24 (3D-3 C23) |
 
 ### 17.12 Chiaro-Port nach Rust und Integration (vorgesehen 2026-11-23)
 
@@ -1363,6 +1370,8 @@ Befund 2026-12-15: Der Autopilot (`SYNDICATE_AUTOPLAY`, `docs/autoplay.md` in Sy
 
 **Lesehilfe:** Aufwand klein ≈ ein Schritt wie das Umgebungslicht (3D-3 C8), mittel ≈ wie die Sonde (3D-3 C9), groß = mehrere solche Schritte. Abnehmer: S = Schießstand (`knorke-range`), W = Wizardry 7.
 
+**Stand 2026-12-28:** A ist fertig, B bis auf die als offen genannten Zeilen. Alles Neue ist im Standard aus, kostet dann nichts und lässt das Bild bitgleich; einzige Ausnahme sind die Flächen mit `Surface`, siehe [Kosten](3d/unreal/surface.md#kosten-wenn-nichts-davon-benutzt-wird). Verfahren, Tests, Kosten und Grenzen stehen je Paket in `docs/3d/unreal/`.
+
 **A – Empfohlene Reihenfolge:**
 
 | Nr | Funktion (Name bei Unreal) | Was es bringt | Abnehmer | Aufwand | Status |
@@ -1370,69 +1379,71 @@ Befund 2026-12-15: Der Autopilot (`SYNDICATE_AUTOPLAY`, `docs/autoplay.md` in Sy
 | 1 | Dunkle Ecken (Ambient Occlusion) | Ecken, Fugen und Standflächen werden dunkler; Dinge wirken nicht mehr aufgeklebt | S, W | mittel | erledigt 2026-12-22 ([3D-3 C10](3d/3d-3-gpu-licht.md#c10-dunkle-ecken)) |
 | 2 | Diagnose-Ansichten und Zähler (View Modes, Stat Commands, GPUDump Viewer) | Tiefe, Normalen, Detailstufen, Licht ohne Textur, Schattenkarten und Zwischenbilder eines Bildes als Datei; mehr Zähler je Bild; Auswahl-Kamera einfrieren. Agenten finden Bildfehler schneller | alle | klein bis mittel | erledigt 2026-12-22 ([3D-3 C11](3d/3d-3-gpu-licht.md#c11-diagnose-ansichten)) |
 | 3 | Kegel-Licht (Spot Light) mit Schatten | Taschenlampe, Lampen, Scheinwerfer; eine Schattenkarte je Licht statt sechs | S, W | mittel | erledigt 2026-12-22 ([3D-3 C12](3d/3d-3-gpu-licht.md#c12-kegel-licht)) |
-| 4 | Decals (Decal Component) | Einschusslöcher, Blut und Schmutz auf beliebigen Flächen, auch über Kanten | S | mittel | erledigt 2026-12-24 ([3D-3 C21](3d/3d-3-gpu-licht.md#c21-spuren-auf-flächen)); an bewegten Kisten haften sie noch nicht |
-| 5 | Kantenglättung (FXAA, MSAA) | Treppenkanten verschwinden; im Pixel-Look aus. Erst FXAA als Nachbearbeitung, MSAA nur, wenn das nicht reicht | S | klein (FXAA), mittel (MSAA) | teilweise 2026-12-22: Schießstand zeichnet doppelt groß bis 2560×1440 ([3D-3 C14](3d/3d-3-gpu-licht.md#c14-scharf-aus-der-nähe)); für 4K FXAA oder MSAA offen |
+| 4 | Decals (Decal Component) | Einschusslöcher, Blut und Schmutz auf beliebigen Flächen, auch über Kanten | S | mittel | erledigt 2026-12-24 ([3D-3 C21](3d/3d-3-gpu-licht.md#c21-spuren-auf-flächen)); an Bewegtem haften sie, wenn das Spiel `at`, `normal` und `along` mitbewegt |
+| 5 | Kantenglättung (FXAA, MSAA) | Treppenkanten verschwinden; im Pixel-Look aus. Erst FXAA als Nachbearbeitung, MSAA nur, wenn das nicht reicht | S | klein (FXAA), mittel (MSAA) | erledigt 2026-12-28: [`smooth_edges`](3d/unreal/lens.md#glatte-kanten); der Schießstand nutzt es oberhalb von 2560×1440, darunter zeichnet er weiter doppelt groß. MSAA verworfen: Es glättet nur Kanten der Geometrie und kostet jeden Durchgang, der die Tiefe liest, ein zweites Verfahren |
 | 6 | Höhennebel (Exponential Height Fog) | Nebel liegt am Boden und wird nach oben dünner | W, S | klein | erledigt 2026-12-24 ([3D-3 C16](3d/3d-3-gpu-licht.md#c16-dunst-mit-lichtstrahlen)) |
-| 7 | Pipelines vorab bauen (FShaderCache) | Kein langes erstes Bild und kein Ruckeln beim ersten Auftritt eines Effekts (Wizardry: erstes Bild 1,4 bis 1,8 s) | W, S | klein bis mittel | offen |
+| 7 | Pipelines vorab bauen (FShaderCache) | Kein langes erstes Bild und kein Ruckeln beim ersten Auftritt eines Effekts (Wizardry: erstes Bild 1,4 bis 1,8 s) | W, S | klein bis mittel | erledigt 2026-12-28: [`Renderer3d::warm`](3d/unreal/tools.md#pipelines-vorab-bauen-unreal-pso-precaching), im Schießstand benutzt. Wizardry kann es übernehmen |
 | 8 | Lichtstrahlen (Light Shafts) | Sichtbare Strahlen der Sonne durch Lücken | W, S | klein bis mittel | erledigt 2026-12-24, auch für Lampen ([3D-3 C16](3d/3d-3-gpu-licht.md#c16-dunst-mit-lichtstrahlen)) |
 | 9 | Automatische Belichtung (Exposure) | Das Bild passt sich zwischen dunklem Raum und hellem Hof an; heute ein fester Wert in `knorke-post` | S, W | klein bis mittel | erledigt 2026-12-24 ([3D-3 C17](3d/3d-3-gpu-licht.md#c17-linse-belichtung-und-unschärfe)) |
-| 10 | Linsen-Effekte (Film Grain, Chromatic Aberration, Dirt Mask, Lens Flare) | Filmkorn, Farbsäume, Schmutz auf der Linse, Linsenreflexe | S | je klein, Linsenreflexe mittel | teilweise – Filmkorn und dunkle Ränder erledigt 2026-12-24 (3D-3 C22), der Rest offen |
-| 11 | Mehrere Sonden mit Überblenden (Reflection Capture Actors) | Jeder Raum bekommt sein eigenes Licht und Spiegelbild; Figuren nehmen das Licht ihres Ortes an | S | mittel | teilweise – Licht je Ort erledigt 2026-12-24 ([3D-3 C20](3d/3d-3-gpu-licht.md#c20-licht-je-ort)); mehrere Spiegelbilder offen |
+| 10 | Linsen-Effekte (Film Grain, Chromatic Aberration, Dirt Mask, Lens Flare) | Filmkorn, Farbsäume, Schmutz auf der Linse, Linsenreflexe | S | je klein, Linsenreflexe mittel | erledigt 2026-12-28: Filmkorn und dunkle Ränder (3D-3 C22), [Farbsäume](3d/unreal/lens.md#farbsäume), [Linsenreflexe und Schmutz](3d/unreal/lens.md#lichtflecken-in-der-linse) |
+| 11 | Mehrere Sonden mit Überblenden (Reflection Capture Actors) | Jeder Raum bekommt sein eigenes Licht und Spiegelbild; Figuren nehmen das Licht ihres Ortes an | S | mittel | erledigt 2026-12-28: Licht je Ort ([3D-3 C20](3d/3d-3-gpu-licht.md#c20-licht-je-ort)) und bis zu acht Räume mit [eigenem Spiegelbild](3d/unreal/surface.md#mehrere-spiegelbilder) |
 | 12 | Spiegelbild für Bewegtes (Screen Space Reflections, Planar Reflections) | Wachen und Scheiben spiegeln sich im Boden | S | mittel bis groß | erledigt 2026-12-24 ([3D-3 C19](3d/3d-3-gpu-licht.md#c19-spiegelungen-von-bewegtem)) |
-| 13 | Kaskaden-Schatten (Cascaded Shadow Maps) | Scharfe Schatten in der Nähe, Schatten auch weit weg | S | mittel | teilweise 2026-12-22: zweite, feine Karte nahe am Auge ([3D-3 C14](3d/3d-3-gpu-licht.md#c14-scharf-aus-der-nähe)); weicher Übergang und weitere Stufen offen |
-| 14 | Licht-Masken (Light Functions, IES Light Profiles) | Muster im Licht: Fenstergitter, Kegel einer Taschenlampe, ziehende Wolkenschatten | S, W | klein bis mittel, nach Nr. 3 | offen |
-| 15 | Partikel ausbauen (Niagara) | Leuchtspuren und Bänder, Rauch, der Licht annimmt, sehr viele Teilchen auf der GPU | S | mittel | vorbereitet – Funken und Mündungsfeuer über `DrawItem::Particle`. Einzelheiten aus meinem Wissen, Unterseite nicht gelesen |
-| 16 | Weitere Material-Eingänge (Material Inputs, Bump Mapping) | Normal-Maps für feine Unebenheit ohne mehr Dreiecke; Flächen, die selbst leuchten (Lampen, Bildschirme) | S | mittel | offen – Rauheit und Metall sind da (3D-3 C7). Einzelheiten aus meinem Wissen, Unterseite nicht gelesen |
+| 13 | Kaskaden-Schatten (Cascaded Shadow Maps) | Scharfe Schatten in der Nähe, Schatten auch weit weg | S | mittel | erledigt 2026-12-28: bis zu drei feine Kästen mit weichem Übergang, [`shadow_cascades`](3d/unreal/light.md#sonnenschatten-in-mehreren-kästen) |
+| 14 | Licht-Masken (Light Functions, IES Light Profiles) | Muster im Licht: Fenstergitter, Kegel einer Taschenlampe, ziehende Wolkenschatten | S, W | klein bis mittel, nach Nr. 3 | erledigt 2026-12-28: [Dia, IES-Profil und Wolkenschatten](3d/unreal/light.md#masken-vor-dem-licht) |
+| 15 | Partikel ausbauen (Niagara) | Leuchtspuren und Bänder, Rauch, der Licht annimmt, sehr viele Teilchen auf der GPU | S | mittel | erledigt 2026-12-28: [Schwärme und Bänder](3d/unreal/geometry.md#g5-schwärme-und-bänder) auf der GPU, auf Wunsch beleuchtet |
+| 16 | Weitere Material-Eingänge (Material Inputs, Bump Mapping) | Normal-Maps für feine Unebenheit ohne mehr Dreiecke; Flächen, die selbst leuchten (Lampen, Bildschirme) | S | mittel | erledigt 2026-12-28: [Normal-Maps überall](3d/unreal/surface.md#normal-maps-überall), [eigenes Leuchten](3d/unreal/surface.md#eigenes-leuchten), dazu [Tiefe in flachen Texturen](3d/unreal/surface.md#tiefe-in-einer-flachen-textur) und [Klarlack](3d/unreal/surface.md#klarlack) |
 
 **B – Später, erst wenn ein Spiel es braucht:**
 
 | Funktion (Name bei Unreal) | Was es bringt | Aufwand | Status |
 |---|---|---|---|
-| Stufen der virtualisierten Geometrie einfärben | Zeigt auf einen Blick, welche Detailstufe wo gewählt ist | klein bis mittel | offen – heute nur an den Flächen in der Ansicht der Richtungen zu sehen |
-| GPU-Zeit je Pass (Stat GPU) | Zeigt, welcher Schritt eines Bildes wie viel kostet | mittel | offen – nicht geprüft, ob SDL dafür Zeitstempel anbietet |
-| Kegel-Licht in der C-Schnittstelle (`knorke-pixel-c`) | Wizardry 7 bekommt Laternen und Scheinwerfer mit Richtung | klein | offen – erst wenn Wizardry es braucht; nur im GPU-Bild (ADR 0014) |
+| Stufen der virtualisierten Geometrie einfärben | Zeigt auf einen Blick, welche Detailstufe wo gewählt ist | klein bis mittel | erledigt 2026-12-28: `Inspect::Geometry` ([Ansichten](3d/unreal/tools.md#weitere-prüfansichten-unreal-buffer-visualization-nanite--light-complexity--und-quad-overdraw-ansicht)) |
+| GPU-Zeit je Pass (Stat GPU) | Zeigt, welcher Schritt eines Bildes wie viel kostet | mittel | nicht machbar (geprüft 2026-12-28): SDL-GPU 3.4 kennt keine Zeitstempel. Gemessen wird weiter die Zeit bis zum fertigen Bild, sonst mit RenderDoc oder dem Radeon GPU Profiler |
+| Kegel-Licht in der C-Schnittstelle (`knorke-pixel-c`) | Wizardry 7 bekommt Laternen und Scheinwerfer mit Richtung | klein | offen – die C-Schnittstelle ist nach ADR 0024 eingefroren, bis Wizardry es braucht; dann eine Funktion `pr_light_set_cone` |
 | Eigene Auflösung der Schattenkarte je Lampe | Eine Taschenlampe fein, viele kleine Lampen grob | klein bis mittel | offen – heute gilt `point_shadow_res` für alle |
 | Diagnose-Ansichten in der CLI (`knorke-agent`) | Agenten holen die Ansichten für jede 3D-Szene, nicht nur im Schießstand | klein bis mittel | offen – erst mit einem 3D-Spiel, das ein `Profile` hat |
-| Dunkle Ecken in halber Auflösung | Senkt die Kosten in 4K (heute gut 2 ms auf der RX 6700 XT) | klein bis mittel | offen – falls ein Zielgerät es braucht |
-| Dunkle Ecken nur auf dem Umgebungslicht | Sonne und Lampen hellen Ecken voll auf, wie bei Unreal | mittel | offen – braucht die Tiefe schon beim Beleuchten |
-| Dicken-Schätzung für dünne Dinge (GTAO) | Kein dunkler Hof hinter Beinen und Stangen | klein | offen |
-| Tiefenunschärfe (Depth of Field) | Unscharfer Hinter- oder Vordergrund für Zwischenszenen, Menüs und Zielen | mittel | offen |
-| Bewegungsunschärfe (Motion Blur) | Verwischen bei schneller Bewegung; braucht ein Bild der Geschwindigkeiten | mittel bis groß | offen – im Pixel-Look fraglich |
-| Farb-Tabellen (Color Grading mit LUT) | Ein fertiger Farb-Look aus einer Tabelle statt einzelner Regler | klein | offen – Sättigung, Kontrast und Tönung sind da |
-| Eigene Bild-Effekte je Spiel (Post Process Materials) | Das Spiel hängt einen eigenen Schritt in die Nachbearbeitung | mittel | offen |
-| Dynamische Auflösung und Hochskalieren (Dynamic Resolution, Screen Percentage, TAAU, FSR, DLSS, XeSS) | Hält die Bildrate, indem kleiner gezeichnet und vergrößert wird | mittel bis groß | offen – festes Skalieren kann `knorke-post`; erst wenn ein Spiel die Bildrate nicht hält |
-| Bild in eine Textur (Scene Capture 2D) | Überwachungsmonitor, Spiegel, Karte: eine zweite Ansicht als Textur auf einer Fläche | mittel bis groß | offen – Flächen lesen Texturen heute aus dem Texel-Pool, nicht aus Bildern der GPU |
-| Text in der Welt (Text Render Component) | Schilder und Schadenszahlen im Raum | klein bis mittel | offen – `knorke-text` gibt es für 2D |
-| Viele gleiche Meshes (Instanced Static Mesh), Gras und Laub | Tausende Kopien billig | mittel | offen – Instanzen gibt es für virtualisierte Geometrie; erst bei einem Spiel im Freien |
-| Mesh entlang einer Kurve (Spline Mesh) | Rohre, Kabel, Wege | mittel | offen |
-| Kontaktschatten (Contact Shadows) | Feine Schatten genau an Berührstellen | mittel | offen – braucht die Tiefe schon beim Beleuchten; Unreals Forward-Renderer bietet es nicht |
-| Volumetrischer Nebel, lokale Nebel-Volumen (Volumetric Fog, Local Fog Volumes) | Licht wird im Nebel sichtbar; Nebel nur an einer Stelle | groß | offen |
-| Flächenlicht (Rect Light) | Weiches Licht aus Fenstern und Leuchtröhren | mittel bis groß | offen |
-| Licht-Kanäle (Lighting Channels) | Ein Licht trifft nur ausgewählte Dinge | klein | offen |
-| Viele Lichter (Licht-Raster des Forward-Renderers) | Mehr als 16 Punktlichter je Bild | mittel bis groß | offen – heute die 16 nächsten (`MAX_LIGHTS`) |
-| Gebackenes Licht (Lightmass, Volumetric Lightmaps) | Indirektes Licht einmal vorab rechnen, zur Laufzeit ohne Kosten | groß | offen – erst wenn Sonden nicht reichen |
-| Weniger zeichnen (Precomputed Visibility, Cull Distance Volumes, View Frustum) | Vorberechnete Sichtbarkeit für Innenräume, Sichtweite nach Größe, Sichtkegel-Test für Chunks und einfache Meshes (im Code nicht gefunden) | mittel | offen – steht für den Shooter schon in 3D-5 („Sichtbarkeit“); nur nach Messung |
-| Kapsel-Schatten (Capsule Shadows) | Sehr weicher Schatten unter Figuren ohne Schattenkarte | klein bis mittel | offen |
+| Dunkle Ecken in halber Auflösung | Senkt die Kosten in 4K (heute gut 2 ms auf der RX 6700 XT) | klein bis mittel | erledigt 2026-12-28: [`half_size`](3d/unreal/shade.md#dunkle-ecken-in-halber-größe), 1,8 statt 3,4 ms in 4K |
+| Dunkle Ecken nur auf dem Umgebungslicht | Sonne und Lampen hellen Ecken voll auf, wie bei Unreal | mittel | erledigt 2026-12-28: [`ambient_only`](3d/unreal/shade.md#dunkle-ecken-nur-auf-dem-umgebungslicht) |
+| Dicken-Schätzung für dünne Dinge (GTAO) | Kein dunkler Hof hinter Beinen und Stangen | klein | erledigt 2026-12-28: [`thickness`](3d/unreal/shade.md#dicke-der-dinge-in-den-dunklen-ecken) |
+| Tiefenunschärfe (Depth of Field) | Unscharfer Hinter- oder Vordergrund für Zwischenszenen, Menüs und Zielen | mittel | erledigt 2026-12-28: hinten seit 3D-3 C17, vorn [`Focus::near`](3d/unreal/lens.md#unschärfe-davor) |
+| Bewegungsunschärfe (Motion Blur) | Verwischen bei schneller Bewegung; braucht ein Bild der Geschwindigkeiten | mittel bis groß | erledigt 2026-12-28 für die Kamera ([`motion_blur`](3d/unreal/lens.md#bewegungsunschärfe-der-kamera)); für bewegte Dinge offen, braucht ein Bild der Geschwindigkeiten |
+| Farb-Tabellen (Color Grading mit LUT) | Ein fertiger Farb-Look aus einer Tabelle statt einzelner Regler | klein | erledigt 2026-12-28: [`Lut`](3d/unreal/lens.md#farbtabelle) |
+| Eigene Bild-Effekte je Spiel (Post Process Materials) | Das Spiel hängt einen eigenen Schritt in die Nachbearbeitung | mittel | erledigt 2026-12-28: [`add_effect`](3d/unreal/lens.md#eigene-bildeffekte-eines-spiels) |
+| Dynamische Auflösung und Hochskalieren (Dynamic Resolution, Screen Percentage, TAAU, FSR, DLSS, XeSS) | Hält die Bildrate, indem kleiner gezeichnet und vergrößert wird | mittel bis groß | erledigt 2026-12-28: [`Upscaler` nach FSR 1 und `DynamicResolution`](3d/unreal/lens.md#hochrechnen-und-mitlaufende-auflösung). DLSS, XeSS und TAAU nicht: brauchen Bewegungsbilder oder fremde Bibliotheken |
+| Bild in eine Textur (Scene Capture 2D) | Überwachungsmonitor, Spiegel, Karte: eine zweite Ansicht als Textur auf einer Fläche | mittel bis groß | erledigt 2026-12-28: [`draw_into_texture`](3d/unreal/surface.md#ein-bild-in-einer-textur) |
+| Text in der Welt (Text Render Component) | Schilder und Schadenszahlen im Raum | klein bis mittel | erledigt 2026-12-28: [G7](3d/unreal/geometry.md#g7-schrift-in-der-welt) |
+| Viele gleiche Meshes (Instanced Static Mesh), Gras und Laub | Tausende Kopien billig | mittel | erledigt 2026-12-28: [Mengen](3d/unreal/geometry.md#g2-mengen-aus-einem-netz) mit Wind und Sichtweite |
+| Mesh entlang einer Kurve (Spline Mesh) | Rohre, Kabel, Wege | mittel | erledigt 2026-12-28: [G4](3d/unreal/geometry.md#g4-netz-entlang-einer-kurve) |
+| Kontaktschatten (Contact Shadows) | Feine Schatten genau an Berührstellen | mittel | erledigt 2026-12-28: [`contact_shadows`](3d/unreal/shade.md#kontaktschatten). Im Hof des Schießstands kaum zu sehen, dort aus |
+| Volumetrischer Nebel, lokale Nebel-Volumen (Volumetric Fog, Local Fog Volumes) | Licht wird im Nebel sichtbar; Nebel nur an einer Stelle | groß | erledigt 2026-12-28: Licht im Nebel seit 3D-3 C16, [Nebelbänke](3d/unreal/air.md#nebelbänke) an einer Stelle |
+| Flächenlicht (Rect Light) | Weiches Licht aus Fenstern und Leuchtröhren | mittel bis groß | erledigt 2026-12-28: [`Panel`](3d/unreal/light.md#flächenlicht) |
+| Licht-Kanäle (Lighting Channels) | Ein Licht trifft nur ausgewählte Dinge | klein | erledigt 2026-12-28: [`channels`](3d/unreal/light.md#lichtkanäle) |
+| Viele Lichter (Licht-Raster des Forward-Renderers) | Mehr als 16 Punktlichter je Bild | mittel bis groß | erledigt 2026-12-28: [`many_lights`](3d/unreal/light.md#viele-lampen), bis 1024 |
+| Gebackenes Licht (Lightmass, Volumetric Lightmaps) | Indirektes Licht einmal vorab rechnen, zur Laufzeit ohne Kosten | groß | offen – Sonde, Licht je Ort und weitergegebenes Licht (`bounce`) decken den Bedarf; Backen braucht zweite Texturkoordinaten und einen Bauschritt je Szene |
+| Weniger zeichnen (Precomputed Visibility, Cull Distance Volumes, View Frustum) | Vorberechnete Sichtbarkeit für Innenräume, Sichtweite nach Größe, Sichtkegel-Test für Chunks und einfache Meshes (im Code nicht gefunden) | mittel | erledigt 2026-12-28: Sichtkegel-Test und Sichtweite je Ding ([G1](3d/unreal/geometry.md#g1-unsichtbares-weglassen)). Vorberechnete Sichtbarkeit offen, nur nach Messung |
+| Kapsel-Schatten (Capsule Shadows) | Sehr weicher Schatten unter Figuren ohne Schattenkarte | klein bis mittel | erledigt 2026-12-28: [`Scene3d::capsules`](3d/unreal/shade.md#kapselschatten) |
 | Skinning auf der GPU (Skeletal Mesh Rendering Paths) | Viele animierte Figuren gleichzeitig | mittel | erledigt 2026-12-22 ([3D-3 C13](3d/3d-3-gpu-licht.md#c13-figuren)). Unterseite nicht gelesen |
-| Gelände (Landscape Materials) | Große Außenflächen mit gemischten Böden | groß | offen – erst bei einem Spiel im Freien |
+| Gelände (Landscape Materials) | Große Außenflächen mit gemischten Böden | groß | erledigt 2026-12-28: [`Terrain`](3d/unreal/geometry.md#g3-gelände) mit vier gemischten Böden |
 | Textur-Streaming, Virtual Texturing | Große Texturen nur dort laden, wo sie gebraucht werden | groß | offen – Knorkes Texturen sind klein |
-| Himmel aus Physik, HDR-Himmelsbild (Sky Atmosphere, HDRI Backdrop) | Himmel und Dunst nach Sonnenstand berechnet; Himmelsbild als Lichtquelle | mittel | offen – Verlauf, Himmelsbilder und Tageszeit-Licht sind da |
-| Lichtbrechung (Refraction) | Glas und Wasser verzerren, was dahinter liegt | mittel | offen |
-| Orthografische Kamera im 3D-Renderer (Orthographic Camera) | Ansicht ohne Fluchtpunkt für Karten und Iso-Spiele | klein bis mittel | offen |
-| GPU-Speicherübersicht (Render Resource Viewer) | Liste, welche Textur und welcher Puffer wie viel Speicher belegt | klein | offen |
+| Himmel aus Physik, HDR-Himmelsbild (Sky Atmosphere, HDRI Backdrop) | Himmel und Dunst nach Sonnenstand berechnet; Himmelsbild als Lichtquelle | mittel | erledigt 2026-12-28: [`Sky::air`](3d/unreal/air.md#luft), Sonnenstand nach Ort und Zeit, HDR-Bild als Himmel; am Strand benutzt |
+| Lichtbrechung (Refraction) | Glas und Wasser verzerren, was dahinter liegt | mittel | erledigt 2026-12-28: [`MeshDraw::bend`](3d/unreal/surface.md#lichtbrechung); die Wasserfläche bricht nicht |
+| Orthografische Kamera im 3D-Renderer (Orthographic Camera) | Ansicht ohne Fluchtpunkt für Karten und Iso-Spiele | klein bis mittel | erledigt 2026-12-28: [G6](3d/unreal/geometry.md#g6-bild-ohne-fluchtpunkt) |
+| GPU-Speicherübersicht (Render Resource Viewer) | Liste, welche Textur und welcher Puffer wie viel Speicher belegt | klein | erledigt 2026-12-28: [`Renderer3d::memory`](3d/unreal/tools.md#liste-des-gpu-speichers-unreal-render-resource-viewer) |
 
 **C – Schon da** (Name bei Unreal in Klammern): virtualisierte Geometrie (Nanite) mit Tiefenpyramide gegen Verdecktes (Hierarchical Z-Buffer Occlusion); Schattenkarten für Sonne und Punktlichter, weich und gestippelt, neu gezeichnet nur bei Änderung (Shadow Mapping); Entfernungsnebel; Himmel als Verlauf und als ziehende Himmelsbilder, Tageszeit-Licht (Sun and Sky); Streulicht und Spiegelung aus Umgebung und Sonde (Sky Light, Reflection Capture, Ambient Cubemap); Rauheit und Metall (Physically Based Materials); Bloom, Belichtung von Hand, Tonemapping, Sättigung, Kontrast, Tönung, Vignette, CRT und Skalieren in `knorke-post` (Post Process Effects); Sprites, die zur Kamera zeigen (Billboard); Partikel von der CPU; Skelett-Animation; Glas, Alpha und additiv, sortiert und beleuchtet (Lit Translucency); Detailstufen für Texturen; Sichtweite (Distance Culling). Ohne Vorbild bei Unreal: Palette, Dither, Umrisse und Lichtstufen für den Pixel-Look. RenderDoc sollte von außen gehen, das ist nicht geprüft.
+
+**Aus D doch gebaut (Auftrag Manuel, 2026-12-28 „bau das ganze Zeug ein“):** [Wolken mit Körper](3d/unreal/air.md#wolken-mit-körper), [Licht, das Flächen weitergeben](3d/unreal/shade.md#licht-das-flächen-weitergeben) (Screen Space Global Illumination), [Path Tracer](3d/unreal/tools.md#nachgerechnetes-referenzbild-unreal-path-tracer) als Prüfwerkzeug auf der CPU, [Standbilder in höchster Güte](3d/unreal/tools.md#standbilder-in-höchster-güte-unreal-movie-render-queue) (Movie Render Queue).
 
 **D – Nicht übernehmen (verworfen):**
 
 | Funktion bei Unreal | Grund |
 |---|---|
-| Lumen, Hardware-Raytracing (Schatten, Spiegelung, AO, Durchsichtiges, GI), Path Tracer, MegaLights, Screen Space Global Illumination | Zu groß für den Nutzen im Pixel-Look; indirektes Licht kommt aus Sonden |
-| Virtual Shadow Maps, Mesh Distance Fields (Distance Field Shadows und AO, Global Distance Field) | Zu groß; Kaskaden-Schatten (A 13) und dunkle Ecken (A 1) decken den Bedarf |
+| Lumen, Hardware-Raytracing (Schatten, Spiegelung, AO, Durchsichtiges, GI) | SDL-GPU gibt keine Raytracing-Befehle her. Indirektes Licht kommt aus Sonden, Licht je Ort und `bounce` |
+| Virtual Shadow Maps, Mesh Distance Fields (Distance Field Shadows und AO, Global Distance Field) | Zu groß; Kaskaden- und Kontaktschatten und dunkle Ecken (A 1) decken den Bedarf |
 | Substrate, Material-Editor (Instances, Functions, Layered Materials, Expressions, Analyzer) | Shader schreibt bei Knorke der Agent als Text; mehr Flächen-Modelle erst bei einem Spiel, das sie zeigt |
 | Temporal Super Resolution, Thin Geometry Detection | Braucht Bewegungsbilder und passt nicht zum Pixel-Look |
-| Volumetrische Wolken, Heterogeneous Volumes, Sparse Volume Textures | Zu groß; Wolken gehen als ziehende Himmelsbilder |
+| Heterogeneous Volumes, Sparse Volume Textures | Kein Abnehmer für Rauch aus Simulationsdaten; Nebelbänke und Schwärme decken den Bedarf |
 | Detailstufen von Hand je Mesh (LODs), Hardware Occlusion Queries | Ersetzt durch virtualisierte Geometrie und Tiefenpyramide |
 | Physical Lighting Units, Large World Coordinates | Kein Spiel braucht echte Einheiten oder Welten über die Genauigkeit von `f32` hinaus |
 | Qualitäts-Stufen als Schalter der Engine (Scalability) | Optionen setzt das Spiel (`Options3d`); schneller ohne sichtbaren Unterschied wird fest eingebaut, ohne Schalter |
-| Movie Render Queue, Mobil-Renderer und Vorschau, VR-Funktionen (Round Robin Occlusion, Instanced Stereo), Neural Network Engine, Editor-Fenster (Light Mixer, UV Editor) | Kein Abnehmer |
+| Mobil-Renderer und Vorschau, VR-Funktionen (Round Robin Occlusion, Instanced Stereo), Neural Network Engine, Editor-Fenster (Light Mixer, UV Editor) | Kein Abnehmer |

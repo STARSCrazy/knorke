@@ -26,6 +26,8 @@
 //! Coordinate space: world space of `knorke-scene3d` (x east, y up, z south); the view uniform
 //! carries the camera basis, the shader maps world to view space itself.
 
+#[cfg_attr(not(feature = "gpu"), allow(dead_code, reason = "for the renderer"))]
+mod air;
 mod backdrop;
 #[cfg(feature = "virtual-geometry")]
 pub mod geometry;
@@ -35,6 +37,8 @@ mod inspect;
 mod light;
 mod look;
 mod lut;
+#[cfg_attr(not(feature = "gpu"), allow(dead_code, reason = "for the renderer"))]
+mod many;
 mod material;
 mod pool;
 #[cfg(feature = "gpu")]
@@ -43,23 +47,27 @@ mod resolution;
 #[cfg_attr(not(feature = "gpu"), allow(dead_code, reason = "for the renderer"))]
 mod sea;
 mod shadow;
+#[cfg(feature = "gpu")]
+mod still;
 mod view;
 
 /// The surface of a texture (3D-3 C7), set with `Textures::set_surface`, and the light it gives off.
 pub use knorke_scene3d::textures::{Glow, Surface};
 
+pub use air::{AirUniform, CloudUniform};
 pub use backdrop::{BackLayer, back_layers};
 pub use grid_chunks::{
     CHUNK, GridChunks, GridQuad, NO_CAST, REPEAT, SOLID, SUN_ONLY, build_shadow, grid_quad,
 };
 pub use inspect::{Inspect, Map};
-pub use knorke_scene3d::{Sea, Shore, Sky};
+pub use knorke_scene3d::air::{Air, AirLight, AirTables, Clouds};
+pub use knorke_scene3d::{Sea, Shore, Sky, SkyPicture};
 pub use light::{Environment, FrameLight, LightUniform, Places, Probe, Room};
 pub use look::{
-    AmbientOcclusion, Exposure, Film, Flare, FlareUniform, Focus, Fog, LensUniform, LookUniform,
-    Mist, MistUniform, MotionUniform, OcclusionUniform, Outlines, PixelUniform, flare_uniform,
-    lens_uniform, look_uniform, mist_uniform, motion_uniform, occlusion_uniform, palette_table,
-    pixel_uniform,
+    AmbientOcclusion, Bounce, Exposure, Film, Flare, FlareUniform, Focus, Fog, FogUniform,
+    LensUniform, LookUniform, Mist, MistUniform, MotionUniform, OcclusionUniform, Outlines,
+    PixelUniform, flare_uniform, fog_uniform, lens_uniform, look_uniform, mist_uniform,
+    motion_uniform, occlusion_uniform, palette_table, pixel_uniform,
 };
 pub use lut::{Lut, RENDER3D_LUT};
 pub use material::{Material, materials};
@@ -70,7 +78,7 @@ pub use renderer::stream::{
 };
 #[cfg(feature = "gpu")]
 pub use renderer::{
-    DEPTH_FORMAT, EffectId, Frame3d, Options3d, RENDER3D_EFFECT, RENDER3D_HAIR,
+    DEPTH_FORMAT, EffectId, Frame3d, Memory3d, Options3d, RENDER3D_EFFECT, RENDER3D_HAIR,
     RENDER3D_INVALID_TARGET, RENDER3D_NOT_PREPARED, RENDER3D_POSE, RENDER3D_PROBE_SIZE,
     RENDER3D_STALE_GRID, Renderer3d, SHADER_PACKS, SHADOW_FORMAT, Stats3d, Upscaler,
 };
@@ -79,4 +87,6 @@ pub use sea::SeaUniform;
 pub use shadow::{
     SunRows, billboard_caster, cone_rows, face_anchor, face_rows, sun_anchor, sun_rows,
 };
+#[cfg(feature = "gpu")]
+pub use still::{Still, Stills};
 pub use view::{ViewUniform, screen_sub, view_uniform};

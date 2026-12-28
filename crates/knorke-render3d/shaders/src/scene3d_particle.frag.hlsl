@@ -32,5 +32,5 @@ OpaqueOut main(ParticleIn i)
         }
         c = Decoded(texel) * i.tint;
     }
-    return Opaque(Fogged(c, ViewDepth(i.position)), i.normal, i.position);
+    return Shining(Opaque(Fogged(c, ViewDepth(i.position)), i.normal, i.position));
 }

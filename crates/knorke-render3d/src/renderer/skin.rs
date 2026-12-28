@@ -160,7 +160,7 @@ impl<'d> Renderer3d<'d> {
                 revision,
                 buffer: Vertices::Posed(buffer),
                 centre: (low + high) * 0.5,
-                heights: (low.y, high.y),
+                bounds: (low, high),
             },
         );
         skins.jobs.push(Job {
@@ -176,6 +176,13 @@ impl<'d> Renderer3d<'d> {
         skins.presses.extend_from_slice(pose.presses());
         self.stats.skinned += vertices;
         Ok(())
+    }
+}
+
+impl Skins<'_> {
+    pub(super) fn memory(&self, held: &mut memory::Held) {
+        self.bodies.iter().for_each(|(_, b)| held.buffer(&b.rest));
+        held.buffer(&self.table);
     }
 }
 

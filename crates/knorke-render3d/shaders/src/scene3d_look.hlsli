@@ -58,9 +58,9 @@ float3 Grade(float3 c)
     return o;
 }
 
-// The targets of an opaque program (C6): the colour and, for the outlines of the look pass, the face normal and the
-// view depth as the CPU's G-buffer holds them (depth 0 = nothing drawn). Passes without outlines have no second
-// target, and its write is dropped.
+// The targets of an opaque program (C6): the colour and, for the outlines of the look pass and what lights the picture
+// once more, the face normal and the view depth as the CPU's G-buffer holds them (depth 0 = nothing drawn). Passes
+// without either have no second target, and its write is dropped.
 struct OpaqueOut
 {
     float4 color : SV_Target0;
@@ -72,6 +72,13 @@ static const uint kInspectDepth = 1u;
 static const uint kInspectNormals = 2u;
 static const uint kInspectLight = 3u;
 static const uint kInspectLevels = 4u;
+static const uint kInspectLamps = 5u;
+static const uint kInspectSurfaces = 6u;
+static const uint kInspectGeometry = 7u;
+static const uint kInspectOverdraw = 8u;
+
+// What a transparent draw adds to a pixel under `Inspect::Overdraw`.
+static const float4 kLayer = float4(1.0 / 4.0, 1.0 / 16.0, 1.0 / 64.0, 1.0);
 
 OpaqueOut Opaque(float3 color, float3 normal, float4 position)
 {
@@ -83,8 +90,28 @@ OpaqueOut Opaque(float3 color, float3 normal, float4 position)
         // the linear value of the sRGB value
         float3 s = 0.5 * normal + 0.5;
         o.color.rgb = lerp(pow((s + 0.055) / 1.055, 2.4), s / 12.92, step(s, 0.04045));
+    } else if (LookOn.w == kInspectOverdraw) {
+        o.color.rgb = 0.0;
     }
     o.surface = float4(normal, ViewDepth(position));
+#ifdef SCENE3D_SMOOTH
+    o.surface.w = -o.surface.w; // round between its vertices: it took its sun shadow another way (scene3d_relight.hlsli)
+#endif
+    return o;
+}
+
+// Marks in the second target for scene3d_relight.hlsli, as the length of the normal, which SurfaceAt of the look
+// pass gives back to the bit. Two long: a pixel with light of its own, not to be taken for what falls on it.
+OpaqueOut Shining(OpaqueOut o)
+{
+    o.surface.xyz *= 2.0;
+    return o;
+}
+
+// Half as long: a billboard, which lamps light as if it faced them.
+OpaqueOut Board(OpaqueOut o)
+{
+    o.surface.xyz *= 0.5;
     return o;
 }
 

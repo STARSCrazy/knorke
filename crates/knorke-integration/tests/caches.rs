@@ -38,7 +38,7 @@ fn torch(x: f32, z: f32, radius: f32) -> PointLight {
         flicker: 0.5,
         seed: 3,
         shadows: true,
-        cone: None,
+        ..Default::default()
     }
 }
 
@@ -48,6 +48,7 @@ fn sun(x: f32) -> Option<Sun> {
         color: Srgba8::rgb(0xff, 0xf0, 0xd0),
         strength: 0.8,
         shadows: true,
+        ..Default::default()
     })
 }
 

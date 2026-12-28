@@ -2,7 +2,7 @@
 //! view, the shadow maps and the map of the ambient occlusion, and the frame's counters on
 //! the console. For agents and people who look for a mistake in the picture.
 //!
-//! `cargo run -p knorke-range --features view,sdl-build-static --example yard_pictures -- <folder> [night] [flashlight] [x z yaw pitch]`
+//! `cargo run -p knorke-range --features view,sdl-build-static --example yard_pictures -- <folder> [night] [flashlight] [beach] [x z yaw pitch]`
 //!
 //! Needs a Vulkan device and the packs of `cargo xtask shaders`.
 
@@ -71,9 +71,10 @@ fn main() -> Result<(), String> {
     let mut args = std::env::args().skip(1).peekable();
     let folder = args
         .next()
-        .ok_or("usage: <folder> [night] [flashlight] [x z yaw pitch]")?;
+        .ok_or("usage: <folder> [night] [flashlight] [beach] [x z yaw pitch]")?;
     let night = args.next_if_eq("night").is_some();
     let flashlight = args.next_if_eq("flashlight").is_some();
+    let beach = args.next_if_eq("beach").is_some();
     let place = args
         .map(|a| a.parse::<f32>().map_err(|e| format!("{a}: {e}")))
         .collect::<Result<Vec<_>, _>>()?;
@@ -102,11 +103,15 @@ fn main() -> Result<(), String> {
     );
     let mut view = View::new(gpu, packs).map_err(|d| d.message)?;
     (view.night, view.flashlight) = (night, flashlight);
+    if beach {
+        view.set_beach();
+    }
     // a few frames first, so the yard's detail has streamed in
     let picture = shot(gpu, &mut view, &target, &sim, 60)?;
     save(&folder.join("picture.png"), W, H, &picture)?;
     println!("{:#?}", view.renderer().stats());
     if let Some(map) = view.renderer().map(Map::Occlusion) {
+        // twice the picture's size where that is drawn large and shrunk
         let bytes = read_texture(gpu, map);
         let grey: Vec<u8> = bytes
             .as_chunks::<2>()
@@ -114,7 +119,12 @@ fn main() -> Result<(), String> {
             .iter()
             .flat_map(|p| [255 - p[0]; 3])
             .collect();
-        save(&folder.join("occlusion.png"), W, H, &grey)?;
+        save(
+            &folder.join("occlusion.png"),
+            map.width(),
+            map.height(),
+            &grey,
+        )?;
     }
     for (which, name) in [
         (Map::SunShadow, "sun_shadow.png"),
@@ -150,10 +160,16 @@ fn main() -> Result<(), String> {
             .collect();
         save(&folder.join(name), w, h, &grey)?;
     }
-    for (i, name) in Inspect::ALL
-        .into_iter()
-        .zip(["depth", "normals", "light", "texture_levels"])
-    {
+    for (i, name) in Inspect::ALL.into_iter().zip([
+        "depth",
+        "normals",
+        "light",
+        "texture_levels",
+        "lamps",
+        "surfaces",
+        "geometry",
+        "overdraw",
+    ]) {
         view.inspect = Some(i);
         let picture = shot(gpu, &mut view, &target, &sim, 1)?;
         save(&folder.join(format!("{name}.png")), W, H, &picture)?;

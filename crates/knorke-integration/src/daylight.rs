@@ -117,17 +117,54 @@ impl DayCycle {
 
         let (rise_sin, rise_cos) = det::sin_cos(core::f32::consts::PI * s);
         let height = rise_sin; // 0 at the horizon, 1 at the top of the arc
-        let mut elevation = self.max_elevation * height;
-        // Only a positive limit clamps, so the default (0) keeps every direction bit for bit.
-        if self.min_elevation > 0.0 && elevation < self.min_elevation {
-            elevation = self.min_elevation;
-        }
-        let (el_sin, el_cos) = det::sin_cos(elevation);
+        let (el_sin, el_cos) = det::sin_cos(self.lifted(self.max_elevation * height));
         let toward = Vec3::new(
             rise_cos * el_cos,
             el_sin,
             self.noon_side.signum() * rise_sin * el_cos,
         );
+        self.shine(toward, height, is_day, day)
+    }
+
+    /// The light under a sun at the unit vector `to_sun`, as [`sun_at`] gives it for a place on
+    /// earth, in place of the arc of this cycle: `sunrise`, `day_length` and `noon_side` do not
+    /// count, and `max_elevation` only says from where on the sun shines in full. The ambient light
+    /// rises over the angle the sun climbs in `twilight` minutes. The moon of the night is full: it
+    /// stands opposite the sun.
+    pub fn under(&self, to_sun: Vec3) -> Daylight {
+        let is_day = to_sun.y > 0.0;
+        let to = if is_day { to_sun } else { -to_sun };
+        let level = det::hypot(to.x, to.z);
+        let elevation = det::atan2(to.y, level);
+        let height = (elevation / det::max(self.max_elevation, 1e-3)).clamp(0.0, 1.0);
+        let day = if is_day {
+            let turn = core::f32::consts::TAU / DAY;
+            smooth(elevation / (det::max(self.twilight, 1e-3) * turn))
+        } else {
+            0.0
+        };
+        let (el_sin, el_cos) = det::sin_cos(self.lifted(elevation));
+        let out = el_cos / det::max(level, 1e-6);
+        self.shine(
+            Vec3::new(to.x * out, el_sin, to.z * out),
+            height,
+            is_day,
+            day,
+        )
+    }
+
+    /// `elevation`, not below `min_elevation`.
+    fn lifted(&self, elevation: f32) -> f32 {
+        // Only a positive limit clamps, so the default (0) keeps every direction bit for bit.
+        if self.min_elevation > 0.0 && elevation < self.min_elevation {
+            self.min_elevation
+        } else {
+            elevation
+        }
+    }
+
+    /// The light of sun or moon at the unit vector `toward`, `height` (0..1) up its arc.
+    fn shine(&self, toward: Vec3, height: f32, is_day: bool, day: f32) -> Daylight {
         let (color, strength) = if is_day {
             (
                 mix(self.sun_low, self.sun_high, smooth(height * 2.0)),
@@ -143,12 +180,63 @@ impl DayCycle {
                 color,
                 strength: strength * smooth(height * 4.0),
                 shadows: self.shadows,
+                ..Default::default()
             },
             ambient_color: mix(night.0, full.0, day),
             ambient_strength: night.1 + (full.1 - night.1) * day,
             day,
         }
     }
+}
+
+/// The unit vector to the sun (x east, y up, z south) from a place on earth, `latitude` degrees
+/// north and `longitude` degrees east, on the `date` (year, month, day) of the Gregorian calendar
+/// at `utc` minutes after midnight, universal time. Its elevation is the arc sine of y.
+///
+/// After Meeus, "Astronomical Algorithms" (1998), chapters 7, 12, 13 and 25: a hundredth of a
+/// degree off at most between 1900 and 2100. Without the bend of the light in the air, which lifts
+/// a sun at the horizon by half a degree.
+pub fn sun_at(latitude: f64, longitude: f64, date: (i32, u32, u32), utc: f64) -> Vec3 {
+    let (year, month, day) = date;
+    // days since noon of 1 January 2000
+    let (y, m) = if month > 2 {
+        (year, month)
+    } else {
+        (year - 1, month + 12)
+    };
+    let (y, m) = (f64::from(y), f64::from(m));
+    let century = (y / 100.0).floor();
+    let midnight =
+        (365.25 * (y + 4716.0)).floor() + (30.6001 * (m + 1.0)).floor() + f64::from(day) + 2.0
+            - century
+            + (century / 4.0).floor()
+            - 1524.5;
+    let days = midnight - 2_451_545.0 + utc / f64::from(DAY);
+    let t = days / 36_525.0;
+
+    let turn = |degrees: f64| det::sin_cos(degrees.rem_euclid(360.0).to_radians() as f32);
+    let mean = 280.46646 + t * (36000.76983 + 0.0003032 * t);
+    let round = 357.52911 + t * (35999.05029 - 0.0001537 * t);
+    let part = |k: f64| f64::from(turn(k * round).0);
+    let ahead = (1.914602 - t * (0.004817 + 0.000014 * t)) * part(1.0)
+        + (0.019993 - 0.000101 * t) * part(2.0)
+        + 0.000289 * part(3.0);
+    let (node_sin, node_cos) = turn(125.04 - 1934.136 * t);
+    let along = mean + ahead - 0.00569 - 0.00478 * f64::from(node_sin);
+    let (along_sin, along_cos) = turn(along);
+    let (tilt_sin, tilt_cos) = turn(23.439291 - 0.0130042 * t + 0.00256 * f64::from(node_cos));
+    // the sun over the turning earth: x to the spring point, z to the pole
+    let sun = Vec3::new(along_cos, tilt_cos * along_sin, tilt_sin * along_sin);
+
+    let sidereal = 280.46061837 + 360.98564736629 * days + 0.000387933 * t * t;
+    let (here_sin, here_cos) = turn(sidereal + longitude);
+    let (lat_sin, lat_cos) = turn(latitude);
+    let out = sun.x * here_cos + sun.y * here_sin;
+    Vec3::new(
+        sun.y * here_cos - sun.x * here_sin,
+        lat_cos * out + lat_sin * sun.z,
+        lat_sin * out - lat_cos * sun.z,
+    )
 }
 
 /// A colour that follows the day: `night` at `day` 0, `twilight` at 0.5, `full` at 1 (`day` as in
@@ -256,6 +344,61 @@ mod tests {
         for m in (0..1440).step_by(7) {
             assert_eq!(off.at(m as f32), free.at(m as f32));
         }
+    }
+
+    #[test]
+    fn the_sun_stands_where_almanacs_say() {
+        let degrees = |v: Vec3| {
+            let up = f64::from(det::atan2(v.y, det::hypot(v.x, v.z))).to_degrees();
+            // clockwise from north
+            let round = f64::from(det::atan2(v.x, -v.z)).to_degrees();
+            (up, round.rem_euclid(360.0))
+        };
+        // Reda and Andreas, "Solar Position Algorithm" (NREL/TP-560-34302), example: elevation
+        // without refraction and azimuth at 19:30:30 universal time
+        let golden = degrees(sun_at(
+            39.742476,
+            -105.1786,
+            (2003, 10, 17),
+            19.0 * 60.0 + 30.5,
+        ));
+        assert!((golden.0 - 39.872).abs() < 0.02, "{golden:?}");
+        assert!((golden.1 - 194.340).abs() < 0.02, "{golden:?}");
+        // from the pole the elevation is the declination: Meeus, example 25.a, and the equinox of
+        // 20 March 2000 at 7:35
+        let pole = |date, utc| degrees(sun_at(90.0, 0.0, date, utc)).0;
+        assert!((pole((1992, 10, 13), 0.0) + 7.785).abs() < 0.01);
+        assert!(pole((2000, 3, 20), 455.0).abs() < 0.01);
+        // south of the equator it passes the north
+        let sydney = degrees(sun_at(-33.87, 151.21, (2026, 6, 21), 115.0));
+        assert!(
+            (sydney.0 - (90.0 - 33.87 - 23.44)).abs() < 0.1,
+            "{sydney:?}"
+        );
+        assert!(sydney.1 < 5.0 || sydney.1 > 355.0, "{sydney:?}");
+    }
+
+    #[test]
+    fn a_day_cycle_follows_a_given_sun() {
+        let c = DayCycle::default();
+        let high = Vec3::new(0.6, 0.8, 0.0);
+        let noon = c.under(high);
+        assert!((noon.sun.dir + high).length() < 1e-6 && noon.sun.color == c.sun_high);
+        assert_eq!((noon.day, noon.sun.strength), (1.0, c.sun_strength));
+        let night = c.under(-high);
+        assert!(
+            (night.sun.dir + high).length() < 1e-6,
+            "a full moon opposite"
+        );
+        assert_eq!((night.day, night.sun.color), (0.0, c.moon));
+        let low = Vec3::new(1.0, 0.01, 0.0);
+        let steep = DayCycle {
+            min_elevation: 0.2,
+            ..c
+        };
+        assert!((steep.under(low).sun.dir.y + det::sin(0.2)).abs() < 1e-6);
+        let dawn = c.under(low);
+        assert!(dawn.day < 0.05 && dawn.sun.strength < 0.05);
     }
 
     #[test]

@@ -8,6 +8,7 @@
 //!
 //! `knorke-render3d` draws it. The numbers here are the same on every platform, so a
 //! simulation may use them.
+use crate::air::{Air, Clouds};
 use knorke_math::{Srgba8, Vec2, det};
 use knorke_types::{splitmix64, unit_f32};
 
@@ -105,6 +106,29 @@ pub struct Sky {
     pub drift: Vec2,
     /// How bright the glow around the sun is; 0 = no sun to see.
     pub sun: f32,
+    /// The sky itself as the air makes it, by the height of the sun, in place of background and
+    /// gradient. Those and the backdrop's layers (stars) show only where it is dark. Distant things
+    /// fade into it. `None` = the background's.
+    pub air: Option<Air>,
+    /// A picture all around in place of background, gradient and the air's sky; `None` = none.
+    /// The probe takes it up, so it lights the scene.
+    pub picture: Option<SkyPicture>,
+    /// Clouds with a body, before the flat ones; `None` = none.
+    pub thick: Option<Clouds>,
+}
+
+/// A picture of a whole sky, twice as wide as high: across all the ways of the compass, down
+/// from straight up to straight down. A [`Backdrop`](crate::Backdrop) is the choice for pixel art,
+/// for a part of the sky and for more than one layer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SkyPicture {
+    /// The texture, a photo ([`Texture::smoothed`](crate::Texture::smoothed)) or one of
+    /// [`read_hdr`](crate::read_hdr).
+    pub texture: i32,
+    /// Where the middle of the picture lies: 0 = north (-z), radians clockwise seen from above.
+    pub turn: f32,
+    /// Factor on its light.
+    pub brightness: f32,
 }
 
 impl Default for Sky {
@@ -113,7 +137,22 @@ impl Default for Sky {
             clouds: 0.4,
             drift: Vec2::new(6.0, 2.0),
             sun: 1.0,
+            air: None,
+            picture: None,
+            thick: None,
         }
+    }
+}
+
+impl Sky {
+    /// Of the sky what lights a scene on its own: neither sun nor clouds. `None` = nothing.
+    pub fn bare(self) -> Option<Self> {
+        (self.picture.is_some() || self.air.is_some()).then_some(Self {
+            clouds: 0.0,
+            sun: 0.0,
+            thick: None,
+            ..self
+        })
     }
 }
 

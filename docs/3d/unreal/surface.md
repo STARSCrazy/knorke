@@ -87,9 +87,9 @@ Stand 2026-12-28.
 
 ## Kosten, wenn nichts davon benutzt wird
 
-Leuchten, Tiefe, Klarlack und Räume machen die Flächenprogramme langsamer, auch wo sie nichts tun. Darum gibt es die deckenden Flächenprogramme doppelt (`PLAIN` in `renderer.rs`, `SCENE3D_PLAIN` in den Shadern): Solange keine Textur der Szene so etwas hat und kein Raum aufgenommen ist, zeichnen die schlichten. Beide geben dasselbe Bild. Die Tests vergleichen sie bitgleich, denn dort trägt eine andere Textur der Szene die Angabe.
+Leuchten, Tiefe, Klarlack und Räume machen die Flächenprogramme langsamer, auch wo sie nichts tun. Darum stehen sie nur im zweiten Satz der Programme, den auch das [Licht](light.md) hat (`scene3d_*_rich.frag`, `RICH` in `renderer.rs`): Solange keine Textur der Szene so etwas hat, kein Raum aufgenommen ist und kein seltenes Licht scheint, zeichnen die schlichten. Beide geben dasselbe Bild. Die Tests vergleichen sie bitgleich, denn dort trägt eine andere Textur der Szene die Angabe.
 
-Gemessen auf der RX 6700 XT unter Vulkan, 2026-12-28, Debug-Bau: ein Netz über das ganze Bild bei 3840 × 2160 mit einer Aufnahme, acht Bilder je Befehlspuffer, Zeit je Bild bis zum Ende auf der Grafikkarte, Mittel des schnellsten Zehntels, Spanne aus drei Läufen:
+Gemessen vor der Zusammenlegung mit dem Licht auf der RX 6700 XT unter Vulkan, 2026-12-28, Debug-Bau: ein Netz über das ganze Bild bei 3840 × 2160 mit einer Aufnahme, acht Bilder je Befehlspuffer, Zeit je Bild bis zum Ende auf der Grafikkarte, Mittel des schnellsten Zehntels, Spanne aus drei Läufen:
 
 | Fläche | vor diesem Paket | schlicht | mit allem |
 | --- | --- | --- | --- |
@@ -98,11 +98,11 @@ Gemessen auf der RX 6700 XT unter Vulkan, 2026-12-28, Debug-Bau: ein Netz über 
 | rund, matt | 0,93 bis 0,97 ms | 0,96 bis 0,99 ms | 1,12 ms |
 | rund, Metall | 1,62 bis 1,69 ms | 1,65 bis 1,67 ms | 1,94 bis 1,96 ms |
 
-Was den schlichten auf ebenen Flächen noch fehlt, kosten die Normal-Maps, die dort jetzt auch wirken. Durchsichtige Flächen haben nur die vollen Programme.
+Was den schlichten auf ebenen Flächen noch fehlt, kosten die Normal-Maps, die dort jetzt auch wirken. Nur Glas, das bricht, hat immer das volle Programm.
 
 ## Übersetzungszeit der Shader
 
-Je mehr die Flächenprogramme können, desto länger übersetzt sie der Treiber beim allerersten Start. Danach liegen sie in seinem Zwischenspeicher. Übersetzt wird, was die Szene braucht. Kommt das erste Leuchten oder der erste Raum erst mitten im Spiel, stockt es dort einmal. Gemessen auf der RX 6700 XT unter Vulkan, 2026-12-28, Debug-Bau, erstes `prepare` einer leeren Szene mit Licht, je zwei Läufe mit neuem Programmnamen:
+Je mehr die Flächenprogramme können, desto länger übersetzt sie der Treiber beim allerersten Start. Danach liegen sie in seinem Zwischenspeicher. Übersetzt wird, was die Szene braucht. Kommt das erste Leuchten oder der erste Raum erst mitten im Spiel, stockt es dort einmal; `Renderer3d::warm` baut sie vorab. Gemessen vor der Zusammenlegung mit dem Licht auf der RX 6700 XT unter Vulkan, 2026-12-28, Debug-Bau, erstes `prepare` einer leeren Szene mit Licht, je zwei Läufe mit neuem Programmnamen:
 
 | Programme | erstes `prepare` | zusätzlich mit Umrissen |
 | --- | --- | --- |

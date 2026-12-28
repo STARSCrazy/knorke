@@ -11,10 +11,20 @@ cbuffer MistFrame : register(b0, space3)
 {
     float4 MistProj; // cx, cy, focal, near (pixels), as ViewUniform
     float4 Thick;    // density at the floor per world unit, the floor's height, 1 / height of the mist, reach
-    float4 Grain;    // target width and height (pixels), how much light goes on ahead (0..1)
+    float4 Grain;    // target width and height (pixels), how much light goes on ahead (0..1), reach of the mist without banks
+#ifdef SCENE3D_CLOUDS
+    // `CloudUniform` of air.rs, which has only the first three rows in common; lengths in kilometres
+    float4 CloudLayer; // height from, to, share of the sky, light lost per kilometre
+    float4 CloudForm;  // 1 / size of the cube of noise, how far it has drifted (x, z)
+    float4 CloudSun;   // to the light, unit vector
+    float4 CloudLight; // its colour
+    float4 CloudAbove; // light from the sky above
+    float4 CloudBelow; // from around and below; the colour far ones fade to without air
+#else
     float4 Glow;     // factors of the light from everywhere and of the lamps
     float4 Patches;  // how far the patches have drifted (in patches, from 0 to 256), how uneven they are (0 = even)
     float4 Patch;    // 1 / size of a patch
+#endif
 };
 
 // Pixels of the picture a side of a texel of the map: mist is smooth, and so its cost hardly grows with the picture.

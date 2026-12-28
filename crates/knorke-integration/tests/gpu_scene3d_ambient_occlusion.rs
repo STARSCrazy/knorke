@@ -280,6 +280,7 @@ fn creases_are_shaded_and_open_faces_are_not() {
     let on = Some(AmbientOcclusion {
         radius: RADIUS,
         strength: 1.0,
+        ..AmbientOcclusion::default()
     });
     let with = |ambient_occlusion| Options3d {
         ambient_occlusion,
@@ -300,6 +301,7 @@ fn creases_are_shaded_and_open_faces_are_not() {
         let none = Some(AmbientOcclusion {
             radius: RADIUS,
             strength: 0.0,
+            ..AmbientOcclusion::default()
         });
         assert_eq!(shot(&yard.list, with(none)), plain, "strength 0 is off");
         let shaded = shot(&yard.list, with(on));
@@ -558,6 +560,7 @@ fn a_round_thing_shows_no_sides_in_its_shade() {
                 ambient_occlusion: Some(AmbientOcclusion {
                     radius: 0.8,
                     strength: 1.0,
+                    ..AmbientOcclusion::default()
                 }),
                 ..Options3d::default()
             },

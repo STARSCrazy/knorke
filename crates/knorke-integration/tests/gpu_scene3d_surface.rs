@@ -100,6 +100,7 @@ fn lamp(pos: [f32; 3], strength: f32, radius: f32) -> PointLight {
         seed: 0,
         shadows: false,
         cone: None,
+        ..Default::default()
     }
 }
 
@@ -120,6 +121,7 @@ fn under_lamp_and_sun(scene: &mut Scene3d) {
         color: Srgba8::WHITE,
         strength: 0.2,
         shadows: true,
+        ..Default::default()
     });
 }
 
@@ -326,6 +328,7 @@ fn brick_room(scene: &mut Scene3d, list: &mut DrawList, depth: f32) {
         color: Srgba8::from_rgb_u32(0xc0d0ff),
         strength: 0.35,
         shadows: true,
+        ..Default::default()
     });
 }
 
@@ -564,6 +567,7 @@ fn a_deep_relief_hides_what_lies_low() {
                     color: Srgba8::WHITE,
                     strength: 1.0,
                     shadows: true,
+                    ..Default::default()
                 });
                 let options = Options3d {
                     shadow_half: 8.0,

@@ -29,6 +29,7 @@
 //! Shaders of a set of packs on one device, created on first use.
 
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::ffi::CString;
 use std::path::Path;
 
@@ -91,6 +92,8 @@ pub struct ShaderLibrary<'d> {
     gpu: Gpu<'d>,
     packs: ShaderPacks,
     shaders: Vec<Option<GpuHandle<'d, SDL_GPUShader>>>,
+    /// The compute programs [`Compute64::new`](crate::Compute64::new) has built, by name.
+    pub(crate) kernels: RefCell<Vec<(String, crate::Compute64<'d>)>>,
 }
 
 impl core::fmt::Debug for ShaderLibrary<'_> {
@@ -129,6 +132,7 @@ impl<'d> ShaderLibrary<'d> {
             gpu,
             packs,
             shaders,
+            kernels: RefCell::default(),
         })
     }
 
@@ -237,6 +241,11 @@ impl<'d> ShaderLibrary<'d> {
     /// How many shaders exist so far (each counts as one live GPU object).
     pub fn created_count(&self) -> usize {
         self.shaders.iter().filter(|s| s.is_some()).count()
+    }
+
+    /// How many compute programs exist so far.
+    pub fn kernel_count(&self) -> usize {
+        self.kernels.borrow().len()
     }
 
     /// The device and counter.

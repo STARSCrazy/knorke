@@ -20,8 +20,11 @@ cbuffer BlendDraw : register(b0, space3)
 
 float4 main(SurfaceOut i) : SV_Target0
 {
+    if (LookOn.w == kInspectOverdraw) {
+        return kLayer;
+    }
     bool repeat = (i.texture & 0x80000000u) != 0u;
-    uint4 info = TextureInfo(i.texture & 0x7fffffffu);
+    uint4 info = TextureInfo(i.texture & kTexture);
     uint whole = info.y;
     float foot = Footprint(info, i.uv, i.position, i.near);
     Grain grain = (Grain)0;
@@ -31,8 +34,8 @@ float4 main(SurfaceOut i) : SV_Target0
     info = SurfaceLevel(info, i.uv, i.position, i.near, i.face, repeat, Lod);
     // these programs read every texture texel by texel
     Reading reading = { i.uv, foot, whole, false, repeat, i.position, Lod };
-    uint relief = i.normal.w != 0.0 ? 0u : ReliefOf(i.texture & 0x7fffffffu);
-    uint4 extras = ExtrasOf(i.texture & 0x7fffffffu);
+    uint relief = i.normal.w != 0.0 ? 0u : ReliefOf(i.texture & kTexture);
+    uint4 extras = ExtrasOf(i.texture & kTexture);
     if (relief != 0u && asfloat(extras.z) > 0.0) {
         reading = Sunk(asfloat(extras.z), relief, i.normal.xyz, grain, reading);
     }
@@ -50,6 +53,6 @@ float4 main(SurfaceOut i) : SV_Target0
     if (relief != 0u) {
         i.normal.xyz = LeanedFace(i.normal.xyz, ReliefAt(relief, reading), grain);
     }
-    float3 c = SurfaceColor(base, i.position, i.normal, i.axis, i.light, i.texture & 0x7fffffffu) + shines;
+    float3 c = SurfaceColor(base, i.position, i.normal, i.axis, i.light, i.texture) + shines;
     return float4(Grade(c), a);
 }

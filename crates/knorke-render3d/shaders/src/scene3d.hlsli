@@ -30,6 +30,9 @@ struct SurfaceOut
     float4 strand : TEXCOORD7; // the way the strands of hair run, 0 = the texture's v; w: how wet, 0..1, or below 0 how much slime is on it
     float4 under : TEXCOORD8;  // what shows through where it is wet: sRGB 0..255, and how much of it; or the slime
 #endif
+#ifdef SCENE3D_CROWD
+    nointerpolation float3 tint : TEXCOORD9; // linear factor on the colour
+#endif
     float4 position : SV_Position;
 };
 
@@ -65,7 +68,7 @@ cbuffer View : register(b0, space1)
     float4 Eye;     // xyz
     float4 Right;   // xyz
     float4 Up;      // xyz
-    float4 Forward; // xyz
+    float4 Forward; // xyz, how far the eye is behind where it looks from
     float4 Proj;    // cx, cy, focal, near (pixels)
     float4 Target;  // width, height (pixels), optional mesh coverage interval
 };

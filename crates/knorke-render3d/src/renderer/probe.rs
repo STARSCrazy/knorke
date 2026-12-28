@@ -55,6 +55,7 @@ fn face_view(eye: Vec3, near: f32, face: usize, size: u32) -> View {
         tan_r: slope,
         tan_t: slope,
         tan_b: slope,
+        away: 0.0,
     }
 }
 
@@ -202,6 +203,22 @@ impl<'d> ProbeMaps<'d> {
     pub(super) fn table(&self) -> Option<BufferRef<'_>> {
         let table = self.rooms.as_ref().map_or(&self.table, |r| &r.all);
         self.at.map(|_| table.buffer())
+    }
+}
+
+impl ProbeMaps<'_> {
+    pub(super) fn memory(&self, held: &mut memory::Held) {
+        held.texture("probe picture", &self.face);
+        held.texture("probe depth", &self.depth);
+        held.texture("probe picture of a place", &self.small);
+        held.texture("probe depth of a place", &self.small_depth);
+        held.texture("probe pictures", &self.strip);
+        held.storage("probe table", &self.table);
+        if let Some(rooms) = &self.rooms {
+            held.texture("room pictures", &rooms.strip);
+            held.storage("room table", &rooms.table);
+            held.storage("tables of probe and rooms", &rooms.all);
+        }
     }
 }
 
@@ -416,8 +433,8 @@ impl<'d> Renderer3d<'d> {
             ..o.bare()
         };
         let target = target.texture_ref();
-        // what the frames mirror outlasts the pictures; colour table and effects are not for them
-        let (mirror, lut) = (self.mirror.take(), self.lut.take());
+        // what the frames mirror and send on outlasts the pictures; colour table and effects are not for them
+        let (mirror, bounce, lut) = (self.mirror.take(), self.bounce.take(), self.lut.take());
         let effects = std::mem::take(&mut self.effects);
         self.probing = true;
         let drawn = (0..FACES.len()).try_for_each(|face| {
@@ -433,7 +450,7 @@ impl<'d> Renderer3d<'d> {
                 .copy_texture_region(target, [0, 0], strip, at, [size, size], anew)
         });
         self.probing = false;
-        (self.mirror, self.lut, self.effects) = (mirror, lut, effects);
+        (self.mirror, self.bounce, self.lut, self.effects) = (mirror, bounce, lut, effects);
         drawn
     }
 }

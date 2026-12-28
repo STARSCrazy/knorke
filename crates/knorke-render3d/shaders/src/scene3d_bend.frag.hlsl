@@ -5,6 +5,7 @@
 #define SCENE3D_SMOOTH
 #define SCENE3D_SUN_SHADOW
 #define SCENE3D_BEHIND
+#define SCENE3D_RICH
 #include "scene3d.hlsli"
 #include "scene3d_texel.hlsli"
 #define SCENE3D_LOOK b2
@@ -95,7 +96,7 @@ float3 Beyond(float4 position, float3 d, float rough)
 
 float4 main(SurfaceOut i, bool back : SV_IsFrontFace) : SV_Target0 // the CPU's front faces turn the other way
 {
-    uint id = i.texture & 0x7fffffffu;
+    uint id = i.texture & kTexture;
     uint4 info = TextureInfo(id);
     uint whole = info.y;
     float foot = Footprint(info, i.uv, i.position, i.near);
@@ -121,7 +122,7 @@ float4 main(SurfaceOut i, bool back : SV_IsFrontFace) : SV_Target0 // the CPU's 
         float w = 1.0 - saturate(-Dot3(n, eye));
         through *= 0.96 * (1.0 - w * w * w * w * w); // the rest it mirrors
     }
-    float3 c = SurfaceColor(paint.rgb * a, i.position, float4(n, 0.0), i.axis, i.light, id)
+    float3 c = SurfaceColor(paint.rgb * a, i.position, float4(n, 0.0), i.axis, i.light, i.texture)
                + GlowAt(ExtrasOf(id), paint.rgb, reading);
     // the picture has the fog of the whole way already
     c -= through * FogColor.rgb * (1.0 - FogFactor(ViewDepth(i.position)));

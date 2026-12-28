@@ -16,13 +16,18 @@
 // `!(x > 0.0)` rejects NaN on purpose (ported pixelraum checks).
 #![allow(clippy::neg_cmp_op_on_partial_ord)]
 
+pub mod air;
 pub mod anim;
 pub mod backdrop;
 pub mod blend;
 pub mod camera;
+pub mod crowd;
+pub mod curve;
 pub mod grid;
 pub mod grid_mesh;
 pub mod hair;
+pub mod hdr;
+pub mod ies;
 pub mod light;
 pub mod look;
 pub mod mesh;
@@ -31,20 +36,27 @@ pub mod particles;
 pub mod scene;
 pub mod sea;
 pub mod sprite;
+pub mod swarm;
+pub mod terrain;
 pub mod texture;
 pub mod textures;
 pub mod view;
 
+pub use air::{Air, AirLight, AirTables, Clouds};
 pub use anim::{anim_frame, quantize_time};
 pub use backdrop::{Backdrop, Backdrops, Layer};
 pub use camera::{Camera, NearFade};
+pub use crowd::{Crowd, Placement, Wind, scatter};
+pub use curve::{Curve, Profile, Station};
 pub use grid::{Cell, DoorMode, GridHit, GridMap, Part, Quad, Span, Wall};
 pub use grid_mesh::GridMesh;
 pub use hair::{Comb, HairPoint, HairShow, Hairs};
+pub use hdr::{SCENE3D_HDR, read_hdr};
+pub use ies::IesProfile;
 pub use light::{
-    Cone, ConeShape, Lights, MAX_CONE, MAX_LIGHTS, PointLight, Sun, SunBox, color_scaled, falloff,
-    flickered_strength, frame_color, light_basis, light_point, noise, pick_lights, point_base,
-    slope_bias, step_light, sun_box,
+    Cone, ConeShape, LightMask, Lights, MAX_CONE, MAX_LIGHTS, Panel, PointLight, Sun, SunBox,
+    SunMask, color_scaled, falloff, flickered_strength, frame_color, light_basis, light_point,
+    noise, pick_lights, point_base, slope_bias, step_light, sun_box,
 };
 pub use mesh::{
     Clung, FaceLight, Hard, JointMotion, Mesh, MeshDraw, PRESSES, Pose, Press, SOAKS, Skin, Soak,
@@ -52,9 +64,11 @@ pub use mesh::{
 };
 pub use palette::Palette;
 pub use particles::{Bubbles, Burst, Emitter, Particle, emit_one};
-pub use scene::{DrawItem, DrawList, Scene3d, SceneGrid, Stain};
-pub use sea::{Sea, Shore, Sky};
+pub use scene::{Capsule, DrawItem, DrawList, FogBank, MAX_FOGS, Scene3d, SceneGrid, Stain};
+pub use sea::{Sea, Shore, Sky, SkyPicture};
 pub use sprite::{Sprite, Vertex};
+pub use swarm::{Births, Ribbon, RibbonPoint, Swarm};
+pub use terrain::{Heights, Terrain};
 pub use texture::Texture;
-pub use textures::Textures;
+pub use textures::{Layers, Textures};
 pub use view::{SUB_PIXEL, View, project_sub};

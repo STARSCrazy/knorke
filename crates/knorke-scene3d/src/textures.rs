@@ -67,6 +67,18 @@ pub struct Glow {
     pub strength: f32,
 }
 
+/// Four grounds in one, such as grass, soil, rock and snow. The texture they are given to
+/// ([`Textures::set_layers`]) is not shown itself: its red, green and blue say how much there is
+/// of the first three, and what is missing to 1 is the fourth.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Layers {
+    /// Texture ids. Each brings its own [`Surface`] and normal map. Where two meet, the spots
+    /// brighter than the rest of the one last longest between those of the other, as stones stick out of sand.
+    pub textures: [i32; 4],
+    /// How often they repeat within the coordinates of the texture of shares, along u and v.
+    pub repeat: [f32; 2],
+}
+
 /// Textures by id (`i32`, as the draw calls take them; negative = none).
 #[derive(Clone, Debug, Default)]
 pub struct Textures {
@@ -85,6 +97,8 @@ pub struct Textures {
     depths: Vec<f32>,
     /// Per texture id: the light it gives off.
     glows: Vec<Option<Glow>>,
+    /// Per texture id: what it mixes.
+    layers: Vec<Option<Layers>>,
     /// Ids of removed textures, for the next ones.
     free: Vec<i32>,
     /// Bumped on add, replace and new level; part of the light pass's shadow cache keys.
@@ -155,6 +169,7 @@ impl Textures {
         self.reliefs.push(None);
         self.depths.push(0.0);
         self.glows.push(None);
+        self.layers.push(None);
         self.bump();
         self.list.len() as i32 - 1
     }
@@ -172,6 +187,7 @@ impl Textures {
         self.reliefs[i] = None;
         self.depths[i] = 0.0;
         self.glows[i] = None;
+        self.layers[i] = None;
         self.free.push(id);
         true
     }
@@ -261,6 +277,39 @@ impl Textures {
             self.levels_revision.bump();
         }
         true
+    }
+
+    /// Lets texture `id` say where which of `layers` lies (`None` = it is shown itself again). Like
+    /// [`Finish`] only meshes with a normal per vertex show it, not crowds, if `id` is
+    /// [smooth](Texture::smooth). False for an unknown id, a repeat that is not above 0, or a mix of mixes.
+    pub fn set_layers(&mut self, id: i32, layers: Option<Layers>) -> bool {
+        // the texel pool has 16 bits for each
+        let known = |id: i32| (0..1 << 16).contains(&id) && (id as usize) < self.list.len();
+        let plain = |t: i32| known(t) && t != id && self.layers[t as usize].is_none();
+        let named = || {
+            self.layers
+                .iter()
+                .flatten()
+                .any(|l| l.textures.contains(&id))
+        };
+        let good = |l: Layers| {
+            l.textures.into_iter().all(plain)
+                && l.repeat.iter().all(|&r| r > 0.0 && r.is_finite())
+                && !named()
+        };
+        if !known(id) || !layers.is_none_or(good) {
+            return false;
+        }
+        if self.layers[id as usize] != layers {
+            self.layers[id as usize] = layers;
+            self.levels_revision.bump();
+        }
+        true
+    }
+
+    /// Per texture id what it mixes, see [`set_layers`](Self::set_layers).
+    pub fn layers(&self) -> &[Option<Layers>] {
+        &self.layers
     }
 
     /// Per texture id its normal map and how often it repeats, see
