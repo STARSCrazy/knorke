@@ -286,8 +286,9 @@ impl<'d> Renderer3d<'d> {
             ..o.bare()
         };
         let target = target.texture_ref();
-        // what the frames mirror outlasts the pictures
+        // what the frames mirror and send on outlasts the pictures
         let mirror = self.mirror.take();
+        let bounce = self.bounce.take();
         self.probing = true;
         let drawn = (0..FACES.len()).try_for_each(|face| {
             let shot = Frame3d {
@@ -303,6 +304,7 @@ impl<'d> Renderer3d<'d> {
         });
         self.probing = false;
         self.mirror = mirror;
+        self.bounce = bounce;
         drawn
     }
 }

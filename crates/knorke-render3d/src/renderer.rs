@@ -37,6 +37,7 @@
 use std::hash::{Hash, Hasher};
 
 mod ambient;
+mod bounce;
 mod cover;
 mod hair;
 mod lens;
@@ -92,8 +93,9 @@ use crate::grid_chunks::{CHUNK, GridChunks, GridQuad, NO_CAST, build_shadow, gri
 use crate::inspect::{Inspect, Map};
 use crate::light::{FrameLight, LightUniform, NO_LIGHT};
 use crate::look::{
-    AmbientOcclusion, Exposure, Film, Focus, Fog, LensUniform, LookUniform, Mist, MistUniform,
-    OcclusionUniform, Outlines, PixelUniform, look_uniform, palette_table, pixel_uniform,
+    AmbientOcclusion, Bounce, Exposure, Film, Focus, Fog, LensUniform, LookUniform, Mist,
+    MistUniform, OcclusionUniform, Outlines, PixelUniform, look_uniform, palette_table,
+    pixel_uniform,
 };
 use crate::material::{Material, materials};
 use crate::pool::TexelPool;
@@ -174,6 +176,8 @@ const SEA_UNDER: ProgramIndex = 46;
 const CONTACT: ProgramIndex = 47;
 const RELIGHT: ProgramIndex = 48;
 const RELIGHT_FOG: ProgramIndex = 49;
+/// The light surfaces send on to others.
+const BOUNCE: ProgramIndex = 50;
 
 /// Format of the second target of the opaque programs with outlines or less light: face normal and view depth
 /// in full floats, as the CPU's G-buffer compares them.
@@ -338,8 +342,8 @@ const LOOK_PROGRAM: ProgramDesc =
 
 /// The scene programs, the opaque ones again with a second target, the look pass
 /// and the passes of ambient occlusion, mist, lens, mirror, stains, sea, sky and less light.
-const PROGRAMS: [ProgramDesc; RELIGHT_FOG + 1] = {
-    let mut all = [LOOK_PROGRAM; RELIGHT_FOG + 1];
+const PROGRAMS: [ProgramDesc; BOUNCE + 1] = {
+    let mut all = [LOOK_PROGRAM; BOUNCE + 1];
     let mut i = 0;
     while i < LOOK {
         all[i] = if i < NORMALS {
@@ -397,6 +401,7 @@ const PROGRAMS: [ProgramDesc; RELIGHT_FOG + 1] = {
     all[CONTACT] = ProgramDesc::new(full, "scene3d_contact.frag", Blend::Opaque);
     all[RELIGHT] = ProgramDesc::new(full, "scene3d_relight.frag", Blend::MultiplyRgb);
     all[RELIGHT_FOG] = ProgramDesc::new(full, "scene3d_relight.frag", Blend::AdditiveRgb);
+    all[BOUNCE] = ProgramDesc::new(full, "scene3d_bounce.frag", Blend::Opaque);
     all[SKY] = ProgramDesc::new(full, "scene3d_sky.frag", Blend::Opaque);
     all[SEA] = ProgramDesc {
         depth: DEPTH,
@@ -511,6 +516,9 @@ pub struct Options3d {
     /// where the shadow maps let it by. What the picture does not show casts none, nor does what
     /// stands more than half as far before the way to the light. `None` = off.
     pub contact_shadows: Option<f32>,
+    /// With `lighting`: surfaces light others near them with their own colour, as far as the
+    /// picture shows both; `None` = off.
+    pub bounce: Option<Bounce>,
     /// With `lighting`: mist that shows the beams of sun and lamps; `None` = clear air.
     pub mist: Option<Mist>,
     /// With `lighting`: water to the horizon; `None` = no sea.
@@ -563,6 +571,7 @@ impl Default for Options3d {
             soft_cutouts: false,
             ambient_occlusion: None,
             contact_shadows: None,
+            bounce: None,
             mist: None,
             sea: None,
             sky: None,
@@ -589,6 +598,12 @@ impl Options3d {
             .filter(|&far| self.lighting && far > 0.0)
     }
 
+    /// The light surfaces send on, if they do.
+    fn bounced(&self) -> Option<&Bounce> {
+        let bounce = self.bounce.as_ref();
+        bounce.filter(|b| self.lighting && b.reach > 0.0 && b.strength > 0.0)
+    }
+
     /// The ambient occlusion, if it is on the light around alone.
     fn around(&self) -> Option<&AmbientOcclusion> {
         let all = self.ambient_occlusion.as_ref();
@@ -603,6 +618,7 @@ impl Options3d {
             outlines: None,
             ambient_occlusion: None,
             contact_shadows: None,
+            bounce: None,
             mist: None,
             sea: None,
             sky: None,
@@ -617,7 +633,11 @@ impl Options3d {
 
     /// Whether the picture goes through the lens passes.
     fn lens(&self) -> bool {
-        self.exposure.is_some() || self.focus.is_some() || self.film.is_some() || self.reflections
+        self.exposure.is_some()
+            || self.focus.is_some()
+            || self.film.is_some()
+            || self.reflections
+            || self.bounced().is_some()
     }
 }
 
@@ -1169,6 +1189,8 @@ pub struct Renderer3d<'d> {
     /// contact shadows.
     relight: Option<OcclusionUniform>,
     contact_map: Option<Texture<'d>>,
+    /// The light surfaces send on, while `Options3d::bounce` is on.
+    bounce: Option<bounce::Bounced<'d>>,
     /// The frame's capsules.
     capsule_list: Vec<relight::GpuCapsule>,
     capsules: Buffer<'d>,
@@ -1299,6 +1321,7 @@ impl<'d> Renderer3d<'d> {
             ambient_map: None,
             relight: None,
             contact_map: None,
+            bounce: None,
             capsule_list: Vec::new(),
             capsules: Buffer::new(gpu, "capsules"),
             probing: false,
@@ -1423,6 +1446,7 @@ impl<'d> Renderer3d<'d> {
         }
         self.prepare_ambient(frame, w, h)?;
         self.prepare_relight(w, h)?;
+        self.prepare_bounce(o, w, h)?;
         self.prepare_mist(o, frame.time, w, h)?;
         self.prepare_sea(frame, w, h)?;
         self.prepare_stains(frame)?;
@@ -3282,6 +3306,9 @@ impl<'d> Renderer3d<'d> {
             self.record_ambient(cmd, picture, uniform)?;
         }
         if let Some(uniform) = &self.relight {
+            if let Some(bounce) = &self.bounce {
+                self.record_bounce(cmd, picture, bounce, uniform)?;
+            }
             self.record_relight(cmd, picture, shadow_map, lit[3], uniform)?;
         }
         if !self.hair_draws.is_empty() {

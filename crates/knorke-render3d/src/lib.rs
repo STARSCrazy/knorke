@@ -54,9 +54,9 @@ pub use inspect::{Inspect, Map};
 pub use knorke_scene3d::{Sea, Shore, Sky};
 pub use light::{Environment, FrameLight, LightUniform, Places, Probe};
 pub use look::{
-    AmbientOcclusion, Exposure, Film, Focus, Fog, LensUniform, LookUniform, Mist, MistUniform,
-    OcclusionUniform, Outlines, PixelUniform, lens_uniform, look_uniform, mist_uniform,
-    occlusion_uniform, palette_table, pixel_uniform,
+    AmbientOcclusion, Bounce, Exposure, Film, Focus, Fog, LensUniform, LookUniform, Mist,
+    MistUniform, OcclusionUniform, Outlines, PixelUniform, lens_uniform, look_uniform,
+    mist_uniform, occlusion_uniform, palette_table, pixel_uniform,
 };
 pub use material::{Material, materials};
 pub use pool::{TexInfo, TexelPool};

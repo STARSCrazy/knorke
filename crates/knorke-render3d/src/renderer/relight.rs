@@ -1,7 +1,7 @@
-//! Light taken away from the finished opaque picture where the surface programs, which do not
-//! know its depth, gave too much of it: contact shadows (`Options3d::contact_shadows`),
-//! ambient occlusion on the light around alone (`AmbientOcclusion::ambient_only`) and the shadows of
-//! the scene's capsules (`Scene3d::capsules`).
+//! The light of the finished opaque picture corrected where the surface programs, which do not
+//! know its depth, gave too much or too little of it: contact shadows (`Options3d::contact_shadows`),
+//! ambient occlusion on the light around alone (`AmbientOcclusion::ambient_only`), the shadows of
+//! the scene's capsules (`Scene3d::capsules`) and the light other surfaces send on (`bounce.rs`).
 //!
 //! `scene3d_contact.frag` looks for what stands right before each pixel in the light, into a map
 //! of the target's size; `scene3d_relight.frag` lights each pixel once more, before and after,
@@ -18,7 +18,7 @@ const FORMAT: SDL_GPUTextureFormat = SDL_GPU_TEXTUREFORMAT_R8G8_UNORM;
 pub(super) type GpuCapsule = [[f32; 4]; 2];
 
 impl<'d> Renderer3d<'d> {
-    /// What takes light away from the frame: its uniform and the capsules. After the frame's view
+    /// What changes the light of the frame: its uniform and the capsules. After the frame's view
     /// uniform is set.
     pub(super) fn plan_relight(&mut self, frame: &Frame3d<'_>) -> Result<(), Diagnostic> {
         let o = &frame.options;
@@ -37,11 +37,19 @@ impl<'d> Renderer3d<'d> {
             self.capsules
                 .write(bytemuck::cast_slice(&self.capsule_list))?;
         }
-        self.relight = relight_uniform(o.contact(), o.around(), count, &self.view, &o.fog, &o.look);
+        self.relight = relight_uniform(
+            o.contact(),
+            o.around(),
+            count,
+            o.bounced(),
+            &self.view,
+            &o.fog,
+            &o.look,
+        );
         Ok(())
     }
 
-    /// The map for a target of `w` x `h` and the pipelines, if the frame takes light away
+    /// The map for a target of `w` x `h` and the pipelines, if the frame's light changes
     /// (`self.relight`). After the frame's scene format is set.
     pub(super) fn prepare_relight(&mut self, w: u32, h: u32) -> Result<(), Diagnostic> {
         let Some(uniform) = &self.relight else {
@@ -77,9 +85,12 @@ impl<'d> Renderer3d<'d> {
     ) -> Result<(), Diagnostic> {
         // any texture does for a map the uniform turns off
         let depth = self.depth_read()?;
-        let mut read = [depth, depth, depth];
+        let mut read = [depth; 4];
         if uniform[1][1] > 0.0 {
             read[2] = self.nearest(map_ref(&self.ambient_map, "the occlusion map")?);
+        }
+        if let Some(bounce) = &self.bounce {
+            read[3] = self.nearest(bounce.map());
         }
         let surface = map_ref(&self.surface, "the surface target")?;
         let light: &[u8] = bytemuck::cast_slice(&self.light[..]);

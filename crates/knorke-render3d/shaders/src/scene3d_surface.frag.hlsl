@@ -193,5 +193,11 @@ OpaqueOut main(SurfaceOut i)
     if (LookOn.w == kInspectLight) {
         base = 1.0;
     }
-    return Opaque(SurfaceColor(base, i.position, normal, i.axis, i.light, i.texture & 0x7fffffffu), i.normal.xyz, i.position);
+    OpaqueOut o = Opaque(SurfaceColor(base, i.position, normal, i.axis, i.light, i.texture & 0x7fffffffu), i.normal.xyz, i.position);
+#ifdef SCENE3D_SMOOTH
+    if (Finish == kGlow && Band > 0.0) {
+        o = Shining(o);
+    }
+#endif
+    return o;
 }

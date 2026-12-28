@@ -17,9 +17,10 @@ use knorke_math::{Srgba8, Vec3Ext};
 use knorke_render::camera::View;
 use knorke_render::texture::Texture;
 use knorke_render::{Camera, DrawItem, DrawList, Mesh, MeshDraw, Scene3d, Vec3, Vertex};
-use knorke_render3d::{AmbientOcclusion, Fog, Frame3d, Options3d, Renderer3d};
+use knorke_render3d::{AmbientOcclusion, Bounce, Fog, Frame3d, Options3d, Renderer3d};
 use knorke_scene3d::Capsule;
 use knorke_scene3d::light::{PointLight, Sun};
+use knorke_scene3d::textures::{Finish, Surface};
 
 use common::render3d::{draw_hdr, encode, hdr_target};
 
@@ -114,6 +115,18 @@ impl Set {
             }
         }
         self.mesh(Mesh::new(&corners).with_vertex_normals(normals), color);
+    }
+
+    /// The last mesh shines by itself.
+    fn glow(&mut self) {
+        let id = self.scene.textures.len() as i32 - 1;
+        let texture = self.scene.textures.get(id).unwrap().clone().smoothed();
+        assert!(self.scene.textures.replace(id, texture));
+        let surface = Surface {
+            finish: Finish::Glow,
+            ..Surface::default()
+        };
+        assert!(self.scene.textures.set_surface(id, Some(surface)));
     }
 
     fn sun(&mut self, dir: Vec3, strength: f32, shadows: bool) {
@@ -681,6 +694,162 @@ fn occlusion_at_half_the_size_looks_the_same() {
                 ..off_look()
             };
             d.look(name, LOOK, on);
+        }
+    });
+}
+
+#[test]
+fn surfaces_light_what_is_near_them() {
+    const AMBIENT: f32 = 0.1;
+    const SUN: f32 = 0.7;
+    const RED: [u8; 3] = [255, 0, 0];
+    let shot = Shot::at(Vec3::new(0.2, 2.4, 2.4), 0.0, -0.75);
+    let on = Options3d {
+        bounce: Some(Bounce {
+            reach: 2.5,
+            strength: 1.0,
+        }),
+        ..lit()
+    };
+    // a red wall, one unit high and two long; the sun comes level, so it lights the wall in full and the floor not at all
+    let wall = |set: &mut Set| {
+        set.quad(Vec3::new(-0.6, 0.0, -4.0), X * 6.0, Z * 6.0, WHITE);
+        set.quad(Vec3::new(-0.6, 0.0, -1.3), Z * 2.0, Y, RED);
+        set.sun(Vec3::new(-1.0, 0.0, 0.0), SUN, false);
+    };
+    let floor = |x: f32| shot.pixel(Vec3::new(x, 0.0, -0.3));
+    /// The picture after some frames.
+    fn after(d: &mut Drawer<'_>, shot: Shot, options: Options3d, frames: usize) -> Vec<[f32; 3]> {
+        for _ in 1..frames {
+            d.raw(shot, options);
+        }
+        d.draw(shot, options)
+    }
+    on_each_backend(|gpu, packs| {
+        let mut set = Set::new(AMBIENT);
+        wall(&mut set);
+        let mut d = Drawer::new(gpu, packs, set);
+        let plain = d.draw(shot, lit());
+        let lit_floor = after(&mut d, shot, on, 16);
+        for x in [-0.4, -0.2, 0.0, 0.3] {
+            // the share of its light a matte face takes from the wall's place
+            let away: f32 = x + 0.6;
+            let top = (away * away + 1.0).sqrt();
+            let share =
+                ((1.0 / away).atan() - away / top * (1.0 / top).atan()) / core::f32::consts::PI;
+            let (got, was) = (lit_floor[floor(x)], plain[floor(x)]);
+            let want = share * (AMBIENT + SUN);
+            near(
+                got[0] - was[0],
+                want,
+                0.1 * want,
+                &format!("red light, x = {x}"),
+            );
+            near(got[1], was[1], 0.0005, "no green in it");
+        }
+        // it does not go round and grow
+        let later = after(&mut d, shot, on, 60);
+        for x in [-0.4, 0.0, 0.3] {
+            near(
+                later[floor(x)][0],
+                lit_floor[floor(x)][0],
+                0.015,
+                "60 frames later",
+            );
+        }
+        // smooth over the floor: a pixel is close to the mean of its neighbours
+        for x in 0..40 {
+            let k = floor(-0.2) + x;
+            let mean = 0.5 * (later[k - 1][0] + later[k + 1][0]);
+            near(later[k][0], mean, 0.004, "noise");
+        }
+        // without strength there is none, bit for bit
+        let none = Options3d {
+            bounce: Some(Bounce {
+                strength: 0.0,
+                ..Bounce::default()
+            }),
+            ..lit()
+        };
+        assert!(d.raw(shot, none) == d.raw(shot, lit()));
+
+        // the camera steps aside: the light stays where it was
+        after(&mut d, shot, on, 16);
+        let aside = Shot::at(Vec3::new(0.35, 2.4, 2.3), 0.05, -0.75);
+        let moved = d.draw(aside, on);
+        for x in [-0.3, 0.0, 0.3] {
+            let p = Vec3::new(x, 0.0, -0.3);
+            let (was, is) = (lit_floor[shot.pixel(p)][0], moved[aside.pixel(p)][0]);
+            near(is, was, 0.02, &format!("one frame after a step, x = {x}"));
+        }
+        // the sun goes: after ten frames a tenth of its light is left
+        after(&mut d, shot, on, 16);
+        d.set.scene.lights.sun = None;
+        let dark = after(&mut d, shot, on, 40);
+        d.set.sun(Vec3::new(-1.0, 0.0, 0.0), SUN, false);
+        after(&mut d, shot, on, 40);
+        d.set.scene.lights.sun = None;
+        let trail = after(&mut d, shot, on, 10);
+        let (was, is) = (lit_floor[floor(-0.2)][0], trail[floor(-0.2)][0]);
+        let end = dark[floor(-0.2)][0];
+        assert!(
+            is - end < 0.13 * (was - end),
+            "{was} -> {is}, ends at {end}"
+        );
+
+        // a white screen between wall and floor: behind it no red arrives
+        let mut set = Set::new(AMBIENT);
+        wall(&mut set);
+        set.cuboid(
+            Vec3::new(-0.25, 0.0, -1.6),
+            Vec3::new(-0.2, 1.1, 1.0),
+            WHITE,
+        );
+        let mut d = Drawer::new(gpu, packs, set);
+        let plain = d.draw(shot, lit());
+        let shut = after(&mut d, shot, on, 16);
+        for x in [0.1, 0.3] {
+            let (got, was) = (shut[floor(x)], plain[floor(x)]);
+            // what the white screen sends on has as much green as red
+            let red = (got[0] - was[0]) - (got[1] - was[1]);
+            assert!(red < 0.01, "behind the screen, x = {x}: {red}");
+        }
+
+        // a band that glows lights the floor and stays as it is
+        let mut set = Set::new(AMBIENT);
+        set.quad(Vec3::new(-2.0, 0.0, -4.0), X * 6.0, Z * 6.0, WHITE);
+        set.round(
+            Vec3::new(-0.2, 0.15, -0.6),
+            Vec3::new(0.6, 0.15, -0.6),
+            0.1,
+            [0, 255, 0],
+        );
+        set.glow();
+        let mut d = Drawer::new(gpu, packs, set);
+        let plain = d.draw(shot, lit());
+        let lights = after(&mut d, shot, on, 16);
+        let before = shot.pixel(Vec3::new(0.2, 0.0, -0.4));
+        let band = shot.pixel(Vec3::new(0.2, 0.22, -0.53));
+        assert!(plain[band][1] > 0.9, "{:?}", plain[band]);
+        assert_eq!(plain[band], lights[band], "the band");
+        let gain = lights[before][1] - plain[before][1];
+        assert!(gain > 0.1, "the floor before the band: {gain}");
+        let red = lights[before][0] - plain[before][0];
+        assert!(red < 0.05 * gain, "the band is green: {red}");
+
+        let mut d = Drawer::new(gpu, packs, table());
+        let look = Options3d {
+            contact_shadows: Some(0.3),
+            ..off_look()
+        };
+        d.look("bounce_off", LOOK, look);
+        let look = Options3d {
+            bounce: Some(Bounce::default()),
+            ..look
+        };
+        d.look("bounce_first", LOOK, look);
+        for _ in 0..12 {
+            d.look("bounce_on", LOOK, look);
         }
     });
 }

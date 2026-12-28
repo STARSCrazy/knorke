@@ -1,30 +1,56 @@
-// Takes light away from the opaque picture that the surface programs gave too much of: they do not know the picture's
-// depth, so they miss the contact shadows, the ambient occlusion that is to darken the light around alone, and the
-// capsules. The pixel is lit once more as a matte surface, before and after, and the picture is multiplied by what is
+// Corrects the light of the opaque picture: the surface programs do not know its depth, so they miss the contact shadows, the ambient occlusion that is to darken the light around alone, and the
+// capsules, and the light other surfaces send on. The pixel is lit once more as a matte surface, before and after, and the picture is multiplied by what is
 // left of its light. Exact on matte surfaces that take the plain Lambert light, close on the others: what a surface
 // mirrors goes with the light it scatters. Under fog a second draw adds the fog's share of the colour back, which the
 // multiplication took with it.
 #define SCENE3D_SHUT t2
 #define SCENE3D_SHUT_POINT s2
-#define SCENE3D_SUN_MAP t3
-#define SCENE3D_CUBE_MAP t4
-#define SCENE3D_SURFACE t5
-#define SCENE3D_PROBE t6
+#define SCENE3D_SUN_MAP t4
+#define SCENE3D_CUBE_MAP t5
+#define SCENE3D_SURFACE t6
+#define SCENE3D_PROBE t7
 #include "scene3d_relight.hlsli"
 #include "scene3d_capsule.hlsli"
+#include "scene3d_bounce.hlsli"
 
 // The map of scene3d_contact.frag.hlsl.
 Texture2D<float4> Contact : register(t1, space2);
 SamplerState ContactPoint : register(s1, space2);
-STORAGE_BUFFER(GpuCapsule, Capsules, t7, space2);
+STORAGE_BUFFER(GpuCapsule, Capsules, t8, space2);
+// The map of scene3d_bounce.frag.hlsl.
+Texture2D<float4> Bounced : register(t3, space2);
+SamplerState BouncedPoint : register(s3, space2);
 
-// What pixel p keeps of its light, if so much of the light around and of sun and strongest lamp is left.
-float3 Kept(int2 p, float d, float around, float2 contact)
+// The light other surfaces send on to pixel p, whose face is as from OnFace: the 4 x 4 texels around it, the nearer the
+// more, by their depth.
+float3 Sent(int2 p, float3 face)
+{
+    int2 size = int2(ceil(Reach.zw / float(kScale)));
+    int2 first = ((p - kOff) >> 2) - 1;
+    float4 sum = 0.0;
+    for (int k = 0; k < 16; k++) {
+        int2 t = first + int2(k & 3, k >> 2);
+        if (any(t < 0) || any(t >= size)) {
+            continue;
+        }
+        float4 c = Bounced.Load(int3(t, 0));
+        float2 way = float2(t * kScale + kOff - p);
+        float2 near = saturate(1.0 - abs(way) / float(2 * kScale));
+        float there = face.x + dot(face.yz, way);
+        sum += float4(c.rgb, 1.0) * (near.x * near.y * SameFace(c.w, there, face.x).x);
+    }
+    return sum.w > 0.0 ? Bounce.x * sum.rgb / sum.w : 0.0;
+}
+
+// What pixel p keeps of its light, if so much of the light around and of sun and strongest lamp is left and `sent` comes on
+// top; above 1 = it gets more.
+float3 Kept(int2 p, float d, float around, float2 contact, float3 sent)
 {
     Spot s;
     // the mean of ones is not always one
     uint capsules = uint(Spare.y);
-    if ((around >= 1.0 && capsules == 0u && all(contact > 0.9999)) || !SpotAt(p, s)) {
+    bool same = all(sent <= 0.0);
+    if ((same && around >= 1.0 && capsules == 0u && all(contact > 0.9999)) || !SpotAt(p, s)) {
         return 1.0;
     }
     float2 past = 1.0;
@@ -33,12 +59,12 @@ float3 Kept(int2 p, float d, float around, float2 contact)
     }
     around *= past.x;
     contact.x *= past.y;
-    if (around >= 1.0 && all(contact > 0.9999)) {
+    if (same && around >= 1.0 && all(contact > 0.9999)) {
         return 1.0;
     }
     float4 position = float4(float2(p) + 0.5, d, 1.0);
     float3 before = Around(s.pos, s.normal);
-    float3 after = before * around;
+    float3 after = before * around + sent;
     float3 sun = SunLight(position, s);
     before += sun;
     after += sun * contact.x;
@@ -86,7 +112,8 @@ float4 main(float4 position : SV_Position) : SV_Target0
             }
             contact /= say;
         }
-        kept = Kept(p, face.x, Reach.y > 0.0 ? 1.0 - ShutOff(p, face, on) : 1.0, contact);
+        kept = Kept(p, face.x, Reach.y > 0.0 ? 1.0 - ShutOff(p, face, on) : 1.0, contact,
+                    Bounce.x > 0.0 ? Sent(p, face) : 0.0);
     }
     return float4(fog ? Shade.rgb * FogShare(face.x) * (1.0 - kept) : kept, 1.0);
 }

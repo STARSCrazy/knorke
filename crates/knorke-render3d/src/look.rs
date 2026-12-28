@@ -153,14 +153,38 @@ impl Default for AmbientOcclusion {
     }
 }
 
+/// Light that surfaces send on to others near them, as far as the picture shows both: a red wall
+/// in the sun tints the floor before it, cloth that glows lights the hands. It comes from the
+/// opaque picture, once and not on and on, and lies over the light around. A few frames smooth it,
+/// so a change of light takes about ten to arrive. A surface without any light stays black.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bounce {
+    /// Light from farther away than this does not count (world units); it fades out over the last
+    /// third. Not above 0 = off.
+    pub reach: f32,
+    /// How much of that light arrives, 1 = as much as in a matte world; not above 0 = off.
+    pub strength: f32,
+}
+
+impl Default for Bounce {
+    /// Two units around, as in a matte world.
+    fn default() -> Self {
+        Self {
+            reach: 2.0,
+            strength: 1.0,
+        }
+    }
+}
+
 /// Fragment uniform of the programs that shade the opaque picture by its own depth
 /// (`scene3d_ambient.hlsli`), `float4` rows: projection (cx, cy, focal, near, as
 /// `ViewUniform`); radius, strength, target width and height in pixels; the fog's colour as
 /// the picture shows it (linear, graded; w = 1 fog on); fog start, end and the light left at
 /// the end; how far contact shadows reach, how many capsules, how
 /// thick things are in the occlusion (0 = endless), 1 = the second draw under fog. The row
-/// before ends with the pixels per texel of the occlusion map (1 or 2).
-pub type OcclusionUniform = [[f32; 4]; 5];
+/// before ends with the pixels per texel of the occlusion map (1 or 2), the last one is the strength of the
+/// bounced light and three unused.
+pub type OcclusionUniform = [[f32; 4]; 6];
 
 /// The uniform of `occlusion` for a frame with the view uniform `view` (its projection and
 /// target size), `None` while it is off. `fog` and `look` are the frame's: under fog the shade
@@ -181,23 +205,25 @@ pub fn occlusion_uniform(
     Some(uniform)
 }
 
-/// The same for the passes that light the picture once more with less light: contact shadows
+/// The same for the passes that light the picture once more: contact shadows
 /// that reach `contact` world units, the ambient occlusion that is on the light around alone
-/// and so many `capsules`; `None` while there is none of them.
+/// so many `capsules` and bounced light; `None` while there is none of them.
 pub(crate) fn relight_uniform(
     contact: Option<f32>,
     around: Option<&AmbientOcclusion>,
     capsules: usize,
+    bounce: Option<&Bounce>,
     view: &[[f32; 4]; 6],
     fog: &Fog,
     look: &Look,
 ) -> Option<OcclusionUniform> {
     let around = around.and_then(|a| occlusion_uniform(a, view, fog, look));
-    if contact.is_none() && around.is_none() && capsules == 0 {
+    if contact.is_none() && around.is_none() && capsules == 0 && bounce.is_none() {
         return None;
     }
     let mut uniform = around.unwrap_or_else(|| shade_uniform(view, fog, look));
     uniform[4][..2].copy_from_slice(&[contact.unwrap_or(0.0), capsules as f32]);
+    uniform[5][0] = bounce.map_or(0.0, |b| b.strength);
     Some(uniform)
 }
 
@@ -213,6 +239,7 @@ fn shade_uniform(view: &[[f32; 4]; 6], fog: &Fog, look: &Look) -> OcclusionUnifo
         [0.0, 0.0, view[5][0], view[5][1]],
         [shade[0], shade[1], shade[2], if fog_on { 1.0 } else { 0.0 }],
         [fog.start, fog.end, fog.min.clamp(0.0, 1.0), 1.0],
+        [0.0; 4],
         [0.0; 4],
     ]
 }

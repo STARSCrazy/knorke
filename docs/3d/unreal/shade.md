@@ -50,3 +50,13 @@ Stand 2026-12-28.
 - **Verfahren:** Der erste Durchgang läuft für jedes zweite Pixel in Breite und Höhe und merkt sich die Tiefe dazu. Beim Auftragen nimmt jedes volle Pixel die 4×4 Werte um sich, die auf seiner Fläche liegen. Liegt keiner darauf, zählt der in der Tiefe nächste.
 - **Test:** Im Mittel weicht das Bild um weniger als 0,004 ab, 97,5 % der Pixel um höchstens 0,04 (linear, Bild 320×200).
 - **Grenzen:** Der Schatten ist am Fuß von Wänden etwas weicher.
+
+## Licht, das Flächen weitergeben
+
+Stand 2026-12-28.
+
+- **Angabe:** `Options3d::bounce = Some(Bounce { reach, strength })`, Standard 2 Einheiten und 1. Nur mit `lighting`.
+- **Verfahren:** `scene3d_bounce.frag` läuft in einem Viertel der Breite und Höhe. Jeder Punkt schickt 8 Strahlen in den Halbraum über sich, je 24 Schritte durch den Tiefenpuffer, und nimmt die Farbe, die das opake Bild am Treffer hat. Zeigt der Treffer dem Strahl seine Rückseite, gilt er als dunkel. Vier Fünftel kommen vom letzten Bild, über die letzte Ansicht wiedergefunden und bei anderer Tiefe verworfen. Der gemeinsame Weg verteilt die Werte über 4×4 Punkte derselben Fläche und rechnet sie zum Licht dazu, vor den Lichtstufen. Gesammelt wird aus dem Bild ohne dieses Licht, es kann sich also nicht aufschaukeln.
+- **Leuchtende Flächen:** Bänder mit `Finish::Glow` geben Licht ab, bleiben selbst aber bitgleich, ebenso opake Partikel. Die Programme merken sie mit einer doppelt langen Normalen im zweiten Ziel vor.
+- **Test:** Eine rote Wand in der Sonne färbt den Boden davor auf 10 % genau so stark, wie es die Formel für ein Rechteck verlangt. Nach 60 weiteren Bildern ist es nicht mehr geworden. Geht die Sonne aus, sind nach 10 Bildern höchstens 13 % übrig. Hinter einem Schirm kommt kein Rot an. Nach einem Schritt der Kamera bleibt das Licht an seiner Stelle.
+- **Grenzen:** Nur was das Bild zeigt, gibt Licht ab; dreht sich die Kamera weg, verschwindet es. Eine Fläche ganz ohne Licht bleibt schwarz, weil das Bild ihre Farbe dann nicht verrät. Das Licht geht einmal weiter, nicht mehrmals. Haare bekommen keines. Von Bild zu Bild schwankt es um etwa 0,004 (linear). Bei großer Reichweite treten die Strahlen über schmale Dinge hinweg: mit 5 statt 2,5 Einheiten fehlen in einer Einheit Abstand rund 30 % statt 10 %.

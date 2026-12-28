@@ -16,6 +16,7 @@ cbuffer Occlusion : register(b0, space3)
     float4 Haze;  // the fog's start, end, the light left at the end; w: pixels per texel of the occlusion map (1 or 2)
     float4 Spare; // contact shadows: how far they reach (world units, 0 = off); y: how many capsules
                   // z: how thick things are taken to be in the occlusion (world units, 0 = endless); w: 1 = the second draw under fog
+    float4 Bounce; // x: strength of the bounced light, 0 = off
 };
 
 // The depth buffer's value at pixel q; 0 where nothing is drawn and outside the picture.
@@ -167,6 +168,15 @@ bool OnFace(int2 p, out float3 face, out float4 on[4])
     return true;
 }
 
+// How much texels of a smaller map count for a pixel by their depth: `there` is the depth buffer's value where the
+// pixel's face (value d) goes on to, z the view depth the texel was taken at. Where every texel missed the pixel's face, as
+// beside a wire, those next to it in depth stand in.
+float4 SameFace(float4 z, float4 there, float d)
+{
+    float4 off = abs(Proj.w / max(z, Proj.w) - there) / (0.01 * d);
+    return step(1e-6, z) * select(off <= 1.0, 1.0, 1e-4 / (1.0 + off * off));
+}
+
 #ifdef SCENE3D_SHUT
 // r: the share of the light shut off along each pixel's line; g: the say of that line in the mean; b, at half the size:
 // the view depth of the pixel the texel was taken at.
@@ -188,10 +198,7 @@ float ShutOff(int2 p, float3 face, float4 on[4])
             float4 z = Shut.GatherBlue(ShutPoint, at);
             float2 way = float2(2 * corner - p);
             float4 there = face.x + face.y * (way.x + 2.0 * kAcross) + face.z * (way.y + 2.0 * kDown);
-            float4 off = abs(Proj.w / max(z, Proj.w) - there) / (0.01 * face.x);
-            // where every texel missed the pixel's face, as beside a wire, those next to it in depth stand in
-            float4 weight = select(off <= 1.0, 1.0, 1e-4 / (1.0 + off * off));
-            weight *= step(1e-6, z) * Shut.GatherGreen(ShutPoint, at);
+            float4 weight = SameFace(z, there, face.x) * Shut.GatherGreen(ShutPoint, at);
             shut += dot(weight, Shut.GatherRed(ShutPoint, at));
             say += dot(weight, 1.0);
         }

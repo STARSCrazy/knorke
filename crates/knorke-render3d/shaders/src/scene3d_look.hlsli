@@ -91,4 +91,12 @@ OpaqueOut Opaque(float3 color, float3 normal, float4 position)
     return o;
 }
 
+// The mark in the second target of a pixel with light of its own, which scene3d_relight.hlsli must not take for what
+// falls on it: a normal two long, which halving gives back to the bit.
+OpaqueOut Shining(OpaqueOut o)
+{
+    o.surface.xyz *= 2.0;
+    return o;
+}
+
 #endif
