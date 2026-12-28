@@ -56,10 +56,10 @@ pub use inspect::{Inspect, Map};
 pub use knorke_scene3d::{Sea, Shore, Sky};
 pub use light::{Environment, FrameLight, LightUniform, Places, Probe};
 pub use look::{
-    AmbientOcclusion, Exposure, Film, Flare, FlareUniform, Focus, Fog, LensUniform, LookUniform,
-    Mist, MistUniform, MotionUniform, OcclusionUniform, Outlines, PixelUniform, flare_uniform,
-    lens_uniform, look_uniform, mist_uniform, motion_uniform, occlusion_uniform, palette_table,
-    pixel_uniform,
+    AmbientOcclusion, Bounce, Exposure, Film, Flare, FlareUniform, Focus, Fog, LensUniform,
+    LookUniform, Mist, MistUniform, MotionUniform, OcclusionUniform, Outlines, PixelUniform,
+    flare_uniform, lens_uniform, look_uniform, mist_uniform, motion_uniform, occlusion_uniform,
+    palette_table, pixel_uniform,
 };
 pub use lut::{Lut, RENDER3D_LUT};
 pub use material::{Material, materials};

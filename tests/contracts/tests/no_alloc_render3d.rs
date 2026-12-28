@@ -10,7 +10,8 @@
 //! shadows (C4). Fog, a sky gradient, sky tint and a colour grade are on (C5). The look pass
 //! (C6) quantizes to a palette with dither and draws outlines, so the scene draws into its own
 //! picture in two passes; a particle of the host's rides in the list. A probe taken once before
-//! (C9) lights every frame, and the ambient occlusion (C10) shades it. A crowd sways in the wind among a swarm and a ribbon.
+//! (C9) lights every frame, and the ambient occlusion (C10) shades it, with contact shadows, a
+//! capsule and bounced light (`docs/3d/unreal/shade.md`). A crowd sways in the wind among a swarm and a ribbon.
 //! Command buffer acquire and submit are the host's and stay outside.
 //!
 //! Needs the feature `gpu` of this crate, a Vulkan device and the shader pack of
@@ -247,6 +248,13 @@ fn steady_state_render3d_allocates_nothing() {
             let mut counted = 0;
             for _ in 0..n {
                 time += 0.13;
+                scene.capsules.clear();
+                scene.capsules.push(knorke_scene3d::Capsule {
+                    a: cam.position,
+                    b: cam.position,
+                    radius: 0.1,
+                    soft: 0.2,
+                });
                 // the eye picks the casting columns: a new sun map every frame; the shadowing
                 // light moves: a new cube
                 cam.position.x += 0.01;
@@ -286,7 +294,13 @@ fn steady_state_render3d_allocates_nothing() {
                         outlines: Some(Outlines::default()),
                         motion_blur: 0.5,
                         flare: Some(knorke_render3d::Flare::default()),
-                        ambient_occlusion: Some(AmbientOcclusion::default()),
+                        ambient_occlusion: Some(AmbientOcclusion {
+                            ambient_only: true,
+                            half_size: true,
+                            ..AmbientOcclusion::default()
+                        }),
+                        contact_shadows: Some(0.3),
+                        bounce: Some(knorke_render3d::Bounce::default()),
                         mist: Some(knorke_render3d::Mist::default()),
                         sea: Some(knorke_render3d::Sea::default()),
                         sky: Some(knorke_render3d::Sky::default()),
