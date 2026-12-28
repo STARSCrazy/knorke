@@ -318,20 +318,32 @@ mod tests {
         assert!(store.set_glow(3, glow(None)) && pool.refresh(&store));
         let first = n + store.len();
         assert_eq!(pool.infos()[n + 2][2], 2 | EXTRAS | (first as u32) << 4);
-        assert_eq!(pool.infos()[n + 3][2], EXTRAS | (first as u32 + 1) << 4);
+        assert_eq!(pool.infos()[n + 3][2], EXTRAS | (first as u32 + 2) << 4);
         assert_eq!(
             pool.infos()[first..],
-            [[1, 2f32.to_bits(), 0, 0], [0, 2f32.to_bits(), 0, 0]]
+            [
+                [1, 2f32.to_bits(), 0, 0],
+                [0; 4],
+                [0, 2f32.to_bits(), 0, 0],
+                [0; 4]
+            ]
         );
         assert!(store.set_glow(2, None) && store.set_glow(3, None));
         assert!(store.set_depth(3, 0.25) && !store.set_depth(3, 2.0) && pool.refresh(&store));
-        assert_eq!(pool.infos()[first..], [[0, 0, 0.25f32.to_bits(), 0]]);
+        assert_eq!(
+            pool.infos()[first..],
+            [[0, 0, 0.25f32.to_bits(), 0], [0; 4]]
+        );
         assert!(store.set_depth(3, 0.0));
         let coated = Some(knorke_scene3d::textures::Surface { coat: 7.0, ..s });
         assert!(store.set_surface(2, coated) && pool.refresh(&store));
-        assert_eq!(pool.infos()[first..], [[0, 0, 0, 1f32.to_bits()]]);
+        assert_eq!(pool.infos()[first..], [[0, 0, 0, 1f32.to_bits()], [0; 4]]);
         assert!(pool.has_extras());
         assert!(store.set_surface(2, Some(s)) && pool.refresh(&store) && !pool.has_extras());
+        assert!(store.set_surface_map(2, Some(0)) && !store.set_surface_map(2, Some(99)));
+        assert!(pool.refresh(&store));
+        assert_eq!(pool.infos()[first..], [[0; 4], [1, 0, 0, 0]]);
+        assert!(store.set_surface_map(2, None) && pool.refresh(&store) && !pool.has_extras());
         // layers follow the surfaces
         let l = knorke_scene3d::textures::Layers {
             textures: [0, 1, 2, 3],
