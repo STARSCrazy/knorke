@@ -625,6 +625,11 @@ pub struct Options3d {
     /// With `lighting`: light from the pictures [`Renderer3d::take_probe`] took of the scene,
     /// in place of ambient light and environment. `None`, or no pictures taken yet = without.
     pub probe: Option<crate::light::Probe>,
+    /// With `lighting`: light is not cut off at white, on no surface and in no picture of the probe.
+    /// For hosts that bring the picture into a screen's range themselves, as
+    /// `knorke-post` does with its tone curve: a sunlit wall then keeps its colour and lights the
+    /// room as brightly as it should. Particles still end at white.
+    pub open_light: bool,
     /// Light steps (toon look); 0 = smooth light.
     pub light_levels: u32,
     /// Sun shadow map size in texels (the CPU's `shadow_res`).
@@ -740,6 +745,7 @@ impl Default for Options3d {
             lod_dither: true,
             face_lod: false,
             lighting: false,
+            open_light: false,
             light_levels: 0,
             shadow_res: 512,
             shadow_half: 32.0,
@@ -1826,6 +1832,9 @@ impl<'d> Renderer3d<'d> {
             o.light_levels,
         );
         light.set_soft(o.shadow_soft, o.point_shadow_soft);
+        if o.open_light {
+            light.set_open();
+        }
         if let Some(environment) = o.environment.filter(|_| o.lighting) {
             light.set_environment(&environment);
         }

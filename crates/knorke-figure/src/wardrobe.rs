@@ -972,6 +972,7 @@ fn put_on(assets: &Folder, pieces: &[&str]) -> Result<(Mesh, Notes), String> {
             indices: cloth.concat(),
             surface: Surface::Plain,
             relief: None,
+            maps: knorke_assets::Maps::default(),
             base_color: [0.02, 0.02, 0.025, 1.0],
             shapes: Vec::new(),
             ..body.clone()
@@ -1170,6 +1171,7 @@ mod tests {
             base_color: [1.0; 4],
             anim: None,
             relief: None,
+            maps: knorke_assets::Maps::default(),
             skin: None,
             shapes: Vec::new(),
         };
@@ -1212,6 +1214,7 @@ mod tests {
             base_color: [1.0; 4],
             anim: None,
             relief: None,
+            maps: knorke_assets::Maps::default(),
             skin: Some(knorke_assets::Skin {
                 joints: vec![[0, 1, 0, 0]; 3],
                 weights: vec![[0.6, 0.4, 0.0, 0.0]; 3],
@@ -1256,6 +1259,7 @@ mod tests {
             base_color: [1.0; 4],
             anim: None,
             relief: None,
+            maps: knorke_assets::Maps::default(),
             skin: None,
             shapes: Vec::new(),
         };
@@ -1315,6 +1319,7 @@ mod tests {
             base_color: [1.0; 4],
             anim: None,
             relief: None,
+            maps: knorke_assets::Maps::default(),
             skin: None,
             shapes: Vec::new(),
         };

@@ -12,7 +12,7 @@
 
 use knorke_math::{LinearRgba, Srgba8, Vec3, Vec3Ext};
 use knorke_scene3d::blend::{BLEND_ADD, BLEND_NONE};
-use knorke_scene3d::light::{Sun, color_scaled, falloff, frame_color, light_basis};
+use knorke_scene3d::light::{Sun, color_scaled, frame_color, light_basis};
 use knorke_scene3d::{
     Cone, ConeShape, DrawItem, DrawList, MeshDraw, PointLight, Scene3d, Texture, Vertex, View,
 };
@@ -439,10 +439,11 @@ impl<'s> PathTracer<'s> {
                 normal
             };
             let surface = self.scene.textures.surfaces().get(t.look.texture as usize);
+            let [_, rougher, metallic] = self.mapped(t, hit.shares);
             let (metal, rough) = match surface.copied().flatten() {
                 Some(s) => (
-                    s.metallic.clamp(0.0, 1.0),
-                    Some(s.roughness.clamp(0.045, 1.0)),
+                    s.metallic.clamp(0.0, 1.0) * metallic,
+                    Some((s.roughness * rougher).clamp(0.045, 1.0)),
                 ),
                 None => (0.0, None),
             };
@@ -459,6 +460,7 @@ impl<'s> PathTracer<'s> {
             share *= t.look.light;
             let out = at + face * off;
             light += tint(share, self.direct(&skin, out, face, view));
+            light += tint(share, self.glow(t, hit.shares, color));
 
             if bounce == bounces {
                 return light;
@@ -503,7 +505,7 @@ impl<'s> PathTracer<'s> {
             let to = lamp.light.pos - at;
             let d = to.length();
             let cone = lamp.cone.map_or(1.0, |c| c.factor(to, d));
-            let reach = falloff(d, lamp.light.radius) * cone;
+            let reach = lamp.light.reach(d) * cone;
             if reach > 0.0 && d > 0.0 {
                 let color = lamp.color.map(|c| c * reach);
                 light += lit(to * (1.0 / d), d, color, lamp.light.shadows);
@@ -512,16 +514,42 @@ impl<'s> PathTracer<'s> {
         light
     }
 
-    /// Linear colour and opacity of a triangle's texel.
-    fn texel(&self, t: &Triangle, [u, v]: [f32; 2]) -> (Vec3, f32) {
+    /// The bytes of `texture` where a triangle's own texture is seen.
+    fn bytes(&self, t: &Triangle, [u, v]: [f32; 2], texture: i32) -> [u8; 4] {
         let mix = |k: usize| t.uv[0][k] * (1.0 - u - v) + t.uv[1][k] * u + t.uv[2][k] * v;
-        let texture = &self.scene.textures.as_slice()[t.look.texture as usize];
+        let texture = &self.scene.textures.as_slice()[texture as usize];
         let sample = if t.look.repeat {
             Texture::sample
         } else {
             Texture::sample_clamp
         };
-        let [r, g, b, a] = sample(texture, mix(0), mix(1));
+        sample(texture, mix(0), mix(1))
+    }
+
+    /// What the map of its surface says there ([`Textures::set_surface_map`](knorke_scene3d::Textures::set_surface_map)).
+    fn mapped(&self, t: &Triangle, shares: [f32; 2]) -> [f32; 3] {
+        let map = self.scene.textures.surface_maps()[t.look.texture as usize];
+        map.map_or([1.0; 3], |map| {
+            let [r, g, b, _] = self.bytes(t, shares, map);
+            [r, g, b].map(|v| f32::from(v) / 255.0)
+        })
+    }
+
+    /// The light the texel gives off by itself; `color` is its own.
+    fn glow(&self, t: &Triangle, shares: [f32; 2], color: Vec3) -> Vec3 {
+        let Some(glow) = self.scene.textures.glows()[t.look.texture as usize] else {
+            return Vec3::ZERO;
+        };
+        let of = glow.map.map_or(color, |map| {
+            let [r, g, b, a] = self.bytes(t, shares, map);
+            rgb(Srgba8 { r, g, b, a }.to_linear())
+        });
+        of * glow.strength
+    }
+
+    /// Linear colour and opacity of a triangle's texel.
+    fn texel(&self, t: &Triangle, shares: [f32; 2]) -> (Vec3, f32) {
+        let [r, g, b, a] = self.bytes(t, shares, t.look.texture);
         let color = Srgba8 { r, g, b, a }.to_linear();
         let solid = match t.look.glass {
             Some(alpha) => color.a * alpha,

@@ -6,12 +6,12 @@
 // of the cosine-weighted half space).
 // Below the six pictures the strip holds small ones of the same six sides, Place texels square, for `Places` places of
 // the scene (`Places` of light.rs), Face / Place of them in a row; the table ends with six such entries for each.
-// An entry holds 10 bits per channel of the square root of the linear colour (clamped to 1); the levels go face
-// after face, row after row, as ProbeLevel of scene3d_light.hlsli reads them.
+// An entry holds 10 bits per channel of the square root of the linear colour, divided by 16 as often as the top two bits
+// say: never where light ends at white (Open = 0), and then the colour is clamped to 1. The levels go face after face, row after row, as ProbeLevel of scene3d_light.hlsli reads them.
 Texture2D<float4> Faces : register(t0, space0);
 SamplerState LinearClamp : register(s0, space0);
 RWByteAddressBuffer Probe : register(u0, space1);
-cbuffer Size : register(b0, space2) { uint Face; uint Levels; uint Place; uint Places; };
+cbuffer Size : register(b0, space2) { uint Face; uint Levels; uint Place; uint Places; uint Open; };
 
 // Mean of the `block` x `block` texels of the strip from texel `origin` on.
 float3 Mean(float2 origin, uint block)
@@ -67,6 +67,12 @@ void main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         // the last group reaches past the table
         return;
     }
+    uint often = 0;
+    float top = max(color.r, max(color.g, color.b));
+    for (; Open != 0 && top > 1.0 && often < 3; often++) {
+        top /= 16.0;
+        color /= 16.0;
+    }
     uint3 q = uint3(sqrt(saturate(color)) * 1023.0 + 0.5);
-    Probe.Store(index * 4, q.x | (q.y << 10) | (q.z << 20));
+    Probe.Store(index * 4, q.x | (q.y << 10) | (q.z << 20) | (often << 30));
 }

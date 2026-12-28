@@ -95,6 +95,8 @@ pub struct Textures {
     reliefs: Vec<Option<(i32, u16)>>,
     /// Per texture id: how deep its normal map goes.
     depths: Vec<f32>,
+    /// Per texture id: the texture that says how rough and metallic it is from place to place.
+    surface_maps: Vec<Option<i32>>,
     /// Per texture id: the light it gives off.
     glows: Vec<Option<Glow>>,
     /// Per texture id: what it mixes.
@@ -168,6 +170,7 @@ impl Textures {
         self.surfaces.push(None);
         self.reliefs.push(None);
         self.depths.push(0.0);
+        self.surface_maps.push(None);
         self.glows.push(None);
         self.layers.push(None);
         self.bump();
@@ -186,6 +189,7 @@ impl Textures {
         self.surfaces[i] = None;
         self.reliefs[i] = None;
         self.depths[i] = 0.0;
+        self.surface_maps[i] = None;
         self.glows[i] = None;
         self.layers[i] = None;
         self.free.push(id);
@@ -260,6 +264,28 @@ impl Textures {
     /// Per texture id its [`Surface`], `None` for matte.
     pub fn surfaces(&self) -> &[Option<Surface>] {
         &self.surfaces
+    }
+
+    /// Lets texture `map` say from place to place what the [`Surface`] of texture `id` says for all
+    /// of it (`None` = nothing), as glTF packs it: green times its roughness, blue times its
+    /// metallic, and red is how much of the light from all around gets into the creases there. Once
+    /// across the coordinates of `id`; without a [`Surface`] it does nothing. The GPU renderer and the path tracer
+    /// know it. False for an unknown id.
+    pub fn set_surface_map(&mut self, id: i32, map: Option<i32>) -> bool {
+        let known = |id: i32| id >= 0 && (id as usize) < self.list.len();
+        if !known(id) || !map.is_none_or(known) {
+            return false;
+        }
+        if self.surface_maps[id as usize] != map {
+            self.surface_maps[id as usize] = map;
+            self.levels_revision.bump();
+        }
+        true
+    }
+
+    /// Per texture id the map of its surface.
+    pub fn surface_maps(&self) -> &[Option<i32>] {
+        &self.surface_maps
     }
 
     /// Gives texture `id` a normal map (`None` = none): texture `map`, tangent space, red along

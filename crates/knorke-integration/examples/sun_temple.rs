@@ -21,7 +21,7 @@ use knorke_math::{LinearRgba, Srgba8, Vec3, linear_to_srgb};
 use knorke_post::color::tonemap_aces;
 use knorke_render::path::{PathOptions, PathTracer};
 use knorke_render3d::{
-    AmbientOcclusion, Bounce, Frame3d, Options3d, Places, Probe, Renderer3d, Sky, SkyPicture,
+    AmbientOcclusion, Bounce, Frame3d, Glow, Options3d, Places, Probe, Renderer3d, Sky, SkyPicture,
     Still, Stills, Surface,
 };
 use knorke_scene3d::light::{PointLight, Sun};
@@ -47,6 +47,8 @@ const LAMPS: [Vec3; 12] = [
     Vec3::new(7.19, 1.99, 43.25),
 ];
 
+/// How much brighter than its picture the glow is; the scene's own file says 1000 for a renderer in other units.
+const EMBERS: f32 = 3.0;
 /// Where the published pictures were taken, worked out from what they show: the eye, then yaw, pitch
 /// and the vertical angle of view.
 const PLACES: [(Vec3, [f32; 3]); 4] = [
@@ -94,10 +96,22 @@ fn add(scene: &mut Scene3d, list: &mut DrawList, part: &MeshPart) {
     scene.textures.set_surface(
         texture,
         Some(Surface {
-            roughness: 0.6,
+            roughness: part.maps.roughness,
+            metallic: part.maps.metallic,
             ..Surface::default()
         }),
     );
+    if let Some(map) = &part.maps.reflection {
+        let map = scene.textures.add(picture(map));
+        scene.textures.set_surface_map(texture, Some(map));
+    }
+    if let Some(glow) = &part.maps.glow {
+        let glow = Glow {
+            map: Some(scene.textures.add(picture(glow))),
+            strength: EMBERS * part.maps.glow_strength,
+        };
+        scene.textures.set_glow(texture, Some(glow));
+    }
     if let Some(relief) = &part.relief {
         let map = scene.textures.add(picture(&relief.image));
         scene.textures.set_relief(texture, Some((map, 1)));
@@ -128,9 +142,9 @@ fn main() -> Result<(), Failed> {
     let sky = read_hdr(&std::fs::read(from.join("sky.hdr"))?).map_err(said)?;
     let sky = scene.textures.add(sky);
     scene.lights.sun = Some(Sun {
-        dir: Vec3::new(0.578, -0.36, 0.733),
-        color: Srgba8::from_rgb_u32(0xff_c9_95),
-        strength: 4.0,
+        dir: Vec3::new(0.848, -0.14, 0.51),
+        color: Srgba8::from_rgb_u32(0xff_f1_e4),
+        strength: 3.0,
         shadows: true,
         ..Sun::default()
     });
@@ -138,8 +152,9 @@ fn main() -> Result<(), Failed> {
         scene.lights.create(PointLight {
             pos,
             color: Srgba8::from_rgb_u32(0xff_a9_62),
-            strength: 2.0,
-            radius: 9.0,
+            strength: 2.5,
+            radius: 20.0,
+            bulb: Some(0.25),
             shadows: true,
             ..PointLight::default()
         });
@@ -153,6 +168,7 @@ fn main() -> Result<(), Failed> {
     let mut stills = Stills::new(gpu, packs).map_err(said)?;
     let options = Options3d {
         lighting: true,
+        open_light: true,
         texture_lod: true,
         shadow_res: 4096,
         shadow_half: 90.0,
@@ -178,7 +194,7 @@ fn main() -> Result<(), Failed> {
             picture: Some(SkyPicture {
                 texture: sky,
                 turn: 0.0,
-                brightness: 1.0,
+                brightness: 8.0,
             }),
             ..Sky::default()
         }),

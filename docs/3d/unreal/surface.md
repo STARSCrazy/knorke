@@ -85,6 +85,15 @@ Stand 2026-12-28.
   - Wo `take_light` Licht an Orten aufgenommen hat, bleiben matte Flächen dabei.
   - Kästen sollten aneinanderstoßen. In einer Lücke scheint die erste Aufnahme durch.
 
+## Rauheit, Metall und Falten aus einem Bild
+
+Stand 2026-12-28. Gefunden am [Sun Temple](vergleich.md): Eine Statue ist dort zugleich Stein und Gold, `Surface` kannte nur eine Zahl je Textur.
+
+- **Angabe:** `Textures::set_surface_map(id, Some(karte))`, gepackt wie in glTF: Grün mal `roughness`, Blau mal `metallic`. Rot sagt, wie viel vom Licht aus der Umgebung in die Falte kommt. Ohne `Surface` wirkt sie nicht.
+- **Verfahren:** Die Nummer der Karte steht in einer zweiten Zeile der Zusatzangaben (`pool.rs`, `extras`). Nur die Programme mit `kRich` lesen sie. Der Path Tracer kennt Grün und Blau; Rot braucht er nicht, weil er die Falten selbst sieht.
+- **Aus Dateien:** `knorke-assets` liest die Bilder aus GLB-Dateien (`MeshPart::maps`, [ADR 0028](../../adr/0028-meshes-als-assets-aus-relicforge.md)), dazu das Leuchten.
+- **Test** (`a_map_says_how_a_surface_shines`, Vulkan und D3D12): Eine einfarbige Karte gibt dasselbe Bild wie die Zahlen, für die sie steht. Eine Karte mit zwei Farben zeigt an jeder Stelle eine von beiden. Rot 0 macht es im Umgebungslicht schwarz, im Lampenlicht nicht.
+
 ## Kosten, wenn nichts davon benutzt wird
 
 Leuchten, Tiefe, Klarlack und Räume machen die Flächenprogramme langsamer, auch wo sie nichts tun. Darum stehen sie nur im zweiten Satz der Programme, den auch das [Licht](light.md) hat (`scene3d_*_rich.frag`, `RICH` in `renderer.rs`): Solange keine Textur der Szene so etwas hat, kein Raum aufgenommen ist und kein seltenes Licht scheint, zeichnen die schlichten. Beide geben dasselbe Bild. Die Tests vergleichen sie bitgleich, denn dort trägt eine andere Textur der Szene die Angabe.

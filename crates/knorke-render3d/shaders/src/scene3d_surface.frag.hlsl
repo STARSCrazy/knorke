@@ -41,7 +41,7 @@ float3 Inspected(SurfaceOut i, uint id, uint whole, uint width)
         return StepColor(LampsAt(i.position));
     }
     if (LookOn.w == kInspectSurfaces) {
-        float2 surface = SurfaceOf(id);
+        float2 surface = MappedSurface(id);
         return surface.x > 0.0 ? float3(0.0, surface) : float3(0.25, 0.0, 0.0);
     }
     // Geometry: how fine the page is and its brightness, which no other mesh has
@@ -168,6 +168,7 @@ OpaqueOut main(SurfaceOut i)
         base = Decoded(texel);
     }
     float3 shines = GlowAt(extras, base, reading);
+    Mapped = MappedAt(ExtrasRow(i.texture & kTexture, 1u), reading);
 #ifdef SCENE3D_LAYERS
     {
         float3 n = ground.relief;

@@ -248,6 +248,7 @@ pub(super) fn model() -> Model {
             wet: (Vec::new(), 0.0),
             long: false,
             relief: None,
+            maps: knorke_assets::Maps::default(),
             surface: None,
             loose: None,
             forms: Vec::new(),

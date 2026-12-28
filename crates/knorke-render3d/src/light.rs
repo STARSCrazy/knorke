@@ -8,8 +8,8 @@
 
 use knorke_math::{Srgba8, Vec3, Vec3Ext};
 use knorke_scene3d::light::{
-    ConeShape, LightMask, Lights, MAX_LIGHTS, PointLight, SunBox, color_scaled, frame_color,
-    light_point, point_base, soft_width, step_light,
+    ConeShape, LightMask, Lights, MAX_LIGHTS, PointLight, SunBox, color_scaled, falloff,
+    frame_color, light_point, point_base, soft_width, step_light,
 };
 use knorke_scene3d::particles::{PARTICLE_EMISSIVE, Particle};
 use knorke_scene3d::textures::Textures;
@@ -51,7 +51,7 @@ pub(crate) const NEAR_BOXES: usize = HEAD - NEAR;
 
 /// Fragment uniform of the lit surface programs (`scene3d_light.hlsli`), `float4` rows: eye,
 /// right, up, forward, projection (as [`ViewUniform`], for the world position of a pixel);
-/// ambient (rgb, w = 1 lighting on); sun direction (normalized, w = 1 sun on); sun colour times
+/// ambient (rgb, w = 1 lighting on, 2 = and light goes beyond white); sun direction (normalized, w = 1 sun on); sun colour times
 /// strength; (point light count, light levels as bits, point light soft width, first surface
 /// entry of the texel pool as bits); the sun shadow
 /// map's box (origin, half), (right, near), (up, far) and (1 = shadow on, bias, map size in
@@ -71,7 +71,7 @@ pub(crate) const NEAR_BOXES: usize = HEAD - NEAR;
 /// (`SunMask::rows`; its texture's id + 1 lies in the bits of the sun colour's w, with its light channels,
 /// `unlit`); then per point light its mask (the same, `ConeShape::slide_scale` or 0 = a profile, texels a side
 /// of a face of its shadow); then per point light its panel
-/// (`Panel::sides`; w = 1 there is one); then where the lamps beyond these are found (`ManyUniform`).
+/// (`Panel::sides`; first w = 1 there is one, second w = the square of a bulb's size, 0 = none); then where the lamps beyond these are found (`ManyUniform`).
 pub type LightUniform = [[f32; 4]; ROWS];
 
 /// Light from the surroundings in place of the flat ambient light: the sky above, the horizon
@@ -193,6 +193,8 @@ fn lamp_rows(l: &PointLight, c: [f32; 3], mask: u32) -> [[f32; 4]; LAMP_ROWS] {
     if let Some([wide, high]) = l.panel.and_then(|p| p.sides()) {
         rows[6] = row(wide, 1.0);
         rows[7] = row(high, 0.0);
+    } else if let Some(size) = l.bulb {
+        rows[7][3] = (size * size).max(1e-4);
     }
     rows
 }
@@ -277,6 +279,13 @@ impl FrameLight {
             base: point_base(lights.ambient, lights.sun),
             levels,
             on: lighting,
+        }
+    }
+
+    /// Lets light go beyond white (`Options3d::open_light`).
+    pub fn set_open(&mut self) {
+        if self.on {
+            self.uniform[5][3] = 2.0;
         }
     }
 
@@ -417,14 +426,14 @@ impl FrameLight {
         true
     }
 
-    /// Whether anything shines that only the programs from `RICH` of the renderer on know: a mask, a panel, a lamp
+    /// Whether anything shines that only the programs from `RICH` of the renderer on know: a mask, a panel, a bulb, a lamp
     /// beyond the picked ones.
     pub(crate) fn needs_lamps(&self) -> bool {
         let u = &self.uniform;
         let masked = |row: &[f32; 4], w: usize| row[w].to_bits() & 0x7f_ffff != 0;
         masked(&u[7], 3)
             || u[EXTRAS..PANELS].iter().any(|r| masked(r, 0))
-            || u[PANELS..MANY].iter().step_by(2).any(|r| r[3] != 0.0)
+            || u[PANELS..MANY].iter().any(|r| r[3] != 0.0)
             || u[MANY + 1][2].to_bits() != 0
     }
 
@@ -460,11 +469,15 @@ impl FrameLight {
             let l = lights.get(id)?;
             let to = l.pos - p.position;
             let cone = l.cone.map_or(1.0, |c| c.shape().factor(to, to.length()));
-            // `light_point` takes the falloff of a point, which this turns into that of a panel (`LampFalloff`)
-            let panel = l.panel.filter(|p| p.sides().is_some()).map_or(1.0, |p| {
-                p.share(to) * (1.0 + to.dot(to) / (l.radius * l.radius)).powi(2)
-            });
-            Some((l, c.map(|c| c * cone * panel)))
+            // `light_point` takes the gentle falloff, which this turns into the lamp's own
+            let d = to.length();
+            let own = if l.panel.is_some() || l.bulb.is_some() {
+                let gentle = falloff(d, l.radius).max(f32::MIN_POSITIVE);
+                l.reach(d) / gentle * l.panel.map_or(1.0, |p| p.share(to))
+            } else {
+                1.0
+            };
+            Some((l, c.map(|c| c * cone * own)))
         });
         let l = step_light(light_point(self.base, picked, p.position), self.levels);
         std::array::from_fn(|k| tint[k] * l[k].clamp(0.0, 1.0))

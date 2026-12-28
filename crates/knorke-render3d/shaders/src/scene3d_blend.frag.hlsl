@@ -50,6 +50,7 @@ float4 main(SurfaceOut i) : SV_Target0
     }
     float3 base = Decoded(texel);
     float3 shines = GlowAt(extras, base, reading);
+    Mapped = MappedAt(ExtrasRow(i.texture & kTexture, 1u), reading);
     if (relief != 0u) {
         i.normal.xyz = LeanedFace(i.normal.xyz, ReliefAt(relief, reading), grain);
     }

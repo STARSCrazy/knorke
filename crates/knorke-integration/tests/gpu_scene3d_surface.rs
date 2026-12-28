@@ -682,6 +682,69 @@ fn a_deep_relief_hides_what_lies_low() {
     });
 }
 
+/// A map of a surface says the same as the numbers it stands for, from place to place, and keeps light out of creases.
+#[test]
+fn a_map_says_how_a_surface_shines() {
+    on_each_backend(|gpu, packs| {
+        for kind in KINDS {
+            let picture = |surface: [f32; 2], map: Option<&[[u8; 4]]>, sun: bool| {
+                let (mut scene, mut list) = (Scene3d::new(), DrawList::new());
+                let paint = scene.textures.add(texel([150, 90, 60, 255]));
+                let [roughness, metallic] = surface;
+                let surface = Surface {
+                    roughness,
+                    metallic,
+                    ..Surface::default()
+                };
+                assert!(scene.textures.set_surface(paint, Some(surface)));
+                if let Some(map) = map {
+                    let map = Texture::from_rgba(map.len(), 1, map.as_flattened()).unwrap();
+                    let map = scene.textures.add(map);
+                    assert!(scene.textures.set_surface_map(paint, Some(map)));
+                }
+                wall(&mut scene, &mut list, kind, paint);
+                scene.lights.ambient = (Srgba8::WHITE, 0.3);
+                if sun {
+                    scene.lights.create(lamp([3.0, 1.5, 3.0], 0.8, 20.0));
+                }
+                raw(gpu, packs, &scene, &list, &before_the_wall(), lit(), (W, H))
+            };
+            let row = |p: &[u8]| -> Vec<[f32; 3]> {
+                let at = |x| linear(p, (x as f32 + 0.5) / W as f32, 0.5);
+                (0..W).map(at).collect()
+            };
+            let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|k| (a[k] - b[k]).abs() < 2e-3);
+            let (half, quarter) = (128.0 / 255.0, 64.0 / 255.0);
+            let dull = row(&picture([0.8, quarter], None, true));
+            let shiny = row(&picture([0.8 * half, 1.0], None, true));
+            assert!(dull != shiny);
+            let maps: [[u8; 4]; 2] = [[255, 255, 64, 255], [255, 128, 255, 255]];
+            for (map, want) in maps.iter().zip([&dull, &shiny]) {
+                let got = row(&picture([0.8, 1.0], Some(std::slice::from_ref(map)), true));
+                let same = got.iter().zip(want).all(|(&a, &b)| near(a, b));
+                assert!(same, "{kind:?}: {map:?}");
+            }
+            let mixed = row(&picture([0.8, 1.0], Some(&maps), true));
+            let mut seen = [0; 2];
+            for (x, &c) in mixed.iter().enumerate() {
+                let is = [&dull, &shiny].map(|w| near(c, w[x]));
+                assert!(is[0] || is[1], "{kind:?}: {c:?} at {x}");
+                seen[0] += usize::from(is[0]);
+                seen[1] += usize::from(is[1]);
+            }
+            assert!(seen.iter().all(|&n| n > W / 8), "{kind:?}: {seen:?}");
+            // only the light from all around stays out
+            let shut: &[[u8; 4]] = &[[0, 255, 255, 255]];
+            for metallic in [0.0, 1.0] {
+                let dark = row(&picture([0.5, metallic], Some(shut), false));
+                assert!(dark.iter().all(|&c| c == [0.0; 3]), "{kind:?}");
+                let lit = row(&picture([0.5, metallic], Some(shut), true));
+                assert!(lit[W / 2][0] > 0.0, "{kind:?}");
+            }
+        }
+    });
+}
+
 /// Varnish over a rough wall mirrors the lamp in one sharp spot, over a relief too, and darkens the rest a little.
 #[test]
 fn varnish_mirrors_by_itself() {

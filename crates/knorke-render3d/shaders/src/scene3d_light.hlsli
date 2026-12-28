@@ -40,7 +40,7 @@ cbuffer Light : register(SCENE3D_LIGHT_SLOT)
     float4 LightUp;      // xyz
     float4 LightForward; // xyz
     float4 LightProj;    // cx, cy, focal, near (pixels)
-    float4 Ambient;      // linear rgb; w: 1 = lighting on
+    float4 Ambient;      // linear rgb; w: 1 = lighting on, 2 = and light goes beyond white
     float4 SunDir;       // normalized direction the light travels; w: 1 = sun
     float4 SunColor;     // colour times strength; w: mask and light channels (MaskOf, Lit)
     uint4 Counts;        // point lights, light levels, point light soft width (float bits), first surface entry
@@ -533,11 +533,14 @@ bool IsPanel(Lamp lamp)
     return kRich && lamp.wide.w != 0.0;
 }
 
-// Falloff of the lamp's light at a distance d. A panel's thins out by itself (PanelShare); its radius only ends it.
+// Falloff of the lamp's light at a distance d, as PointLight::reach. A panel's thins out by itself (PanelShare); its
+// radius only ends it.
 float LampFalloff(Lamp lamp, float d)
 {
     float r = lamp.at.w;
-    return IsPanel(lamp) ? Falloff(d * d, r * r) : Falloff(d, r);
+    bool bulb = kRich && lamp.high.w != 0.0;
+    float fall = IsPanel(lamp) || bulb ? Falloff(d * d, r * r) : Falloff(d, r);
+    return bulb ? fall / max(d * d, lamp.high.w) : fall;
 }
 
 // knorke_scene3d::light ConeShape::factor: the share of the light that the lamp's cone lets through towards a point `d`
@@ -740,6 +743,18 @@ float3 StepLight(float3 l, uint levels)
     return o;
 }
 
+// Whether light goes beyond white (Options3d::open_light).
+bool Open()
+{
+    return Ambient.w > 1.0;
+}
+
+// Light as the picture takes it: up to white, or as bright as it is.
+float3 Cut(float3 c)
+{
+    return Open() ? max(c, 0.0) : saturate(c);
+}
+
 // The surface of texture `id` (pool.rs, TexelPool::surfaces): roughness (0 = matte) and metallic.
 float2 SurfaceOf(uint id)
 {
@@ -755,16 +770,25 @@ uint ReliefOf(uint id)
     return Counts.w == 0u ? 0u : STORAGE_LOAD(TexInfo, Infos, Counts.w + id).info.w;
 }
 
-// The extras of texture `id` (pool.rs): the map of its glow + 1 (0 = itself), the strength of that, the depth of its
-// relief, how much varnish lies on it; 0 = none.
-uint4 ExtrasOf(uint id)
+// One of the two rows of extras of texture `id` (pool.rs); 0 = none.
+uint4 ExtrasRow(uint id, uint row)
 {
     if (!kRich) {
         return 0u;
     }
     uint z = Counts.w == 0u ? 0u : STORAGE_LOAD(TexInfo, Infos, Counts.w + id).info.z;
-    return (z >> 31) != 0u ? STORAGE_LOAD(TexInfo, Infos, (z & 0x7fffffffu) >> 4).info : 0u;
+    return (z >> 31) != 0u ? STORAGE_LOAD(TexInfo, Infos, ((z & 0x7fffffffu) >> 4) + row).info : 0u;
 }
+
+// The map of its glow + 1 (0 = itself), the strength of that, the depth of its relief, how much varnish lies on it.
+uint4 ExtrasOf(uint id)
+{
+    return ExtrasRow(id, 0u);
+}
+
+// What the map of a surface (Textures::set_surface_map) says at the place seen: the share of the light from all around
+// that gets there, and factors on roughness and metallic. The program sets it before SurfaceColor.
+static float3 Mapped = float3(1.0, 1.0, 1.0);
 
 // The share of the sun that the relief of the surface itself lets through; the program sets it before SurfaceColor.
 static float SunIn = 1.0;
@@ -1028,7 +1052,7 @@ float3 ProbeColor(uint k)
 {
     uint t = STORAGE_LOAD(ProbeTexel, Probe, k).t;
     float3 c = float3(float(t & 1023u), float((t >> 10u) & 1023u), float((t >> 20u) & 1023u)) * (1.0 / 1023.0);
-    return c * c;
+    return c * c * exp2(4.0 * float(t >> 30u));
 }
 
 // Where the pictures that ProbeLevel reads start in the table: the probe's own, or those of a room.
@@ -1472,7 +1496,7 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
     }
     bool env = EnvZenith.w != 0.0;
     bool probe = ProbeAt.w != 0.0;
-    precise float3 l = Around(pos, n);
+    precise float3 l = Around(pos, n) * Mapped.x;
 #ifdef SCENE3D_SMOOTH
     if (Finish == kSkin) {
         // light from all around comes back out of the skin warmer, or shade makes it grey
@@ -1507,7 +1531,7 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
             float gloss = k > 0 ? kFilm : rough;
             Varnish = s;
             s = MirroredLight(position, pos, k > 0 ? Film : m, v, seen, gloss)
-                * AmbientSpecular(k > 0 ? float3(0.04, 0.04, 0.04) : f0, gloss, saturate(seen));
+                * AmbientSpecular(k > 0 ? float3(0.04, 0.04, 0.04) : f0, gloss, saturate(seen)) * Mapped.x;
         }
 #ifdef SCENE3D_SMOOTH
         if (Finish == kEye) {
@@ -1575,14 +1599,22 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
     }
 #endif
 #ifdef SCENE3D_SMOOTH
-    if (Finish == kSkin) {
+    if (Finish == kSkin && !Open()) {
         // red is full first; cut off by itself it would turn bright skin green
         l /= max(max(l.x, max(l.y, l.z)), 1.0);
     }
 #endif
     precise float3 lit = l * light;
-    spec = saturate(StepLight(s * light, Counts.y));
-    return saturate(StepLight(lit, Counts.y));
+    spec = Cut(StepLight(s * light, Counts.y));
+    return Cut(StepLight(lit, Counts.y));
+}
+
+// SurfaceOf with what its map says there.
+float2 MappedSurface(uint id)
+{
+    float2 surface = SurfaceOf(id);
+    // MIN_ROUGHNESS of pool.rs; 0 = matte
+    return float2(surface.x > 0.0 ? max(surface.x * Mapped.y, 0.045) : 0.0, surface.y * Mapped.z);
 }
 
 // shade.rs surface_h: the colour of a surface pixel of linear colour `base` under the frame's light and fog (C5).
@@ -1619,7 +1651,7 @@ float3 SurfaceColor(float3 base, float4 position, float4 normal, float2 axis, fl
 #ifdef SCENE3D_LAYERS
     float2 surface = Layered.xy;
 #else
-    float2 surface = normal.w != 0.0 ? float2(0.0, 0.0) : SurfaceOf(texture & kTexture);
+    float2 surface = normal.w != 0.0 ? float2(0.0, 0.0) : MappedSurface(texture & kTexture);
 #endif
     float3 f0 = lerp(float3(0.04, 0.04, 0.04), base, surface.y);
 #ifdef SCENE3D_SMOOTH
@@ -1649,18 +1681,18 @@ float3 SurfaceColor(float3 base, float4 position, float4 normal, float2 axis, fl
     if (surface.x > 0.0) {
         float3 m = base * (1.0 - surface.y) * l + spec;
         if (Coat > 0.0) {
-            m = m * (1.0 - Coat * Veil) + Coat * saturate(StepLight(Varnish * light, Counts.y));
+            m = m * (1.0 - Coat * Veil) + Coat * Cut(StepLight(Varnish * light, Counts.y));
         }
 #ifdef SCENE3D_SMOOTH
         if (Finish == kGlow) {
             m += base * (1.5 * Band);
         }
-        if (Finish != 0u) {
+        if (Finish != 0u && !Open()) {
             // too bright: paler, not another hue
             m /= max(max(m.x, max(m.y, m.z)), 1.0);
         }
 #endif
-        m = saturate(m);
+        m = Cut(m);
         return m * f + FogColor.rgb * (1.0 - f);
     }
     precise float3 c = base * l * f + FogColor.rgb * (1.0 - f);

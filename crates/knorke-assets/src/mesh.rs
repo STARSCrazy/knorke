@@ -1,4 +1,4 @@
-//! Own GLB reader for the subset `knorke-mesh/3` (ADR 0028): meshes in parts, with a skeleton
+//! Own GLB reader for the subset `knorke-mesh/4` (ADR 0028): meshes in parts, with a skeleton
 //! and its motions if the file has a skin; no `gltf` crate.
 
 mod rig;
@@ -51,6 +51,22 @@ pub struct Relief {
     pub repeat: u16,
 }
 
+/// What else a file says about a part with a [`Surface::Texture`], in the same coordinates.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Maps {
+    /// How it reflects light: red = how much of the light from all around gets there (white
+    /// where the file's `occlusionTexture` is another picture or none), green = roughness, blue = metallic.
+    pub reflection: Option<Image>,
+    /// Factors on green and blue of `reflection` (`roughnessFactor`, `metallicFactor`).
+    pub roughness: f32,
+    /// See `roughness`.
+    pub metallic: f32,
+    /// The light it gives off (sRGB bytes).
+    pub glow: Option<Image>,
+    /// Factor on `glow`: the largest of `emissiveFactor` times `emissiveStrength`.
+    pub glow_strength: f32,
+}
+
 /// One part of a mesh: one node of the file, already in model space.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MeshPart {
@@ -72,6 +88,8 @@ pub struct MeshPart {
     pub anim: Option<Anim>,
     /// Which way it faces, finer than its triangles.
     pub relief: Option<Relief>,
+    /// How it shines, from place to place.
+    pub maps: Maps,
     /// The joints of [`Mesh::rig`] each vertex hangs on; `None` for a part that does not move
     /// with the skeleton.
     pub skin: Option<Skin>,
@@ -158,9 +176,9 @@ fn weighted(at: &Json) -> bool {
     weights.is_some_and(|w| w.iter().any(|w| w.as_f64() != Some(0.0)))
 }
 
-/// A mesh asset: its parts in scene order. Format `knorke-mesh/3` (ADR 0028):
+/// A mesh asset: its parts in scene order. Format `knorke-mesh/4` (ADR 0028):
 ///
-/// | glTF feature | knorke-mesh/3 |
+/// | glTF feature | knorke-mesh/4 |
 /// |---|---|
 /// | Container | binary `.glb` (version 2), JSON chunk + one BIN chunk; all data in the BIN chunk |
 /// | Part | every node with a `mesh` in the scene (`scene`, else `scenes[0]`, else all root nodes); name = node name, else mesh name, else `node<i>` |
@@ -173,6 +191,7 @@ fn weighted(at: &Json) -> bool {
 /// | `COLOR_0` | `VEC3`/`VEC4`, f32 or normalized u8/u16 → [`Surface::Colors`] |
 /// | `TEXCOORD_0` + `baseColorTexture` | `VEC2` f32 or normalized u8/u16, one PNG in the BIN chunk → [`Surface::Texture`] |
 /// | `normalTexture` | with a `baseColorTexture` and `TEXCOORD_0` only, one PNG, `scale` → [`MeshPart::relief`]; otherwise ignored |
+/// | `metallicRoughnessTexture`, `emissiveTexture` | likewise, with their factors and `KHR_materials_emissive_strength` → [`MeshPart::maps`]; `occlusionTexture` only where it is the same picture as the first |
 /// | `baseColorFactor` | [`MeshPart::base_color`]; the drawer multiplies it |
 /// | `alphaMode` `MASK` + `alphaCutoff` | the alpha of the texture is bent so that the cut lies at one half; `OPAQUE` and `BLEND` are ignored |
 /// | `extras` on the node | `{"knorke.anim": "uv_scroll", "speed": [u, v]}` or `{"knorke.anim": "ripple", "amplitude": a, "frequency": f}`; unknown kind → warning `knorke.assets.anim` in [`Mesh::notes`], part static |
@@ -181,7 +200,7 @@ fn weighted(at: &Json) -> bool {
 /// | Mesh below a joint, without `skin` | hangs rigidly on that joint |
 /// | `targets` | `POSITION` as `VEC3` f32, also sparse without a `bufferView` of its own; names from `extras.targetNames` of the mesh → [`MeshPart::shapes`]; `NORMAL` and `TANGENT` are ignored |
 /// | Animations | with a skin only: `translation` and `rotation` of joints, `LINEAR` → [`Rig::clips`] |
-/// | Ignored | metallic/roughness, occlusion and emissive textures; cameras; `extras` elsewhere; `TEXCOORD_0` without base texture |
+/// | Ignored | an `occlusionTexture` of its own; cameras; `extras` elsewhere; `TEXCOORD_0` without base texture |
 ///
 /// Everything else is `knorke.assets.decode`, and the message names the reason in
 /// backticks: `not_glb`, `json`, `webp`, `skinning` (a second skin, uneven or mirrored scale
@@ -240,7 +259,7 @@ struct Tree {
     order: Vec<usize>,
 }
 
-/// Decodes a GLB file in the subset `knorke-mesh/3`; `id` only names the asset in notes.
+/// Decodes a GLB file in the subset `knorke-mesh/4`; `id` only names the asset in notes.
 pub(crate) fn decode(bytes: &[u8], id: &str) -> Result<Mesh, String> {
     read(bytes, id, true)
 }
@@ -598,6 +617,7 @@ impl<'a> Doc<'a> {
             base_color: [1.0; 4],
             anim: None,
             relief: None,
+            maps: Maps::default(),
             skin: None,
             shapes: Vec::new(),
         };
@@ -752,6 +772,9 @@ impl<'a> Doc<'a> {
             {
                 cut_at_half(image, num(mat.get("alphaCutoff"), 0.5) as f32);
             }
+            if let Surface::Texture { .. } = &part.surface {
+                part.maps = self.maps(mat, &format!("node {n}"), images)?;
+            }
             let map = mat.get("normalTexture");
             let map = map.filter(|t| num(t.get("texCoord"), 0.0) == 0.0);
             if let (Some(t), Surface::Texture { .. }) = (map, &part.surface) {
@@ -775,6 +798,38 @@ impl<'a> Doc<'a> {
             }
         }
         Ok(part)
+    }
+
+    /// What material `mat` says of how its surface shines.
+    fn maps(&self, mat: &Json, at: &str, images: &mut [Option<Image>]) -> Result<Maps, String> {
+        let own = |of: Option<&Json>, key: &str, images: &mut [Option<Image>]| {
+            let t = of.and_then(|o| o.get(key));
+            let t = t.filter(|t| num(t.get("texCoord"), 0.0) == 0.0);
+            t.map(|t| self.texture(t, key, at, images)).transpose()
+        };
+        let pbr = mat.get("pbrMetallicRoughness");
+        let mut reflection = own(pbr, "metallicRoughnessTexture", images)?;
+        let picture = |t: Option<&Json>| t.and_then(|t| t.get("index")).and_then(Json::as_f64);
+        let packed = picture(pbr.and_then(|p| p.get("metallicRoughnessTexture")));
+        if packed != picture(mat.get("occlusionTexture"))
+            && let Some(image) = &mut reflection
+        {
+            for [red, ..] in image.rgba.as_chunks_mut::<4>().0 {
+                *red = 255;
+            }
+        }
+        let factor = |key: &str| num(pbr.and_then(|p| p.get(key)), 1.0) as f32;
+        let light: [f32; 3] = floats(mat.get("emissiveFactor"), [0.0; 3], "emissiveFactor")?;
+        let more = mat.get("extensions");
+        let more = more.and_then(|e| e.get("KHR_materials_emissive_strength"));
+        Ok(Maps {
+            reflection,
+            roughness: factor("roughnessFactor"),
+            metallic: factor("metallicFactor"),
+            glow: own(Some(mat), "emissiveTexture", images)?,
+            glow_strength: light.into_iter().fold(0.0, f32::max)
+                * num(more.and_then(|m| m.get("emissiveStrength")), 1.0) as f32,
+        })
     }
 
     /// The morph targets of a primitive as the file has them.
@@ -1465,10 +1520,17 @@ pub(crate) mod tests {
 
     /// One textured triangle part; `node`, `prim`, `attrs` and `rest` are spliced into the JSON.
     fn variant(node: &str, prim: &str, attrs: &str, rest: &str) -> Vec<u8> {
-        with_material(node, prim, attrs, "", rest)
+        with_material(node, prim, attrs, [""; 2], rest)
     }
 
-    fn with_material(node: &str, prim: &str, attrs: &str, material: &str, rest: &str) -> Vec<u8> {
+    /// `pbr` goes into the material's `pbrMetallicRoughness`, `more` beside it.
+    fn with_material(
+        node: &str,
+        prim: &str,
+        attrs: &str,
+        [pbr, more]: [&str; 2],
+        rest: &str,
+    ) -> Vec<u8> {
         let mut g = Glb::default();
         let pos = g.f32s(&TRI, "VEC3");
         let uv = g.f32s(&[0.0; 6], "VEC2");
@@ -1476,7 +1538,7 @@ pub(crate) mod tests {
         g.build(&format!(
             r#""nodes":[{{"mesh":0{node}}}],
             "meshes":[{{"primitives":[{{"attributes":{{"POSITION":{pos},"TEXCOORD_0":{uv}{attrs}}},"material":0{prim}}}]}}],
-            "materials":[{{"pbrMetallicRoughness":{{"baseColorTexture":{{"index":0}}}}{material}}}],
+            "materials":[{{"pbrMetallicRoughness":{{"baseColorTexture":{{"index":0}}{pbr}}}{more}}}],
             "textures":[{{"source":0}}],
             "images":[{{"bufferView":{img},"mimeType":"image/png"}}]{rest}"#
         ))
@@ -1494,7 +1556,7 @@ pub(crate) mod tests {
         assert_eq!(decode(&plain, "t").unwrap().parts[0].relief, None);
         let with = |map: &str| {
             let map = format!(r#","normalTexture":{map}"#);
-            with_material("", "", "", &map, "")
+            with_material("", "", "", ["", &map], "")
         };
         let m = decode(&with(r#"{"index":0,"scale":0.5}"#), "t").unwrap();
         let relief = m.parts[0].relief.as_ref().unwrap();
@@ -1503,6 +1565,31 @@ pub(crate) mod tests {
         // other coordinates than the colour's: left out
         let m = decode(&with(r#"{"index":0,"texCoord":1}"#), "t").unwrap();
         assert_eq!(m.parts[0].relief, None);
+    }
+
+    #[test]
+    fn maps_come_with_their_factors() {
+        let with = |pbr: &str, more: &str| {
+            decode(&with_material("", "", "", [pbr, more], ""), "t")
+                .unwrap()
+                .parts
+                .remove(0)
+                .maps
+        };
+        let plain = with("", "");
+        assert_eq!((&plain.reflection, &plain.glow), (&None, &None));
+        assert_eq!((plain.roughness, plain.metallic), (1.0, 1.0));
+        let pbr = r#","metallicRoughnessTexture":{"index":0},"roughnessFactor":0.5,"metallicFactor":0.25"#;
+        let glow = r#","emissiveTexture":{"index":0},"emissiveFactor":[0.5,1,0]"#;
+        let strong = r#","extensions":{"KHR_materials_emissive_strength":{"emissiveStrength":3}}"#;
+        let maps = with(pbr, &format!("{glow}{strong}"));
+        assert_eq!((maps.roughness, maps.metallic), (0.5, 0.25));
+        assert_eq!(maps.glow_strength, 3.0);
+        let own = maps.glow.unwrap().rgba;
+        // without an occlusion of its own nothing keeps light out
+        assert_eq!(maps.reflection.unwrap().rgba, [255, own[1], own[2], own[3]]);
+        let packed = with(pbr, r#","occlusionTexture":{"index":0}"#);
+        assert_eq!(packed.reflection.unwrap().rgba, own);
     }
 
     #[test]

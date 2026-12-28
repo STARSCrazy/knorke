@@ -100,6 +100,7 @@ impl Pattern {
             base_color: [self.color[0], self.color[1], self.color[2], 1.0],
             anim: None,
             relief: None,
+            maps: knorke_assets::Maps::default(),
             skin: skin.map(|_| knorke_assets::Skin {
                 joints: Vec::new(),
                 weights: Vec::new(),
@@ -203,6 +204,7 @@ mod tests {
             base_color: [1.0; 4],
             anim: None,
             relief: None,
+            maps: knorke_assets::Maps::default(),
             skin: Some(Skin {
                 joints: vec![[0; 4]; n],
                 weights: vec![[1.0, 0.0, 0.0, 0.0]; n],

@@ -693,6 +693,7 @@ mod tests {
             base_color: [1.0; 4],
             anim: None,
             relief: None,
+            maps: knorke_assets::Maps::default(),
             skin: Some(Skin {
                 joints: vec![[0; 4]; n],
                 weights: vec![[1.0, 0.0, 0.0, 0.0]; n],

@@ -111,8 +111,8 @@ float3 Kept(int2 p, float d, float around, float2 contact, float3 sent)
         }
     }
     // graded as the picture, or coloured light would show in one without colours
-    before = Grade(saturate(StepLight(before, Counts.y)));
-    after = max(Grade(saturate(StepLight(after, Counts.y))), 0.0);
+    before = Grade(Cut(StepLight(before, Counts.y)));
+    after = max(Grade(Cut(StepLight(after, Counts.y))), 0.0);
     // past the largest half float the blend may turn a black channel into NaN
     return select(before > 0.0, min(after / before, 65504.0), 1.0);
 }

@@ -152,6 +152,7 @@ mod tests {
             base_color: [1.0; 4],
             anim: None,
             relief: None,
+            maps: knorke_assets::Maps::default(),
             skin: None,
             shapes: Vec::new(),
         }

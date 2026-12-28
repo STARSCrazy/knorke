@@ -156,6 +156,12 @@ float3 GlowAt(uint4 extras, float3 base, Reading r)
     return base * (strength * FogFactor(ViewDepth(r.position)));
 }
 
+// Mapped for the map `row` (ExtrasRow 1) names.
+float3 MappedAt(uint4 row, Reading r)
+{
+    return row.x == 0u ? float3(1.0, 1.0, 1.0) : MapAt(row.x - 1u, 1.0, r).rgb;
+}
+
 // `normal` leaned by `n` of a normal map: along u and against v in the world, square to the normal. Seen from behind
 // (`side` -1, `normal` already turned to the eye) the relief is pressed in.
 float3 Leaned(float3 normal, float3 n, Grain g, float side)

@@ -18,8 +18,8 @@ use std::path::{Path, PathBuf};
 pub use id::AssetId;
 pub use image::Image;
 pub use mesh::{
-    ANIM, Anim, Mesh, MeshPart, MeshShape, Relief, Rig, RigClip, RigJoint, RigKey, RigTrack, Skin,
-    Surface,
+    ANIM, Anim, Maps, Mesh, MeshPart, MeshShape, Relief, Rig, RigClip, RigJoint, RigKey, RigTrack,
+    Skin, Surface,
 };
 pub use wav::Sound;
 

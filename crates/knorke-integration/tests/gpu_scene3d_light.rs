@@ -1,5 +1,5 @@
 //! More and better light of the GPU 3D renderer (docs/3d/unreal/light.md): the sun's shadow in several boxes, masks
-//! before sun and lamps, panels, light
+//! before sun and lamps, panels, bulbs, light brighter than white, light
 //! channels, hundreds of lamps.
 //!
 //! Needs a GPU device and the packs of `cargo xtask shaders`; skips without them (a failure with
@@ -11,14 +11,14 @@
 mod common;
 
 use knorke_gpu::test_support::{half_to_f32, on_each_backend, read_texture};
-use knorke_gpu::{Gpu, ShaderPacks};
+use knorke_gpu::{CommandBuffer, Gpu, ShaderPacks};
 use knorke_math::{Srgba8, Vec3Ext, srgb_to_linear};
 use knorke_render::camera::View;
 use knorke_render::texture::Texture;
 use knorke_render::{
     BLEND_ALPHA, BLEND_NONE, Camera, DrawItem, DrawList, Mesh, MeshDraw, Scene3d, Vec3, Vertex,
 };
-use knorke_render3d::{Frame3d, Mist, Options3d, Outlines, Renderer3d};
+use knorke_render3d::{Frame3d, Glow, Mist, Options3d, Outlines, Probe, Renderer3d};
 use knorke_scene3d::IesProfile;
 use knorke_scene3d::light::{Cone, LightMask, Panel, PointLight, Sun, SunMask, light_basis};
 use knorke_scene3d::textures::Surface;
@@ -84,19 +84,19 @@ impl<'d> Stage<'d> {
 
     fn sized(&mut self, (w, h): (usize, usize), camera: &Camera, options: Options3d) -> Vec<u8> {
         let target = hdr_target(self.gpu, w, h);
-        let frame = Frame3d {
-            scene: &self.scene,
-            list: &self.list,
-            view: View::new(camera, w, h, 0.0),
-            time: self.time,
-            options: Options3d {
-                lighting: true,
-                ..options
-            },
-            palette: None,
-        };
+        let view = View::new(camera, w, h, 0.0);
+        let frame = frame(&self.scene, &self.list, view, self.time, options);
         draw_hdr(self.gpu, &mut self.renderer, &frame, &target);
         read_texture(self.gpu, target.texture_ref())
+    }
+
+    /// Takes the probe's pictures at the camera.
+    fn probe(&mut self, camera: &Camera, options: Options3d) {
+        let view = View::new(camera, W, H, 0.0);
+        let frame = frame(&self.scene, &self.list, view, self.time, options);
+        let mut cmd = CommandBuffer::acquire(self.gpu.device()).unwrap();
+        self.renderer.take_probe(&mut cmd, &frame, 64).unwrap();
+        cmd.submit_and_wait().unwrap();
     }
 
     /// Writes a large picture for the eye, if asked to.
@@ -109,6 +109,26 @@ impl<'d> Stage<'d> {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/look");
         std::fs::create_dir_all(&dir).unwrap();
         common::save_png(&dir.join(format!("{name}.png")), w, h, &picture, 1);
+    }
+}
+
+fn frame<'s>(
+    scene: &'s Scene3d,
+    list: &'s DrawList,
+    view: View,
+    time: f64,
+    options: Options3d,
+) -> Frame3d<'s> {
+    Frame3d {
+        scene,
+        list,
+        view,
+        time,
+        options: Options3d {
+            lighting: true,
+            ..options
+        },
+        palette: None,
     }
 }
 
@@ -538,6 +558,103 @@ fn mist_shows_the_bars_of_a_mask() {
             rows[0] * 2.0 < rows[1] && rows[2] * 2.0 < rows[1] && rows[2] * 2.0 < rows[3],
             "{rows:?}"
         );
+    });
+}
+
+/// A bulb's light on a floor thins out with the square of the distance, up to its own size, and nothing cuts it off at
+/// white if the picture may be brighter.
+#[test]
+fn a_bulb_thins_out_with_the_square() {
+    on_each_backend(|gpu, packs| {
+        let camera = Camera {
+            position: v(0.0, 2.5, 6.0),
+            pitch: -0.25,
+            ..Camera::default()
+        };
+        let view = View::new(&camera, W, H, 0.0);
+        let lamp = PointLight {
+            pos: v(0.0, 0.5, 0.0),
+            strength: 1.5,
+            radius: 12.0,
+            bulb: Some(0.8),
+            ..PointLight::default()
+        };
+        for (round, open_light) in [(false, false), (false, true), (true, false), (true, true)] {
+            let mut stage = Stage::new(gpu, packs);
+            stage.scene.lights.ambient = (Srgba8::WHITE, 0.0);
+            stage.quad(
+                [v(-6.0, 0.0, -6.0), v(12.0, 0.0, 0.0), v(0.0, 0.0, 12.0)],
+                round,
+            );
+            stage.scene.lights.create(lamp);
+            let options = Options3d {
+                open_light,
+                ..Options3d::default()
+            };
+            let picture = stage.shot(&camera, options);
+            let (mut worst, mut bright, mut near) = (0.0f32, 0, 0);
+            for k in (0..W * H).step_by(3) {
+                let ray = view.ray(k % W, k / W);
+                let p = view.eye + ray * (-view.eye.y / ray.y);
+                if ray.y >= 0.0 || p.x.abs() > 5.9 || p.z.abs() > 5.9 {
+                    continue;
+                }
+                let d2 = (lamp.pos - p).dot(lamp.pos - p);
+                let end = 1.0 - (d2 / 144.0).powi(2);
+                let want = 1.5 * lamp.pos.y / d2.sqrt() / d2.max(0.64) * end * end;
+                bright += usize::from(want > 1.1);
+                near += usize::from(d2 < 0.64);
+                let want = if open_light { want } else { want.min(1.0) };
+                worst = worst.max((value(&picture, k, 0) - want).abs() / want.max(0.05));
+            }
+            println!("round {round}, open {open_light}: {worst}, {bright} bright, {near} near");
+            assert!(
+                worst < 0.02 && bright > 5 && near > 5,
+                "{worst} {bright} {near}"
+            );
+        }
+    });
+}
+
+/// In a room whose walls shine six times as bright as white, the probe brings all of that light back.
+#[test]
+fn a_probe_holds_what_is_brighter_than_white() {
+    on_each_backend(|gpu, packs| {
+        let mut stage = Stage::new(gpu, packs);
+        stage.scene.lights.ambient = (Srgba8::WHITE, 0.0);
+        let glow = Glow {
+            map: None,
+            strength: 6.0,
+        };
+        assert!(stage.scene.textures.set_glow(stage.white, Some(glow)));
+        let (x, y, z) = (v(4.0, 0.0, 0.0), v(0.0, 4.0, 0.0), v(0.0, 0.0, 4.0));
+        let lo = v(-2.0, -2.0, -2.0);
+        for (along, up, over) in [(x, y, z), (y, z, x), (z, x, y)] {
+            stage.quad([lo, along, up], false);
+            stage.quad([lo + over, along, up], false);
+        }
+        let camera = Camera::default();
+        // the walls' own light, and the same once more from the white they are painted with
+        for (open_light, want) in [(true, 12.0), (false, 7.0)] {
+            let options = Options3d {
+                open_light,
+                probe: Some(Probe {
+                    room: None,
+                    strength: 1.0,
+                }),
+                ..Options3d::default()
+            };
+            stage.probe(&camera, options);
+            let picture = stage.shot(&camera, options);
+            let (lo, hi) = (0..W * H)
+                .map(|k| value(&picture, k, 0))
+                .fold((f32::MAX, 0.0f32), |(lo, hi), v| (lo.min(v), hi.max(v)));
+            println!("open {open_light}: {lo} to {hi}");
+            assert!(
+                lo > want - 0.05 && hi < want + 0.05,
+                "{lo} {hi}, not {want}"
+            );
+        }
     });
 }
 

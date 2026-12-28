@@ -164,9 +164,14 @@ impl<'d> ProbeMaps<'d> {
         (self.strip.texture_ref(), at, anew)
     }
 
-    /// Makes the probe's table of its strip, with the light of so many places.
-    fn tabulate(&self, cmd: &mut CommandBuffer<'d>, places: u32) -> Result<(), Diagnostic> {
-        self.tabulate_into(cmd, &self.strip, &self.table, places)?;
+    /// Makes the probe's table of its strip, with the light of so many places, `open` = also what is brighter than white.
+    fn tabulate(
+        &self,
+        cmd: &mut CommandBuffer<'d>,
+        places: u32,
+        open: bool,
+    ) -> Result<(), Diagnostic> {
+        self.tabulate_into(cmd, &self.strip, &self.table, places, open)?;
         self.gather(cmd)
     }
 
@@ -187,9 +192,14 @@ impl<'d> ProbeMaps<'d> {
         strip: &Texture<'d>,
         table: &Storage<'d>,
         places: u32,
+        open: bool,
     ) -> Result<(), Diagnostic> {
         // `Size` of scene3d_probe.comp.hlsl
-        let uniform = [[self.size, self.size.trailing_zeros() + 1], [PLACE, places]];
+        let levels = self.size.trailing_zeros() + 1;
+        let uniform = [
+            [self.size, levels, PLACE, places],
+            [u32::from(open), 0, 0, 0],
+        ];
         self.kernel.run(
             cmd,
             ComputeInput::Sampled(strip.texture_ref(), self.samplers.sampler(Filter::Linear)),
@@ -277,7 +287,7 @@ impl<'d> Renderer3d<'d> {
             .record_faces(cmd, frame, &maps.face, size, |face| {
                 maps.strip_at([face * size, 0], face == 0)
             })
-            .and_then(|()| maps.tabulate(cmd, 0));
+            .and_then(|()| maps.tabulate(cmd, 0, frame.options.open_light));
         std::mem::swap(&mut self.depth, &mut maps.depth);
         self.target = None;
         if taken.is_ok() {
@@ -333,7 +343,7 @@ impl<'d> Renderer3d<'d> {
             });
         }
         if from < to && to == places.len() {
-            taken = taken.and_then(|()| maps.tabulate(cmd, to));
+            taken = taken.and_then(|()| maps.tabulate(cmd, to, frame.options.open_light));
         }
         std::mem::swap(&mut self.depth, &mut maps.small_depth);
         self.target = None;
@@ -395,7 +405,13 @@ impl<'d> Renderer3d<'d> {
                     (rooms.strip.texture_ref(), [face * size, 0], face == 0)
                 })
                 .and_then(|()| {
-                    maps.tabulate_into(cmd, &rooms.strip, &rooms.table, 0)?;
+                    maps.tabulate_into(
+                        cmd,
+                        &rooms.strip,
+                        &rooms.table,
+                        0,
+                        frame.options.open_light,
+                    )?;
                     let (from, first) = (rooms.table.buffer(), 4 * maps.first_of(slot));
                     cmd.copy_pass()?
                         .copy_buffer(from, 0, rooms.all.buffer(), first, from.size())

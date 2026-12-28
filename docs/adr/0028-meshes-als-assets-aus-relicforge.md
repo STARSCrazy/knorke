@@ -69,6 +69,13 @@ Gesichter brauchen Formen (geschlossenes Lid, offener Mund). Jede Datei in `knor
 - **Weiter abgelehnt** (`morph_targets`): `weights` in Animationen, an Knoten oder Mesh nur, wenn eines nicht 0 ist (geändert 2026-12-22: Exporter schreiben die Nullen mit); Primitives eines Meshs mit verschieden vielen Formen. `sparse` außerhalb der Formen bleibt `sparse`.
 - **`Folder::rig`** liest nur Skelett und Animationen einer Datei, für Sammlungen von Bewegungen.
 
+## knorke-mesh/4: Bilder für Glanz und Leuchten (2026-12-28)
+
+Jede Datei in `knorke-mesh/3` bleibt gültig.
+
+- **`metallicRoughnessTexture` und `emissiveTexture`** kommen mit ihren Faktoren nach `MeshPart::maps`, unter denselben Bedingungen wie `normalTexture`. `KHR_materials_emissive_strength` wird gelesen.
+- **`occlusionTexture`** zählt nur, wenn sie dasselbe Bild ist wie `metallicRoughnessTexture` (so packen es die üblichen Exporter). Ein eigenes Bild wird übergangen.
+
 ## Entschiedene Fragen (Manuel, 2026-11-29)
 
 1. **Kein `serde_json`.** Eigener kleiner JSON-Leser (Objekte, Arrays, Zahlen, Strings mit Escapes, `true`/`false`/`null`), wie beim WAV-Leser. `knorke-assets` bleibt bei `knorke-types` und `png`.

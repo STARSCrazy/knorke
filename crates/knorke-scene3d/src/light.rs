@@ -112,6 +112,10 @@ pub struct PointLight {
     pub mask: Option<LightMask>,
     /// Shines from a rectangle around `pos` instead of from a point; `None` = a point. Only the GPU renderer knows it.
     pub panel: Option<Panel>,
+    /// Thins out as real light does, with the square of the distance: `strength` is what arrives one unit away, and
+    /// it grows no further within this distance, the size of what glows. The `radius` only ends it, from half of the way on.
+    /// `None` = the gentle fall of [`falloff`]. A `panel` thins out by its own size. The CPU light does not know it.
+    pub bulb: Option<f32>,
     /// As [`Sun::channels`].
     pub channels: u8,
 }
@@ -131,6 +135,7 @@ impl Default for PointLight {
             cone: None,
             mask: None,
             panel: None,
+            bulb: None,
             channels: u8::MAX,
         }
     }
@@ -301,6 +306,20 @@ pub fn falloff(d: f32, r: f32) -> f32 {
     let q = d / r;
     let t = 1.0 - q * q;
     t * t
+}
+
+impl PointLight {
+    /// The share of its light that arrives `d` away, before cone, mask and shadow; a panel's own share comes on top.
+    pub fn reach(&self, d: f32) -> f32 {
+        let far = || falloff(d * d, self.radius * self.radius);
+        if self.panel.is_some_and(|p| p.sides().is_some()) {
+            return far();
+        }
+        match self.bulb {
+            Some(size) => far() / (d * d).max(size * size).max(1e-4),
+            None => falloff(d, self.radius),
+        }
+    }
 }
 
 /// Integer hash to 0..1 (MurmurHash3 finaliser; kept, the CPU light's flicker depends on it).

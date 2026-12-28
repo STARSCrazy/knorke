@@ -46,6 +46,7 @@ fn mesh() -> Mesh {
             base_color: [1.0; 4],
             anim: None,
             relief: None,
+            maps: knorke_assets::Maps::default(),
             shapes: Vec::new(),
             skin: Some(Skin {
                 joints: vec![[0, 0, 0, 0], [0, 0, 0, 0], [1, 0, 0, 0]],

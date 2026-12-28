@@ -67,6 +67,24 @@ Unreal: Rect Light.
   es Schatten. Partikel und Billboards sehen eine runde Scheibe gleicher Größe, der Dunst
   nur ihren Raumwinkel. Ein Dia passt nicht davor.
 
+## Lampen, deren Licht wie echtes abnimmt
+
+Stand 2026-12-28. Bei Unreal heißt das „Inverse Squared Falloff“ und ist der Normalfall.
+
+- **Angabe:** `PointLight { bulb: Some(0.25), .. }`: Größe dessen, was glüht. `strength` ist dann das Licht in einem Meter Abstand. Es nimmt mit dem Quadrat des Abstands ab, innerhalb der Größe wächst es nicht weiter. `radius` beendet es nur. `None` = der sanfte Verlauf wie bisher.
+- **Verfahren:** `PointLight::reach`, im Shader `LampFalloff`. Gilt für Flächen, Dunst, Schwärme, Partikel und den Path Tracer. Das eingefrorene CPU-Licht kennt es nicht.
+- **Test** (`a_bulb_thins_out_with_the_square`, Vulkan und D3D12): Der Boden darunter stimmt auf 2 % mit der Formel überein.
+- **Grenzen:** Die Größe macht weder Schatten weicher noch Glanzpunkte größer.
+
+## Licht über Weiß
+
+Stand 2026-12-28.
+
+- **Angabe:** `Options3d::open_light`. Ohne sie endet Licht auf Flächen bei Weiß: Eine Wand in der Sonne ist dann so hell wie eine im Lampenschein. Mit ihr bleibt jede Helligkeit erhalten, auch in den Bildern der Aufnahmen (`take_probe`, `take_light`). Ein Raum wird also auch so hell, wie es draußen ist. Das Bild muss danach mit einer Tonkurve in den Bereich des Bildschirms (`knorke-post`).
+- **Verfahren:** `Cut` in `scene3d_light.hlsli` ersetzt das Abschneiden. Die Tabelle der Aufnahmen speichert je Farbe weiter 10 Bit der Wurzel. Die zwei freien Bits sagen, wie oft durch 16 geteilt wurde, das reicht bis 4096.
+- **Test** (`a_bulb_thins_out_with_the_square`, `a_probe_holds_what_is_brighter_than_white`, Vulkan und D3D12): In einem Raum, dessen Wände sechsmal so hell sind wie Weiß, kommt genau dieses Licht zurück, ohne die Angabe nur einmal Weiß.
+- **Grenzen:** Partikel enden weiter bei Weiß.
+
 ## Schattenkarten je Lampe
 
 Stand 2026-12-28. Unreal: Shadow Resolution Scale.
