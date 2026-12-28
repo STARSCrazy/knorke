@@ -531,7 +531,9 @@ float3 MaskShare(Lamp lamp, float3 to)
     }
     // the middles of the first and last row are the lamp's middle and its back, that of the first column its map's x
     static const float kPi = 3.14159265;
-    float down = atan2(length(p.xy), p.z) / kPi * float(info.z - 1u) + 0.5;
+    // a cone's right and up are as long as its map is narrow
+    float ahead = p.z * length(lamp.right.xyz);
+    float down = atan2(length(p.xy), ahead) / kPi * float(info.z - 1u) + 0.5;
     float around = p.x == 0.0 && p.y == 0.0 ? 0.0 : atan2(p.y, -p.x) / (2.0 * kPi) * float(info.y);
     return SmoothSample(info, float2(around + 0.5, down) / float2(info.yz), true, 0.0).rgb;
 }

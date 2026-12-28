@@ -20,7 +20,7 @@ use knorke_render::{
 };
 use knorke_render3d::{Frame3d, Mist, Options3d, Renderer3d};
 use knorke_scene3d::IesProfile;
-use knorke_scene3d::light::{Cone, LightMask, Panel, PointLight, Sun, SunMask};
+use knorke_scene3d::light::{Cone, LightMask, Panel, PointLight, Sun, SunMask, light_basis};
 use knorke_scene3d::textures::Surface;
 
 use common::render3d::{draw_hdr, encode, hdr_target};
@@ -403,6 +403,27 @@ fn masks_shape_the_light_of_sun_and_lamps() {
             let mask = on.then_some(LightMask::Profile(profile_id));
             assert!(stage.scene.lights.set(id, PointLight { mask, ..hung }));
         });
+        // before a lamp with a cone it turns with the cone, whose width changes no angle
+        let aslant = v(0.4, -1.0, -0.5);
+        let turned = PointLight {
+            cone: Some(Cone {
+                dir: aslant,
+                inner: 60.0,
+                outer: 70.0,
+            }),
+            ..hung
+        };
+        let (right, up) = light_basis(aslant);
+        let sent = |p: Vec3| {
+            let d = (p - hung.pos).normalized();
+            let around = d.dot(up).atan2(d.dot(right)).to_degrees();
+            let down = d.dot(aslant.normalized()).acos().to_degrees();
+            [profile.share(down, around.rem_euclid(360.0)); 3]
+        };
+        check(&mut stage, "profile_cone", &sent, &mut |stage, on| {
+            let mask = on.then_some(LightMask::Profile(profile_id));
+            assert!(stage.scene.lights.set(id, PointLight { mask, ..turned }));
+        });
         assert!(stage.scene.lights.destroy(id));
 
         // clouds that drift under a slanting sun; the wall sees them drawn out
@@ -592,6 +613,62 @@ fn a_panel_lights_as_its_area_does_and_shines_to_one_side() {
                 "{worst} {lit} {dark}"
             );
             stage.look(&format!("panel_{round}"), &camera, o);
+        }
+
+        // a board under one that hangs shades the floor from its middle
+        for round in [false, true] {
+            let picture = |board: bool| {
+                let mut stage = Stage::new(gpu, packs);
+                stage.scene.lights.ambient = (Srgba8::WHITE, 0.0);
+                stage.quad(
+                    [v(-6.0, 0.0, -6.0), v(12.0, 0.0, 0.0), v(0.0, 0.0, 12.0)],
+                    round,
+                );
+                if board {
+                    stage.quad(
+                        [v(-0.5, 1.0, -0.5), v(1.0, 0.0, 0.0), v(0.0, 0.0, 1.0)],
+                        round,
+                    );
+                }
+                stage.scene.lights.create(PointLight {
+                    pos: v(0.0, 2.0, 0.0),
+                    shadows: true,
+                    panel: Some(Panel {
+                        facing: v(0.0, -1.0, 0.0),
+                        ..panel
+                    }),
+                    ..lamp
+                });
+                stage.look(
+                    &format!("panel_shadow_{round}"),
+                    &camera,
+                    Options3d::default(),
+                );
+                stage.shot(&camera, Options3d::default())
+            };
+            let (open, shaded) = (picture(false), picture(true));
+            let at = |p: &[u8], x: f32| {
+                let to = v(x, 0.0, 0.0) - view.eye;
+                let z = to.dot(view.forward);
+                let px = view.cx + to.dot(view.right) / z * view.focal;
+                let py = view.cy - to.dot(view.up) / z * view.focal;
+                value(p, py as usize * W + px as usize, 0)
+            };
+            // the shadow is twice as wide as the board
+            let is = [0.0, 0.9, 1.1, 2.0].map(|x| (at(&open, x), at(&shaded, x)));
+            println!("before and in the shadow, round {round}: {is:?}");
+            assert!(
+                is[..2]
+                    .iter()
+                    .all(|&(open, shaded)| open > 0.1 && shaded == 0.0),
+                "{is:?}"
+            );
+            assert!(
+                is[2..]
+                    .iter()
+                    .all(|&(open, shaded)| open > 0.1 && shaded == open),
+                "{is:?}"
+            );
         }
 
         // a polished floor shows it where a mirror would, about as bright as it is
