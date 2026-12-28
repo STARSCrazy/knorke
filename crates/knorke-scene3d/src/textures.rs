@@ -77,6 +77,8 @@ pub struct Textures {
     surfaces: Vec<Option<Surface>>,
     /// Per texture id: the texture that says which way it faces, and how often it goes into it.
     reliefs: Vec<Option<(i32, u16)>>,
+    /// Per texture id: how deep its normal map goes.
+    depths: Vec<f32>,
     /// Per texture id: the light it gives off.
     glows: Vec<Option<Glow>>,
     /// Ids of removed textures, for the next ones.
@@ -147,6 +149,7 @@ impl Textures {
         self.scroll.push([0.0, 0.0]);
         self.surfaces.push(None);
         self.reliefs.push(None);
+        self.depths.push(0.0);
         self.glows.push(None);
         self.bump();
         self.list.len() as i32 - 1
@@ -163,6 +166,7 @@ impl Textures {
         self.scroll[i] = [0.0, 0.0];
         self.surfaces[i] = None;
         self.reliefs[i] = None;
+        self.depths[i] = 0.0;
         self.glows[i] = None;
         self.free.push(id);
         true
@@ -255,6 +259,28 @@ impl Textures {
     /// [`set_relief`](Self::set_relief).
     pub fn reliefs(&self) -> &[Option<(i32, u16)>] {
         &self.reliefs
+    }
+
+    /// Lets the eye see into the [relief](Self::set_relief) of texture `id`: its map's alpha is the
+    /// height, 255 = the surface itself, 0 = `depth` below it, 0 to 1 in widths of the map (0 =
+    /// flat). Then what is high hides what is low behind it and shades it from the sun. Seen from
+    /// behind, and where it would be finer than the pixels, the surface stays flat; its outline
+    /// always does. False for an unknown id or another depth.
+    pub fn set_depth(&mut self, id: i32, depth: f32) -> bool {
+        let known = id >= 0 && (id as usize) < self.list.len();
+        if !known || !(0.0..=1.0).contains(&depth) {
+            return false;
+        }
+        if self.depths[id as usize] != depth {
+            self.depths[id as usize] = depth;
+            self.levels_revision.bump();
+        }
+        true
+    }
+
+    /// Per texture id how deep its relief is, see [`set_depth`](Self::set_depth).
+    pub fn depths(&self) -> &[f32] {
+        &self.depths
     }
 
     /// Lets texture `id` shine by itself (`None` = not) on meshes, grids and sprites that are not

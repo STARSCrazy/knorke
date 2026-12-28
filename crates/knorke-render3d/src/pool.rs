@@ -12,9 +12,9 @@ use knorke_types::Revision;
 /// or a normal map, one more entry per texture id follows the levels: roughness and metallic as
 /// float bits (roughness 0 = matte), the finish, and the map's id with its repeats in the upper
 /// half (0 = none), starting at [`TexelPool::surfaces`]. A texture with a
-/// [`Glow`](knorke_scene3d::textures::Glow) has an entry for extras after those: the glow's map + 1
-/// (0 = the texture itself) and its strength as float bits; the finish then has the top bit set
-/// and the number of that entry from bit 4 on. The height of a [smooth](Texture::smooth) texture
+/// [`Glow`](knorke_scene3d::textures::Glow) or a depth has an entry for extras after those: the
+/// glow's map + 1 (0 = the texture itself), its strength and the depth as float bits; the finish
+/// then has the top bit set and the number of that entry from bit 4 on. The height of a [smooth](Texture::smooth) texture
 /// has its top bit set.
 pub type TexInfo = [u32; 4];
 
@@ -164,9 +164,10 @@ impl TexelPool {
 
 /// The entry of extras of texture `id`, if it has any.
 fn extras(store: &Textures, id: usize) -> Option<TexInfo> {
-    let glow = store.glows()[id]?;
-    let map = glow.map.map_or(0, |map| map as u32 + 1);
-    Some([map, glow.strength.to_bits(), 0, 0])
+    let (glow, depth) = (store.glows()[id], store.depths()[id]);
+    let map = glow.and_then(|g| g.map).map_or(0, |map| map as u32 + 1);
+    let strength = glow.map_or(0.0, |g| g.strength);
+    (glow.is_some() || depth > 0.0).then_some([map, strength.to_bits(), depth.to_bits(), 0])
 }
 
 #[cfg(test)]
@@ -269,6 +270,9 @@ mod tests {
             [[1, 2f32.to_bits(), 0, 0], [0, 2f32.to_bits(), 0, 0]]
         );
         assert!(store.set_glow(2, None) && store.set_glow(3, None));
+        assert!(store.set_depth(3, 0.25) && !store.set_depth(3, 2.0) && pool.refresh(&store));
+        assert_eq!(pool.infos()[first..], [[0, 0, 0.25f32.to_bits(), 0]]);
+        assert!(store.set_depth(3, 0.0));
         assert!(store.set_surface(2, None) && pool.refresh(&store));
         assert_eq!((pool.surfaces(), pool.infos().len()), (0, n));
     }

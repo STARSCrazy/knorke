@@ -21,3 +21,14 @@ Stand 2026-12-28.
 - **`Finish::Glow` bleibt daneben bestehen:** Dessen Streifen werden zusammen mit dem Licht auf Weiß begrenzt. Ein gemeinsamer Weg hätte sein Bild geändert.
 - **Test** (`a_texture_shines_by_itself`, Vulkan und D3D12): die erwarteten linearen Werte über 1 im Dunkeln, bei Licht, im halben Nebel und unbeleuchtet, je Flächenart, weich und pixelig. Leuchtet eine andere Textur der Szene, ist das Bild bitgleich.
 - **Grenzen:** Es beleuchtet nichts in der Umgebung, dafür braucht es eine Lampe. Umgebungsverdeckung (`ambient_occlusion`) und Spuren (`Stain`) liegen danach über dem deckenden Bild und dunkeln es in Ecken mit ab.
+
+## Tiefe in einer flachen Textur
+
+Stand 2026-12-28.
+
+- **Angabe:** `Textures::set_depth(id, 0.05)`: wie tief das Relief der Textur ist, in Breiten seiner Karte. Deren Alpha sagt, wie hoch eine Stelle liegt: 255 = Oberfläche, 0 = ganz unten. 0 = flach.
+- **Verfahren** (`Sunk` in `scene3d_relief.hlsli`, Parallax Occlusion Mapping nach Tatarchuk 2006): Der Blick geht in 4 bis 40 Schritten schräg in die Karte hinein, je nachdem, über wie viele Texel er läuft. Vier Halbierungen finden die Stelle genau, bei weichen Karten mischt ein letzter Schritt. Farbe, Normale und Leuchten kommen dann von dort. Pixel-Karten bekommen senkrechte Seiten wie kleine Klötze.
+- **Ruhig:** Ist das Relief nur noch einen Pixel tief, ist es weg (ab vier Pixeln ganz da). Unter etwa 12 Grad Blickwinkel wird es flacher, sonst liefe der Blick endlos hindurch.
+- **Schatten:** Wirft die Sonne Schatten, wirft auch das Relief welche auf sich selbst.
+- **Test** (`a_deep_relief_hides_what_lies_low`, Vulkan und D3D12): Streifen, abwechselnd hoch und tief. Für jeden Pixel einer Bildzeile stimmt mit dem gerechneten Strahl überein, ob er hoch oder tief trifft und ob dort Sonne hinkommt, von vorn und schräg. Aus der Ferne und von hinten ist das Bild bitgleich zu flach.
+- **Grenzen:** Der Umriss bleibt gerade, und die Tiefe des Bilds kennt das Relief nicht. Lampen werfen darin keine Schatten. Auf grob gewölbten Netzen kann es an Kanten der Dreiecke springen.

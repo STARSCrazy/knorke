@@ -432,12 +432,16 @@ uint ReliefOf(uint id)
     return Counts.w == 0u ? 0u : STORAGE_LOAD(TexInfo, Infos, Counts.w + id).info.w;
 }
 
-// The extras of texture `id` (pool.rs): the map of its glow + 1 (0 = itself), the strength of that, unused; 0 = none.
+// The extras of texture `id` (pool.rs): the map of its glow + 1 (0 = itself), the strength of that, the depth of its
+// relief, unused; 0 = none.
 uint4 ExtrasOf(uint id)
 {
     uint z = Counts.w == 0u ? 0u : STORAGE_LOAD(TexInfo, Infos, Counts.w + id).info.z;
     return (z >> 31) != 0u ? STORAGE_LOAD(TexInfo, Infos, (z & 0x7fffffffu) >> 4).info : 0u;
 }
+
+// The share of the sun that the relief of the surface itself lets through; the program sets it before SurfaceColor.
+static float SunIn = 1.0;
 
 #ifndef SCENE3D_SMOOTH
 // Whether a normal map leans the normal of a flat face, and that face's own, towards the eye; the program sets both
@@ -985,14 +989,14 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
     }
     if (SunDir.w != 0.0) {
 #ifdef SCENE3D_SMOOTH
-        AddLight(SunColor.rgb, RoundSunShadow(pos), n, v, -SunDir.xyz, f0, rough, l, s);
+        AddLight(SunColor.rgb, RoundSunShadow(pos) * SunIn, n, v, -SunDir.xyz, f0, rough, l, s);
 #else
         float ndl = max(-Dot3(n, SunDir.xyz), 0.0);
         if (ndl > 0.0) {
             float shadow;
             if (Leans) {
                 float facing = -Dot3(Facet, SunDir.xyz);
-                shadow = SunShadow(position, pos, Facet, facing) * saturate(8.0 * facing);
+                shadow = SunShadow(position, pos, Facet, facing) * (saturate(8.0 * facing) * SunIn);
             } else {
                 shadow = SunShadow(position, pos, n, ndl);
             }

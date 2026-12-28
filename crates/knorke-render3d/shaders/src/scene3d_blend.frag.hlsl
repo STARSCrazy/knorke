@@ -29,7 +29,14 @@ float4 main(SurfaceOut i) : SV_Target0
         grain = GrainAt(i.position, i.uv);
     }
     info = SurfaceLevel(info, i.uv, i.position, i.near, i.face, repeat, Lod);
-    uint texel = Sample(info, i.uv, repeat);
+    // these programs read every texture texel by texel
+    Reading reading = { i.uv, foot, whole, false, repeat, i.position, Lod };
+    uint relief = i.normal.w != 0.0 ? 0u : ReliefOf(i.texture & 0x7fffffffu);
+    uint4 extras = ExtrasOf(i.texture & 0x7fffffffu);
+    if (relief != 0u && asfloat(extras.z) > 0.0) {
+        reading = Sunk(asfloat(extras.z), relief, i.normal.xyz, grain, reading);
+    }
+    uint texel = Sample(info, reading.uv, reading.repeat);
     float a = StepAlpha(Blend.x, texel >> 24);
     if (a <= 0.0) {
         discard;
@@ -38,11 +45,8 @@ float4 main(SurfaceOut i) : SV_Target0
         precise float fade = a * FogFactor(ViewDepth(i.position));
         return float4(Grade(Decoded(texel) * fade), 1.0);
     }
-    // these programs read every texture texel by texel
-    Reading reading = { i.uv, foot, whole, false, repeat, i.position, Lod };
     float3 base = Decoded(texel);
-    float3 shines = GlowAt(ExtrasOf(i.texture & 0x7fffffffu), base, reading);
-    uint relief = i.normal.w != 0.0 ? 0u : ReliefOf(i.texture & 0x7fffffffu);
+    float3 shines = GlowAt(extras, base, reading);
     if (relief != 0u) {
         i.normal.xyz = LeanedFace(i.normal.xyz, ReliefAt(relief, reading), grain);
     }

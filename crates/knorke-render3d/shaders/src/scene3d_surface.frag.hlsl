@@ -89,6 +89,19 @@ OpaqueOut main(SurfaceOut i)
     float4 normal = i.normal;
     float3 base;
     bool mixed = TextureSmooth(i.texture & 0x7fffffffu);
+    uint relief = normal.w != 0.0 ? 0u : ReliefOf(i.texture & 0x7fffffffu);
+    uint4 extras = ExtrasOf(i.texture & 0x7fffffffu);
+    Reading reading = { i.uv, foot, whole, mixed, repeat, i.position, Lod };
+    if (relief != 0u && asfloat(extras.z) > 0.0) {
+#ifdef SCENE3D_SMOOTH
+        float3 front = back ? -normal.xyz : normal.xyz;
+#else
+        float3 front = normal.xyz;
+#endif
+        reading = Sunk(asfloat(extras.z), relief, front, grain, reading);
+        i.uv = reading.uv;
+        repeat = reading.repeat;
+    }
     if (mixed) {
         float4 c = SmoothSample(base_info, i.uv, repeat, Lod.x != 0.0 ? foot + Lod.y : 0.0);
         // soft: of each 2 x 2 pixels as many as the texel covers, without the haze around the strands
@@ -112,9 +125,7 @@ OpaqueOut main(SurfaceOut i)
         }
         base = Decoded(texel);
     }
-    Reading reading = { i.uv, foot, whole, mixed, repeat, i.position, Lod };
-    float3 shines = GlowAt(ExtrasOf(i.texture & 0x7fffffffu), base, reading);
-    uint relief = normal.w != 0.0 ? 0u : ReliefOf(i.texture & 0x7fffffffu);
+    float3 shines = GlowAt(extras, base, reading);
     if (relief != 0u) {
         float3 n = ReliefAt(relief, reading);
 #ifdef SCENE3D_SMOOTH

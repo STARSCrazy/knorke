@@ -78,7 +78,7 @@ fn wall(scene: &mut Scene3d, list: &mut DrawList, kind: Kind, texture: i32) {
     }
     let mut draw = MeshDraw::new(texture, 1.0, false);
     if kind == Kind::Glass {
-        (draw.blend, draw.cast) = (BLEND_ALPHA, false);
+        draw.blend = BLEND_ALPHA;
     }
     list.push(DrawItem::Mesh(scene.meshes.insert(mesh), draw));
 }
@@ -244,9 +244,9 @@ fn brick_room(scene: &mut Scene3d, list: &mut DrawList, depth: f32) {
         let color = scene.textures.add(of(color));
         let relief = scene.textures.add(of(relief));
         assert!(scene.textures.set_relief(color, Some((relief, 1))));
+        assert!(scene.textures.set_depth(color, depth));
         ids.push(color);
     }
-    let _ = depth;
     let mut map = GridMap::new(7, 6, 1.0);
     for (x, z) in (0..42).map(|k| (k % 7, k / 7)) {
         let wall = |there: bool| Wall {
@@ -482,6 +482,156 @@ fn a_texture_shines_by_itself() {
                 ]);
                 let mesh = scene.meshes.insert(mesh);
                 list.push(DrawItem::Mesh(mesh, MeshDraw::new(plate, 1.0, false)));
+            },
+        );
+    });
+}
+
+/// Stripes, high ones red and low ones green: which of the two a pixel shows, and whether the sun reaches the low one,
+/// is where a ray from the eye goes in the real thing.
+#[test]
+fn a_deep_relief_hides_what_lies_low() {
+    on_each_backend(|gpu, packs| {
+        for (kind, smooth) in KINDS.iter().flat_map(|&k| [(k, false), (k, true)]) {
+            // the texture's width in the world, that of a stripe and how deep the low ones lie
+            let wide = if kind == Kind::Grid { 1.0 } else { 4.0 };
+            let (stripe, deep) = (wide / 4.0, wide / 8.0);
+            let picture = |depth: f32, camera: &Camera| {
+                let (mut scene, mut list) = (Scene3d::new(), DrawList::new());
+                let of = |f: fn(bool) -> [u8; 4]| {
+                    let texels: Vec<u8> = (0..64).flat_map(|k| f(k / 16 % 2 == 0)).collect();
+                    let t = Texture::from_rgba(64, 1, &texels).unwrap();
+                    if smooth { t.smoothed() } else { t }
+                };
+                let paint = of(|high| {
+                    if high {
+                        [255, 0, 0, 255]
+                    } else {
+                        [0, 255, 0, 255]
+                    }
+                });
+                let paint = scene.textures.add(paint);
+                let relief = scene
+                    .textures
+                    .add(of(|high| [128, 128, 255, 255 * u8::from(high)]));
+                assert!(scene.textures.set_relief(paint, Some((relief, 1))));
+                assert!(scene.textures.set_depth(paint, depth));
+                wall(&mut scene, &mut list, kind, paint);
+                scene.lights.ambient = (Srgba8::WHITE, 0.1);
+                scene.lights.sun = Some(Sun {
+                    dir: Vec3::new(1.0, 0.0, -1.0),
+                    color: Srgba8::WHITE,
+                    strength: 1.0,
+                    shadows: true,
+                });
+                let options = Options3d {
+                    shadow_half: 8.0,
+                    ..lit()
+                };
+                raw(gpu, packs, &scene, &list, camera, options, (W, H))
+            };
+            let beside = Camera {
+                position: Vec3::new(0.0, 1.5, 1.2),
+                yaw: 0.9,
+                ..Camera::default()
+            };
+            let (mut seen, mut sides) = ([0; 3], 0);
+            for camera in [before_the_wall(), beside] {
+                let got = picture(1.0 / 8.0, &camera);
+                let view = View::new(&camera, W, H, 0.0);
+                for x in 0..W {
+                    let ray = view.ray(x, H / 2);
+                    if ray.z > -0.25 {
+                        continue; // flatter where the eye grazes it
+                    }
+                    let at = view.eye.x - ray.x / ray.z * view.eye.z;
+                    let slide = -ray.x / ray.z * deep;
+                    if !(0.3..3.7).contains(&at) {
+                        continue;
+                    }
+                    let low = |x: f32| (x / stripe).rem_euclid(2.0) >= 1.0;
+                    // 0 = high, 1 = low in the sun, 2 = low in the shade of the high one on its left
+                    let want = |at: f32| {
+                        let same = (at / stripe).floor() == ((at + slide) / stripe).floor();
+                        if !low(at) || !same {
+                            0
+                        } else {
+                            1 + usize::from((at + slide).rem_euclid(stripe) < deep)
+                        }
+                    };
+                    // the sides of a smooth one lean over a texel, a sixteenth of a stripe
+                    let rim = if smooth { 0.2 } else { 0.1 } * stripe;
+                    let around = [at - rim, at, at + rim];
+                    let want = around.map(want);
+                    let side = want[0] == 0 && low(at);
+                    // and there its colour is a mix
+                    let edge = want != [want[0]; 3] || around.map(low) != [low(at); 3];
+                    if edge || smooth && side {
+                        continue;
+                    }
+                    let [red, green, _] = linear(&got, (x as f32 + 0.5) / W as f32, 0.5);
+                    let have = if red > green {
+                        0
+                    } else {
+                        1 + usize::from(green < 0.3)
+                    };
+                    assert_eq!(
+                        have, want[0],
+                        "{kind:?}, smooth {smooth}: {at}, {red} {green}"
+                    );
+                    seen[have] += 1;
+                    sides += usize::from(side);
+                }
+            }
+            assert!(
+                seen.iter().all(|&n| n > 2) && (smooth || sides > 10),
+                "{seen:?} {sides}"
+            );
+            let far = Camera {
+                position: Vec3::new(2.0, 1.5, 100.0),
+                ..Camera::default()
+            };
+            let behind = Camera {
+                position: Vec3::new(2.0, 1.5, -3.0),
+                yaw: std::f32::consts::PI,
+                ..Camera::default()
+            };
+            for camera in [far, behind] {
+                assert!(
+                    picture(1.0 / 8.0, &camera) == picture(0.0, &camera),
+                    "{kind:?}: flat from far away and from behind"
+                );
+            }
+        }
+        let options = Options3d {
+            shadow_half: 8.0,
+            shadow_soft: 0.05,
+            ..lit()
+        };
+        look(
+            gpu,
+            packs,
+            "surface_depth",
+            &into_the_room(),
+            options,
+            |scene, list| {
+                brick_room(scene, list, 0.06);
+            },
+        );
+        let low = Camera {
+            position: Vec3::new(5.6, 0.9, 2.9),
+            yaw: 0.35,
+            pitch: -0.25,
+            ..Camera::default()
+        };
+        look(
+            gpu,
+            packs,
+            "surface_depth_near",
+            &low,
+            options,
+            |scene, list| {
+                brick_room(scene, list, 0.06);
             },
         );
     });
