@@ -673,6 +673,11 @@ fn terrain_has_no_gaps_and_shows_its_layers() {
         let (by_itself, mixed) = (shot(&scene, layers[1]), shot(&scene, shares));
         let off = differ(&by_itself, &mixed, 3);
         assert!(off < 0.002, "{off}");
+        // a layer without a surface stays as matte as it is by itself
+        let first = scene.textures.add(flat.paint(|_, _| [1.0, 0.0, 0.0, 0.0]));
+        assert!(scene.textures.set_layers(first, Some(mix)));
+        let off = differ(&shot(&scene, layers[0]), &shot(&scene, first), 3);
+        assert!(off < 0.002, "matte: {off}");
         assert!(scene.textures.set_layers(shares, None));
         assert!(differ(&by_itself, &shot(&scene, shares), 3) > 0.5);
 

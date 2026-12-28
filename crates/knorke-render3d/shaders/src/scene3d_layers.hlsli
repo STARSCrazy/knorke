@@ -2,14 +2,14 @@
 #ifndef KNORKE_SCENE3D_LAYERS_HLSLI
 #define KNORKE_SCENE3D_LAYERS_HLSLI
 
-// `LAYERED` of knorke-render3d (pool.rs), beside the finishes.
-static const uint kLayered = 255u;
+// `LAYERED` of knorke-render3d (pool.rs): what such a texture has in place of a finish is this and its entry.
+static const uint kLayered = 256u;
 
 struct Ground
 {
     float3 base;
-    float2 surface; // roughness, metallic
-    float3 relief;  // the normal in the texture's space, any length; 0 = all flat
+    float3 surface; // roughness and metallic, and how much of it is not matte
+    float3 relief;  // the normal in the texture's space, any length
 };
 
 // The level of a texture `width` texels wide where a pixel takes 2^foot of its coordinates.
@@ -53,9 +53,8 @@ Ground GroundAt(uint entry, float3 shares, float2 uv, float foot, float4 lod)
         if (much > 0.0) {
             sum += much;
             g.base += much * colors[k];
-            // a matte one is as rough as can be
             float2 surface = SurfaceOf(ids[k]);
-            g.surface += much * float2(surface.x > 0.0 ? surface.x : 1.0, surface.y);
+            g.surface += much * float3(surface, surface.x > 0.0 ? 1.0 : 0.0);
             uint relief = ReliefOf(ids[k]);
             float3 n = float3(0.0, 0.0, 1.0);
             if (relief != 0u) {
@@ -68,7 +67,9 @@ Ground GroundAt(uint entry, float3 shares, float2 uv, float foot, float4 lod)
         }
     }
     g.base /= sum;
-    g.surface /= sum;
+    // the matte ones do not mirror and so have no say in how rough it is
+    g.surface.x /= max(g.surface.z, 1e-6);
+    g.surface.yz /= sum;
     return g;
 }
 

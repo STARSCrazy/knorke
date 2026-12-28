@@ -184,6 +184,10 @@ const RIBBON: ProgramIndex = 58;
 /// The depth of the opaque picture for those two.
 const DEPTH_COPY: ProgramIndex = 60;
 
+/// `SMOOTH_CULL` and `SMOOTH` for a texture that mixes others, and `+ LAYERED_NORMALS` with the outlines' second target.
+const LAYERED: ProgramIndex = 61;
+const LAYERED_NORMALS: ProgramIndex = 2;
+
 /// Format of the second target of the opaque programs with outlines: face normal and view depth
 /// in full floats, as the CPU's G-buffer compares them.
 const SURFACE_FORMAT: SDL_GPUTextureFormat = SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
@@ -352,9 +356,9 @@ const LOOK_PROGRAM: ProgramDesc =
     ProgramDesc::new("scene3d_backdrop.vert", "scene3d_look.frag", Blend::Opaque);
 
 /// The scene programs, the opaque ones again with the outlines' second target, the look pass
-/// the passes of ambient occlusion, mist, lens, mirror, stains, sea and sky, the crowds, swarms and ribbons.
-const PROGRAMS: [ProgramDesc; DEPTH_COPY + 1] = {
-    let mut all = [LOOK_PROGRAM; DEPTH_COPY + 1];
+/// and the passes of ambient occlusion, mist, lens, mirror, stains, sea and sky, the crowds, swarms and ribbons and the mixed textures.
+const PROGRAMS: [ProgramDesc; LAYERED + 4] = {
+    let mut all = [LOOK_PROGRAM; LAYERED + 4];
     let mut i = 0;
     while i < LOOK {
         all[i] = if i < NORMALS {
@@ -437,6 +441,14 @@ const PROGRAMS: [ProgramDesc; DEPTH_COPY + 1] = {
     all[RIBBON] = blended(ribbon, "scene3d_swarm.frag", false, false);
     all[RIBBON + 1] = blended(ribbon, "scene3d_swarm.frag", false, true);
     all[DEPTH_COPY] = ProgramDesc::new(full, "scene3d_depth.frag", Blend::Opaque);
+    let mut i = 0;
+    while i < 2 * LAYERED_NORMALS {
+        all[LAYERED + i] = ProgramDesc {
+            fragment: "scene3d_layers.frag",
+            ..all[SMOOTH_CULL + i % 2 + if i < LAYERED_NORMALS { 0 } else { NORMALS }]
+        };
+        i += 1;
+    }
     all
 };
 
@@ -874,6 +886,8 @@ enum Draw {
         cull: bool,
         /// A normal per vertex.
         smooth: bool,
+        /// And a texture that mixes others.
+        layered: bool,
     },
     /// A mesh at many places, and its program.
     Crowd(ProgramIndex, CrowdDraw),
@@ -1834,6 +1848,17 @@ impl<'d> Renderer3d<'d> {
                         let under = [under as f32, lining as f32];
                         let [a, b] = d.face.cheeks;
                         if !hidden {
+                            let smooth = body.vertex_normals().is_some();
+                            let layered = smooth && scene.textures.layers()[tex as usize].is_some();
+                            if layered {
+                                let second = if self.outlines { LAYERED_NORMALS } else { 0 };
+                                let program = LAYERED + usize::from(!d.cull) + second;
+                                self.pipelines.get(
+                                    &mut self.shaders,
+                                    program,
+                                    self.scene_format,
+                                )?;
+                            }
                             self.draws.push(Draw::Mesh {
                                 mesh: handle,
                                 vertices,
@@ -1860,7 +1885,8 @@ impl<'d> Renderer3d<'d> {
                                     0.,
                                 ],
                                 cull: d.cull,
-                                smooth: body.vertex_normals().is_some(),
+                                smooth,
+                                layered,
                             });
                         }
                         let of = d.hairs.and_then(|h| Some((h, scene.hairs.get(h.hairs)?)));
@@ -3248,12 +3274,15 @@ impl<'d> Renderer3d<'d> {
                     ref params,
                     cull,
                     smooth,
+                    layered,
                 } => {
-                    let p = match (smooth, cull) {
-                        (false, true) => MESH_CULL,
-                        (false, false) => MESH,
-                        (true, true) => SMOOTH_CULL,
-                        (true, false) => SMOOTH,
+                    let p = match (layered, smooth, cull) {
+                        (true, _, true) => LAYERED,
+                        (true, _, false) => LAYERED + 1,
+                        (false, false, true) => MESH_CULL,
+                        (false, false, false) => MESH,
+                        (false, true, true) => SMOOTH_CULL,
+                        (false, true, false) => SMOOTH,
                     };
                     let proxy = || {
                         self.meshes
@@ -3280,9 +3309,14 @@ impl<'d> Renderer3d<'d> {
             } else {
                 &grid_buffers[..1]
             };
+            let second = if program < LOOK {
+                opaque
+            } else {
+                opaque.min(LAYERED_NORMALS)
+            };
             let bind = |pass: &mut RenderPass<'_>, view: &[u8]| {
                 pass.bind_program(
-                    pipeline(program + opaque)?,
+                    pipeline(program + second)?,
                     &Bindings {
                         vertex: StageBindings {
                             storage_buffers: storage,

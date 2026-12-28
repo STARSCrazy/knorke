@@ -12,17 +12,17 @@ use knorke_types::Revision;
 /// or a normal map, one more entry per texture id follows the levels: roughness and metallic as
 /// float bits (roughness 0 = matte), the finish, and the map's id with its repeats in the upper
 /// half (0 = none), starting at [`TexelPool::surfaces`]. A texture that mixes
-/// [`Layers`](knorke_scene3d::textures::Layers) has the finish [`LAYERED`] there and in place of the map the
-/// entry with the four ids, 16 bits each, and the repeats along u and v as float bits. The height of a
+/// [`Layers`](knorke_scene3d::textures::Layers) has nothing there but, in place of the finish, [`LAYERED`] + the entry
+/// with the four ids, 16 bits each, and the repeats along u and v as float bits. The height of a
 /// [smooth](Texture::smooth) texture has its top bit set.
 pub type TexInfo = [u32; 4];
 
 /// Bit of the height in [`TexInfo`]: the surface programs mix neighbouring texels and levels.
 pub(crate) const SMOOTH: u32 = 1 << 31;
 
-/// The finish of a texture that mixes four others, beside those of
-/// [`Finish`](knorke_scene3d::textures::Finish).
-const LAYERED: u32 = 255;
+/// Beyond every [`Finish`](knorke_scene3d::textures::Finish): only `scene3d_layers.frag` knows it, to the others the
+/// texture of shares is a matte one.
+const LAYERED: u32 = 256;
 
 /// Below this roughness the highlight of a point-sized light shrinks under a pixel.
 const MIN_ROUGHNESS: f32 = 0.045;
@@ -88,7 +88,7 @@ impl TexelPool {
             for (id, l) in layers.iter().enumerate() {
                 let Some(l) = l else { continue };
                 let entry = self.infos.len() as u32;
-                self.infos[self.surfaces as usize + id] = [0, 0, LAYERED, entry];
+                self.infos[self.surfaces as usize + id] = [0, 0, LAYERED + entry, 0];
                 let [a, b, c, d] = l.textures.map(|t| t as u32);
                 let [u, v] = l.repeat.map(f32::to_bits);
                 self.infos.push([a | b << 16, c | d << 16, u, v]);
@@ -260,7 +260,7 @@ mod tests {
         };
         assert!(store.set_layers(4, Some(l)) && pool.refresh(&store));
         let at = n + store.len();
-        assert_eq!(pool.infos()[n + 4], [0, 0, LAYERED, at as u32]);
+        assert_eq!(pool.infos()[n + 4], [0, 0, LAYERED + at as u32, 0]);
         let ids = [1 << 16, 3 << 16 | 2];
         assert_eq!(
             pool.infos()[at],
@@ -273,6 +273,10 @@ mod tests {
                 ..l
             })
         ));
+        // no mix of mixes: the shader takes the entry of one for a normal map
+        let mix = |textures| Some(knorke_scene3d::textures::Layers { textures, ..l });
+        assert!(!store.set_layers(4, mix([4, 1, 2, 3])) && !store.set_layers(5, mix([4, 1, 2, 3])));
+        assert!(!store.set_layers(0, mix([1, 2, 3, 5])));
         assert!(store.set_layers(4, None));
         assert!(store.set_surface(2, None) && pool.refresh(&store));
         assert_eq!((pool.surfaces(), pool.infos().len()), (0, n));

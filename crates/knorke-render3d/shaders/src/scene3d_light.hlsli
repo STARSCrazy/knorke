@@ -449,8 +449,10 @@ static const uint kReflector = 4u;
 static const uint kGlow = 5u;
 static const uint kCloth = 6u;
 static uint Finish = 0u;
-// Roughness and metallic of a mix of layers (scene3d_layers.hlsli) in place of the texture's own; 0 = no mix.
-static float2 Layered = float2(0.0, 0.0);
+#ifdef SCENE3D_LAYERS
+// Roughness and metallic of the mix (scene3d_layers.hlsli) in place of the texture's own, and how much of it mirrors.
+static float3 Layered = float3(0.0, 0.0, 0.0);
+#endif
 // How much of a texel with one of the last two is band.
 static float Band = 0.0;
 // How wet it is, 0..1.
@@ -1073,13 +1075,13 @@ float3 SurfaceColor(float3 base, float4 position, float4 normal, float2 axis, fl
         precise float3 c = base * lf + FogColor.rgb * fade;
         return c;
     }
+#ifdef SCENE3D_LAYERS
+    float2 surface = Layered.xy;
+#else
     float2 surface = normal.w != 0.0 ? float2(0.0, 0.0) : SurfaceOf(id);
+#endif
     float3 f0 = lerp(float3(0.04, 0.04, 0.04), base, surface.y);
 #ifdef SCENE3D_SMOOTH
-    if (Layered.x > 0.0) {
-        surface = Layered;
-        f0 = lerp(float3(0.04, 0.04, 0.04), base, surface.y);
-    }
     if (Finish == kCloth) {
         base *= 0.85; // no dyed or bleached thread is as white as paper
     }
@@ -1098,6 +1100,9 @@ float3 SurfaceColor(float3 base, float4 position, float4 normal, float2 axis, fl
 #endif
     float3 spec;
     float3 l = SurfaceLight(position, normal, axis, light, f0, surface.x, spec);
+#ifdef SCENE3D_LAYERS
+    spec *= Layered.z;
+#endif
     float f = fogOn ? FogBlend(z) : 1.0;
     if (surface.x > 0.0) {
         float3 m = base * (1.0 - surface.y) * l + spec;

@@ -13,7 +13,7 @@
 #define SCENE3D_LOOK b2
 #include "scene3d_look.hlsli"
 #include "scene3d_light.hlsli"
-#ifdef SCENE3D_SMOOTH
+#ifdef SCENE3D_LAYERS
 #include "scene3d_layers.hlsli"
 #endif
 
@@ -86,10 +86,9 @@ OpaqueOut main(SurfaceOut i)
     float4 normal = i.normal;
     float3 base;
     if (TextureSmooth(i.texture & 0x7fffffffu)) {
-#ifdef SCENE3D_SMOOTH
-        bool layered = Finish == kLayered;
+#ifdef SCENE3D_LAYERS
         // the shares do not go around the rim
-        repeat = repeat && !layered;
+        repeat = false;
 #endif
         float4 c = SmoothSample(base_info, i.uv, repeat, Lod.x != 0.0 ? foot + Lod.y : 0.0);
         // soft: of each 2 x 2 pixels as many as the texel covers, without the haze around the strands
@@ -107,22 +106,21 @@ OpaqueOut main(SurfaceOut i)
         }
         base = c.rgb;
 #ifdef SCENE3D_SMOOTH
+#ifdef SCENE3D_LAYERS
+        {
+            float3 shares = SmoothBytes(base_info, i.uv, false, 0.0).rgb;
+            Ground ground = GroundAt(Finish - kLayered, shares, i.uv, foot - log2(float(whole)), Lod);
+            base = ground.base;
+            Layered = ground.surface;
+            float3 n = ground.relief;
+#else
         uint relief = ReliefOf(i.texture & 0x7fffffffu);
         if (relief != 0u) {
-            float3 n;
-            if (layered) {
-                float3 shares = SmoothBytes(base_info, i.uv, false, 0.0).rgb;
-                Ground ground = GroundAt(relief, shares, i.uv, foot - log2(float(whole)), Lod);
-                base = ground.base;
-                Layered = ground.surface;
-                n = ground.relief;
-                Finish = 0u;
-            } else {
-                uint4 map = TextureInfo(relief & 0xffffu);
-                float often = float(relief >> 16);
-                float l = foot + log2(often * float(map.y) / float(whole)) + Lod.y;
-                n = SmoothBytes(map, i.uv * often, true, Lod.x != 0.0 ? l : 0.0).rgb * 2.0 - 1.0;
-            }
+            uint4 map = TextureInfo(relief & 0xffffu);
+            float often = float(relief >> 16);
+            float l = foot + log2(often * float(map.y) / float(whole)) + Lod.y;
+            float3 n = SmoothBytes(map, i.uv * often, true, Lod.x != 0.0 ? l : 0.0).rgb * 2.0 - 1.0;
+#endif
             // along u and against v in the world, square to the normal; seen from behind the relief is pressed in
             float turn = ux.x * uy.y - uy.x * ux.y < 0.0 ? -1.0 : 1.0;
             float3 along = (ax * uy.y - ay * ux.y) * turn;
