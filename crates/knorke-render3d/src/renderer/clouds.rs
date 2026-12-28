@@ -92,8 +92,23 @@ impl<'d> Renderer3d<'d> {
         Ok(())
     }
 
-    /// Records their passes; `picture` is the target the opaque draws went into.
-    pub(super) fn record_clouds(
+    /// Records the air before distant things and the clouds, if the frame has them.
+    pub(super) fn record_far(
+        &self,
+        cmd: &mut CommandBuffer<'d>,
+        picture: TextureRef<'_>,
+    ) -> Result<(), Diagnostic> {
+        if let Some(maps) = self.aired() {
+            self.record_haze(cmd, picture, maps)?;
+        }
+        if let Some(uniform) = &self.clouds.uniform {
+            self.record_clouds(cmd, picture, uniform)?;
+        }
+        Ok(())
+    }
+
+    /// Records the clouds' passes; `picture` is the target the opaque draws went into.
+    fn record_clouds(
         &self,
         cmd: &mut CommandBuffer<'d>,
         picture: TextureRef<'_>,

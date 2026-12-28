@@ -41,6 +41,8 @@ pub(super) struct SeaDraw {
     picture: Option<[[f32; 4]; 2]>,
     /// Some of the lens is under water.
     under: bool,
+    /// Some of it is not.
+    dry: bool,
 }
 
 impl<'d> Renderer3d<'d> {
@@ -127,6 +129,7 @@ impl<'d> Renderer3d<'d> {
             sky: o.sky.is_some(),
             picture,
             under: under.is_some(),
+            dry: under.is_none_or(|level| eye.y + lens > level),
         });
         for p in [SEA_WAVES, SEA_FOAM, SEA_GROUND] {
             self.pipelines.get(&mut self.shaders, p, PICTURE_FORMAT)?;
@@ -138,29 +141,25 @@ impl<'d> Renderer3d<'d> {
         Ok(())
     }
 
-    /// Whether some of the frame's lens is under water.
-    pub(super) fn under_water(&self) -> bool {
-        self.sea.as_ref().is_some_and(|s| s.under)
+    /// Whether some of the frame's lens is under water, and whether some is not.
+    pub(super) fn lens_in_water(&self) -> (bool, bool) {
+        (self.sea.as_ref()).map_or((false, true), |s| (s.under, s.dry))
     }
 
-    /// Records the passes over `picture`, the target the opaque draws went into; `shadows` are
-    /// the sun's map and the lamps'.
-    pub(super) fn record_sea(
+    /// Records the sky into `picture`, the target the opaque draws went into.
+    pub(super) fn record_sky(
         &self,
         cmd: &mut CommandBuffer<'d>,
         picture: TextureRef<'_>,
-        shadows: &[TextureRef<'_>],
         draw: &SeaDraw,
     ) -> Result<(), Diagnostic> {
-        let maps = (self.sea_maps.as_ref()).ok_or_else(|| not_prepared("the sea"))?;
-        let depth = map_ref(&self.depth, "the depth target")?;
-        let (tiles, foam) = (maps.tiles.texture_ref(), maps.foam.texture_ref());
+        let depth = self.depth_read()?;
         let sea: &[u8] = bytemuck::cast_slice(&draw.uniform[..]);
         let light: &[u8] = bytemuck::cast_slice(&self.light[..]);
         let look: &[u8] = bytemuck::cast_slice(&self.look[..]);
         if let Some(at) = &draw.picture {
             let fragment = StageBindings {
-                samplers: &[self.nearest(depth)],
+                samplers: &[depth],
                 storage_buffers: &[
                     self.infos.buffer()?,
                     self.texels.buffer()?,
@@ -169,8 +168,44 @@ impl<'d> Renderer3d<'d> {
                 uniforms: &[sea, light, look, bytemuck::cast_slice(&at[..])],
                 ..Default::default()
             };
-            self.cover(cmd, SKY_PICTURE, picture, Load::Load, fragment)?;
+            self.cover(cmd, SKY_PICTURE, picture, Load::Load, fragment)
+        } else if let Some(maps) = self.aired() {
+            let [through, again] = maps.tables().map(|t| self.linear(t));
+            let fragment = StageBindings {
+                samplers: &[depth, self.linear(maps.sky()), through, again],
+                uniforms: &[sea, light, look, bytemuck::cast_slice(maps.uniform())],
+                ..Default::default()
+            };
+            self.cover(cmd, AIR, picture, Load::Load, fragment)
+        } else if draw.sky {
+            let fragment = StageBindings {
+                samplers: &[depth],
+                uniforms: &[sea, light, look],
+                ..Default::default()
+            };
+            self.cover(cmd, SKY, picture, Load::Load, fragment)
+        } else {
+            Ok(())
         }
+    }
+
+    /// Records the water over `picture` and its sky; `shadows` are the sun's map and the lamps'.
+    pub(super) fn record_sea(
+        &self,
+        cmd: &mut CommandBuffer<'d>,
+        picture: TextureRef<'_>,
+        shadows: &[TextureRef<'_>],
+        draw: &SeaDraw,
+    ) -> Result<(), Diagnostic> {
+        let Some(waves) = &draw.waves else {
+            return Ok(());
+        };
+        let maps = (self.sea_maps.as_ref()).ok_or_else(|| not_prepared("the sea"))?;
+        let depth = map_ref(&self.depth, "the depth target")?;
+        let (tiles, foam) = (maps.tiles.texture_ref(), maps.foam.texture_ref());
+        let sea: &[u8] = bytemuck::cast_slice(&draw.uniform[..]);
+        let light: &[u8] = bytemuck::cast_slice(&self.light[..]);
+        let look: &[u8] = bytemuck::cast_slice(&self.look[..]);
         let mut fill = |program, into, load, samplers: &[_], uniforms: &[&[u8]]| {
             let fragment = StageBindings {
                 samplers,
@@ -183,19 +218,6 @@ impl<'d> Renderer3d<'d> {
         let air: &[u8] = bytemuck::cast_slice(self.aired().map_or(&none, |a| a.uniform()));
         // the surface reads the sky's table wherever it is one; without air any texture does
         let table = self.linear(self.aired().map_or(foam, |maps| maps.sky()));
-        if draw.picture.is_some() {
-            // drawn above
-        } else if let Some(maps) = self.aired() {
-            let [through, again] = maps.tables().map(|t| self.linear(t));
-            let read = [self.nearest(depth), table, through, again];
-            fill(AIR, picture, Load::Load, &read, &[sea, light, look, air])?;
-        } else if draw.sky {
-            let read = [self.nearest(depth)];
-            fill(SKY, picture, Load::Load, &read, &[sea, light, look])?;
-        }
-        let Some(waves) = &draw.waves else {
-            return Ok(());
-        };
         let anew = Load::DontCare;
         if !maps.foamed.replace(true) {
             fill(SEA_FOAM, foam, anew, &[], &[])?;

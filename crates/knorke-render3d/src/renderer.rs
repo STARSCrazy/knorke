@@ -3276,14 +3276,18 @@ impl<'d> Renderer3d<'d> {
         }
         self.record_air(cmd)?;
         if let Some(sea) = &self.sea {
+            self.record_sky(cmd, picture, sea)?;
+        }
+        let (under, dry) = self.lens_in_water();
+        // water before the lens hides them; else they lie over the far sea
+        if under && dry {
+            self.record_far(cmd, picture)?;
+        }
+        if let Some(sea) = &self.sea {
             self.record_sea(cmd, picture, &shadow_map, sea)?;
         }
-        let dry = !self.under_water();
-        if let Some(maps) = self.aired().filter(|_| dry) {
-            self.record_haze(cmd, picture, maps)?;
-        }
-        if let Some(uniform) = self.clouds.uniform.as_ref().filter(|_| dry) {
-            self.record_clouds(cmd, picture, uniform)?;
+        if !under {
+            self.record_far(cmd, picture)?;
         }
         if let Some(uniform) = &self.mist {
             self.record_mist(cmd, picture, &shadow_map, uniform)?;

@@ -20,6 +20,7 @@ use knorke_render3d::{
 };
 use knorke_scene3d::air::bright;
 use knorke_scene3d::light::{PointLight, Sun};
+use knorke_scene3d::sea::{Moment, Swell};
 use knorke_scene3d::{FogBank, read_hdr};
 
 use common::render3d::{draw_hdr, encode, hdr_target};
@@ -551,6 +552,26 @@ fn clouds_have_a_body() {
             let (a, b) = (at(&open, 5, y)[1], at(&closed, 5, y)[1]);
             assert!((a - b).abs() < 0.01, "row {y}: {a} without, {b} with");
         }
+
+        // and a wave that touches the lens does not take them out of the sky
+        let mut r2 = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+        let mut swimmer = World::new(&[]);
+        swimmer.pitch = 0.6;
+        let sea = Sea::default();
+        let mut o = with(1.0, air);
+        o.sea = Some(sea);
+        let mut at_height = |y: f32| {
+            swimmer.eye.y = y;
+            swimmer.under(sun_at(50.0));
+            at(&swimmer.shot(gpu, &mut r2, (W, H), o), W / 2, 10)
+        };
+        let water = Moment::new(&sea, &Swell::new(sea.wind, sea.to), 0.0);
+        let level = water.at(Vec2::ZERO).level;
+        let (dry, wet) = (at_height(level + 0.2), at_height(level + 0.06));
+        assert!(
+            (0..3).all(|c| (dry[c] - wet[c]).abs() < 0.02),
+            "{dry:?} {wet:?}"
+        );
 
         // the sun is on their upper side: from above an overcast sky is brighter than from below
         let mean = |picture: &[u8]| {
