@@ -4,6 +4,7 @@
 //! Needs a GPU device and the packs of `cargo xtask shaders`; skips without them (a failure
 //! with `KNORKE_REQUIRE_GPU=1`).
 #![cfg(all(feature = "gpu", feature = "pixel"))]
+#![allow(clippy::disallowed_methods, reason = "measures what it prints")]
 
 mod common;
 

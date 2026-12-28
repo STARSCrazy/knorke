@@ -13,7 +13,7 @@ use std::path::Path;
 use knorke_exec::Rayon;
 use knorke_gpu::CommandBuffer;
 use knorke_gpu::test_support::on_each_backend;
-use knorke_math::{LinearRgba, Srgba8, linear_to_srgb};
+use knorke_math::{LinearRgba, Srgba8, det, linear_to_srgb};
 use knorke_render::camera::View;
 use knorke_render::grid::{EAST, NORTH, SOUTH, WEST};
 use knorke_render::path::{PathOptions, PathTracer};
@@ -35,7 +35,7 @@ const HIGH: f32 = 2.5;
 
 /// A box of `size` on the floor around `at`, turned by `turn`.
 fn cuboid(at: Vec3, size: Vec3, turn: f32) -> Mesh {
-    let (sin, cos) = turn.sin_cos();
+    let (sin, cos) = det::sin_cos(turn);
     let mut vertices = Vec::new();
     // each side by its first corner and its two edges, the front outside
     for (corner, right, up) in [
