@@ -44,3 +44,24 @@ Stand 2026-12-28. Alles gilt nur für den GPU-Renderer und nur mit `lighting`. A
 - **Licht:** Mit `Sky::air` kommt die Sonne so gefärbt an, wie sie in der Höhe der Wolken ist, und ferne Wolken verschwinden in der Luft. Ohne Luft gelten die Sonne der Szene, der Verlauf und der Hintergrund.
 - **Test** (`gpu_scene3d_air.rs`, Vulkan und D3D12): Bei halber Bedeckung ändert sich ein Teil des Himmels, bei voller alles, bei 0 nichts (bitgleich). Die Wolken ziehen. Ein Brett davor bleibt bitgleich. Eine geschlossene Decke ist von oben heller als von unten.
 - **Grenzen:** Die Wolken werfen keinen Schatten auf das Land. Meer, Spiegelungen und die Umgebungsbilder zeigen sie nicht. Durchsichtige Flächen liegen immer davor. Weiter als 30 km wird die Schicht nicht durchlaufen, weiter als 150 km nicht gezeichnet. Von Nahem sind die Ränder weich.
+
+## Nebelbänke
+
+- **Angabe:** `Scene3d::fogs` ist eine Liste von `FogBank { at, half, round, soft, density, color, glow }`, höchstens 32 zählen: Ellipsoide oder Kästen mit weichem Rand, eigener Farbe (weiß Nebel, dunkelgrau Rauch) und eigenem Leuchten. Sie brauchen keinen allgemeinen Nebel, vertragen sich aber mit ihm.
+- **Verfahren:** `scene3d_fogs.frag` ist der Durchgang des Nebels (`scene3d_mist.frag`) mit den Bänken darin. Je Strahl zählen nur die Bänke, die er trifft. Ohne allgemeinen Nebel gehen die 32 Schritte nur durch die Strecke von der ersten bis zur letzten Bank, und Strahlen ohne Bank kosten fast nichts. Sonne und Lampen leuchten hinein und werden wie im Nebel von Schatten aufgehalten.
+- **Regler:** Wie viel Licht nach vorn geht, wie stark Lampen zeichnen und wie fleckig der Nebel ist, kommt aus `Options3d::mist`, ohne ihn aus dessen Vorgabe.
+- **Test** (`gpu_scene3d_air.rs`, Vulkan und D3D12): Ein Kasten von 4 Einheiten Dicke und Dichte 0,5 verdeckt und leuchtet auf 0,01 genau nach dem Beerschen Gesetz, das Ellipsoid in der Mitte ebenso. Daneben bleibt das Bild gleich. Ein Brett davor verdeckt sie, der Schatten eines Bretts fällt hinein. Mit allgemeinem Nebel bleibt der Rest des Bildes, wie er war. Eine leere Liste ist bitgleich.
+- **Grenzen:** Durchsichtige Flächen liegen immer davor und bleiben klar. Das eigene Leuchten beleuchtet nichts anderes. Liegen Bänke weit hintereinander, werden die Schritte grob. Die Umgebungsbilder (`take_probe`) sehen die Bänke mit, die Ansichten von `Inspect` nicht. Nur mit `lighting`.
+
+## Kosten
+
+Einmal gemessen: RX 6700 XT, 2026-12-28, 1920×1080, Debug-Build, ein Bild vom Aufzeichnen bis zum Warten auf die GPU, unteres Viertel aus 150 Bildern, während andere Programme die Karte mitbenutzten. Szene: Boden und zwölf Türme.
+
+| | Vulkan | D3D12 |
+|---|---|---|
+| ohne Himmel | 0,19 ms | 0,20 ms |
+| mit Luft | 0,39 ms | 0,44 ms |
+| dazu Wolken (Vorgabe) | 0,85 ms | 0,97 ms |
+| dazu geschlossene Decke | 0,89 ms | 1,00 ms |
+| Luft und 8 Nebelbänke | 0,67 ms | 0,72 ms |
+| Luft und 32 Nebelbänke | 0,78 ms | 0,92 ms |

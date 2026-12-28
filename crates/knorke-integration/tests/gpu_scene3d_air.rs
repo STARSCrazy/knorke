@@ -15,12 +15,12 @@ use knorke_render::camera::View;
 use knorke_render::texture::Texture;
 use knorke_render::{Camera, DrawItem, DrawList, Mesh, MeshDraw, Scene3d, Vec3, Vertex};
 use knorke_render3d::{
-    Air, AirTables, Clouds, Environment, Frame3d, Options3d, Probe, Renderer3d, Sea, Sky,
+    Air, AirTables, Clouds, Environment, Frame3d, Mist, Options3d, Probe, Renderer3d, Sea, Sky,
     SkyPicture,
 };
 use knorke_scene3d::air::bright;
-use knorke_scene3d::light::Sun;
-use knorke_scene3d::read_hdr;
+use knorke_scene3d::light::{PointLight, Sun};
+use knorke_scene3d::{FogBank, read_hdr};
 
 use common::render3d::{draw_hdr, encode, hdr_target};
 
@@ -406,6 +406,7 @@ fn a_picture_is_the_sky_and_lights_the_scene() {
                 [r as u8, g as u8, b as u8, 255]
             })
             .collect();
+        let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
         let mut land = World::new(&[]);
         let painted = Texture::from_rgba(w, h, &painted).unwrap().smoothed();
         let painted = land.scene.textures.add(painted);
@@ -469,6 +470,7 @@ fn clouds_have_a_body() {
             land.look(gpu, &mut r, name, o);
         }
 
+        let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
         world.pitch = 0.6;
         let clear = world.shot(gpu, &mut r, (W, H), without(air));
         let some = world.shot(gpu, &mut r, (W, H), with(0.5, air));
@@ -512,5 +514,153 @@ fn clouds_have_a_body() {
         world.pitch = -1.2;
         let over = mean(&world.shot(gpu, &mut r, (W, H), with(1.0, air)));
         assert!(over > 1.3 * under && over < 2.0, "{under} {over}");
+    });
+}
+
+#[test]
+fn banks_of_fog_lie_where_they_are_put() {
+    on_each_backend(|gpu, packs| {
+        let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+        let v = Vec3::new;
+        let wide = |o, w, h| ([o, v(w, 0.0, 0.0), v(0.0, h, 0.0)], Srgba8::BLACK);
+        // a black wall behind the banks and a black board before the left of them, which reaches
+        // up between them and the sun
+        let mut world = World::new(&[
+            wide(v(-40.0, -40.0, -30.0), 80.0, 80.0),
+            wide(v(-8.0, -8.0, -6.0), 7.0, 16.0),
+        ]);
+        world.eye = Vec3::default();
+        world.scene.lights.ambient = (Srgba8::WHITE, 0.0);
+        let bank = FogBank {
+            at: v(0.0, 0.0, -10.0),
+            half: v(2.0, 2.0, 2.0),
+            round: false,
+            soft: 0.0,
+            density: 0.5,
+            color: Srgba8::WHITE,
+            glow: (Srgba8::WHITE, 0.6),
+        };
+        let mist = Options3d {
+            mist: Some(Mist {
+                around: 1.0,
+                ..Mist::default()
+            }),
+            background: Srgba8::rgb(20, 40, 90),
+            ..Options3d::default()
+        };
+        let plain = Options3d { mist: None, ..mist };
+        let (mid, high) = ((W / 2, H / 2), (W / 2, 10));
+        let mut shot = |world: &World, o| world.shot(gpu, &mut r, (W, H), o);
+        let clear = shot(&world, plain);
+        world.scene.fogs = vec![bank];
+        let box_ = shot(&world, plain);
+        // four units through it
+        let gives = |thick: f32| 0.6 * (1.0 - det::exp(-thick));
+        let near = |a: f32, b: f32| (a - b).abs() < 0.01;
+        let seen = at(&box_, mid.0, mid.1)[1];
+        assert!(near(seen, gives(2.0)), "{seen} of {}", gives(2.0));
+        assert_eq!(at(&box_, high.0, high.1), at(&clear, high.0, high.1));
+        assert_eq!(at(&box_, 110, 100), [0.0; 3], "the board hides it");
+
+        // a ball of the same size is as thick in its middle and has no corners
+        world.scene.fogs[0].round = true;
+        let ball = shot(&world, plain);
+        assert!(near(at(&ball, mid.0, mid.1)[1], gives(2.0)));
+        let corner = (mid.0 + 28, mid.1 - 28);
+        let (of_box, of_ball) = (at(&box_, corner.0, corner.1), at(&ball, corner.0, corner.1));
+        assert!(
+            of_box[1] > 0.3 && of_ball[1] < 0.1,
+            "{of_box:?} {of_ball:?}"
+        );
+
+        // within the general mist: more of it here, the same everywhere else
+        let misty = shot(&world, mist);
+        world.scene.fogs.clear();
+        assert!(shot(&world, plain) == clear, "none, no change");
+        let only = shot(&world, mist);
+        let glow = at(&misty, mid.0, mid.1)[1] - at(&only, mid.0, mid.1)[1];
+        assert!(glow > 0.25, "{glow}");
+        assert!((at(&misty, high.0, high.1)[1] - at(&only, high.0, high.1)[1]).abs() < 0.01);
+
+        // the board's shadow falls into it
+        world.scene.fogs = vec![FogBank {
+            half: v(4.0, 2.0, 2.0),
+            glow: (Srgba8::BLACK, 0.0),
+            ..bank
+        }];
+        world.scene.lights.sun = Some(Sun {
+            dir: v(0.0, 0.0, -1.0),
+            color: Srgba8::WHITE,
+            strength: 1.0,
+            shadows: true,
+        });
+        // from above: behind the board it is dark, beside it the fog shines
+        world.eye = v(0.0, 14.0, -10.0);
+        world.pitch = -1.5;
+        let view = world.view(W, H);
+        let column = |x: f32| {
+            let off = |col: usize| {
+                let n = view.ray(col, H / 2);
+                (n.x * -14.0 / n.y - x).abs()
+            };
+            (0..W).min_by(|&a, &b| off(a).total_cmp(&off(b))).unwrap()
+        };
+        let sunny = shot(&world, plain);
+        let [dark, lit] = [-2.8, 1.0].map(|x| at(&sunny, column(x), H / 2)[1]);
+        assert!(lit > 0.1 && dark < 0.1 * lit, "{lit} beside, {dark} behind");
+
+        // ground fog at dawn, a fire's smoke, a lamp in a box of haze
+        let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+        let mut land = World::towers();
+        land.eye.y = 6.0;
+        land.pitch = -0.02;
+        let mut o = sky(Air::default());
+        o.environment = Some(land.under(sun_at(12.0)));
+        land.scene.lights.sun.as_mut().unwrap().shadows = true;
+        land.scene.lights.create(PointLight {
+            pos: v(-6.0, 5.0, -30.0),
+            color: Srgba8::rgb(255, 190, 110),
+            strength: 2.0,
+            radius: 12.0,
+            flicker: 0.0,
+            seed: 0,
+            shadows: true,
+            cone: None,
+        });
+        land.scene.fogs = (0..12)
+            .map(|k| FogBank {
+                at: v(
+                    -90.0 + 17.0 * k as f32,
+                    1.0,
+                    -70.0 - 30.0 * (k * 5 % 7) as f32,
+                ),
+                half: v(30.0, 4.0, 18.0),
+                density: 0.06,
+                ..FogBank::default()
+            })
+            .collect();
+        land.scene.fogs.push(FogBank {
+            at: v(9.0, 6.0, -32.0),
+            half: v(3.0, 7.0, 3.0),
+            density: 0.8,
+            color: Srgba8::rgb(70, 66, 62),
+            ..FogBank::default()
+        });
+        land.scene.fogs.push(FogBank {
+            at: v(9.0, 1.0, -32.0),
+            half: v(2.0, 1.5, 2.0),
+            density: 0.6,
+            glow: (Srgba8::rgb(255, 120, 30), 2.0),
+            ..FogBank::default()
+        });
+        land.scene.fogs.push(FogBank {
+            at: v(-6.0, 3.0, -30.0),
+            half: v(5.0, 3.0, 4.0),
+            round: false,
+            soft: 0.3,
+            density: 0.12,
+            ..FogBank::default()
+        });
+        land.look(gpu, &mut r, "fogs", o);
     });
 }

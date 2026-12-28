@@ -56,7 +56,7 @@ pub use mesh::{
 };
 pub use palette::Palette;
 pub use particles::{Bubbles, Burst, Emitter, Particle, emit_one};
-pub use scene::{DrawItem, DrawList, Scene3d, SceneGrid, Stain};
+pub use scene::{DrawItem, DrawList, FogBank, MAX_FOGS, Scene3d, SceneGrid, Stain};
 pub use sea::{Sea, Shore, Sky, SkyPicture};
 pub use sprite::{Sprite, Vertex};
 pub use texture::Texture;

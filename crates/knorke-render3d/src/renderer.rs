@@ -93,8 +93,9 @@ use crate::grid_chunks::{CHUNK, GridChunks, GridQuad, NO_CAST, build_shadow, gri
 use crate::inspect::{Inspect, Map};
 use crate::light::{FrameLight, LightUniform, NO_LIGHT};
 use crate::look::{
-    AmbientOcclusion, Exposure, Film, Focus, Fog, LensUniform, LookUniform, Mist, MistUniform,
-    OcclusionUniform, Outlines, PixelUniform, look_uniform, palette_table, pixel_uniform,
+    AmbientOcclusion, Exposure, Film, Focus, Fog, FogUniform, LensUniform, LookUniform, Mist,
+    MistUniform, OcclusionUniform, Outlines, PixelUniform, look_uniform, palette_table,
+    pixel_uniform,
 };
 use crate::material::{Material, materials};
 use crate::pool::TexelPool;
@@ -181,8 +182,10 @@ const CLOUD_NOISE: ProgramIndex = 51;
 const CLOUDS: ProgramIndex = 52;
 /// `MIST_LAY` for what has edges.
 const SMOOTH_LAY: ProgramIndex = 53;
+/// `MIST` with banks of fog in it.
+const FOGS: ProgramIndex = 54;
 /// Programs in all.
-const COUNT: usize = 54;
+const COUNT: usize = 55;
 
 /// Format of the second target of the opaque programs with outlines: face normal and view depth
 /// in full floats, as the CPU's G-buffer compares them.
@@ -411,6 +414,7 @@ const PROGRAMS: [ProgramDesc; COUNT] = {
     all[CLOUD_NOISE] = ProgramDesc::new(full, "scene3d_cloud_noise.frag", Blend::Opaque);
     all[SMOOTH_LAY] = ProgramDesc::new(full, "scene3d_smooth_lay.frag", Blend::AlphaRgb);
     all[CLOUDS] = ProgramDesc::new(full, "scene3d_clouds.frag", Blend::Opaque);
+    all[FOGS] = ProgramDesc::new(full, "scene3d_fogs.frag", Blend::Opaque);
     all[SEA] = ProgramDesc {
         depth: DEPTH,
         ..ProgramDesc::new("scene3d_sea.vert", "scene3d_sea.frag", Blend::Opaque)
@@ -1157,6 +1161,8 @@ pub struct Renderer3d<'d> {
     ambient_map: Option<Texture<'d>>,
     /// The same of the mist.
     mist: Option<MistUniform>,
+    /// The banks of fog in it, if there are any.
+    fogs: Option<FogUniform>,
     mist_map: Option<Texture<'d>>,
     /// Sea and sky of the frame (`None` = neither).
     sea: Option<sea::SeaDraw>,
@@ -1283,6 +1289,7 @@ impl<'d> Renderer3d<'d> {
             ambient: None,
             ambient_map: None,
             mist: None,
+            fogs: None,
             mist_map: None,
             sea: None,
             sea_maps: None,
@@ -1381,6 +1388,7 @@ impl<'d> Renderer3d<'d> {
             h,
             o.ambient_occlusion.is_some()
                 || o.mist.is_some()
+                || !frame.scene.fogs.is_empty()
                 || o.over_water()
                 || lens
                 || !frame.scene.stains.is_empty(),
@@ -1403,7 +1411,7 @@ impl<'d> Renderer3d<'d> {
             self.pipelines.get(&mut self.shaders, LOOK, format)?;
         }
         self.prepare_ambient(frame, w, h)?;
-        self.prepare_mist(o, frame.time, w, h)?;
+        self.prepare_mist(frame, w, h)?;
         self.prepare_air(frame)?;
         self.prepare_sea(frame, w, h)?;
         self.prepare_stains(frame)?;

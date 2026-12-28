@@ -11,7 +11,7 @@ cbuffer MistFrame : register(b0, space3)
 {
     float4 MistProj; // cx, cy, focal, near (pixels), as ViewUniform
     float4 Thick;    // density at the floor per world unit, the floor's height, 1 / height of the mist, reach
-    float4 Grain;    // target width and height (pixels), how much light goes on ahead (0..1)
+    float4 Grain;    // target width and height (pixels), how much light goes on ahead (0..1), reach of the mist without banks
 #ifdef SCENE3D_CLOUDS
     // `CloudUniform` of air.rs, which has only the first three rows in common; lengths in kilometres
     float4 CloudLayer; // height from, to, share of the sky, light lost per kilometre
