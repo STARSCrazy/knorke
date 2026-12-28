@@ -12,6 +12,7 @@ mod common;
 use knorke_gpu::test_support::{half_to_f32, on_each_backend, read_texture};
 use knorke_gpu::{Gpu, ShaderPacks};
 use knorke_lighting::PointLight;
+use knorke_math::det::{cos, sin};
 use knorke_math::{Srgba8, Vec3Ext};
 use knorke_render::camera::View;
 use knorke_render::grid::{NORTH, WEST};
@@ -121,7 +122,7 @@ fn under_lamp_and_sun(scene: &mut Scene3d) {
 fn ball(centre: Vec3, radius: f32) -> Mesh {
     let normal = |k: usize, j: usize| {
         let (a, b) = (k as f32 * 0.1309, j as f32 * 0.1309);
-        Vec3::new(b.sin() * a.cos(), b.cos(), b.sin() * a.sin())
+        Vec3::new(sin(b) * cos(a), cos(b), sin(b) * sin(a))
     };
     let mut normals = Vec::new();
     for (k, j) in (0..48 * 24).map(|n| (n % 48, n / 48)) {

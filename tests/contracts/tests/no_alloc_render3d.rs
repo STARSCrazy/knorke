@@ -10,7 +10,8 @@
 //! shadows (C4). Fog, a sky gradient, sky tint and a colour grade are on (C5). The look pass
 //! (C6) quantizes to a palette with dither and draws outlines, so the scene draws into its own
 //! picture in two passes; a particle of the host's rides in the list. A probe taken once before
-//! (C9) lights every frame, and the ambient occlusion (C10) shades it.
+//! (C9), and one of a room, lights every frame, and the ambient occlusion (C10) shades it.
+//! A mesh bends what is behind it, and a texture shows each picture in the next.
 //! Command buffer acquire and submit are the host's and stay outside.
 //!
 //! Needs the feature `gpu` of this crate, a Vulkan device and the shader pack of
@@ -24,6 +25,7 @@ use knorke_contract_tests::counting_alloc::{Counting, allocations};
 use knorke_gpu::CommandBuffer;
 use knorke_gpu::sys::gpu::{
     SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
+    SDL_GPU_TEXTUREUSAGE_SAMPLER, SDL_GPUTextureUsageFlags,
 };
 use knorke_gpu::test_support::{texture, with_shader_packs};
 use knorke_integration::pixel::prelude::{PointLight, Sun};
@@ -34,7 +36,9 @@ use knorke_render::{
     BLEND_ADD, BLEND_ALPHA, BLEND_NONE, Camera, DrawItem, DrawList, GridMap, Mesh, MeshDraw,
     Palette, SPRITE_BILLBOARD, Scene3d, SceneGrid, Sprite, Texture, Vec3, Vertex,
 };
-use knorke_render3d::{AmbientOcclusion, Fog, Frame3d, Options3d, Outlines, Probe, Renderer3d};
+use knorke_render3d::{
+    AmbientOcclusion, Fog, Frame3d, Options3d, Outlines, Probe, Renderer3d, Room,
+};
 use knorke_scene3d::Cone;
 
 #[global_allocator]
@@ -150,6 +154,7 @@ fn steady_state_render3d_allocates_nothing() {
             MeshDraw {
                 alpha: 0.5,
                 blend: BLEND_ALPHA,
+                bend: 0.5,
                 ..MeshDraw::new(a, 1.0, false)
             },
         ));
@@ -193,7 +198,9 @@ fn steady_state_render3d_allocates_nothing() {
             gpu,
             (64, 48),
             SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
-            SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
+            SDL_GPUTextureUsageFlags(
+                SDL_GPU_TEXTUREUSAGE_COLOR_TARGET.0 | SDL_GPU_TEXTUREUSAGE_SAMPLER.0,
+            ),
             None,
         );
         let mut r = Renderer3d::new(gpu, packs.clone()).unwrap();
@@ -217,6 +224,12 @@ fn steady_state_render3d_allocates_nothing() {
             palette: None,
         };
         r.take_probe(&mut cmd, &around, 16).unwrap();
+        let room = Room {
+            lo: Vec3::new(0.0, 0.0, 0.0),
+            hi: Vec3::new(6.0, 1.0, 12.0),
+            soft: 0.5,
+        };
+        r.take_room(&mut cmd, &around, 0, room).unwrap();
         cmd.submit_and_wait().unwrap();
         let mut time = 0.0;
         let mut frames = |n: u32| -> u64 {
@@ -287,6 +300,8 @@ fn steady_state_render3d_allocates_nothing() {
                     "the sun map, the cube and the cone's map are drawn"
                 );
                 r.record(&mut cmd, target.texture_ref()).unwrap();
+                r.draw_into_texture(&mut cmd, a, target.texture_ref())
+                    .unwrap();
                 counted += allocations() - before;
                 cmd.submit_and_wait().unwrap();
             }

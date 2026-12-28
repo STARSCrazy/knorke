@@ -81,6 +81,6 @@ Stand 2026-12-28.
 - **Test** (`every_room_has_its_own_pictures`, Vulkan und D3D12, matt, glatt und rau): Der Boden eines Raums ist bitgleich mit dem Bild, das dessen Aufnahme als einzige ergäbe. In der Tür liegt er in der Mitte zwischen beiden, ohne Sprung. Außerhalb, vor dem ersten Raum und nach `clear_rooms` ist das Bild bitgleich mit der ersten Aufnahme allein.
 - **Grenzen:**
   - Alle Räume haben die Bildgröße der ersten Aufnahme. Eine neue Größe löscht sie.
-  - Mit dem ersten Raum entsteht gleich Platz für alle acht: bei 256 Punkten Kantenlänge rund 25 MB samt Arbeitsbild, bei 512 rund 100 MB.
+  - Mit dem ersten Raum entsteht gleich Platz für alle acht: bei 256 Punkten Kantenlänge 27 MB samt Arbeitsbild, bei 512 109 MB (gerechnet).
   - Wo `take_light` Licht an Orten aufgenommen hat, bleiben matte Flächen dabei.
   - Kästen sollten aneinanderstoßen. In einer Lücke scheint die erste Aufnahme durch.

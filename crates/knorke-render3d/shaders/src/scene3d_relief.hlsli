@@ -1,5 +1,5 @@
-// What a texture brings beside its colour, for the surface programs: its normal map (Textures::set_relief, set_depth) and the
-// light it gives off (Textures::set_glow). Needs scene3d_texel.hlsli, scene3d_look.hlsli and scene3d_light.hlsli.
+// What a texture brings beside its colour, for the surface programs: its normal map (Textures::set_relief, set_depth)
+// and the light it gives off (Textures::set_glow). Needs scene3d_texel.hlsli, scene3d_look.hlsli and scene3d_light.hlsli.
 #ifndef KNORKE_SCENE3D_RELIEF_HLSLI
 #define KNORKE_SCENE3D_RELIEF_HLSLI
 

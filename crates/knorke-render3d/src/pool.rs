@@ -12,10 +12,10 @@ use knorke_types::Revision;
 /// or a normal map, one more entry per texture id follows the levels: roughness and metallic as
 /// float bits (roughness 0 = matte), the finish, and the map's id with its repeats in the upper
 /// half (0 = none), starting at [`TexelPool::surfaces`]. A texture with a
-/// [`Glow`](knorke_scene3d::textures::Glow) a depth or a coat has an entry for extras after those: the
-/// glow's map + 1 (0 = the texture itself), its strength, the depth and the coat as float bits; the finish
-/// then has the top bit set and the number of that entry from bit 4 on. The height of a [smooth](Texture::smooth) texture
-/// has its top bit set.
+/// [`Glow`](knorke_scene3d::textures::Glow), a depth or a coat has an entry for extras after those:
+/// the glow's map + 1 (0 = the texture itself), its strength, the depth and the coat as float bits;
+/// the finish then has the top bit set and the number of that entry from bit 4 on. The height of a
+/// [smooth](Texture::smooth) texture has its top bit set.
 pub type TexInfo = [u32; 4];
 
 /// Bit of the height in [`TexInfo`]: the surface programs mix neighbouring texels and levels.
