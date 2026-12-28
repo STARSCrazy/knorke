@@ -288,6 +288,7 @@ impl<'d> Renderer3d<'d> {
         let target = target.texture_ref();
         // what the frames mirror outlasts the pictures
         let mirror = self.mirror.take();
+        self.probing = true;
         let drawn = (0..FACES.len()).try_for_each(|face| {
             let shot = Frame3d {
                 view: face_view(frame.view.eye, frame.view.near, face, size),
@@ -300,6 +301,7 @@ impl<'d> Renderer3d<'d> {
             cmd.copy_pass()?
                 .copy_texture_region(target, [0, 0], strip, at, [size, size], anew)
         });
+        self.probing = false;
         self.mirror = mirror;
         drawn
     }

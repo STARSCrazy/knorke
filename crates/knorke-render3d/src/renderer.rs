@@ -94,7 +94,6 @@ use crate::light::{FrameLight, LightUniform, NO_LIGHT};
 use crate::look::{
     AmbientOcclusion, Exposure, Film, Focus, Fog, LensUniform, LookUniform, Mist, MistUniform,
     OcclusionUniform, Outlines, PixelUniform, look_uniform, palette_table, pixel_uniform,
-    relight_uniform,
 };
 use crate::material::{Material, materials};
 use crate::pool::TexelPool;
@@ -1170,6 +1169,11 @@ pub struct Renderer3d<'d> {
     /// contact shadows.
     relight: Option<OcclusionUniform>,
     contact_map: Option<Texture<'d>>,
+    /// The frame's capsules.
+    capsule_list: Vec<relight::GpuCapsule>,
+    capsules: Buffer<'d>,
+    /// The frames are the probe's pictures of the place, without what moves in it.
+    probing: bool,
     /// The same of the mist.
     mist: Option<MistUniform>,
     mist_map: Option<Texture<'d>>,
@@ -1295,6 +1299,9 @@ impl<'d> Renderer3d<'d> {
             ambient_map: None,
             relight: None,
             contact_map: None,
+            capsule_list: Vec::new(),
+            capsules: Buffer::new(gpu, "capsules"),
+            probing: false,
             mist: None,
             mist_map: None,
             sea: None,
@@ -1390,13 +1397,14 @@ impl<'d> Renderer3d<'d> {
             h,
             o.ambient_occlusion.is_some()
                 || o.contact().is_some()
+                || !frame.scene.capsules.is_empty()
                 || o.mist.is_some()
                 || o.over_water()
                 || lens
                 || !frame.scene.stains.is_empty(),
         )?;
         self.view = view_uniform(&frame.view, w, h);
-        self.relight = relight_uniform(o.contact(), o.around(), &self.view, &o.fog, &o.look);
+        self.plan_relight(frame)?;
         self.prepare_look(frame, (w, h), format)?;
         self.prepare_lens(frame, w, h)?;
         for p in 0..LOOK {
@@ -2816,6 +2824,9 @@ impl<'d> Renderer3d<'d> {
             }
             if let Some(stains) = self.stained() {
                 stains.upload(&mut copy)?;
+            }
+            if !self.capsule_list.is_empty() {
+                self.capsules.upload(&mut copy)?;
             }
             if !self.particle_list.is_empty() {
                 self.particles.upload(&mut copy)?;

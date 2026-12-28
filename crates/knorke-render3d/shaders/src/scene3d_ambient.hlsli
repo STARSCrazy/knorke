@@ -14,7 +14,7 @@ cbuffer Occlusion : register(b0, space3)
     float4 Reach; // radius (world units), strength, target width and height (pixels)
     float4 Shade; // the fog's colour as the picture shows it (linear, graded); w: 1 = fog on
     float4 Haze;  // the fog's start, end, the light left at the end
-    float4 Spare; // contact shadows: how far they reach (world units, 0 = off); w: 1 = the second draw under fog
+    float4 Spare; // contact shadows: how far they reach (world units, 0 = off); y: how many capsules; w: 1 = the second draw under fog
 };
 
 // The depth buffer's value at pixel q; 0 where nothing is drawn and outside the picture.

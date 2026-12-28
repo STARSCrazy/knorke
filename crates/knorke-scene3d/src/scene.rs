@@ -62,6 +62,28 @@ pub struct Scene3d {
     pub lights: Lights,
     /// Traces on what is solid, over everything opaque; the GPU renderer's alone.
     pub stains: Vec<Stain>,
+    /// Round limbs that shade what is near them; the GPU renderer's alone, with lighting on.
+    pub capsules: Vec<Capsule>,
+}
+
+/// A limb of a figure, or any round thing, as what shades the ground under it and the wall beside
+/// it very softly: a rod with round ends, itself not drawn. It takes from the light around what a
+/// real one of this shape would, which grounds a figure in the shade too, where nothing casts a
+/// shadow. A figure takes about ten: head, chest, hips, two for each arm and leg. The skin a
+/// capsule lies in stays as it is, other limbs are shaded. The light of lamps is not touched, and
+/// the probe's pictures are taken without capsules.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Capsule {
+    /// One end of the axis.
+    pub a: Vec3,
+    /// The other end; the same as `a` makes it a ball.
+    pub b: Vec3,
+    /// How far it reaches around the axis; not above 0 = none.
+    pub radius: f32,
+    /// It shades the sun too, without a shadow map: the edge of that shadow widens by this much
+    /// to both sides for each unit of way (0.3 = a hazy day). 0 = not at all, for a limb whose
+    /// mesh casts into the shadow map already.
+    pub soft: f32,
 }
 
 /// A trace on a surface, such as a bullet hole, soot or blood. It has no surface of its own: all

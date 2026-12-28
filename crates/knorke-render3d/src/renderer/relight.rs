@@ -1,6 +1,7 @@
 //! Light taken away from the finished opaque picture where the surface programs, which do not
-//! know its depth, gave too much of it: contact shadows (`Options3d::contact_shadows`) and
-//! ambient occlusion on the light around alone (`AmbientOcclusion::ambient_only`).
+//! know its depth, gave too much of it: contact shadows (`Options3d::contact_shadows`),
+//! ambient occlusion on the light around alone (`AmbientOcclusion::ambient_only`) and the shadows of
+//! the scene's capsules (`Scene3d::capsules`).
 //!
 //! `scene3d_contact.frag` looks for what stands right before each pixel in the light, into a map
 //! of the target's size; `scene3d_relight.frag` lights each pixel once more, before and after,
@@ -8,12 +9,38 @@
 use super::*;
 use knorke_gpu::sys::gpu::SDL_GPU_TEXTUREFORMAT_R8G8_UNORM;
 
-use crate::look::OcclusionUniform;
+use crate::look::{OcclusionUniform, relight_uniform};
 
 /// Format of the contact map: how much of the sun and of the strongest lamp reaches the pixel.
 const FORMAT: SDL_GPUTextureFormat = SDL_GPU_TEXTUREFORMAT_R8G8_UNORM;
 
+/// `GpuCapsule` of `scene3d_capsule.hlsli`.
+pub(super) type GpuCapsule = [[f32; 4]; 2];
+
 impl<'d> Renderer3d<'d> {
+    /// What takes light away from the frame: its uniform and the capsules. After the frame's view
+    /// uniform is set.
+    pub(super) fn plan_relight(&mut self, frame: &Frame3d<'_>) -> Result<(), Diagnostic> {
+        let o = &frame.options;
+        self.capsule_list.clear();
+        if o.lighting && o.inspect.is_none() && !self.probing {
+            let all = frame.scene.capsules.iter().filter(|c| c.radius > 0.0);
+            self.capsule_list.extend(all.map(|c| {
+                [
+                    [c.a.x, c.a.y, c.a.z, c.radius],
+                    [c.b.x, c.b.y, c.b.z, c.soft],
+                ]
+            }));
+        }
+        let count = self.capsule_list.len();
+        if count > 0 {
+            self.capsules
+                .write(bytemuck::cast_slice(&self.capsule_list))?;
+        }
+        self.relight = relight_uniform(o.contact(), o.around(), count, &self.view, &o.fog, &o.look);
+        Ok(())
+    }
+
     /// The map for a target of `w` x `h` and the pipelines, if the frame takes light away
     /// (`self.relight`). After the frame's scene format is set.
     pub(super) fn prepare_relight(&mut self, w: u32, h: u32) -> Result<(), Diagnostic> {
@@ -67,11 +94,16 @@ impl<'d> Renderer3d<'d> {
             };
             self.cover(cmd, CONTACT, map, Load::DontCare, walk)?;
         }
+        let capsules = if self.capsule_list.is_empty() {
+            probe
+        } else {
+            self.capsules.buffer()?
+        };
         let lay = |cmd: &mut CommandBuffer<'d>, program, uniform: &OcclusionUniform| {
             let fragment = StageBindings {
                 samplers: &read,
                 storage_textures: &[sun, lamps, surface],
-                storage_buffers: &[probe],
+                storage_buffers: &[probe, capsules],
                 uniforms: &[bytemuck::cast_slice(&uniform[..]), light],
             };
             self.cover(cmd, program, picture, Load::Load, fragment)

@@ -23,3 +23,12 @@ Stand 2026-12-28.
 - **Verfahren:** Die Karte der dunklen Ecken ist dieselbe. Statt sie über das Bild zu legen, nimmt der gemeinsame Weg sie nur vom Umgebungslicht weg (Umgebung, Himmel oder Sonde).
 - **Test:** In einer Ecke mit senkrechter Sonne behält der Boden die volle Sonne und verliert genau den alten Anteil am Umgebungslicht. Die Wand, die keine Sonne bekommt, ist gleich dunkel wie vorher. Ohne Sonne sind beide Wege gleich.
 - **Grenzen:** Ohne `lighting` gibt es kein Umgebungslicht für sich, dann liegt der Schatten wie bisher über allem.
+
+## Kapselschatten
+
+Stand 2026-12-28.
+
+- **Angabe:** `Scene3d::capsules`, je `Capsule { a, b, radius, soft }`: zwei Enden, Radius und wie schnell der Schatten der Sonne weich wird. `soft = 0` lässt die Sonne aus, wenn die Figur schon in die Schattenkarte wirft. Eine Figur braucht etwa zehn. Nur mit `lighting`.
+- **Verfahren:** `scene3d_capsule.hlsli` rechnet je Pixel und Kapsel eine Formel, ohne Zufall und ohne Rauschen. Für das Umgebungslicht ist das eine Kugel oder ein dünner Stab über der Fläche, für die Sonne ein Streifen vor einer unscharfen Scheibe. Was weniger als 0,4 % nimmt, zählt nicht; weiter weg wird die Kapsel übersprungen.
+- **Test:** Eine Kugel mit Radius r in Höhe h nimmt dem Boden r²·h/l³, ein langer Stab r/h, beides auf 0,003 genau. Der Sonnenschatten ist in der Mitte voll, am Umriss halb und jenseits des Saums null. Die eigene Haut bleibt auf 0,01 gleich, das Nachbarglied wird dunkler. Eine Kapsel unter dem Boden, weit weg oder ohne Radius ändert kein Bit.
+- **Grenzen:** Jedes Pixel prüft jede Kapsel. Kapseln derselben Figur multiplizieren sich, wo sie sich überdecken, ist es etwas zu dunkel. Lampen werfen keinen Kapselschatten. Mit Schattenkarte und `soft > 0` zusammen verliert ein Pixel im Halbschatten doppelt. Die Bilder der Sonde entstehen ohne Kapseln.

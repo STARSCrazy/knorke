@@ -147,7 +147,7 @@ impl Default for AmbientOcclusion {
 /// (`scene3d_ambient.hlsli`), `float4` rows: projection (cx, cy, focal, near, as
 /// `ViewUniform`); radius, strength, target width and height in pixels; the fog's colour as
 /// the picture shows it (linear, graded; w = 1 fog on); fog start, end and the light left at
-/// the end; how far contact shadows reach, two unused, 1 = the second draw under fog.
+/// the end; how far contact shadows reach, how many capsules, unused, 1 = the second draw under fog.
 pub type OcclusionUniform = [[f32; 4]; 5];
 
 /// The uniform of `occlusion` for a frame with the view uniform `view` (its projection and
@@ -168,21 +168,22 @@ pub fn occlusion_uniform(
 }
 
 /// The same for the passes that light the picture once more with less light: contact shadows
-/// that reach `contact` world units and the ambient occlusion that is on the light around
-/// alone; `None` while there is neither.
+/// that reach `contact` world units, the ambient occlusion that is on the light around alone
+/// and so many `capsules`; `None` while there is none of them.
 pub(crate) fn relight_uniform(
     contact: Option<f32>,
     around: Option<&AmbientOcclusion>,
+    capsules: usize,
     view: &[[f32; 4]; 6],
     fog: &Fog,
     look: &Look,
 ) -> Option<OcclusionUniform> {
     let around = around.and_then(|a| occlusion_uniform(a, view, fog, look));
-    if contact.is_none() && around.is_none() {
+    if contact.is_none() && around.is_none() && capsules == 0 {
         return None;
     }
     let mut uniform = around.unwrap_or_else(|| shade_uniform(view, fog, look));
-    uniform[4][0] = contact.unwrap_or(0.0);
+    uniform[4][..2].copy_from_slice(&[contact.unwrap_or(0.0), capsules as f32]);
     Some(uniform)
 }
 

@@ -18,6 +18,7 @@ use knorke_render::camera::View;
 use knorke_render::texture::Texture;
 use knorke_render::{Camera, DrawItem, DrawList, Mesh, MeshDraw, Scene3d, Vec3, Vertex};
 use knorke_render3d::{AmbientOcclusion, Fog, Frame3d, Options3d, Renderer3d};
+use knorke_scene3d::Capsule;
 use knorke_scene3d::light::{PointLight, Sun};
 
 use common::render3d::{draw_hdr, encode, hdr_target};
@@ -106,7 +107,7 @@ impl Set {
                     (row + 1, col),
                 ]
                 .map(|(r, c)| point(r, c));
-                for (v, n) in [a, b, c, a, c, d] {
+                for (v, n) in [a, c, b, a, d, c] {
                     corners.push(v);
                     normals.push(n);
                 }
@@ -454,6 +455,134 @@ fn occlusion_can_leave_sun_and_lamps_alone() {
         };
         d.look("around_off", LOOK, on(false));
         d.look("around_on", LOOK, on(true));
+    });
+}
+
+#[test]
+fn capsules_shade_as_the_shape_they_stand_for() {
+    const AMBIENT: f32 = 0.5;
+    const SUN: f32 = 0.4;
+    /// Shade below this does not count (`kFaint`).
+    const FAINT: f32 = 0.004;
+    let shot = Shot::at(Vec3::new(0.0, 2.0, 2.0), 0.0, -0.8);
+    let ball = |y: f32, radius: f32, soft: f32| Capsule {
+        a: Vec3::new(0.0, y, 0.0),
+        b: Vec3::new(0.0, y, 0.0),
+        radius,
+        soft,
+    };
+    on_each_backend(|gpu, packs| {
+        let mut set = Set::new(AMBIENT);
+        set.quad(Vec3::new(-6.0, 0.0, -4.0), X * 12.0, Z * 8.0, WHITE);
+        let mut d = Drawer::new(gpu, packs, set);
+        let plain = d.raw(shot, lit());
+        // a ball of radius r at height h takes r^2 h / l^3 of the light around from a point of the floor l away
+        let (h, r) = (0.5, 0.2);
+        d.set.scene.capsules = vec![ball(h, r, 0.0)];
+        let shaded = d.draw(shot, lit());
+        for x in [0.0, 0.1, 0.25, 0.5, -0.5, 1.0] {
+            let l = (h * h + x * x).sqrt();
+            let want = AMBIENT * (1.0 - (r * r * h / (l * l * l) - FAINT));
+            let got = shaded[shot.pixel(Vec3::new(x, 0.0, 0.0))][0];
+            near(got, want, 0.003, &format!("a ball, x = {x}"));
+        }
+        // a long rod of radius r at height h takes r / h right under it
+        d.set.scene.capsules = vec![Capsule {
+            a: Vec3::new(-20.0, 0.5, 0.0),
+            b: Vec3::new(20.0, 0.5, 0.0),
+            radius: 0.1,
+            soft: 0.0,
+        }];
+        let under = d.draw(shot, lit())[shot.pixel(Vec3::default())][0];
+        near(under, AMBIENT * (1.0 - 0.2 + FAINT), 0.003, "under a rod");
+        // far away, without a radius or without lighting there is none
+        for none in [
+            ball(40.0, 0.2, 0.3),
+            ball(0.5, 0.0, 0.3),
+            ball(-0.5, 0.2, 0.3),
+        ] {
+            d.set.scene.capsules = vec![none];
+            assert!(d.raw(shot, lit()) == plain, "{none:?}");
+        }
+        d.set.scene.capsules = vec![ball(h, r, 0.3)];
+        let unlit = Options3d {
+            lighting: false,
+            ..lit()
+        };
+        let dark = d.raw(shot, unlit);
+        d.set.scene.capsules.clear();
+        assert!(dark == d.raw(shot, unlit), "unlit");
+
+        // the sun straight above: full shade in the middle, half of it at the ball's outline, none beyond the
+        // width of the edge
+        d.set.sun(Vec3::new(0.0, -1.0, 0.0), SUN, false);
+        let plain = d.draw(shot, lit());
+        d.set.scene.capsules = vec![ball(h, r, 0.0)];
+        let around = d.draw(shot, lit());
+        d.set.scene.capsules = vec![ball(h, r, 0.2)];
+        let both = d.draw(shot, lit());
+        for (x, share) in [(0.0, 1.0), (0.05, 1.0), (0.2, 0.5), (0.32, 0.0), (0.6, 0.0)] {
+            let k = shot.pixel(Vec3::new(x, 0.0, 0.0));
+            // half a pixel of the edge is 3 % of it
+            let by = if share == 0.5 { 0.04 } else { 0.004 };
+            near(
+                around[k][0] - both[k][0],
+                SUN * share,
+                by,
+                &format!("sun, x = {x}"),
+            );
+        }
+        near(
+            plain[shot.pixel(Vec3::default())][0],
+            AMBIENT + SUN,
+            0.002,
+            "none",
+        );
+
+        // a limb leaves its own skin alone and shades the next one
+        let limb = |x: f32| Capsule {
+            a: Vec3::new(x, 0.6, 0.0),
+            b: Vec3::new(x, 1.4, 0.0),
+            radius: 0.1,
+            soft: 0.2,
+        };
+        let mut set = Set::new(AMBIENT);
+        set.round(limb(0.0).a, limb(0.0).b, 0.1, WHITE);
+        set.sun(Vec3::new(1.0, -0.4, -1.0), SUN, false);
+        let shot = Shot::at(Vec3::new(0.0, 1.0, 1.5), 0.0, 0.0);
+        let mut d = Drawer::new(gpu, packs, set);
+        let plain = d.draw(shot, lit());
+        d.set.scene.capsules = vec![limb(0.0)];
+        let own = d.draw(shot, lit());
+        for (k, (a, b)) in plain.iter().zip(&own).enumerate() {
+            near(b[0], a[0], 0.01, &format!("its own skin, pixel {k}"));
+        }
+        d.set.scene.capsules = vec![limb(0.3)];
+        let beside = d.draw(shot, lit());
+        let side = |x: f32| shot.pixel(Vec3::new(x, 1.0, 0.06));
+        let lost = |x: f32| 1.0 - beside[side(x)][0] / plain[side(x)][0];
+        assert!(lost(0.08) > 0.08, "towards the other limb: {}", lost(0.08));
+        near(lost(-0.06), 0.0, 0.01, "away from it");
+
+        let mut d = Drawer::new(gpu, packs, table());
+        let look = Options3d {
+            shadow_soft: 0.0,
+            ..off_look()
+        };
+        d.set.sun(Vec3::new(0.7, -1.0, -0.35), 0.75, false);
+        d.look("capsules_off", LOOK, look);
+        d.set.scene.capsules = LIMBS
+            .iter()
+            .map(|&(a, b, radius)| Capsule {
+                a,
+                b,
+                radius,
+                soft: 0.15,
+            })
+            .collect();
+        d.look("capsules_on", LOOK, look);
+        d.set.scene.lights.sun = None;
+        d.look("capsules_dull", LOOK, look);
     });
 }
 

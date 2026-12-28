@@ -1,5 +1,6 @@
 // Takes light away from the opaque picture that the surface programs gave too much of: they do not know the picture's
-// depth, so they miss the contact shadows and the ambient occlusion that is to darken the light around alone. The pixel is lit once more as a matte surface, before and after, and the
+// depth, so they miss the contact shadows the ambient occlusion that is to darken the light around alone,
+// and the capsules. The pixel is lit once more as a matte surface, before and after, and the
 // picture is multiplied by what is left of its light. Exact on matte surfaces that take the plain Lambert light, close on
 // the others: what a surface mirrors goes with the light it scatters. Under fog a second draw adds the fog's share
 // of the colour back, which the multiplication took with it.
@@ -10,17 +11,29 @@
 #define SCENE3D_SURFACE t5
 #define SCENE3D_PROBE t6
 #include "scene3d_relight.hlsli"
+#include "scene3d_capsule.hlsli"
 
 // The map of scene3d_contact.frag.hlsl.
 Texture2D<float4> Contact : register(t1, space2);
 SamplerState ContactPoint : register(s1, space2);
+STORAGE_BUFFER(GpuCapsule, Capsules, t7, space2);
 
 // What pixel p keeps of its light, if so much of the light around and of sun and strongest lamp is left.
 float3 Kept(int2 p, float d, float around, float2 contact)
 {
     Spot s;
     // the mean of ones is not always one
-    if ((around >= 1.0 && all(contact > 0.9999)) || !SpotAt(p, s)) {
+    uint capsules = uint(Spare.y);
+    if ((around >= 1.0 && capsules == 0u && all(contact > 0.9999)) || !SpotAt(p, s)) {
+        return 1.0;
+    }
+    float2 past = 1.0;
+    for (uint c = 0u; c < capsules; c++) {
+        past *= PastCapsule(STORAGE_LOAD(GpuCapsule, Capsules, c), s.pos, s.normal, SunDir.w != 0.0 ? -SunDir.xyz : 0.0);
+    }
+    around *= past.x;
+    contact.x *= past.y;
+    if (around >= 1.0 && all(contact > 0.9999)) {
         return 1.0;
     }
     float4 position = float4(float2(p) + 0.5, d, 1.0);
