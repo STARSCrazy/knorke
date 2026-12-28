@@ -545,6 +545,7 @@ fn bright_light_flares_in_the_lens_and_dull_light_does_not() {
         let mut things: Vec<(&[u8], f32, f32, f32)> = vec![(&[90, 200], 9.0, 0.0, 2.0)];
         things.push((&[255], 0.03, -0.462, 1.0));
         things.extend((0..8).map(|k| (&[255][..], pixel, (k as f32 - 60.0) * pixel, 1.0)));
+        things.push((&[255], 0.01, 0.0, 1.0));
         let (yard, things) = scene(&things);
         let (wall, lamp) = (0, 1);
         let mut shot = |thing: usize, flare: Option<Flare>| {
@@ -624,6 +625,28 @@ fn bright_light_flares_in_the_lens_and_dull_light_does_not() {
             (if v < l { v } else { l }, if v > h { v } else { h })
         });
         assert!(low > 0.9 * high && low > 1.0, "{light:?}");
+        // and in a picture 2160 high, whose glow reaches 214 pixels, it fades evenly
+        let large = hdr_target(gpu, 480, 2160);
+        let middle = one(&things, 10);
+        let glowing = Options3d {
+            flare: Some(Flare { glow: 1.0, ..clean }),
+            ..Options3d::default()
+        };
+        let frame = Frame3d {
+            view: View::new(&Camera::default(), 480, 2160, 0.0),
+            ..frame(&yard, &middle, 0.0, glowing)
+        };
+        let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+        draw_hdr(gpu, &mut r, &frame, &large);
+        let picture = read_texture(gpu, large.texture_ref());
+        let fading: Vec<f32> = (0..100)
+            .map(|x| 8 * (480 * 1080 + 264 + 2 * x))
+            .map(|at| half_to_f32(u16::from_le_bytes([picture[at], picture[at + 1]])))
+            .collect();
+        assert!(
+            fading[0] > 1e-4 && fading.is_sorted_by(|a, b| a >= b),
+            "{fading:?}"
+        );
         let options = Options3d {
             flare: Some(Flare::default()),
             film: Some(Film {
