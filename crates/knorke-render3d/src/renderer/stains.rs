@@ -99,4 +99,8 @@ impl Stains<'_> {
     pub(super) fn upload(&self, copy: &mut knorke_gpu::CopyPass<'_>) -> Result<(), Diagnostic> {
         self.buffer.upload(copy)
     }
+
+    pub(super) fn memory(&self, held: &mut memory::Held) {
+        held.buffer(&self.buffer);
+    }
 }

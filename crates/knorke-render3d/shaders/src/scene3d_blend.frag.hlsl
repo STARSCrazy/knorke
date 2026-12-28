@@ -19,6 +19,9 @@ cbuffer BlendDraw : register(b0, space3)
 
 float4 main(SurfaceOut i) : SV_Target0
 {
+    if (LookOn.w == kInspectOverdraw) {
+        return kLayer;
+    }
     bool repeat = (i.texture & 0x80000000u) != 0u;
     uint4 info = TextureInfo(i.texture & 0x7fffffffu);
     info = SurfaceLevel(info, i.uv, i.position, i.near, i.face, repeat, Lod);

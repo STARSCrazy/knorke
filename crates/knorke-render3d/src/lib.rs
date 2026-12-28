@@ -45,6 +45,8 @@ mod resolution;
 #[cfg_attr(not(feature = "gpu"), allow(dead_code, reason = "for the renderer"))]
 mod sea;
 mod shadow;
+#[cfg(feature = "gpu")]
+mod still;
 mod view;
 
 /// The surface of a texture (3D-3 C7), set with `Textures::set_surface`.
@@ -74,7 +76,7 @@ pub use renderer::stream::{
 };
 #[cfg(feature = "gpu")]
 pub use renderer::{
-    DEPTH_FORMAT, EffectId, Frame3d, Options3d, RENDER3D_EFFECT, RENDER3D_HAIR,
+    DEPTH_FORMAT, EffectId, Frame3d, Memory3d, Options3d, RENDER3D_EFFECT, RENDER3D_HAIR,
     RENDER3D_INVALID_TARGET, RENDER3D_NOT_PREPARED, RENDER3D_POSE, RENDER3D_PROBE_SIZE,
     RENDER3D_STALE_GRID, Renderer3d, SHADER_PACKS, SHADOW_FORMAT, Stats3d, Upscaler,
 };
@@ -83,4 +85,6 @@ pub use sea::SeaUniform;
 pub use shadow::{
     SunRows, billboard_caster, cone_rows, face_anchor, face_rows, sun_anchor, sun_rows,
 };
+#[cfg(feature = "gpu")]
+pub use still::{Still, Stills};
 pub use view::{ViewUniform, screen_sub, view_uniform};

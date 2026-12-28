@@ -180,6 +180,14 @@ impl<'d> Renderer3d<'d> {
     }
 }
 
+impl Hair<'_> {
+    pub(super) fn memory(&self, held: &mut memory::Held) {
+        self.styles.iter().for_each(|(_, s)| held.buffer(&s.docks));
+        let heads = self.heads.iter();
+        heads.for_each(|(_, h)| held.storage("hair points", &h.points));
+    }
+}
+
 impl<'d> Hair<'d> {
     /// At the start of a frame.
     pub(super) fn retain(&mut self, scene: &Scene3d) {

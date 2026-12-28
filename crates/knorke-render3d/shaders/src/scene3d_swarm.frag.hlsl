@@ -14,6 +14,9 @@ SamplerState BehindSampler : register(s0, space2);
 
 float4 main(SwarmOut i) : SV_Target0
 {
+    if (LookOn.w == kInspectOverdraw) {
+        return kLayer;
+    }
     float2 q = 2.0 * i.uv - 1.0;
     float2 ux = ddx(i.uv);
     float2 uy = ddy(i.uv);

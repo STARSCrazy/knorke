@@ -20,6 +20,12 @@ pub(super) struct Bounced<'d> {
 }
 
 impl Bounced<'_> {
+    pub(super) fn memory(&self, held: &mut memory::Held) {
+        self.maps
+            .iter()
+            .for_each(|m| held.texture("bounced light", m));
+    }
+
     pub(super) fn map(&self) -> TextureRef<'_> {
         self.maps[self.now].texture_ref()
     }

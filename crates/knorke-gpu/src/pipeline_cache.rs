@@ -51,6 +51,8 @@ use crate::{MAX_COLOR_TARGETS, PipelineRef};
 /// `SDL_CreateGPUGraphicsPipeline` failed.
 pub const PIPELINE_CREATE_FAILED: DiagnosticCode =
     DiagnosticCode::new("knorke.gpu.pipeline.create_failed");
+/// [`PipelineCache::get`] would have built more pipelines than [`PipelineCache::limit`] allows.
+pub const PIPELINE_LIMIT: DiagnosticCode = DiagnosticCode::new("knorke.gpu.pipeline.limit");
 /// A program description names a shader of the wrong stage.
 pub const PIPELINE_STAGE_MISMATCH: DiagnosticCode =
     DiagnosticCode::new("knorke.gpu.pipeline.stage_mismatch");
@@ -223,6 +225,7 @@ pub struct PipelineCache<'d> {
     gpu: Gpu<'d>,
     programs: Vec<Resolved>,
     entries: Vec<Entry<'d>>,
+    limit: usize,
 }
 
 impl<'d> PipelineCache<'d> {
@@ -260,7 +263,14 @@ impl<'d> PipelineCache<'d> {
             gpu: shaders.gpu(),
             programs,
             entries: Vec::new(),
+            limit: usize::MAX,
         })
+    }
+
+    /// From now on [`get`](Self::get) fails with [`PIPELINE_LIMIT`] rather than build a pipeline
+    /// beyond this number: for a host that builds them a few at a time.
+    pub fn limit(&mut self, pipelines: usize) {
+        self.limit = pipelines;
     }
 
     /// The pipeline of `program` for a first color target in `target` format. Programs with
@@ -277,6 +287,10 @@ impl<'d> PipelineCache<'d> {
             .find(|e| e.program == program && e.format == target)
         {
             return Ok(e.pipeline.as_ptr());
+        }
+        if self.entries.len() >= self.limit {
+            let why = format!("{} pipelines are all that may be built", self.limit);
+            return Err(Diagnostic::error(PIPELINE_LIMIT, why));
         }
         let p = self.programs.get(program).ok_or_else(|| {
             Diagnostic::error(

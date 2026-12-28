@@ -8,6 +8,7 @@ use crate::{
 use knorke_types::Diagnostic;
 use sdl3_sys::gpu::*;
 use std::ffi::CString;
+use std::rc::Rc;
 
 /// Device-only storage. Unlike an upload buffer it has no equally large staging allocation.
 #[derive(Debug)]
@@ -95,13 +96,24 @@ pub enum ComputeInput<'a> {
     Sampled(crate::TextureRef<'a>, crate::SamplerRef<'a>),
 }
 
-/// A compute shader with one output and uniform, 64 threads per group.
-#[derive(Debug)]
-pub struct Compute64<'d>(GpuHandle<'d, SDL_GPUComputePipeline>, u16, u16);
+/// A compute shader with one output and uniform, 64 threads per group. A clone is the same program.
+#[derive(Clone, Debug)]
+pub struct Compute64<'d>(Rc<GpuHandle<'d, SDL_GPUComputePipeline>>, u16, u16);
 
 impl<'d> Compute64<'d> {
-    /// Load from the same shader packs as the graphics pipeline.
+    /// Load from the same shader packs as the graphics pipeline. The library builds it on the first
+    /// call and hands out the same one from then on.
     pub fn new(shaders: &ShaderLibrary<'d>, name: &str) -> Result<Self, Diagnostic> {
+        let mut built = shaders.kernels.borrow_mut();
+        if let Some((_, kernel)) = built.iter().find(|(n, _)| n == name) {
+            return Ok(kernel.clone());
+        }
+        let kernel = Self::build(shaders, name)?;
+        built.push((name.to_owned(), kernel.clone()));
+        Ok(kernel)
+    }
+
+    fn build(shaders: &ShaderLibrary<'d>, name: &str) -> Result<Self, Diagnostic> {
         let p = shaders.packs().get(name)?;
         let r = p.reflection;
         if p.stage != Stage::Compute
@@ -138,7 +150,7 @@ impl<'d> Compute64<'d> {
                 SDL_CreateGPUComputePipeline(gpu.device().as_ptr(), &info),
             )
         }
-        .map(|h| Self(h, r.samplers, r.storage_buffers))
+        .map(|h| Self(Rc::new(h), r.samplers, r.storage_buffers))
         .ok_or_else(|| Diagnostic::error(RECORD_FAILED, sdl_error()))
     }
 

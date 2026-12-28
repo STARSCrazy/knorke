@@ -4,7 +4,10 @@
 #[path = "../geometry_scene.rs"]
 mod scene;
 use knorke_contract_tests::counting_alloc::{Counting, allocations};
-use knorke_gpu::test_support::read_texture;
+use knorke_gpu::test_support::{half_to_f32, read_texture};
+use knorke_gpu::{CommandBuffer, Gpu, Texture};
+use knorke_render::{DrawList, camera::View};
+use knorke_render3d::{Frame3d, Inspect, Memory3d, Options3d};
 use scene::*;
 use std::io::Cursor;
 
@@ -13,6 +16,33 @@ static GLOBAL: Counting = Counting;
 
 fn occupied(px: &[u8; 8]) -> bool {
     px[..6].iter().any(|&v| v != 0)
+}
+
+/// The picture of `Inspect::Geometry`.
+fn levels<'d>(
+    gpu: Gpu<'d>,
+    r: &mut Renderer3d<'d>,
+    target: &Texture<'d>,
+    scene: &Scene3d,
+    list: &DrawList,
+    view: View,
+) -> Vec<u8> {
+    let frame = Frame3d {
+        scene,
+        list,
+        view,
+        time: 0.,
+        options: Options3d {
+            inspect: Some(Inspect::Geometry),
+            ..Default::default()
+        },
+        palette: None,
+    };
+    r.prepare(&frame, target.texture_ref()).unwrap();
+    let mut cmd = CommandBuffer::acquire(gpu.device()).unwrap();
+    r.record(&mut cmd, target.texture_ref()).unwrap();
+    cmd.submit_and_wait().unwrap();
+    read_texture(gpu, target.texture_ref())
 }
 
 #[test]
@@ -67,6 +97,33 @@ fn gpu_selection_streaming_and_baseline() {
             .count();
         assert_eq!(diff, 0, "original triangles changed");
         assert_eq!(r.residency(id).unwrap().pending, 0);
+        // `Inspect::Geometry`: the finest pages are red, the coarsest is blue
+        for (pixels, full, none) in [(0., 0, 2), (1e6, 2, 0)] {
+            // what `memory` lists and what exists grow by the same
+            let unlisted = |r: &Renderer3d<'_>| {
+                // the pages' transfer buffer has none on the GPU beside it
+                let objects = |m: &Memory3d| i64::from(m.bytes > 0) + i64::from(m.staging > 0);
+                i64::from(gpu.counter().live()) - r.memory().iter().map(objects).sum::<i64>()
+            };
+            let before = unlisted(&r);
+            let shown = r
+                .insert_geometry(&mut scene, open(), GeometryBudget { pixels, ..budget })
+                .unwrap();
+            assert_eq!(unlisted(&r), before);
+            let draws = list(shown, tex);
+            r.prefetch_geometry(shown, &near).unwrap();
+            let levels = levels(gpu, &mut r, &target, &scene, &draws, near);
+            let (mut seen, mut right) = (0, 0);
+            for px in levels.as_chunks::<8>().0.iter().filter(|p| occupied(p)) {
+                let c = |i: usize| half_to_f32(u16::from_le_bytes([px[2 * i], px[2 * i + 1]]));
+                seen += 1;
+                right += usize::from(c(full) >= 0.59 && c(none) == 0.);
+            }
+            assert!(
+                seen > 30000 && right == seen,
+                "{right} of {seen} at {pixels}"
+            );
+        }
         let away = view(384, 216, -2., 0.);
         draw(gpu, &mut r, &target, &scene, &exact, away);
         assert_eq!(count(gpu, &r, id), 0);
@@ -111,9 +168,18 @@ fn gpu_selection_streaming_and_baseline() {
                     .zip(after.as_chunks::<8>().0)
                     .all(|(a, b)| occupied(a) == occupied(b))
             );
+            let shown = levels(gpu, &mut r, &target, &scene, &transition, v);
             r.set_geometry_fade(blended, false).unwrap();
             if before != after {
                 changed = true;
+                // only one of the two levels shows: whole pages, no pixels strewn over them
+                let strewn = |row: &[[u8; 8]]| {
+                    let odd = |p: &&[[u8; 8]]| p[0] == p[2] && p[1] != p[0];
+                    row.windows(3).filter(odd).count()
+                };
+                let rows = shown.as_chunks::<8>().0.chunks(384);
+                let strewn: usize = rows.map(strewn).sum();
+                assert_eq!(strewn, 0);
                 draw(gpu, &mut r, &target, &scene, &transition, v);
                 assert_eq!(before, read_texture(gpu, target.texture_ref()));
                 break;

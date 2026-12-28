@@ -703,6 +703,31 @@ impl<'d> Stream<'d> {
         kernel.dispatch(cmd, nodes, self.indirect.buffer(), bytes, count)
     }
 
+    /// How many splits lead from the root to the page of record `i`.
+    fn depth(&self, mut i: u32) -> u32 {
+        let mut n = 0;
+        while let parent = self.records[i as usize][2][2].to_bits()
+            && parent != u32::MAX
+        {
+            (i, n) = (parent, n + 1);
+        }
+        n
+    }
+
+    /// How fine a page of `batch` is by its record: 0 the root, 1 the deepest that is loaded.
+    pub(super) fn fineness(&self, batch: &Batch) -> impl Fn(u32) -> f32 {
+        let all = batch.first..batch.first + batch.count;
+        let deepest = all.map(|i| self.depth(i)).fold(1, u32::max) as f32;
+        move |i| self.depth(i) as f32 / deepest
+    }
+
+    pub(super) fn memory(&self, held: &mut memory::Held) {
+        held.storage("geometry pool", &self.pool);
+        held.storage("geometry draws", &self.indirect);
+        held.upload(&self.metadata);
+        held.upload(&self.transfer);
+    }
+
     pub(super) fn uploaded(&mut self) {
         self.metadata_dirty = false;
         if let Some(loader) = self.loader.as_mut() {
@@ -905,15 +930,13 @@ impl<'d> Renderer3d<'d> {
         if !s.active || s.pending().is_some() {
             return None;
         }
-        Some(s.records.iter().map(|record| {
+        Some(s.records.iter().enumerate().map(|(i, record)| {
             let [x, y, z, _] = record[0];
-            let mut parent = record[2][2].to_bits();
-            let mut depth = 0;
-            while parent != u32::MAX {
-                depth += 1;
-                parent = s.records[parent as usize][2][2].to_bits();
-            }
-            (Vec3::new(x, y, z), depth, record[2][0].to_bits())
+            (
+                Vec3::new(x, y, z),
+                s.depth(i as u32),
+                record[2][0].to_bits(),
+            )
         }))
     }
 

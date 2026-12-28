@@ -72,6 +72,13 @@ static const uint kInspectDepth = 1u;
 static const uint kInspectNormals = 2u;
 static const uint kInspectLight = 3u;
 static const uint kInspectLevels = 4u;
+static const uint kInspectLamps = 5u;
+static const uint kInspectSurfaces = 6u;
+static const uint kInspectGeometry = 7u;
+static const uint kInspectOverdraw = 8u;
+
+// What a transparent draw adds to a pixel under `Inspect::Overdraw`.
+static const float4 kLayer = float4(1.0 / 4.0, 1.0 / 16.0, 1.0 / 64.0, 1.0);
 
 OpaqueOut Opaque(float3 color, float3 normal, float4 position)
 {
@@ -83,6 +90,8 @@ OpaqueOut Opaque(float3 color, float3 normal, float4 position)
         // the linear value of the sRGB value
         float3 s = 0.5 * normal + 0.5;
         o.color.rgb = lerp(pow((s + 0.055) / 1.055, 2.4), s / 12.92, step(s, 0.04045));
+    } else if (LookOn.w == kInspectOverdraw) {
+        o.color.rgb = 0.0;
     }
     o.surface = float4(normal, ViewDepth(position));
 #ifdef SCENE3D_SMOOTH

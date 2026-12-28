@@ -534,6 +534,8 @@ pub struct View<'d> {
     built: Option<([u8; BOARDS.len()], u32)>,
     scratch: Vec<Vertex>,
     interests: Vec<Interest>,
+    /// The renderer has the pipelines of all pictures to come.
+    warm: bool,
     /// The probe's pictures of the yard are taken, and whether at night.
     probed: Option<bool>,
     /// The light of all [`PLACES`] too.
@@ -718,6 +720,7 @@ impl<'d> View<'d> {
             built: None,
             scratch: Vec::new(),
             interests: Vec::new(),
+            warm: false,
             probed: None,
             placed: false,
             places: true,
@@ -1673,6 +1676,23 @@ impl<'d> View<'d> {
             palette: None,
         };
         self.held = self.hold_detail.then(|| self.held.unwrap_or(view));
+        if !self.warm {
+            // A face near by and the beach come into the picture later: not with a stutter.
+            let mut soon = Options3d {
+                focus: self.focus.then_some(Focus {
+                    distance: 1.0,
+                    blur: 0.02,
+                    near: 0.0,
+                }),
+                ..options
+            };
+            self.renderer.warm(&soon, target.format(), usize::MAX)?;
+            if self.beach.is_some() {
+                beach::Beach::light(&mut soon, &mut Scene3d::new());
+                self.renderer.warm(&soon, target.format(), usize::MAX)?;
+            }
+            self.warm = true;
+        }
         self.renderer.freeze_selection(self.held);
         if yard {
             self.renderer.prefetch_geometry_lit(self.yard, &frame)?;

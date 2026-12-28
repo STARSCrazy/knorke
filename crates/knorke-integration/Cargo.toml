@@ -104,6 +104,8 @@ knorke-render3d = { workspace = true }
 knorke-scene3d = { workspace = true }
 # A readable font for the sign in the world.
 knorke-text = { workspace = true, features = ["ttf"] }
+# The reference picture beside the GPU renderer's (`gpu_scene3d_path`).
+knorke-render = { workspace = true, features = ["path-trace"] }
 
 [lints]
 workspace = true

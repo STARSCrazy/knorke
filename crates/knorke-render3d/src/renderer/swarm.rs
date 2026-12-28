@@ -3,7 +3,7 @@
 //! which they read from a copy of the depth: the depth target itself tests them meanwhile.
 use super::*;
 use core::f64::consts::PI;
-use knorke_gpu::sys::gpu::SDL_GPU_TEXTUREFORMAT_R32_FLOAT as COPY_FORMAT;
+pub(super) use knorke_gpu::sys::gpu::SDL_GPU_TEXTUREFORMAT_R32_FLOAT as COPY_FORMAT;
 use knorke_scene3d::blend::BLEND_ADD;
 use knorke_scene3d::swarm::{Births, Ribbon, SWARM_MAX, Swarm};
 
@@ -78,10 +78,16 @@ fn swarm_uniform(s: &Swarm, texture: u32, wind: Vec3, time: f64) -> SwarmUniform
 }
 
 impl<'d> Renderer3d<'d> {
+    /// The views of `Inspect` leave them out, but where layers are counted they are what counts.
+    fn shows_flights(o: &Options3d) -> bool {
+        o.inspect.is_none_or(|i| i == Inspect::Overdraw)
+    }
+
     /// Whether the frame may draw swarms or ribbons.
     pub(super) fn flies(frame: &Frame3d<'_>) -> bool {
         let scene = frame.scene;
-        frame.options.inspect.is_none() && !(scene.swarms.is_empty() && scene.ribbons.is_empty())
+        Self::shows_flights(&frame.options)
+            && !(scene.swarms.is_empty() && scene.ribbons.is_empty())
     }
 
     /// Before the draw list: `w` x `h` is the size of the picture.
@@ -128,7 +134,7 @@ impl<'d> Renderer3d<'d> {
         let Some(flights) = &mut self.flights else {
             return;
         };
-        if count == 0 || swarm.over(frame.time) || frame.options.inspect.is_some() {
+        if count == 0 || swarm.over(frame.time) || !Self::shows_flights(&frame.options) {
             return;
         }
         let k = flights.uniforms.len() as u32;
@@ -146,7 +152,7 @@ impl<'d> Renderer3d<'d> {
             return;
         };
         let n = ribbon.points.len();
-        if n < 2 || frame.options.inspect.is_some() {
+        if n < 2 || !Self::shows_flights(&frame.options) {
             return;
         }
         let first = flights.points.len() as u32;
@@ -248,6 +254,11 @@ impl<'d> Renderer3d<'d> {
 }
 
 impl Flights<'_> {
+    pub(super) fn memory(&self, held: &mut memory::Held) {
+        held.buffer(&self.buffer);
+        held.texture("depth behind swarms", &self.depth);
+    }
+
     pub(super) fn upload(&self, copy: &mut knorke_gpu::CopyPass<'_>) -> Result<(), Diagnostic> {
         if self.points.is_empty() {
             return Ok(());

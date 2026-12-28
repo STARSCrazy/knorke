@@ -107,6 +107,7 @@ fn main() -> Result<(), String> {
     save(&folder.join("picture.png"), W, H, &picture)?;
     println!("{:#?}", view.renderer().stats());
     if let Some(map) = view.renderer().map(Map::Occlusion) {
+        // twice the picture's size where that is drawn large and shrunk
         let bytes = read_texture(gpu, map);
         let grey: Vec<u8> = bytes
             .as_chunks::<2>()
@@ -114,7 +115,12 @@ fn main() -> Result<(), String> {
             .iter()
             .flat_map(|p| [255 - p[0]; 3])
             .collect();
-        save(&folder.join("occlusion.png"), W, H, &grey)?;
+        save(
+            &folder.join("occlusion.png"),
+            map.width(),
+            map.height(),
+            &grey,
+        )?;
     }
     for (which, name) in [
         (Map::SunShadow, "sun_shadow.png"),
@@ -150,10 +156,16 @@ fn main() -> Result<(), String> {
             .collect();
         save(&folder.join(name), w, h, &grey)?;
     }
-    for (i, name) in Inspect::ALL
-        .into_iter()
-        .zip(["depth", "normals", "light", "texture_levels"])
-    {
+    for (i, name) in Inspect::ALL.into_iter().zip([
+        "depth",
+        "normals",
+        "light",
+        "texture_levels",
+        "lamps",
+        "surfaces",
+        "geometry",
+        "overdraw",
+    ]) {
         view.inspect = Some(i);
         let picture = shot(gpu, &mut view, &target, &sim, 1)?;
         save(&folder.join(format!("{name}.png")), W, H, &picture)?;

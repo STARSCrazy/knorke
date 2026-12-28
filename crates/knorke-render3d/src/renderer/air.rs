@@ -61,6 +61,13 @@ impl<'d> AirMaps<'d> {
         Ok(())
     }
 
+    pub(super) fn memory(&self, held: &mut memory::Held) {
+        self.upload.iter().for_each(|b| held.upload(b));
+        for map in [&self.through, &self.again, &self.sky] {
+            held.texture("the air", map);
+        }
+    }
+
     pub(super) fn light(&self) -> &AirLight {
         &self.light
     }

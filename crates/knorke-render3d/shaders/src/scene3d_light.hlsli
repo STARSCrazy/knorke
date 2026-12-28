@@ -417,6 +417,23 @@ float ConeFactor(uint k, float3 to, float d)
 }
 
 #ifndef SCENE3D_LIGHT_ONLY
+// How many point lights have a pixel in range and in their cone (`Inspect::Lamps`).
+uint LampsAt(float4 position)
+{
+    float2 s = float2(position.x - LightProj.x, LightProj.y - position.y) / LightProj.z;
+    float3 pos = LightEye.xyz
+        + (LightForward.xyz + LightRight.xyz * s.x + LightUp.xyz * s.y) * (LightProj.w / position.z);
+    uint n = 0u;
+    for (uint k = 0u; k < Counts.x; k++) {
+        float3 to = Points[2u * k].xyz - pos;
+        float d = length(to);
+        if (Falloff(d, Points[2u * k].w) * ConeFactor(k, to, d) > 0.0) {
+            n++;
+        }
+    }
+    return n;
+}
+
 // knorke_scene3d::light::step_light: levels steps by the strongest channel, keeping the hue.
 float3 StepLight(float3 l, uint levels)
 {

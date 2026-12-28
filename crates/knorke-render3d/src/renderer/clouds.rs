@@ -25,6 +25,13 @@ pub(super) struct Cloudy<'d> {
     map: Option<Texture<'d>>,
 }
 
+impl Cloudy<'_> {
+    pub(super) fn memory(&self, held: &mut memory::Held) {
+        held.texture("cloud pattern", &self.noise);
+        held.texture("clouds", &self.map);
+    }
+}
+
 impl<'d> Renderer3d<'d> {
     /// The clouds of a frame of `w` x `h`. After its light, its look and its air.
     pub(super) fn prepare_clouds(
