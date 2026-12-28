@@ -49,6 +49,7 @@ mod mist;
 mod motion;
 #[cfg(feature = "virtual-geometry")]
 mod occlusion;
+mod picture;
 mod probe;
 mod sea;
 mod skin;
@@ -1223,6 +1224,7 @@ pub struct Renderer3d<'d> {
     meter_fresh: bool,
     /// What the next frame mirrors, while the reflections are on.
     mirror: Option<mirror::Mirror<'d>>,
+    pictures: picture::Pictures<'d>,
     /// The picture that bending glass reads, while there is any.
     behind: Option<Texture<'d>>,
     /// Whether something in the frame bends what is behind it.
@@ -1355,6 +1357,7 @@ impl<'d> Renderer3d<'d> {
             flare: [[0.0; 4]; 2],
             flare_maps: [None, None],
             mirror: None,
+            pictures: picture::Pictures::default(),
             behind: None,
             bends: false,
             probing: false,
@@ -1541,6 +1544,7 @@ impl<'d> Renderer3d<'d> {
                 .write(bytemuck::cast_slice(self.pool.texels()))?;
             self.infos.write(bytemuck::cast_slice(self.pool.infos()))?;
             self.pool_pending = true;
+            self.pictures.retain(&self.pool);
         }
         light.set_surfaces(self.pool.surfaces());
         if self.srgb.bytes == 0 {
@@ -2848,8 +2852,11 @@ impl<'d> Renderer3d<'d> {
             if self.pool_pending {
                 self.texels.upload(&mut copy)?;
                 self.infos.upload(&mut copy)?;
-                self.pool_pending = false;
             }
+            let texels = self.texels.buffer()?;
+            self.pictures
+                .copy(&mut copy, &self.pool, texels, self.pool_pending)?;
+            self.pool_pending = false;
             if self.srgb_pending {
                 self.srgb.upload(&mut copy)?;
                 self.srgb_pending = false;

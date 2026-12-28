@@ -56,3 +56,18 @@ Stand 2026-12-28.
   - Was nicht im Bild ist, kann das Glas nicht zeigen. Es nimmt dann die letzte Stelle auf dem Weg dorthin.
   - Von mehreren brechenden Netzen hintereinander zeigt nur das nächste, was dahinter ist, ohne die anderen.
   - Die Bilder der Aufnahme (`take_probe`) zeigen das Glas ohne Brechung.
+
+## Ein Bild in einer Textur
+
+Stand 2026-12-28.
+
+- **Angabe:** `Renderer3d::draw_into_texture(cmd, id, quelle)`: Ab dem nächsten `record` zeigt alles, was die Textur trägt, dieses Bild. So entstehen Bildschirme, Spiegel und Durchblicke. Die Textur behält ihre Größe aus der Szene, die Quelle ist ein lineares Bild mit `SAMPLER`-Nutzung. Es braucht vorher ein `prepare`, das die Textur kennt.
+- **Verfahren:** `scene3d_picture.comp` mittelt die Quelle auf die Größe der Textur und jeder ihrer kleineren Stufen und schreibt RGBA8 mit sRGB-Werten in einen eigenen Puffer. `record` kopiert ihn über die Texel im Pool (`CopyPass::copy_buffer`, neu in `knorke-gpu`). Der Pool selbst braucht dafür keine neue Nutzung.
+- **Neues Hochladen:** Ändert sich eine Textur der Szene, geht der ganze Pool neu hoch. Danach kopiert `record` alle Bilder noch einmal.
+- **Selbstleuchtend:** Ein Bildschirm bekommt dazu `Textures::set_glow` ohne Karte.
+- **Test** (`a_texture_shows_a_picture`, Vulkan und D3D12): Jeder Texel ist der Mittelwert der Bildpunkte, die er abdeckt. Aus der Ferne stimmt die Helligkeit auch. Alles daneben ist bitgleich. Das Bild übersteht ein neues Hochladen und endet, wenn die Textur eine andere Größe bekommt.
+- **Grenzen:**
+  - Heller als Weiß geht nicht, die Texel haben 8 Bit.
+  - Das Bild bleibt, auch wenn das Spiel die Texel der Textur in gleicher Größe ersetzt.
+  - Schatten halbdurchsichtiger Netze und der CPU-Renderer kennen nur die Texel der Szene.
+  - Mit allen Stufen passen etwa 4 Millionen Texel.

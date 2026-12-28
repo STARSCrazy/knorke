@@ -10,21 +10,21 @@ use sdl3_sys::gpu::{
     SDL_BindGPUFragmentSamplers, SDL_BindGPUFragmentStorageBuffers,
     SDL_BindGPUFragmentStorageTextures, SDL_BindGPUGraphicsPipeline, SDL_BindGPUVertexSamplers,
     SDL_BindGPUVertexStorageBuffers, SDL_BindGPUVertexStorageTextures, SDL_BlitGPUTexture,
-    SDL_CancelGPUCommandBuffer, SDL_CopyGPUTextureToTexture, SDL_DownloadFromGPUTexture,
-    SDL_DrawGPUPrimitives, SDL_EndGPUCopyPass, SDL_EndGPURenderPass,
+    SDL_CancelGPUCommandBuffer, SDL_CopyGPUBufferToBuffer, SDL_CopyGPUTextureToTexture,
+    SDL_DownloadFromGPUTexture, SDL_DrawGPUPrimitives, SDL_EndGPUCopyPass, SDL_EndGPURenderPass,
     SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, SDL_GPU_FILTER_LINEAR, SDL_GPU_LOADOP_CLEAR,
     SDL_GPU_LOADOP_DONT_CARE, SDL_GPU_LOADOP_LOAD, SDL_GPU_STOREOP_DONT_CARE,
     SDL_GPU_STOREOP_STORE, SDL_GPU_TEXTUREFORMAT_INVALID, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
     SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET, SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ,
     SDL_GPU_TEXTUREUSAGE_SAMPLER, SDL_GPUBlitInfo, SDL_GPUBlitRegion, SDL_GPUBuffer,
-    SDL_GPUBufferRegion, SDL_GPUColorTargetInfo, SDL_GPUCommandBuffer, SDL_GPUCopyPass,
-    SDL_GPUDepthStencilTargetInfo, SDL_GPUDevice, SDL_GPUGraphicsPipeline, SDL_GPURenderPass,
-    SDL_GPUTexture, SDL_GPUTextureFormat, SDL_GPUTextureLocation, SDL_GPUTextureRegion,
-    SDL_GPUTextureSamplerBinding, SDL_GPUTextureTransferInfo, SDL_GPUTextureUsageFlags,
-    SDL_GPUTransferBufferLocation, SDL_GPUViewport, SDL_PushGPUFragmentUniformData,
-    SDL_PushGPUVertexUniformData, SDL_ReleaseGPUFence, SDL_SubmitGPUCommandBuffer,
-    SDL_SubmitGPUCommandBufferAndAcquireFence, SDL_UploadToGPUBuffer, SDL_UploadToGPUTexture,
-    SDL_WaitForGPUFences,
+    SDL_GPUBufferLocation, SDL_GPUBufferRegion, SDL_GPUColorTargetInfo, SDL_GPUCommandBuffer,
+    SDL_GPUCopyPass, SDL_GPUDepthStencilTargetInfo, SDL_GPUDevice, SDL_GPUGraphicsPipeline,
+    SDL_GPURenderPass, SDL_GPUTexture, SDL_GPUTextureFormat, SDL_GPUTextureLocation,
+    SDL_GPUTextureRegion, SDL_GPUTextureSamplerBinding, SDL_GPUTextureTransferInfo,
+    SDL_GPUTextureUsageFlags, SDL_GPUTransferBufferLocation, SDL_GPUViewport,
+    SDL_PushGPUFragmentUniformData, SDL_PushGPUVertexUniformData, SDL_ReleaseGPUFence,
+    SDL_SubmitGPUCommandBuffer, SDL_SubmitGPUCommandBufferAndAcquireFence, SDL_UploadToGPUBuffer,
+    SDL_UploadToGPUTexture, SDL_WaitForGPUFences,
 };
 use sdl3_sys::pixels::SDL_FColor;
 use sdl3_sys::rect::SDL_Rect;
@@ -1192,6 +1192,38 @@ impl CopyPass<'_> {
         };
         // SAFETY: same device, live unmapped buffers and checked regions. Preserve other pages.
         unsafe { SDL_UploadToGPUBuffer(self.raw.as_ptr(), &from, &to, false) };
+        Ok(())
+    }
+
+    /// Copies `bytes` of `src` from byte `from` on into another buffer from byte `to` on, on the
+    /// GPU; the rest of `dst` stays.
+    pub fn copy_buffer(
+        &mut self,
+        src: BufferRef<'_>,
+        from: u32,
+        dst: BufferRef<'_>,
+        to: u32,
+        bytes: u32,
+    ) -> Result<(), Diagnostic> {
+        self.same_device(src.device_ptr(), "the source buffer")?;
+        self.same_device(dst.device_ptr(), "the destination buffer")?;
+        if bytes == 0
+            || bytes > src.size().saturating_sub(from)
+            || bytes > dst.size().saturating_sub(to)
+            || src.as_ptr() == dst.as_ptr()
+        {
+            return Err(out_of_range("invalid buffer copy".into()));
+        }
+        let from = SDL_GPUBufferLocation {
+            buffer: src.as_ptr(),
+            offset: from,
+        };
+        let to = SDL_GPUBufferLocation {
+            buffer: dst.as_ptr(),
+            offset: to,
+        };
+        // SAFETY: open pass, two live buffers of this device, checked regions.
+        unsafe { SDL_CopyGPUBufferToBuffer(self.raw.as_ptr(), &from, &to, bytes, false) };
         Ok(())
     }
 

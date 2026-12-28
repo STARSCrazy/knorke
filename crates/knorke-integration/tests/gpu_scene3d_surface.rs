@@ -214,24 +214,26 @@ fn look(
     options: Options3d,
     fill: impl FnOnce(&mut Scene3d, &mut DrawList),
 ) {
-    if std::env::var_os("KNORKE_LOOK").is_none()
-        || packs.format() != Some(knorke_gpu::kpak::ShaderFormat::Spirv)
-    {
+    if packs.format() != Some(knorke_gpu::kpak::ShaderFormat::Spirv) {
         return;
     }
     let size = (960, 540);
-    let (mut scene, mut list) = (Scene3d::new(), DrawList::new());
-    fill(&mut scene, &mut list);
-    let picture = shot(gpu, packs, &scene, &list, camera, options, size);
+    save_look(name, size.0, size.1, || {
+        let (mut scene, mut list) = (Scene3d::new(), DrawList::new());
+        fill(&mut scene, &mut list);
+        shot(gpu, packs, &scene, &list, camera, options, size)
+    });
+}
+
+/// Writes `target/look/<name>.png` if `KNORKE_LOOK` is set.
+fn save_look(name: &str, w: usize, h: usize, picture: impl FnOnce() -> Vec<u8>) {
+    if std::env::var_os("KNORKE_LOOK").is_none() {
+        return;
+    }
+    let picture = picture();
     let dir = knorke_gpu::test_support::workspace_root().join("target/look");
     std::fs::create_dir_all(&dir).unwrap();
-    common::save_png(
-        &dir.join(format!("{name}.png")),
-        size.0,
-        size.1,
-        &picture,
-        1,
-    );
+    common::save_png(&dir.join(format!("{name}.png")), w, h, &picture, 1);
 }
 
 /// Bricks, `n` texels a side: their colour, and their normal map with the height in alpha.
@@ -919,5 +921,187 @@ fn glass_bends_what_is_behind_it() {
             options,
             glass,
         );
+    });
+}
+
+/// A picture in a texture shows on whatever has it, each texel the mean of what it covers, also in the small levels;
+/// it outlasts an upload of the textures but not another size of its own.
+#[test]
+fn a_texture_shows_a_picture() {
+    on_each_backend(|gpu, packs| {
+        let unlit = Options3d {
+            lighting: false,
+            ..lit()
+        };
+        // a picture to show: the bricks
+        let (mut bricked, mut list) = (Scene3d::new(), DrawList::new());
+        brick_room(&mut bricked, &mut list, 0.0);
+        let mut other = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+        let source = hdr_target(gpu, W, H);
+        let into_room = Frame3d {
+            scene: &bricked,
+            list: &list,
+            view: View::new(&into_the_room(), W, H, 0.0),
+            time: 0.0,
+            options: lit(),
+            palette: None,
+        };
+        draw_hdr(gpu, &mut other, &into_room, &source);
+        let shown = read_texture(gpu, source.texture_ref());
+        // the mean of the pixels that texel x, y of a texture of w x h covers
+        let mean = |x: usize, y: usize, w: usize, h: usize| {
+            let (bw, bh) = (W / w, H / h);
+            let mut sum = [0.0; 3];
+            for k in 0..bw * bh {
+                let at = [x * bw + k % bw, y * bh + k / bw];
+                let c = linear(
+                    &shown,
+                    (at[0] as f32 + 0.5) / W as f32,
+                    (at[1] as f32 + 0.5) / H as f32,
+                );
+                sum = std::array::from_fn(|i| sum[i] + c[i].min(1.0) / (bw * bh) as f32);
+            }
+            sum
+        };
+        let near = |got: [f32; 3], want: [f32; 3], what: &str| {
+            let off = got
+                .iter()
+                .zip(want)
+                .any(|(g, w)| (g - w).abs() > 0.006 + 0.01 * w);
+            assert!(!off, "{what}: {got:?} for {want:?}");
+        };
+        let (mut scene, mut list) = (Scene3d::new(), DrawList::new());
+        let blank = |w: usize, h: usize| Texture::from_rgba(w, h, &vec![255; 4 * w * h]).unwrap();
+        // 9 wide: the pool's texels behind it are out of step with the storage's rows
+        scene.textures.add(blank(9, 1));
+        let screen = scene.textures.add(blank(40, 25));
+        let grey = scene.textures.add(texel([90, 90, 90, 255]));
+        wall(&mut scene, &mut list, Kind::Flat, screen);
+        let beside = quad([
+            [-1.0, 3.0, 0.0],
+            [0.0, 3.0, 0.0],
+            [0.0, 0.0, 0.0],
+            [-1.0, 0.0, 0.0],
+        ]);
+        let beside = scene.meshes.insert(beside);
+        list.push(DrawItem::Mesh(beside, MeshDraw::new(grey, 1.0, false)));
+        let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+        let target = hdr_target(gpu, W, H);
+        let mut picture = |scene: &Scene3d, show: Option<i32>, camera: &Camera| {
+            let frame = Frame3d {
+                scene,
+                list: &list,
+                view: View::new(camera, W, H, 0.0),
+                time: 0.0,
+                options: unlit,
+                palette: None,
+            };
+            if let Some(id) = show {
+                let device = gpu.device();
+                let mut cmd = knorke_gpu::CommandBuffer::acquire(device).unwrap();
+                r.draw_into_texture(&mut cmd, id, source.texture_ref())?;
+                cmd.submit().unwrap();
+            }
+            draw_hdr(gpu, &mut r, &frame, &target);
+            Ok::<_, knorke_types::Diagnostic>(read_texture(gpu, target.texture_ref()))
+        };
+        let camera = before_the_wall();
+        let early = picture(&scene, Some(screen), &camera).unwrap_err();
+        assert_eq!(early.code, knorke_render3d::RENDER3D_NOT_PREPARED);
+        let before = picture(&scene, None, &camera).unwrap();
+        for wrong in [-1, 3] {
+            assert!(picture(&scene, Some(wrong), &camera).is_err());
+        }
+        let after = picture(&scene, Some(screen), &camera).unwrap();
+        let view = View::new(&camera, W, H, 0.0);
+        let mut seen = 0;
+        for k in 0..W * H {
+            let (x, y) = (k % W, k / W);
+            let ray = view.ray(x, y);
+            let at = view.eye - ray * (view.eye.z / ray.z);
+            let place = [(x as f32 + 0.5) / W as f32, (y as f32 + 0.5) / H as f32];
+            let [was, is] = [&before, &after].map(|p| linear(p, place[0], place[1]));
+            let (u, v) = (at.x / 4.0 * 40.0, (1.0 - at.y / 3.0) * 25.0);
+            if !(-0.02..40.02).contains(&u) || !(-0.02..25.02).contains(&v) {
+                assert_eq!(was, is, "beside it, {x} {y}");
+            } else if [u.fract(), v.fract()]
+                .iter()
+                .all(|f| (0.1..0.9).contains(f))
+            {
+                near(is, mean(u as usize, v as usize, 40, 25), "a texel");
+                seen += 1;
+            }
+        }
+        assert!(seen > 20_000, "{seen}");
+        // from far away its small levels, all in all as bright as the picture
+        let far = Camera {
+            position: Vec3::new(2.0, 1.5, 60.0),
+            ..Camera::default()
+        };
+        let small = picture(&scene, None, &far).unwrap();
+        let mut sum = [0.0; 3];
+        for (x, y) in (0..80).map(|k| (W / 2 - 5 + k % 10, H / 2 - 4 + k / 10)) {
+            let c = linear(
+                &small,
+                (x as f32 + 0.5) / W as f32,
+                (y as f32 + 0.5) / H as f32,
+            );
+            sum = std::array::from_fn(|i| sum[i] + c[i] / 80.0);
+        }
+        let whole = mean(0, 0, 1, 1);
+        let off = sum.iter().zip(whole).any(|(g, w)| (g - w).abs() > 0.15 * w);
+        assert!(!off, "from far {sum:?} for {whole:?}");
+        // the textures go up again
+        let new = scene.textures.add(texel([1, 2, 3, 255]));
+        assert!(picture(&scene, None, &camera).unwrap() == after, "it stays");
+        assert!(scene.textures.replace(screen, blank(40, 25)));
+        assert!(
+            picture(&scene, None, &camera).unwrap() == after,
+            "and there"
+        );
+        assert!(scene.textures.replace(new, texel([5, 5, 5, 255])));
+        assert!(scene.textures.replace(screen, blank(20, 25)));
+        assert!(
+            picture(&scene, None, &camera).unwrap() == before,
+            "its own again"
+        );
+        // a screen in the room that shows the room
+        if packs.format() == Some(knorke_gpu::kpak::ShaderFormat::Spirv) {
+            let (mut scene, mut list) = (Scene3d::new(), DrawList::new());
+            brick_room(&mut scene, &mut list, 0.0);
+            let screen = scene.textures.add(blank(320, 180).smoothed());
+            let shine = Glow {
+                map: None,
+                strength: 1.0,
+            };
+            assert!(scene.textures.set_glow(screen, Some(shine)));
+            let mesh = quad([
+                [0.6, 2.5, 0.3],
+                [3.8, 2.5, 0.3],
+                [3.8, 0.7, 0.3],
+                [0.6, 0.7, 0.3],
+            ]);
+            let mesh = scene.meshes.insert(mesh);
+            list.push(DrawItem::Mesh(mesh, MeshDraw::new(screen, 0.2, false)));
+            let (w, h) = (960, 540);
+            let target = hdr_target(gpu, w, h);
+            let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+            let frame = Frame3d {
+                scene: &scene,
+                list: &list,
+                view: View::new(&into_the_room(), w, h, 0.0),
+                ..into_room
+            };
+            for _ in 0..4 {
+                draw_hdr(gpu, &mut r, &frame, &target);
+                let mut cmd = knorke_gpu::CommandBuffer::acquire(gpu.device()).unwrap();
+                r.draw_into_texture(&mut cmd, screen, target.texture_ref())
+                    .unwrap();
+                cmd.submit().unwrap();
+            }
+            save_look("surface_screen", w, h, || {
+                encode(&read_texture(gpu, target.texture_ref()))
+            });
+        }
     });
 }

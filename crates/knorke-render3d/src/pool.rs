@@ -34,6 +34,7 @@ pub struct TexelPool {
     texels: Vec<[u8; 4]>,
     infos: Vec<TexInfo>,
     surfaces: u32,
+    textures: usize,
     revision: Option<Revision>,
 }
 
@@ -51,6 +52,7 @@ impl TexelPool {
         self.texels.clear();
         self.infos.clear();
         let list = store.as_slice();
+        self.textures = list.len();
         for t in list {
             self.push(t);
         }
@@ -106,6 +108,19 @@ impl TexelPool {
         self.infos
             .push([self.texels.len() as u32, t.width as u32, height, 0]);
         self.texels.extend_from_slice(&t.texels);
+    }
+
+    /// How many textures there are.
+    pub(crate) fn textures(&self) -> usize {
+        self.textures
+    }
+
+    /// The entries of texture `id` and its levels, widest first.
+    pub(crate) fn chain(&self, id: usize) -> impl Iterator<Item = TexInfo> + '_ {
+        let next = |k: u32| self.infos.get(k as usize).copied();
+        std::iter::successors(self.infos.get(id).copied(), move |i| {
+            next(i[3]).filter(|_| i[3] != 0)
+        })
     }
 
     /// The texels of every texture and level, back to back.
