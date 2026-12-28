@@ -226,6 +226,7 @@ fn walk(data: &[Vec<u8>], instances: &[GeometryInstance], budget: GeometryBudget
         color: Srgba8::from_rgb_u32(0xffecc9),
         strength: 1.15,
         shadows: true,
+        ..Default::default()
     });
     let mut shut = false;
     let mut input = InputState::new();
@@ -751,7 +752,7 @@ fn light_checks(dir: &std::path::Path) {
                         shadows: true,
                         flicker: 0.,
                         seed: 0,
-                        cone: None,
+                        ..Default::default()
                     };
                     if let Some(key) = lamp {
                         assert!(scene.lights.set(key, light));
@@ -764,6 +765,7 @@ fn light_checks(dir: &std::path::Path) {
                         color: Srgba8::WHITE,
                         strength: 4.,
                         shadows: true,
+                        ..Default::default()
                     });
                 }
                 let mut images = Vec::new();

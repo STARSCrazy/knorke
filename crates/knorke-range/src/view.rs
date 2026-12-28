@@ -1051,7 +1051,7 @@ impl<'d> View<'d> {
             flicker: 0.0,
             seed: 0,
             shadows: false,
-            cone: None,
+            ..Default::default()
         }
     }
 
@@ -1069,6 +1069,7 @@ impl<'d> View<'d> {
             color: Srgba8::from_rgb_u32(color),
             strength,
             shadows: true,
+            ..Default::default()
         };
         (sun, (Srgba8::WHITE, ambient))
     }
@@ -1119,6 +1120,7 @@ impl<'d> View<'d> {
                 inner: 9.0,
                 outer: 24.0,
             }),
+            ..Default::default()
         }
     }
 

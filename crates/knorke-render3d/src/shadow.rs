@@ -171,6 +171,7 @@ mod tests {
             color: knorke_math::Srgba8::WHITE,
             strength: 1.0,
             shadows: true,
+            ..Default::default()
         };
         let b = sun_box(&sun, Vec3::new(4.5, 1.6, 8.5), 8.0, 512, 0.0, 2.0).unwrap();
         let (ox, oy) = stipple_origin(b.origin, b.right, b.up, b.half, 512);
@@ -185,6 +186,7 @@ mod tests {
             color: knorke_math::Srgba8::WHITE,
             strength: 1.0,
             shadows: true,
+            ..Default::default()
         };
         let b = sun_box(&sun, Vec3::new(4.5, 1.6, 8.5), 8.0, 512, 0.0, 2.0).unwrap();
         let r = sun_rows(&b);

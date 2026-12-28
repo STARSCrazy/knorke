@@ -99,6 +99,7 @@ fn beams_show_in_the_air_and_end_at_what_stands_in_them() {
                     inner: 6.0,
                     outer: 8.0,
                 }),
+                ..Default::default()
             });
             air
         };
@@ -129,6 +130,7 @@ fn beams_show_in_the_air_and_end_at_what_stands_in_them() {
             color: Srgba8::WHITE,
             strength: 1.0,
             shadows: true,
+            ..Default::default()
         });
         let sunny = shot(&roof, Some(mist));
         let (open, under) = (

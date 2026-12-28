@@ -146,7 +146,7 @@ impl Lamps {
             flicker: 0.0,
             seed: 0,
             shadows: i == 0,
-            cone: None,
+            ..Default::default()
         }
     }
 

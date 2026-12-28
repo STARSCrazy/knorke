@@ -1,4 +1,5 @@
-//! More and better light of the GPU 3D renderer (docs/3d/unreal/light.md): the sun's shadow in several boxes.
+//! More and better light of the GPU 3D renderer (docs/3d/unreal/light.md): the sun's shadow in several boxes, masks
+//! before sun and lamps.
 //!
 //! Needs a GPU device and the packs of `cargo xtask shaders`; skips without them (a failure with
 //! `KNORKE_REQUIRE_GPU=1`). `KNORKE_LOOK=1` writes pictures into `target/look`.
@@ -12,8 +13,9 @@ use knorke_math::Srgba8;
 use knorke_render::camera::View;
 use knorke_render::texture::Texture;
 use knorke_render::{Camera, DrawItem, DrawList, Mesh, MeshDraw, Scene3d, Vec3, Vertex};
-use knorke_render3d::{Frame3d, Options3d, Renderer3d};
-use knorke_scene3d::light::Sun;
+use knorke_render3d::{Frame3d, Mist, Options3d, Renderer3d};
+use knorke_scene3d::IesProfile;
+use knorke_scene3d::light::{Cone, LightMask, PointLight, Sun, SunMask};
 
 use common::render3d::{draw_hdr, encode, hdr_target};
 
@@ -32,6 +34,7 @@ struct Stage<'d> {
     scene: Scene3d,
     list: DrawList,
     white: i32,
+    time: f64,
 }
 
 impl<'d> Stage<'d> {
@@ -45,6 +48,7 @@ impl<'d> Stage<'d> {
             scene,
             list: DrawList::new(),
             white,
+            time: 0.0,
         }
     }
 
@@ -76,7 +80,7 @@ impl<'d> Stage<'d> {
             scene: &self.scene,
             list: &self.list,
             view: View::new(camera, w, h, 0.0),
-            time: 0.0,
+            time: self.time,
             options: Options3d {
                 lighting: true,
                 ..options
@@ -121,6 +125,7 @@ fn sun(dir: Vec3) -> Sun {
         color: Srgba8::WHITE,
         strength: 0.8,
         shadows: true,
+        ..Default::default()
     }
 }
 
@@ -257,6 +262,258 @@ fn a_box_fades_into_the_next_and_its_edges_stand_still() {
         assert!(
             within > 20 && beside == 0,
             "{within} within, {beside} beside"
+        );
+    });
+}
+
+/// A picture before the sun and before lamps: each pixel gets the unmasked light times what the mask lets through
+/// at the place it shows.
+#[test]
+fn masks_shape_the_light_of_sun_and_lamps() {
+    on_each_backend(|gpu, packs| {
+        let mut stage = Stage::new(gpu, &packs);
+        stage.scene.lights.ambient = (Srgba8::WHITE, 0.0);
+        let (wide, deep) = (v(16.0, 0.0, 0.0), v(0.0, 0.0, 16.0));
+        // a flat floor, a wall 4 ahead
+        stage.quad([v(-8.0, 0.0, -8.0), wide, deep], false);
+        stage.quad([v(-8.0, 0.0, -4.0), wide, v(0.0, 8.0, 0.0)], false);
+        // red, green / blue, grey: which side is which
+        let slide = [
+            [255, 0, 0, 255],
+            [0, 255, 0, 255],
+            [0, 0, 255, 255],
+            [128, 128, 128, 255],
+        ];
+        let slide = Texture::from_rgba(2, 2, &slide.concat()).unwrap();
+        // the four texels mixed as the shader mixes them
+        let mixed = |t: &Texture, u: f32, v: f32| -> [f32; 3] {
+            let (x, y) = (u * t.width as f32 - 0.5, v * t.height as f32 - 0.5);
+            let at =
+                |x: f32, y: f32| t.sample((x + 0.5) / t.width as f32, (y + 0.5) / t.height as f32);
+            let (x0, y0) = (x.floor(), y.floor());
+            let c = std::array::from_fn::<f32, 3, _>(|c| {
+                let row = |y| {
+                    f32::from(at(x0, y)[c]) * (1.0 - x + x0)
+                        + f32::from(at(x0 + 1.0, y)[c]) * (x - x0)
+                };
+                row(y0) * (1.0 - y + y0) + row(y0 + 1.0) * (y - y0)
+            });
+            c.map(|c| {
+                if c / 255.0 <= 0.04045 {
+                    c / 255.0 / 12.92
+                } else {
+                    ((c / 255.0 + 0.055) / 1.055).powf(2.4)
+                }
+            })
+        };
+        let camera = Camera {
+            position: v(0.0, 2.0, 5.0),
+            ..Camera::default()
+        };
+        let view = View::new(&camera, W, H, 0.0);
+        // the place a pixel shows
+        let place = |k: usize| {
+            let ray = view.ray(k % W, k / W);
+            let (wall, floor) = ((-4.0 - view.eye.z) / ray.z, -view.eye.y / ray.y);
+            view.eye + ray * if floor > 0.0 { wall.min(floor) } else { wall }
+        };
+        let o = Options3d::default();
+        let check = |stage: &mut Stage,
+                     what: &str,
+                     mask: &dyn Fn(Vec3) -> [f32; 3],
+                     on: &mut dyn FnMut(&mut Stage, bool)| {
+            on(stage, false);
+            let bare = stage.shot(&camera, o);
+            on(stage, true);
+            let got = stage.shot(&camera, o);
+            let (mut worst, mut lit, mut masked) = ((0.0f32, Vec3::default()), 0, 0);
+            for k in 0..W * H {
+                let at = place(k);
+                let share = mask(at);
+                for (c, share) in share.into_iter().enumerate() {
+                    let full = value(&bare, k, c);
+                    // brighter than white is cut off before the mask could count
+                    if full <= 0.02 || full >= 1.0 {
+                        continue;
+                    }
+                    lit += 1;
+                    masked += usize::from(share < 0.5);
+                    let off = (value(&got, k, c) - full * share).abs();
+                    if off > worst.0 {
+                        worst = (off, at);
+                    }
+                }
+            }
+            // corners lie on 1/16 pixels, which moves the floor by up to 0.005 where the mask is steep
+            println!("{what}: {worst:?} at most, {masked} of {lit} masked");
+            assert!(
+                worst.0 < 0.01 && masked * 10 > lit && masked < lit,
+                "{what}: {worst:?}"
+            );
+            stage.look(&format!("mask_{what}"), &camera, o);
+        };
+
+        // a flashlight towards the wall: red top left as seen from it
+        let slide_id = stage.scene.textures.add(slide.clone());
+        let lamp = PointLight {
+            pos: v(0.3, 2.2, 3.0),
+            strength: 0.9,
+            radius: 20.0,
+            cone: Some(Cone {
+                dir: v(0.0, 0.0, -1.0),
+                inner: 24.0,
+                outer: 25.0,
+            }),
+            ..PointLight::default()
+        };
+        let id = stage.scene.lights.create(lamp);
+        let tan = 25f32.to_radians().tan();
+        let through = |p: Vec3| {
+            let d = p - lamp.pos;
+            let (x, y) = (d.x / -d.z / tan, d.y / -d.z / tan);
+            if x.abs().max(y.abs()) > 1.0 {
+                return [1.0; 3]; // outside of the cone
+            }
+            let clamp = |v: f32| v.clamp(0.25, 0.75); // no texel beyond the edge
+            mixed(&slide, clamp(0.5 + 0.5 * x), clamp(0.5 - 0.5 * y))
+        };
+        check(&mut stage, "slide", &through, &mut |stage, on| {
+            let mask = on.then_some(LightMask::Slide(slide_id));
+            assert!(stage.scene.lights.set(id, PointLight { mask, ..lamp }));
+        });
+
+        // a lamp that throws its light to the east and south, a little of it down
+        let file = "IESNA91\nTILT=NONE\n1 1000 1 4 5 1 2 0 0 0 1 1 20\n0 30 60 180\n0 90 180 270 360\n\
+                    10 100 60 0 10 90 90 0 10 20 5 0 10 5 20 0 10 100 60 0";
+        let profile = IesProfile::parse(file).unwrap();
+        let profile_id = stage.scene.textures.add(profile.texture());
+        let hung = PointLight {
+            pos: v(0.0, 2.5, -1.0),
+            cone: None,
+            ..lamp
+        };
+        let sent = |p: Vec3| {
+            let d = p - hung.pos;
+            let around = d.z.atan2(d.x).to_degrees().rem_euclid(360.0);
+            [profile.share((-d.y / d.dot(d).sqrt()).acos().to_degrees(), around); 3]
+        };
+        check(&mut stage, "profile", &sent, &mut |stage, on| {
+            let mask = on.then_some(LightMask::Profile(profile_id));
+            assert!(stage.scene.lights.set(id, PointLight { mask, ..hung }));
+        });
+        assert!(stage.scene.lights.destroy(id));
+
+        // clouds that drift under a slanting sun; the wall sees them drawn out
+        let cloud: Vec<u8> = (0..64)
+            .flat_map(|k| [if k % 8 < 4 && k / 8 < 6 { 60 } else { 255 }; 4])
+            .collect();
+        let cloud = Texture::from_rgba(8, 8, &cloud).unwrap();
+        let cloud_id = stage.scene.textures.add(cloud.clone());
+        let clear = Sun {
+            dir: v(0.5, -1.0, -0.7),
+            strength: 0.8,
+            ..Sun::default()
+        };
+        let time = 3.0;
+        stage.time = time;
+        let shade = |p: Vec3| {
+            let at = [
+                p.x + 0.5 * p.y - 0.4 * time as f32,
+                p.z - 0.7 * p.y + 0.1 * time as f32,
+            ];
+            let [u, v] = at.map(|a| (a / 5.0).rem_euclid(1.0));
+            mixed(&cloud, u, v)
+        };
+        check(&mut stage, "clouds", &shade, &mut |stage, on| {
+            let mask = SunMask {
+                texture: cloud_id,
+                size: 5.0,
+                drift: [0.4, -0.1],
+            };
+            stage.scene.lights.sun = Some(Sun {
+                mask: on.then_some(mask),
+                ..clear
+            });
+        });
+
+        // nothing to show: as without
+        let plain = stage.shot(&camera, o);
+        let with = |stage: &mut Stage, texture, size| {
+            let drift = [0.0; 2];
+            stage.scene.lights.sun = Some(Sun {
+                mask: Some(SunMask {
+                    texture,
+                    size,
+                    drift,
+                }),
+                ..clear
+            });
+            stage.shot(&camera, o)
+        };
+        assert!(with(&mut stage, 99, 1.0) != plain, "that was with clouds");
+        let bare = with(&mut stage, 99, 1.0);
+        assert!(with(&mut stage, cloud_id, 0.0) == bare, "no size");
+        stage.scene.lights.sun = Some(clear);
+        assert!(stage.shot(&camera, o) == bare, "no texture");
+    });
+}
+
+/// The mask shows in the air too.
+#[test]
+fn mist_shows_the_bars_of_a_mask() {
+    on_each_backend(|gpu, packs| {
+        let mut stage = Stage::new(gpu, &packs);
+        stage.scene.lights.ambient = (Srgba8::WHITE, 0.0);
+        // bars across the beam, every second one dark
+        let bars: Vec<u8> = (0..16)
+            .flat_map(|k| {
+                if k / 4 % 2 == 0 {
+                    [0, 0, 0, 255]
+                } else {
+                    [255; 4]
+                }
+            })
+            .collect();
+        let bars = stage
+            .scene
+            .textures
+            .add(Texture::from_rgba(4, 4, &bars).unwrap());
+        stage.scene.lights.create(PointLight {
+            pos: v(-3.0, 0.0, -4.0),
+            strength: 2.0,
+            radius: 14.0,
+            cone: Some(Cone {
+                dir: v(1.0, 0.0, 0.0),
+                inner: 18.0,
+                outer: 20.0,
+            }),
+            mask: Some(LightMask::Slide(bars)),
+            ..PointLight::default()
+        });
+        let o = Options3d {
+            mist: Some(Mist {
+                density: 0.1,
+                reach: 10.0,
+                ..Mist::default()
+            }),
+            ..Options3d::default()
+        };
+        let camera = Camera::default();
+        let picture = stage.shot(&camera, o);
+        stage.look("mask_mist", &camera, o);
+        // down through the beam 4 before the lamp, where the picture is 4 * 0.364 half high
+        let view = View::new(&camera, W, H, 0.0);
+        let x = W / 2 + (view.focal / 4.0) as usize;
+        let at = |part: f32| {
+            let y = view.cy - part * 4.0 * 20f32.to_radians().tan() / 4.0 * view.focal;
+            value(&picture, y as usize * W + x, 0)
+        };
+        // from top to bottom dark, bright, dark, bright
+        let rows = [0.75, 0.25, -0.25, -0.75].map(at);
+        println!("{rows:?}");
+        assert!(
+            rows[0] * 2.0 < rows[1] && rows[2] * 2.0 < rows[1] && rows[2] * 2.0 < rows[3],
+            "{rows:?}"
         );
     });
 }

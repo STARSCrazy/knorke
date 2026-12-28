@@ -712,6 +712,7 @@ fn add_lights(scene: &mut Scene3d) {
         color: Srgba8::rgb(0xff, 0xf0, 0xd0),
         strength: 0.8,
         shadows: false,
+        ..Default::default()
     });
     let torch = |pos: [f32; 3], color, strength, radius, flicker, seed| PointLight {
         pos: Vec3::new(pos[0], pos[1], pos[2]),
@@ -721,7 +722,7 @@ fn add_lights(scene: &mut Scene3d) {
         flicker,
         seed,
         shadows: false,
-        cone: None,
+        ..Default::default()
     };
     let gone = l.create(torch([0.0; 3], Srgba8::WHITE, 1.0, 1.0, 0.0, 0));
     assert!(l.destroy(gone));

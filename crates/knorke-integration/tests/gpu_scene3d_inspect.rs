@@ -36,6 +36,7 @@ fn yard(shade: u8) -> (Scene3d, DrawList) {
         color: Srgba8::WHITE,
         strength: 0.6,
         shadows: true,
+        ..Default::default()
     });
     let mut list = DrawList::new();
     let mut quad = |origin: Vec3, du: Vec3, dv: Vec3, shade: u8, blend: bool| {

@@ -472,6 +472,7 @@ impl Beach {
             color: Srgba8::from_rgb_u32(0xff_f0_d6),
             strength: 1.2,
             shadows: true,
+            ..Default::default()
         });
         scene.lights.ambient = (Srgba8::WHITE, 0.4);
     }

@@ -8,6 +8,9 @@
 #define SCENE3D_SUN_SHADOW
 #define SCENE3D_SUN_MAP t1
 #define SCENE3D_CUBE_MAP t2
+#define SCENE3D_INFOS t3
+#define SCENE3D_POOL t4
+#define SCENE3D_SRGB t5
 #include "scene3d.hlsli"
 #include "scene3d_texel.hlsli"
 #define SCENE3D_LOOK b2
@@ -67,7 +70,7 @@ float4 main(float4 position : SV_Position) : SV_Target0
     float3 back = -ray / along;
     // light from everywhere: the mean of above and around
     float3 around = Glow.x * (EnvZenith.w != 0.0 ? 0.5 * (EnvZenith.rgb + EnvHorizon.rgb) : Ambient.rgb);
-    float3 sun = SunColor.rgb * (0.25 * Onward(SunDir.xyz, back));
+    float sun = 0.25 * Onward(SunDir.xyz, back);
     float first = (float(kBayer4[texel.y & 3][texel.x & 3]) + 0.5) / 16.0;
     float left = 1.0;
     float3 seen = 0.0;
@@ -84,17 +87,16 @@ float4 main(float4 position : SV_Position) : SV_Target0
         from = to;
         float3 light = around;
         if (SunDir.w != 0.0) {
-            light += sun * (Shadow.x != 0.0 ? SunTap(0u, pos, pos, 0.0, 0.0) : 1.0);
+            light += SunLight(pos) * sun * (Shadow.x != 0.0 ? SunTap(0u, pos, pos, 0.0, 0.0) : 1.0);
         }
         for (uint k = 0u; k < Counts.x; k++) {
-            float4 p = Points[2u * k];
-            float4 c = Points[2u * k + 1u];
-            float3 way = p.xyz - pos;
+            Lamp lamp = LampAt(k);
+            float3 way = lamp.at.xyz - pos;
             float d = length(way);
-            float share = Falloff(d, p.w) * ConeFactor(k, way, d);
+            float share = Falloff(d, lamp.at.w) * ConeFactor(lamp, way, d);
             if (share > 0.0) {
-                share *= c.w != 0.0 ? CubeTap(pos, pos, p.xyz, 0.0, 0.0, k) : 1.0;
-                light += c.rgb * (0.25 * Glow.y * share * Onward(-way / d, back));
+                share *= lamp.color.w != 0.0 ? CubeTap(pos, pos, lamp.at.xyz, 0.0, 0.0, k) : 1.0;
+                light += lamp.color.rgb * MaskShare(lamp, way) * (0.25 * Glow.y * share * Onward(-way / d, back));
             }
         }
         seen += light * (left * (1.0 - passed));

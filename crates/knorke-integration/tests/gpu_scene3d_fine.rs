@@ -104,6 +104,7 @@ fn a_near_box_sharpens_the_suns_shadow() {
             color: Srgba8::WHITE,
             strength: 0.8,
             shadows: true,
+            ..Default::default()
         });
         let white = scene
             .textures
@@ -196,6 +197,7 @@ fn skin_and_hair_take_the_light_their_own_way() {
                 color: Srgba8::WHITE,
                 strength: 0.8,
                 shadows: false,
+                ..Default::default()
             });
             let grey = Texture::from_rgba(1, 1, &[120, 120, 120, 255]).unwrap();
             let texture = scene.textures.add(grey);
@@ -286,6 +288,7 @@ fn a_round_mesh_has_no_steps_in_its_shadow() {
             color: Srgba8::WHITE,
             strength: 0.6,
             shadows: true,
+            ..Default::default()
         });
         let white = Texture::from_rgba(1, 1, &[200, 200, 200, 255]).unwrap();
         let white = scene.textures.add(white.smoothed());
@@ -349,6 +352,7 @@ fn wall(scene: &mut Scene3d, texture: Texture, finish: Finish, sun: Vec3) -> (Me
         color: Srgba8::WHITE,
         strength: 0.6,
         shadows: false,
+        ..Default::default()
     });
     let texture = scene.textures.add(texture);
     let surface = Surface {

@@ -52,7 +52,7 @@ fn scene() -> (Scene3d, DrawList, Camera, i32) {
         flicker: 0.0,
         seed: 0,
         shadows: false,
-        cone: None,
+        ..Default::default()
     });
     let mut list = DrawList::new();
     list.push(DrawItem::Mesh(floor, MeshDraw::new(tex, 1.0, false)));
@@ -298,7 +298,7 @@ fn a_normal_map_leans_the_surface() {
                 flicker: 0.0,
                 seed: 0,
                 shadows: false,
-                cone: None,
+                ..Default::default()
             });
             let mut list = DrawList::new();
             list.push(DrawItem::Mesh(wall, MeshDraw::new(gray, 1.0, false)));
@@ -364,7 +364,7 @@ fn bands_send_light_back_or_shine() {
                     flicker: 0.0,
                     seed: 0,
                     shadows: false,
-                    cone: None,
+                    ..Default::default()
                 });
             }
             let corner = |x: f32, y: f32| Vertex {

@@ -786,6 +786,7 @@ pub unsafe extern "C" fn pr_set_sun(p: *mut PR_Renderer, sun: *const PR_Sun) {
             color: Srgba8::from_rgb_u32(s.color),
             strength: s.strength,
             shadows: s.shadows != 0,
+            ..Default::default()
         }));
     }
 }
@@ -1137,7 +1138,7 @@ fn light_from_c(l: &PR_Light) -> PointLight {
         flicker: l.flicker,
         seed: l.seed,
         shadows: l.shadows != 0,
-        cone: None,
+        ..Default::default()
     }
 }
 

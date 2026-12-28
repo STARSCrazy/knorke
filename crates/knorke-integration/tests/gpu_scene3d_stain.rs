@@ -161,6 +161,7 @@ fn a_stain_runs_over_an_edge() {
             color: Srgba8::WHITE,
             strength: 0.5,
             shadows: false,
+            ..Default::default()
         });
         let print = Stain {
             at: v(0.0, 0.0, -4.0),

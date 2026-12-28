@@ -581,6 +581,7 @@ pub(crate) fn sun(dir: [f32; 3], color: Srgba8) -> light::Sun {
         color,
         strength: 1.0,
         shadows: true,
+        ..Default::default()
     }
 }
 

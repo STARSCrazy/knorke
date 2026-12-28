@@ -59,6 +59,8 @@ impl<'d> Renderer3d<'d> {
         let walk = StageBindings {
             samplers: &read[..1],
             storage_textures: shadows,
+            // the masks of the lights
+            storage_buffers: &[self.infos.buffer()?, self.texels.buffer()?],
             uniforms: &uniforms,
             ..Default::default()
         };

@@ -1467,6 +1467,7 @@ impl<'d> Renderer3d<'d> {
             self.pool_pending = true;
         }
         light.set_surfaces(self.pool.surfaces());
+        light.set_masks(&scene.lights, &scene.textures, frame.time);
         if self.srgb.bytes == 0 {
             let table: [f32; 256] =
                 std::array::from_fn(|c| Srgba8::new(c as u8, 0, 0, 255).to_linear().r);

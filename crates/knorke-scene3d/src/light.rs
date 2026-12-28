@@ -28,6 +28,57 @@ pub struct Sun {
     pub strength: f32,
     /// Cast shadows (sun shadow map).
     pub shadows: bool,
+    /// What lies before it, such as clouds; `None` = clear. Only the GPU renderer knows it, for surfaces and mist.
+    pub mask: Option<SunMask>,
+}
+
+impl Default for Sun {
+    /// White, straight down, without shadows.
+    fn default() -> Self {
+        Self {
+            dir: Vec3::new(0.0, -1.0, 0.0),
+            color: Srgba8::WHITE,
+            strength: 1.0,
+            shadows: false,
+            mask: None,
+        }
+    }
+}
+
+/// A picture the sun shines through, over and over: the shadows of clouds, of leaves far above. Its colours, alpha
+/// ignored, are what gets through; between its texels the light changes smoothly. It lies level at the height 0 and is
+/// moved along the sun's rays from there, so on a wall and under a slanting sun it is drawn out as real shadows are.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SunMask {
+    /// Texture id; an unknown one masks nothing.
+    pub texture: i32,
+    /// Side of one copy in world units, its u along x and its v along z; not above 0 = no mask.
+    pub size: f32,
+    /// How far it moves along x and z in a second.
+    pub drift: [f32; 2],
+}
+
+impl SunMask {
+    /// Where a place `p` lies on it at `time` under light along the unit vector `dir`: u and v, each as
+    /// `p.dot(xyz) + w`.
+    pub fn rows(&self, dir: Vec3, time: f64) -> [[f32; 4]; 2] {
+        // a sun at the horizon would draw it out without end
+        let down = knorke_math::det::max(-dir.y, 0.1);
+        let per = 1.0 / self.size;
+        // whole copies change nothing, and small numbers stay exact
+        let moved = |drift: f32| {
+            let copies = f64::from(drift) * time / f64::from(self.size);
+            if copies.is_finite() {
+                (copies.floor() - copies) as f32
+            } else {
+                0.0
+            }
+        };
+        [
+            [per, per * dir.x / down, 0.0, moved(self.drift[0])],
+            [0.0, per * dir.z / down, per, moved(self.drift[1])],
+        ]
+    }
 }
 
 /// A point light (torch, lantern) with quadratic falloff to zero at `radius`.
@@ -50,6 +101,38 @@ pub struct PointLight {
     /// Lights only inside this cone (flashlight, spotlight); `None` = all around. Only the GPU
     /// renderer knows it: the CPU light is frozen (ADR 0014) and shines all around.
     pub cone: Option<Cone>,
+    /// What is held before it; `None` = nothing. Only the GPU renderer knows it, for surfaces and mist.
+    pub mask: Option<LightMask>,
+}
+
+impl Default for PointLight {
+    /// White and steady, without shadows, and no light before it gets a `radius`.
+    fn default() -> Self {
+        Self {
+            pos: Vec3::default(),
+            color: Srgba8::WHITE,
+            strength: 1.0,
+            radius: 0.0,
+            flicker: 0.0,
+            seed: 0,
+            shadows: false,
+            cone: None,
+            mask: None,
+        }
+    }
+}
+
+/// What shapes the light of a [`PointLight`]: a texture id each, whose colours, alpha ignored, are what gets through.
+/// Between the texels the light changes smoothly; an unknown texture masks nothing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum LightMask {
+    /// A slide in the beam of a lamp with a [`Cone`]: window bars, the lens of a flashlight. The cone touches the four
+    /// sides of the picture; seen from the lamp it stands upright, straight up or down with its top to the south.
+    /// Without a cone no mask.
+    Slide(i32),
+    /// The light of a real lamp by direction, from [`IesProfile::texture`](crate::ies::IesProfile::texture). It turns
+    /// with the lamp's [`Cone`]; without one the lamp hangs, and its horizontal angle 0 looks east, 90 south.
+    Profile(i32),
 }
 
 /// The cone a [`PointLight`] is narrowed to. Angles are measured from the middle to the edge,
@@ -84,6 +167,10 @@ pub struct ConeShape {
     pub offset: f32,
 }
 
+/// How much wider than the light a cone's shadow map is, as a factor and an addition to its tangent: room for soft
+/// edges and the offset along the normal.
+const MAP_ROOM: (f32, f32) = (1.05, 0.02);
+
 impl Cone {
     /// The cone with its angles brought into range.
     pub fn shape(&self) -> ConeShape {
@@ -95,8 +182,7 @@ impl Cone {
         let (_, full) = knorke_math::det::sin_cos(inner.to_radians());
         let axis = self.dir.normalized();
         let (right, up) = light_basis(axis);
-        // a little wider than the light, for soft edges and the offset along the normal
-        let tan = sin / cos * 1.05 + 0.02;
+        let tan = sin / cos * MAP_ROOM.0 + MAP_ROOM.1;
         let scale = 1.0 / knorke_math::det::max(full - cos, 1e-4);
         ConeShape {
             axis,
@@ -109,6 +195,25 @@ impl Cone {
 }
 
 impl ConeShape {
+    /// The axes of a lamp without a cone that hangs down: `scale` 0, for it has no edge.
+    pub fn hanging() -> Self {
+        let axis = Vec3::new(0.0, -1.0, 0.0);
+        let (right, up) = light_basis(axis);
+        Self {
+            axis,
+            right,
+            up,
+            scale: 0.0,
+            offset: 0.0,
+        }
+    }
+
+    /// How much wider the shadow map is than the light and so than a [`LightMask::Slide`].
+    pub fn slide_scale(&self) -> f32 {
+        let tan = self.map_tan();
+        MAP_ROOM.0 * tan / (tan - MAP_ROOM.1)
+    }
+
     /// Share of the light, 0..1, that reaches a point; `to` leads from it to the light, `d` is
     /// its length. At the light itself all of it.
     pub fn factor(&self, to: Vec3, d: f32) -> f32 {
@@ -565,7 +670,7 @@ mod tests {
             flicker: 0.0,
             seed: 0,
             shadows: false,
-            cone: None,
+            ..Default::default()
         };
         // Lights 0..20 at x = 1..=20 all reach the box around the origin; light 20 at x = -50 does
         // not. The 16 nearest are 0..16, given back in id order whatever order they come in.
@@ -593,7 +698,7 @@ mod tests {
             flicker,
             seed: 1,
             shadows: false,
-            cone: None,
+            ..Default::default()
         };
         let mut ls = Lights::new();
         let a = ls.create(torch(1.0, 0.0));

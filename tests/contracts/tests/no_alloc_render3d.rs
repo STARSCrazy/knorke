@@ -96,6 +96,7 @@ fn steady_state_render3d_allocates_nothing() {
             color: Srgba8::WHITE,
             strength: 0.7,
             shadows: true,
+            ..Default::default()
         });
         for k in 0..3 {
             scene.lights.create(PointLight {
@@ -106,7 +107,7 @@ fn steady_state_render3d_allocates_nothing() {
                 flicker: 0.5,
                 seed: k,
                 shadows: k == 0,
-                cone: None,
+                ..Default::default()
             });
         }
         // a lamp with a cone that turns: its one map is drawn anew every frame
@@ -123,6 +124,7 @@ fn steady_state_render3d_allocates_nothing() {
                 inner: 15.0,
                 outer: 30.0,
             }),
+            ..Default::default()
         });
         let v = |x, y, z| Vertex {
             x,
