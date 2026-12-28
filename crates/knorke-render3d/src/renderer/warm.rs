@@ -134,6 +134,9 @@ impl<'d> Renderer3d<'d> {
                 palette: palette.as_ref(),
             };
             self.prepare(&frame, target.texture_ref())?;
+            if options.levels() > 0 {
+                self.prepare_kept()?;
+            }
             self.prepare_rare()
         };
         prepare(*options, format)?;

@@ -22,7 +22,17 @@ Auftrag Manuel, 2026-12-28: ein freies Projekt von Epic in Knorke zeigen und dan
 | Rauheit, Metall und Falten nur als eine Zahl je Textur | Gold und Marmor sahen gleich aus | erledigt: [surface](surface.md#rauheit-metall-und-falten-aus-einem-bild) |
 | Licht endete bei Weiß | Sonne erhellte den Raum kaum | erledigt: [light](light.md#licht-über-weiß) |
 | Lampen nahmen zu sanft ab | ganze Räume gelb | erledigt: [light](light.md#lampen-deren-licht-wie-echtes-abnimmt) |
-| Licht von Ort zu Ort sickert durch Wände, wirft nur einmal zurück | Tageslicht im geschlossenen Gang, dunkle Halle | in Arbeit: Strahlen durch die Szene |
-| Sonnenschatten fern grob, überall gleich weich | gezackte Ränder | in Arbeit |
-| Glättung über die Zeit, Hochskalieren | Flimmern in Bewegung | in Arbeit |
-| Scharfe Texturen im flachen Blick, Kompression, Nachladen | Boden verwaschen, viel Grafikspeicher | in Arbeit |
+| Licht von Ort zu Ort sickert durch Wände, wirft nur einmal zurück | Tageslicht im geschlossenen Gang, dunkle Halle | offen: [Strahlen durch die Szene](#offen) |
+| Sonnenschatten fern grob, überall gleich weich | gezackte Ränder | erledigt: [shadows](shadows.md) |
+| Glättung über die Zeit, Hochskalieren | Flimmern in Bewegung | erledigt: [temporal](temporal.md) |
+| Scharfe Texturen im flachen Blick, Kompression, Nachladen | Boden verwaschen, viel Grafikspeicher | erledigt: [textures](textures.md) |
+
+## Offen
+
+- **Licht und Spiegelbilder aus Strahlen.** Versucht am 2026-12-28 mit Strahlen, die ein Shader durch einen Baum aus Dreiecken verfolgt, dazu Sonden im Raum und Strahlen je Pixel für Spiegel. Auf Wunsch von Manuel nicht übernommen, weil es zu weit von fertig war. Der letzte Stand war Commit `901b28e0`.
+  - *Was ging:* Fehler gegen den Path Tracer im geschlossenen Raum 2,6 % statt 53 %, im Hof 1,1 % statt 5,6 %. Im Tempel war das Tageslicht im geschlossenen Gang weg.
+  - *Was nicht ging:* ein Gang mit Knick lag 29 % daneben (Ziel 15 %), die Halle blieb zu dunkel, die Statue in Bild 1 wurde zu hell. Es kostete im Tempel grob 31 bis 109 ms je Bild statt 24 bis 40 (RX 6700 XT, 1200×643, Rechner nebenher belegt).
+  - *Beim nächsten Versuch zuerst:* die Kosten der Spiegelstrahlen je Pixel messen. Sie sind vermutlich der größte Posten.
+- **Schattenkarten der Lampen behalten,** solange sich nichts bewegt, wie es `shadow_levels` für die Sonne tut. Ein Entwurf (Commit `72f156ff`) war geschrieben, aber nie getestet, und ist nicht übernommen.
+- **Schärfe in Bewegung** bei `temporal`: Das Bild ist im Gehen weicher als im Stehen. Stärker nachzuschärfen (`SHARPEN_BY` in `temporal.rs`) ist nicht versucht.
+- **`as_photo` auf mehreren Threads** im Beispiel `sun_temple`: Der Aufbau der Szene dauert mit einem Kern über eine Minute.

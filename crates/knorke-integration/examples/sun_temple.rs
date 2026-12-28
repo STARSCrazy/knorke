@@ -24,12 +24,12 @@ use knorke_math::{LinearRgba, Srgba8, Vec3, linear_to_srgb};
 use knorke_post::color::tonemap_aces;
 use knorke_render::path::{PathOptions, PathTracer};
 use knorke_render3d::{
-    AmbientOcclusion, Bounce, Frame3d, Glow, Options3d, Places, Probe, Renderer3d, Sky, SkyPicture,
-    Still, Stills, Surface,
+    AmbientOcclusion, Bounce, Frame3d, Glow, Options3d, Photos, Places, Probe, Renderer3d, Sky,
+    SkyPicture, Still, Stills, Surface,
 };
 use knorke_scene3d::light::{PointLight, Sun};
 use knorke_scene3d::mesh::{Mesh, MeshDraw};
-use knorke_scene3d::{Camera, DrawItem, DrawList, Scene3d, Texture, Vertex, View, read_hdr};
+use knorke_scene3d::{Camera, DrawItem, DrawList, Photo, Scene3d, Texture, Vertex, View, read_hdr};
 use knorke_types::Seed;
 
 /// The size of the published pictures.
@@ -70,10 +70,10 @@ fn said(d: knorke_types::Diagnostic) -> Failed {
     d.message.into()
 }
 
-fn picture(image: &knorke_assets::Image) -> Texture {
+fn picture(image: &knorke_assets::Image, kind: Photo) -> Texture {
     Texture::from_rgba(image.width as usize, image.height as usize, &image.rgba)
         .expect("a decoded picture")
-        .smoothed()
+        .as_photo(kind)
 }
 
 fn add(scene: &mut Scene3d, list: &mut DrawList, part: &MeshPart) {
@@ -98,7 +98,7 @@ fn add(scene: &mut Scene3d, list: &mut DrawList, part: &MeshPart) {
             })
             .collect(),
     );
-    let texture = scene.textures.add(picture(image));
+    let texture = scene.textures.add(picture(image, Photo::Color));
     scene.textures.set_surface(
         texture,
         Some(Surface {
@@ -108,18 +108,18 @@ fn add(scene: &mut Scene3d, list: &mut DrawList, part: &MeshPart) {
         }),
     );
     if let Some(map) = &part.maps.reflection {
-        let map = scene.textures.add(picture(map));
+        let map = scene.textures.add(picture(map, Photo::Data));
         scene.textures.set_surface_map(texture, Some(map));
     }
     if let Some(glow) = &part.maps.glow {
         let glow = Glow {
-            map: Some(scene.textures.add(picture(glow))),
+            map: Some(scene.textures.add(picture(glow, Photo::Color))),
             strength: EMBERS * part.maps.glow_strength,
         };
         scene.textures.set_glow(texture, Some(glow));
     }
     if let Some(relief) = &part.relief {
-        let map = scene.textures.add(picture(&relief.image));
+        let map = scene.textures.add(picture(&relief.image, Photo::Normal));
         scene.textures.set_relief(texture, Some((map, 1)));
     }
     let mesh = scene.meshes.insert(mesh);
@@ -178,11 +178,9 @@ fn main() -> Result<(), Failed> {
         texture_lod: true,
         shadow_res: 4096,
         shadow_half: 90.0,
-        shadow_near: 12.0,
-        shadow_cascades: 3,
-        shadow_soft: 0.03,
+        shadow_levels: 5,
+        penumbra: Some(0.53),
         point_shadow_res: 512,
-        point_shadow_soft: 0.04,
         ambient_occlusion: Some(AmbientOcclusion {
             radius: 1.0,
             ambient_only: true,
@@ -192,6 +190,7 @@ fn main() -> Result<(), Failed> {
         contact_shadows: Some(0.2),
         bounce: Some(Bounce::default()),
         reflections: true,
+        photos: Some(Photos::default()),
         probe: Some(Probe {
             room: None,
             strength: 1.0,

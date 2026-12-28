@@ -33,7 +33,7 @@ use sdl3_sys::gpu::{
     SDL_CreateGPUGraphicsPipeline, SDL_GPU_BLENDFACTOR_ONE,
     SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, SDL_GPU_BLENDFACTOR_SRC_ALPHA,
     SDL_GPU_BLENDFACTOR_SRC_COLOR, SDL_GPU_BLENDFACTOR_ZERO, SDL_GPU_BLENDOP_ADD,
-    SDL_GPU_BLENDOP_MAX, SDL_GPU_COLORCOMPONENT_B, SDL_GPU_COLORCOMPONENT_G,
+    SDL_GPU_BLENDOP_MAX, SDL_GPU_BLENDOP_MIN, SDL_GPU_COLORCOMPONENT_B, SDL_GPU_COLORCOMPONENT_G,
     SDL_GPU_COLORCOMPONENT_R, SDL_GPU_CULLMODE_BACK, SDL_GPU_CULLMODE_FRONT, SDL_GPU_CULLMODE_NONE,
     SDL_GPU_FILLMODE_FILL, SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE, SDL_GPU_PRIMITIVETYPE_TRIANGLELIST,
     SDL_GPU_SAMPLECOUNT_1, SDL_GPU_TEXTUREFORMAT_INVALID, SDL_GPUBlendOp,
@@ -66,6 +66,8 @@ pub enum Blend {
     Additive,
     /// MAX: overlapping writers keep the highest value.
     Max,
+    /// MIN: overlapping writers keep the lowest value.
+    Min,
     /// ONE + ONE into RGB, A not written.
     AdditiveRgb,
     /// RGB MAX, A ONE + ONE.
@@ -105,6 +107,7 @@ pub fn blend_state(blend: Blend) -> SDL_GPUColorTargetBlendState {
         Blend::Opaque => SDL_GPUColorTargetBlendState::default(),
         Blend::Additive => make_blend(SDL_GPU_BLENDOP_ADD, false, None),
         Blend::Max => make_blend(SDL_GPU_BLENDOP_MAX, false, None),
+        Blend::Min => make_blend(SDL_GPU_BLENDOP_MIN, false, None),
         Blend::AdditiveRgb => make_blend(SDL_GPU_BLENDOP_ADD, true, None),
         Blend::MaxRgbAddA => make_blend(SDL_GPU_BLENDOP_MAX, false, Some(SDL_GPU_BLENDOP_ADD)),
         Blend::AlphaRgb => {

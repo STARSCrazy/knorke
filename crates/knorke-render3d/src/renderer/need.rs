@@ -49,7 +49,8 @@ fn raise(need: &mut [f32], store: &Textures, id: usize, size: f32) {
         if let Some((map, often)) = store.reliefs()[id] {
             one(map, size / f32::from(often.max(1)));
         }
-        if let Some(map) = store.glows()[id].and_then(|g| g.map) {
+        let glow = store.glows()[id].and_then(|g| g.map);
+        for map in glow.into_iter().chain(store.surface_maps()[id]) {
             one(map, size);
         }
     };

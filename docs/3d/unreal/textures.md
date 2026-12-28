@@ -20,6 +20,7 @@ Stand 2026-12-28.
   - `ground_at_a_flat_angle_stays_sharp`: ein Pflaster mit feinen Fugen, verglichen mit dem Mittel aus 256 Strahlen je Pixel. Von dem, was sich entlang einer Bildzeile ändert, bleiben 71 % statt 16 % (D3D12: 70 %). Der mittlere Fehler sinkt von 25,7 auf 16,8 Stufen. Mit `anisotropy: 1` ist es wie ohne Fotos.
   - `layers_and_levels_keep_their_colours`: vier einfarbige Fotos in Größen von 512 bis 2048, zwei davon in Nachbarschichten. Von nah bis ganz fern ist jeder Pixel auf eine Stufe genau seine Farbe, bis zum Rand.
   - `a_normal_map_stands_for_the_same_relief`: Als `Normal` und als `Data` sieht das Relief aus wie aus dem Pool, auch mit Tiefe.
+  - `a_map_of_the_shine_is_as_sharp_as_the_colour`: Eine Karte für Rauheit und Metall (`set_surface_map`) mit Linien von einem Texel sieht als `Data` aus wie aus dem vollen Pool.
   - `photos_come_in_steps_and_then_cost_nothing`: Das Bild wird von Frame zu Frame nur besser. Danach legt kein Frame mehr Speicher an. Ein ersetztes Foto lädt allein neu.
 - **Grenzen:**
   - Durchsichtige und brechende Flächen, Haare und alles aus dem Pool sehen höchstens die Stufe mit 256 Texeln.
@@ -54,7 +55,7 @@ Stand 2026-12-28.
 - **Verfahren** (`renderer/photos.rs`, `renderer/need.rs`):
   - Passen alle Fotos in voller Größe ins Budget, liegen sie so da und nichts wird gerechnet.
   - Sonst bekommt jedes Foto Platz bei 512 Texeln, und die feineren Größen teilen sich den Rest. Die Arrays entstehen mit der Szene und bleiben.
-  - Wie fein ein Foto sein muss, rechnet die CPU in jedem Frame: Texel je Meter auf dem Netz, Abstand und Brennweite, für je 128 Dreiecke eines Netzes einzeln. Was außerhalb des Bilds liegt, zählt ein Viertel. Relief-, Leucht- und Schichtkarten zählen mit ihrer Fläche. Von der Grafikkarte wird nichts zurückgelesen.
+  - Wie fein ein Foto sein muss, rechnet die CPU in jedem Frame: Texel je Meter auf dem Netz, Abstand und Brennweite, für je 128 Dreiecke eines Netzes einzeln. Was außerhalb des Bilds liegt, zählt ein Viertel. Relief-, Leucht-, Glanz- und Schichtkarten zählen mit ihrer Fläche. Von der Grafikkarte wird nichts zurückgelesen.
   - Jedes Foto zeigt erst seine Stufe mit 256 Texeln, dann die mit 512, dann die nötige. Ist nichts frei, gibt das Foto seinen Platz her, das ihn am wenigsten braucht. Es muss deutlich weniger brauchen (Faktor 1,25), sonst würden zwei sich abwechseln.
 - **Zahlen:** `Stats3d::photos_waiting` zählt Fotos, die gröber sind als nötig, `photo_bytes` die Bytes dieses Frames.
 - **Test:** `a_budget_holds_what_the_picture_needs` geht auf Vulkan und D3D12 an sechs Wänden mit je einem Foto von 1024 Texeln entlang. Das Budget lässt eine davon in voller Größe zu. Nach 8 Frames mit höchstens 256 KiB ist die Wand vor dem Auge gleich der ohne Grenze (0,00 Stufen, im ersten Frame 24,4). Belegt sind 3,5 von 8,4 MB, und unterwegs legt kein Frame Speicher an. Unit-Tests prüfen die Verteilung des Budgets, die Verdrängung und den Bedarf.

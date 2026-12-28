@@ -195,6 +195,10 @@ impl<'d> Renderer3d<'d> {
 }
 
 impl GpuCrowd<'_> {
+    pub(super) fn bounds(&self) -> Bounds {
+        self.bounds
+    }
+
     /// Adds what the places look like to `h`.
     pub(super) fn hash_into(&self, h: &mut StableHasher) {
         h.write_u64(self.revision.0);

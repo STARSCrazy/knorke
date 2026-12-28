@@ -17,7 +17,7 @@ use knorke_math::{Srgba8, linear_to_srgb, srgb_to_linear};
 use knorke_render::camera::View;
 use knorke_render::texture::Texture;
 use knorke_render::{Camera, DrawItem, DrawList, Mesh, MeshDraw, Scene3d, Vec3, Vertex};
-use knorke_render3d::{Frame3d, Options3d, Photos, Renderer3d};
+use knorke_render3d::{Frame3d, Options3d, Photos, Renderer3d, Surface};
 use knorke_scene3d::Photo;
 use knorke_types::splitmix64;
 
@@ -458,6 +458,42 @@ fn a_normal_map_stands_for_the_same_relief() {
         let off = error(&old, &of(Photo::Color, 0.0, on), 0..H);
         println!("colour off by {off:.2}");
         assert!(off < 1.5, "{off}");
+    });
+}
+
+#[test]
+fn a_map_of_the_shine_is_as_sharp_as_the_colour() {
+    // lines of one texel, gone in the level of 256 texels
+    let lines = || {
+        painted(512, |x, _| {
+            if x % 2 == 0 {
+                [255, 60, 255, 255]
+            } else {
+                [255, 255, 0, 255]
+            }
+        })
+    };
+    let camera = before_squares(0.5);
+    on_each_backend(|gpu, packs| {
+        let of = |kind, photos| {
+            let (mut scene, list) = relief(painted(1, |_, _| [128, 128, 255, 255]), 0.0);
+            scene.textures.set_relief(0, None);
+            let map = scene.textures.add(lines().as_photo(kind));
+            scene.textures.set_surface(0, Some(Surface::default()));
+            scene.textures.set_surface_map(0, Some(map));
+            let mut r = Renderer3d::new(gpu, packs.clone()).unwrap();
+            let o = Options3d {
+                lighting: true,
+                ..options(photos)
+            };
+            settled(gpu, &mut r, &frame(&scene, &list, &camera, o))
+        };
+        let on = Some(Photos::default());
+        let old = of(Photo::Data, None);
+        // a colour is no map of numbers, so that one is read from the pool
+        let [fine, coarse] = [Photo::Data, Photo::Color].map(|k| error(&old, &of(k, on), 0..H));
+        println!("shine off by {fine:.2}, from the pool {coarse:.2}");
+        assert!(fine < 1.5 && coarse > 3.0 * fine, "{fine} {coarse}");
     });
 }
 

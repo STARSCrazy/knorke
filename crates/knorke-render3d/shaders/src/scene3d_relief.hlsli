@@ -215,7 +215,12 @@ float3 GlowAt(uint4 extras, float3 base, Reading r)
 // Mapped for the map `row` (ExtrasRow 1) names.
 float3 MappedAt(uint4 row, Reading r)
 {
-    return row.x == 0u ? float3(1.0, 1.0, 1.0) : MapAt(row.x - 1u, 1.0, r).rgb;
+    if (row.x == 0u) {
+        return 1.0;
+    }
+    float4 c;
+    bool photo = PhotoAt(PlaceOf(row.x - 1u), kPhotoData, r.uv, r.repeat, r.dx, r.dy, c);
+    return photo ? c.rgb : MapAt(row.x - 1u, 1.0, r).rgb;
 }
 
 // `normal` leaned by `n` of a normal map: along u and against v in the world, square to the normal. Seen from behind
