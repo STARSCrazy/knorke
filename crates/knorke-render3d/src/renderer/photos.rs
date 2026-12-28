@@ -4,10 +4,10 @@
 //! The pool keeps the levels up to [`TAIL`] of each. That is what everything reads that knows no hardware textures, and
 //! what a surface shows until its photo is up. The table of textures says where in the arrays a photo lies.
 use super::*;
-use crate::pool::{TAIL, is_photo, photo_levels};
+use crate::pool::{TAIL, photo_levels};
 use knorke_gpu::sys::gpu::{
-    SDL_GPU_TEXTUREFORMAT_R8G8_UNORM, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
-    SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB,
+    SDL_GPU_TEXTUREFORMAT_BC5_RG_UNORM, SDL_GPU_TEXTUREFORMAT_BC7_RGBA_UNORM_SRGB,
+    SDL_GPU_TEXTUREFORMAT_R8G8_UNORM, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB,
 };
 use knorke_gpu::{Sampler, SamplerBinding, TextureRegion};
 use knorke_scene3d::{Photo, Textures};
@@ -18,6 +18,9 @@ pub struct Photos {
     /// How many times longer than wide the ground under one pixel may be before the texture blurs, 1 to 16: 1 =
     /// blurred along the view on ground seen at a flat angle, 8 = sharp but for the last bit before the horizon.
     pub anisotropy: f32,
+    /// Compressed to a quarter of four bytes a texel, numbers to half, on devices that read that (BC5 and BC7, as
+    /// every one of a desktop). Without it texels are exact.
+    pub compressed: bool,
     /// Bytes a frame brings to the GPU at most. Until a photo is there it shows its level of 256 texels.
     pub upload: u32,
 }
@@ -26,6 +29,7 @@ impl Default for Photos {
     fn default() -> Self {
         Self {
             anisotropy: 8.0,
+            compressed: true,
             upload: 16 << 20,
         }
     }
@@ -35,7 +39,7 @@ const KINDS: usize = 3;
 /// Arrays of 512, 1024, 2048 and 4096 texels a side.
 const CLASSES: usize = 4;
 const _: () = assert!(TAIL * 2 == side(0));
-/// Layers of an array: as many as D3D12 has, and as the place in the table has bits for.
+/// Photos in an array: as many as the place in the table has bits for, and in pairs as D3D12 has layers.
 const MAX_LAYERS: u32 = 1024;
 /// D3D12 wants copies to start at such bytes; SDL would copy the others once more.
 const ALIGN: usize = 512;
@@ -49,20 +53,33 @@ const fn levels(class: usize) -> u32 {
     side(class).ilog2() - 1
 }
 
-/// Per kind its format.
-const FORMATS: [SDL_GPUTextureFormat; KINDS] = [
-    SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB,
-    SDL_GPU_TEXTUREFORMAT_R8G8_UNORM,
-    SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
+/// Per kind its format, as texels and in blocks.
+const FORMATS: [[SDL_GPUTextureFormat; 2]; KINDS] = [
+    [
+        SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB,
+        SDL_GPU_TEXTUREFORMAT_BC7_RGBA_UNORM_SRGB,
+    ],
+    [
+        SDL_GPU_TEXTUREFORMAT_R8G8_UNORM,
+        SDL_GPU_TEXTUREFORMAT_BC5_RG_UNORM,
+    ],
+    [
+        SDL_GPU_TEXTUREFORMAT_R8G8_UNORM,
+        SDL_GPU_TEXTUREFORMAT_BC5_RG_UNORM,
+    ],
 ];
 
-fn desc(kind: usize, class: usize, layers: u32) -> TextureDesc {
+/// Per kind how many layers of an array a photo takes: numbers one for red and green and one for blue and alpha.
+const PLANES: [u32; KINDS] = [1, 1, 2];
+
+fn desc(kind: usize, class: usize, layers: u32, compressed: bool) -> TextureDesc {
     let side = side(class) as u32;
-    TextureDesc::new(side, side, FORMATS[kind], SDL_GPU_TEXTUREUSAGE_SAMPLER)
-        .array(layers, levels(class))
+    let format = FORMATS[kind][usize::from(compressed)];
+    TextureDesc::new(side, side, format, SDL_GPU_TEXTUREUSAGE_SAMPLER)
+        .array(PLANES[kind] * layers, levels(class))
 }
 
-/// The array of one kind and size, and which photo lies in each layer.
+/// The array of one kind and size, and which photo lies in each layer (of numbers: pair of layers).
 #[derive(Debug)]
 struct Array<'d> {
     texture: Texture<'d>,
@@ -80,11 +97,12 @@ struct One {
     layer: Option<u32>,
 }
 
-/// A photo on its way: the next row of the next level.
+/// A photo on its way: the next row of the next level of the next plane ([`PLANES`]).
 #[derive(Clone, Copy, Debug)]
 struct Load {
     photo: usize,
     layer: u32,
+    plane: u32,
     level: u32,
     row: usize,
 }
@@ -103,6 +121,8 @@ struct Rows {
 pub(super) struct PhotoMaps<'d> {
     gpu: Gpu<'d>,
     options: Photos,
+    /// What the option wants and the device can.
+    compressed: bool,
     /// Beyond the edge of a photo it starts again, or the edge goes on.
     samplers: [Sampler<'d>; 2],
     arrays: [[Array<'d>; CLASSES]; KINDS],
@@ -115,7 +135,7 @@ pub(super) struct PhotoMaps<'d> {
 
 /// An array no photo lies in: the programs bind every one.
 fn empty(gpu: Gpu<'_>, kind: usize) -> Result<Array<'_>, Diagnostic> {
-    let desc = TextureDesc::new(4, 4, FORMATS[kind], SDL_GPU_TEXTUREUSAGE_SAMPLER);
+    let desc = TextureDesc::new(4, 4, FORMATS[kind][0], SDL_GPU_TEXTUREUSAGE_SAMPLER);
     Ok(Array {
         texture: Texture::new(gpu, desc.array(1, 1))?,
         layers: Vec::new(),
@@ -157,6 +177,7 @@ fn next(arrays: &mut [[Array<'_>; CLASSES]; KINDS], list: &[One]) -> Option<Load
         Some(Load {
             photo,
             layer: layer as u32,
+            plane: 0,
             level: 0,
             row: 0,
         })
@@ -194,6 +215,8 @@ impl<'d> PhotoMaps<'d> {
         Ok(Self {
             gpu,
             options,
+            compressed: options.compressed
+                && (0..KINDS).all(|kind| desc(kind, 0, 1, true).is_supported(gpu)),
             samplers: samplers(gpu, options.anisotropy)?,
             arrays: each(|kind, _| empty(gpu, kind))?,
             list: Vec::new(),
@@ -210,7 +233,7 @@ impl<'d> PhotoMaps<'d> {
         self.load = None;
         for r in self.rows.drain(..) {
             // staged and never recorded
-            let lost = (r.kind, r.class, Some(r.at[0]));
+            let lost = (r.kind, r.class, Some(r.at[0] / PLANES[r.kind]));
             let lost = |o: &&mut One| (o.kind, o.class, o.layer) == lost;
             old.iter_mut().filter(lost).for_each(|o| o.layer = None);
         }
@@ -218,7 +241,7 @@ impl<'d> PhotoMaps<'d> {
         for (id, t) in store.as_slice().iter().enumerate() {
             let Some(kind) = t
                 .photo
-                .filter(|_| is_photo(t) && !pool.is_whole(id) && !store.is_anim(id))
+                .filter(|_| t.is_photo() && !pool.is_whole(id) && !store.is_anim(id))
             else {
                 continue;
             };
@@ -244,7 +267,8 @@ impl<'d> PhotoMaps<'d> {
                     // the old one goes before the new one comes
                     *array = empty(self.gpu, kind)?;
                     if count > 0 {
-                        array.texture = Texture::new(self.gpu, desc(kind, class, count))?;
+                        array.texture =
+                            Texture::new(self.gpu, desc(kind, class, count, self.compressed))?;
                         array.layers.resize(count as usize, None);
                     }
                     let gone = |o: &&mut One| (o.kind, o.class) == (kind, class);
@@ -276,7 +300,7 @@ impl<'d> PhotoMaps<'d> {
         if self.load.is_none() {
             return Ok(false);
         }
-        // at least a row of the widest
+        // at least four rows of the widest
         let room = self.options.upload.max(1 << 16) as usize;
         self.staging.reserve(room as u64)?;
         let mut mapped = self.staging.map()?;
@@ -290,23 +314,37 @@ impl<'d> PhotoMaps<'d> {
             let level = photo_levels(whole, side(class) >> load.level).next();
             let level = level.unwrap_or(whole);
             let width = level.width;
-            let texel = if kind == Photo::Normal as usize { 2 } else { 4 };
-            let rows = ((room - used) / (width * texel)).min(width - load.row);
+            // bytes of four rows, one of blocks
+            let row = match (self.compressed, kind == Photo::Color as usize) {
+                (true, _) => 4 * width,
+                (false, true) => 16 * width,
+                (false, false) => 8 * width,
+            };
+            let rows = ((room - used) / row).min((width - load.row) / 4);
             if rows == 0 {
                 break;
             }
-            let texels = &level.texels[load.row * width..][..rows * width];
-            let out = &mut bytes[used..][..texels.len() * texel];
-            if texel == 4 {
-                out.copy_from_slice(bytemuck::cast_slice(texels));
+            let out = &mut bytes[used..][..rows * row];
+            if self.compressed {
+                let first = (load.plane as usize * width + load.row) / 4 * (width / 4);
+                let blocks = &level.blocks[first..][..rows * width / 4];
+                out.copy_from_slice(blocks.as_flattened());
             } else {
-                let two = out.as_chunks_mut::<2>().0.iter_mut();
-                two.zip(texels).for_each(|(o, t)| *o = [t[0], t[1]]);
+                let texels = &level.texels[load.row * width..][..4 * rows * width];
+                if kind == Photo::Color as usize {
+                    out.copy_from_slice(texels.as_flattened());
+                } else {
+                    let first = 2 * load.plane as usize;
+                    let two = out.as_chunks_mut::<2>().0.iter_mut();
+                    two.zip(texels)
+                        .for_each(|(o, t)| *o = [t[first], t[first + 1]]);
+                }
             }
+            let rows = 4 * rows;
             self.rows.push(Rows {
                 kind,
                 class,
-                at: [load.layer, load.level],
+                at: [PLANES[kind] * load.layer + load.plane, load.level],
                 offset: used as u32,
                 region: TextureRegion {
                     x: 0,
@@ -322,6 +360,10 @@ impl<'d> PhotoMaps<'d> {
                 load.level += 1;
             }
             if load.level == levels(class) {
+                load.level = 0;
+                load.plane += 1;
+            }
+            if load.plane == PLANES[kind] {
                 list[load.photo].layer = Some(load.layer);
                 pool.place(id, place(kind, class, load.layer));
                 placed = true;

@@ -27,3 +27,21 @@ Stand 2026-12-28.
   - Liegen zwei deckende Flächen genau aufeinander, kann mit Fotos die andere gewinnen als ohne.
   - Eine Textur, in die `draw_into_texture` malt, liegt ab dann ganz im Pool.
   - Je Art und Größe passen 1024 Fotos. Weitere bleiben bei 256 Texeln.
+
+## Ein Viertel des Speichers
+
+Stand 2026-12-28.
+
+- **Angabe:** `Photos { compressed: true, .. }`, das ist die Vorgabe. `false` hält die Texel genau.
+- **Verfahren** (`knorke-scene3d/src/block.rs`): `as_photo` verdichtet jede Stufe auf der CPU, 4 x 4 Texel in 16 Byte. Der Verdichter ist selbst geschrieben und braucht keine neue Abhängigkeit. Kennt die Grafikkarte die Formate nicht, liegen die Texel dort unverdichtet.
+  - Farben werden BC7, davon nur Art 6: eine Linie durch alle vier Kanäle mit 16 Schritten.
+  - Normal-Maps werden BC5: Rot und Grün je für sich mit 8 Schritten, Blau rechnet der Shader aus.
+  - Zahlen (`Data`) sind zweimal BC5 in zwei Schichten, Rot mit Grün und Blau mit Alpha. In BC7 kam eine Normal-Map mit Höhe nur auf 30 dB, weil sich Neigung und Höhe nicht auf einer Linie ändern.
+- **Speicher:** Gegenüber vier Byte je Texel brauchen Farben und Normal-Maps ein Viertel, Zahlen die Hälfte. Ein Farbfoto mit 1024 Texeln belegt 1,33 MiB statt 5,33. Dazu kommen je Foto 0,33 MiB im Pool für die Stufen bis 256.
+- **Güte:** An den 96 Texturen des Sun Temple gemessen (2026-12-28) sind es bei den Farben im Mittel 46,2 dB (schlechteste 32,7), bei den Normal-Maps 47,0 dB (schlechteste 36,7).
+- **Dauer:** 1024 x 1024 Farbtexel brauchten auf einem Kern 0,43 s, Normalen 0,22 s (Release, Rechner nebenher belegt). Wer viele lädt, verteilt `as_photo` auf mehrere Threads.
+- **Test:** `photos_lose_little` und `blocks_hold_what_they_were_given` lesen die Blöcke mit einem eigenen Leser zurück: Stein 51 dB, Normalen 47 dB, Normalen mit Höhe 40 dB. Ein beleuchtetes Relief liegt mit Blöcken 1,1 Stufen neben dem aus dem Pool, ohne 0,6. `blocks_look_like_texels_and_take_a_quarter` vergleicht auf Vulkan und D3D12 dasselbe Bild mit und ohne Verdichtung: 0,65 Stufen daneben, 1 398 544 statt 5 592 832 Byte.
+- **Grenzen:**
+  - Bunte Kanten in einem Block verlieren am meisten, weil Art 6 nur eine Linie kennt.
+  - Fertige Blöcke aus einer Datei (DDS, KTX) nimmt `as_photo` nicht an.
+  - Wer `Texture::texels` danach ändert, muss `as_photo` noch einmal rufen.

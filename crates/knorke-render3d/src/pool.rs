@@ -55,17 +55,6 @@ pub struct TexelPool {
 /// The widest level of a photo that stays in the pool while hardware textures hold the others.
 pub(crate) const TAIL: usize = 256;
 
-/// Whether hardware textures can hold `t`: a photo of a power of two above [`TAIL`] texels a side with all its levels.
-pub(crate) fn is_photo(t: &Texture) -> bool {
-    let halves = |(k, m): (usize, &Texture)| (m.width, m.height) == (t.width >> k, t.height >> k);
-    t.photo.is_some()
-        && t.width == t.height
-        && t.width.is_power_of_two()
-        && t.width > TAIL
-        && 1 << t.mips.len() == t.width
-        && (1..).zip(&t.mips).all(halves)
-}
-
 /// The level of a photo that is `side` texels wide, and all after it.
 pub(crate) fn photo_levels(t: &Texture, side: usize) -> impl Iterator<Item = &Texture> {
     let skip = (t.width / side).ilog2() as usize;
@@ -89,7 +78,7 @@ impl TexelPool {
         self.textures = list.len();
         let (photos, whole) = (self.photos, std::mem::take(&mut self.whole));
         let side = |id: usize, t: &Texture| {
-            let tail = photos && is_photo(t) && !whole.contains(&id);
+            let tail = photos && t.is_photo() && !whole.contains(&id);
             if tail { TAIL } else { t.width }
         };
         for (id, t) in list.iter().enumerate() {

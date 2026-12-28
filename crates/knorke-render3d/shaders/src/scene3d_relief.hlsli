@@ -100,7 +100,8 @@ float HeightAt(Heights h, float often, float2 uv, bool mixed)
 {
 #ifdef SCENE3D_PHOTOS
     if (h.place != 0u) {
-        return PhotoLevel(h.place, float3(uv * often, float(h.place & 0x3ffu)), h.level).a;
+        float layer = float(2u * (h.place & 0x3ffu) + 1u);
+        return PhotoDataLevel(h.place, float3(uv * often, layer), h.level).g;
     }
 #endif
     return mixed ? Mixed(h.info, uv * often, true).a : float(Sample(h.info, uv * often, true) >> 24) / 255.0;

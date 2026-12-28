@@ -1,5 +1,7 @@
 //! Textures: RGBA texels, nearest sampling with wrap-around. Palette images are expanded at load time.
 
+use crate::block::blocks;
+
 /// What a photo ([`Texture::as_photo`]) holds, which says how it is kept and read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Photo {
@@ -43,6 +45,10 @@ pub struct Texture {
     pub smooth: bool,
     /// Kept as a hardware texture where the renderer has room for some ([`as_photo`](Self::as_photo)).
     pub photo: Option<Photo>,
+    /// Of a level of a photo its 4 x 4 blocks as the GPU reads them, 16 bytes each: BC7 of colours, BC5 of a normal
+    /// map, and of numbers BC5 of red and green and then of blue and alpha. They come from the texels as `as_photo`
+    /// found them. Empty where there are none.
+    pub blocks: Vec<[u8; 16]>,
     /// The texels are light of any brightness as Radiance pictures hold it, red, green and blue
     /// with a common exponent, linear ([`read_hdr`](crate::read_hdr)): for a sky, not a surface.
     pub radiance: bool,
@@ -405,6 +411,7 @@ impl Texture {
             coverage: None,
             smooth: false,
             photo: None,
+            blocks: Vec::new(),
             radiance: false,
         }
     }
@@ -443,9 +450,36 @@ impl Texture {
     /// size); others stay as `smoothed` leaves them. It is so on opaque surfaces and for the maps that belong to
     /// them; everything else, such as shadows, glass, backdrops and the masks of lamps, then reads its level of 256
     /// texels.
+    ///
+    /// It is compressed here, to a quarter, numbers to half, which takes some tenths of a second a megatexel: do it where the picture is
+    /// loaded, several at once on several threads.
     pub fn as_photo(mut self, kind: Photo) -> Texture {
         self.photo = Some(kind);
-        self.smoothed()
+        let mut photo = self.smoothed();
+        if photo.width == photo.height && photo.width.is_power_of_two() && photo.width >= 512 {
+            photo.blocks = blocks(&photo.texels, photo.width, kind);
+            for m in photo.mips.iter_mut().take_while(|m| m.width >= 4) {
+                m.blocks = blocks(&m.texels, m.width, kind);
+            }
+        }
+        photo
+    }
+
+    /// Whether the renderer can keep it as hardware texture: a photo of 512, 1024 or more texels a side with the
+    /// levels of [`as_photo`](Self::as_photo).
+    pub fn is_photo(&self) -> bool {
+        let levels = std::iter::once(self).chain(&self.mips);
+        let planes = if self.photo == Some(Photo::Data) {
+            2
+        } else {
+            1
+        };
+        self.photo.is_some()
+            && !self.blocks.is_empty()
+            && 1 << self.mips.len() == self.width
+            && levels
+                .take_while(|m| m.width >= 4)
+                .all(|m| 16 * m.blocks.len() == planes * m.width * m.width)
     }
 
     /// Builds the smaller levels down to 1 texel on the short side (with the mask, if any).

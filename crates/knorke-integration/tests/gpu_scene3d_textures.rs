@@ -191,6 +191,7 @@ fn ground_at_a_flat_angle_stays_sharp() {
     let want = truth(&texture, &View::new(&camera, W, H, 0.0));
     // from three metres before the eye to twenty
     let rows = 90..150;
+    let (plain, photo) = (texture.clone().smoothed(), texture.as_photo(Photo::Color));
     on_each_backend(|gpu, packs| {
         // a renderer of its own for each scene, as in a game
         let shown = |texture, photos| {
@@ -198,19 +199,17 @@ fn ground_at_a_flat_angle_stays_sharp() {
             let mut r = Renderer3d::new(gpu, packs.clone()).unwrap();
             settled(gpu, &mut r, &frame(&scene, &list, &camera, options(photos)))
         };
-        let plain = || texture.clone().smoothed();
-        let photo = || texture.clone().as_photo(Photo::Color);
-        let old = shown(plain(), None);
-        let off = shown(photo(), None);
+        let old = shown(plain.clone(), None);
+        let off = shown(photo.clone(), None);
         assert!(off == old, "without the option a photo is a smooth texture");
-        let none = shown(plain(), Some(Photos::default()));
+        let none = shown(plain.clone(), Some(Photos::default()));
         assert!(none == old, "without photos the option does nothing");
-        let new = shown(photo(), Some(Photos::default()));
+        let new = shown(photo.clone(), Some(Photos::default()));
         let round = Photos {
             anisotropy: 1.0,
             ..Photos::default()
         };
-        let round = shown(photo(), Some(round));
+        let round = shown(photo.clone(), Some(round));
         look("photo_ground", &[&want[..], &old, &new].concat(), W);
         let [old, round, new] = [&old, &round, &new]
             .map(|p| (error(p, &want, rows.clone()), kept(p, &want, rows.clone())));
@@ -260,11 +259,11 @@ fn layers_and_levels_keep_their_colours() {
         [3, 90, 200, 255],
     ];
     let sides = [512, 512, 1024, 2048];
+    let textures = colours.iter().zip(sides);
+    let textures = textures.map(|(&c, side)| painted(side, |_, _| c).as_photo(Photo::Color));
+    let (scene, list) = squares(textures.collect());
     on_each_backend(|gpu, packs| {
         let mut r = Renderer3d::new(gpu, packs.clone()).unwrap();
-        let textures = colours.iter().zip(sides);
-        let textures = textures.map(|(&c, side)| painted(side, |_, _| c).as_photo(Photo::Color));
-        let (scene, list) = squares(textures.collect());
         // near, far, and so far that a texture is a few pixels wide
         for z in [1.2, 8.0, 40.0] {
             let camera = before_squares(z);
@@ -299,18 +298,19 @@ fn photos_come_in_steps_and_then_cost_nothing() {
             [n[0], n[1], n[2], 255]
         })
     };
-    let textures =
-        || (0..4).map(|k| noise([512, 1024, 512, 512][k], k as u64).as_photo(Photo::Color));
+    let textures = (0..4).map(|k| noise([512, 1024, 512, 512][k], k as u64));
+    let textures: Vec<_> = textures.map(|t| t.as_photo(Photo::Color)).collect();
+    let another = noise(1024, 9).as_photo(Photo::Color);
     let camera = before_squares(1.8);
     on_each_backend(|gpu, packs| {
-        let (mut scene, list) = squares(textures().collect());
+        let (mut scene, list) = squares(textures.clone());
         let mut r = Renderer3d::new(gpu, packs.clone()).unwrap();
         let at_once = options(Some(Photos::default()));
         let want = settled(gpu, &mut r, &frame(&scene, &list, &camera, at_once));
 
         // a step at a time, never without a picture
         let slow = Photos {
-            upload: 2 << 20,
+            upload: 512 << 10,
             ..Photos::default()
         };
         let slow = options(Some(slow));
@@ -326,7 +326,7 @@ fn photos_come_in_steps_and_then_cost_nothing() {
             (left, off, frames) = (r.stats().photos_waiting, now, frames + 1);
         }
         assert_eq!(off, 0.0, "all there");
-        // 9.8 MB in steps of two
+        // 2.5 MB in steps of a half
         assert!((5..=6).contains(&frames), "{frames} frames");
 
         // record holds the command buffer of the host, whose own is outside
@@ -344,12 +344,40 @@ fn photos_come_in_steps_and_then_cost_nothing() {
         assert_eq!(steady, 0, "allocations in the steady state");
 
         // another texture instead of one: the others stay
-        scene
-            .textures
-            .replace(1, noise(1024, 9).as_photo(Photo::Color));
+        scene.textures.replace(1, another.clone());
         let f = frame(&scene, &list, &camera, slow);
         r.prepare(&f, target.texture_ref()).unwrap();
         assert_eq!(r.stats().photos_waiting, 1);
+    });
+}
+
+/// Bytes of the arrays photos lie in.
+fn held(r: &Renderer3d<'_>) -> u64 {
+    let all = r.memory();
+    let photos = all.iter().filter(|m| m.name == "photos");
+    photos.map(|m| m.bytes).sum()
+}
+
+#[test]
+fn blocks_look_like_texels_and_take_a_quarter() {
+    let texels = Photos {
+        compressed: false,
+        ..Photos::default()
+    };
+    let (camera, texture) = (before_squares(1.4), paving().as_photo(Photo::Color));
+    on_each_backend(|gpu, packs| {
+        let shown = |photos| {
+            let (scene, list) = squares(vec![texture.clone()]);
+            let mut r = Renderer3d::new(gpu, packs.clone()).unwrap();
+            let f = frame(&scene, &list, &camera, options(Some(photos)));
+            (settled(gpu, &mut r, &f), held(&r))
+        };
+        let ((exact, all), (blocks, quarter)) = (shown(texels), shown(Photos::default()));
+        let off = error(&exact, &blocks, 0..H);
+        println!("blocks off by {off:.2}, {quarter} bytes of {all}");
+        assert!(off < 1.0, "{off}");
+        // but for the empty arrays
+        assert!((all / 4..all / 4 + 1024).contains(&quarter));
     });
 }
 
@@ -393,25 +421,32 @@ fn a_normal_map_stands_for_the_same_relief() {
             settled(gpu, &mut r, &frame(&scene, &list, &camera, o))
         };
         let on = Some(Photos::default());
+        let exact = Some(Photos {
+            compressed: false,
+            ..Photos::default()
+        });
         for depth in [0.0, 0.05] {
             let old = of(Photo::Data, depth, None);
-            let data = of(Photo::Data, depth, on);
-            let off = error(&old, &data, 0..H);
-            println!("depth {depth}: numbers off by {off:.2}");
-            assert!(off < 1.5, "{off}");
-            if depth == 0.0 {
-                let normal = of(Photo::Normal, depth, on);
-                let off = error(&old, &normal, 0..H);
-                println!("normals off by {off:.2}");
-                assert!(off < 1.5, "{off}");
-                let flat = of(Photo::Color, depth, on);
-                assert!(
-                    error(&old, &flat, 0..H) < 1.5,
-                    "a wrong kind is read from the pool"
-                );
-            } else {
-                look("photo_relief", &[old, data].concat(), W);
-            }
+            let texels = of(Photo::Data, depth, exact);
+            let blocks = of(Photo::Data, depth, on);
+            look(
+                &format!("photo_relief_{depth}"),
+                &[&old[..], &texels, &blocks].concat(),
+                W,
+            );
+            let [texels, blocks] = [texels, blocks].map(|p| error(&old, &p, 0..H));
+            println!("depth {depth}: numbers off by {texels:.2}, in blocks {blocks:.2}");
+            assert!(texels < 1.5 && blocks < 1.5);
         }
+        let old = of(Photo::Data, 0.0, None);
+        for photos in [exact, on] {
+            let off = error(&old, &of(Photo::Normal, 0.0, photos), 0..H);
+            println!("normals off by {off:.2}");
+            assert!(off < 1.5, "{off}");
+        }
+        // a colour is no relief, so that one is read from the pool
+        let off = error(&old, &of(Photo::Color, 0.0, on), 0..H);
+        println!("colour off by {off:.2}");
+        assert!(off < 1.5, "{off}");
     });
 }

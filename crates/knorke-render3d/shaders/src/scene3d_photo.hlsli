@@ -27,6 +27,7 @@ Texture2DArray<float4> Normals0 : register(t4, space2);
 Texture2DArray<float4> Normals1 : register(t5, space2);
 Texture2DArray<float4> Normals2 : register(t6, space2);
 Texture2DArray<float4> Normals3 : register(t7, space2);
+// numbers lie in two layers: red and green, then blue and alpha
 Texture2DArray<float4> Data0 : register(t8, space2);
 Texture2DArray<float4> Data1 : register(t9, space2);
 Texture2DArray<float4> Data2 : register(t10, space2);
@@ -57,7 +58,7 @@ float4 PhotoData(uint place, SamplerState edge, float3 at, float2 dx, float2 dy)
     PHOTO_READ(Data0, Data1, Data2, Data3, SampleGrad(edge, at, dx, dy))
 }
 
-float4 PhotoLevel(uint place, float3 at, float level)
+float4 PhotoDataLevel(uint place, float3 at, float level)
 {
     PHOTO_READ(Data0, Data1, Data2, Data3, SampleLevel(PhotoRepeat, at, level))
 }
@@ -94,7 +95,10 @@ bool PhotoAt(uint place, uint kind, float2 uv, bool repeat, float2 dx, float2 dy
         c.xy = PhotoNormal(place, PhotoRepeat, at, dx, dy).xy * 2.0 - 1.0;
         c.z = sqrt(saturate(1.0 - dot(c.xy, c.xy)));
     } else {
-        c = PhotoData(place, PhotoRepeat, at, dx, dy);
+        at.z *= 2.0;
+        c.rg = PhotoData(place, PhotoRepeat, at, dx, dy).rg;
+        at.z += 1.0;
+        c.ba = PhotoData(place, PhotoRepeat, at, dx, dy).rg;
     }
     return true;
 #else

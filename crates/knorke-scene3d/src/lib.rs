@@ -20,6 +20,7 @@ pub mod air;
 pub mod anim;
 pub mod backdrop;
 pub mod blend;
+mod block;
 pub mod camera;
 pub mod crowd;
 pub mod curve;
