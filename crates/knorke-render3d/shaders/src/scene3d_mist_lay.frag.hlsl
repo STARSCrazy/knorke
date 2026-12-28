@@ -12,11 +12,22 @@ float4 main(float4 position : SV_Position) : SV_Target0
     float z = DepthOf(p);
     int2 last = (int2(Grain.xy) + kCoarse - 1) / kCoarse - 1;
 #ifdef SCENE3D_SMOOTH_LAY
+    float2 at = float2(p - kCoarse / 2) / float(kCoarse);
+#ifdef SCENE3D_CLOUD_LAY
+    // the near ones of them count most (a cubic B-spline): a cloud has sharp rims, and its steps show little
+    const int side = 4;
+    int2 first = int2(floor(at)) - 1;
+    float2 f = at - floor(at);
+    float2 g = 1.0 - f;
+    float2 share[side] = { g * g * g, 4.0 - 6.0 * f * f + 3.0 * f * f * f, 4.0 - 6.0 * g * g + 3.0 * g * g * g, f * f * f };
+#else
     // the same square of 4 x 4 texels, but it goes on with the pixel: of the outer texels a part each
     const int side = 5;
-    float2 at = (float2(p) - 0.5 * float(kCoarse)) / float(kCoarse) - 1.5;
+    at -= 1.5;
     int2 first = int2(floor(at));
     float2 part = at - floor(at);
+    float2 share[side] = { 1.0 - part, (float2)1.0, (float2)1.0, (float2)1.0, part };
+#endif
 #else
     const int side = 4;
     int2 first = (p + kCoarse / 2) / kCoarse - 2;
@@ -31,8 +42,7 @@ float4 main(float4 position : SV_Position) : SV_Target0
 #ifdef SCENE3D_SMOOTH_LAY
         // where none is as far, as on flat land near the horizon, the nearest: else the clouds of the sky lie on it
         w /= 1.0 + off * off;
-        float2 share = select(step_ == 0, 1.0 - part, select(step_ == 4, part, 1.0));
-        w *= share.x * share.y;
+        w *= share[step_.x].x * share[step_.y].y;
 #endif
         float4 mist = Map.Load(int3(t, 0));
         color += mist.rgb * (mist.a * w);

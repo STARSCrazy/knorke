@@ -221,8 +221,10 @@ const CLOUDS: ProgramIndex = 80;
 const SMOOTH_LAY: ProgramIndex = 81;
 /// `MIST` with banks of fog in it.
 const FOGS: ProgramIndex = 82;
+/// `MIST_LAY` for clouds.
+const CLOUD_LAY: ProgramIndex = 83;
 /// Programs in all.
-const COUNT: usize = 83;
+const COUNT: usize = 84;
 
 /// `SMOOTH_CULL` and `SMOOTH` for a texture that mixes others, and `+ LAYERED_NORMALS` with the outlines' second target.
 const LAYERED: ProgramIndex = 67;
@@ -470,6 +472,7 @@ const PROGRAMS: [ProgramDesc; COUNT] = {
     all[SKY_PICTURE] = ProgramDesc::new(full, "scene3d_sky_picture.frag", Blend::Opaque);
     all[CLOUD_NOISE] = ProgramDesc::new(full, "scene3d_cloud_noise.frag", Blend::Opaque);
     all[SMOOTH_LAY] = ProgramDesc::new(full, "scene3d_smooth_lay.frag", Blend::AlphaRgb);
+    all[CLOUD_LAY] = ProgramDesc::new(full, "scene3d_cloud_lay.frag", Blend::AlphaRgb);
     all[CLOUDS] = ProgramDesc::new(full, "scene3d_clouds.frag", Blend::Opaque);
     all[FOGS] = ProgramDesc::new(full, "scene3d_fogs.frag", Blend::Opaque);
     all[SEA] = ProgramDesc {

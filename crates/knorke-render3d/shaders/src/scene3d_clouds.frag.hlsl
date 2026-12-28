@@ -1,5 +1,5 @@
 // Clouds with a body (`Clouds` of air.rs): for one pixel in 4 x 4 the ray through their layer is walked in steps, each
-// start a little further on in the next pixel; scene3d_smooth_lay.frag spreads the map over the picture as it does the
+// start a little further on in the next pixel; scene3d_cloud_lay.frag spreads the map over the picture as it does the
 // mist's. Where the pattern of scene3d_cloud_noise.frag leaves a cloud, a few steps towards the sun tell how much of
 // its light gets there; what a drop sends on goes ahead for the most part, so thin rims before the sun shine, and what
 // is scattered often goes anywhere (three terms after Wrenninge, Kulla and Lundqvist, "Oz: The Great and Volumetric",
@@ -26,6 +26,8 @@ SamplerState CubeLinear : register(s3, space2);
 
 static const int kSteps = 48;
 static const int kSunSteps = 5;
+// How deep the small heaps cut into the large ones, whose pattern goes from 0 to 1.
+static const float kTorn = 0.35;
 // The longest way through the layer that is walked; near the horizon all behind it is hidden anyway.
 static const float kFarthest = 30.0;
 
@@ -56,18 +58,18 @@ float Thickness(float3 p, bool fine)
     float where_ = CubeAt(float3(0.2 * at.xy, 0.31)).a;
     float cover = saturate(CloudLayer.z + 2.8 * (where_ - 0.5) * CloudLayer.z * (1.0 - CloudLayer.z));
     float form = smoothstep(0.0, 0.12, share) * smoothstep(0.0, 0.7, 1.0 - share / (0.35 + 0.65 * cover));
-    float body = saturate((CubeAt(at).r * form - (1.0 - cover)) / max(cover, 1e-3));
+    float body = CubeAt(at).r * form - (1.0 - cover);
     if (body <= 0.0) {
         return 0.0;
     }
     if (fine) {
-        float torn = 0.65 * CubeAt(3.0 * at).g + 0.35 * CubeAt(9.0 * at).b;
+        float torn = 0.65 * CubeAt(3.0 * at).g + 0.35 * CubeAt(7.0 * at).b;
         // wisps below, heaps above
         torn = lerp(1.0 - torn, torn, saturate(4.0 * share));
-        torn = 0.6 * (1.0 - torn);
-        body = saturate((body - torn) / (1.0 - torn));
+        body -= kTorn * (1.0 - torn);
     }
-    return CloudLayer.w * body;
+    // a heap has hard rims: it is thick from a few metres on
+    return CloudLayer.w * saturate(12.0 * body);
 }
 
 // The share of light on its way that drops send on by the angle whose cosine is `c`, 1 = everywhere alike.
@@ -86,6 +88,12 @@ float2 Crosses(float h, float up, float at)
         return float2(1.0, -1.0);
     }
     return float2(-b - sqrt(d), -b + sqrt(d));
+}
+
+// The place t along the ray n from the eye at height h, as Thickness takes it.
+float3 PlaceAt(float h, float3 n, float t)
+{
+    return float3(0.001 * LightEye.x + n.x * t, HeightAlong(h, n.y, t), 0.001 * LightEye.z + n.z * t);
 }
 
 float4 main(float4 position : SV_Position) : SV_Target0
@@ -128,21 +136,40 @@ float4 main(float4 position : SV_Position) : SV_Target0
     float3 seen = 0.0;
     float far = 0.0;
     float from = a;
+    float clear_ = a;
+    bool within = false;
     for (int s = 0; s < kSteps && left > 0.01; s++) {
         float to = a + (b - a) * pow((float(s) + 1.0) / float(kSteps), bend);
         float t = lerp(from, to, first);
         float step_ = to - from;
         from = to;
-        float3 p = float3(0.001 * LightEye.x + n.x * t, HeightAlong(h, n.y, t), 0.001 * LightEye.z + n.z * t);
+        float3 p = PlaceAt(h, n, t);
         float thick = Thickness(p, true);
         if (thick <= 0.0) {
+            clear_ = t;
+            within = false;
             continue;
+        }
+        if (!within) {
+            // where in the last step the cloud begins, or its rim would show the starts of the steps
+            float in_ = t;
+            for (int k = 0; k < 4; k++) {
+                float middle = 0.5 * (clear_ + in_);
+                if (Thickness(PlaceAt(h, n, middle), true) > 0.0) {
+                    in_ = middle;
+                } else {
+                    clear_ = middle;
+                }
+            }
+            step_ = 0.5 * step_ + t - in_;
+            p = PlaceAt(h, n, in_);
+            within = true;
         }
         float before = 0.0;
         float gone = 0.0;
         for (int k = 0; k < kSunSteps; k++) {
             // each twice as long as the last, as long as the layer is high in all
-            float long_ = high_ * float(1 << k) / float((1 << kSunSteps) - 1);
+            float long_ = high_ * float(1u << uint(k)) / float((1u << uint(kSunSteps)) - 1u);
             before += long_ * Thickness(p + CloudSun.xyz * (gone + 0.5 * long_), k < 2);
             gone += long_;
         }

@@ -1,7 +1,7 @@
 //! Clouds with a body (`Clouds` of `knorke_scene3d::air`), over the picture and the air before it.
 //!
 //! `scene3d_cloud_noise.frag` draws the pattern they are cut from once. `scene3d_clouds.frag` walks
-//! the rays of one pixel in 4 x 4 through their layer, and the mist's `scene3d_smooth_lay.frag`
+//! the rays of one pixel in 4 x 4 through their layer, and the mist's `scene3d_cloud_lay.frag`
 //! spreads that over the picture.
 use super::*;
 
@@ -92,7 +92,7 @@ impl<'d> Renderer3d<'d> {
         for (program, format) in [
             (CLOUD_NOISE, noise),
             (CLOUDS, PICTURE_FORMAT),
-            (SMOOTH_LAY, self.scene_format),
+            (CLOUD_LAY, self.scene_format),
         ] {
             self.pipelines.get(&mut self.shaders, program, format)?;
         }
@@ -154,6 +154,6 @@ impl<'d> Renderer3d<'d> {
             uniforms: &[bytemuck::cast_slice(&uniform[..6])],
             ..Default::default()
         };
-        self.cover(cmd, SMOOTH_LAY, picture, Load::Load, lay)
+        self.cover(cmd, CLOUD_LAY, picture, Load::Load, lay)
     }
 }

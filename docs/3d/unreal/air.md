@@ -40,10 +40,11 @@ Stand 2026-12-28. Alles gilt nur für den GPU-Renderer und nur mit `lighting`. A
 - **Verfahren:** Schneider, „The Real-Time Volumetric Cloudscapes of Horizon Zero Dawn“ (SIGGRAPH 2015).
   - `scene3d_cloud_noise.frag` zeichnet einmal einen Würfel aus 64³ Punkten, der sich nahtlos wiederholt, als 64 Scheiben in einer Textur.
   - `scene3d_clouds.frag` geht für jeden Punkt des auf ein Viertel verkleinerten Bildes in höchstens 48 Schritten durch die Schicht, mit versetztem Start. Fünf Schritte zur Sonne sagen, wie viel Licht ankommt. Licht geht vor allem nach vorn weiter, deshalb leuchten dünne Ränder vor der Sonne.
-  - `scene3d_smooth_lay.frag` verteilt das auf das Bild und achtet dabei auf die Kanten in der Tiefe. Der Zusatz gegenüber dem Durchgang des Nebels: Das Mittel wandert mit dem Bildpunkt mit, sonst hätten Wolkenränder Stufen von 4 Punkten. Und wo kein Punkt der Karte so weit weg ist wie der des Bildes (flaches Land vor dem Horizont), zählt der nächste, sonst lägen die Wolken des Himmels auf dem Land.
+  - `scene3d_cloud_lay.frag` verteilt das auf das Bild und achtet dabei auf die Kanten in der Tiefe. Der Zusatz gegenüber dem Durchgang des Nebels: Das Mittel wandert mit dem Bildpunkt mit, sonst hätten Wolkenränder Stufen von 4 Punkten. Und wo kein Punkt der Karte so weit weg ist wie der des Bildes (flaches Land vor dem Horizont), zählt der nächste, sonst lägen die Wolken des Himmels auf dem Land. Nahe Punkte der Karte zählen am meisten, so bleiben die Ränder scharf; Nebelbänke behalten das breite Mittel (`scene3d_smooth_lay.frag`), weil bei ihnen sonst das Muster der Starts durchkommt.
+  - Trifft ein Strahl auf eine Wolke, wird ihr Rand zwischen den letzten beiden Schritten gesucht. Sonst zeigte er den Abstand der Schritte.
 - **Licht:** Mit `Sky::air` kommt die Sonne so gefärbt an, wie sie in der Höhe der Wolken ist, und ferne Wolken verschwinden in der Luft. Ohne Luft gelten die Sonne der Szene, der Verlauf und der Hintergrund.
 - **Test** (`gpu_scene3d_air.rs`, Vulkan und D3D12): Bei halber Bedeckung ändert sich ein Teil des Himmels, bei voller alles, bei 0 nichts (bitgleich). Die Wolken ziehen. Ein Brett davor bleibt bitgleich, und das Land bis an den Horizont bleibt frei. Eine Welle an der Linse nimmt sie nicht vom Himmel. Eine geschlossene Decke ist von oben heller als von unten.
-- **Grenzen:** Die Wolken werfen keinen Schatten auf das Land. Meer, Spiegelungen und die Umgebungsbilder zeigen sie nicht. Durchsichtige Flächen liegen immer davor. Weiter als 30 km wird die Schicht nicht durchlaufen, weiter als 150 km nicht gezeichnet. Von Nahem sind die Ränder weich, und in den fernsten sieht man schwach das Muster der versetzten Starts. Ist die Linse halb unter Wasser, fehlt vor dem Meer die Luft; ganz darunter entfallen Luft und Wolken.
+- **Grenzen:** Die Wolken werfen keinen Schatten auf das Land. Meer, Spiegelungen und die Umgebungsbilder zeigen sie nicht. Durchsichtige Flächen liegen immer davor. Weiter als 30 km wird die Schicht nicht durchlaufen, weiter als 150 km nicht gezeichnet. Steht das Auge in einer Wolke, sind ihre Ränder gekörnt, und in den fernsten sieht man schwach das Muster der versetzten Starts. Ist die Linse halb unter Wasser, fehlt vor dem Meer die Luft; ganz darunter entfallen Luft und Wolken.
 
 ## Nebelbänke
 
@@ -61,7 +62,7 @@ Einmal gemessen: RX 6700 XT, 2026-12-28, 1920×1080, Debug-Build, ein Bild vom A
 |---|---|---|
 | ohne Himmel | 0,19 ms | 0,20 ms |
 | mit Luft | 0,39 ms | 0,44 ms |
-| dazu Wolken (Vorgabe) | 0,85 ms | 0,97 ms |
+| dazu Wolken (Vorgabe), neu gemessen im Release-Build | 0,84 ms (4K: 2,65 ms) | 0,97 ms (4K: 3,16 ms) |
 | dazu geschlossene Decke | 0,89 ms | 1,00 ms |
 | Luft und 8 Nebelbänke | 0,67 ms | 0,72 ms |
 | Luft und 32 Nebelbänke | 0,78 ms | 0,92 ms |
