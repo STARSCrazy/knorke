@@ -38,6 +38,7 @@ TOUCH = 2.0  # how much what touches keeps apart
 SPAN = 80  # rounds in which skin and cloth draw taut over a fold instead of falling into it
 SHARE = 0.5  # of the way from what the joints do to the tissue: at 1 thighs ripple, at 0 groins tear open
 EVEN = 10  # rounds along the skin: the lattice leaves faint stripes
+REACH = np.linspace(0.08, 0.16, 4)  # so far up and down the leg goes what spans the hip
 
 
 def smooth(t):
@@ -127,6 +128,7 @@ class Tissue:
         self.region = np.where((up > -0.29) & (up < 0.17))[0]
         self.much = (smooth((up + 0.29) / 0.05) * (1 - smooth((up - 0.12) / 0.05)))[self.region]
         self.surface()
+        self.muscles()
         self.fill()
 
     def surface(self):
@@ -159,6 +161,48 @@ class Tissue:
         """How far each point is below those around it, and its normal."""
         normals = self.normals(skin)
         return ((self.around @ skin - skin) * normals).sum(1), normals
+
+    def evened(self, values, rounds):
+        for _ in range(rounds):
+            values = 0.5 * (values + self.around @ values)
+        return values
+
+    def muscles(self):
+        """What the lattice lacks: from the pelvis to the thigh they span the hip, all of its side
+        and less of its front, so that the groin does not go on around it as a sharp fold."""
+        skin = self.at[self.region]
+        normals = self.normals(skin)
+        x = skin[:, 0] - self.middle[0]
+        side = smooth((normals[:, 0] * np.sign(x) - 0.35) / 0.5)
+        front = 0.7 * smooth(normals[:, 2] / 0.4) * smooth((np.abs(x) - 0.03) / 0.05)
+        self.spans = self.evened(np.maximum(side, front) * self.much, 14)
+        up = np.array([0, 1, 0]) - normals * normals[:, 1:2]
+        tree = cKDTree(skin)
+
+        def end(by):
+            far, near = tree.query(skin + up * by, 12)
+            alike = np.clip((normals[near] * normals[:, None]).sum(2) + 0.2, 0, 1)
+            w = alike * np.exp(-0.5 * ((far - far[:, :1]) / 0.012) ** 2) + 1e-12
+            return near, (w / w.sum(1, keepdims=True))[:, :, None]
+
+        self.lines = [(end(by), end(-by)) for by in REACH]
+        self.slack = [np.maximum(self.across(skin, normals, line)[1], 0) for line in self.lines]
+
+    def across(self, skin, normals, line):
+        """The way from each point to the middle of its `line`, and how far out that is."""
+        a, b = ((skin[near] * w).sum(1) for near, w in line)
+        out = sum((normals[near] * w).sum(1) for near, w in line)
+        way = (a + b) / 2 - skin
+        return way, (way * out).sum(1) / (np.linalg.norm(out, axis=1) + 1e-9)
+
+    def spanned(self, skin):
+        """`skin` with what sinks in between pelvis and thigh lifted to the muscles."""
+        normals = self.normals(skin)
+        lift = np.zeros_like(skin)
+        for line, slack in zip(self.lines, self.slack):
+            way, deep = self.across(skin, normals, line)
+            lift += way * smooth((deep - slack) / 0.02)[:, None]
+        return skin + self.evened(lift * self.spans[:, None] / len(self.lines), 14)
 
     def fill(self):
         spans = (-0.24, 0.24), (self.height - 0.32, self.height + 0.20), (-0.14, 0.18)
@@ -288,12 +332,19 @@ class Tissue:
             sinks, normals = self.sinks(there)
             out = 0.5 * self.much * np.clip(sinks - self.hollow, 0, 0.003)
             there = there + normals * out[:, None]
-        plain, turns = skinned(skin, four(self.skin_on), *self.pose(*way, legs, 1.0))
+        return self.settled(there, way, legs)
+
+    def settled(self, there, way, legs):
+        """What `beyond` gives where the lattice puts the skin `there`."""
+        plain, turns = skinned(self.at[self.region], four(self.skin_on), *self.pose(*way, legs, 1.0))
+        turns = Rotation.from_quat(turns)
         there = plain + (there - plain) * self.much[:, None]
         # soft parts give way and do not shrink: where the skin is drawn taut it does not sink in
         normals = self.normals(there)
         there += normals * np.maximum(((plain - there) * normals).sum(1), 0)[:, None]
-        return Rotation.from_quat(turns).inv().apply(there - plain)
+        moved = SHARE * self.evened(turns.inv().apply(there - plain), EVEN)
+        there = self.spanned(self.spanned(plain + turns.apply(moved)))
+        return turns.inv().apply(there - plain)
 
     def mirrored(self, table):
         """What the right thigh does, from what the left one does."""
@@ -305,18 +356,14 @@ class Tissue:
 
     def moves(self, table):
         """`table` as a few moves, and how much of each there is per way."""
-        n = len(self.region)
-        flat = table.transpose(1, 0, 2).reshape(n, -1)
-        for _ in range(EVEN):
-            flat = flat + 0.5 * (self.around @ flat - flat)
-        table = SHARE * flat.reshape(n, -1, 3).transpose(1, 0, 2).reshape(len(table), -1)
+        table = table.reshape(len(table), -1)
         shares, sizes, moves = np.linalg.svd(table, full_matrices=False)
         shares, moves = shares[:, :MOVES] * sizes[:MOVES], moves[:MOVES]
         most = np.abs(moves).max(1) / 32767
         moves = np.round(moves / most[:, None]).astype("<i2")
         off = np.linalg.norm(((shares * most) @ moves - table).reshape(-1, 3), axis=1) * 1000
         print(f"{MOVES} moves: off by {off.mean():.2f} mm, 1 of 100 by {np.percentile(off, 99):.2f}")
-        return shares * most, moves.reshape(MOVES, n, 3).transpose(1, 0, 2)
+        return shares * most, moves.reshape(MOVES, -1, 3).transpose(1, 0, 2)
 
     def write(self, one, both, path):
         (shares, moves), (more, both) = (self.moves(t) for t in (one, both - one - self.mirrored(one)))

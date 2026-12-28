@@ -211,8 +211,8 @@ impl Crease {
     /// The unit `normal` with the folds there in its length, for `TakeCrease` of
     /// scene3d_strand.hlsli; the ends are `along` from each other, and `share` of it is tissue.
     fn mark(&self, normal: Vec3, along: Vec3, share: f32) -> Vec3 {
-        let much = share * self.deep * smooth((1.0 - along.length() / self.long) / 0.25);
-        normal * (32.05 + self.turn + 0.9 * much)
+        let much = share * self.deep * smooth((0.9 - along.length() / self.long) / 0.4);
+        normal * (32.05 + self.turn + 0.75 * much)
     }
 }
 
