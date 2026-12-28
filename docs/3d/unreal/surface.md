@@ -95,3 +95,15 @@ Je mehr die Flächenprogramme können, desto länger übersetzt sie der Treiber 
 | mit allen sieben Teilen | 4,4 und 4,7 s | 3,7 s |
 
 Teuer ist jede weitere Stelle, die Spiegelbilder liest. Darum laufen Räume und erste Aufnahme sowie Fläche und Lack in je einer Schleife. Vorher waren es rund 8 s.
+
+## Kosten, wenn nichts davon benutzt wird
+
+Das Bild bleibt bitgleich, die Flächenprogramme werden aber etwas langsamer. Gemessen auf der RX 6700 XT unter Vulkan, 2026-12-28, Debug-Bau: eine Fläche über das ganze Bild bei 3840 × 2160 mit einer Aufnahme, ohne Räume, Relief und Lack. Angegeben ist die Spanne des schnellsten Zehntels aus fünf Läufen (Zeit bis zum Ende auf der Grafikkarte, je Bild):
+
+| Stand | matt | Metall, Rauheit 0,3 |
+| --- | --- | --- |
+| vor diesem Paket | 0,63 bis 0,65 ms | 1,24 bis 1,27 ms |
+| vor den Räumen | 0,70 bis 0,75 ms | 1,35 bis 1,40 ms |
+| mit allen sieben Teilen | 0,71 bis 0,82 ms | 1,41 bis 1,52 ms |
+
+Eine einzelne Aufnahme ist also nicht ganz so schnell wie vorher. Eigene Programme ohne Lack und Räume wären der nächste Schritt, wenn das stört.

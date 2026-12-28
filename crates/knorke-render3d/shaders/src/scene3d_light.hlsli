@@ -794,19 +794,23 @@ float3 ProbeAround(float3 pos, float3 n)
     if (PlaceCount.w < 1.0) {
         uint whole = uint(ProbeMin.w);
         uint sides = 8u * whole * whole - 2u;
-        float total = 0.0;
-        float most = 0.0;
         uint rooms = uint(PlaceStep.w);
-        [loop] for (uint j = 0u; j <= rooms; j++) {
-            // the probe last, as ProbeMirrored
-            float share = j < rooms ? RoomShare(j, pos, n) : 1.0 - most;
-            if (share > 0.0) {
-                one += share * ProbeSides(sides + (j < rooms ? uint(Rooms[3u * j].w) : 0u), n);
-                total += share;
-                most = max(most, share);
+        if (rooms == 0u) {
+            one = ProbeSides(sides, n);
+        } else {
+            float total = 0.0;
+            float most = 0.0;
+            [loop] for (uint j = 0u; j <= rooms; j++) {
+                // the probe last, as ProbeMirrored
+                float share = j < rooms ? RoomShare(j, pos, n) : 1.0 - most;
+                if (share > 0.0) {
+                    one += share * ProbeSides(sides + (j < rooms ? uint(Rooms[3u * j].w) : 0u), n);
+                    total += share;
+                    most = max(most, share);
+                }
             }
+            one /= total;
         }
-        one /= total;
         if (PlaceCount.w <= 0.0) {
             return one;
         }
