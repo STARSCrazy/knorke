@@ -21,9 +21,9 @@ Stand 2026-12-28. Ergänzt [C17](../3d-3-gpu-licht.md#c17-linse-belichtung-und-u
 - **Angabe:** `Focus::near`: ab dieser Tiefe ist alles scharf, Näheres verschwimmt. Bei der halben Tiefe ist `blur` erreicht, mehr wird es nicht. 0 = Nahes bleibt scharf wie bisher.
 - **Verfahren:**
   1. `scene3d_near.frag` sammelt in halber Auflösung mit 96 Proben ein, was Nahes auf den Punkt streut. Jede Probe zählt nach der Fläche, über die sie sich verteilt. Heraus kommen Farbe und Deckung.
-  2. `scene3d_lens.frag` legt das über das scharfe Bild. Am Rand des nahen Dings fehlt, was dahinter liegt; dort stehen die nächsten Bildpunkte daneben, die nicht nah sind.
-- **Test** (`what_is_close_before_the_eye_blurs_over_the_sharp_things_behind_its_edge`, Vulkan und D3D12): Ein nahes Brett läuft weich über scharfe Streifen, ohne Sprung an seiner alten Kante. Weiter weg sind die Streifen bitgleich. Liegt nichts nah genug, ist das ganze Bild bitgleich.
-- **Grenzen:** Was hinter dem nahen Ding verdeckt ist, wird aus der Nachbarschaft geraten. Kleine helle Punkte in stark verschwommenen nahen Dingen zerfallen in einzelne Proben.
+  2. `scene3d_lens.frag` legt das über das scharfe Bild. Am Rand des nahen Dings fehlt, was dahinter liegt; dort stehen die nächsten Bildpunkte daneben, die weniger verschwimmen als es selbst.
+- **Test** (`what_is_close_before_the_eye_blurs_over_the_sharp_things_behind_its_edge`, Vulkan und D3D12): Ein nahes Brett läuft weich über scharfe Streifen, ohne Sprung an seiner alten Kante, auch wenn die Streifen selbst schon leicht verschwimmen. Weiter weg sind die Streifen bitgleich. Liegt nichts nah genug, ist das ganze Bild bitgleich.
+- **Grenzen:** Was hinter dem nahen Ding verdeckt ist, wird aus der Nachbarschaft geraten. Kleine helle Punkte in stark verschwommenen nahen Dingen zerfallen in einzelne Proben. Zusammen mit `motion_blur` laufen schnell bewegte Farben vor dem Himmel weiter aus als ohne, denn die Linse liest das schon verwischte Bild.
 
 ## Farbsäume
 
@@ -56,7 +56,7 @@ Stand 2026-12-28.
 - **Verfahren** (`renderer/motion.rs`, `scene3d_motion.frag`): Aus der Tiefe eines Pixels und der Ansicht des letzten Bildes folgt, wo er damals stand. Entlang dieses Weges mitteln bis zu 24 Proben, höchstens 9 % der Bildhöhe weit. Etwas Näheres, das selbst kaum wandert, zieht keine Schlieren über den Hintergrund. Der Pass läuft vor der Linse.
 - **Sprung:** Ändert sich der Ort um mehr als 3 Einheiten, die Richtung um mehr als 45°, die Brennweite um mehr als etwa ein Drittel oder die Bildgröße, oder liegt das letzte Bild mehr als 0,25 s zurück, bleibt das Bild scharf.
 - **Test** (`a_moving_camera_blurs_and_a_standing_or_jumping_one_does_not`, Vulkan und D3D12, dazu `the_camera_moves_or_jumps`): Eine Drehung verwischt Streifen. Beim Schritt zur Seite verwischt das nahe Brett, die fernen Streifen behalten ihren Kontrast. Stehende Kamera, erstes Bild und Schnitt sind bitgleich.
-- **Grenzen:** Alles gilt als in der Welt stehend. Was sich selbst bewegt, bleibt vor einer ruhigen Kamera scharf. Eine Figur, der die Kamera folgt, verwischt dagegen mit. Wandert Nahes schnell über einen langsamen Hintergrund, bleibt seine äußere Kante halb hart. Durchsichtiges verwischt wie das, was dahinter liegt.
+- **Grenzen:** Alles gilt als in der Welt stehend. Was sich selbst bewegt, bleibt vor einer ruhigen Kamera scharf. Eine Figur, der die Kamera folgt, verwischt dagegen mit. Wandert Nahes schnell über einen langsamen Hintergrund, bleibt seine äußere Kante halb hart. Sehr schnelle Schwenks (Weg über etwa 50 Pixel) zeigen an kleinen Lampen feine Streifen, weil es bei 24 Proben bleibt. Durchsichtiges verwischt wie das, was dahinter liegt.
 
 ## Farbtabelle
 

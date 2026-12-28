@@ -483,10 +483,14 @@ fn what_is_close_before_the_eye_blurs_over_the_sharp_things_behind_its_edge() {
         assert_eq!((sharp[middle - 1] < 100, sharp[middle]), (true, 255));
         assert!(sharp[..middle - 15] == soft[..middle - 15], "{soft:?}");
         assert!(soft[middle + 15..].iter().all(|&v| v == 255), "{soft:?}");
-        let over = &soft[middle - 15..middle + 15];
-        let jump = over.windows(2).map(|w| w[0].abs_diff(w[1])).max().unwrap();
-        assert!(jump < 45, "no hard line is left: {jump} {over:?}");
-        assert!((120..220).contains(&soft[middle]), "{over:?}");
+        // nor if the stripes are a little too near themselves
+        for picture in [&soft, &shot(2.5)] {
+            let over = &picture[middle - 15..middle + 15];
+            let jump = over.windows(2).map(|w| w[0].abs_diff(w[1])).max().unwrap();
+            assert!(jump < 45, "no hard line is left: {jump} {over:?}");
+            assert!(over[19] < 240, "it thins out on its own side too: {over:?}");
+        }
+        assert!((120..220).contains(&soft[middle]), "{soft:?}");
         let options = Options3d {
             focus: Some(Focus {
                 distance: 4.5,

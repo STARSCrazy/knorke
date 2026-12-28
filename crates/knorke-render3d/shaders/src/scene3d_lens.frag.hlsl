@@ -42,15 +42,16 @@ float4 FrontAt(float2 at)
     return Front.SampleLevel(FrontLinear, 0.5 * at / float2(w, h), 0);
 }
 
-// What probably lies behind the front at pixel p, whose colour there is c: the nearest around it that is not front.
-float3 Behind(int2 p, float3 c, float2 apart)
+// What probably lies behind the front at pixel p, which has the colour c and spreads so far: what is around it and
+// spreads less, the nearest most. Where there is hardly any it stays c, bit by bit.
+float3 Behind(int2 p, float3 c, float spread, float2 apart)
 {
-    float3 sum = 1e-6 * c;
-    float say = 1e-6;
+    float say = 1.0 / (1.0 + Sharp.z * Sharp.z);
+    float3 sum = say * c;
     for (int k = 0; k < kTaps; k++) {
         float2 off = Sharp.z * Spiral(k, kTaps);
         int2 q = clamp(p + int2(round(off)), 0, int2(Meter.xy) - 1);
-        float w = (1.0 - InFront(SpreadNear(q))) / (1.0 + dot(off, off));
+        float w = saturate(1.0 - SpreadNear(q) / spread) / (1.0 + dot(off, off));
         sum += w * Seen(q, apart);
         say += w;
     }
@@ -80,9 +81,9 @@ float4 main(float4 position : SV_Position) : SV_Target0
     }
     if (Sharp.z * Sharp.w > 0.0) {
         float4 front = FrontAt(position.xy);
-        float own = InFront(SpreadNear(p));
+        float spread = SpreadNear(p), own = InFront(spread);
         if (own > 0.0 && front.a < 0.999) {
-            c = lerp(c, Behind(p, c, apart), own);
+            c = lerp(c, Behind(p, c, spread, apart), own);
         }
         float3 covered = front.a;
         if (Rim.w > 0.0) {
