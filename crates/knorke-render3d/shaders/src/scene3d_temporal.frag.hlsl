@@ -124,37 +124,39 @@ Kept main(float4 position : SV_Position)
     // widens the box also in the frames without it; an edge that only passes does so little.
     float3 spread = sqrt(max(square - mean * mean, 0.0));
     float late = 0.0;
-    float3 kept = 0.0;
-    float count = 0.0;
+    bool beside = nearest > 1.1 * depth, known = false;
     if (Last.w != 0.0 && all(from > 0.0) && all(from < size)) {
         float was = depth / max(ThenAt(position.xy, depth).z, 0.05);
-        float reach = 0.5 + 0.5 / Raster.z;
-        float2 old = Deep.Load(int3(from, 0));
-        float far = old.r, near = old.r;
-        [unroll] for (int i = 0; i < 4; i++) {
-            float2 corner = from + reach * float2(i & 1 ? 1.0 : -1.0, i & 2 ? 1.0 : -1.0);
-            float z = Deep.Load(int3(clamp(int2(corner), 0, int2(size) - 1), 0)).r;
+        float far = 1.0, near = 0.0;
+        [unroll] for (int i = 0; i < 9; i++) {
+            int2 t = int2(from) + int2(i % 3, i / 3) - 1;
+            float z = Deep.Load(int3(clamp(t, 0, int2(size) - 1), 0)).r;
             far = min(far, z);
             near = max(near, z);
         }
         // something stood before this if all around there was nearer
-        if (far <= 1.1 * was) {
-            kept = Before(from, size);
-            count = Light.SampleLevel(LightLinear, from / size, 0).a;
-            // a thing that goes past by itself or because the eye does takes its colour along
-            float past = 0.0;
-            if (near > 1.1 * was) {
-                // before the sky it may be anywhere: as if it were 30 units away
-                float before = max(2.0 * depth, Lens.w / 30.0);
-                past = length(Stands(position.xy, depth) - Stands(position.xy, before));
-            }
-            late = alive ? 0.0 : old.g * saturate(1.0 - 2.0 * past);
-            float3 box = kBox * max(spread, kWide * lerp(late, spread.x, kLate) * float3(1.0, 0.5, 0.5)) + 0.002;
-            float3 seen = Seen(kept) - mean;
-            float3 over = abs(seen) / box;
-            float out_ = max(over.x, max(over.y, over.z));
-            kept = out_ > 1.0 ? Lit(mean + seen / out_) : kept;
-        }
+        known = far <= 1.1 * was;
+        beside = beside || near > 1.1 * was;
+        late = known ? Deep.Load(int3(from, 0)).g : 0.0;
+    }
+    late = alive ? 0.0 : lerp(late, spread.x, kLate);
+    if (beside) {
+        // what goes past because the eye moves would leave its colour here; before the sky it may be anywhere: as if it
+        // were 30 units away
+        float before = max(2.0 * depth, Lens.w / 30.0);
+        late *= saturate(1.0 - 2.0 * length(Stands(position.xy, depth) - Stands(position.xy, before)));
+    }
+
+    float3 kept = 0.0;
+    float count = 0.0;
+    if (known) {
+        kept = Before(from, size);
+        count = Light.SampleLevel(LightLinear, from / size, 0).a;
+        float3 box = kBox * max(spread, kWide * late * float3(1.0, 0.5, 0.5)) + 0.002;
+        float3 seen = Seen(kept) - mean;
+        float3 over = abs(seen) / box;
+        float out_ = max(over.x, max(over.y, over.z));
+        kept = out_ > 1.0 ? Lit(mean + seen / out_) : kept;
     }
 
     float unsure = max(kGuess - count, 0.0);
@@ -162,6 +164,6 @@ Kept main(float4 position : SV_Position)
     float4 sum = float4(kept * say, say) + own + guess * (unsure / guess.a);
     Kept o;
     o.light = float4(sum.rgb / sum.a, min(count + unsure + fell, kMost));
-    o.deep = float2(depth, alive ? 0.0 : lerp(late, spread.x, kLate));
+    o.deep = float2(depth, late);
     return o;
 }

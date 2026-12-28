@@ -96,13 +96,33 @@ fn fine_things() -> Yard {
             yard.board(floor, at(x, -0.8, z - 4.0), at(4., 0., 0.), at(0., 0., 4.));
         }
     }
-    yard.board(wall, at(-2.2, -0.8, -4.5), at(1.8, 0., 0.4), at(0., 1.8, 0.))
-        .board(white, at(0.2, -0.8, -3.0), at(0.5, 0.1, 0.), at(0.35, 1.3, 0.))
-        .board(dark, at(1.0, -0.8, -5.0), at(0.9, 0., 0.), at(-0.2, 2.2, 0.));
+    yard.board(
+        wall,
+        at(-2.2, -0.8, -4.5),
+        at(1.8, 0., 0.4),
+        at(0., 1.8, 0.),
+    )
+    .board(
+        white,
+        at(0.2, -0.8, -3.0),
+        at(0.5, 0.1, 0.),
+        at(0.35, 1.3, 0.),
+    )
+    .board(
+        dark,
+        at(1.0, -0.8, -5.0),
+        at(0.9, 0., 0.),
+        at(-0.2, 2.2, 0.),
+    );
     for k in 0..5 {
         let x = -0.9 + 0.45 * k as f32;
-        // a pixel is 0.0125 wide there
-        yard.board(white, at(x, -0.7, -2.5), at(0.004, 0., 0.), at(0.3, 1.8, 0.));
+        // a pixel is 0.0145 wide there
+        yard.board(
+            white,
+            at(x, -0.7, -2.5),
+            at(0.004, 0., 0.),
+            at(0.3, 1.8, 0.),
+        );
     }
     yard
 }
@@ -235,7 +255,11 @@ fn a_standing_picture_comes_near_the_mean_of_many_samples() {
                 }
                 last = shot;
             }
-            println!("share {share}: plain {plain:.2}, after 1, 4, 8, 16, 32, 64 {after:.2?}, flicker {flicker:.2}");
+            println!(
+                "share {share}: plain {plain:.2}, after 1, 4, 8, 16, 32, 64 {after:.2?}, flicker {flicker:.2}"
+            );
+            assert!(after[5] < 0.4 * plain, "share {share}: {after:?}");
+            assert!(flicker < 0.15 * plain, "share {share}: {flicker}");
             look(&format!("temporal_{share}"), &last, W);
         }
     });
@@ -245,7 +269,7 @@ fn a_standing_picture_comes_near_the_mean_of_many_samples() {
 fn a_thin_thing_that_moves_leaves_no_trail() {
     on_each_backend(|gpu, packs| {
         for share in [1.0, 0.67, 0.5] {
-            // a wall, and before it a pole two pixels wide that goes three to the right in every frame
+            // a wall, and before it a pole of 1.7 pixels that goes 2.6 to the right in every frame
             let mut yard = Yard::new();
             let (grey, white) = (yard.paint(&[60], 1), yard.paint(&[250], 1));
             yard.board(grey, at(-9., -9., -4.), at(18., 0., 0.), at(0., 18., 0.))
@@ -270,8 +294,20 @@ fn a_thin_thing_that_moves_leaves_no_trail() {
                     }
                     row(&film.shot(&yard, eye, over(None)))
                 };
-                let pole = sharp.iter().position(|&v| v > 200).unwrap();
-                println!("{share} {moves}: {:?}\n   {:?}", &now[pole - 16..pole + 10], &sharp[pole - 16..pole + 10]);
+                let first = sharp.iter().position(|&v| v > 200).unwrap();
+                let last = sharp.iter().rposition(|&v| v > 200).unwrap();
+                println!("{share} {moves}: {:?}", &now[first - 16..last + 16]);
+                for (x, v) in now.iter().enumerate().take(last + 40).skip(first - 40) {
+                    let off = (first.saturating_sub(x)).max(x.saturating_sub(last));
+                    // the edge itself is soft, and at half the size a sample is two pixels wide
+                    let trail = i16::from(*v) - 60;
+                    assert!(
+                        off <= 3 || trail.abs() <= 3,
+                        "share {share}, {moves}: {trail} at {off} pixels"
+                    );
+                }
+                let shows = now[first - 1..=last + 1].iter().max().unwrap();
+                assert!(*shows > if share < 0.6 { 80 } else { 150 }, "{shows}");
             }
         }
     });

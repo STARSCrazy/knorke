@@ -1,5 +1,6 @@
-//! The way everything goes from frame to frame, and the blur of what moves ([`Options3d::motion_blur`]). `scene3d_motion.frag` finds from a pixel's
-//! depth where it stood in the last frame's view, and takes the mean along a part of that way.
+//! How everything goes from frame to frame, and the blur of what moves
+//! ([`Options3d::motion_blur`]). `scene3d_motion.frag` finds from a pixel's depth where it stood in
+//! the last frame's view, and takes the mean along a part of that way.
 //!
 //! What moved by itself has its vertices of the last frame kept beside the new ones. Only frames
 //! with such a thing draw a map of its ways and the longest of them per tile; there a pixel knows

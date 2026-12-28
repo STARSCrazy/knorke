@@ -236,7 +236,8 @@ const BEND: ProgramIndex = 84;
 const WAYS: ProgramIndex = 86;
 const WAY_TILES: ProgramIndex = 87;
 const MOTION_OWN: ProgramIndex = 88;
-/// Many frames to one picture: the samples gathered, the ways as large as the full picture, and the picture sharpened.
+/// Many frames to one picture: the samples gathered, the ways as large as the full picture, and
+/// the picture sharpened.
 const TEMPORAL: ProgramIndex = 89;
 const TEMPORAL_WAYS: ProgramIndex = 90;
 const SHARPEN: ProgramIndex = 91;
@@ -735,10 +736,10 @@ pub struct Options3d {
     /// Gathers the picture from many frames (Unreal: Temporal Super Resolution): smooth edges, calm
     /// textures, and thin things that do not flicker. The scene is drawn at this share of the
     /// target's width and height, 0.5 to 1, each frame shifted by a part of a pixel; the picture
-    /// has the target's full size and nearly its detail after some ten frames at 1, forty at 0.5.
+    /// has the target's full size and nearly its detail after some eight frames at 1, thirty at 0.5.
     /// The share may change from frame to frame, [`DynamicResolution`](crate::DynamicResolution)
-    /// picks one. In place of `smooth_edges`; not with a palette (`quantize`) or `outlines`, which are about hard
-    /// pixels.
+    /// picks one. In place of `smooth_edges`; not with a palette (`quantize`) or `outlines`, which
+    /// are about hard pixels.
     ///
     /// The picture needs frames to follow each other: draw one per frame shown, with the
     /// scene's own view. What the camera's motion moves and a [`MeshDraw`] with new vertices or pose
