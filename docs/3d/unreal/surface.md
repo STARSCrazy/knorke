@@ -85,25 +85,28 @@ Stand 2026-12-28.
   - Wo `take_light` Licht an Orten aufgenommen hat, bleiben matte Flächen dabei.
   - Kästen sollten aneinanderstoßen. In einer Lücke scheint die erste Aufnahme durch.
 
-## Übersetzungszeit der Shader
-
-Je mehr die Flächenprogramme können, desto länger übersetzt sie der Treiber beim allerersten Start. Danach liegen sie in seinem Zwischenspeicher. Gemessen auf der RX 6700 XT unter Vulkan, 2026-12-28, Debug-Bau, erstes `prepare` einer leeren Szene mit Licht, je zwei Läufe mit neuem Programmnamen:
-
-| Stand | erstes `prepare` | zusätzlich mit Umrissen |
-| --- | --- | --- |
-| vor diesem Paket | 2,1 und 2,4 s | 1,7 und 1,9 s |
-| mit allen sieben Teilen | 4,4 und 4,7 s | 3,7 s |
-
-Teuer ist jede weitere Stelle, die Spiegelbilder liest. Darum laufen Räume und erste Aufnahme sowie Fläche und Lack in je einer Schleife. Vorher waren es rund 8 s.
-
 ## Kosten, wenn nichts davon benutzt wird
 
-Das Bild bleibt bitgleich, die Flächenprogramme werden aber etwas langsamer. Gemessen auf der RX 6700 XT unter Vulkan, 2026-12-28, Debug-Bau: eine Fläche über das ganze Bild bei 3840 × 2160 mit einer Aufnahme, ohne Räume, Relief und Lack. Angegeben ist die Spanne des schnellsten Zehntels aus fünf Läufen (Zeit bis zum Ende auf der Grafikkarte, je Bild):
+Leuchten, Tiefe, Klarlack und Räume machen die Flächenprogramme langsamer, auch wo sie nichts tun. Darum gibt es die deckenden Flächenprogramme doppelt (`PLAIN` in `renderer.rs`, `SCENE3D_PLAIN` in den Shadern): Solange keine Textur der Szene so etwas hat und kein Raum aufgenommen ist, zeichnen die schlichten. Beide geben dasselbe Bild. Die Tests vergleichen sie bitgleich, denn dort trägt eine andere Textur der Szene die Angabe.
 
-| Stand | matt | Metall, Rauheit 0,3 |
+Gemessen auf der RX 6700 XT unter Vulkan, 2026-12-28, Debug-Bau: ein Netz über das ganze Bild bei 3840 × 2160 mit einer Aufnahme, acht Bilder je Befehlspuffer, Zeit je Bild bis zum Ende auf der Grafikkarte, Mittel des schnellsten Zehntels, Spanne aus drei Läufen:
+
+| Fläche | vor diesem Paket | schlicht | mit allem |
+| --- | --- | --- | --- |
+| eben, matt | 0,65 bis 0,67 ms | 0,72 bis 0,73 ms | 0,77 bis 0,80 ms |
+| eben, Metall | 1,31 bis 1,36 ms | 1,35 bis 1,37 ms | 1,49 bis 1,50 ms |
+| rund, matt | 0,93 bis 0,97 ms | 0,96 bis 0,99 ms | 1,12 ms |
+| rund, Metall | 1,62 bis 1,69 ms | 1,65 bis 1,67 ms | 1,94 bis 1,96 ms |
+
+Was den schlichten auf ebenen Flächen noch fehlt, kosten die Normal-Maps, die dort jetzt auch wirken. Durchsichtige Flächen haben nur die vollen Programme.
+
+## Übersetzungszeit der Shader
+
+Je mehr die Flächenprogramme können, desto länger übersetzt sie der Treiber beim allerersten Start. Danach liegen sie in seinem Zwischenspeicher. Übersetzt wird, was die Szene braucht. Kommt das erste Leuchten oder der erste Raum erst mitten im Spiel, stockt es dort einmal. Gemessen auf der RX 6700 XT unter Vulkan, 2026-12-28, Debug-Bau, erstes `prepare` einer leeren Szene mit Licht, je zwei Läufe mit neuem Programmnamen:
+
+| Programme | erstes `prepare` | zusätzlich mit Umrissen |
 | --- | --- | --- |
-| vor diesem Paket | 0,63 bis 0,65 ms | 1,24 bis 1,27 ms |
-| vor den Räumen | 0,70 bis 0,75 ms | 1,35 bis 1,40 ms |
-| mit allen sieben Teilen | 0,71 bis 0,82 ms | 1,41 bis 1,52 ms |
+| schlicht | 3,0 und 3,1 s | 2,2 und 2,3 s |
+| mit allem | 4,3 und 4,4 s | 3,5 und 3,6 s |
 
-Eine einzelne Aufnahme ist also nicht ganz so schnell wie vorher. Eigene Programme ohne Lack und Räume wären der nächste Schritt, wenn das stört.
+Teuer ist jede weitere Stelle, die Spiegelbilder liest. Darum laufen Räume und erste Aufnahme sowie Fläche und Lack in je einer Schleife.

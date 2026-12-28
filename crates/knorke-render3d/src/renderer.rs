@@ -191,6 +191,18 @@ const FLARE_GLASS: ProgramIndex = 51;
 const MOTION: ProgramIndex = 52;
 /// Glass that bends what is behind it, `+ 1` with back faces culled.
 const BEND: ProgramIndex = 53;
+/// `PLAIN + program`: those of `0..LOOK` that draw opaque surfaces ([`plain`]) for frames without
+/// extras and rooms, which slow down every surface even where nothing uses them.
+const PLAIN: ProgramIndex = 55;
+
+/// The fragment program of `PLAIN + p`, if `p` has one.
+const fn plain(p: ProgramIndex) -> Option<&'static str> {
+    match p % NORMALS {
+        GRID | MESH_CULL | MESH | QUADS => Some("scene3d_surface_plain.frag"),
+        SMOOTH_CULL | SMOOTH | HAIR => Some("scene3d_smooth_plain.frag"),
+        _ => None,
+    }
+}
 
 /// Format of the second target of the opaque programs with outlines: face normal and view depth
 /// in full floats, as the CPU's G-buffer compares them.
@@ -356,8 +368,8 @@ const LOOK_PROGRAM: ProgramDesc =
 /// The scene programs, the opaque ones again with the outlines' second target, the look pass
 /// and the passes of ambient occlusion, mist, lens, mirror, stains, sea and sky, and those over
 /// the finished picture.
-const PROGRAMS: [ProgramDesc; BEND + 2] = {
-    let mut all = [LOOK_PROGRAM; BEND + 2];
+const PROGRAMS: [ProgramDesc; PLAIN + LOOK] = {
+    let mut all = [LOOK_PROGRAM; PLAIN + LOOK];
     let mut i = 0;
     while i < LOOK {
         all[i] = if i < NORMALS {
@@ -371,6 +383,9 @@ const PROGRAMS: [ProgramDesc; BEND + 2] = {
                 ..SCENE_PROGRAMS[i - NORMALS]
             }
         };
+        if let Some(fragment) = plain(i) {
+            all[PLAIN + i] = ProgramDesc { fragment, ..all[i] };
+        }
         i += 1;
     }
     all[OCCLUSION] = ProgramDesc::new(
@@ -1232,6 +1247,8 @@ pub struct Renderer3d<'d> {
     bends: bool,
     /// Whether the frame is one of the probe's pictures.
     probing: bool,
+    /// Whether the frame draws with the programs of [`PLAIN`].
+    plain: bool,
     /// From the first stain on.
     stains: Option<stains::Stains<'d>>,
 }
@@ -1362,6 +1379,7 @@ impl<'d> Renderer3d<'d> {
             behind: None,
             bends: false,
             probing: false,
+            plain: true,
             stains: None,
             metered: None,
             meter_fresh: true,
@@ -1457,6 +1475,15 @@ impl<'d> Renderer3d<'d> {
                 || !self.after.is_empty()
                 || !frame.scene.stains.is_empty(),
         )?;
+        if self.pool.refresh(&frame.scene.textures) {
+            self.texels
+                .write(bytemuck::cast_slice(self.pool.texels()))?;
+            self.infos.write(bytemuck::cast_slice(self.pool.infos()))?;
+            self.pool_pending = true;
+            self.pictures.retain(&self.pool);
+        }
+        let rooms = (self.probe.as_ref()).is_some_and(|maps| maps.rooms().next().is_some());
+        self.plain = !self.pool.has_extras() && !rooms;
         for p in 0..LOOK {
             if p >= NORMALS && !self.outlines {
                 break;
@@ -1466,6 +1493,7 @@ impl<'d> Renderer3d<'d> {
             } else {
                 self.scene_format
             };
+            let p = self.variant(p);
             self.pipelines.get(&mut self.shaders, p, f)?;
         }
         if self.pixel.is_some() {
@@ -1543,13 +1571,6 @@ impl<'d> Renderer3d<'d> {
             (o.shadow_stipple && alpha > 0.0).then_some(if alpha < 1.0 { alpha } else { 1.0 })
         };
         let mut heights = NO_HEIGHTS;
-        if self.pool.refresh(&scene.textures) {
-            self.texels
-                .write(bytemuck::cast_slice(self.pool.texels()))?;
-            self.infos.write(bytemuck::cast_slice(self.pool.infos()))?;
-            self.pool_pending = true;
-            self.pictures.retain(&self.pool);
-        }
         light.set_surfaces(self.pool.surfaces());
         if self.srgb.bytes == 0 {
             let table: [f32; 256] =
@@ -2831,6 +2852,15 @@ impl<'d> Renderer3d<'d> {
         Ok(())
     }
 
+    /// The program of `0..LOOK` that draws for `p` in this frame.
+    fn variant(&self, p: ProgramIndex) -> ProgramIndex {
+        if self.plain && plain(p).is_some() {
+            PLAIN + p
+        } else {
+            p
+        }
+    }
+
     /// Records the uploads and the frame's render pass into `cmd`, drawing into `target`
     /// (the texture `prepare` saw). Never submits (ADR 0002).
     pub fn record(
@@ -3197,7 +3227,7 @@ impl<'d> Renderer3d<'d> {
             };
             let bind = |pass: &mut RenderPass<'_>, view: &[u8]| {
                 pass.bind_program(
-                    pipeline(program + opaque)?,
+                    pipeline(self.variant(program + opaque))?,
                     &Bindings {
                         vertex: StageBindings {
                             storage_buffers: storage,

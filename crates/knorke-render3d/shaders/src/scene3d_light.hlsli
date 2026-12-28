@@ -440,6 +440,9 @@ uint ReliefOf(uint id)
 // relief, how much varnish lies on it; 0 = none.
 uint4 ExtrasOf(uint id)
 {
+#ifdef SCENE3D_PLAIN
+    return 0u;
+#endif
     uint z = Counts.w == 0u ? 0u : STORAGE_LOAD(TexInfo, Infos, Counts.w + id).info.z;
     return (z >> 31) != 0u ? STORAGE_LOAD(TexInfo, Infos, (z & 0x7fffffffu) >> 4).info : 0u;
 }
@@ -787,6 +790,14 @@ float RoomShare(uint k, float3 pos, float3 n)
     return saturate(1.0 - length(beside) * lo.w);
 }
 
+uint RoomCount()
+{
+#ifdef SCENE3D_PLAIN
+    return 0u;
+#endif
+    return uint(PlaceStep.w);
+}
+
 // The same at `pos`: mixed from the eight places around it, where the light was taken at places.
 float3 ProbeAround(float3 pos, float3 n)
 {
@@ -794,7 +805,7 @@ float3 ProbeAround(float3 pos, float3 n)
     if (PlaceCount.w < 1.0) {
         uint whole = uint(ProbeMin.w);
         uint sides = 8u * whole * whole - 2u;
-        uint rooms = uint(PlaceStep.w);
+        uint rooms = RoomCount();
         if (rooms == 0u) {
             one = ProbeSides(sides, n);
         } else {
@@ -857,7 +868,7 @@ float3 ProbeMirrored(float3 pos, float3 m, float3 r, float rough)
     float3 mix = 0.0;
     float total = 0.0;
     float most = 0.0;
-    uint rooms = uint(PlaceStep.w);
+    uint rooms = RoomCount();
     [loop] for (uint k = 0u; k <= rooms; k++) {
         float share = 1.0 - most;
         float3 at = ProbeAt.xyz;

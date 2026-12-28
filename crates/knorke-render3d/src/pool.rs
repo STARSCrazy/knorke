@@ -115,6 +115,11 @@ impl TexelPool {
         self.textures
     }
 
+    /// Whether any texture has an entry of extras.
+    pub(crate) fn has_extras(&self) -> bool {
+        self.surfaces != 0 && self.infos.len() > self.surfaces as usize + self.textures
+    }
+
     /// The entries of texture `id` and its levels, widest first.
     pub(crate) fn chain(&self, id: usize) -> impl Iterator<Item = TexInfo> + '_ {
         let next = |k: u32| self.infos.get(k as usize).copied();
@@ -279,7 +284,7 @@ mod tests {
         );
         assert!(store.set_relief(1, Some((3, 26))) && pool.refresh(&store));
         assert_eq!(pool.infos()[n + 1], [0, 0, 0, 26 << 16 | 3]);
-        assert!(store.set_relief(1, None));
+        assert!(store.set_relief(1, None) && !pool.has_extras());
         // extras follow the surfaces
         let glow = |map| Some(knorke_scene3d::textures::Glow { map, strength: 2.0 });
         assert!(store.set_glow(2, glow(Some(0))) && !store.set_glow(2, glow(Some(99))));
@@ -298,6 +303,7 @@ mod tests {
         let coated = Some(knorke_scene3d::textures::Surface { coat: 7.0, ..s });
         assert!(store.set_surface(2, coated) && pool.refresh(&store));
         assert_eq!(pool.infos()[first..], [[0, 0, 0, 1f32.to_bits()]]);
+        assert!(pool.has_extras());
         assert!(store.set_surface(2, None) && pool.refresh(&store));
         assert_eq!((pool.surfaces(), pool.infos().len()), (0, n));
     }
