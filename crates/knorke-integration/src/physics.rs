@@ -12,7 +12,9 @@ use core::cell::RefCell;
 use knorke_collision::{Body, Filter, Hit, Query, Shape, Target};
 use knorke_math::{Ray2, Rot2, Vec2};
 use knorke_physics::{BodyHandle, D2, QueryFilter, Shape2};
-pub use knorke_physics::{Liquid, World};
+pub use knorke_physics::{Liquid, World, grains};
+
+pub mod detail;
 
 /// Read-only view of a [`World<D2>`] as a [`Query`].
 pub struct PhysicsQuery<'w> {

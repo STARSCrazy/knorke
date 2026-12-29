@@ -103,6 +103,17 @@ von 27 vorab berechneten Läufen.
 cargo run --release -p knorke-integration --example physics_lab -- target/physics-lubrication-lab --lubrication-only
 ```
 
+### Materiallabor
+
+Im [Materiallabor](docs/3d/granularity.md) lassen sich neun 3D-Versuche mit Sand, Schlamm, Stoff, Weichkörpern und Bruch vergleichen. Die Detailstufe ändert nur die Darstellung. Für die Live-Werkzeuge mit installiertem Rust-Ziel `wasm32-unknown-unknown` beide Befehle ausführen. Für reine Wiedergabe reicht der zweite ohne den letzten Dateipfad. Anschließend `target/grain-lab/index.html` lokal öffnen.
+
+```sh
+cargo build --target wasm32-unknown-unknown --release -p knorke-wasm-probe --example grain_live
+cargo run --release -p knorke-integration --no-default-features --features physics --example grain_lab -- target/grain-lab target/wasm32-unknown-unknown/release/examples/grain_live.wasm
+```
+
+Der **GPU-Test** in der Navigation öffnet die zweite Datei `target/grain-lab/gpu.html`. Mit WebGPU berechnet sie bis zu 110.592 trockene Körner und zeigt bei unterstützter Zeitmessung den Aufwand für Physik und Darstellung getrennt an.
+
 ### 3D-Physiklabor
 
 Das Beispiel erzeugt 15 einzeln abspielbare Szenen mit Knorkes 3D-Physik und Software-Renderer. Die elastischen Versuche zeigen Spitzstab, Kugelkopf sowie eine anatomische Skizze mit Penis, Vulva und Vaginalkanal. **Kontakt → Direktvergleich** zeigt trockene und gleitfähige Kontakte bei derselben begrenzten Antriebskraft im selben Simulationsschritt nebeneinander. In der anatomischen Szene zeigt **Beckenschnitt · Direktvergleich** den Kanal und seine Lage zu den Nachbarorganen. Danach `target/physics-lab/index.html` im Browser öffnen. **Vergrößern** öffnet die aktive Szene in einer Großansicht, **Escape** schließt sie.

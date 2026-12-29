@@ -11,6 +11,33 @@ use knorke_physics::Dim;
 use knorke_types::{EventQueue, Parallel, Serial, Tick};
 use std::time::Instant;
 
+#[path = "../../../crates/knorke-integration/examples/grain_lab/scenes.rs"]
+mod scenes;
+
+fn materials() {
+    for scene in scenes::ALL {
+        let mut lab = scenes::Lab::new(scene);
+        let mut samples = [0.; scenes::TICKS as usize];
+        for (i, sample) in samples.iter_mut().enumerate() {
+            let start = Instant::now();
+            lab.step(i as u32, None);
+            *sample = start.elapsed().as_secs_f64() * 1e3;
+        }
+        if scene == scenes::Scene::Vessel {
+            assert!(lab.cracks > 0);
+            assert_eq!(lab.broken_glass().count(), lab.cracks);
+        }
+        samples.sort_unstable_by(f64::total_cmp);
+        println!(
+            "{}: {} particles, median {:.3} ms, p95 {:.3} ms",
+            scene.info().0,
+            lab.g.particles().len(),
+            samples[samples.len() / 2],
+            samples[95 * samples.len() / 100],
+        );
+    }
+}
+
 fn phases<D: Dim, P: Parallel>(
     name: &str,
     mut world: knorke_physics::World<D>,
@@ -43,6 +70,7 @@ fn phases<D: Dim, P: Parallel>(
 }
 
 fn main() {
+    materials();
     println!(
         "{} logical cores, rayon threads: {}\n",
         std::thread::available_parallelism().map_or(1, |c| c.get()),

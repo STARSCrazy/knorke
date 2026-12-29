@@ -646,7 +646,10 @@ version = "0.0.1"
 dependencies = [
  "knorke-agent",
  "knorke-grid",
+ "knorke-math",
  "knorke-navigation",
+ "knorke-observe",
+ "knorke-physics",
  "knorke-scene",
  "knorke-stealth",
  "knorke-types",

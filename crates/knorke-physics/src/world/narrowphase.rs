@@ -57,8 +57,20 @@ impl<D: Dim> World<D> {
                             b.restitution
                         },
                         rolling: {
-                            let ra = a.rolling_resistance * a.shape.extent();
-                            let rb = b.rolling_resistance * b.shape.extent();
+                            // A passive surface contributes its material, never the size
+                            // of the level tile. Keep the two dynamic levers independent.
+                            let ra = a.rolling_resistance
+                                * if a.is_dynamic() {
+                                    a.shape.extent()
+                                } else {
+                                    b.shape.extent()
+                                };
+                            let rb = b.rolling_resistance
+                                * if b.is_dynamic() {
+                                    b.shape.extent()
+                                } else {
+                                    a.shape.extent()
+                                };
                             if ra > rb { ra } else { rb }
                         },
                         sensor: a.sensor || b.sensor,

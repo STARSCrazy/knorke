@@ -181,12 +181,26 @@ impl View {
                     0.011
                 };
                 let radius = (0.008 + 1.1 * drop.volume.sqrt()).clamp(min_radius, 0.039);
-                mesh(
-                    &mut self.vertices,
-                    Shape3::sphere(radius),
+                // A large airborne parcel can stand for a small spray without
+                // changing its conserved volume or the number of impact events.
+                let divisions = if drop.velocity.length_squared() > 4.0 && radius > 0.025 {
+                    2
+                } else {
+                    1
+                };
+                for sample in knorke_integration::physics::detail::cluster(
+                    knorke_types::Seed(19),
                     shift + drop.position,
-                    Quat::IDENTITY,
-                );
+                    radius,
+                    divisions,
+                ) {
+                    mesh(
+                        &mut self.vertices,
+                        Shape3::sphere(sample.radius),
+                        sample.position,
+                        Quat::IDENTITY,
+                    );
+                }
             }
             self.flush(if viscous { GOLD } else { SPRAY_HIGHLIGHT });
             if let Some(ball) = lane.ball() {
@@ -566,6 +580,19 @@ impl View {
             let held = body.position() + body.rotation().rotate(UP * 0.42);
             self.ball(lab.hand, 0.13, TURQUOISE);
             self.line(held, lab.hand, 0.028, TURQUOISE);
+        }
+        if lab.demo == Demo::Wall {
+            for (id, &(born, at)) in lab.cracks.iter().enumerate() {
+                let age = (lab.tick - born) as f32 / 60.;
+                for chip in knorke_integration::physics::detail::chips(
+                    knorke_types::Seed(id as u64),
+                    at,
+                    age,
+                    3,
+                ) {
+                    self.ball(chip.position, chip.radius, ORANGE);
+                }
+            }
         }
         if lab.demo == Demo::Blast {
             self.ball(BLAST, 0.13, ORANGE);

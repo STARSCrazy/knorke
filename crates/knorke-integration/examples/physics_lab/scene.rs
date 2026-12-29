@@ -62,7 +62,7 @@ impl Demo {
             Self::Wall => (
                 "11-wall",
                 "Einschlag in eine Wand aus 140 Klötzen",
-                "Eine schwere Kugel reißt ein Loch in die Wand. Die Klötze darüber verlieren ihre Auflage und stürzen in die Lücke. Jeder Klotz ist ein eigener Starrkörper.",
+                "Federnde Fugen halten 140 Klötze zusammen. Die Kugel überdehnt die Fugen am Einschlag. Erst dort lösen sich die Teile.",
             ),
             Self::Sensor => (
                 "02-sensor",
@@ -167,6 +167,8 @@ pub(super) struct Lab {
     pub(super) focus: Option<Body>,
     pub(super) sensor_active: bool,
     pub(super) blast_hits: usize,
+    pub(super) cracks: Vec<(u64, Vec3)>,
+    mortar: Vec<Joint>,
     sensor_changes: usize,
     ccd_fired: bool,
     events: EventQueue<Event<D3>>,
@@ -208,6 +210,8 @@ impl Lab {
             focus: None,
             sensor_active: false,
             blast_hits: 0,
+            cracks: Vec::new(),
+            mortar: Vec::new(),
             sensor_changes: 0,
             ccd_fired: false,
             cursor: events.cursor_at_end(),
@@ -232,11 +236,33 @@ impl Lab {
                 );
             }
             Demo::Wall => {
+                let mut blocks = Vec::new();
                 for row in 0..10 {
                     for column in 0..14 {
                         let at =
                             Vec3::new((column as f32 - 6.5) * 0.61, 0.7, 0.3 + row as f32 * 0.6);
-                        lab.dynamic(Shape3::cuboid(Vec3::splat(0.3)), at);
+                        let brick = lab.dynamic(Shape3::cuboid(Vec3::splat(0.3)), at);
+                        // Tie both faces. A single central spring would act as a hinge.
+                        for offset in [1, 14] {
+                            if (offset == 1 && column == 0) || (offset == 14 && row == 0) {
+                                continue;
+                            }
+                            let other = blocks[blocks.len() - offset];
+                            let there = lab.world.body(other).unwrap().position();
+                            for side in [-0.24, 0.24] {
+                                let arm = Vec3::new(0.0, side, 0.0);
+                                let mut joint =
+                                    JointDesc::rod(brick, Some(other), at + arm, there + arm);
+                                if let JointDesc::Distance { spring, .. } = &mut joint {
+                                    *spring = Some(knorke_physics::Spring {
+                                        hertz: 19.0,
+                                        damping_ratio: 0.65,
+                                    });
+                                }
+                                lab.mortar.push(lab.world.insert_joint(&joint).unwrap());
+                            }
+                        }
+                        blocks.push(brick);
                     }
                 }
             }
@@ -345,6 +371,14 @@ impl Lab {
             let tick = Tick(self.tick);
             self.world
                 .step(tick, &Serial, &mut NoProbe, &mut self.events);
+            self.mortar.retain(|&h| {
+                if let Some(at) = self.world.break_stretched(h, 0.045) {
+                    self.cracks.push((self.tick, at));
+                    false
+                } else {
+                    true
+                }
+            });
             for &event in self
                 .events
                 .read(&mut self.cursor)
@@ -447,6 +481,11 @@ impl Lab {
 
     pub(super) fn summary(&self) -> String {
         match self.demo {
+            Demo::Wall => format!(
+                "{} broken ties, {} intact",
+                self.cracks.len(),
+                self.mortar.len()
+            ),
             Demo::Sensor => format!("{} occupancy transitions", self.sensor_changes),
             Demo::Ccd if self.ccd_fired => format!(
                 "ball stopped at x={:.3} (plate x=3)",
@@ -546,9 +585,27 @@ mod tests {
     }
 
     #[test]
+    fn gentle_contact_does_not_break_the_wall() {
+        let mut lab = Lab::new(Demo::Wall);
+        lab.advance(54);
+        // Skip the heavy scripted launch. Start just in front of one brick.
+        lab.tick += 1;
+        let ball = lab.add(
+            BodyDesc::dynamic(Shape3::sphere(0.2))
+                .at(Vec3::new(0.305, 0.19, 0.9))
+                .moving(Vec3::new(0., 0.6, 0.), Vec3::ZERO),
+        );
+        lab.advance(10);
+        assert!(lab.world.body(ball).unwrap().linear_velocity().y < 0.1);
+        assert!(lab.cracks.is_empty());
+        assert_eq!(lab.mortar.len(), 512);
+    }
+
+    #[test]
     fn wall_breaks_apart_after_impact() {
         let mut lab = Lab::new(Demo::Wall);
         lab.advance(54);
+        assert!(lab.cracks.is_empty());
         assert_eq!(lab.world.len(), 141);
         assert!(
             lab.world
@@ -558,6 +615,9 @@ mod tests {
                 >= 26
         );
         lab.advance(62);
+        assert!(!lab.cracks.is_empty() && !lab.mortar.is_empty());
+        assert!(lab.cracks[0].1.x.abs() < 2.0);
+        assert_eq!(lab.cracks.len() + lab.mortar.len(), 512);
         let scattered = lab
             .world
             .bodies()

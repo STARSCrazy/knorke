@@ -564,6 +564,23 @@ impl<D: Dim> World<D> {
         Some(j)
     }
 
+    /// At a sync point, remove a distance joint if its extension relative to its
+    /// rest length exceeds the tensile limit. The midpoint is returned once, for
+    /// sound and debris. Use a compliant joint so extension survives the solve.
+    /// A grab, zero-length joint or invalid limit cannot break.
+    pub fn break_stretched(&mut self, h: JointHandle<D>, limit: f32) -> Option<D::Vector> {
+        let j = self.joint(h)?;
+        if j.kind == crate::joint::GRAB || j.length <= 0.0 || !limit.is_finite() || limit < 0.0 {
+            return None;
+        }
+        let [a, b] = self.joint_ends(h)?;
+        if (b - a).length() <= j.length * (1.0 + limit) {
+            return None;
+        }
+        self.remove_joint(h)?;
+        Some((a + b) * 0.5)
+    }
+
     /// A joint.
     pub fn joint(&self, h: JointHandle<D>) -> Option<&Joint<D>> {
         self.joints.get(h)

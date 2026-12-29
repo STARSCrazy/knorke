@@ -38,7 +38,7 @@ pixel = ["dep:knorke-scene3d", "dep:knorke-text", "dep:knorke-math", "dep:knorke
 # the GPU 3D renderer with the settings of the pixel renderer (`LitRenderer::options3d`).
 gpu = ["dep:knorke-gpu", "dep:knorke-math", "dep:knorke-light2d", "dep:knorke-post", "dep:knorke-types", "knorke-light2d/gpu", "knorke-post/gpu", "dep:knorke-render3d", "knorke-render3d/gpu"]
 # Standard 3D world and the explicit 2D collision query adapter (ADR 0038).
-physics = ["dep:knorke-collision", "dep:knorke-physics", "dep:knorke-math"]
+physics = ["dep:knorke-collision", "dep:knorke-physics", "dep:knorke-math", "dep:knorke-types"]
 # `gpu` with SDL3 built from source and linked statically (needs CMake), as in knorke-gpu.
 sdl-build-static = ["gpu", "knorke-gpu/sdl-build-static"]
 
@@ -73,6 +73,11 @@ required-features = ["ai"]
 [[example]]
 name = "walk_distance_scene"
 required-features = ["ai"]
+
+[[example]]
+name = "grain_lab"
+required-features = ["physics"]
+test = true
 
 [[example]]
 name = "physics_lab"

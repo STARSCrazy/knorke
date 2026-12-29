@@ -1,0 +1,685 @@
+<!doctype html>
+<html lang="de">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Knorke · Materiallabor</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--hot:#ffbe64;--muted:#a3b2bb;--edge:#31404a;--fg:#edf3f6}
+body{margin:0 auto;max-width:1600px;padding:0 clamp(14px,4vw,70px) 25px;background:#0b1116;color:var(--fg);font:16px/1.5 system-ui,sans-serif}
+header,footer,nav,.bar,.stats,.title{display:flex;align-items:center;gap:14px}
+header{height:80px;justify-content:space-between}
+.mark{display:grid;grid-template-columns:repeat(3,6px);gap:3px;transform:rotate(-15deg)}
+.mark b{background:var(--hot);height:6px;border-radius:50%}
+strong{font-size:21px;letter-spacing:-.6px}
+small,.metric span{color:var(--muted);font:12px/1.6 ui-monospace,Consolas,monospace;letter-spacing:1px;text-transform:uppercase}
+nav{flex-wrap:wrap;gap:6px;margin-bottom:16px}
+button,select{cursor:pointer;border:1px solid var(--edge);background:#151e26;padding:9px 14px;border-radius:7px;color:inherit;font:inherit;font-weight:550;font-size:14px}
+button:hover,select:hover{border-color:var(--hot)}
+button[aria-pressed=true],#run{background:var(--hot);color:#1d1710;border-color:transparent}
+main{display:grid;grid-template-columns:minmax(0,1fr) 286px;border:1px solid var(--edge);border-radius:14px;overflow:hidden;background:#111a21}
+section{min-width:0;display:flex;flex-direction:column}
+.stage{position:relative;flex:1;background:radial-gradient(ellipse at 50% 45%,#344652,#15232e 75%,#101b25);min-height:clamp(430px,60vh,850px)}
+canvas{position:absolute;width:100%;height:100%;display:block;cursor:grab;touch-action:none}
+canvas:active{cursor:grabbing}
+.tag{position:absolute;top:18px;left:22px;pointer-events:none;color:#b1c4cf}
+#reset{position:absolute;right:16px;top:14px;background:#13212baa;font-size:13px}
+aside{padding:25px;border-left:1px solid var(--edge)}
+h1{font-size:30px;line-height:1.15;letter-spacing:-1px;margin:9px 0}
+p{margin:12px 0 22px;color:#bfccd5;font-size:14px}
+#number{color:var(--hot)}
+.stats{border-block:1px solid var(--edge);padding:16px 0;display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.metric{display:flex;flex-direction:column}
+.metric b{font:500 20px/1.4 ui-monospace,Consolas,monospace;font-variant-numeric:tabular-nums}
+#drawn{color:var(--hot)}
+#extra{font-size:14px;grid-column:span 2;color:#8ee0da}
+h2{font-size:14px;margin:19px 0 9px}
+#levels{display:flex;gap:5px}
+#levels button{flex:1;padding:7px 3px}
+.bar{border-top:1px solid var(--edge);padding:16px}
+input{flex:1;min-width:40px;accent-color:var(--hot);cursor:pointer}
+output{font:14px ui-monospace,monospace}
+#run{min-width:92px}
+footer{justify-content:space-between;margin-top:16px;font-size:13px;color:var(--muted)}
+@media(max-width:940px){main{grid-template-columns:1fr}aside{border:0;border-top:1px solid var(--edge);padding:18px}.stage{min-height:clamp(320px,64vw,540px)}header{height:60px}footer{flex-wrap:wrap}}
+@media(max-width:570px){header small,footer span+span,.tag{display:none}nav button{font-size:12px;padding:6px 9px}.bar{padding:10px;gap:7px;flex-wrap:wrap}output{font-size:12px}select{padding:7px}#run{min-width:80px;padding:8px}#seek{order:5;flex-basis:100%}}
+#controls {display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 16px;border-top:1px solid var(--edge)}
+#controls[hidden], [hidden]{display:none!important}
+#controls button{padding:7px 10px}
+#controls label{font-size:13px;color:var(--muted)}
+#toolHeight {width:105px;vertical-align:middle}
+#skinLabel{font-size:14px;cursor:pointer}
+</style>
+<header><div class="title"><div class="mark" aria-hidden="true"><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b></div><strong>Knorke / Materiallabor</strong></div><small>3D-Physik · Aufzeichnung</small></header>
+<nav aria-label="Versuch"></nav>
+<main>
+<section>
+<div class="stage"><canvas aria-label="Drehbare 3D-Ansicht"></canvas><small class="tag">60 Ticks/s · 6 Teilschritte</small><button id="reset">Ansicht zurücksetzen</button></div>
+<div class="bar"><button id="run">Start</button><input id="seek" type="range" min="0" max="119" aria-label="Zeit"><output id="time"></output>
+<select aria-label="Tempo" id="speed"><option value=".25">0,25×</option><option value=".5" selected>0,5×</option><option value="1">1×</option><option value="2">2×</option></select></div>
+<div id="controls" hidden>
+<button id="live" aria-pressed="false">Live starten</button>
+<button id="restart" hidden>Neustart</button>
+<select id="action" aria-label="Werkzeug" hidden><option value="1">Kugel schieben</option><option value="2">Sand streuen</option><option value="0">Kamera drehen</option></select>
+<label hidden id="lift">Höhe <input type="range" id="toolHeight" min="0.26" max="2.4" step="0.01" value="0.3"></label>
+<span id="help">Selbst eingreifen mit der Maus oder per Touch</span></div>
+</section>
+<aside>
+<small id="number"></small><h1></h1><p id="caption"></p>
+<div class="stats"><div class="metric"><span>Simuliert</span><b id="sim"></b></div><div class="metric"><span>Gezeichnet</span><b id="drawn"></b></div><div id="extra"></div></div>
+<h2>Sichtbare Körner je Teilchen</h2><div id="levels"></div>
+<p id="hint">Die Bewegung bleibt gleich. Nur die Anzahl der gezeichneten Körner ändert sich.</p>
+<label id="skinLabel" hidden><input type="checkbox" id="skin" checked> Oberfläche zeigen</label>
+</aside>
+</main>
+<footer><span>Ziehen zum Drehen · Mausrad zum Zoomen · Leertaste für Start und Pause</span><span>Lokale Wiedergabe · Knorke Physics</span></footer>
+<script>
+"use strict";
+/*DATA*/
+const $=q=>document.querySelector(q), canvas=$('canvas'), gl=canvas.getContext('webgl2',{alpha:true,antialias:true});
+const fmt=n=>n.toLocaleString('de-DE');
+let wasm,live=false,liveData,action=0,aim=[0,0,.3],request=0;
+if(liveModule.length){
+ try{
+  wasm=new WebAssembly.Instance(new WebAssembly.Module(new Uint8Array(liveModule))).exports;
+  $('#controls').hidden=false;
+ }catch(error){console.warn(error)}
+}
+const hasSkin=()=>gl&&scene>=2&&$('#skin').checked;
+let scene=0,frame=0,level=3,yaw,pitch,zoom,playing=false,stamp=0,phase=0;
+function reset(){
+ yaw=[.42,.42,.65,.34,.61,.52,.52,.55,.32][scene];
+ pitch=[.32,.46,.34,.89,.54,.34,.52,.42,.26][scene];zoom=1;
+}
+function camera(){
+ const w=canvas.width,h=canvas.height;
+ const scale=Math.min(w/4.35,h/3.35)*zoom*[1,0.84,1,1.05,1,0.95,1,.86,.92][scene];
+ const c=Math.cos(yaw),s=Math.sin(yaw),v=Math.cos(pitch),u=Math.sin(pitch);
+ const axes=[c,-s*u,s*v,s,c*u,-c*v,0,v,u];
+ const z=[1.15,1.06,.83,.44,1.15,1.14,.55,.95,1.07][scene];
+ return {w,h,scale,axes,z};
+}
+/*MATERIALS*/
+// Estimate a local sheet tangent and the available sand around each sample.
+// Isolated grains get one visible trajectory, dense patches get up to the
+// selected budget. All inputs come from this tick, so seeking is stateless.
+function sheetDetail(data,linked,limit,detail,cloth=true){
+ let total=0;
+ for(let i=linked;i<data.length/3;i++){
+  const x=data[3*i],y=data[3*i+1],z=data[3*i+2];
+  let density=0;
+  for(let j=3*linked;j<3*i;j+=3){
+   const dx=x-data[j],dy=y-data[j+1],dz=z-data[j+2];
+   const w=Math.max(0,1-(dx*dx+dy*dy+dz*dz)/.0484);
+   density+=w*w;
+   detail[4*(j/3)]+=w*w;
+  }
+  detail[4*i]=density;
+  if(!cloth)continue;
+  let best=.32*.32,node=-1;
+  for(let j=0;j<linked;j++){
+   const dx=x-data[3*j],dy=y-data[3*j+1],dz=z-data[3*j+2];
+   const d=dx*dx+dy*dy+dz*dz;
+   if(d<best){best=d;node=j}
+  }
+  const k=4*i;
+  detail[k+1]=-2;detail[k+2]=detail[k+3]=0;
+  if(node<0)continue;
+  const col=node%25,row=Math.floor(node/25),p=3*node;
+  const ax=col?p-3:p,bx=col<24?p+3:p,ay=row?p-75:p,by=row<24?p+75:p;
+  const ux=data[bx]-data[ax],uy=data[bx+1]-data[ax+1],uz=data[bx+2]-data[ax+2];
+  const vx=data[by]-data[ay],vy=data[by+1]-data[ay+1],vz=data[by+2]-data[ay+2];
+  const det=ux*vy-uy*vx;
+  if(det<.002)continue;
+  const dx=x-data[p],dy=y-data[p+1];
+  const u=(dx*vy-dy*vx)/det,v=(dy*ux-dx*uy)/det;
+  if((!col&&u<-.1)||(col===24&&u>.1)||(!row&&v<-.1)||(row===24&&v>.1))continue;
+  const height=data[p+2]+u*uz+v*vz;
+  if(z<height)continue;
+  detail[k+1]=height;detail[k+2]=(uz*vy-vz*uy)/det;detail[k+3]=(vz*ux-uz*vx)/det;
+ }
+ for(let k=4*linked;k<data.length/3*4;k+=4){
+  // Even a close pair can spill over the hem. Neither should drag a puff
+  // of extra grains behind it just because the other one is nearby.
+  const d=Math.min(1,Math.max(0,(detail[k]-.8)/5.2));
+  // Keep the incoming jet steady while individual neighbours enter and
+  // leave the kernel. A sparse spill below the rim still thins to one.
+  const i=3*k/4;
+  const jet=cloth?Math.max(0,Math.min(1,(data[i+2]-1.4)/.32,
+    (.55-Math.hypot(data[i],data[i+1]))/.15)):0;
+  const fill=d*d*(3-2*d);
+  detail[k]=1+Math.round((limit-1)*(fill+jet*(.14-.93*fill)));
+  total+=detail[k];
+ }
+ return total;
+}
+function renderer(){
+ function shader(type,src){
+  const sh=gl.createShader(type);gl.shaderSource(sh,'#version 300 es\nprecision highp float;\n'+src);gl.compileShader(sh);
+  if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(sh));return sh;
+ }
+ function program(v,f){
+  const p=gl.createProgram();
+  gl.attachShader(p,shader(gl.VERTEX_SHADER,v));gl.attachShader(p,shader(gl.FRAGMENT_SHADER,f));gl.linkProgram(p);
+  if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(p));return p;
+ }
+ const shared=`
+ uniform mat3 axes;
+ uniform vec2 projection;
+ uniform float centerZ;
+ vec4 project(vec3 p){
+  vec3 v=axes*(p-vec3(0,0,centerZ));
+  return vec4(v.xy*projection,-v.z*.035,1);
+ }`;
+ const spheres=program(shared+`
+ layout(location=0) in vec3 origin;
+ layout(location=1) in vec4 offset;
+ layout(location=2) in vec4 spin;
+ layout(location=3) in vec4 sheet;
+ layout(location=4) in vec3 velocity;
+ out vec3 mark;
+ uniform float scale;
+ uniform highp int mode, scene, linked;
+ out vec3 tint;
+ out float radius;
+ out float strength;
+ float random(float x){return fract(sin(x*91.7+12.319)*4087.521);}
+ void main(){
+  int i=gl_InstanceID;float seed=random(float(i));
+  float a=seed*6.283185;float c=cos(a),s=sin(a);
+  vec3 v=vec3(mat2(c,s,-s,c)*offset.xy,offset.z);
+  vec4 rot=normalize(spin);
+  vec3 p=origin+v+2.*cross(rot.xyz,cross(rot.xyz,v)+rot.w*v);
+  vec3 m=normalize(vec3(c,s,.65));
+  mark=axes*(m+2.*cross(rot.xyz,cross(rot.xyz,m)+rot.w*m));
+  radius=offset.w;
+  // Keep the same irregular, overlapping distribution from the spout to
+  // the ground. Only constrain samples at the floor, never refocus a clump.
+  if(mode==0 && radius<.04 && i>=linked){
+   float id=float(gl_VertexID)+seed*91.;
+   vec3 drift=vec3(random(id),random(id+73.),random(id+104.))-.5;
+   vec3 jitter=drift+2.*cross(rot.xyz,cross(rot.xyz,drift)+rot.w*drift);
+   vec3 cloud=(p-origin)*1.7+jitter*vec3(.096,.096,.073);
+   p=origin+(scene==7?.72:1.)*cloud;
+   radius*=.63+.32*random(id+53.);
+   if((scene==4||scene==7)&&float(gl_VertexID)>=sheet.x){
+    gl_Position=vec4(2.,2.,2.,1.);gl_PointSize=1.;return;
+   }
+   if(scene==4){
+    // Use independent flight times and transverse speeds. The tangent
+    // limits scattering on contact and releases it again past the hem.
+    float flight=smoothstep(.06,.32,origin.z-sheet.y)*smoothstep(.03,.24,origin.z);
+    float t=(random(id+127.)-.5)*.105*flight;
+    vec2 side=vec2(random(id+19.),random(id+37.))-.5;
+    float age=clamp((2.54-origin.z)*.19,0.,.42);
+    vec3 travel=velocity*t+vec3(side*(age+t)*.36,-4.905*t*t);
+    vec3 scatter=vec3(random(id+11.),random(id+53.),random(id+81.))-.5;
+    vec3 bedOffset=scatter*vec3(.18,.18,.108);
+    p=origin+mix(bedOffset,travel+scatter*vec3(.15,.15,.07),flight);
+    radius*=.84;
+    p.z=max(p.z,sheet.y+dot(sheet.zw,p.xy-origin.xy)+radius);
+   }
+   if((scene==4||scene==7)&&gl_VertexID==0)p=origin;
+   float bed=1.-smoothstep(.045,.15,origin.z);
+   // Divergent paths on the floor keep fast, isolated samples from
+   // travelling in identical groups. The physical centre is unchanged.
+   float spread=scene==1?.40:scene==0?.23:0.;
+   float travel=max(0.,length(origin.xy)-.42);
+   vec2 divergence=vec2(random(id+34.),random(id+49.))-.5;
+   if((scene!=4&&scene!=7)||gl_VertexID!=0)p.xy+=bed*(drift.xy*.19+spread*travel*divergence);
+   p.z=max(radius,mix(p.z,radius+random(id+29.)*.016,bed));
+  }
+  strength=1.;
+  tint=mix(vec3(.69,.46,.23),vec3(1.,.88,.63),random(float(gl_VertexID)+seed*14.));
+  tint*=.78+.22*smoothstep(0.,.32,p.z);
+  if(scene==2&&i<linked)tint=mix(vec3(.72,.183,.09),vec3(1.,.57,.29),float(i/81)/20.+seed*.3);
+  if(scene==3)tint=mix(vec3(.35,.15,.06),vec3(.98,.68,.39),smoothstep(.05,.29,p.z))*(.84+seed*.26);
+  if(scene==4 && i<linked)tint=vec3(.21,.76,.76);
+  if(scene==5)tint=mix(vec3(.9,.128,.26),vec3(1.,.52,.42),seed);
+  if(scene==6)tint=mix(vec3(.42,.215,.12),vec3(.72,.44,.28),seed);
+  if(scene==7 && i<linked)tint=mix(vec3(.24,.63,.77),vec3(.82,.99,1.),seed);
+  if(scene==8 && i<linked)tint=mix(vec3(.84,.15,.22),vec3(1.,.51,.36),seed);
+  if(mode==3)radius= .088;
+  if(mode==2)tint=vec3(.18,.75,.73);
+  if(mode==1){
+   strength=.14/(1.+8.*p.z);radius=.10+p.z*.06;
+   p=vec3(p.x+.21*p.z,p.y+.13*p.z,.003);
+  }
+  gl_Position=project(p);gl_PointSize=max(1.,2.*scale*radius);
+ }`,`
+ in vec3 tint,mark;in float radius,strength;
+ uniform highp int mode;
+ out vec4 color;
+ void main(){
+  vec2 q=gl_PointCoord*2.-1.;q.y=-q.y;
+  float r=dot(q,q);if(r>1.) discard;
+  float z=sqrt(1.-r);
+  gl_FragDepth=gl_FragCoord.z-z*radius*.0175;
+  if(mode==1){color=vec4(.008,.015,.025,strength*(1.-r));return;}
+  vec3 n=vec3(q,z);
+  float d=max(dot(n,normalize(vec3(-.48,.76,.55))),0.);
+  if(mode==0&&radius<.04){
+   color=vec4(tint*(.81+.22*d),1.);
+   return;
+  }
+  float spec=pow(max(dot(n,normalize(vec3(-.38,.49,1.))),0.),30.);
+  float band=mode==0&&radius>.04?1.-.55*(1.-smoothstep(.10,.19,abs(dot(n,mark)))):1.;
+  color=vec4(tint*band*(.40+.68*d)+vec3(.38,.47,.54)*spec*(mode==2?1.:.36)+vec3(.035,.075,.11)*(1.-z),1.);
+ }`);
+ const surface=program(shared+`
+ layout(location=0) in vec3 position;
+ out vec3 point;
+ void main(){point=position;gl_Position=project(position);}`,`
+ in vec3 point;
+ uniform highp int mode;
+ out vec4 color;
+ void main(){
+  vec2 f=point.xy*2.;
+  vec2 lines=abs(fract(f-.5)-.5)/max(fwidth(f),vec2(.0001));
+  float grid=1.-min(min(lines.x,lines.y),1.);
+  float fade=1.-smoothstep(1.3,4.7,length(point.xy));
+  vec3 base=vec3(.155,.219,.26)+.056*grid;
+  color=vec4(base,fade);
+ }`);
+ // Reconstruct a continuous material from the front layer of overlapping
+ // spheres. Filter view depth, rejecting samples across a silhouette or gap.
+ const quad=`
+ void main(){vec2 v=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(2.*v-1.,0.,1.);}`;
+ const depthInput=`
+ uniform highp sampler2D field;
+ uniform float scale;
+ float depth(vec2 p){return texture(field,p/vec2(textureSize(field,0))).r;}
+ `;
+ const filter=program(quad,depthInput+`
+ uniform vec2 direction;
+ out vec4 color;
+ void main(){
+  vec2 p=gl_FragCoord.xy;float d=depth(p);
+  if(d>=1.)discard;
+  float weight=1.,sum=0.;
+  for(int i=-8;i<=8;i++){
+   if(i==0)continue;
+   float t=float(i)*.125;
+   float diff=(depth(p+direction*t*scale)-d)/.0175;
+   float k=max(0.,1.-diff*diff*13.)*(1.-.95*t*t);
+   sum+=k*diff;weight+=k;
+  }
+  if(weight<4.2)discard;
+  gl_FragDepth=d+.0175*sum/weight;
+  color=vec4(0.);
+ }`);
+ const coating=program(quad,depthInput+`
+ uniform mat3 axes;
+ uniform float centerZ;
+ uniform highp int scene;
+ out vec4 color;
+ float grad(vec2 p,vec2 v,float d){
+  float a=depth(p+v)-d,b=d-depth(p-v);
+  return abs(a-b)<.0008?(a+b)*.5:abs(a)<abs(b)?a:b;
+ }
+ float hash(vec3 v){v=fract(v*.1031);v+=dot(v,v.yzx+33.33);return fract((v.x+v.y)*v.z);}
+ void main(){
+  vec2 p=gl_FragCoord.xy;
+  float d=depth(p);if(d>=1.)discard;
+  // Trim the scalloped outline of the outermost splats. This also softens
+  // the change in surface normal where the material meets the background.
+  float coverage=0.;
+  for(int j=0;j<12;j++){
+   float angle=float(j)*.52359878;
+   vec2 offset=vec2(cos(angle),sin(angle))*(.061*scale);
+   coverage+=step(depth(p+offset),.999);
+  }
+  if(coverage<6.)discard;
+  gl_FragDepth=d;
+  float stepSize=clamp(scale*.014,1.,6.);
+  vec2 slope=vec2(grad(p,vec2(stepSize,0),d),grad(p,vec2(0,stepSize),d));
+  vec3 n=normalize(vec3(slope*scale/(stepSize*.0175),1.));
+  vec3 eye=vec3((p-.5*vec2(textureSize(field,0)))/scale,(.5-d)/.0175);
+  vec3 world=transpose(axes)*eye+vec3(0.,0.,centerZ);
+  vec3 L=normalize(vec3(-.5,.76,.48));
+  float diffuse=max(0.,dot(n,L));
+  float edge=max(pow(1.-n.z,2.),.48*(1.-smoothstep(6.,11.,coverage)));
+  vec3 reflected=reflect(vec3(0.,0.,-1.),n);
+  float spot=max(dot(reflected,L),0.);
+  float gleam=pow(spot,24.)+.35*pow(spot,6.);
+  float strip=smoothstep(.86,.95,reflected.y)*(.7+.3*reflected.x);
+  float grit=hash(floor(world*310.))-.5;
+  float light=.48+.58*diffuse+.10*n.y;
+  vec3 rgb;
+  if(scene==3){
+   float wet=smoothstep(.07,.34,world.z);
+   rgb=mix(vec3(.44,.237,.105),vec3(.92,.675,.408),wet)*light;
+   rgb+=.16*grit+.12*gleam+.14*edge;
+  }else if(scene==6){
+   rgb=vec3(.42,.233,.124)*light+.056*grit+vec3(.49,.45,.43)*(.20*gleam+.09*strip+.13*edge);
+  }else{
+   vec3 jelly=scene==8?vec3(.95,.12,.19):vec3(1.,.216,.066);
+   float glow=clamp(.53-.46*n.y+.35*n.x,0.,1.);
+   rgb=jelly*(.6+.43*diffuse)+vec3(.27,.105,.032)*glow*glow;
+   rgb+=vec3(1.,.87,.78)*(.77*gleam+.47*strip+.46*edge);
+  }
+  color=vec4(rgb,1.);
+ }`);
+ let width=0,height=0;
+ const layers=[0,1].map(()=>({texture:gl.createTexture(),fbo:gl.createFramebuffer()}));
+ function skin(points,scale,w,h,use,dots){
+  if(w!==width||h!==height){
+   for(const layer of layers){
+    gl.bindTexture(gl.TEXTURE_2D,layer.texture);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.DEPTH_COMPONENT24,w,h,0,gl.DEPTH_COMPONENT,gl.UNSIGNED_INT,null);
+    for(const key of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,key,gl.NEAREST);
+    for(const key of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,key,gl.CLAMP_TO_EDGE);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,layer.fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.TEXTURE_2D,layer.texture,0);
+    gl.drawBuffers([gl.NONE]);gl.readBuffer(gl.NONE);
+   }
+   width=w;height=h;
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER,layers[0].fbo);
+  gl.clear(gl.DEPTH_BUFFER_BIT);
+  dots(3,points,patterns[0]);
+  const span=.118;
+  for(let i=0;i<4;i++){
+   gl.bindFramebuffer(gl.FRAMEBUFFER,layers[1-i%2].fbo);
+   gl.clear(gl.DEPTH_BUFFER_BIT);
+   gl.useProgram(filter);
+   gl.bindTexture(gl.TEXTURE_2D,layers[i%2].texture);
+   gl.uniform1f(gl.getUniformLocation(filter,'scale'),scale);
+   gl.uniform2f(gl.getUniformLocation(filter,'direction'),i%2?0:span,i%2?span:0);
+   gl.drawArrays(gl.TRIANGLES,0,3);
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+  gl.bindTexture(gl.TEXTURE_2D,layers[0].texture);
+  use(coating,0);
+  gl.uniform1i(gl.getUniformLocation(coating,'scene'),scene);
+  gl.uniform1f(gl.getUniformLocation(coating,'scale'),scale);
+  gl.drawArrays(gl.TRIANGLES,0,3);
+ }
+ // Infer fragment orientation from original axial neighbours. Broken gaps
+ // never stretch a face across the opening. The initial ordering is stable.
+ const neighbours=new Map();
+ function axesFor(take){
+  if(neighbours.has(take))return neighbours.get(take);
+  const p=take.frames[0][3],links=Array.from({length:take.linked},()=>[]);
+  for(let i=0;i<links.length;i++)for(let j=0;j<i;j++){
+   const x=p[3*i]-p[3*j],y=p[3*i+1]-p[3*j+1],z=p[3*i+2]-p[3*j+2];
+   if(x*x+y*y+z*z<110*110){links[i].push(j);links[j].push(i)}
+  }
+  neighbours.set(take,links);return links;
+ }
+ const fragments=program(shared+`
+ layout(location=0) in vec3 centre;
+ layout(location=1) in vec3 side;
+ layout(location=2) in vec3 up;
+ uniform highp int scene;
+ out vec3 normal;
+ out vec2 local;
+ out vec3 point;
+ flat out float shade;
+ void main(){
+  vec3 a=normalize(side),b=normalize(cross(up,a)),c=cross(a,b);
+  mat3 basis=mat3(a,b,c);
+  int face=gl_VertexID/6;
+  vec3 n=basis[face/2]*(face%2==0?1.:-1.);
+  vec2 corners[6]=vec2[](vec2(-1,-1),vec2(1,-1),vec2(-1,1),vec2(-1,1),vec2(1,-1),vec2(1,1));
+  local=corners[gl_VertexID%6];
+  normal=axes*n;
+  point=centre+(n+basis[(face/2+1)%3]*local.x+basis[(face/2+2)%3]*local.y)*.0465;
+  gl_Position=project(point);
+  shade=fract(float(gl_InstanceID)*.61803);
+ }`,`
+ in vec3 normal;
+ in vec2 local;
+ in vec3 point;
+ flat in float shade;
+ uniform highp int scene;
+ out vec4 color;
+ void main(){
+  float seam=smoothstep(.935,1.,max(abs(local.x),abs(local.y)));
+  float light=.54+.53*max(0.,dot(normal,normalize(vec3(-.57,.82,.38))));
+  float grit=fract(sin(dot(floor(point*275.),vec3(3.2,15.7,51.9)))*4123.);
+  vec3 tint=mix(vec3(.74,.307,.157),vec3(.94,.50,.30),shade*.48+.26*grit);
+  color=vec4(tint*light*(1.-.24*seam),1.);
+ }`);
+ const sides=new Float32Array(3200*3),ups=new Float32Array(3200*3);
+ function blocks(data,linked,use){
+  const adj=axesFor(takes[scene]);
+  for(let i=0;i<linked;i++){
+   const offset=i*3;
+   let a=0,b=0,c=0,x=0,y=0,z=0;
+   for(const j of adj[i]){
+    const dx=data[j*3]-data[offset],dy=data[j*3+1]-data[offset+1],dz=data[j*3+2]-data[offset+2];
+    const d=dx*dx+dy*dy+dz*dz;
+    if(d>.0144||d<.0001)continue;
+    if(!(a||b||c)){a=dx;b=dy;c=dz}
+    else if(Math.abs(a*dx+b*dy+c*dz)<.005){x=dx;y=dy;z=dz;break}
+   }
+   if(!(a||b||c))a=1;
+   if(!(x||y||z)){if(Math.abs(c)>.06)y=1;else z=1}
+   sides[offset]=a;sides[offset+1]=b;sides[offset+2]=c;
+   ups[offset]=x;ups[offset+1]=y;ups[offset+2]=z;
+  }
+  use(fragments,0);
+  gl.uniform1i(gl.getUniformLocation(fragments,'scene'),scene);
+  buffer(positions,0,data,3,1);buffer(stencil,1,sides.subarray(0,linked*3),3,1);
+  buffer(rotations,2,ups.subarray(0,linked*3),3,1);
+  gl.drawArraysInstanced(gl.TRIANGLES,0,36,linked);
+ }
+ const rotations=gl.createBuffer();
+ const positions=gl.createBuffer(),stencil=gl.createBuffer(),mesh=gl.createBuffer();
+ function buffer(b,loc,data,n,div){
+  gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,data,gl.DYNAMIC_DRAW);
+  gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,n,gl.FLOAT,false,0,0);gl.vertexAttribDivisor(loc,div);
+ }
+ const material=materialMesh(gl,program,shared,buffer);
+ const glass=glassMesh(gl,program,shared,buffer,takes[7]);
+ const ground=new Float32Array([-8,-8,0,8,-8,0,8,8,0,-8,-8,0,8,8,0,-8,8,0]);
+ const patterns=samples.map(s=>new Float32Array(s));
+ const sheetBuffer=gl.createBuffer(),speedBuffer=gl.createBuffer();
+ const detail=new Float32Array(3200*4),speed=new Float32Array(3200*3);
+ return (data,tool,linked,extra,rotation,aux)=>{
+  let drawn=null;
+  const {w,h,axes,scale,z}=camera();
+  function use(p,mode){
+   gl.useProgram(p);
+   gl.uniformMatrix3fv(gl.getUniformLocation(p,'axes'),false,axes);
+   gl.uniform2f(gl.getUniformLocation(p,'projection'),scale*2/w,scale*2/h);
+   gl.uniform1f(gl.getUniformLocation(p,'centerZ'),z);
+   gl.uniform1i(gl.getUniformLocation(p,'mode'),mode);
+  }
+  function dots(mode,points,pattern,start=0){
+   use(spheres,mode);
+   gl.uniform1f(gl.getUniformLocation(spheres,'scale'),scale);
+   gl.uniform1i(gl.getUniformLocation(spheres,'scene'),scene);
+   gl.uniform1i(gl.getUniformLocation(spheres,'linked'),hasSkin()?0:linked);
+   buffer(positions,0,points,3,1);buffer(stencil,1,pattern,4,0);
+   if(mode===0 && rotation?.length){
+    buffer(rotations,2,rotation.subarray(4*start),4,1);
+   }else{
+    gl.disableVertexAttribArray(2);gl.vertexAttrib4f(2,0,0,0,1);
+   }
+   if(mode===0&&(scene===4||scene===7)&&level>0){
+    drawn=sheetDetail(data,linked,pattern.length/4,detail,scene===4)+(linked-start)*pattern.length/4;
+    buffer(sheetBuffer,3,detail.subarray(4*start,4*data.length/3),4,1);
+    if(scene===4){
+     speed.set(aux,3*linked);
+     buffer(speedBuffer,4,speed.subarray(3*start,data.length),3,1);
+    }else gl.disableVertexAttribArray(4);
+   }else{
+    gl.disableVertexAttribArray(3);gl.disableVertexAttribArray(4);
+   }
+   gl.drawArraysInstanced(gl.POINTS,0,pattern.length/4,points.length/3);
+  }
+  gl.viewport(0,0,w,h);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.BLEND);gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+  gl.disable(gl.DEPTH_TEST);
+  use(surface,0);buffer(mesh,0,ground,3,0);gl.drawArrays(gl.TRIANGLES,0,6);
+  dots(1,data,patterns[0]);
+  gl.disable(gl.BLEND);gl.enable(gl.DEPTH_TEST);
+  if(hasSkin()){
+   const body=data.subarray(0,3*linked);
+   if(scene===2)blocks(data,linked,use);
+   else if(scene!==7&&(scene===3||!material(body,scene,use)))skin(body,scale,w,h,use,dots);
+   if(data.length>3*linked)dots(0,data.subarray(3*linked),patterns[level],linked);
+   if(scene===7)glass(body,rotation,use,axes,aux);
+  }else dots(0,data,patterns[level]);
+  for(const ball of [tool,extra])if(ball?.[3])dots(2,new Float32Array(ball.slice(0,3)),new Float32Array([0,0,0,ball[3]]));
+  return drawn;
+ };
+}
+function fallback(data,tool,linked,extra,rotation,aux){
+ const ctx=canvas.getContext('2d'),{w,h,axes:a,scale:s,z}=camera();
+ const list=[];
+ function point(x,y,b,r,color){
+  b-=z;
+  list.push([x*a[2]+y*a[5]+b*a[8],w/2+s*(x*a[0]+y*a[3]),h/2-s*(x*a[1]+y*a[4]+b*a[7]),s*r,color]);
+ }
+ const pattern=samples[level];
+ const adaptive=(scene===4||scene===7)&&level>0;
+ const detail=adaptive?new Float32Array(data.length/3*4):null;
+ const drawn=adaptive?sheetDetail(data,linked,pattern.length/4,detail,scene===4)+linked*pattern.length/4:null;
+ for(let i=0;i<data.length;i+=3){
+  if(adaptive&&i>=3*linked){
+   for(let j=0;j<detail[4*i/3];j++){
+    const k=j*4;
+    const t=scene===4&&j?pattern[k+2]:0;
+    const dx=j?pattern[k]*2:0,dy=j?pattern[k+1]*2:0;
+    point(data[i]+dx+(t?t*aux[i-3*linked]:0),data[i+1]+dy+(t?t*aux[i-3*linked+1]:0),
+     Math.max(pattern[k+3],data[i+2]+(t?t*aux[i-3*linked+2]:0)),pattern[k+3],'#f6ba6c');
+   }
+   continue;
+  }
+  for(let k=0;k<pattern.length;k+=4)
+   point(data[i]+pattern[k],data[i+1]+pattern[k+1],data[i+2]+pattern[k+2],pattern[k+3],i<3*linked?(scene===4?'#60d4ce':'#f17b52'):scene===6?'#b18c6e':'#f6ba6c');
+ }
+ for(const ball of [tool,extra])if(ball?.[3])point(...ball,'#4cc1c6');
+ ctx.clearRect(0,0,w,h);
+ list.sort((a,b)=>a[0]-b[0]);
+ for(const [,x,y,r,c] of list){ctx.fillStyle=c;ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#151b263b';ctx.stroke();}
+ return drawn;
+}
+const paint=gl?renderer():fallback;
+function draw(){
+ const t=takes[scene];
+ const [tool,breaks,bridges,raw,extra]=live?liveData:t.frames[frame];
+ const next=t.frames[Math.min(119,frame+1)];
+ const mix=(a,b)=>a+(b-a)*phase;
+ const data=live?raw:Float32Array.from(raw,(x,i)=>mix(x,next[3][i])*.001);
+ const orientation=live?liveData[6]:Float32Array.from(extra,(x,i)=>mix(x,next[4][i]));
+ const ball=live?tool:tool.map((x,i)=>mix(x,next[0][i]));
+ const aux=live?liveData[7]:scene===4?Float32Array.from(t.frames[frame][5],(x,i)=>mix(x,next[5][i])*.001):t.frames[frame][5];
+ const drawn=paint(data,ball,t.linked,live?extra:null,orientation,aux);
+ $('#sim').textContent=fmt(raw.length/3);
+ const visible=raw.length/3-(hasSkin()?t.linked:0);
+ $('#drawn').previousElementSibling.textContent=visible?'Gezeichnet':'Darstellung';
+ $('#levels').hidden=$('aside h2').hidden=!visible;
+ $('#drawn').textContent=visible?fmt(drawn??visible*samples[level].length/4):'Fläche';
+ $('aside h2').textContent=scene===4||scene===7?'Max. Körner je Teilchen':'Sichtbare Körner je Teilchen';
+ $('#hint').textContent=!gl?'Vereinfachte Punktansicht ohne WebGL 2.':scene===4?'Dichter Sand bekommt mehr Details. Einzelne Körner am Rand fallen einzeln weiter.':hasSkin()?'Die Oberfläche folgt der Physik. Schalte sie aus, um die einzelnen Teilchen zu sehen.':'Die Bewegung bleibt gleich. Nur die Anzahl der gezeichneten Körner ändert sich.';
+ $('#extra').textContent=[2,7,8].includes(scene)?fmt(breaks)+' gebrochene Streben':
+    [3,6].includes(scene)?fmt(bridges)+' haftende Kontakte':
+    scene===4?'625 Tuchpunkte · '+(raw.length/3-625)+' Körner':scene===5?'10.476 elastische Streben':
+    'Rollwiderstand '+(scene===0?'0,35':'0');
+ $('#time').textContent=live?('Live · '+(liveData[5]/60).toFixed(2).replace('.',',')+' s'):(Math.min(120,frame+1+phase)/30).toFixed(2).replace('.',',')+' / 4 s';
+ $('#seek').value=frame;
+}
+function buttons(target,labels,choose){
+ labels.forEach((v,i)=>{
+  const b=document.createElement('button');b.textContent=v;
+  b.onclick=()=>choose(i);$(target).append(b);
+ });
+}
+function highlight(target,index){
+ [...$(target).children].forEach((b,i)=>b.setAttribute('aria-pressed',String(i===index)));
+}
+function tick(){
+ const ptr=wasm.grain_tick(action,...aim);
+ if(!ptr){play(false);$('#help').textContent='Eine Minute erreicht. Mit Neustart erneut spielen.';return false}
+ const memory=wasm.memory.buffer;
+ const head=new Float32Array(memory,ptr,12);
+ liveData=[head.slice(4,8),head[1],head[2],new Float32Array(memory,ptr+48,head[0]*3),head.slice(8,12),head[3],
+    [0,1,4,7].includes(scene)?new Float32Array(memory,ptr+48+head[0]*12,head[0]*4):null,
+    scene===4||scene===7?new Float32Array(memory,ptr+48+head[0]*28,scene===7?head[1]:3*(head[0]-takes[4].linked)):null];
+ if(head[0]>=3100)$('#help').textContent='Körnervorrat erschöpft. Neustart füllt ihn wieder auf.';
+ return true;
+}
+function liveControls(){
+ $('#live').textContent=live?'Zur Aufnahme':'Live starten';
+ $('#live').setAttribute('aria-pressed',String(live));
+ $('#restart').hidden=$('#action').hidden=!live;
+ $('#lift').hidden=!live||$('#action').value!=='1';
+ $('#help').textContent=live?['Ziehen zum Drehen','Im Bild gedrückt halten und ziehen','Gedrückt halten zum Streuen'][+$('#action').value]:'Selbst eingreifen mit der Maus oder per Touch';
+ $('header small').textContent=live?'3D-Physik · Live':'3D-Physik · Aufzeichnung';
+ $('#seek').hidden=live;
+}
+function choose(i){
+ scene=i;reset();const t=takes[i];
+ $('h1').textContent=t.name;$('#caption').textContent=t.caption;
+ $('#number').textContent='Versuch 0'+(i+1)+' / 0'+takes.length;
+ $('#skinLabel').hidden=!gl||i<2;
+ highlight('nav',i);frame=playing?0:t.poster;phase=0;
+ action=0;
+ if(live){wasm.grain_start(i);tick();liveControls()}
+ draw();
+}
+buttons('nav',takes.map(t=>t.name),choose);
+const gpuLink=document.createElement('a');
+gpuLink.href='gpu.html';gpuLink.textContent='GPU-Test ↗';
+gpuLink.style.cssText='color:#8ee0da;padding:7px 10px;font-weight:600;font-size:14px';
+$('nav').append(gpuLink);
+buttons('#levels',samples.slice(0,gl?5:4).map(s=>String(s.length/4)),i=>{level=i;highlight('#levels',i);draw()});
+function animate(t){
+ if(!playing)return;
+ phase+=Math.min(100,t-stamp)*(live ? .06 : .03)*Number($('#speed').value);stamp=t;
+ if(phase>=1){
+  if(live){for(let i=0;i<Math.floor(phase);i++)if(!tick())return}
+  else frame=(frame+Math.floor(phase))%120;
+  phase%=1;
+ }else if(live){request=requestAnimationFrame(animate);return}
+ draw();
+ request=requestAnimationFrame(animate);
+}
+function play(go){
+ if(go===playing)return;
+ playing=go;$('#run').textContent=go?'Pause':'Start';
+ cancelAnimationFrame(request);
+ if(go){stamp=performance.now();request=requestAnimationFrame(animate)}
+}
+$('#skin').onchange=draw;
+$('#action').onchange=()=>{action=0;liveControls()};
+$('#restart').onclick=()=>{choose(scene);play(true)};
+$('#live').onclick=()=>{play(false);live=!live;liveControls();choose(scene);play(live)};
+$('#run').onclick=()=>play(!playing);
+$('#seek').oninput=e=>{play(false);phase=0;frame=+e.target.value;draw()};
+$('#reset').onclick=()=>{reset();draw()};
+document.addEventListener('keydown',e=>{
+ if(e.code==='Space'&&!['BUTTON','SELECT'].includes(e.target.tagName)){e.preventDefault();play(!playing)}
+});
+function target(e){
+ const {w,h,scale,axes:a,z}=camera(),rect=canvas.getBoundingClientRect();
+ const y=action===1?Number($('#toolHeight').value):.08;
+ const dx=((e.clientX-rect.left)*w/rect.width-w*.5)/scale;
+ const dy=((h*.5-(e.clientY-rect.top)*h/rect.height)/scale-a[7]*(y-z))/Math.max(.15,Math.sin(pitch));
+ const clamp=x=>Math.max(-3.5,Math.min(3.5,x));
+ aim=[clamp(a[0]*dx-a[3]*dy),clamp(a[3]*dx+a[0]*dy),y];
+}
+let pointer;
+canvas.onpointerdown=e=>{
+ pointer=[e.clientX,e.clientY];
+ canvas.setPointerCapture(e.pointerId);
+ if(live&&$('#action').value!=='0'){action=+$('#action').value;target(e);play(true)}
+};
+canvas.onlostpointercapture=()=>{action=0};
+canvas.onpointermove=e=>{
+ if(!canvas.hasPointerCapture(e.pointerId))return;
+ if(action){target(e);return}
+ yaw+=(e.clientX-pointer[0])*.009;pitch=Math.max(.04,Math.min(1.54,pitch+(e.clientY-pointer[1])*.009));
+ pointer=[e.clientX,e.clientY];draw();
+};
+canvas.onwheel=e=>{e.preventDefault();zoom=Math.max(.25,Math.min(4,zoom*Math.exp(-e.deltaY*.001)));draw()};
+function resize(){
+ const d=Math.min(devicePixelRatio,2);
+ canvas.width=Math.round(canvas.clientWidth*d);canvas.height=Math.round(canvas.clientHeight*d);draw();
+}
+highlight('#levels',level);choose(0);resize();new ResizeObserver(resize).observe(canvas);
+</script>
+</html>

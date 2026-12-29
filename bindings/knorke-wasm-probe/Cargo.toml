@@ -20,6 +20,15 @@ knorke-stealth = { workspace = true }
 knorke-types = { workspace = true }
 serde_json = { workspace = true }
 
+[[example]]
+name = "grain_live"
+crate-type = ["cdylib"]
+
+[dev-dependencies]
+knorke-math = { workspace = true }
+knorke-physics = { workspace = true }
+knorke-observe = { workspace = true }
+
 # Own lint table instead of `workspace = true`: identical, except that `unsafe_code` is
 # `deny` (export boundary of the wasm module, as in knorke-nav-c); the exports allow it locally.
 [lints.rust]

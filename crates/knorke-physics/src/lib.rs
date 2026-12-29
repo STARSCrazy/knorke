@@ -6,6 +6,8 @@
 //! - [`liquid`] holds the voxel volume [`Liquid`] and the heightfield [`LiquidHeightfield`],
 //!   coupled to the world by [`World::step_with_liquid`].
 //! - [`jet`] shoots streams that fly far, push and leave puddles.
+//! - [`grains`] simulates dry and wet particles, yielding contacts, cloth,
+//!   elastic lattices and irreversible fracture in a separate CPU domain.
 //! - [`rod`] bends, buckles and goes into tight holes.
 //! - [`cup`] holds open cups: a [`Shape3`] variant, the liquid they carry and its load.
 //!
@@ -50,6 +52,7 @@ pub mod cup;
 mod dim;
 mod environment;
 mod gjk;
+pub mod grains;
 mod grid;
 pub mod invariants;
 pub mod jet;

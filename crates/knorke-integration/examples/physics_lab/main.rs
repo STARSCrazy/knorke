@@ -31,11 +31,22 @@ fn main() -> Result<(), Box<dyn Error>> {
         .unwrap_or_else(|| "target/physics-lab".into());
     let (liquids_only, lubrication_only) = match args.next() {
         None => (false, false),
+        Some(flag) if flag == "--wall-only" && args.next().is_none() => {
+            fs::create_dir_all(&output)?;
+            return render_demo(
+                &output,
+                Demo::Wall,
+                Demo::Wall.info().0,
+                None,
+                Perspective::Oblique,
+                &mut view::View::new(),
+            );
+        }
         Some(flag) if flag == "--liquids-only" && args.next().is_none() => (true, false),
         Some(flag) if flag == "--lubrication-only" && args.next().is_none() => (false, true),
         _ => {
             return Err(
-                "usage: physics_lab [output-directory] [--liquids-only|--lubrication-only]".into(),
+                "usage: physics_lab [output-directory] [--liquids-only|--lubrication-only|--wall-only]".into(),
             );
         }
     };

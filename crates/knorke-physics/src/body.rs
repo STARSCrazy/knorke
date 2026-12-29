@@ -43,7 +43,8 @@ pub struct BodyDesc<D: Dim> {
     /// Bounciness 0..1; a pair uses the larger value.
     pub restitution: f32,
     /// Rolling resistance (dimensionless, ~0.01–0.1): makes balls and rolling capsules
-    /// come to rest. A pair uses the larger value times the shape's extent.
+    /// come to rest. A pair uses the larger of the two products of coefficient and
+    /// extent. Static and kinematic surfaces use the dynamic body's extent.
     pub rolling_resistance: f32,
     /// Linear velocity damping per second (air drag; a top-down world uses it as ground
     /// friction).

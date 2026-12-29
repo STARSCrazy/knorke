@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="de">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Knorke · Sand auf der GPU</title>
+<style>
+*{box-sizing:border-box}body{max-width:1260px;background:#0b1116;color:#edf3f6;margin:0 auto;padding:24px;font:16px/1.5 system-ui;color-scheme:dark}
+a{color:#ffbe64;text-decoration:none}h1{font-size:clamp(23px,3vw,34px);margin:14px 0}
+canvas{display:block;width:100%;height:clamp(320px,60vh,850px);touch-action:none;border-radius:12px;background:radial-gradient(ellipse at 50% 43%,#344652,#14212d 74%,#0d161c);cursor:grab}
+section,header,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,footer{justify-content:space-between}small,footer,p{color:#b1c4cf}
+section{margin:16px 0}button,select{background:#15232e;border:1px solid #31404a;color:inherit;padding:9px 14px;border-radius:7px;cursor:pointer;font:inherit}
+#play{background:#ffbe64;color:#151c20}span{font:15px/1.6 ui-monospace,monospace;color:#8ee0da}
+#note{margin:12px 0;font-size:14px}#error{color:#ffbe64}
+</style>
+<header><a href="index.html">← Zum Materiallabor</a><small id="device">WebGPU · Hardware wird geprüft</small></header>
+<h1>Sand auf der GPU</h1>
+<section>
+<label>Simuliert <select id="count" disabled><option value="20">8.000</option><option value="32" selected>32.768</option><option value="48">110.592</option></select></label>
+<small id="drawn"></small>
+<button id="play" disabled>Start</button><button id="restart" disabled>Neu aufbauen</button>
+<select aria-label="Werkzeug" id="tool"><option value="0">Kamera drehen</option><option value="1">Kugel schieben</option></select>
+<span id="time"></span>
+</section>
+<canvas aria-label="Sand im quadratischen Behälter"></canvas>
+<p id="error" role="alert"></p>
+<footer><span id="cost">GPU-Zeiten nach dem Start</span><small>Pro Simulationsschritt 4 Teilschritte · 60 Schritte/s als Ziel</small></footer>
+<p id="note">Versuch für sichtbares Schüttgut ohne Spielentscheidungen. Die GPU berechnet Kontakte, Bodenreibung und Bewegung. Ziehen zum Drehen oder Schieben. Das Zeitbudget für die Physik beträgt hier 4 ms pro Schritt.</p>
+<script>
+"use strict";
+const $=s=>document.querySelector(s), canvas=$('canvas');
+const fail=message=>{$('#error').textContent=message;$('#play').disabled=true;$('#restart').disabled=true;$('#count').disabled=true};
+async function start(){
+ const adapter=await navigator.gpu?.requestAdapter();
+ if(!adapter || adapter.info?.isFallbackAdapter){
+  $('#device').textContent='Kein Hardwarezugriff';
+  fail('Hier steht kein WebGPU-Gerät zur Verfügung. Im Materiallabor funktioniert der Sand auch auf der CPU.');return;
+ }
+ const timed=adapter.features.has('timestamp-query');
+ const gpu=await adapter.requestDevice({requiredFeatures:timed?['timestamp-query']:[]});
+ const ctx=canvas.getContext('webgpu'),format=navigator.gpu.getPreferredCanvasFormat();
+ ctx.configure({device:gpu,format,alphaMode:'premultiplied'});
+ $('#device').textContent='WebGPU · '+[adapter.info?.vendor,adapter.info?.architecture].join(' ').toUpperCase();
+ let playing=false,failed=false,issued=false,stamp=0,steps=0,version=0,request=0;
+ function stop(message){playing=false;failed=true;fail(message)}
+ gpu.onuncapturederror=e=>stop(e.error.message);
+ gpu.lost.then(()=>stop('GPU-Verbindung beendet. Bitte die Seite neu laden.'));
+ const module=gpu.createShaderModule({code:`/*WGSL*/`});
+ const errors=(await module.getCompilationInfo()).messages.filter(m=>m.type==='error');
+ if(errors.length)throw Error(errors.map(m=>m.lineNum+' '+m.message).join(' '));
+ const compute=entryPoint=>gpu.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint}});
+ const [predict,settle,render]=await Promise.all([compute('predict'),compute('settle'),
+  gpu.createRenderPipelineAsync({layout:'auto',vertex:{module,entryPoint:'sphere'},
+   fragment:{module,entryPoint:'shade',targets:[{format}]},depthStencil:{format:'depth24plus',depthWriteEnabled:true,depthCompare:'less'}})]);
+ const B=GPUBufferUsage;
+ const buffer=(size,usage)=>gpu.createBuffer({size,usage});
+ const grid=buffer(128*128*96*4,B.STORAGE|B.COPY_DST);
+ const view=buffer(48,B.UNIFORM|B.COPY_DST);
+ const querySet=timed?gpu.createQuerySet({type:'timestamp',count:4}):null;
+ const resolve=timed?buffer(32,B.QUERY_RESOLVE|B.COPY_SRC):null;
+ const read=timed?buffer(32,B.MAP_READ|B.COPY_DST):null;
+ const u=new Float32Array(12);
+ let state,trial,n,r,grainsPerPoint,groups,depth,yaw=.46,pitch=.52,pointer,measures=[],reading=false;
+ const aim=[0,0,.24];
+ function setup(){
+  version++;steps=0;measures=[];u[11]=0;
+  const side=Number($('#count').value);n=side**3;r=.65/side;
+  grainsPerPoint=n>65536?4:9;
+  $('#drawn').textContent=(grainsPerPoint*n).toLocaleString('de-DE')+' gezeichnet';
+  const initial=new Float32Array(n*8);
+  let seed=217;
+  const random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
+  for(let i=0;i<n;i++){
+   const x=i%side,y=Math.floor(i/side)%side,z=Math.floor(i/(side*side));
+   const coord=k=>(k-(side-1)*.5)*2.045*r+(random()-.5)*.032*r;
+   initial.set([coord(x),coord(y),.55+z*2.045*r+.003*random(),0,
+    .22*(random()-.5),.22*(random()-.5),-.7*random(),random()],8*i);
+  }
+  state?.destroy();trial?.destroy();
+  state=buffer(initial.byteLength,B.STORAGE|B.COPY_DST);
+  trial=buffer(initial.byteLength,B.STORAGE);
+  gpu.queue.writeBuffer(state,0,initial);
+  const group=(pipeline,buffers)=>gpu.createBindGroup({layout:pipeline.getBindGroupLayout(0),
+    entries:buffers.map(([binding,buffer])=>({binding,resource:{buffer}}))});
+  const data=[[0,view],[1,state],[2,trial],[3,grid]];
+  groups=[group(predict,data),group(settle,data),group(render,[[0,view],[4,state]])];
+  $('#cost').textContent=timed?'GPU-Zeiten nach dem Start':'Gerät ohne Zeitmessung';
+  frame(false);
+ }
+ function resize(){
+  const d=Math.min(devicePixelRatio,1.5);
+  canvas.width=Math.max(1,Math.round(canvas.clientWidth*d));canvas.height=Math.max(1,Math.round(canvas.clientHeight*d));
+  depth?.destroy();
+  depth=gpu.createTexture({size:[canvas.width,canvas.height],format:'depth24plus',usage:GPUTextureUsage.RENDER_ATTACHMENT});
+  frame(false);
+ }
+ function frame(advance){
+  if(failed||!state||!depth)return;
+  const scale=Math.min(canvas.width/4.55,canvas.height/3.5);
+  if(advance&&u[11]>0){
+   const step=Math.min(1.,3*r/Math.max(.0001,Math.hypot(aim[0]-u[8],aim[1]-u[9],aim[2]-u[10])));
+   for(let i=0;i<3;i++)u[8+i]+=step*(aim[i]-u[8+i]);
+  }
+  u.set([Math.cos(yaw),Math.sin(yaw),Math.cos(pitch),Math.sin(pitch),
+     2*scale/canvas.width,2*scale/canvas.height,r,.83]);
+  gpu.queue.writeBuffer(view,0,u);
+  const encoder=gpu.createCommandEncoder();
+  const measure=timed&&advance&&!reading&&steps%5===0;
+  const timestamps=(a,b)=>measure?{timestampWrites:{querySet,beginningOfPassWriteIndex:a,endOfPassWriteIndex:b}}:{};
+  if(advance){
+   // Timestamp before the first grid clear, through the start of drawing.
+   if(measure)encoder.beginComputePass(timestamps(0,1)).end();
+   for(let j=0;j<4;j++){
+    encoder.clearBuffer(grid);
+    const pass=encoder.beginComputePass();
+    pass.setPipeline(predict);pass.setBindGroup(0,groups[0]);pass.dispatchWorkgroups(n/64);
+    pass.setPipeline(settle);pass.setBindGroup(0,groups[1]);pass.dispatchWorkgroups(n/64);
+    pass.end();
+   }
+   steps++;
+  }
+  const pass=encoder.beginRenderPass({
+   colorAttachments:[{view:ctx.getCurrentTexture().createView(),loadOp:'clear',clearValue:[0,0,0,0],storeOp:'store'}],
+   depthStencilAttachment:{view:depth.createView(),depthLoadOp:'clear',depthClearValue:1,depthStoreOp:'discard'},
+   ...timestamps(2,3)});
+  pass.setPipeline(render);pass.setBindGroup(0,groups[2]);
+  // The finest simulation already has smaller particles on screen.
+  pass.draw(6*grainsPerPoint,n);
+  if(u[11]>0)pass.draw(6,1,0,n);
+  pass.end();
+  if(measure){encoder.resolveQuerySet(querySet,0,4,resolve,0);encoder.copyBufferToBuffer(resolve,0,read,0,32)}
+  gpu.queue.submit([encoder.finish()]);
+  $('#time').textContent=(steps/60).toFixed(2).replace('.',',')+' s';
+  if(measure){
+   reading=true;
+   const epoch=version;
+   read.mapAsync(GPUMapMode.READ).then(()=>{
+    const a=new BigUint64Array(read.getMappedRange());
+    if(epoch===version&&a[3]>=a[2]&&a[2]>a[0]){
+     measures.push([Number(a[2]-a[0])/1e6,Number(a[3]-a[2])/1e6]);
+     if(measures.length>41)measures.shift();
+     const median=j=>measures.map(x=>x[j]).sort((a,b)=>a-b)[measures.length>>1];
+     const phys=median(0),draw=median(1);
+     $('#cost').textContent=('Median · Physik '+phys.toFixed(2)+' ms · Bild '+draw.toFixed(2)+' ms'+
+      (phys>4?' · Über Budget, weniger Körner wählen':'')).replaceAll('.',',');
+    }
+    read.unmap();
+   }).catch(e=>stop(e.message)).finally(()=>{reading=false});
+  }
+ }
+ function update(now){
+  if(!playing||failed)return;
+  if(now-stamp>=16.3&&!issued){
+   stamp=now;frame(true);
+   issued=true;
+   gpu.queue.onSubmittedWorkDone().finally(()=>{issued=false});
+  }
+  request=requestAnimationFrame(update);
+ }
+ function play(){
+  playing=!playing;$('#play').textContent=playing?'Pause':'Start';
+  cancelAnimationFrame(request);
+  if(playing)request=requestAnimationFrame(update);
+ }
+ $('#play').onclick=play;
+ $('#restart').onclick=$('#count').onchange=setup;
+ function move(e){
+  const pos=[e.clientX,e.clientY];
+  if($('#tool').value==='1'){
+   const rect=canvas.getBoundingClientRect();
+   const x=(2*(pos[0]-rect.left)/rect.width-1)/u[4];
+   const y=((1-2*(pos[1]-rect.top)/rect.height)/u[5]+.59*u[2])/u[3];
+   const clamp=v=>Math.max(-1.22,Math.min(1.22,v));
+   aim[0]=clamp(u[0]*x-u[1]*y);aim[1]=clamp(u[1]*x+u[0]*y);
+   if(!u[11])u.set([aim[0],aim[1],2.2,.25],8);
+   if(!playing)play();
+  }else if(pointer){
+   yaw+=(pos[0]-pointer[0])*.009;
+   pitch=Math.max(.15,Math.min(1.54,pitch+(pos[1]-pointer[1])*.009));
+  }
+  pointer=pos;
+  if(!playing)frame(false);
+ }
+ canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);move(e)};
+ canvas.onpointermove=e=>{if(canvas.hasPointerCapture(e.pointerId))move(e)};
+ canvas.onlostpointercapture=()=>{pointer=null;u[11]=0;if(!playing)frame(false)};
+ new ResizeObserver(resize).observe(canvas);
+ resize();setup();
+ $('#play').disabled=$('#restart').disabled=$('#count').disabled=false;
+}
+start().catch(e=>{console.warn(e);$('#device').textContent='WebGPU nicht bereit';fail('GPU konnte nicht gestartet werden. Bitte im aktuellen Browser öffnen oder zum Materiallabor wechseln.')});
+</script>
+</html>
