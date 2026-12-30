@@ -1,5 +1,6 @@
 //! Block compression of photos ([`Texture::as_photo`](crate::Texture::as_photo)), 4 x 4 texels in 16 bytes: BC7 of the
-//! one kind that has a line through all four channels with 16 steps (mode 6), and BC5 for two channels by themselves.
+//! kind that has a line through all four channels with 16 steps (mode 6), or where that is nearer one of 4 steps that
+//! knows black (mode 5), and BC5 for two channels by themselves.
 //! Numbers get BC5 twice: the slopes and the height of a relief change each their own way, which no line follows.
 //! Every GPU of a desktop reads both.
 use crate::Photo;
@@ -9,6 +10,8 @@ type Block = [[u8; 4]; 16];
 
 /// How far the steps of BC7 lie along its line, in 64ths.
 const STEPS: [i32; 16] = [0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64];
+/// The same of mode 5.
+const FEW_STEPS: [i32; 4] = [0, 21, 43, 64];
 
 /// The blocks of `texels`, `width` a row, row by row; both sides are multiples of 4. Of numbers those of red and green,
 /// then those of blue and alpha.
@@ -85,21 +88,35 @@ impl End {
     fn value(self) -> [i32; 4] {
         self.0.map(|q| (2 * q + self.1) as i32)
     }
+
+    /// The nearest of mode 5, whose last bit is the first once more, a channel each.
+    fn near_few(v: [f32; 4]) -> Self {
+        Self(v.map(|c| ((c * 127.0 / 255.0 + 0.5) as u32).min(127)), 0)
+    }
+
+    /// What mode 5 reads of an opaque block.
+    fn value_few(self) -> [i32; 4] {
+        let [r, g, b, _] = self.0.map(|q| (q << 1 | q >> 6) as i32);
+        [r, g, b, 255]
+    }
 }
 
-/// The step nearest to each texel on the line between two ends, and the sum of the squares it is off by.
-fn steps(block: &Block, ends: [End; 2]) -> ([usize; 16], i32) {
-    let [a, b] = ends.map(End::value);
+/// A line for a block: its ends, the step of each texel and the sum of the squares they are off by.
+type Line = ([End; 2], [usize; 16], i32);
+
+/// The step of `table` nearest to each texel on the line between two ends, and the sum of the squares it is off by.
+fn steps(block: &Block, [a, b]: [[i32; 4]; 2], table: &[i32]) -> ([usize; 16], i32) {
     let way: [i32; 4] = std::array::from_fn(|c| b[c] - a[c]);
     let long = way.iter().map(|w| w * w).sum::<i32>().max(1);
-    let line: [[i32; 4]; 16] =
-        STEPS.map(|s| std::array::from_fn(|c| ((64 - s) * a[c] + s * b[c] + 32) >> 6));
+    let last = table.len() as i32 - 1;
     let mut off = 0;
     let steps = std::array::from_fn(|k| {
         let t = block[k].map(i32::from);
         let along: i32 = (0..4).map(|c| (t[c] - a[c]) * way[c]).sum();
-        let step = ((along * 30 + long) / (2 * long)).clamp(0, 15) as usize;
-        off += (0..4).map(|c| (t[c] - line[step][c]).pow(2)).sum::<i32>();
+        let step = ((along * 2 * last + long) / (2 * long)).clamp(0, last) as usize;
+        let s = table[step];
+        let read = |c: usize| ((64 - s) * a[c] + s * b[c] + 32) >> 6;
+        off += (0..4).map(|c| (t[c] - read(c)).pow(2)).sum::<i32>();
         step
     });
     (steps, off)
@@ -129,11 +146,11 @@ fn line(texels: &[[f32; 4]; 16]) -> ([f32; 4], [f32; 4]) {
 }
 
 /// The ends that suit the texels best if each stays at its step (least squares); `None` if all have the same.
-fn fitted(texels: &[[f32; 4]; 16], steps: &[usize; 16]) -> Option<[[f32; 4]; 2]> {
+fn fitted(texels: &[[f32; 4]; 16], steps: &[usize; 16], table: &[i32]) -> Option<[[f32; 4]; 2]> {
     let (mut aa, mut ab, mut bb) = (0.0, 0.0, 0.0);
     let (mut ax, mut bx) = ([0.0f32; 4], [0.0f32; 4]);
     for (t, &s) in texels.iter().zip(steps) {
-        let b = STEPS[s] as f32 / 64.0;
+        let b = table[s] as f32 / 64.0;
         let a = 1.0 - b;
         aa += a * a;
         ab += a * b;
@@ -152,33 +169,51 @@ fn fitted(texels: &[[f32; 4]; 16], steps: &[usize; 16]) -> Option<[[f32; 4]; 2]>
     })
 }
 
-/// BC7 mode 6.
-fn four(block: &Block) -> [u8; 16] {
+/// The best line of the steps of `table` for a block; `near` makes an end of a colour and `value` says what it reads as.
+fn lined(
+    block: &Block,
+    table: &[i32],
+    near: impl Fn([f32; 4]) -> End,
+    value: impl Fn(End) -> [i32; 4],
+) -> Line {
     let texels = block.map(|t| t.map(f32::from));
-    let opaque = block.iter().all(|t| t[3] == 255);
     let (mean, way) = line(&texels);
     let along = texels.map(|t| (0..4).map(|c| (t[c] - mean[c]) * way[c]).sum::<f32>());
     let far = |s: f32| std::array::from_fn(|c| mean[c] + way[c] * s);
     // one colour lies between two others
     let lo = along.iter().fold(-0.5f32, |m, s| m.min(*s));
     let hi = along.iter().fold(0.5f32, |m, s| m.max(*s));
-    let mut ends = [far(lo), far(hi)].map(|e| End::near(e, opaque));
-    let (mut at, mut off) = steps(block, ends);
+    let mut ends = [far(lo), far(hi)].map(&near);
+    let (mut at, mut off) = steps(block, ends.map(&value), table);
     for _ in 0..2 {
-        let Some(new) = fitted(&texels, &at).filter(|_| off > 0) else {
+        let Some(new) = fitted(&texels, &at, table).filter(|_| off > 0) else {
             break;
         };
-        let new = new.map(|e| End::near(e, opaque));
-        let (new_at, new_off) = steps(block, new);
+        let new = new.map(&near);
+        let (new_at, new_off) = steps(block, new.map(&value), table);
         if new_off >= off {
             break;
         }
         (ends, at, off) = (new, new_at, new_off);
     }
     // the first texel has no room for a step of the upper half
-    if at[0] > 7 {
+    if at[0] >= table.len() / 2 {
         ends.reverse();
-        at = at.map(|s| 15 - s);
+        at = at.map(|s| table.len() - 1 - s);
+    }
+    (ends, at, off)
+}
+
+/// BC7 mode 6, or 5 where that is nearer.
+fn four(block: &Block) -> [u8; 16] {
+    let opaque = block.iter().all(|t| t[3] == 255);
+    let (ends, at, off) = lined(block, &STEPS, |e| End::near(e, opaque), End::value);
+    // the odd last bit of an opaque end makes black 1 of 255, which a strong glow shows
+    if opaque && block.iter().any(|t| t[..3].contains(&0)) {
+        let few = lined(block, &FEW_STEPS, End::near_few, End::value_few);
+        if few.2 < off {
+            return four_few(few);
+        }
     }
     let mut bits = Bits(1 << 6, 7);
     for c in 0..4 {
@@ -187,6 +222,20 @@ fn four(block: &Block) -> [u8; 16] {
     ends.iter().for_each(|e| bits.put(e.1, 1));
     for (k, s) in at.into_iter().enumerate() {
         bits.put(s as u32, if k == 0 { 3 } else { 4 });
+    }
+    bits.0.to_le_bytes()
+}
+
+/// BC7 mode 5 of an opaque block.
+fn four_few((ends, at, _): Line) -> [u8; 16] {
+    let mut bits = Bits(1 << 5, 8);
+    for c in 0..3 {
+        ends.iter().for_each(|e| bits.put(e.0[c], 7));
+    }
+    // alpha has two ends and steps of its own
+    bits.put(0xffff, 16);
+    for (k, s) in at.into_iter().enumerate() {
+        bits.put(s as u32, if k == 0 { 1 } else { 2 });
     }
     bits.0.to_le_bytes()
 }
@@ -205,8 +254,26 @@ mod tests {
     /// What the GPU reads from a block of [`four`].
     fn read_four(block: &[u8; 16]) -> Block {
         let mut bits = u128::from_le_bytes(*block);
-        assert_eq!(take(&mut bits, 7), 1 << 6, "mode 6");
         let mut ends = [[0; 4]; 2];
+        if bits & 63 == 1 << 5 {
+            // mode 5, no channel swapped with alpha
+            assert_eq!(take(&mut bits, 8), 1 << 5);
+            for c in 0..3 {
+                ends.iter_mut().for_each(|e| {
+                    let v = take(&mut bits, 7);
+                    e[c] = v << 1 | v >> 6;
+                });
+            }
+            ends.iter_mut().for_each(|e| e[3] = take(&mut bits, 8));
+            let steps: [i32; 16] = std::array::from_fn(|k| {
+                FEW_STEPS[take(&mut bits, if k == 0 { 1 } else { 2 }) as usize]
+            });
+            assert_eq!(bits, 0, "alpha stays at its first end");
+            return steps.map(|s| {
+                std::array::from_fn(|c| (((64 - s) * ends[0][c] + s * ends[1][c] + 32) >> 6) as u8)
+            });
+        }
+        assert_eq!(take(&mut bits, 7), 1 << 6, "mode 6");
         for c in 0..4 {
             ends.iter_mut().for_each(|e| e[c] = 2 * take(&mut bits, 7));
         }
@@ -281,6 +348,12 @@ mod tests {
             );
             assert_eq!(read_two(&two(&[t; 16], 0))[5][..2], t[..2]);
         }
+        // a strong glow shows the least grey
+        let black = [[0, 0, 0, 255]; 16];
+        assert_eq!(read_four(&four(&black)), black);
+        // a red glow in the dark stays red, and black beside it black
+        let glow = std::array::from_fn(|k| [[0, 2, 4, 6][k / 4], 0, 0, 255]);
+        assert_eq!(read_four(&four(&glow)), glow);
         // the ends of a ramp, whichever way it goes
         let up: Block = std::array::from_fn(|k| [k as u8 * 17; 4]);
         let mut down = up;

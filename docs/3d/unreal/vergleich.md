@@ -58,4 +58,4 @@ Mittlerer Unterschied je Farbkanal von 255, beide Bilder leicht weichgezeichnet.
   - Bild 4: Himmel und Unterseiten zu dunkel, die Bäume zu wenig grün. Geklärt: Himmelsbild falsch herum, Blätter leuchten in der Vorlage selbst.
 - **Schattenkarten der Lampen behalten,** solange sich nichts bewegt, wie es `shadow_levels` für die Sonne tut. Ein Entwurf (Commit `72f156ff`) war geschrieben, aber nie getestet, und ist nicht übernommen.
 - **Schärfe in Bewegung** bei `temporal`: Das Bild ist im Gehen weicher als im Stehen. Stärker nachzuschärfen (`SHARPEN_BY` in `temporal.rs`) ist nicht versucht.
-- **Schwarz in komprimierten Fotos** (`as_photo`, BC7) wird 1 von 255. Bei `Glow` mit Stärke über etwa 50 leuchtet es sichtbar grau. Abhilfe im Beispiel: Leuchtkarten nur `smoothed`.
+- **Sehr starkes Leuchten aus komprimierten Fotos:** Seit 2026-12-30 bleibt Schwarz in `as_photo` schwarz (vorher 1 von 255, bei `Glow` ab Stärke 50 sichtbar grau). Bei Stärke 150 wird dunkle Glut noch leicht rosa, weil deckende Farben in BC7 Modus 6 nur ungerade Werte haben. Solche Karten nur mit `smoothed` laden.

@@ -111,7 +111,7 @@ fn pictures(part: &MeshPart) -> Pictures {
     [
         Some(picture(image, Photo::Color)),
         maps.reflection.as_ref().map(shine),
-        // not as a photo: compressed, black becomes 1 of 255, and a glow this strong would show it
+        // not as a photo: compressed, red beside black turns a little pink, and a glow this strong shows it
         maps.glow.as_ref().map(|m| texture_of(m).smoothed()),
         (part.relief.as_ref()).map(|r| picture(&r.image, Photo::Normal)),
     ]
