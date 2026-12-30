@@ -21,7 +21,7 @@ use knorke_render::texture::Texture;
 use knorke_render::{
     Camera, DrawItem, DrawList, GridMap, Mesh, MeshDraw, Scene3d, SceneGrid, Vec3, Vertex,
 };
-use knorke_render3d::{AmbientOcclusion, Frame3d, Options3d, Probe, Renderer3d, Surface};
+use knorke_render3d::{AmbientOcclusion, Frame3d, Options3d, Places, Probe, Renderer3d, Surface};
 use knorke_scene3d::PointLight;
 use knorke_types::{Seed, Serial};
 
@@ -268,4 +268,72 @@ fn the_lamp_alone_lights_the_room_as_the_gpu_renderer_does() {
         }
     });
     println!("backends: {}", runs.len());
+}
+
+/// The light the walls send on, taken at places, is as bright as the traced one, which goes on from wall to wall.
+#[test]
+fn light_goes_from_wall_to_wall_as_often_as_when_traced() {
+    let (scene, list) = room(false);
+    let room = (scene, list);
+    let options = PathOptions {
+        samples: 8,
+        ..PathOptions::default()
+    };
+    let reference = encode(&traced(&room, &options, 8));
+    on_each_backend(|gpu, packs| {
+        let target = hdr_target(gpu, W, H);
+        let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+        let frame = Frame3d {
+            scene: &room.0,
+            list: &room.1,
+            view: view(),
+            time: 0.0,
+            options: Options3d {
+                lighting: true,
+                open_light: true,
+                point_shadow_res: 1024,
+                probe: Some(Probe {
+                    room: None,
+                    strength: 1.0,
+                }),
+                ..Options3d::default()
+            },
+            palette: None,
+        };
+        let places = Places {
+            lo: Vec3::new(0.4, 0.4, 0.4),
+            hi: Vec3::new(3.6, 2.1, 3.6),
+            count: [4, 3, 5],
+        };
+        let linear = |c: u8| Srgba8::rgb(c, c, c).to_linear().r;
+        let mut bright = |rounds: u32| {
+            let mut cmd = CommandBuffer::acquire(gpu.device()).unwrap();
+            r.take_probe(&mut cmd, &frame, 128).expect("probe");
+            r.take_light(&mut cmd, &frame, &places, rounds * places.len())
+                .expect("light");
+            cmd.submit_and_wait().unwrap();
+            let seen = draw(gpu, &mut r, &Frame3d { time: 9.0, ..frame }, &target);
+            common::render3d::look(&format!("path_places_{rounds}"), &seen, W);
+            // fields of 20 x 20 pixels, in which the noise of the traced picture is gone
+            let field = |picture: &[u8], f: usize| -> f32 {
+                let (x, y) = (f % (W / 20) * 20, f / (W / 20) * 20);
+                let rows = (y..y + 20).flat_map(|y| &picture[4 * (y * W + x)..][..80]);
+                rows.enumerate()
+                    .filter(|(k, _)| k % 4 < 3)
+                    .map(|(_, c)| linear(*c))
+                    .sum()
+            };
+            let fields = (0..W * H / 400).map(|f| (field(&seen, f), field(&reference, f)));
+            let (sum, want, off) = fields.fold((0.0, 0.0, 0.0), |(s, w, o), (a, b)| {
+                (s + a, w + b, o + (a - b).abs())
+            });
+            (sum / want, off / want)
+        };
+        let (once, all) = (bright(1), bright(4));
+        println!(
+            "brightness and error against the traced picture: once {once:.3?}, on and on {all:.3?}"
+        );
+        assert!((all.0 - 1.0).abs() < 0.1, "{all:?}");
+        assert!(all.1 < 0.15, "{all:?}");
+    });
 }

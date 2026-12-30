@@ -1184,6 +1184,48 @@ uint RoomCount()
     return kRich ? uint(PlaceStep.w) : 0u;
 }
 
+// Of a place's entries in the table (scene3d_probe.comp.hlsl): directions a side of the distances, entries in all.
+static const uint kPlaceNodes = 9u;
+static const uint kPlaceBlock = 6u + 6u * kPlaceNodes * kPlaceNodes;
+
+// How much a surface facing n takes from the place whose entries start at `first`; `way` leads there. None from behind
+// it, and little where something stands between, by how far away things are around that direction (the bound of
+// Chebyshev, as in variance shadow maps). No distance was kept beyond `reach`.
+float PlaceSeen(uint first, float3 way, float3 n, float reach)
+{
+    float d = length(way);
+    float front = Dot3(way, n);
+    if (front <= 0.0) {
+        return 0.0;
+    }
+    // to a little before the surface, or it would hide itself
+    float3 ray = n * (0.1 * d) - way;
+    float gone = min(length(ray), reach);
+    uint face = ProbeFace(ray);
+    float2 t = clamp(ProbeSpot(ray, face, float(kPlaceNodes - 1u)), 0.0, float(kPlaceNodes - 1u));
+    float2 f = min(floor(t), float(kPlaceNodes - 2u));
+    float2 w = t - f;
+    uint k = first + 6u + (face * kPlaceNodes + uint(f.y)) * kPlaceNodes + uint(f.x);
+    float2 sum = 0.0; // the mean of the distances and of their squares
+    for (uint c = 0u; c < 4u; c++) {
+        uint2 corner = uint2(c & 1u, c >> 1u);
+        float2 part = lerp(1.0 - w, w, float2(corner));
+        uint two = STORAGE_LOAD(ProbeTexel, Probe, k + corner.y * kPlaceNodes + corner.x).t;
+        float mean = f16tof32(two & 0xffffu);
+        float differ = f16tof32(two >> 16u);
+        sum += part.x * part.y * float2(mean, mean * mean + differ * differ);
+    }
+    // fades in over the first tenth of the way before the surface
+    float seen = saturate(10.0 * front / d);
+    if (gone > sum.x) {
+        float spread = max(sum.y - sum.x * sum.x, 1e-4 * sum.x * sum.x);
+        // the bound never says none, and it can be a hundred times brighter outside
+        float past = saturate(1.25 * spread / (spread + (gone - sum.x) * (gone - sum.x)) - 0.25);
+        seen *= past * past * past;
+    }
+    return seen;
+}
+
 // The same at `pos`: mixed from the eight places around it, where the light was taken at places.
 float3 ProbeAround(float3 pos, float3 n)
 {
@@ -1216,17 +1258,25 @@ float3 ProbeAround(float3 pos, float3 n)
     float3 t = clamp((pos - PlaceMin.xyz) * PlaceStep.xyz, 0.0, last);
     float3 lo = min(floor(t), max(last - 1.0, 0.0));
     float3 w = t - lo;
+    // Places::reach
+    float3 apart = select(PlaceStep.xyz > 0.0, 1.0 / max(PlaceStep.xyz, 1e-9), 0.0);
+    float reach = any(apart > 0.0) ? 2.0 * length(apart) : 1000.0;
     float3 sum = 0.0;
+    float total = 0.0;
     for (uint k = 0u; k < 8u; k++) {
         float3 corner = float3(float(k & 1u), float((k >> 1u) & 1u), float(k >> 2u));
         float3 part = lerp(1.0 - w, w, corner);
         float share = part.x * part.y * part.z;
         if (share > 0.0) {
             float3 p = lo + corner;
-            sum += share * ProbeSides(uint(PlaceMin.w + 6.0 * ((p.z * PlaceCount.y + p.y) * PlaceCount.x + p.x)), n);
+            uint first = uint(PlaceMin.w) + kPlaceBlock * uint((p.z * PlaceCount.y + p.y) * PlaceCount.x + p.x);
+            // where no place is seen, all count
+            share *= PlaceSeen(first, PlaceMin.xyz + p * apart - pos, n, reach) + 1e-4;
+            sum += share * ProbeSides(first, n);
+            total += share;
         }
     }
-    return lerp(one, sum, PlaceCount.w);
+    return lerp(one, sum / total, PlaceCount.w);
 }
 
 // Where to look up pictures taken at `at` in the box lo, hi for a ray from `pos` along unit direction r: towards the

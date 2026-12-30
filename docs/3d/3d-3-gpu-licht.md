@@ -563,7 +563,7 @@ Stand 2026-12-24.
 - **Schießstand:** 11 × 2 × 11 Orte, ein Ort je Bild, einmal am Tag und einmal in der Nacht.
 - **Test** (`light_is_taken_at_places`, Vulkan und D3D12): Zwischen einer roten und einer blauen Wand geht der Boden von Rot nach Blau über, vorher war er überall gleich. Vor dem letzten Ort und bei Zeit 0 bleibt das Bild bitgleich, neue Probenbilder beginnen von vorn, zu viele Orte werden abgelehnt.
 - **Messung** (RX 6700 XT, Windows 11, 2026-12-24, Release, ein Lauf, je 16 Bilder am Stück, Median, Testraum bildfüllend, 3840×2160): 0,65 → 0,91 ms (Vulkan), 0,64 → 0,96 ms (D3D12). Das Aufnehmen kostet zusätzlich Zeit, solange es läuft; einzeln nicht gemessen.
-- **Grenzen:** Aufgenommen werden nur Wände, Säulen und Boden, nicht die Kisten und Stationen. Eine Wand zwischen zwei Orten lässt Licht durch, deshalb taugt das Raster noch nicht für Gebäude mit Zimmern.
+- **Grenzen:** Aufgenommen werden nur Wände, Säulen und Boden, nicht die Kisten und Stationen. Dass Licht durch Wände ging und nur einmal weitergegeben wurde, ist seit 2026-12-30 [behoben](unreal/light.md#licht-das-von-fläche-zu-fläche-geht).
 
 ### C21 Spuren auf Flächen
 

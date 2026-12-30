@@ -10,7 +10,7 @@ Auftrag Manuel, 2026-12-28: ein freies Projekt von Epic in Knorke zeigen und dan
 
 1. FBX in Blender laden, Bilder von DDS nach PNG (1024²) wandeln, als eine GLB ausgeben. Glanz und Metall liegen wie bei glTF in Grün und Blau.
 2. Lampen, Kamerafahrt und Himmel stehen in der FBX und in den Dateien daneben. Die drei Rundum-Bilder wandelt `scripts/around.py` im Szenenordner um: `sky.hdr` (gespiegelt), `dome.hdr` und `hall.hdr` (verkleinert).
-3. `cargo run --release -p knorke-integration --features gpu,pixel,sdl-build-static --example sun_temple -- target/sun-temple <Zielordner>`
+3. `cargo run --release -p knorke-integration --features gpu,pixel,sdl-build-static --example sun_temple -- target/sun-temple <Zielordner> [own]`
 
 ## Wie die Vorlage beleuchtet ist
 
@@ -39,7 +39,7 @@ Mittlerer Unterschied je Farbkanal von 255, beide Bilder leicht weichgezeichnet.
 | Rauheit, Metall und Falten nur als eine Zahl je Textur | Gold und Marmor sahen gleich aus | erledigt: [surface](surface.md#rauheit-metall-und-falten-aus-einem-bild) |
 | Licht endete bei Weiß | Sonne erhellte den Raum kaum | erledigt: [light](light.md#licht-über-weiß) |
 | Lampen nahmen zu sanft ab | ganze Räume gelb | erledigt: [light](light.md#lampen-deren-licht-wie-echtes-abnimmt) |
-| Licht von Ort zu Ort sickert durch Wände, wirft nur einmal zurück | Tageslicht im geschlossenen Gang, dunkle Halle | offen: [Strahlen durch die Szene](#offen) |
+| Licht von Ort zu Ort sickert durch Wände, wirft nur einmal zurück | Tageslicht im geschlossenen Gang, dunkle Halle | erledigt: [light](light.md#licht-das-von-fläche-zu-fläche-geht) |
 | Sonnenschatten fern grob, überall gleich weich | gezackte Ränder | erledigt: [shadows](shadows.md) |
 | Glättung über die Zeit, Hochskalieren | Flimmern in Bewegung | erledigt: [temporal](temporal.md) |
 | Scharfe Texturen im flachen Blick, Kompression, Nachladen | Boden verwaschen, viel Grafikspeicher | erledigt: [textures](textures.md) |
@@ -51,11 +51,7 @@ Mittlerer Unterschied je Farbkanal von 255, beide Bilder leicht weichgezeichnet.
   - *Was nicht ging:* ein Gang mit Knick lag 29 % daneben (Ziel 15 %), die Halle blieb zu dunkel, die Statue in Bild 1 wurde zu hell. Es kostete im Tempel grob 31 bis 109 ms je Bild statt 24 bis 40 (RX 6700 XT, 1200×643, Rechner nebenher belegt).
   - *Beim nächsten Versuch zuerst:* die Kosten der Spiegelstrahlen je Pixel messen. Sie sind vermutlich der größte Posten.
 - **Was die Bilder vom 2026-12-30 noch zeigen:** Schattenränder sind weicher als in der Vorlage (gewollt, so breit wie in der Natur), die Halle in Bild 2 ist etwas dunkler, die Statue in Bild 1 glänzt etwas breiter, die Blätter sind etwas gelber.
-- **Licht, das Knorke selbst ausrechnet (`Places`, `bounce`), kann es weiterhin nicht so gut.** Die Bilder vom 2026-12-28 zeigten das (alles eingeschaltet, 27 bis 30 ms je Bild bei 1200×643, RX 6700 XT, ohne den ersten Ort, der die Programme baut):
-  - Bild 1: Die Statue war hell silbern statt fast schwarz. Geklärt: Sonne zu stark, Glanz zu breit.
-  - Bild 2: Die Halle ist viel zu dunkel, es fehlt mehrfach zurückgeworfenes Licht.
-  - Bild 3: Tageslicht sickert durch die Wand, und in der Mitte steht ein dunkler Streifen zwischen zwei Lichtorten.
-  - Bild 4: Himmel und Unterseiten zu dunkel, die Bäume zu wenig grün. Geklärt: Himmelsbild falsch herum, Blätter leuchten in der Vorlage selbst.
+- **Licht, das Knorke selbst ausrechnet:** Mit `own` nimmt das Beispiel statt der Aufnahmen aus dem Paket nur Sonne, Lampen und Himmel. Seit 2026-12-30 ist damit das Tageslicht im geschlossenen Gang weg und die Halle hell. Offen sind schmale helle Säume am Boden des Gangs.
 - **Schattenkarten der Lampen behalten,** solange sich nichts bewegt, wie es `shadow_levels` für die Sonne tut. Ein Entwurf (Commit `72f156ff`) war geschrieben, aber nie getestet, und ist nicht übernommen.
 - **Schärfe in Bewegung** bei `temporal`: Das Bild ist im Gehen weicher als im Stehen. Stärker nachzuschärfen (`SHARPEN_BY` in `temporal.rs`) ist nicht versucht.
 - **Sehr starkes Leuchten aus komprimierten Fotos:** Seit 2026-12-30 bleibt Schwarz in `as_photo` schwarz (vorher 1 von 255, bei `Glow` ab Stärke 50 sichtbar grau). Bei Stärke 150 wird dunkle Glut noch leicht rosa, weil deckende Farben in BC7 Modus 6 nur ungerade Werte haben. Solche Karten nur mit `smoothed` laden.

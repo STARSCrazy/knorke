@@ -1,9 +1,10 @@
 //! The Sun Temple in this engine: pictures from the places its published pictures were taken at, to
 //! hold side by side. How the scene becomes `temple.glb` is written in `docs/3d/unreal/vergleich.md`.
 //!
-//! `cargo run --release -p knorke-integration --features gpu,pixel,sdl-build-static --example sun_temple -- <folder with temple.glb, sky.hdr, dome.hdr and hall.hdr> <output folder> [traced]`
+//! `cargo run --release -p knorke-integration --features gpu,pixel,sdl-build-static --example sun_temple -- <folder with temple.glb, sky.hdr, dome.hdr and hall.hdr> <output folder> [own] [traced]`
 //!
-//! `traced` adds the picture of the path tracer, which says what the light should do.
+//! `own` lights the scene by its sun, lamps and sky alone and leaves the light all around to the engine, in place of
+//! the pictures of it in the package. `traced` adds the picture of the path tracer, which says what the light should do.
 //!
 //! The scene: Unreal Engine Sun Temple, Open Research Content Archive (ORCA), Epic Games 2017,
 //! CC BY-NC-SA 4.0. It is not part of this repository.
@@ -25,8 +26,8 @@ use knorke_math::{LinearRgba, Srgba8, Vec3, linear_to_srgb};
 use knorke_post::color::tonemap_aces;
 use knorke_render::path::{PathOptions, PathTracer};
 use knorke_render3d::{
-    AmbientOcclusion, Frame3d, Glow, Options3d, Photos, Probe, Renderer3d, Sky, SkyPicture, Still,
-    Stills, Surface,
+    AmbientOcclusion, Frame3d, Glow, Options3d, Photos, Places, Probe, Renderer3d, Sky, SkyPicture,
+    Still, Stills, Surface,
 };
 use knorke_scene3d::light::{PointLight, Sun};
 use knorke_scene3d::mesh::{Mesh, MeshDraw};
@@ -181,9 +182,9 @@ fn add(scene: &mut Scene3d, list: &mut DrawList, part: &MeshPart, pictures: Pict
 fn main() -> Result<(), Failed> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [from, to, rest @ ..] = &args[..] else {
-        return Err("usage: <folder with temple.glb, sky.hdr, dome.hdr and hall.hdr> <output folder> [traced]".into());
+        return Err("usage: <folder with temple.glb, sky.hdr, dome.hdr and hall.hdr> <output folder> [own] [traced]".into());
     };
-    let traced = rest.iter().any(|a| a == "traced");
+    let [own, traced] = ["own", "traced"].map(|word| rest.iter().any(|a| a == word));
     let (from, to) = (Path::new(from), Path::new(to));
     std::fs::create_dir_all(to)?;
 
@@ -307,8 +308,23 @@ fn main() -> Result<(), Failed> {
             ..frame
         };
         let mut cmd = CommandBuffer::acquire(gpu.device()).map_err(said)?;
-        renderer.take_probe(&mut cmd, &far, 16).map_err(said)?;
+        if own {
+            renderer.take_probe(&mut cmd, &frame, 256).map_err(said)?;
+        } else {
+            renderer.take_probe(&mut cmd, &far, 16).map_err(said)?;
+        }
         cmd.submit_and_wait().map_err(said)?;
+        let places = Places {
+            lo: view.eye - Vec3::new(9.0, 2.0, 9.0),
+            hi: view.eye + Vec3::new(9.0, 6.0, 9.0),
+            count: [7, 4, 7],
+        };
+        let mut lit = !own;
+        while !lit {
+            let mut cmd = CommandBuffer::acquire(gpu.device()).map_err(said)?;
+            lit = (renderer.take_light(&mut cmd, &frame, &places, 4)).map_err(said)?;
+            cmd.submit_and_wait().map_err(said)?;
+        }
         stills.begin(SIZE.0, SIZE.1).map_err(said)?;
         let start = std::time::Instant::now();
         // the first few fill what is kept from frame to frame

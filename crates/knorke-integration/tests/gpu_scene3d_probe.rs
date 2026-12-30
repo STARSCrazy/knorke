@@ -23,6 +23,7 @@ use knorke_render3d::{
     Frame3d, Options3d, Places, Probe, RENDER3D_NOT_PREPARED, RENDER3D_PROBE_SIZE, Renderer3d,
     Surface,
 };
+use knorke_scene3d::light::PointLight;
 
 use common::render3d::{draw, encode, hdr_target};
 
@@ -453,8 +454,12 @@ fn light_is_taken_at_places() {
         let one = draw(gpu, &mut r, &at(9.0), &target);
         assert_eq!(step(gpu, &mut r, &at(0.0), &places), Ok(false));
         assert!(draw(gpu, &mut r, &at(9.0), &target) == one, "half of them");
-        assert_eq!(step(gpu, &mut r, &at(0.0), &places), Ok(true));
+        assert_eq!(step(gpu, &mut r, &at(0.0), &places), Ok(false));
         assert!(draw(gpu, &mut r, &at(0.0), &target) == one, "fades in");
+        // three times more for the light that goes on from there
+        for k in 1..=6 {
+            assert_eq!(step(gpu, &mut r, &at(1.0), &places), Ok(k == 6));
+        }
         let lit = draw(gpu, &mut r, &at(9.0), &target);
         save("places", &lit);
         // red less blue of the floor by where it lies
@@ -492,6 +497,123 @@ fn light_is_taken_at_places() {
         assert!(
             draw(gpu, &mut r, &at(9.0), &target) == one,
             "new pictures start over"
+        );
+    });
+}
+
+/// Two closed rooms side by side, a lamp in the left one and a place in each: the wall between them keeps the light in,
+/// up to its foot on both sides.
+#[test]
+fn a_wall_hides_the_light_of_the_next_room() {
+    on_each_backend(|gpu, packs| {
+        let mut scene = Scene3d::new();
+        scene.lights.ambient = (Srgba8::BLACK, 0.0);
+        scene.lights.create(PointLight {
+            pos: Vec3::new(-1.5, 1.8, 0.0),
+            radius: 6.0,
+            strength: 0.3,
+            shadows: true,
+            ..PointLight::default()
+        });
+        let white = scene
+            .textures
+            .add(Texture::from_rgba(1, 1, &[200, 200, 200, 255]).unwrap());
+        let (x, y, z) = (
+            Vec3::new(6.0, 0.0, 0.0),
+            Vec3::new(0.0, 3.0, 0.0),
+            Vec3::new(0.0, 0.0, 6.0),
+        );
+        let corner = Vec3::new(-3.0, 0.0, -3.0);
+        let mut list = DrawList::new();
+        for (origin, du, dv) in [
+            (corner, x, z),
+            (corner + y, x, z),
+            (corner, z, y),
+            (corner + x * 0.5, z, y),
+            (corner + x, z, y),
+            (corner, x, y),
+            (corner + z, x, y),
+        ] {
+            let mesh = quad(&mut scene, origin, du, dv);
+            list.push(DrawItem::Mesh(mesh, MeshDraw::new(white, 1.0, false)));
+        }
+        let places = Places {
+            lo: Vec3::new(-1.5, 1.2, 0.0),
+            hi: Vec3::new(1.5, 1.2, 0.0),
+            count: [2, 1, 1],
+        };
+        let target: GpuTexture<'_> = hdr_target(gpu, W, H);
+        let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+        // a floor seen from above in either room, by the light of the places alone and with the lamp
+        let mut floor = |side: f32| {
+            let cam = Camera {
+                position: Vec3::new(1.5 * side, 2.9, 0.0),
+                pitch: -1.57,
+                fov_y: 80.0,
+                ..Camera::default()
+            };
+            let frame = Frame3d {
+                scene: &scene,
+                list: &list,
+                view: View::new(&cam, W, H, 0.0),
+                time: 9.0,
+                options: Options3d {
+                    lighting: true,
+                    probe: Some(Probe {
+                        room: None,
+                        strength: 1.0,
+                    }),
+                    ..Options3d::default()
+                },
+                palette: None,
+            };
+            let mut cmd = CommandBuffer::acquire(gpu.device()).unwrap();
+            r.take_probe(&mut cmd, &frame, 32).expect("probe");
+            let start = Frame3d { time: 0.0, ..frame };
+            assert_eq!(r.take_light(&mut cmd, &start, &places, 8), Ok(true));
+            cmd.submit_and_wait().unwrap();
+            let with = draw(gpu, &mut r, &frame, &target);
+            let without = Frame3d {
+                options: Options3d {
+                    probe: None,
+                    ..frame.options
+                },
+                ..frame
+            };
+            let lamp = draw(gpu, &mut r, &without, &target);
+            save(if side < 0.0 { "lit_room" } else { "dark_room" }, &with);
+            // the light around in linear steps of 1 / 255 by the distance from the wall
+            let linear = |c: u8| Srgba8::new(c, c, c, 255).to_linear().r * 255.0;
+            move |from: f32, to: f32| {
+                let (mut sum, mut n) = (0.0, 0);
+                for k in 0..W * H {
+                    let ray = frame.view.ray(k % W, k / W);
+                    if ray.y >= 0.0 {
+                        continue;
+                    }
+                    let at = frame.view.eye - ray * (frame.view.eye.y / ray.y);
+                    if at.x * side > from && at.x * side < to && at.z.abs() < 0.8 {
+                        sum += linear(with[4 * k]) - linear(lamp[4 * k]);
+                        n += 1;
+                    }
+                }
+                assert!(n > 50, "{n} pixels");
+                sum / n as f32
+            }
+        };
+        let lit = floor(-1.0);
+        let dark = floor(1.0);
+        let (near, middle) = (lit(0.05, 0.3), lit(1.3, 1.7));
+        let (beyond, away) = (dark(0.05, 0.3), dark(0.5, 1.7));
+        println!("lit {near:.2} {middle:.2}, dark {beyond:.2} {away:.2}");
+        assert!(middle > 5.0, "the lamp's light comes back from the walls");
+        assert!(
+            near > 0.8 * middle,
+            "up to the foot of the wall: {near} of {middle}"
+        );
+        assert!(
+            beyond < 0.1 * middle && away < 0.02 * middle,
+            "none beyond it: {beyond} {away} of {middle}"
         );
     });
 }

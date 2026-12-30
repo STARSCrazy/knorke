@@ -138,7 +138,8 @@ pub struct Room {
 /// surfaces are then lit by what is around the places next to them and no longer by the light
 /// of the probe's one place, so a figure beside a red wall is red on that side.
 ///
-/// Keep the places clear of walls and out of things. A wall between two places lets light through.
+/// Keep the places clear of walls and out of things. A surface takes no light from a place that a wall hides from it;
+/// where it sees none of those around it, it takes from all.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Places {
     /// The first place.
@@ -158,6 +159,16 @@ impl Places {
     /// Whether there is none.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    /// How far away things matter that hide a surface from a place: twice as far as the places around the surface are
+    /// from each other. `ProbeAround` of scene3d_light.hlsli.
+    pub(crate) fn reach(&self) -> f32 {
+        let size = self.hi - self.lo;
+        let apart = |n: u8, size: f32| if n > 1 { size / f32::from(n - 1) } else { 0.0 };
+        let [x, y, z] = self.count;
+        let apart = Vec3::new(apart(x, size.x), apart(y, size.y), apart(z, size.z)).length();
+        if apart > 0.0 { 2.0 * apart } else { 1000.0 }
     }
 
     /// Place `k`, along x first, then y.

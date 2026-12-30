@@ -1984,7 +1984,7 @@ impl<'d> Renderer3d<'d> {
             && let Some((at, size)) = maps.taken()
         {
             light.set_probe(&p, at, size);
-            if let Some((places, share)) = maps.lit(frame.time) {
+            if let Some((places, share)) = maps.lit(frame.time, self.probing) {
                 light.set_places(places, probe::entries(size), share);
             }
             for (room, at, first) in maps.rooms() {
