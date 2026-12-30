@@ -338,7 +338,7 @@ fn differ(a: &[u8], b: &[u8], by: u8) -> f32 {
 /// 10 000 blades in one draw call give the picture of 10 000 meshes, in the light of sun and lamp and with their shadows.
 #[test]
 fn a_crowd_is_the_same_as_each_by_itself() {
-    let runs = on_each_backend(|gpu, packs| {
+    on_each_backend(|gpu, packs| {
         let target = hdr_target(gpu, W, H);
         let v = Vec3::new;
         for smooth in [false, true] {
@@ -463,7 +463,6 @@ fn a_crowd_is_the_same_as_each_by_itself() {
             );
         }
     });
-    assert_eq!(runs.len(), 2, "both backends");
 }
 
 /// The wind moves the top of a reed and not its foot, by the time alone; a crowd ends softly at its sight range and

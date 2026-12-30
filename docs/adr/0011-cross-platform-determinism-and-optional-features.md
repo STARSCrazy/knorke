@@ -35,7 +35,7 @@ Messung (Release, 1 Mio. Aufrufe, 2026-11-23, Windows, 16 logische Kerne; zwei L
 
 - `tests/contracts/src/fingerprint.rs`: Simulation mit Trigonometrie, `exp`, `pow`, `sqrt`, Geometrie, Seed-Rauschen, parallelen Chunks und Slot-Wiederverwendung; 600 Ticks; Prüfsummen-Kette über alle Ticks.
 - `tests/contracts/tests/determinism.rs`: eingefrorener Wert `0x8E13_81FE_2691_7217`. Lokal belegt: gleich in Debug und Release, gleich mit Serial, Rayon (3 Threads) und ScopedThreads, gleich auf `wasm32-wasip1` (Node 26 / V8 über `node xtask/wasi-run.mjs`, 2026-11-23). Geändert am 2026-11-23 von `0x9F89_7647_8771_1CC5`: `Seed::derive` mischt jetzt in zwei Runden (ADR 0003), das Rauschen der Fingerprint-Welt ist dadurch ein anderes. Gespeicherte Replays gab es noch keine. Alle übrigen Korrekturen des Reviews ließen den Wert unverändert.
-- CI: Windows, Linux (x86_64), macOS 14 (ARM) und `wasm32-wasip1` unter wasmtime müssen denselben Wert liefern. Schlägt nur eine Plattform fehl, nutzt Simulationscode eine plattformabhängige Operation. Wird der Wert bewusst geändert, sind alle gespeicherten Replays ungültig – das gehört in die Commit-Message.
+- CI: Windows, Linux (x86_64), macOS (ARM) und `wasm32-wasip1` unter wasmtime müssen denselben Wert liefern. Schlägt nur eine Plattform fehl, nutzt Simulationscode eine plattformabhängige Operation. Wird der Wert bewusst geändert, sind alle gespeicherten Replays ungültig – das gehört in die Commit-Message.
 
 ### Abschaltbare Zusatzfeatures ohne Kosten
 
