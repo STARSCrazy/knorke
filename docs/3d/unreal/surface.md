@@ -119,3 +119,14 @@ Je mehr die Flächenprogramme können, desto länger übersetzt sie der Treiber 
 | mit allem | 4,3 und 4,4 s | 3,5 und 3,6 s |
 
 Teuer ist jede weitere Stelle, die Spiegelbilder liest. Darum laufen Räume und erste Aufnahme sowie Fläche und Lack in je einer Schleife.
+
+Dasselbe gilt für Schatten: DXC setzt jede Funktion an jeder Aufrufstelle neu ein. Mit den [weichen Schatten](shadows.md) wuchs `scene3d_surface_rich.frag` so auf 31 100 Zeilen SPIR-V mit 138 Schleifen. Seit 2026-12-30 steht die Sonne nur an einer Stelle, alle Lampen laufen in einer Schleife, und nach den stehenden Kästen sucht nur, wer sie braucht (`BoxTap`, `SunTap`): 18 650 Zeilen, 78 Schleifen, gleiche Bilder. Erstes Bild mit etwas Leuchtendem, Vulkan und D3D12 nacheinander, RX 6700 XT, 2026-12-30, Release, Rechner nebenher belegt, Rechenzeit des Programms:
+
+| Stand | Rechenzeit | Speicher höchstens |
+| --- | --- | --- |
+| vorher (mit [Licht von Fläche zu Fläche](light.md#licht-das-von-fläche-zu-fläche-geht)) | 117 und 119 s | 4,0 GB (kaum anderer Stand, 115 s) |
+| jetzt (ein Lauf) | 70 s | 2,0 GB |
+
+Die Zeit je Bild ist im Rahmen der Messung gleich geblieben: `cost_of_large_pictures` in 3840 x 2160, kleinster Wert aus drei Läufen, −7 bis +3 %. Im Sun Temple schwankten die Läufe stärker als der Unterschied.
+
+Braucht ein Bild eines der vollen Programme, baut `prepare` sofort alle, auch die für Glas und Haare. Das bleibt so (Manuel, 2026-12-30): lieber ein längerer Start als ein Stocken, wenn zum ersten Mal Glas oder Haare auftauchen.

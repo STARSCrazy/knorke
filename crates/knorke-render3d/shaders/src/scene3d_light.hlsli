@@ -236,21 +236,12 @@ uint SunBoxAt(float3 pos, out float share)
     return kNearBoxes;
 }
 
-#ifdef SCENE3D_RICH
-float LevelTap(float3 pos, float bias);
-#endif
-
 // knorke-lighting shadow.rs lookup_tap for the sun map: 1 lit, 0 in shadow; outside the map's area or depth range
 // lit. A tap `lateral` world units beside the receiver point `centre` counts a blocker only in front of the nearer of
 // both depths by bias plus TAP_CONE * lateral; lateral 0 is the hard lookup. The finest box that holds `pos` counts,
-// but none finer than `from`.
-float SunTap(uint from, float3 pos, float3 centre, float lateral, float bias)
+// but none finer than `from`. Not for the kept boxes.
+float BoxTap(uint from, float3 pos, float3 centre, float lateral, float bias)
 {
-#ifdef SCENE3D_RICH
-    if (SunEdges.y != 0.0) {
-        return LevelTap(pos, bias);
-    }
-#endif
     precise float3 d = pos - ShadowOrigin.xyz;
     precise float lx = Dot3(d, ShadowRight.xyz);
     precise float ly = Dot3(d, ShadowUp.xyz);
@@ -354,7 +345,7 @@ float Tap(bool cube, float3 p, float3 centre, float lateral, float bias, float3 
         precise float3 c = centre + off;
         return CubeTap(q, c, light, lateral, bias, lamp);
     }
-    return SunTap(lamp, p, centre, lateral, bias);
+    return BoxTap(lamp, p, centre, lateral, bias);
 }
 
 // knorke-lighting shadow.rs soft_shadow: 0, 1/3, 2/3 or 1 at `pos` (normal n) for light along `f` (unit, with the
@@ -407,6 +398,17 @@ float DitherAt(float4 position)
 #include "scene3d_penumbra.hlsli"
 #endif
 
+// BoxTap, or the same in the kept boxes.
+float SunTap(uint from, float3 pos, float3 centre, float lateral, float bias)
+{
+#ifdef SCENE3D_RICH
+    if (SunEdges.y != 0.0) {
+        return LevelTap(pos, bias);
+    }
+#endif
+    return BoxTap(from, pos, centre, lateral, bias);
+}
+
 // The sun's shadow on a surface point (n.l = ndl) by the maps from box `from` on: hard, or soft over SunSoft.w
 // (soft_sun).
 float SunShadowFrom(uint from, float4 position, float3 pos, float3 n, float ndl)
@@ -417,7 +419,7 @@ float SunShadowFrom(uint from, float4 position, float3 pos, float3 n, float ndl)
         return SoftShadow(pos, n, SunSoft.xyz, ShadowRight.xyz, ShadowUp.xyz, SunSoft.w, DitherAt(position), false,
                           bias, none, none, from);
     }
-    return SunTap(from, pos, pos, 0.0, bias);
+    return BoxTap(from, pos, pos, 0.0, bias);
 }
 
 float SunShadow(float4 position, float3 pos, float3 n, float ndl)
@@ -1659,15 +1661,15 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
 #else
         float ndl = max(-Dot3(n, SunDir.xyz), 0.0);
         if (ndl > 0.0 || Coat > 0.0) {
-            float shadow;
+            // one call for both: the driver compiles each copy of it for seconds
+            float facing = Leans ? -Dot3(Facet, SunDir.xyz) : ndl;
+            float shadow = SunShadow(position, pos, Leans ? Facet : n, facing);
             if (Leans) {
-                float facing = -Dot3(Facet, SunDir.xyz);
-                shadow = SunShadow(position, pos, Facet, facing) * saturate(8.0 * facing);
-                AddVarnish(sun * shadow, v, -SunDir.xyz);
+                shadow *= saturate(8.0 * facing);
+            }
+            AddVarnish(sun * shadow, v, -SunDir.xyz);
+            if (Leans) {
                 shadow *= SunIn;
-            } else {
-                shadow = SunShadow(position, pos, n, ndl);
-                AddVarnish(sun * shadow, v, -SunDir.xyz);
             }
             precise float3 e = sun * ndl * shadow;
             l += e;
@@ -1677,22 +1679,31 @@ float3 SurfaceLight(float4 position, float4 normal, float2 axis, float light, fl
         }
 #endif
     }
-    [loop] for (uint k = 0u; k < Counts.x; k++) {
-        if (Reaches(Points[2u * k], pos) && Lit(texture, Extras[k].x)) {
-            AddLamp(LampAt(k), k, position, pos, n, v, normal, axis, f0, rough, l, s);
-        }
-    }
+    uint lamps = Counts.x;
 #ifdef SCENE3D_RICH
+    uint2 run = 0u;
     if (ManyRows.z != 0u) {
-        uint2 run = ManyRun(position.xy, z);
-        [loop] for (uint j = run.x; j < run.x + run.y; j++) {
-            Lamp lamp = ManyLamp(j);
-            if (Reaches(lamp.at, pos) && Lit(texture, lamp.extra.x)) {
-                AddLamp(lamp, 0u, position, pos, n, v, normal, axis, f0, rough, l, s);
-            }
+        run = ManyRun(position.xy, z);
+    }
+    lamps += run.y;
+#endif
+    // one loop for both kinds: the driver compiles each copy of AddLamp for seconds
+    [loop] for (uint k = 0u; k < lamps; k++) {
+        Lamp lamp;
+        uint shaded = k;
+#ifdef SCENE3D_RICH
+        if (k >= Counts.x) {
+            lamp = ManyLamp(run.x + k - Counts.x);
+            shaded = 0u;
+        } else
+#endif
+        {
+            lamp = LampAt(k);
+        }
+        if (Reaches(lamp.at, pos) && Lit(texture, lamp.extra.x)) {
+            AddLamp(lamp, shaded, position, pos, n, v, normal, axis, f0, rough, l, s);
         }
     }
-#endif
 #ifdef SCENE3D_SMOOTH
     if (Finish == kSkin && !Open()) {
         // red is full first; cut off by itself it would turn bright skin green
