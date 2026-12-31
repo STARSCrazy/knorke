@@ -1828,6 +1828,7 @@ mod shadow_quad_tests {
 #[cfg(test)]
 mod snapshot_tests {
     use super::*;
+    use knorke_math::det;
 
     /// A varied, random-ish one-level map: heights, slopes, solid cells, walls, doors, back faces.
     pub(crate) fn varied_map() -> GridMap {
@@ -1924,7 +1925,7 @@ mod snapshot_tests {
                 0.3 + (i % 5) as f32 * 0.2,
                 0.5 + (i % 8) as f32,
             );
-            let d = Vec3::new(a.cos(), (i as f32 * 0.31).sin() * 0.7, a.sin());
+            let d = Vec3::new(det::cos(a), det::sin(i as f32 * 0.31) * 0.7, det::sin(a));
             let r = g.raycast(o, d, 30.0);
             let v = r.map_or(0u64, |h| {
                 (h.cell_x as u64)

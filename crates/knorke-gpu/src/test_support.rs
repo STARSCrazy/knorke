@@ -87,6 +87,10 @@ fn create(guard: MutexGuard<'static, ()>, vulkan: bool) -> Option<GpuTest> {
     };
     init_video(driver);
     match Device::create(formats, false) {
+        // Windows without a GPU: the processor draws, and never gets done with compiling the larger programs
+        Ok(device) if device.adapter().name == "Microsoft Basic Render Driver" => {
+            skip("no GPU, only the software renderer of Windows")
+        }
         Ok(device) => {
             *ADAPTER.lock().unwrap_or_else(|e| e.into_inner()) = Some(device.adapter());
             Some(GpuTest {

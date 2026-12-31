@@ -10,7 +10,9 @@ use knorke_contract_tests::parity::{ParityBudget, compare_rgba8};
 use knorke_gpu::test_support::skip;
 
 fn check(full: bool) {
-    assert!(knorke_gpu::init_video(None), "SDL video");
+    if !knorke_gpu::init_video(None) {
+        return skip("no SDL video").unwrap_or(());
+    }
     let cpu = common::render(full, false).unwrap();
     let Some(gpu) = common::render(full, true) else {
         return skip("no GPU device for pr_set_gpu").unwrap_or(());
