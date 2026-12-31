@@ -7,12 +7,13 @@
 mod common;
 
 use knorke_contract_tests::parity::{ParityBudget, compare_rgba8};
-use knorke_gpu::test_support::skip;
+use knorke_gpu::test_support::{any_device, skip};
 
 fn check(full: bool) {
-    if !knorke_gpu::init_video(None) {
-        return skip("no SDL video").unwrap_or(());
-    }
+    // the library opens its own; this one tells whether there is a GPU, and lets the tests take turns
+    let Some(_device) = any_device() else {
+        return;
+    };
     let cpu = common::render(full, false).unwrap();
     let Some(gpu) = common::render(full, true) else {
         return skip("no GPU device for pr_set_gpu").unwrap_or(());

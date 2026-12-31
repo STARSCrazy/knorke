@@ -115,9 +115,17 @@ fn steady_state_parallel_frame_allocates_nothing_on_any_thread() {
     }
     let rayon_allocs = allocations() - before;
     let injector_bound = frames.div_ceil(63) + 1;
+    // on Apple's systems std allocates a lock and a condition variable when first used: once per worker, as it first
+    // goes to sleep
+    let sleep_bound = if cfg!(target_vendor = "apple") {
+        2 * 4
+    } else {
+        0
+    };
+    let bound = injector_bound + sleep_bound;
     assert!(spawned > 0);
     assert!(
-        rayon_allocs <= injector_bound,
-        "{frames} rayon frames allocated {rayon_allocs} times (allowed: {injector_bound} injector blocks)"
+        rayon_allocs <= bound,
+        "{frames} rayon frames allocated {rayon_allocs} times (allowed: {bound})"
     );
 }
