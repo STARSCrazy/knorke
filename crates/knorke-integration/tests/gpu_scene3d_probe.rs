@@ -617,3 +617,130 @@ fn a_wall_hides_the_light_of_the_next_room() {
         );
     });
 }
+
+/// A closed room of walls that show only their inner side, as most levels are built, with a lamp outside and places in
+/// the room, beside it and below its floor: it stays dark in the room, up to the foot of its walls.
+#[test]
+fn walls_seen_from_behind_keep_the_light_out() {
+    on_each_backend(|gpu, packs| {
+        let mut scene = Scene3d::new();
+        scene.lights.ambient = (Srgba8::BLACK, 0.0);
+        scene.lights.create(PointLight {
+            pos: Vec3::new(5.0, 1.0, 0.0),
+            radius: 20.0,
+            strength: 0.3,
+            shadows: true,
+            ..PointLight::default()
+        });
+        let white = scene
+            .textures
+            .add(Texture::from_rgba(1, 1, &[200, 200, 200, 255]).unwrap());
+        let (x, y, z) = (
+            Vec3::new(4.0, 0.0, 0.0),
+            Vec3::new(0.0, 3.0, 0.0),
+            Vec3::new(0.0, 0.0, 6.0),
+        );
+        let corner = Vec3::new(-2.0, 0.0, -3.0);
+        let mut list = DrawList::new();
+        for (origin, du, dv) in [
+            (corner, x, z),
+            (corner + y, z, x),
+            (corner, z, y),
+            (corner + x, y, z),
+            (corner, y, x),
+            (corner + z, x, y),
+            // the ground outside, below the room
+            (Vec3::new(-10.0, -3.0, -10.0), x * 5.0, z * 3.0),
+        ] {
+            let mesh = quad(&mut scene, origin, du, dv);
+            list.push(DrawItem::Mesh(mesh, MeshDraw::new(white, 1.0, true)));
+        }
+        let places = Places {
+            lo: Vec3::new(-1.0, -1.5, 0.0),
+            hi: Vec3::new(3.0, 1.5, 0.0),
+            count: [2, 2, 1],
+        };
+        let target: GpuTexture<'_> = hdr_target(gpu, W, H);
+        let mut r = Renderer3d::new(gpu, packs.clone()).expect("renderer");
+        let mut around = |name: &str, position: Vec3, yaw: f32, pitch: f32| {
+            let cam = Camera {
+                position,
+                yaw,
+                pitch,
+                fov_y: 80.0,
+                ..Camera::default()
+            };
+            let frame = Frame3d {
+                scene: &scene,
+                list: &list,
+                view: View::new(&cam, W, H, 0.0),
+                time: 9.0,
+                options: Options3d {
+                    lighting: true,
+                    probe: Some(Probe {
+                        room: None,
+                        strength: 1.0,
+                    }),
+                    ..Options3d::default()
+                },
+                palette: None,
+            };
+            let mut cmd = CommandBuffer::acquire(gpu.device()).unwrap();
+            // from in the room, so that the one place's light does not come from outside either
+            let inside = Frame3d {
+                view: View::new(
+                    &Camera {
+                        position: Vec3::new(0.0, 1.5, 0.0),
+                        ..cam
+                    },
+                    W,
+                    H,
+                    0.0,
+                ),
+                time: 0.0,
+                ..frame
+            };
+            r.take_probe(&mut cmd, &inside, 32).expect("probe");
+            assert_eq!(r.take_light(&mut cmd, &inside, &places, 16), Ok(true));
+            cmd.submit_and_wait().unwrap();
+            let picture = draw(gpu, &mut r, &frame, &target);
+            let without = Frame3d {
+                options: Options3d {
+                    probe: None,
+                    ..frame.options
+                },
+                ..frame
+            };
+            let lamp = draw(gpu, &mut r, &without, &target);
+            // the light around in linear steps of 1 / 255
+            let linear = |c: u8| Srgba8::new(c, c, c, 255).to_linear().r * 255.0;
+            let both = picture.chunks(4).zip(lamp.chunks(4));
+            let light: Vec<f32> = both.map(|(p, l)| linear(p[0]) - linear(l[0])).collect();
+            save(name, &picture);
+            light
+        };
+        let mean = |light: &[f32]| light.iter().sum::<f32>() / light.len() as f32;
+        let outside = mean(&around(
+            "beside_the_room",
+            Vec3::new(5.0, 1.0, 0.0),
+            0.0,
+            -1.57,
+        ));
+        println!("outside {outside:.2}");
+        assert!(outside > 2.0, "the walls light the ground: {outside}");
+        for k in 0..4 {
+            let name = format!("closed_room_{k}");
+            let light = around(
+                &name,
+                Vec3::new(0.0, 1.8, 0.0),
+                k as f32 * std::f32::consts::FRAC_PI_2,
+                -0.6,
+            );
+            let seen = light.iter().filter(|&&l| l > 0.05 * outside).count();
+            let share = seen as f32 / light.len() as f32;
+            println!("{name}: {:.4}, seen in {share:.4}", mean(&light));
+            assert!(mean(&light) < 0.01 * outside, "{name}: {}", mean(&light));
+            assert!(share < 0.03, "{name}: light in {share} of the picture");
+        }
+    });
+}

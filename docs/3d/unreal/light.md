@@ -89,13 +89,14 @@ Stand 2026-12-28.
 
 Stand 2026-12-30. Verbessert `Places` und `take_light` ([C20](../3d-3-gpu-licht.md#c20-licht-je-ort)), ohne neue Angabe. Gefunden am [Sun Temple](vergleich.md): Tageslicht im geschlossenen Gang, eine zu dunkle Halle.
 
-- **Wände halten Licht auf.** Jeder Ort merkt sich je Seite in 9×9 Richtungen, wie weit es dort bis zum nächsten Ding ist und wie stark das schwankt. Eine Fläche nimmt nur Licht von Orten vor ihr, und wenig von solchen, die etwas verdeckt (`PlaceSeen` in `scene3d_light.hlsli`, Schranke von Tschebyschow wie in DDGI, Majercik u. a. 2019). Sieht sie keinen Ort, zählen alle wie früher.
+- **Wände halten Licht auf.** Jeder Ort merkt sich je Seite in 9×9 Richtungen, wie weit es dort bis zum nächsten Ding ist und wie stark das schwankt. Eine Fläche nimmt wenig Licht von Orten, die etwas verdeckt (`PlaceSeen` in `scene3d_light.hlsli`, Schranke von Tschebyschow wie in DDGI, Majercik u. a. 2019), und von solchen hinter ihr nur, wenn sie vor sich keinen sieht. Geprüft wird das ein Stück näher am Auge, denn am Fuß einer Wand ist ein Ort davor kaum von einem dahinter zu unterscheiden. Die Bilder der Orte zeigen Wände von beiden Seiten: Sonst schaut ein Ort in der Wand oder unter dem Boden durch sie hinaus. Sieht eine Fläche gar keinen Ort, zählen alle.
 - **Licht geht weiter.** Die Orte werden viermal aufgenommen (`ROUNDS` in `renderer/probe.rs`), ab dem zweiten Mal mit dem Licht vom Mal davor. Nach der ersten Runde wirkt das Licht schon, jede weitere macht es sofort etwas heller. `take_light` meldet erst nach der letzten `true`, braucht also viermal so viele Aufrufe.
 - **Test** (Vulkan und D3D12):
-  - `a_wall_hides_the_light_of_the_next_room`: zwei geschlossene Räume, Lampe nur im linken. Im rechten kommen am Fuß der Wand 4 % an, ab einem halben Meter 2 %, denn auch der Rest wird dort weitergegeben. Vorher war es am Fuß der Wand mehr als die Hälfte.
+  - `a_wall_hides_the_light_of_the_next_room`: zwei geschlossene Räume, Lampe nur im linken. Im rechten kommen 0,5 % an, auch am Fuß der Wand. Ohne die Prüfung war es dort mehr als die Hälfte.
+  - `walls_seen_from_behind_keep_the_light_out`: ein geschlossener Raum aus Wänden, die nur von innen zu sehen sind, mit Orten im Raum, daneben und unter dem Boden, die Lampe draußen. Drinnen kommen im Mittel höchstens 0,4 % des Lichts von draußen an, in einer Ecke auf 2 % des Bildes mehr als ein Zwanzigstel, dort höchstens gut die Hälfte. Zeigen die Bilder der Orte nur die Vorderseiten, ist es überall gut die Hälfte.
   - `light_goes_from_wall_to_wall_as_often_as_when_traced`: Raum mit bunten Wänden gegen den Path Tracer. Abweichung 2,3 %, nach nur einer Runde 19 %.
 - **Kosten:** etwa 1 bis 2 ms je Bild im Sun Temple (1200×643, 40 Bilder je Ort, RX 6700 XT, 2026-12-30, Rechner nebenher belegt; vorher 9 bis 10 ms). Je Ort 492 statt 6 Einträge zu 4 Byte.
-- **Grenzen:** Am Fuß einer Wand bleibt ein schmaler heller Saum, wenn es dahinter viel heller ist. Orte in einer Wand oder einem Ding taugen weiter nichts. Bewegt sich eine Tür oder Lampe, müssen die Orte neu aufgenommen werden.
+- **Grenzen:** In einer Ecke kann ein schwacher heller Fleck bleiben, wenn es dahinter viel heller ist. Orte in einer Wand oder einem Ding taugen weiter nichts. Weil ein Stück zum Auge hin geprüft wird, kann sich das Licht nahe an einer Öffnung beim Gehen leicht ändern. Bewegt sich eine Tür oder Lampe, müssen die Orte neu aufgenommen werden.
 
 ## Schattenkarten je Lampe
 

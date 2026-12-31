@@ -125,8 +125,8 @@ impl<'d> Renderer3d<'d> {
             return Ok(());
         }
         draw.params[3] = unlit(d.channels, tex as u32);
-        let program =
-            CROWD + 2 * usize::from(mesh.vertex_normals().is_some()) + usize::from(!d.cull);
+        let cull = d.cull && !self.both_sides;
+        let program = CROWD + 2 * usize::from(mesh.vertex_normals().is_some()) + usize::from(!cull);
         let program = program + if self.surfaces { CROWD_NORMALS } else { 0 } + self.rich;
         self.pipelines
             .get(&mut self.shaders, program, self.scene_format)?;

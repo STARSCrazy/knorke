@@ -1624,6 +1624,8 @@ pub struct Renderer3d<'d> {
     capsules: Buffer<'d>,
     /// The frames are the probe's pictures of the place, without what moves in it.
     probing: bool,
+    /// Opaque meshes show their back faces too, as they cast shadows.
+    both_sides: bool,
     /// The same of the mist.
     mist: Option<MistUniform>,
     /// The banks of fog in it, if there are any.
@@ -1801,6 +1803,7 @@ impl<'d> Renderer3d<'d> {
             capsule_list: Vec::new(),
             capsules: Buffer::new(gpu, "capsules"),
             probing: false,
+            both_sides: false,
             mist: None,
             fogs: None,
             mist_map: None,
@@ -2367,9 +2370,10 @@ impl<'d> Renderer3d<'d> {
                         if !hidden {
                             let smooth = body.vertex_normals().is_some();
                             let layered = smooth && scene.textures.layers()[tex as usize].is_some();
+                            let cull = d.cull && !self.both_sides;
                             if layered {
                                 let second = if self.surfaces { LAYERED_NORMALS } else { 0 };
-                                let program = LAYERED + usize::from(!d.cull) + second + self.rich;
+                                let program = LAYERED + usize::from(!cull) + second + self.rich;
                                 self.pipelines.get(
                                     &mut self.shaders,
                                     program,
@@ -2401,7 +2405,7 @@ impl<'d> Renderer3d<'d> {
                                     0.,
                                     0.,
                                 ],
-                                cull: d.cull,
+                                cull,
                                 smooth,
                                 layered,
                             });

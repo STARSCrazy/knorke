@@ -1190,16 +1190,12 @@ uint RoomCount()
 static const uint kPlaceNodes = 9u;
 static const uint kPlaceBlock = 6u + 6u * kPlaceNodes * kPlaceNodes;
 
-// How much a surface facing n takes from the place whose entries start at `first`; `way` leads there. None from behind
-// it, and little where something stands between, by how far away things are around that direction (the bound of
-// Chebyshev, as in variance shadow maps). No distance was kept beyond `reach`.
+// How much a surface facing n takes from the place whose entries start at `first`; `way` leads there. A hundredth from
+// behind it, for one that has no other, and little where something stands between, by how far away things are around
+// that direction (the bound of Chebyshev, as in variance shadow maps). No distance was kept beyond `reach`.
 float PlaceSeen(uint first, float3 way, float3 n, float reach)
 {
     float d = length(way);
-    float front = Dot3(way, n);
-    if (front <= 0.0) {
-        return 0.0;
-    }
     // to a little before the surface, or it would hide itself
     float3 ray = n * (0.1 * d) - way;
     float gone = min(length(ray), reach);
@@ -1218,7 +1214,7 @@ float PlaceSeen(uint first, float3 way, float3 n, float reach)
         sum += part.x * part.y * float2(mean, mean * mean + differ * differ);
     }
     // fades in over the first tenth of the way before the surface
-    float seen = saturate(10.0 * front / d);
+    float seen = max(saturate(10.0 * Dot3(way, n) / d), 0.01);
     if (gone > sum.x) {
         float spread = max(sum.y - sum.x * sum.x, 1e-4 * sum.x * sum.x);
         // the bound never says none, and it can be a hundred times brighter outside
@@ -1263,6 +1259,10 @@ float3 ProbeAround(float3 pos, float3 n)
     // Places::reach
     float3 apart = select(PlaceStep.xyz > 0.0, 1.0 / max(PlaceStep.xyz, 1e-9), 0.0);
     float reach = any(apart > 0.0) ? 2.0 * length(apart) : 1000.0;
+    // whether a place is seen counts a little nearer to the eye, which is on the right side of every wall: at the foot of
+    // one a place behind it would not be told from one before it
+    float3 eye = LightEye.xyz - pos;
+    float3 open = pos + eye * min(0.1 * reach / max(length(eye), 1e-6), 0.5);
     float3 sum = 0.0;
     float total = 0.0;
     for (uint k = 0u; k < 8u; k++) {
@@ -1272,8 +1272,8 @@ float3 ProbeAround(float3 pos, float3 n)
         if (share > 0.0) {
             float3 p = lo + corner;
             uint first = uint(PlaceMin.w) + kPlaceBlock * uint((p.z * PlaceCount.y + p.y) * PlaceCount.x + p.x);
-            // where no place is seen, all count
-            share *= PlaceSeen(first, PlaceMin.xyz + p * apart - pos, n, reach) + 1e-4;
+            // where no place is seen, all count; it can be a thousand times brighter outside
+            share *= PlaceSeen(first, PlaceMin.xyz + p * apart - open, n, reach) + 1e-7;
             sum += share * ProbeSides(first, n);
             total += share;
         }

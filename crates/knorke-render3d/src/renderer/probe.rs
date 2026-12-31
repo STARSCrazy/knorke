@@ -508,6 +508,8 @@ impl<'d> Renderer3d<'d> {
         let (mirror, bounce, lut) = (self.mirror.take(), self.bounce.take(), self.lut.take());
         let effects = std::mem::take(&mut self.effects);
         self.probing = true;
+        // a place in a wall or below the floor does not look out through it
+        self.both_sides = deep.is_some();
         let drawn = (0..FACES.len()).try_for_each(|face| {
             let shot = Frame3d {
                 view: face_view(frame.view.eye, frame.view.near, face, size),
@@ -535,6 +537,7 @@ impl<'d> Renderer3d<'d> {
                 .copy_texture_region(deep, [0, 0], strip, at, [size, size], false)
         });
         self.probing = false;
+        self.both_sides = false;
         (self.mirror, self.bounce, self.lut, self.effects) = (mirror, bounce, lut, effects);
         drawn
     }
