@@ -10,29 +10,49 @@
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 /// Forwards to the system allocator and counts every `alloc` and `realloc`.
 /// `dealloc` is not counted: freeing is not what the contracts forbid.
 pub struct Counting;
 
 static ALLOCATIONS: AtomicU64 = AtomicU64::new(0);
+/// Those of the main thread, which waits for the tests and allocates as it starts to, at any time during one.
+static MAIN_ALLOCATIONS: AtomicU64 = AtomicU64::new(0);
+static STARTED: AtomicBool = AtomicBool::new(false);
 thread_local! {
     // Per-thread count, so tests running in parallel in one binary do not see each
     // other's allocations (used by `exchange.rs`).
     static THREAD_ALLOCATIONS: Cell<u64> = const { Cell::new(0) };
+    static IS_MAIN: Cell<bool> = const { Cell::new(false) };
 }
 
 fn count() {
-    // SeqCst so tests that read the counter after rayon work see every increment.
-    ALLOCATIONS.fetch_add(1, Ordering::SeqCst);
     // `try_with`: the allocator also runs while thread-locals are being torn down.
+    // The first allocation of a program is its main thread's, before it starts any other.
+    if !STARTED.swap(true, Ordering::SeqCst) {
+        let _ = IS_MAIN.try_with(|m| m.set(true));
+    }
+    let main = IS_MAIN.try_with(Cell::get).unwrap_or(false);
+    let counter = if main {
+        &MAIN_ALLOCATIONS
+    } else {
+        &ALLOCATIONS
+    };
+    // SeqCst so tests that read the counter after rayon work see every increment.
+    counter.fetch_add(1, Ordering::SeqCst);
     let _ = THREAD_ALLOCATIONS.try_with(|c| c.set(c.get() + 1));
 }
 
-/// Allocations on all threads since program start.
+/// Allocations on all threads since program start; those of the main thread only if it is the one that asks (a test
+/// runs there with `--test-threads=1`).
 pub fn allocations() -> u64 {
-    ALLOCATIONS.load(Ordering::SeqCst)
+    let others = ALLOCATIONS.load(Ordering::SeqCst);
+    if IS_MAIN.with(Cell::get) {
+        others + MAIN_ALLOCATIONS.load(Ordering::SeqCst)
+    } else {
+        others
+    }
 }
 
 /// Allocations on the calling thread since it started.

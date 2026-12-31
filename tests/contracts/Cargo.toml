@@ -81,3 +81,7 @@ harness = false
 [[bench]]
 name = "physics"
 harness = false
+
+[[test]]
+name = "counting"
+harness = false
